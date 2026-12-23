@@ -6,9 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import BrowserPanel, { browserStatusWord, keyEventFor, pagePoint } from '../src/renderer/components/browser/BrowserPanel';
 import BrowserHeaderButton from '../src/renderer/components/browser/BrowserHeaderButton';
+import BrowserAskCard from '../src/renderer/components/browser/BrowserAskCard';
+import { ChatProvider } from '../src/renderer/state/chat-context';
 import { browserToolDisplay } from '../src/renderer/components/browser/browser-tool-display';
 import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
-import { getBrowserState, isBrowserExpanded, isBrowserPaneOpen, openBrowserPane, setBrowserState, forgetBrowserSession, ensureBrowserStore } from '../src/renderer/state/browser-store';
+import { getBrowserState, isBrowserExpanded, isBrowserPaneOpen, openBrowserPane, toggleBrowserExpanded, setBrowserState, forgetBrowserSession, ensureBrowserStore } from '../src/renderer/state/browser-store';
 import { useBrowserRightPane } from '../src/renderer/hooks/use-browser-right-pane';
 import { browserInfo, browserState, installBrowserBridge } from './helpers/browser-bridge';
 
@@ -98,6 +100,160 @@ describe('Browser panel', () => {
     expect(b.bridge.updateSettings).toHaveBeenCalledWith({ explainerSeen: true });
   });
 
+  it('shows the person\'s download with a way to find it, and says when one failed', () => {
+    installBrowserBridge();
+    const showItemInFolder = vi.fn();
+    (window as any).claude.shell = { showItemInFolder };
+    setBrowserState(browserState({ download: { id: 1, name: 'report.pdf', status: 'saving' } }));
+    render(<BrowserPanel sessionId="s1" />);
+    expect(screen.getByText('Downloading report.pdf…')).toBeInTheDocument();
+    act(() => setBrowserState(browserState({ download: { id: 1, name: 'report.pdf', status: 'done', path: '/home/a/Downloads/report.pdf' } })));
+    expect(screen.getByText('Downloaded report.pdf')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show in folder' }));
+    expect(showItemInFolder).toHaveBeenCalledWith('/home/a/Downloads/report.pdf');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText('Downloaded report.pdf')).toBeNull();
+    act(() => setBrowserState(browserState({ download: { id: 2, name: 'big.zip', status: 'failed' } })));
+    expect(screen.getByText('Couldn\'t download big.zip.')).toBeInTheDocument();
+  });
+
+  describe('Try again on a browser that would not start', () => {
+    const failed = browserState({ run: 'error', error: 'The browser could not start.', tabs: [] });
+
+    it('sends the typed address again', async () => {
+      const b = installBrowserBridge();
+      setBrowserState(browserState({ run: 'stopped', tabs: [] }));
+      render(<BrowserPanel sessionId="s1" />);
+      const box = screen.getByRole('textbox', { name: 'Address or search' });
+      fireEvent.focus(box);
+      fireEvent.change(box, { target: { value: 'library.example.org' } });
+      b.bridge.open.mockResolvedValueOnce({ ok: false, error: 'The browser could not start.' });
+      await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
+      act(() => setBrowserState(failed));
+      // The same sentence is not repeated under the address box.
+      expect(screen.getAllByText('The browser could not start.')).toHaveLength(1);
+      b.bridge.open.mockClear();
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+      // Never stop(): that closes the browser for every chat, and another may have started it since.
+      expect(b.bridge.stop).not.toHaveBeenCalled();
+      expect(b.bridge.open.mock.calls).toEqual([[{ sessionId: 's1', address: 'library.example.org' }]]);
+    });
+
+    it('reopens the pages that were open when the browser died', async () => {
+      const b = installBrowserBridge();
+      const tab = (index: number, url: string, active = false) => ({ index, title: 'T', url, active, loading: false, canGoBack: false, canGoForward: false });
+      setBrowserState(browserState({ run: 'error', error: 'The browser stopped unexpectedly.', tabs: [tab(0, 'https://a.example/', true), tab(1, 'about:blank'), tab(2, 'https://b.example/')] }));
+      render(<BrowserPanel sessionId="s1" />);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+      expect(b.bridge.open.mock.calls.map(([r]) => r)).toEqual([
+        { sessionId: 's1', address: 'https://a.example/' },
+        { sessionId: 's1', tab: 'new' },
+        { sessionId: 's1', address: 'https://b.example/' },
+        { sessionId: 's1', tab: 'select', index: 0 },
+      ]);
+    });
+
+    it('opens a new tab when the person had asked for nothing here', async () => {
+      const b = installBrowserBridge();
+      setBrowserState(failed);
+      render(<BrowserPanel sessionId="s1" />);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+      expect(b.bridge.open.mock.calls).toEqual([[{ sessionId: 's1', tab: 'new' }]]);
+    });
+  });
+
+  describe('with no browser on the computer', () => {
+    const none = browserState({ run: 'error', errorCode: 'no-browser', error: 'No browser was found on this computer for the assistant to use.', tabs: [] });
+    const installing = (phase: 'downloading' | 'done') => browserInfo({ install: phase === 'done' ? { phase } : { phase, percent: 40 } });
+
+    it('offers the download, shows it, then opens what was typed', async () => {
+      const b = installBrowserBridge();
+      setBrowserState(browserState({ run: 'stopped', tabs: [] }));
+      render(<BrowserPanel sessionId="s1" />);
+      const box = screen.getByRole('textbox', { name: 'Address or search' });
+      fireEvent.focus(box);
+      fireEvent.change(box, { target: { value: 'library.example.org' } });
+      b.bridge.open.mockResolvedValueOnce({ ok: false, error: none.error! });
+      await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
+      act(() => setBrowserState(none));
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      b.bridge.info.mockResolvedValue(installing('downloading'));
+      b.bridge.download.mockResolvedValue(installing('downloading'));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Download' })); });
+      expect(b.bridge.download).toHaveBeenCalled();
+      act(() => setBrowserState({ ...none, downloadPercent: 40 }));
+      expect(screen.getByText('Downloading a browser for the assistant… 40%')).toBeInTheDocument();
+      b.bridge.open.mockClear();
+      b.bridge.info.mockResolvedValue(installing('done'));
+      await act(async () => { for (const [cb] of b.bridge.onInfoChanged.mock.calls) cb(); });
+      expect(b.bridge.open.mock.calls).toEqual([[{ sessionId: 's1', address: 'library.example.org' }]]);
+    });
+
+    const asking = { ...none, prompt: { kind: 'no-browser' as const, id: 'p9', message: 'YouCoded can download a browser.' } };
+    it.each([['terminal view', true, false], ['expanded', false, true]])('the assistant\'s own offer can be declined in the panel (%s)', async (_n, chatHidden, expanded) => {
+      const b = installBrowserBridge();
+      setBrowserState(asking);
+      openBrowserPane('s1');
+      if (expanded) toggleBrowserExpanded('s1');
+      render(<ChatProvider><BrowserPanel sessionId="s1" chatHidden={chatHidden} /></ChatProvider>);
+      expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(1);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Not now' })); });
+      expect(b.bridge.answer).toHaveBeenCalledWith('s1', 'p9', 'no');
+    });
+
+    it('says when the download failed and tries it again', () => {
+      const b = installBrowserBridge();
+      setBrowserState({ ...none, installError: 'ECONNRESET' });
+      render(<BrowserPanel sessionId="s1" />);
+      expect(screen.getByText('The download didn\'t finish.')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(b.bridge.download).toHaveBeenCalled();
+    });
+  });
+
+  it('shows a website\'s question with OK and Cancel and sends the answer', () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ dialog: { id: 3, message: 'Delete the draft?' } }));
+    render(<BrowserPanel sessionId="s1" />);
+    expect(screen.getByText('Delete the draft?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(b.bridge.open).toHaveBeenLastCalledWith({ sessionId: 's1', dialog: { id: 3, ok: true } });
+    act(() => setBrowserState(browserState({ dialog: { id: 4, message: 'Leave?' } })));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(b.bridge.open).toHaveBeenLastCalledWith({ sessionId: 's1', dialog: { id: 4, ok: false } });
+  });
+
+  it('keeps an address that failed, and clears the line when a page next loads', async () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState());
+    render(<BrowserPanel sessionId="s1" />);
+    const box = screen.getByRole('textbox', { name: 'Address or search' });
+    b.bridge.open.mockResolvedValueOnce({ ok: false, error: 'That address wasn\'t found. Check the spelling.' });
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'libary.example.org' } });
+    await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
+    expect(box).toHaveValue('libary.example.org');
+    const tab = browserState().tabs[0];
+    // Chrome's own error page is not a load.
+    act(() => setBrowserState(browserState({ tabs: [{ ...tab, url: 'chrome-error://chromewebdata/' }] })));
+    expect(screen.getByText('That address wasn\'t found. Check the spelling.')).toBeInTheDocument();
+    expect(box).toHaveValue('libary.example.org');
+    act(() => setBrowserState(browserState({ tabs: [{ ...tab, url: 'https://elsewhere.example/' }] })));
+    expect(screen.queryByText('That address wasn\'t found. Check the spelling.')).toBeNull();
+    expect(box).toHaveValue('https://elsewhere.example/');
+  });
+
+  it('says a page crashed, and Try again reloads it', () => {
+    const b = installBrowserBridge();
+    const tab = browserState().tabs[0];
+    setBrowserState(browserState({ tabs: [{ ...tab, crashed: true }] }));
+    render(<BrowserPanel sessionId="s1" />);
+    expect(screen.getByText('This page crashed.')).toBeInTheDocument();
+    expect(screen.queryByRole('img')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', nav: 'reload' });
+  });
+
   it('says what the browser is doing, in plain words', () => {
     expect(browserStatusWord(null)).toBe('Idle');
     expect(browserStatusWord(browserState({ busy: true }))).toBe('Working');
@@ -112,7 +268,7 @@ describe('Browser panel', () => {
     render(<BrowserPanel sessionId="s1" />);
     expect(screen.getByText('No browser was found on this computer for the assistant to use.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' })); // every retry reads "Try again" (error-notices-1#EN-Q1)
-    expect(b.bridge.stop).toHaveBeenCalled();
+    expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', tab: 'new' }); // asking again is what restarts it
   });
 
   it('with nothing open it says so, never starts a browser by itself, and offers no window to show', () => {
@@ -290,6 +446,46 @@ describe('Browser panel', () => {
     expect(pagePoint({ left: 0, top: 0, width: 800, height: 400 }, { w: 400, h: 400 }, 100, 10)).toBeNull();
   });
 
+  // AltGr and Option are how many keyboards type @ € { — as a "shortcut" the page's channel refused them.
+  it('sends AltGr and Mac Option characters as text, and keeps real shortcuts', () => {
+    const base = { ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+    const altGr = { ...base, ctrlKey: true, altKey: true };
+    expect(keyEventFor({ ...altGr, key: '@' }, false)).toEqual({ type: 'text', text: '@' });
+    expect(keyEventFor({ ...altGr, key: '€' }, false)).toEqual({ type: 'text', text: '€' });
+    expect(keyEventFor({ ...altGr, key: 'q', getModifierState: (k: string) => k === 'AltGraph' }, false)).toEqual({ type: 'text', text: 'q' });
+    expect(keyEventFor({ ...altGr, key: 't' }, false)).toEqual({ type: 'key', key: 'Control+Alt+t' });
+    expect(keyEventFor({ ...base, altKey: true, key: '@' }, true)).toEqual({ type: 'text', text: '@' });
+    expect(keyEventFor({ ...base, altKey: true, key: 'f' }, false)).toEqual({ type: 'key', key: 'Alt+f' });
+  });
+
+  it('text composed by an input method reaches the page once', () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState());
+    render(<BrowserPanel sessionId="s1" />);
+    act(() => b.pushFrame('s1'));
+    fireEvent.mouseDown(screen.getByRole('img'), { button: 0 });
+    const field = document.activeElement as HTMLTextAreaElement;
+    expect(field.tagName).toBe('TEXTAREA');
+    b.bridge.input.mockClear();
+    const escapes = vi.fn();
+    window.addEventListener('keydown', escapes);
+    fireEvent.compositionStart(field);
+    // While composing, keys are the input method's: nothing goes to the page or to the app's shortcuts.
+    fireEvent.keyDown(field, { key: 'Process', keyCode: 229 });
+    fireEvent.keyDown(field, { key: 'Escape', isComposing: true });
+    fireEvent.input(field, { target: { value: 'にほ' }, isComposing: true });
+    expect(b.bridge.input).not.toHaveBeenCalled();
+    expect(escapes).not.toHaveBeenCalled();
+    field.value = '日本';
+    fireEvent.compositionEnd(field, { data: '日本' });
+    fireEvent.input(field, { isComposing: false });
+    expect(b.bridge.input.mock.calls).toEqual([['s1', { type: 'text', text: '日本' }]]);
+    // Text put in without keys (the system's emoji picker) goes too.
+    fireEvent.input(field, { target: { value: '🙂' } });
+    expect(b.bridge.input).toHaveBeenLastCalledWith('s1', { type: 'text', text: '🙂' });
+    window.removeEventListener('keydown', escapes);
+  });
+
   it('tells the browser the picture area\'s size, so a hidden page is laid out to fit', async () => {
     const observed: Array<(e: any[]) => void> = [];
     const original = (globalThis as any).ResizeObserver;
@@ -372,6 +568,47 @@ describe('Browser panel', () => {
     expect(screen.getByText(/Working in your Chrome/)).toBeInTheDocument();
     // Its window is the person's own Chrome: there is no separate one to open.
     expect(screen.queryByRole('button', { name: /window/i })).toBeNull();
+  });
+});
+
+describe('the browser\'s question when the panel hides the chat', () => {
+  const prompt = { kind: 'site', id: 'p1', host: 'x.example', allowAlways: true, message: 'Let the assistant click on x.example?' } as const;
+  // The panel and the chat's own copy side by side, as App draws them.
+  function both(chatHidden = false) {
+    installBrowserBridge();
+    setBrowserState(browserState({ prompt }));
+    openBrowserPane('s1');
+    return render(<ChatProvider>
+      <div data-testid="chat"><BrowserAskCard sessionId="s1" /></div>
+      <div data-testid="panel"><BrowserPanel sessionId="s1" chatHidden={chatHidden} /></div>
+    </ChatProvider>);
+  }
+  const asks = (where: string) => within(screen.getByTestId(where)).queryAllByRole('button', { name: 'Yes' }).length;
+
+  it('beside the chat, only the chat asks', () => {
+    both();
+    expect([asks('chat'), asks('panel')]).toEqual([1, 0]);
+  });
+
+  it('expanded over the chat, only the panel asks', () => {
+    both();
+    act(() => toggleBrowserExpanded('s1'));
+    expect([asks('chat'), asks('panel')]).toEqual([0, 1]);
+  });
+
+  it('on a narrow screen, only the panel asks', () => {
+    const real = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q.includes('max-width'), media: q, addEventListener() {}, removeEventListener() {} })) as any;
+    try {
+      both();
+      expect([asks('chat'), asks('panel')]).toEqual([0, 1]);
+    } finally { window.matchMedia = real; }
+  });
+
+  // The chat's copy stays mounted behind the terminal, hidden with its keys off (ChatView).
+  it('in terminal view the panel asks too', () => {
+    both(true);
+    expect(asks('panel')).toBe(1);
   });
 });
 

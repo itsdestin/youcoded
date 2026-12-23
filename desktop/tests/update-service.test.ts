@@ -1061,6 +1061,24 @@ describe('launch keeps the installer when the signed-file fetch fails', () => {
     expect(kept).toBe(true);
   });
 
+  // Without the fingerprint a Linux package is refused; the administrator's side checks its copy against it.
+  it('hands the installer the fingerprint the signed release names for this file', async () => {
+    const sha256 = 'b'.repeat(64);
+    mocks.verify.mockResolvedValue({ assets: [{ name: 'package.deb', sha256 }] });
+    mocks.launch.mockResolvedValue({ success: true, quitPending: false });
+    const { kept } = await run(200);
+    expect(mocks.launch).toHaveBeenCalledWith(expect.objectContaining({ sha256 }));
+    expect(kept).toBe(true);
+  });
+
+  it('deletes the file when the installer finds it changed after the check', async () => {
+    mocks.verify.mockResolvedValue({ assets: [] });
+    mocks.launch.mockResolvedValue({ success: false, error: 'verify-failed' });
+    const { result, kept } = await run(200);
+    expect(result).toMatchObject({ success: false, error: 'verify-failed' });
+    expect(kept).toBe(false);
+  });
+
   it('still deletes the file on a real hash mismatch', async () => {
     const { result, kept } = await run(200, true);
     expect(result).toMatchObject({ success: false, error: 'verify-failed' });

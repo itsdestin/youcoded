@@ -17,6 +17,7 @@ import { AGY_INSTALL_FAILED, AGY_INSTALL_PAGE, useAgyInstall } from '../hooks/us
 import { AgyNoticeDialog } from './AgyNoticeDialog';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
 import { useEasedProgress } from '../hooks/use-eased-progress';
+import { WindowStrip } from './WindowStrip';
 
 // Hidden when main reports ChatGPT unsupported (YOUCODED_CHATGPT=0; missing = unsupported).
 // openExternal: only the host's own screen can finish the browser callback.
@@ -399,6 +400,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
       <AgyNoticeDialog className="brand-tokens" />
 
     </div>
+    <WindowStrip />
     </div>
   );
 }

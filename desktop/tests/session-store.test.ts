@@ -131,6 +131,30 @@ describe('SessionStore', () => {
     await expect(store.flushReferences('s-1', ['a1'])).resolves.toEqual({ ok: false, reason: 'persistence-failed' });
   });
 
+  it('a write that fails once or twice is tried again and the event is saved', async () => {
+    await store.create(HEADER);
+    store.retryDelaysMs = [1, 1];
+    const home = (store as any).home as NativeHome;
+    const append = vi.spyOn(home, 'appendSessionLine').mockRejectedValueOnce(new Error('EBUSY')).mockRejectedValueOnce(new Error('EBUSY'));
+    await store.append(HEADER.cwd, ev('user-message', { text: 'kept' }, 'u1') as any);
+    append.mockRestore();
+    expect(store.readEvents('s-1', HEADER.cwd)).toMatchObject([{ uuid: 'u1' }]);
+    await expect(store.flushReferences('s-1', ['u1'])).resolves.toMatchObject({ ok: true });
+  });
+
+  it('a full disk is not waited on, and after one failure later lines are not waited on either', async () => {
+    await store.create(HEADER);
+    store.retryDelaysMs = [1, 1];
+    const home = (store as any).home as NativeHome;
+    const append = vi.spyOn(home, 'appendSessionLine').mockRejectedValue(Object.assign(new Error('full'), { code: 'ENOSPC' }));
+    await expect(store.append(HEADER.cwd, ev('user-message', { text: 'a' }, 'u1') as any)).rejects.toThrow('full');
+    expect(append).toHaveBeenCalledTimes(1);
+    append.mockRejectedValue(new Error('EBUSY'));
+    await expect(store.append(HEADER.cwd, ev('user-message', { text: 'b' }, 'u2') as any)).rejects.toThrow('EBUSY');
+    expect(append).toHaveBeenCalledTimes(2);
+    append.mockRestore();
+  });
+
   it('keeps a streamed part buffered and flagged when its flush write fails', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('assistant-text', { text: 'kept', partId: 'p1' }, 'a1') as any);
@@ -168,14 +192,14 @@ describe('SessionStore', () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('session-error', {
       text: 'Key rejected', errorCode: 'openrouter-key-rejected', errorKind: 'account',
-      usage: { inputTokens: 3, outputTokens: 1 },
+      model: 'gpt-x', providerType: 'openai', usage: { inputTokens: 3, outputTokens: 1 },
       authorization: 'Bearer sk-SECRET', requestHeaders: { 'x-api-key': 'sk-SECRET' },
     }, 'e1') as any);
     const events = store.readEvents('s-1', HEADER.cwd);
     expect(events.map((e: any) => e.type)).toEqual(['session-error']);
     expect((events[0] as any).data).toEqual({
       text: 'Key rejected', errorCode: 'openrouter-key-rejected', errorKind: 'account',
-      usage: { inputTokens: 3, outputTokens: 1 },
+      model: 'gpt-x', providerType: 'openai', usage: { inputTokens: 3, outputTokens: 1 },
     });
     expect(JSON.stringify(events)).not.toContain('sk-SECRET');
   });
@@ -402,6 +426,7 @@ describe('SessionStore', () => {
     await store.append(HEADER.cwd, ev('assistant-text', { text: 'partial', partId: 'p1' }, 'a1') as any);
     (store as any).failed.add('s-1');
     const home = (store as any).home as NativeHome;
+    store.retryDelaysMs = [];
     const append = vi.spyOn(home, 'appendSessionLine').mockRejectedValueOnce(new Error('disk failed'));
     await expect(store.dispose('s-1')).rejects.toThrow('disk failed');
     append.mockRestore();

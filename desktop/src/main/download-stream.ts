@@ -34,14 +34,64 @@ export interface FetchToFileOptions {
   openWrite?: OpenWrite;
   /** Give up when nothing at all arrives for this long (a connection that died without saying so), with this sentence. The part-file stays, so a retry resumes. */
   stall?: { ms: number; message: string };
+  /** Ride out a bad connection: try again (resuming by Range) after a rejected fetch, a dropped or
+   *  silent stream, HTTP 408/429 or 5xx. One try per delay, counted since the last NEW byte. Never
+   *  after an abort, another status or a write failure. */
+  retry?: {
+    delaysMs: readonly number[];
+    /** The sentence once the tries run out. `why` is the HTTP status, or 'connection'. */
+    gaveUp(why: 'connection' | number): string;
+  };
   /** On a 416 whose total (Content-Range `*\/<total>`, else `expectedBytes`) equals the size on
    *  disk, keep the file; the caller's checksum decides. */
   keepCompleteOn416?: { expectedBytes?: number };
 }
 
+/** The model and engine downloads' limits: about a minute of tries, and a minute of silence. */
+export const DOWNLOAD_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 5_000, 10_000, 20_000, 30_000];
+export const DOWNLOAD_STALL_MS = 60_000;
+
 /** Download `url` into `dest`, resuming a partial file. Resolves with the final file
  *  size on disk (including the resumed part). Rejects with the caller's sentences. */
 export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: number }> {
+  // The furthest the file has got: a server that restarts from zero each time must still run out of tries.
+  let best = o.retry ? await sizeOf(o.dest) : 0;
+  for (let failures = 0; ; ) {
+    const attempt: Attempt = {};
+    try {
+      return await fetchOnce(o, attempt);
+    } catch (e) {
+      // The one system code a person can act on gets words; the part-file is still there.
+      if (isDiskFull(e)) throw new Error('Not enough free space to finish the download. The part already downloaded is kept.', { cause: e });
+      if (!o.retry || attempt.transient === undefined || o.signal?.aborted) throw e;
+      const size = await sizeOf(o.dest);
+      if (size > best) { best = size; failures = 0; }
+      if (failures >= o.retry.delaysMs.length) throw new Error(o.retry.gaveUp(attempt.transient), { cause: e });
+      await pause(o.retry.delaysMs[failures++], o.signal);
+    }
+  }
+}
+
+/** Node's code, or what `tar` says when it runs out. */
+export function isDiskFull(e: unknown): boolean {
+  const err = e as { code?: string; stderr?: unknown; message?: string } | null;
+  return err?.code === 'ENOSPC' || /ENOSPC|No space left on device|not enough space/i.test(`${err?.stderr ?? ''} ${err?.message ?? ''}`);
+}
+
+/** Set by an attempt that failed in a way worth trying again. */
+interface Attempt { transient?: 'connection' | number }
+
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    // An abort that came while the part-file was being measured fires no event any more.
+    if (signal?.aborted) return reject(new DOMException('Aborted', 'AbortError'));
+    const abort = () => { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')); };
+    const t = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(); }, ms);
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
+async function fetchOnce(o: FetchToFileOptions, attempt: Attempt): Promise<{ bytes: number }> {
   const { fetchImpl, url, dest, signal, errors } = o;
   const openWrite = o.openWrite ?? fs.createWriteStream;
 
@@ -53,9 +103,17 @@ export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: numbe
     };
     if (signal) init.signal = signal;
     try {
-      return await fetchImpl(url, init);
+      if (!o.stall) return await fetchImpl(url, init);
+      const answer = fetchImpl(url, init);
+      // A request we stop waiting for must not keep its connection if it answers later.
+      return await withStall(answer, o.stall).catch((e) => {
+        void answer.then((late) => late.body?.cancel()).catch(() => {}); // benign: an abandoned request has nothing left to report
+        throw e;
+      });
     } catch (e) {
-      if (!errors.network || (e instanceof Error && e.name === 'AbortError')) throw e;
+      if (e instanceof Error && e.name === 'AbortError') throw e;
+      attempt.transient = 'connection';
+      if (!errors.network) throw e;
       throw new Error(errors.network(e));
     }
   };
@@ -72,7 +130,11 @@ export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: numbe
     start = 0;
     res = await request(0);
   }
-  if (!res.ok && res.status !== 206) throw new Error(errors.http(res.status));
+  if (!res.ok && res.status !== 206) {
+    if (res.status === 408 || res.status === 429 || res.status >= 500) attempt.transient = res.status;
+    await res.body?.cancel().catch(() => {}); // benign: releasing an error page nobody reads
+    throw new Error(errors.http(res.status));
+  }
   if (start > 0 && res.status !== 206) {
     // The server ignored Range and is sending the whole file again.
     await fs.promises.rm(dest, { force: true });
@@ -94,7 +156,10 @@ export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: numbe
       if (streamError) throw streamError;
       // A cancel must break the loop even if fetch ignores the signal.
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-      const { done, value } = await (o.stall ? withStall(reader.read(), o.stall) : reader.read());
+      const { done, value } = await (o.stall ? withStall(reader.read(), o.stall) : reader.read()).catch((e: unknown) => {
+        if (!streamError) attempt.transient = 'connection'; // the line dropped; a failed write is not this
+        throw e;
+      });
       if (done) break;
       received += value.byteLength;
       await new Promise<void>((resolve, reject) => ws.write(value, (err) => (err ? reject(err) : resolve())));
@@ -103,7 +168,7 @@ export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: numbe
     }
     o.onProgress?.(received, total);
   } finally {
-    const released = reader.cancel().catch(() => {}); // release the body on every exit path
+    const released = reader.cancel().catch(() => {}); // benign: releasing the body on every exit path; the download's own error is already on its way
     if (!o.stall) await released; // WHY not awaited with a stall limit: a dead connection may never answer the cancel either
     await new Promise<void>((resolve) => ws.end(() => resolve()));
   }

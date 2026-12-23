@@ -32,6 +32,12 @@ export function plainMessage(e: unknown, fallback = 'Something went wrong.'): st
   return text.replace(ELECTRON_WRAPPER, '') || fallback;
 }
 
+/** "Couldn't <what>." with the computer's own reason when it gave one. */
+export function withReason(what: string, e: unknown): string {
+  const why = plainMessage(e, '');
+  return why ? `Couldn't ${what}: ${why}` : `Couldn't ${what}.`;
+}
+
 /** True when the failure means "not allowed / no such feature here", not "tried and failed":
 *  never a "Couldn't …" notice. */
 export function isUnsupportedHere(e: unknown): boolean {

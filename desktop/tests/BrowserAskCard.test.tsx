@@ -134,4 +134,20 @@ describe('Browser ask card', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
     expect(b.bridge.answer).toHaveBeenCalledWith('s1', 'p5', 'allow_chat');
   });
+
+  it('a download that fails says so where its progress was, with Try again', () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ downloadPercent: 12 }));
+    render(<ChatProvider><BrowserAskCard sessionId="s1" /></ChatProvider>);
+    act(() => setBrowserState(browserState({ downloadPercent: null, installError: 'ECONNRESET' })));
+    expect(screen.getByText('The download didn\'t finish.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(b.bridge.download).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    expect(screen.queryByText('The download didn\'t finish.')).toBeNull();
+    // A chat that never showed this download stays quiet about it.
+    cleanup();
+    render(<ChatProvider><BrowserAskCard sessionId="s1" /></ChatProvider>);
+    expect(screen.queryByText('The download didn\'t finish.')).toBeNull();
+  });
 });
