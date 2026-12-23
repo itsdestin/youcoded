@@ -99,7 +99,7 @@ export interface AssistantTurn {
 /** Endings where the task is not done and the chat offers Keep going: the step limit, the spending pause, a
  *  reply cut off at its length limit, thinking that used the whole allowance, an empty reply. */
 export function canKeepGoing(reason: string | null | undefined): boolean {
-  return reason === 'max_steps' || reason === 'spend_limit' || reason === 'max_tokens' || reason === 'thinking_exhausted' || reason === 'empty_response';
+  return reason === 'max_steps' || reason === 'spend_limit' || reason === 'max_tokens' || reason === 'thinking_exhausted' || reason === 'empty_response' || reason === 'error';
 }
 
 export function abnormalStopReason(reason: string | null | undefined): boolean {

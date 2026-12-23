@@ -4066,6 +4066,16 @@ describe('HarnessSession recovers from a reply cut off at the output limit', () 
     expect(JSON.stringify(rebuilt[1].content)).toContain('First half second half.');
   });
 
+  it('a complete answer ending with an odd finish value is a normal end; an error flag is kept', async () => {
+    for (const [finish, expected] of [['other', 'end_turn'], ['unknown', 'end_turn'], ['error', 'error']] as const) {
+      const model = playing([], stream(...textChunks('a', 'All done.'), finishChunk(finish as any)));
+      const session = new HarnessSession(makeOpts({ tools: [], decide: async () => ALLOW, contextLength: 128_000 }), async () => model as any);
+      const events = collect(session);
+      await session.send('go');
+      expect((events.filter(e => e.type === 'turn-complete').at(-1) as any).data.stopReason, finish).toBe(expected);
+    }
+  });
+
   it('stops recovering after two attempts — the turn ends with the truncation footer as before', async () => {
     const prompts: any[] = [];
     const cut = () => stream(...textChunks(`t${prompts.length}`, 'more'), finishChunk('length'));

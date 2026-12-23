@@ -290,7 +290,9 @@ function mapStopReason(finishReason: string | undefined): string {
     case 'stop': return 'end_turn';
     case 'length': return 'max_tokens';
     case 'content-filter': return 'refusal';
-    default: return finishReason ?? 'unknown';
+    // Some servers send these for complete answers (an empty step is caught before this).
+    case 'other': case 'unknown': case undefined: return 'end_turn';
+    default: return finishReason;
   }
 }
 
