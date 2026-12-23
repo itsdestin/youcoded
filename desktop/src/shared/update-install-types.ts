@@ -18,6 +18,7 @@ export type UpdateInstallErrorCode =
   | 'verify-failed'         // manifest/hash/size/version mismatch — corrupt download, retry once
   | 'older-than-installed'  // a validly signed release older than one this computer already ran — not retried
   | 'signature-invalid'     // manifest signature didn't verify — do NOT retry, do NOT offer browser
+  | 'unconfirmed'           // the release's signed file couldn't be fetched: nothing checked, the download is kept
   | 'not-supported';        // Android stub's universal error
 
 export interface UpdateDownloadResult {

@@ -201,27 +201,19 @@ function SignedOutBody({
   signInPending: boolean;
   startSignIn: () => Promise<void>;
 }) {
-  // Sign-in failures (poll timeout, network) show inline.
-  const [signInError, setSignInError] = useState<string | null>(null);
+  // From the context: startSignIn never rejects, so a local catch would never hear of a failure.
+  const { signInError, cancelSignIn } = useAccount();
   return (
     <div className={`${CARD_LEVEL_1} p-3 space-y-2.5`}>
       <p className="text-xs text-fg-2">
         One account, using your GitHub profile — for the marketplace, games, and syncing with friends.
       </p>
       {/* "Sign in to YouCoded": the account is YouCoded's; GitHub is only the login method. */}
-      <Button
-        onClick={() => {
-          setSignInError(null);
-          startSignIn().catch((e) =>
-            setSignInError(e instanceof Error ? e.message : 'sign-in failed'),
-          );
-        }}
-        disabled={signInPending}
-        className="w-full"
-      >
+      <Button onClick={() => { void startSignIn(); }} disabled={signInPending} className="w-full">
         {signInPending ? 'Signing in…' : 'Sign in to YouCoded'}
       </Button>
-      {signInError && <FieldError as="p">{signInError}</FieldError>}
+      {signInPending && <Button variant="secondary" className="w-full" onClick={cancelSignIn}>Cancel</Button>}
+      {signInError && !signInPending && <FieldError as="p">{signInError} Try again.</FieldError>}
     </div>
   );
 }

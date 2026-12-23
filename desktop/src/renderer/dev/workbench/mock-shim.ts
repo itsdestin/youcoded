@@ -11,6 +11,8 @@ import {
 } from '../../../shared/capabilities';
 import { createNamingPreview } from './naming-preview';
 import { createBrowserMock } from './browser-mock';
+import { createAutomationsMock } from './automations-mock';
+import { createPageShareMock } from './page-share-mock';
 import { mockMediaInfo, mockMediaRead } from './fixtures/media/media-mock';
 import { createAlertsMock } from './mock/alerts';
 import { createContext } from './mock/context';
@@ -54,7 +56,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   const { artifacts, project, folders, fs, git, chatsearch } = filesMocks;
   const { syncSpaces, sync, remote } = syncMocks;
   const { session, permissions, detach, tags, windowNs } = sessionsMocks;
-  const { native, on, specialists, summarySubs, modes } = liveMocks;
+  const { native, on, specialists, linkedAgents, summarySubs, modes } = liveMocks;
   const { defaults, firstRun, shell, buddy, perfMock, update, devMock } = systemMocks;
   const { providers, models, engine } = modelsMocks;
   const { theme, appearance, skills, marketplace, integrations } = marketMocks;
@@ -86,7 +88,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       saveClipboardImage: async () => '/home/you/uploads/pasted-image.png',
     } } : {}),
     session, providers, permissions, models, engine, defaults, native, detach, tags, on, theme, firstRun, alerts: createAlertsMock(),
-    artifacts, syncSpaces, sync, project, account, social, appearance, specialists, shell,
+    artifacts, syncSpaces, sync, project, account, social, appearance, specialists, linkedAgents, shell,
     // Only the buddy chat view: it draws every dot from main's merged summary; the main window computes its
     // own.
     ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'buddy-chat' ? { attention: { presence: () => {}, getSummary: async () => {
@@ -98,6 +100,10 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, antigravity, openrouter, claudeCode, network, search, performance: perfMock,
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
     pages: createPagesMock(activeScenario),
+    // The built-in Automations page's fake (automations-mock.ts).
+    automations: createAutomationsMock(activeScenario),
+    // Pages sharing: every pageshare:* channel answers with sample states (page-share-mock.ts).
+    pageShare: createPageShareMock(),
     office: createOfficeMock(activeScenario === 'empty'),
     docComments: createDocCommentsMock(activeScenario === 'empty'),
     // Mirrors main/media/wiring.ts's shapes. Open / View in folder / Save as answer {ok:true}.
@@ -127,11 +133,13 @@ export function createMockShim(store: MockStore): Window['claude'] {
   const bridge: Record<string, unknown> = {
     // The workbench answers `capabilities` as the host it is filming would (remote, Android, or desktop);
     // the conservative defaults describe an old host.
-    capabilities: isRemoteMode() ? { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: true, nativeSessions: true, chatgptAccount: true }
+    capabilities: isRemoteMode() ? { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: true, nativeSessions: true, chatgptAccount: true, pageFiles: true }
       : getPlatform() === 'android'
         // `?pages=0`: the iPhone's first App Store version, without Pages.
         ? { ...ANDROID_LOCAL_CAPABILITIES, ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('pages') === '0' ? { pages: false } : {}) }
-        : { ...DESKTOP_WINDOW_CAPABILITIES },
+        // WHY wall: false: the workbench is an ordinary browser tab with no `ycwall:` address, so its pages and
+        // previews keep their in-page frames.
+        : { ...DESKTOP_WINDOW_CAPABILITIES, wall: false },
     protocolVersion: PROTOCOL_VERSION,
     devLabel: 'Session Naming · Workbench',
     sessionNaming: createNamingPreview((id, title) => {

@@ -314,6 +314,20 @@ describe('session:create — an Antigravity chat and the first-use notice', () =
   });
 });
 
+describe('session:create — a terminal from a window', () => {
+  it('is rebuilt on the computer: the window names a folder and a program id, never a command', async () => {
+    const { createSession, assignSession } = await runSessionCreate({
+      provider: 'shell', cwd: '/tmp', name: 'New Session', skipPermissions: false, startWith: 'hermes', initialCommand: 'rm -rf ~',
+    });
+    const made = createSession.mock.calls[0][0];
+    expect(made).toMatchObject({ provider: 'shell', cwd: '/tmp', name: 'Hermes', skipPermissions: false });
+    expect(typeof made.shellToken).toBe('symbol');
+    expect(made.startCommand).toMatch(/hermes/);
+    expect(made).not.toHaveProperty('initialCommand');
+    expect(assignSession).toHaveBeenCalledWith('native-session-under-test', 2);
+  });
+});
+
 describe('session:create — assignSession must precede the SESSION_CREATED forward', () => {
   it('the ownership fixture starts no background provider persistence', async () => {
     const writes = vi.spyOn(NativeHome.prototype, 'mutateJson');

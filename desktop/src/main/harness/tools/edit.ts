@@ -7,6 +7,7 @@ import { defineTool } from './registry';
 import { canonicalize, resolveP } from './guards';
 import { fingerprintOf } from './file-fingerprint';
 import { withPathLock } from './path-lock';
+import { officeOverwriteRefusal } from '../office-text';
 import { log } from '../../logger';
 import type { DiffJob } from './diff-worker';
 import type { ToolContext, ToolResultPayload } from './types';
@@ -86,13 +87,22 @@ function plainHunks(hunks: StructuredPatchHunk[]): StructuredPatchHunk[] {
 /** Preserve the original line endings and BOM. Write's overwrite uses the same rule. */
 export function preserveFormat(original: string, edited: string): string {
   const hasBom = original.charCodeAt(0) === 0xfeff;
-  const crlf = original.includes('\r\n');
+  // By majority: one stray CRLF must not turn every line of a Unix file into CRLF.
+  const pairs = original.split('\r\n').length - 1;
+  const crlf = pairs > original.split('\n').length - 1 - pairs;
   let out = edited;
   // A CRLF file stays uniformly CRLF: normalize to LF first, then expand, so a
   // new_string carrying \r\n cannot leave mixed endings.
   if (crlf) out = out.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n');
   if (hasBom && out.charCodeAt(0) !== 0xfeff) out = '﻿' + out;
   return out;
+}
+
+/** Keeps what is about to be replaced, so the person can put it back. A failure never stops the write. */
+export async function keepBefore(ctx: ToolContext, abs: string, before: Buffer, after: string): Promise<void> {
+  if (!ctx.services?.fileVersions || before.equals(Buffer.from(after, 'utf8'))) return;
+  await ctx.services.fileVersions.keep(abs, before, ctx.sessionId)
+    .catch((e) => log('WARN', 'FileVersions', 'keeping a copy failed', { error: String(e) }));
 }
 
 // ── Normalised fallback for "old_string not found" ────────────────────────
@@ -197,6 +207,8 @@ export const EditTool = defineTool({
 async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): Promise<ToolResultPayload> {
     const abs = resolveP(args.file_path, ctx.cwd);
     const canonical = canonicalize(args.file_path, ctx.cwd);
+    const office = await officeOverwriteRefusal(abs);
+    if (office) return { text: `Edit rejected: ${args.file_path} ${office}`, isError: true };
     // Read-before-edit gate: the single rule that prevents blind overwrites.
     const readFingerprint = ctx.readRegistry.get(canonical);
     if (readFingerprint === undefined) {
@@ -251,6 +263,7 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
       const edited = lfBody.slice(0, span.start) + args.new_string + lfBody.slice(span.end);
       if (edited === lfBody) return nothingChanged(args.file_path);
       const final = preserveFormat(original, edited);
+      await keepBefore(ctx, abs, originalBuf, final);
       await fs.promises.writeFile(abs, final);
       ctx.readRegistry.set(canonical, fingerprintOf(final)); // our own write stays "read"
       return { text: `Edited ${args.file_path}. ${NORMALISED_MATCH_NOTE}`, structuredPatch: await diffHunks(lfBody, edited, args.file_path) };
@@ -269,6 +282,7 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
     // A no-op edit (identical output) says so in the text and skips the write.
     if (edited === lfBody) return nothingChanged(args.file_path);
     const final = preserveFormat(original, edited);
+    await keepBefore(ctx, abs, originalBuf, final);
     await fs.promises.writeFile(abs, final);
     ctx.readRegistry.set(canonical, fingerprintOf(final)); // our own write stays "read"
     // WHY compared after the write: it can take seconds, and nothing may change the file between the check and the write.

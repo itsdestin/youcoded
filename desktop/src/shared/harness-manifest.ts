@@ -23,7 +23,7 @@ export interface HarnessManifest {
 
 export const NATIVE_TOOL_NAMES = [
   'Read', 'Write', 'Edit', 'Bash', 'BashOutput', 'KillShell', 'Glob', 'Grep',
-  'WebFetch', 'WebSearch', 'TodoWrite', 'AskUserQuestion', 'SendUserFile', 'SendUserLink',
+  'WebFetch', 'WebSearch', 'TodoWrite', 'AskUserQuestion', 'SendUserFile', 'SendUserLink', 'ProposeAutomation',
   // The document-comment tools, always attached.
   'ReadFileComments', 'ReplyToComment', 'ResolveComment', 'ReopenComment', 'AddComment', 'MoveComment',
 ] as const;
@@ -34,6 +34,8 @@ export const NATIVE_TOOL_NAMES = [
  *  profile.canDelegate and not itself a specialist child. */
 export const CONDITIONAL_TOOL_NAMES = [
   'Skill', 'Task', 'ModelSearch',
+  // Root chats, while an outside agent is switched on (tools/linked-agent.ts).
+  'AskAgent',
   // The main assistant on a model that does not run on this computer (tools/notify-user.ts).
   'NotifyUser',
   // Browser: only when the desktop host injects the service, root sessions, profiles without the simplified presentation.

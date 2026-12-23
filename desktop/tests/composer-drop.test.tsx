@@ -1,0 +1,63 @@
+// @vitest-environment jsdom
+// Dragging onto the message box: files attach (by path on the computer, by upload in a browser); anything else is
+// left to the text box.
+import '@testing-library/jest-dom/vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
+import { ChatProvider } from '../src/renderer/state/chat-context';
+import { SkillProvider } from '../src/renderer/state/skill-context';
+import InputBar from '../src/renderer/components/InputBar';
+import { flushRecoveryDrafts } from '../src/renderer/state/draft-recovery';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
+
+let dialog: Record<string, unknown>;
+beforeEach(() => {
+  flushRecoveryDrafts(); sessionStorage.clear();
+  Object.defineProperty(window, 'localStorage', { value: queueBrowserStorage(), configurable: true });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  dialog = {};
+  (window as any).claude = {
+    dialog,
+    session: { sendInput: vi.fn() },
+    skills: { list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]), getChips: vi.fn().mockResolvedValue([]), getCuratedDefaults: vi.fn().mockResolvedValue([]) },
+  };
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const composer = (id: string) => <ChatProvider><SkillProvider><InputBar sessionId={id} provider="native" /></SkillProvider></ChatProvider>;
+const box = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+const fileDrag = (files: File[]) => ({ dataTransfer: { types: ['Files'], files } });
+
+describe('dropping on the message box', () => {
+  it('in a browser uploads the dropped file and attaches it to the chat it was dropped on', async () => {
+    let done!: (p: string) => void;
+    dialog.uploadFile = vi.fn(() => new Promise<string>((r) => { done = r; }));
+    const view = render(composer('drop-a'));
+    await act(async () => { fireEvent.drop(box(), fileDrag([new File(['x'], 'photo.png')])); });
+    view.rerender(composer('drop-b'));
+    await act(async () => { done('/u/1-photo.png'); });
+    expect(screen.queryByText('1-photo.png')).toBeNull();
+    view.rerender(composer('drop-a'));
+    expect(screen.getByText('1-photo.png')).toBeInTheDocument();
+  });
+
+  it('takes a file dropped on the conversation, not only on the box', async () => {
+    dialog.pathForFile = (f: File) => `/home/u/${f.name}`;
+    render(<div data-chat-drop><p>conversation</p>{composer('drop-area')}</div>);
+    const drag = fileDrag([new File(['x'], 'notes.md')]);
+    // Cancelled, or a browser would open the file and leave the app.
+    expect(fireEvent.dragOver(screen.getByText('conversation'), drag)).toBe(false);
+    await act(async () => { fireEvent.drop(screen.getByText('conversation'), drag); });
+    expect(screen.getByText('notes.md')).toBeInTheDocument();
+  });
+
+  it('leaves dragged text to the text box', () => {
+    render(composer('drop-text'));
+    const text = { dataTransfer: { types: ['text/plain'], files: [] } };
+    // fireEvent answers false when something called preventDefault, which cancels the browser's own insertion.
+    expect(fireEvent.dragOver(box(), text)).toBe(true);
+    expect(fireEvent.drop(box(), text)).toBe(true);
+    expect(fireEvent.dragOver(box(), fileDrag([]))).toBe(false);
+  });
+});
