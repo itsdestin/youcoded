@@ -156,6 +156,7 @@ import { deferredScreen } from './components/deferred-screen';
 import { markScreensReady, useScreensReady } from './state/screens-ready';
 import { announce } from './utils/announce';
 import FloatingNotices from './components/FloatingNotices';
+import { ThemePreviewBar } from './components/ThemePreviewBar';
 import HostFilePicker from './components/HostFilePicker';
 import { showRoutineToast, showNeedsYou, closeNeedsYou } from './state/floating-notices';
 import { plainMessage, withReason } from './utils/ipc-error';
@@ -178,7 +179,7 @@ import { forgetNativeStartup } from './state/native-startup-store';
 
 /** Remote access batch 2: where a phone's copy of the conversation stands. */
 type ConversationStatus = 'reconnecting' | 'restoring' | 'incomplete' | 'complete';
-import { ThemeProvider } from './state/theme-context';
+import { ThemeProvider, noteThemeBuild } from './state/theme-context';
 import { SkillProvider } from './state/skill-context';
 import { AccountProvider } from './state/account-context';
 import HandlePrompt from './components/HandlePrompt';
@@ -2715,6 +2716,7 @@ function AppInner() {
         onRunCommand={(command) => {
           // The command runs in the chat, which Settings would cover.
           closeSettings();
+          noteThemeBuild(command);
           if (!sessionId) {
             // With no chat open, the theme builder opens the new-chat dialog with the command waiting.
             if (command.startsWith('/theme-builder')) { setPageCreate(THEME_NEW_CHAT); return; }
@@ -2919,6 +2921,7 @@ function AppInner() {
       )}
       <StartupNotices />
       <FloatingNotices />
+      <ThemePreviewBar />
       <HostFilePicker />
       {/* "Report bug" on a model switch that failed twice (memoWhileClosed would be overkill: it renders nothing while closed). */}
       {modelReportOpen && <BugReportPopup open onClose={() => setModelReportOpen(false)} context={{ surface: 'Model switch' }} />}

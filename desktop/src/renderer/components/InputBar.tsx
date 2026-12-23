@@ -51,6 +51,7 @@ import { SEND_HELD_BACK, commandNeedsEmptyBox } from '../utils/notice-words';
 // Central slash-command router. All /-prefixed messages flow through here
 // so interception is consistent between typed input and drawer selection.
 import { dispatchSlashCommand, type ViewMode } from '../state/slash-command-dispatcher';
+import { noteThemeBuild } from '../state/theme-context';
 import { runNativeSlashAction, routeSlashResult } from '../state/native-slash-actions';
 import { isAgyUsageCard, isAppCommandInAgyChat } from '../state/agy-slash-commands';
 import type { UsageSnapshot } from '../state/chat-types';
@@ -920,6 +921,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         onToast?.(NOT_CONNECTED_DRAFT_KEPT);
         return false;
       }
+
+      noteThemeBuild(message);
 
       // Route slash commands through the central dispatcher BEFORE attachment
       // merging so the intercept sees the pristine command text (not "file.txt /clear").

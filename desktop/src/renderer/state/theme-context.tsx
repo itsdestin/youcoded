@@ -3,7 +3,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 
 import { validateTheme } from '../themes/theme-validator';
 import { applyThemeToDom, applyThemeFont, buildBackgroundStyle, buildPatternStyle } from '../themes/theme-engine';
-import { getCapabilities } from '../platform';
+import { getCapabilities, isRemoteMode } from '../platform';
 import type { ThemeDefinition, LoadedTheme } from '../themes/theme-types';
 import { bumpAssetVersion, resolveAllAssetPaths } from '../themes/theme-asset-resolver';
 import { defaultCycleFor, defaultThemeFor, guessThemeDefault, parseThemeDefault, THEME_DEFAULT_MIRROR_KEY, type ThemeDefaultKind } from '../../shared/theme-default';
@@ -113,10 +113,27 @@ const PREVIEW_SLUG = '_preview';
 // launch. The preview's next change clears it.
 const PREVIEW_DISMISSED_KEY = 'youcoded-preview-dismissed';
 
+// A preview shows only where its theme is being built: the computer's own window, or a phone or browser
+// that sent the build from here. The preview folder lives on the computer and every screen hears of it.
+const BUILDING_HERE_KEY = 'youcoded-theme-build-here';
+/** Call with any command or message this screen sends. */
+export function noteThemeBuild(sent: string): void {
+  if (!sent.startsWith('/theme-builder')) return;
+  try { sessionStorage.setItem(BUILDING_HERE_KEY, '1'); } catch { /* benign: this screen just keeps its own theme */ }
+}
+function previewShowsHere(): boolean {
+  if (!isRemoteMode()) return true;
+  try { return sessionStorage.getItem(BUILDING_HERE_KEY) === '1'; } catch { return false; }
+}
+
 interface ThemeContextValue {
   theme: string;
   setTheme: (slug: string) => void;
   cycleTheme: () => void;
+  /** A theme preview is on screen and has not been answered with Keep. */
+  previewing: boolean;
+  keepPreview: () => void;
+  undoPreview: () => void;
   cycleList: string[];
   setCycleList: (list: string[]) => void;
   font: string;
@@ -165,6 +182,7 @@ export interface UnreadableTheme { slug: string; name: string; reason: string }
 
 const ThemeContext = createContext<ThemeContextValue>({
   theme: DEFAULT_THEME, setTheme: () => {}, cycleTheme: () => {},
+  previewing: false, keepPreview: () => {}, undoPreview: () => {},
   cycleList: DEFAULT_CYCLE, setCycleList: () => {},
   font: DEFAULT_FONT_FAMILY,
   reducedEffects: false, setReducedEffects: () => {},
@@ -575,12 +593,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const [prePreviewSlug, setPrePreviewSlug] = useState<string | null>(null);
 
+  // Keep lasts until the preview changes again.
+  const [previewKept, setPreviewKept] = useState(false);
+
   // A _preview folder that existed before launch gets no add event, so switch to it once.
   // Never persisted.
   useEffect(() => {
     if (!userThemesLoaded) return;
     if (activeSlug === PREVIEW_SLUG) return; // shouldn't be stored, but guard
-    if (!userThemes.some(t => t.slug === PREVIEW_SLUG) || getStored(PREVIEW_DISMISSED_KEY, '') === '1') return;
+    if (!userThemes.some(t => t.slug === PREVIEW_SLUG) || getStored(PREVIEW_DISMISSED_KEY, '') === '1' || !previewShowsHere()) return;
     setPrePreviewSlug(p => p ?? activeSlug);
     setActiveSlug(PREVIEW_SLUG);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -617,6 +638,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
           if (slug === PREVIEW_SLUG) {
             try { localStorage.removeItem(PREVIEW_DISMISSED_KEY); } catch {}
+            setPreviewKept(false);
+            if (!previewShowsHere()) return;
             // Auto-switch to preview theme, remembering previous
             setActiveSlug(prev => {
               // Each takeover: a theme picked since the last preview is the one to return to.
@@ -793,6 +816,18 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     };
   }, [flushLookWrite]);
 
+  const keepPreview = useCallback(() => setPreviewKept(true), []);
+  const undoPreview = useCallback(() => {
+    const back = prePreviewSlug ?? installDefaultRef.current;
+    setPrePreviewSlug(null);
+    if (!isRemoteMode()) { setTheme(back); return; }
+    // A preview is never saved, so leaving it on a phone must not rewrite the computer's choice.
+    selectionGeneration.current++;
+    setActiveSlug(back);
+    try { localStorage.setItem(PREVIEW_DISMISSED_KEY, '1'); } catch {}
+  }, [prePreviewSlug, setTheme]);
+  const previewing = activeSlug === PREVIEW_SLUG && !previewKept;
+
   const cycleTheme = useCallback(() => {
     // Cycling is a newer choice than an in-flight peer read.
     selectionGeneration.current++;
@@ -825,6 +860,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo(() => ({
     theme: activeSlug, setTheme, cycleTheme,
+    previewing, keepPreview, undoPreview,
     cycleList, setCycleList, font,
     reducedEffects, setReducedEffects, pagesSeeThrough, setPagesSeeThrough, themeApplied,
     showTimestamps, setShowTimestamps,
@@ -835,7 +871,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     gamePaneWidth, setGamePaneWidth, resetGamePaneWidth, applyGameDefaultWidth,
     allThemes, activeTheme, bgStyle, patternStyle,
     lookOverrides, setLookOverrides, reloadUserThemes, unreadableThemes,
-  }), [activeSlug, setTheme, cycleTheme, cycleList, setCycleList, font,
+  }), [activeSlug, setTheme, cycleTheme, previewing, keepPreview, undoPreview, cycleList, setCycleList, font,
        reducedEffects, setReducedEffects, pagesSeeThrough, setPagesSeeThrough, themeApplied, showTimestamps, setShowTimestamps,
        showTurnMetadata, setShowTurnMetadata,
        showDeletedArtifacts, setShowDeletedArtifacts,
