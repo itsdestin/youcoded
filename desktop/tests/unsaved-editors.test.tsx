@@ -39,7 +39,7 @@ describe('unsaved edits', () => {
 
   it('a parked draft holds its name until it is applied — a failed restore keeps it parked', () => {
     const { office } = bridge();
-    stashDraft('k', { draft: 'x', mtimeMs: null, name: 'plan.txt' });
+    stashDraft('k', { draft: 'x', mtimeMs: null, name: 'plan.txt', path: '/p/plan.txt' });
     expect(office.setOtherUnsaved).toHaveBeenLastCalledWith(['plan.txt']);
     expect(takeDraft('k')?.draft).toBe('x');
     expect(takeDraft('k')).toBeUndefined(); // one consumer at a time
@@ -340,14 +340,14 @@ describe('saving a parked draft (the editor\'s own save path)', () => {
   };
   it('saves with the draft\'s token and clears the draft on success', async () => {
     const save = withSave({ ok: true, mtimeMs: 2 });
-    stashDraft(draftKey('/p', 'notes.md'), { draft: 'new text', mtimeMs: 1, name: 'notes.md' });
+    stashDraft(draftKey('/p', 'notes.md'), { draft: 'new text', mtimeMs: 1, name: 'notes.md', path: '/p/notes.md' });
     await expect(saveParkedDraft({ ...base, baseMtimeMs: 1 })).resolves.toEqual({ ok: true });
     expect(save).toHaveBeenCalledWith('/p', 'p', 'p', 'notes.md', 'new text', 's1', { baseMtimeMs: 1 });
     expect(takeDraft(draftKey('/p', 'notes.md'))).toBeUndefined();
   });
   it('reports a conflict, and a failure with its reason; the draft stays', async () => {
     withSave({ ok: false, error: 'conflict' });
-    stashDraft(draftKey('/p', 'notes.md'), { draft: 'new text', mtimeMs: 1, name: 'notes.md' });
+    stashDraft(draftKey('/p', 'notes.md'), { draft: 'new text', mtimeMs: 1, name: 'notes.md', path: '/p/notes.md' });
     await expect(saveParkedDraft({ ...base, baseMtimeMs: 1 })).resolves.toEqual({ conflict: true });
     withSave({ ok: false, error: 'disk-full' });
     const r = await saveParkedDraft({ ...base, baseMtimeMs: 1 });

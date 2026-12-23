@@ -194,6 +194,18 @@ describe('edit and save guards', () => {
       expect(save.mock.calls[0][6]).toMatchObject({ baseMtimeMs: 7 });
     });
 
+    it('says a recovered draft is older than the file, and does not save over it unasked', async () => {
+      const first = mountView({ artifact: { id: 'stale-edit', kind: 'internal', path: 'notes.md' } as any });
+      await act(async () => { first.ref.current!.startEdit(); });
+      fireEvent.change(first.utils.container.querySelector('textarea')!, { target: { value: 'my old draft' } });
+      first.utils.unmount();
+      const second = mountView({ artifact: { id: 'stale-edit', kind: 'internal', path: 'notes.md' } as any, content: 'changed since' });
+      await waitFor(() => expect(second.ref.current!.editing).toBe(true));
+      expect(second.utils.getByText(/changed on disk while you were editing/i)).toBeTruthy();
+      await act(async () => { expect(await second.ref.current!.saveEdit()).toBe(false); });
+      expect(save).not.toHaveBeenCalled();
+    });
+
     it('round-trips the mtime token captured at startEdit into the save', async () => {
       const { ref } = mountView();
       await act(async () => { ref.current!.startEdit(); });

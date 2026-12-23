@@ -2,7 +2,7 @@ import { remotePlaceHost } from './remote-place';
 import { isRemoteMode } from '../platform';
 
 /** `conversation`: which saved conversation a message box draft belongs to, as the chat's own id does not outlive the app. */
-interface RecoveryDraft { text: string; attachments?: string[]; mtimeMs?: number | null; name?: string; conversation?: string }
+interface RecoveryDraft { text: string; attachments?: string[]; mtimeMs?: number | null; base?: string; name?: string; conversation?: string }
 const PREFIX = 'youcoded-draft-v1:';
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const MAX_CHARS = 2_250_000; // below the usual 5 MiB UTF-16 storage quota
@@ -39,6 +39,7 @@ function valid(value: unknown): value is RecoveryDraft {
   return typeof d.text === 'string'
     && (d.attachments === undefined || (Array.isArray(d.attachments) && d.attachments.length <= 100 && d.attachments.every((p) => typeof p === 'string')))
     && (d.mtimeMs === undefined || d.mtimeMs === null || (typeof d.mtimeMs === 'number' && Number.isFinite(d.mtimeMs)))
+    && (d.base === undefined || typeof d.base === 'string')
     && (d.name === undefined || typeof d.name === 'string')
     && (d.conversation === undefined || typeof d.conversation === 'string');
 }

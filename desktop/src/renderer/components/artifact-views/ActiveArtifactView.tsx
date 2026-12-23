@@ -37,7 +37,7 @@ import { useNarrowByRef } from '../../hooks/use-container-narrow';
 import { useArtifactSelectorOptional, useArtifactDispatchOptional } from '../../state/ArtifactContext';
 
 import { openEditorSearch, revealLineIn } from './cm/editor-registry';
-import { draftKey, stashDraft, takeDraft, clearDraft, settleDraft, rememberDraft } from './draft-store';
+import { draftKey, stashDraft, takeDraft, clearDraft, settleDraft, rememberDraft, fingerprint } from './draft-store';
 import { ScreenMark } from '../../shoot-mode';
 import { isOfficeEditable } from '../office/office-files';
 import { useOfficeAvailable } from '../office/office-availability';
@@ -253,6 +253,8 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   const mtimeRef = useMemo(() => ({ current: null as number | null }), [artifact.id, projectRoot, artifact.path]);
   // WHY: a watcher may read newer disk metadata; recovery must keep the draft's original base.
   const recoveryBaseRef = useMemo(() => ({ current: null as number | null }), [artifact.id, projectRoot, artifact.path]);
+  // Set only for a restored draft whose file has changed since: it stays flagged until the person decides.
+  const staleBaseRef = useMemo(() => ({ current: null as string | null }), [artifact.id, projectRoot, artifact.path]);
   const rootRef = useRef<HTMLDivElement>(null);
   // Mirrors for the unmount stash, which must read CURRENT values. The host clears content
   // before committing a selection switch, so each selection (and path, for a same-ID rename)
@@ -274,6 +276,17 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   const pendingRestoreRef = useRef<ReturnType<typeof takeDraft>>(undefined);
   const firstRunRef = useRef(true);
 
+  // A restored draft goes back into the editor, with the conflict notice if the file is no longer the one it was typed over.
+  const applyDraft = (pending: NonNullable<ReturnType<typeof takeDraft>>, disk: string) => {
+    setDraft(toLf(pending.draft));
+    mtimeRef.current = pending.mtimeMs;
+    recoveryBaseRef.current = pending.mtimeMs;
+    const changed = pending.base !== undefined && pending.base !== fingerprint(toLf(disk)) && toLf(pending.draft) !== toLf(disk);
+    staleBaseRef.current = changed ? pending.base! : null;
+    if (changed) setConflict({ disk });
+    setEditing(true);
+  };
+
   // Reset draft when content reloads from disk (e.g. artifact selection changes)
   useEffect(() => {
     setDraft(base ?? '');
@@ -284,10 +297,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     // hidden Edit button.
     if (pending && content !== null && canEditArtifact(contentInfo, content, tier)) {
       pendingRestoreRef.current = undefined;
-      setDraft(toLf(pending.draft));
-      mtimeRef.current = pending.mtimeMs;
-      recoveryBaseRef.current = pending.mtimeMs;
-      setEditing(true);
+      applyDraft(pending, content);
       settleDraft(draftKey(projectRoot, artifact.id), true); // back in the editor
     } else if (pending && content !== null) {
       // Can't be edited any more: the draft stays parked (and listed), never dropped.
@@ -314,10 +324,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       if (pending && stateRef.current.content !== null
           && canEditArtifact(stateRef.current.contentInfo, stateRef.current.content, tier)) {
         pendingRestoreRef.current = undefined;
-        setDraft(toLf(pending.draft));
-        mtimeRef.current = pending.mtimeMs;
-      recoveryBaseRef.current = pending.mtimeMs;
-        setEditing(true);
+        applyDraft(pending, stateRef.current.content);
         settleDraft(key, true);
       }
     }
@@ -333,7 +340,10 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
         const baseMtimeMs = recoveryBaseRef.current;
         const resolvedPath = cur.contentInfo?.resolvedPath ?? null;
         stashDraft(key, {
-          draft: draftText, mtimeMs: baseMtimeMs, name: artifact.path.split(/[\\/]/).pop() || artifact.path,
+          draft: draftText, mtimeMs: baseMtimeMs,
+          path: resolvedPath ?? absoluteArtifactPath(projectRoot, artifact),
+          base: staleBaseRef.current ?? fingerprint(toLf(cur.content)),
+          name: artifact.path.split(/[\\/]/).pop() || artifact.path,
           available: () => draftFileStatus(projectRoot, artifact),
           save: (o) => saveParkedDraft({ projectRoot, projectId, projectName, artifact, sessionId, draft: fileText, baseMtimeMs, resolvedPath, ...o }),
         });
@@ -348,8 +358,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     setDraft(value);
     const key = draftKey(projectRoot, artifact.id);
     if (value === base) clearDraft(key);
-    else rememberDraft(key, { draft: value, mtimeMs: recoveryBaseRef.current, name: artifact.path.split(/[\\/]/).pop() });
-  }, [projectRoot, artifact.id, artifact.path, base]);
+    else rememberDraft(key, { draft: value, mtimeMs: recoveryBaseRef.current, path: absolutePath,
+      base: staleBaseRef.current ?? (base === null ? undefined : fingerprint(base)), name: artifact.path.split(/[\\/]/).pop() });
+  }, [projectRoot, artifact.id, artifact.path, absolutePath, base]);
   // A ref, so the watcher subscribes once per file instead of on every keystroke, and still
   // sees the current dirty state when a disk reply arrives.
   // "Load the whole file" is remembered for this file: every later read asks for all of it, or a
@@ -431,7 +442,8 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
         recoveryBaseRef.current = res.mtimeMs;
         const cur = stateRef.current;
         if (cur.editing && cur.content !== null && cur.draft !== toLf(cur.content)) {
-          rememberDraft(draftKey(projectRoot, artifact.id), { draft: cur.draft, mtimeMs: res.mtimeMs, name: artifact.path.split(/[\\/]/).pop() });
+          rememberDraft(draftKey(projectRoot, artifact.id), { draft: cur.draft, mtimeMs: res.mtimeMs, path: absolutePath,
+            base: fingerprint(toLf(cur.content)), name: artifact.path.split(/[\\/]/).pop() });
         }
       }
       if (onDiskRead) onDiskRead(res);
@@ -440,6 +452,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       if (res.truncated || res.olderEncoding) setEditing(false);
     }).catch(() => { /* stale content + no token — save falls back to unguarded */ });
     setEditing(true);
+    staleBaseRef.current = null;
     setConflict(null);
     setSaveError(null);
   }, [office, tier, absolutePath, projectRoot, artifact.id, content, contentInfo, onContentChange, onDiskRead]);
