@@ -23,9 +23,17 @@ describe('a model without tools', () => {
     [404, 'No endpoints found that support tool use. To learn more about provider routing, visit: https://openrouter.ai/docs'],
     [400, '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'],
     [500, 'tools param requires --jinja flag'],
+    [400, 'Tool calling is not supported for this model'],
   ])('reads a %i refusal and does not retry it unchanged', (status, message) => {
     expect(isToolsRefusal(refusal(status, message))).toBe(true);
     expect(classifyFailure(refusal(status, message)).kind).toBe('unknown');
+  });
+
+  it.each([
+    'Parallel tool calls are not supported for this model.',
+    'Built-in tools are not supported with this model.',
+  ])('a refusal of one feature does not take every tool away: %s', (message) => {
+    expect(isToolsRefusal(refusal(400, message))).toBe(false);
   });
 
   it('leaves other failures alone', () => {

@@ -127,8 +127,10 @@ export class NoInternetError extends Error {
   constructor(readonly cause: unknown) { super('No internet connection.'); this.name = 'NoInternetError'; }
 }
 
-// "This model cannot take tools", in the words of Ollama, OpenRouter, vLLM and llama.cpp without --jinja.
-const TOOLS_REFUSED = /does not support tools|no endpoints found that support tool use|tool choice requires --enable-auto-tool-choice|tools param requires --jinja|tool(?:s| use| calling| calls?) (?:is|are) not supported/i;
+// "This model cannot take tools", in the words of Ollama, OpenRouter, vLLM and llama.cpp without --jinja. The bare
+// "tools are not supported" form must open its sentence: "Parallel tool calls ..." / "Built-in tools ..." refuse one
+// feature, and matching them would take every tool away from a model that has them.
+const TOOLS_REFUSED = /does not support tools|no endpoints found that support tool use|tool choice requires --enable-auto-tool-choice|tools param requires --jinja|(?:^|[.:;]\s+|function calling (?:and |or )?)tool(?:s| use| calling| calls?) (?:is|are) not supported/i;
 
 /** Did the provider refuse the request only because it offered tools? The session then asks again without them. */
 export function isToolsRefusal(error: unknown): boolean {
