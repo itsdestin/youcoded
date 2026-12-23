@@ -1,4 +1,5 @@
 import { isUnsupportedHere } from './ipc-error';
+import { closeNeedsYouKey } from '../state/floating-notices';
 // A one-line notice from anywhere to the app's one <Toast>, by window event (App subscribes).
 export const APP_NOTICE_EVENT = 'youcoded:notice';
 
@@ -12,6 +13,8 @@ export interface AppNoticeDetail {
   untilClosed?: boolean;
   /** Red dot (a failure). */
   tone?: 'default' | 'error';
+  /** With `untilClosed`: what it is about (floating-notices.ts). */
+  key?: string;
 }
 
 export function announce(message: string, opts: Omit<AppNoticeDetail, 'message'> = {}): void {
@@ -29,9 +32,17 @@ export function announceFailed(what: string, cause?: unknown): void {
   announce(`Couldn't ${what}.`, { durationMs: 5000 });
 }
 
-/** A refused note: the field goes back to the old words, so the typed ones stay here until saved or dismissed. */
-export function announceNoteNotSaved(cause: unknown, again: () => void): void {
+const noteKey = (chatId: string): string => `note:${chatId}`;
+
+/** A refused note: the field goes back to the old words, so the typed ones stay here until saved or dismissed.
+ *  One notice per chat, holding the latest words. */
+export function announceNoteNotSaved(chatId: string, cause: unknown, again: () => void): void {
   if (isUnsupportedHere(cause)) { announceFailed('save the note', cause); return; }
   console.warn('[app] couldn\'t save the note:', cause instanceof Error ? cause.message : cause);
-  announce("Couldn't save the note.", { untilClosed: true, action: { label: 'Try again', onClick: again } });
+  announce("Couldn't save the note.", { key: noteKey(chatId), untilClosed: true, action: { label: 'Try again', onClick: again } });
+}
+
+/** A later save worked: an older "Try again" must not put its words back over it. */
+export function announceNoteSaved(chatId: string): void {
+  closeNeedsYouKey(noteKey(chatId));
 }

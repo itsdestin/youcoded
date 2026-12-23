@@ -18,7 +18,7 @@ describe('createSessionNamingOps', () => {
   const ops = createSessionNamingOps({
     topicDir,
     runtime: { sessionNamer: { invalidate }, queueTitle: (_k: string, run: () => unknown) => run() } as any,
-    storeIdOf: (id: string) => ({ desk: 'claude-id', lost: null } as Record<string, string | null>)[id] ?? null,
+    storeIdOf: (id: string) => ({ desk: 'claude-id', lost: null, 'a/../b': 'a/../b' } as Record<string, string | null>)[id] ?? null,
     onRenamed,
   });
 
@@ -33,6 +33,12 @@ describe('createSessionNamingOps', () => {
   it('writes the typed name to Claude Code’s topic file', async () => {
     await ops.rename('desk', 'Chemistry');
     expect(fs.readFileSync(path.join(topicDir, 'topic-claude-id'), 'utf8')).toBe('Chemistry\n');
+  });
+
+  it('writes no file for an id that is not a plain name', async () => {
+    const before = fs.readdirSync(topicDir);
+    await ops.rename('a/../b', 'Chemistry');
+    expect(fs.readdirSync(topicDir)).toEqual(before);
   });
 
   it('saves nothing for a chat that ended before it was saved', async () => {

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
-import { announceFailed, announceNoteNotSaved } from '../utils/announce';
+import { announceFailed, announceNoteNotSaved, announceNoteSaved } from '../utils/announce';
 import { memoWhileClosed } from './memo-while-closed';
 import { createPortal } from 'react-dom';
 import { Scrim, OverlayPanel, CONTENT_Z } from './overlays/Overlay';
@@ -935,10 +935,11 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     const apply = (text: string) => editSessions((list) =>
       list.map((s) => s.sessionId === sessionId ? { ...s, note: text } : s));
     apply(note);
-    const failed = (cause: unknown) => { apply(prev); announceNoteNotSaved(cause, () => { void saveNote(sessionId, note); }); };
+    const failed = (cause: unknown) => { apply(prev); announceNoteNotSaved(sessionId, cause, () => { void saveNote(sessionId, note); }); };
     try {
       const res: any = await window.claude.session.setNote(sessionId, note);
       if (res && res.ok === false) failed(res);
+      else announceNoteSaved(sessionId);
     } catch (e) { failed(e); }
   };
 

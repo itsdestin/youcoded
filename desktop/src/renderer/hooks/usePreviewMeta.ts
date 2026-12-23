@@ -1,7 +1,7 @@
 // Tags + note for a PREVIEWED (past) conversation in SessionDrawer. Optimistic apply, revert
 // on refusal or throw, as ResumeBrowser does.
 import { useEffect, useState, useRef } from 'react';
-import { announceFailed, announceNoteNotSaved } from '../utils/announce';
+import { announceFailed, announceNoteNotSaved, announceNoteSaved } from '../utils/announce';
 import { plainMessage } from '../utils/ipc-error';
 import type { SessionFlagName } from '../../shared/types';
 
@@ -88,11 +88,12 @@ export function usePreviewMeta(id: string | null): PreviewMetaApi {
 
   const writeNote = async (target: string, note: string, prevNote: string) => {
     const apply = (text: string) => redraw(target, (s) => ({ ...s, note: text }));
-    const failed = (cause: unknown) => { apply(prevNote); announceNoteNotSaved(cause, () => { void writeNote(target, note, prevNote); }); };
+    const failed = (cause: unknown) => { apply(prevNote); announceNoteNotSaved(target, cause, () => { void writeNote(target, note, prevNote); }); };
     apply(note);
     try {
       const res: any = await window.claude.session.setNote(target, note);
       if (res && res.ok === false) failed(res);
+      else announceNoteSaved(target);
     } catch (e) { failed(e); }
   };
 

@@ -65,6 +65,7 @@ export function createSessionNamingOps({ runtime, storeIdOf, onRenamed, topicDir
 
   // Without this the status line keeps the old automatic name: it never reads the app's store.
   const writeTopic = async (claudeId: string, name: string) => {
+    if (!/^[\w-]+$/.test(claudeId)) return; // the id comes from a screen and becomes a file name
     try {
       await fs.promises.mkdir(topicDir, { recursive: true });
       await fs.promises.writeFile(path.join(topicDir, `topic-${claudeId}`), `${name}\n`);
