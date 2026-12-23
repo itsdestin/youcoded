@@ -30,7 +30,6 @@ function sampleDraft(): AutomationSummary {
     tools: [
       { id: 'd-read', label: 'Read this page’s information', source: 'Money', mode: 'allow' },
       { id: 'd-note', label: 'Write a note on this page', source: 'Money', mode: 'allow' },
-      { id: 'd-notify', label: 'Send you a notification', source: 'YouCoded', mode: 'allow' },
     ],
     whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new',
     unlisted: { sites: 'never', commands: 'never' }, devices: [{ id: 'here', name: 'This computer', here: true, runs: true }],
