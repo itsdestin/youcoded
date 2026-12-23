@@ -8,6 +8,7 @@ import https from 'https';
 import { log } from './logger';
 import { withoutInheritedSession } from './inherited-session-env';
 import { sha256Hex } from './file-digest';
+import { findAdminProgram, PKEXEC } from './admin-program';
 
 // Strips ANSI escapes so the login URL regex survives the CLI's styled PTY output.
 function stripAnsi(s: string): string {
@@ -185,7 +186,7 @@ async function installPortableGit(): Promise<void> {
   applyWindowsUserToolsToEnv();
 }
 
-/** First match wins; `test` is the binary whose presence picks the row. */
+/** First match wins; `test` is the program that picks the row, run by that full path (admin-program.ts). */
 const LINUX_GIT_INSTALLERS: ReadonlyArray<{ test: string; args: string[]; manual: string }> = [
   // WHY the lock timeout: a new Ubuntu runs its own updates at first boot and would fail this at once.
   { test: '/usr/bin/apt-get', args: ['apt-get', 'install', '-y', '-o', 'DPkg::Lock::Timeout=120', 'git'], manual: 'sudo apt install git' },
@@ -203,14 +204,15 @@ async function installGitLinux(): Promise<string | null> {
     '  Fedora / RHEL:    sudo dnf install git\n' +
     '  Arch:             sudo pacman -S git';
   let spec: (typeof LINUX_GIT_INSTALLERS)[number] | undefined;
+  let program: string | null = null;
   for (const s of LINUX_GIT_INSTALLERS) {
-    if (await pathExists(s.test)) { spec = s; break; }
+    program = await findAdminProgram([s.test]);
+    if (program) { spec = s; break; }
   }
-  const pkexec = '/usr/bin/pkexec';
-  if (!spec || !(await pathExists(pkexec))) return manualAll;
+  if (!spec || !program || !(await pathExists(PKEXEC))) return manualAll;
   try {
     // Ten minutes: a person has to answer the password dialog.
-    await runCommand(pkexec, spec.args, { timeout: 600_000 });
+    await runCommand(PKEXEC, [program, ...spec.args.slice(1)], { timeout: 600_000 });
     return null;
   } catch (err) {
     // 126 = dialog dismissed or refused; anything else = the install failed.
