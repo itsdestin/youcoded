@@ -225,7 +225,7 @@ export function basicNameFrom(firstMessage: string): string {
     .replace(/^[#>\s]*[#>][#>\s]*/, '')
     .replace(/[*`]/g, '')
     // Underscores only where they format: `frost_date` keeps its own.
-    .replace(/(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])/g, '')
+    .replace(/(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (!collapsed) return '';

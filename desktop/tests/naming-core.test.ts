@@ -161,6 +161,7 @@ describe('name cleaning', () => {
 
   it('keeps underscores inside words, and drops the ones that only format', () => {
     expect(basicNameFrom('rename frost_date in my_garden_plan')).toBe('Rename frost_date in my_garden_plan');
+    expect(basicNameFrom('rename café_menu')).toBe('Rename café_menu');
     expect(basicNameFrom('make the _second_ part __shorter__')).toBe('Make the second part shorter');
   });
 

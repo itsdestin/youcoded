@@ -339,6 +339,16 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   useOfficeEditScreen(editRef, (id) => dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: id }), allArtifacts.map((a) => a.id));
   const [editState, setEditState] = useState<{ isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean }>({ isEditable: false, editing: false });
   const [commentsState, setCommentsState] = useState<CommentsHeaderState>({ available: false, active: false, count: 0, paneVisible: false, actionsRight: 8, actionsWidth: 240, paneLeft: 256, actionsBottom: 36 });
+  // The floating buttons stand on the strip under the file, which can wrap onto more lines.
+  const [footerEl, setFooterEl] = useState<HTMLDivElement | null>(null);
+  const [footerHeight, setFooterHeight] = useState(0);
+  useEffect(() => {
+    if (!footerEl || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setFooterHeight(footerEl.offsetHeight));
+    ro.observe(footerEl);
+    return () => ro.disconnect();
+  }, [footerEl]);
+  const floatBottom = Math.max(36, footerHeight);
   // Entering Comments mode folds the file list away however it was entered
   // (the Comments button, clicking a highlight, a sent pill) — the floating
   // comment actions share Edit's hide-while-the-list-is-open rule, so with the
@@ -1193,8 +1203,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                 <div
                   inert={!(editState.editing || !showList)}
                   // WHY bottom in style: the iPhone keyboard covered Save/Cancel while editing (it reports its height as
-                  // --kb-offset); lift the row by it. 2.25rem is the old bottom-9.
-                  style={{ bottom: 'calc(2.25rem + var(--kb-offset, 0px))' }}
+                  // --kb-offset); lift the row by it.
+                  style={{ bottom: `calc(${floatBottom}px + var(--kb-offset, 0px))` }}
                   className={`absolute inset-x-0 z-20 pointer-events-none origin-bottom-right transition-all duration-200 ${
                     editState.editing || !showList ? 'opacity-100 scale-100' : 'opacity-0 scale-90'
                   }`}
@@ -1205,12 +1215,12 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   {/* In Comments mode: 16px clear of the comment pane's measured left edge. */}
                   <div
                     className="absolute bottom-0 flex items-center gap-2"
-                    // bottom: the wrapper sits at bottom-9 (36px); in Comments
+                    // bottom: the wrapper sits at floatBottom; in Comments
                     // mode this row's bottom edge matches the floating comment
                     // actions' measured bottom, so the two rows line up.
                     style={{
                       right: commentsState.paneVisible ? commentsState.paneLeft + 16 : 16,
-                      bottom: commentsState.paneVisible ? commentsState.actionsBottom - 36 : 0,
+                      bottom: commentsState.paneVisible ? commentsState.actionsBottom - floatBottom : 0,
                     }}
                   >
                   {commentsState.available && !editState.editing && (
@@ -1264,7 +1274,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
               )}
               {/* Metadata strip at the bottom of the DOC column, so it shares the document's width. */}
               {/* Wraps: beside the file list this column is narrow, and Review changes was pushed off the window. */}
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-1 text-2xs text-fg-muted whitespace-nowrap border-t border-edge-dim bg-well shrink-0">
+              <div ref={setFooterEl} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-1 text-2xs text-fg-muted whitespace-nowrap border-t border-edge-dim bg-well shrink-0">
                 {/* WHY: status shown as a word, not a ●◐○ glyph (user-disliked — see dislikes-status-glyphs memory). */}
                 <span>{statusWord}</span>
                 <span className="text-fg-faint">·</span>
