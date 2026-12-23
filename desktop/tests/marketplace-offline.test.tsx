@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // With no internet the marketplace still shows what was saved, so Install must not look (or act) as if it works.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import InstallFavoriteCorner from '../src/renderer/components/marketplace/InstallFavoriteCorner';
