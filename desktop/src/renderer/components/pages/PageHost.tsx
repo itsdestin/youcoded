@@ -745,6 +745,12 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // Removing the permission makes the page ask again, and that card asks for a new key.
   // It would also forget where the person said their device is, so that is kept for the card.
   const [keptAddresses, setKeptAddresses] = useState<Record<string, Record<string, string>>>({});
+  // Once allowed again it is dropped: a later ask must not offer an address older than the allowed one.
+  useEffect(() => {
+    const kept = pageId === null ? undefined : keptAddresses[pageId];
+    if (!kept || !summary?.connections?.some((c) => c.id in kept && c.approved && !c.keyRefused)) return;
+    setKeptAddresses(({ [pageId as string]: _done, ...rest }) => rest);
+  }, [keptAddresses, pageId, summary]);
   const askForNewKey = () => {
     if (pageId === null || !refusedKey) return;
     if (refusedKey.kind === 'device') setKeptAddresses((all) => ({ ...all, [pageId]: { ...all[pageId], [refusedKey.id]: refusedKey.address } }));

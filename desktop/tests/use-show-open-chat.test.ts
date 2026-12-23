@@ -26,4 +26,10 @@ describe('showing an open chat', () => {
     expect(r.focusAndSwitch).toHaveBeenCalledWith({ windowId: 7, sessionId: 'theirs' });
     expect(r.select).not.toHaveBeenCalled();
   });
+  it('does nothing for a chat no window holds any more', () => {
+    const r = run('closed');
+    expect(r.elsewhere).toBe(true);
+    expect(r.select).not.toHaveBeenCalled();
+    expect(r.focusAndSwitch).not.toHaveBeenCalled();
+  });
 });

@@ -149,6 +149,16 @@ describe('a saved key that was refused', () => {
     await settle();
     view.rerender(host('a'));
     await waitFor(() => expect(view.getByLabelText(/Where your Home hub is/)).toHaveValue('192.168.1.77:8123'));
+    // Allowed again somewhere else, then taken back in settings: the older address is not offered again.
+    now = device('192.168.1.90:8123', true);
+    delete (now.connections![0] as { keyRefused?: true }).keyRefused;
+    list(now);
+    view.rerender(host('a'));
+    await settle();
+    now = device('192.168.1.50:8123', false);
+    list(now);
+    view.rerender(host('a'));
+    await waitFor(() => expect(view.getByLabelText(/Where your Home hub is/)).toHaveValue('192.168.1.50:8123'));
   });
 });
 
