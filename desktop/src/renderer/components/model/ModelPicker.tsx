@@ -383,6 +383,7 @@ export default function ModelPicker({
       if ((e as { code?: unknown } | null)?.code === 'REMOTE_UNSUPPORTED') {
         setRefreshUnsupported(true);
         setRefreshState({ kind: 'idle' });
+        setReload((n) => n + 1);
         return;
       }
       // Which source failed is unknown here: never invent one.
@@ -570,6 +571,18 @@ export default function ModelPicker({
     () => includeNative && providers.some((p) => p.ready && p.type !== 'local-engine' && !catalog.some((c) => c.providerId === p.id)),
     [providers, catalog, includeNative],
   );
+
+  // Only the computer's own connection check may blame the connection.
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    if (!open || anyPickable || !keySavedNoModels) return;
+    let cancelled = false;
+    void Promise.resolve(window.claude?.network?.check?.()).then(
+      (r: { online?: boolean } | undefined) => { if (!cancelled) setOffline(r?.online === false); },
+      () => { if (!cancelled) setOffline(false); },
+    );
+    return () => { cancelled = true; };
+  }, [open, anyPickable, keySavedNoModels, reload]);
 
   /** Ready or not, so the filter chips can reach a greyed source. */
   const listedProviders = useMemo(
@@ -869,11 +882,12 @@ export default function ModelPicker({
                       <p className="text-xs text-fg-muted leading-relaxed">These models can only be chosen on your computer.</p>
                     </div>
                   )}
-                  {/* A ready provider with no models (offline setup): the key is saved, the list needs the internet. */}
+                  {/* A ready provider with no models: the key is saved, the list did not arrive. */}
                   {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && keySavedNoModels && (
                     <div className="px-4 py-4 text-center space-y-2.5">
-                      <p className="text-xs text-fg-muted leading-relaxed">Your provider is saved, but its list of models could not be loaded. Models load when you are back online.</p>
-                      <Button variant="secondary" size="sm" onClick={() => setReload((n) => n + 1)}>Try again</Button>
+                      <p className="text-xs text-fg-muted leading-relaxed">Your provider is saved, but its list of models could not be loaded.{offline ? ' Models load when you are back online.' : ''}</p>
+                      <Button variant="secondary" size="sm" disabled={refreshState.kind === 'running'}
+                        onClick={() => { if (canRefresh) void refreshModelList(); else setReload((n) => n + 1); }}>Try again</Button>
                     </div>
                   )}
                   {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && !keySavedNoModels && (
@@ -911,8 +925,8 @@ export default function ModelPicker({
                   {/* Rendered only while rows remain, so the observer is torn down once the list is whole. */}
                   {hasMore && <div ref={sentinelRef} aria-hidden className="h-px" />}
 
-                  {/* Freeform providers only while searching; they cannot be favourited. */}
-                  {searching && freeformProviders
+                  {/* Freeform providers while searching, or when they are the only way to pick; they cannot be favourited. */}
+                  {(searching || !anyPickable) && freeformProviders
                     .filter((p) => !sources.size || sources.has(p.id))
                     .filter((p) => matchesQuery(q, p.label) || !rows.length)
                     .map((p) => (

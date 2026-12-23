@@ -115,7 +115,8 @@ describe('the update chip pulse', () => {
   it('stops under Reduce visual effects, keeping the chip (deck Q-6)', async () => {
     const fs = await import('node:fs');
     const motion = fs.readFileSync('src/renderer/styles/motion.css', 'utf8');
-    expect(motion).toMatch(/html\[data-reduced-effects\] \.update-chip-glow \{ animation: none !important; \}/);
-    expect(fs.readFileSync('src/renderer/components/StatusBar.tsx', 'utf8')).toMatch(/'update-chip-glow [^']*animate-\[version-glow/);
+    expect(motion).toMatch(/html\[data-reduced-effects\] \.update-chip-glow::before \{ display: none; \}/);
+    expect(fs.readFileSync('src/renderer/styles/globals.css', 'utf8')).toMatch(/\.update-chip-glow::before \{[^}]*animation: version-glow/);
+    expect(fs.readFileSync('src/renderer/components/StatusBar.tsx', 'utf8')).toMatch(/'update-chip-glow /);
   });
 });
