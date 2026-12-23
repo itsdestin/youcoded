@@ -57,6 +57,7 @@ import { startOffice } from './office/office-boot';
 import { WALL_SCHEME_PRIVILEGES, registerWallProtocol } from './wall/wall-protocol';
 import { getWallRegistry } from './wall/wall-registry';
 import { getOfficeSessions, quitOfficeSessions } from './office/office-session-registry';
+import { flushOfficeComments } from './office/office-comments';
 import { refuseCloseForUnsaved, refuseQuitForUnsaved, watchUnsavedEdits } from './unsaved-quit';
 import { syncJournals } from './office/office-journal-sync';
 import { createCloseGate } from './window-close-gate';
@@ -808,7 +809,7 @@ async function runShutdown(): Promise<void> {
     new Promise<void>((r) => setTimeout(r, 1_000)),
   ]).catch(() => {});
   // Office: a save mid-translation finishes (≤5 s), then the temp base goes; unsaved edits stay in their recovery journals. Awaited last.
-  const officeQuit = shutdownStep('Office', quitOfficeSessions);
+  const officeQuit = shutdownStep('Office', () => quitOfficeSessions().then(() => flushOfficeComments()));
   const browserStopped = shutdownStep('browser', stopBrowserSupport);
   // Awaited before app.quit(), or the model engine outlives the app and holds its port.
   const engineStopped = shutdownStep('runtime', () => cleanupIpcHandlers?.());
@@ -839,6 +840,9 @@ async function runShutdown(): Promise<void> {
     Promise.allSettled([updatePrepared, engineStopped, chatgptDisposed, syncStopped, officeQuit, browserStopped, socialStopped, sessionsStopped, hooksStopped, remoteStopped]),
     new Promise<void>((r) => setTimeout(r, 6_000)),
   ]);
+  // Office's own caps (saves 5 s, recovery 1 s, then waiting comments 3 s) add up past that race, which would cut
+  // the comments off after a slow save. Each step is capped, so this wait is bounded.
+  await officeQuit;
 }
 
 // One teardown path: route through before-quit.

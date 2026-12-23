@@ -33,13 +33,13 @@ export function createTranscriptPager({ nativeHost, agy, transcriptWatcher, sess
     const idleBeforeRead = nativeHost.isLive(sessionId) && nativeHost.isIdle(sessionId);
     let nativePage: Awaited<ReturnType<typeof nativeHost.getHistoryPageAsync>>;
     // A file that exists but cannot be read says `unresolved` (retry), never an empty beginning.
-    try { nativePage = await nativeHost.getHistoryPageAsync(sessionId, beforeCursor ? beforeCursor.offset : null); }
+    try { nativePage = await nativeHost.getHistoryPageAsync(sessionId, beforeCursor ? beforeCursor.offset : null, beforeCursor?.path?.startsWith('native-bytes:')); }
     catch { return { ...empty, unresolved: true }; }
     if (nativePage !== null) {
       return {
         events: nativePage.events,
-        // `offset` is an array index for these; the screen treats the cursor as opaque.
-        cursor: nativePage.hasMore ? { path: `native:${sessionId}`, offset: nativePage.nextIndex!, sizeAtRead: 0 } : null,
+        // `offset` is a byte position or an array index (the path says which); the screen treats the cursor as opaque.
+        cursor: nativePage.hasMore ? { path: `${nativePage.byBytes ? 'native-bytes' : 'native'}:${sessionId}`, offset: nativePage.nextIndex!, sizeAtRead: 0 } : null,
         hasMore: nativePage.hasMore,
         reconcileInterrupted: shouldReconcileNativePage({ nativeIdle: idleBeforeRead && nativeHost.isIdle(sessionId), olderPage: !!beforeCursor }),
       };

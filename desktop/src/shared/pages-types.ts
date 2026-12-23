@@ -393,6 +393,8 @@ export type PageConnectionStatus = PageConnection & {
   folder?: string;
   /** `files` at `remember` level: the files remembered so far, by display name. */
   remembered?: Array<{ id: string; name: string }>;
+  /** `program`, not yet allowed: why this computer cannot run it (nothing installed that starts it). */
+  cannotRun?: string;
 };
 
 /** Freshness of a connected page, shown in the band. `at` is null before the first successful update. */

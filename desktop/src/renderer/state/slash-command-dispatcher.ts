@@ -71,6 +71,8 @@ export const runsWithoutConnection = (raw: string, hasFigures: () => boolean = (
   return SCREEN_ONLY.has(command) && (!USAGE_CARD.has(command) || hasFigures());
 };
 const USAGE_CARD: ReadonlySet<string> = new Set(['/cost', '/usage']);
+/** The commands the switch below carries out itself. */
+const BUILT_INS: ReadonlySet<string> = new Set([...SCREEN_ONLY, '/compact', '/clear', '/reset', '/new']);
 
 /** Route a slash command. */
 export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
@@ -85,8 +87,8 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
     return { handled: false };
   }
 
-  // Command lowercased; args keep their case.
-  const spaceIdx = trimmed.indexOf(' ');
+  // Command lowercased; args keep their case. Any space ends the word: a new line after it starts the args.
+  const spaceIdx = trimmed.search(/\s/);
   const cmd = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
   const args = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1);
 
@@ -96,6 +98,11 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
   if (cmd.includes('/', 1)) {
     return { handled: false };
   }
+
+  // A built-in command is one only when a space, or nothing, follows it: "/clear" on its own line above more text is a
+  // message, and running it would throw the rest away. A skill takes the following lines as its arguments (default).
+  const ownLine = spaceIdx !== -1 && trimmed[spaceIdx] !== ' ';
+  if (ownLine && BUILT_INS.has(cmd)) return { handled: false };
 
   switch (cmd) {
     case '/compact': {
@@ -266,7 +273,8 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
       // so an installed skill can never shadow a built-in.
       const skill = cmd.slice(1);
       if (!skill) return { handled: false };
-      return { handled: false, nativeAction: { kind: 'invoke-skill', skill, ...(args ? { args } : {}) } };
+      // trimStart: a name followed by a blank line would otherwise start the arguments with empty lines.
+      return { handled: false, nativeAction: { kind: 'invoke-skill', skill, ...(args ? { args: args.trimStart() } : {}) } };
     }
   }
 }

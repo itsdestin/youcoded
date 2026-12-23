@@ -6,8 +6,7 @@
   },
   "main/artifacts/artifact-store.ts": {
     "seedSharedSidecar": 1,
-    "repairRelativeExternals": 1,
-    "renameArtifact": 1
+    "repairRelativeExternals": 1
   },
   "main/artifacts/cas-write.ts": {
     "acquireLock": 1,
@@ -115,7 +114,7 @@
     "run": 1
   },
   "main/chatsearch-index/index-service.ts": {
-    "refreshFromLiveState": 2
+    "refreshFromLiveState": 1
   },
   "main/chatsearch-index/index-store.ts": {
     "acquireBuildLock": 1
@@ -310,9 +309,6 @@
     "isFileOpenElsewhere": 1,
     "writeFileMutation": 2
   },
-  "main/download-stream.ts": {
-    "fetchToFile": 1
-  },
   "main/electron-platform.ts": {
     "sendSyncEventToWindows": 1
   },
@@ -485,9 +481,6 @@
     "realPath": 1,
     "finish": 2,
     "execute": 1
-  },
-  "main/harness/tools/glob.ts": {
-    "walk": 1
   },
   "main/harness/tools/grep.ts": {
     "execute": 1
@@ -1164,7 +1157,7 @@
     "ChatView": 1
   },
   "renderer/components/ConnectGithubModal.tsx": {
-    "ConnectGithubModal": 3
+    "ConnectGithubModal": 1
   },
   "renderer/components/ConnectToDesktop.tsx": {
     "ConnectToDesktopButton": 2
@@ -1174,9 +1167,6 @@
   },
   "renderer/components/DeliverablesCard.tsx": {
     "SentLinkTile": 1
-  },
-  "renderer/components/EngineCard.tsx": {
-    "copyCommand": 1
   },
   "renderer/components/FolderSwitcher.tsx": {
     "FolderSwitcher": 1
@@ -1196,9 +1186,7 @@
   "renderer/components/ModelProviderBlocks.tsx": {
     "onBack": 1,
     "OpenRouterBlock": 2,
-    "startSignIn": 1,
-    "retest": 1,
-    "cancelSignIn": 1
+    "retest": 1
   },
   "renderer/components/PerformancePopup.tsx": {
     "handleRestart": 1
@@ -1240,14 +1228,11 @@
     "useBackupActions": 1
   },
   "renderer/components/SyncMainBackup.tsx": {
-    "useMainBackup": 3
+    "useMainBackup": 2
   },
   "renderer/components/SyncPanel.tsx": {
     "SyncSection": 1,
     "SyncPopup": 2
-  },
-  "renderer/components/SyncSetupWizard.tsx": {
-    "PrereqCheckStep": 1
   },
   "renderer/components/TerminalView.tsx": {
     "fitAndSync": 1,
@@ -1255,9 +1240,6 @@
   },
   "renderer/components/ToolCard.tsx": {
     "<top-level>": 1
-  },
-  "renderer/components/UpdatePanel.tsx": {
-    "UpdatePanel": 1
   },
   "renderer/components/artifact-views/ActiveArtifactView.tsx": {
     "<top-level>": 3
@@ -1279,10 +1261,9 @@
   },
   "renderer/components/browser/BrowserPanel.tsx": {
     "stop": 1,
-    "<top-level>": 2,
-    "run": 1,
+    "<top-level>": 1,
     "load": 1,
-    "BrowserPanel": 3
+    "BrowserPanel": 2
   },
   "renderer/components/buddy/BuddyMascot.tsx": {
     "BuddyMascot": 2,
@@ -1331,9 +1312,6 @@
   "renderer/components/marketplace/FeedbackSection.tsx": {
     "FeedbackSection": 1
   },
-  "renderer/components/marketplace/IntegrationDetailOverlay.tsx": {
-    "copy": 1
-  },
   "renderer/components/marketplace/MarketplaceCard.tsx": {
     "install": 2,
     "MarketplaceCard": 1
@@ -1357,9 +1335,6 @@
     "<top-level>": 3,
     "canSaveCopy": 1,
     "answerRecoverOffer": 1
-  },
-  "renderer/components/office/OfficeFileList.tsx": {
-    "copyPath": 1
   },
   "renderer/components/office/office-store.ts": {
     "reloadAfterOfficeSave": 1,
@@ -1410,20 +1385,17 @@
     "saveProgramSize": 1
   },
   "renderer/components/terminal-key-handler.ts": {
-    "createTerminalKeyHandler": 2
+    "createTerminalKeyHandler": 1
   },
   "renderer/components/terminal-webgl.ts": {
     "releaseWebgl": 1,
     "loseWebglContext": 1
   },
-  "renderer/components/tool-views/ToolBody.tsx": {
-    "handle": 1
-  },
   "renderer/components/use-phone-about.ts": {
     "usePhoneAbout": 1
   },
   "renderer/components/use-remote-access.tsx": {
-    "useRemoteAccess": 4
+    "useRemoteAccess": 3
   },
   "renderer/dev/workbench/CompareView.tsx": {
     "writePicks": 1
@@ -1541,14 +1513,12 @@
     "doRefresh": 1
   },
   "renderer/state/conversation-queue-actions.ts": {
-    "cancel": 1,
     "sendNow": 1
   },
   "renderer/state/desktop-place.ts": {
     "writeDesktopPlace": 1
   },
   "renderer/state/doc-comments-store.ts": {
-    "hydrate": 1,
     "subscribeKey": 2
   },
   "renderer/state/draft-recovery.ts": {

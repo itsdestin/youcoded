@@ -5,6 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { authorizeArtifactWrite } from './write-authorization';
 import { invalidateDiscoveryCache } from './project-file-discovery';
+import { renameReplacing } from './cas-write';
 
 export type ImportMode = 'move' | 'copy';
 export type CollisionMode = 'replace' | 'keep-both' | 'skip';
@@ -125,7 +126,7 @@ export async function importFile(args: {
   }
 
   try {
-    await fs.promises.rename(tmpPath, destPath);
+    await renameReplacing(tmpPath, destPath);
   } catch (e: any) {
     await dropTmp();
     return { ok: false, error: e.code ?? 'RENAME_FAILED', detail: e.message };

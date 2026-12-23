@@ -75,7 +75,8 @@ export function usePageAssistant(page: PageSummary | null) {
         cwd: '',
         runtime,
         model: defaults?.model,
-        skipPermissions: defaults?.skipPermissions ?? false,
+        // No switch here, so it asks as usual: the Settings unlock only offers the switch (#283).
+        skipPermissions: false,
         binding,
         pageId,
       }));
@@ -95,7 +96,6 @@ export function usePageAssistant(page: PageSummary | null) {
     setError(null);
     let held = false;
     try {
-      const defaults = await window.claude.defaults?.get?.().catch(() => null); // benign: no saved defaults means the built-in defaults are used
       const info = await runLeaseTakeoverGate({
         claudeSessionId: chat.conversationId,
         // WHY never take over from here: moving a chat off another device is a decision the main window's
@@ -106,7 +106,7 @@ export function usePageAssistant(page: PageSummary | null) {
           name: RESUMING_CLAUDE,
           cwd: chat.cwd,
           runtime: 'claude',
-          skipPermissions: defaults?.skipPermissions ?? false,
+          skipPermissions: false,
           resumeSessionId: chat.conversationId,
           pageId,
         })),

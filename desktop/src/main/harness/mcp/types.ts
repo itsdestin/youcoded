@@ -23,6 +23,9 @@ export interface McpServerEntry {
   /** HTTP header name -> secretRef, for http servers that need a secret
    *  header (e.g. Authorization) injected into requests. */
   headerRefs?: Record<string, string>;
+  /** Browser sign-in (OAuth). `secretRef` holds the tokens on the device that signed in; `at` changes on each
+   *  sign-in so a pooled connection is replaced. */
+  signIn?: { secretRef: string; at: string };
   /** 'marketplace' entries name their owning plugin in `plugin`. */
   origin: { kind: 'user' | 'marketplace' | 'adopted'; plugin?: string };
 }

@@ -12,8 +12,8 @@ import { clearMarkerIds, type SessionChatState } from './chat-types';
 import { clearChatNotice } from './chat-notice-store';
 import { refusedWhileDisconnected } from './not-connected';
 import { announceFailed } from '../utils/announce';
-import { raiseBusy, raiseNotice, raiseNotRunning, raiseWhichSkill, browseSkillsAction } from './raise-notice';
-import { busyWith, notRunning, NOTHING_TO_COMPACT, NOTHING_OLDER_TO_SUMMARISE, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed } from '../utils/notice-words';
+import { raiseBusy, raiseNotice, raiseNotRunning, raiseWhichSkill, raiseCommandNotHere, browseSkillsAction } from './raise-notice';
+import { busyWith, notRunning, NOTHING_TO_COMPACT, NOTHING_OLDER_TO_SUMMARISE, MESSAGE_UNSURE, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed, commandUnreadable } from '../utils/notice-words';
 
 // Only these two failure reasons have their own sentence. Can't-do-now refusals are strip
 // notices; a failed compact or clear is a card in the chat. Never guess a cause
@@ -30,6 +30,8 @@ export interface NativeActionDeps {
   getSession?: (sessionId: string) => SessionChatState | undefined;
   /** Older hosts only: capture the screen's pending card before awaiting IPC. */
   compactionOperationId?: string;
+  /** A skill that failed to start has since started from its notice's own button. */
+  onRetried?: () => void;
   /** What to say when there is nothing to summarise, where the /compact wording would not fit. */
   nothingToCompact?: string;
 }
@@ -37,10 +39,10 @@ export interface NativeActionDeps {
 /** Runs a native slash action; never throws. True when it did something. */
 export async function runNativeSlashAction(
   action: NativeSlashAction,
-  { sessionId, dispatch, getSession, compactionOperationId, nothingToCompact }: NativeActionDeps,
+  { sessionId, dispatch, getSession, compactionOperationId, onRetried, nothingToCompact }: NativeActionDeps,
 ): Promise<boolean> {
   if (action.kind === 'clear') return runNativeClear({ sessionId, dispatch, getSession });
-  if (action.kind === 'invoke-skill') return runNativeSkill(action.skill, action.args, { sessionId, getSession });
+  if (action.kind === 'invoke-skill') return runNativeSkill(action.skill, action.args, { sessionId, getSession, onRetried });
   if (action.kind !== 'compact') return false;
 
   const hostOwned = getCapabilities().sessionRecord;
@@ -156,18 +158,23 @@ async function sameNamedSkillIds(name: string): Promise<string[]> {
 async function runNativeSkill(
   skill: string,
   args: string | undefined,
-  { sessionId, getSession }: Omit<NativeActionDeps, 'dispatch' | 'compactionOperationId'>,
+  deps: Omit<NativeActionDeps, 'dispatch' | 'compactionOperationId'>,
 ): Promise<boolean> {
-  let result: { ok: true } | { ok: false; reason: string; detail?: string };
+  const { sessionId, getSession, onRetried } = deps;
+  let result: { ok: true } | { ok: false; reason: string; detail?: string; file?: string };
   try {
     result = await window.claude.native.invokeSkill(sessionId, skill, args);
   } catch (err: any) {
+    // The answer is what went missing: the skill may be running, so no "Couldn't run" and no Try again.
+    if (err?.outcomeUnknown) { raiseNotice(sessionId, 'warn', 'skill-unsure', MESSAGE_UNSURE); return false; }
     // Keep the real error text.
     result = { ok: false, reason: 'error', detail: err?.message ?? String(err) };
   }
 
   if (result.ok) return true;
 
+  // A command file that needs Claude Code's own shell lines is a command that isn't here, not a missing skill.
+  if (result.reason === 'not-a-skill' && result.detail === 'claude-code-only') { raiseCommandNotHere(sessionId, `/${skill}`); return false; }
   // 'not-a-skill' covers an uninstalled skill and a Claude Code command with no equivalent here:
   // one sentence, plus a button to go and install one.
   switch (result.reason) {
@@ -176,13 +183,15 @@ async function runNativeSkill(
     case 'not-live': raiseNotRunning(sessionId, 'skill-not-live', notRunning('run the skill in'), getSession); return false;
   }
   // Clear this failure notice when a retry succeeds; the key spares any newer one.
-  const retryFor = (key: string) => ({ label: 'Try again', primary: true, onClick: () => { void runNativeSkill(skill, args, { sessionId, getSession }).then((ok) => { if (ok) clearChatNotice(sessionId, key); }); } });
+  const retryFor = (key: string) => ({ label: 'Try again', primary: true, onClick: () => { void runNativeSkill(skill, args, deps).then((ok) => { if (ok) { clearChatNotice(sessionId, key); onRetried?.(); } }); } });
+  // The person's own command file: name it and the real error. Reinstalling would not help.
+  if (result.reason === 'unreadable' && result.file) { raiseNotice(sessionId, 'error', 'command-unreadable', commandUnreadable(skill, result.file, result.detail), { actions: [retryFor('command-unreadable')] }); return false; }
   if (result.reason === 'unreadable') { raiseNotice(sessionId, 'error', 'skill-unreadable', SKILL_UNREADABLE, { actions: [retryFor('skill-unreadable')] }); return false; }
   // Two skills with one name: offer them as buttons when the installed list can name them.
   if (result.reason === 'ambiguous') {
     const ids = await sameNamedSkillIds(skill);
     if (ids.length >= 2 && ids.length <= MAX_WHICH_CHOICES) {
-      raiseWhichSkill(sessionId, skill, ids, (fullId) => { void runNativeSkill(fullId, args, { sessionId, getSession }); });
+      raiseWhichSkill(sessionId, skill, ids, (fullId) => { void runNativeSkill(fullId, args, deps).then((ok) => { if (ok) onRetried?.(); }); });
       return false;
     }
   }

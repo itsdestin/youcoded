@@ -39,6 +39,7 @@ const UNBRANDED = 'var(--tag-blue)';
 export function sessionRuntimeLabel(s: {
   provider?: string;
   harnessId?: string;
+  harnessName?: string;
   model?: string;
   shellName?: string;
 }): SessionRuntimeLabel {
@@ -55,7 +56,8 @@ export function sessionRuntimeLabel(s: {
     };
   }
   if (s.provider === 'native') {
-    const runtime = `YouCoded ${s.harnessId === 'coder' ? 'Coder' : 'Assistant'}`;
+    // The person's own assistant is called what they called it.
+    const runtime = s.harnessName ?? `YouCoded ${s.harnessId === 'coder' ? 'Coder' : 'Assistant'}`;
     const model = s.model ? nativeModelLabel(s.model) || null : null;
     const brand = s.model ? resolveModelBrand(s.model) : null;
     return {

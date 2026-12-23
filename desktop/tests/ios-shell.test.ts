@@ -306,8 +306,8 @@ describe('the backend bundle the app carries', () => {
     };
     walk(srcMain);
     // Workers the headless backend never starts (no PTY, voice, browser, clipboard or screen capture on a phone); phones
-    // read aloud with their own or a cloud voice.
-    const notOnPhones = new Set(['main/pty-worker.ts', 'main/voice/voice-worker.ts', 'main/png-encode-worker.ts', 'main/voice/tts-worker.ts', 'main/voice/unpack-worker.ts']);
+    // read aloud with their own or a cloud voice. Chat import is offered only on a computer.
+    const notOnPhones = new Set(['main/pty-worker.ts', 'main/voice/voice-worker.ts', 'main/png-encode-worker.ts', 'main/voice/tts-worker.ts', 'main/voice/unpack-worker.ts', 'main/chat-import/worker.ts']);
     const wanted = [...new Set(starters)].filter((s) => !notOnPhones.has(s)).sort();
     expect(wanted.length).toBeGreaterThan(1);
     expect([...WORKER_ENTRIES].sort()).toEqual(wanted);

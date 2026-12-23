@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { computeSetupDownloadStatus, pickSuggestedModel, type SetupDownloadRecord } from '../src/main/first-run-local';
+import { describe, expect, it, vi } from 'vitest';
+import { computeSetupDownloadStatus, ensureSetupRunner, isStaleSetupDownload, pickSuggestedModel, setupRunnerError, type SetupDownloadRecord } from '../src/main/first-run-local';
 import type { CuratedModel, DownloadProgress, InstalledLocalModel } from '../src/shared/model-manager-types';
 
 const GiB = 1024 ** 3;
@@ -26,6 +26,8 @@ describe('pickSuggestedModel', () => {
   });
 });
 
+const ok = { installed: true, error: null };
+
 describe('computeSetupDownloadStatus', () => {
   const record: SetupDownloadRecord = { repo: 'a/9b', quant: 'Q4', label: 'Qwen3.5 9B', startedAt: 0 };
   const progress = (over: Partial<DownloadProgress>): DownloadProgress => ({
@@ -38,17 +40,17 @@ describe('computeSetupDownloadStatus', () => {
   } as InstalledLocalModel);
 
   it('shows nothing without a setup download', () => {
-    expect(computeSetupDownloadStatus({ record: null, otherUsable: false, live: null, installed: [], now: 0 })).toBeNull();
+    expect(computeSetupDownloadStatus({ runner: ok, record: null, otherUsable: false, live: null, installed: [], now: 0 })).toBeNull();
   });
 
   it('shows nothing when anything else can already answer (B-5)', () => {
-    expect(computeSetupDownloadStatus({
+    expect(computeSetupDownloadStatus({ runner: ok,
       record, otherUsable: true, live: { latest: progress({ receivedBytes: GiB }), first: { at: 0, bytes: 0 } }, installed: [], now: 1,
     })).toBeNull();
   });
 
   it('reports progress and a time left once the rate has settled', () => {
-    const s = computeSetupDownloadStatus({
+    const s = computeSetupDownloadStatus({ runner: ok,
       record, otherUsable: false, installed: [], now: 60_000,
       live: { latest: progress({ receivedBytes: 5 * GiB }), first: { at: 0, bytes: 4 * GiB } },
     });
@@ -56,7 +58,7 @@ describe('computeSetupDownloadStatus', () => {
   });
 
   it('promises no time in the first five seconds', () => {
-    const s = computeSetupDownloadStatus({
+    const s = computeSetupDownloadStatus({ runner: ok,
       record, otherUsable: false, installed: [], now: 2_000,
       live: { latest: progress({ receivedBytes: GiB }), first: { at: 0, bytes: 0 } },
     });
@@ -64,17 +66,95 @@ describe('computeSetupDownloadStatus', () => {
   });
 
   it('says stopped for a half-downloaded model after a restart (Q-7)', () => {
-    const s = computeSetupDownloadStatus({ record, otherUsable: false, live: null, installed: [row({})], now: 0 });
+    const s = computeSetupDownloadStatus({ runner: ok, record, otherUsable: false, live: null, installed: [row({})], now: 0 });
     expect(s).toEqual({ state: 'stopped', modelLabel: 'Qwen3.5 9B', percent: 40, minutesLeft: null });
   });
 
   it('says done once the model is complete', () => {
-    const s = computeSetupDownloadStatus({ record, otherUsable: false, live: null, installed: [row({ status: 'complete' })], now: 0 });
+    const s = computeSetupDownloadStatus({ runner: ok, record, otherUsable: false, live: null, installed: [row({ status: 'complete' })], now: 0 });
     expect(s?.state).toBe('done');
   });
 
   it('ignores another model downloading', () => {
-    const s = computeSetupDownloadStatus({ record, otherUsable: false, live: null, installed: [row({ repo: 'other/repo' })], now: 0 });
+    const s = computeSetupDownloadStatus({ runner: ok, record, otherUsable: false, live: null, installed: [row({ repo: 'other/repo' })], now: 0 });
     expect(s).toEqual({ state: 'downloading', modelLabel: 'Qwen3.5 9B', percent: 0, minutesLeft: null });
+  });
+
+  it('steps aside once another model on this computer can answer', () => {
+    const s = computeSetupDownloadStatus({ runner: ok, record, otherUsable: false, live: null, installed: [row({ repo: 'other/repo', status: 'complete' })], now: 0 });
+    expect(s).toBeNull();
+  });
+
+  it('says a paused download is paused', () => {
+    const s = computeSetupDownloadStatus({
+      runner: ok, record, otherUsable: false, installed: [row({})], now: 0,
+      live: { latest: progress({ state: 'cancelled' }), first: { at: 0, bytes: 0 } },
+    });
+    expect(s).toMatchObject({ state: 'stopped', problem: 'The download is paused.' });
+  });
+
+  it('a downloaded model is not done until the runner that runs it is installed', () => {
+    const at = (runner: { installed: boolean; error: string | null }) =>
+      computeSetupDownloadStatus({ runner, record, otherUsable: false, live: null, installed: [row({ status: 'complete' })], now: 0 });
+    expect(at({ installed: false, error: null })?.state).toBe('finishing');
+    expect(at({ installed: false, error: 'No space left on device' })).toMatchObject({ state: 'stopped', runnerFailed: true, problem: 'No space left on device' });
+  });
+
+  it('says why a download failed this launch, not that setup was closed', () => {
+    const s = computeSetupDownloadStatus({
+      runner: ok, record, otherUsable: false, installed: [row({})], now: 0,
+      live: { latest: progress({ state: 'error', message: 'No space left on the disk.' }), first: { at: 0, bytes: 0 } },
+    });
+    expect(s).toMatchObject({ state: 'stopped', problem: 'No space left on the disk.' });
+  });
+
+  it('forgets a record that points at nothing', () => {
+    const stale = (over: Partial<Parameters<typeof isStaleSetupDownload>[0]>) =>
+      isStaleSetupDownload({ record, live: null, installed: [], launchedAt: 1000, ...over });
+    expect(stale({})).toBe(true);
+    expect(stale({ installed: null })).toBe(false); // the list could not be read
+    expect(stale({ installed: [row({})] })).toBe(false);
+    expect(stale({ record: { ...record, startedAt: 2000 } })).toBe(false); // starting now
+    expect(stale({ live: progress({ state: 'error' }) })).toBe(false); // show the error
+    expect(stale({ live: progress({ state: 'cancelled' }) })).toBe(true);
+  });
+});
+
+describe('ensureSetupRunner', () => {
+  const engine = (install: () => Promise<unknown>) => ({ installed: () => false, install: vi.fn(install) });
+
+  it('tries a failed install once more', async () => {
+    let calls = 0;
+    const e = engine(async () => { if (++calls === 1) throw new Error('fetch failed'); });
+    await ensureSetupRunner(e, 0);
+    expect(e.install).toHaveBeenCalledTimes(2);
+    expect(setupRunnerError()).toBeNull();
+  });
+
+  it('keeps the reason after the retry fails, and tries again when asked again', async () => {
+    const e = engine(async () => { throw new Error('Download stalled'); });
+    await ensureSetupRunner(e, 0);
+    expect(setupRunnerError()).toBe('Download stalled');
+    await ensureSetupRunner(e, 0);
+    expect(e.install).toHaveBeenCalledTimes(4);
+  });
+
+  it('waits out an install started in Settings, then installs it itself if that one failed', async () => {
+    let calls = 0;
+    const e = engine(async () => {
+      if (++calls < 4) throw new Error('An engine install is already running.');
+      throw new Error('Download stalled');
+    });
+    await ensureSetupRunner(e, 0);
+    expect(e.install).toHaveBeenCalledTimes(5);
+    expect(setupRunnerError()).toBe('Download stalled');
+  });
+
+  it('is not a failure when the install started in Settings succeeds', async () => {
+    let installed = false;
+    const e = { installed: () => installed, install: vi.fn(async () => { installed = true; throw new Error('An engine install is already running.'); }) };
+    await ensureSetupRunner(e, 0);
+    expect(e.install).toHaveBeenCalledTimes(1);
+    expect(setupRunnerError()).toBeNull();
   });
 });

@@ -38,7 +38,7 @@ export async function refuseUnlessRecorded(root: string, artifactId: string): Pr
 }
 
 /**
- * Gate on a phone's fs:read-head (used only to preview its uploads): the upload temp folder, judged on the
+ * Gate on a phone's fs:read-head (used only to preview its uploads): the upload folder, judged on the
  * resolved path, plus the deny list. Null = allowed. A missing file is judged by its typed name, so the answer
  * never reveals whether a path elsewhere exists.
  */

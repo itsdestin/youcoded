@@ -216,7 +216,8 @@ export function seed(scenario: ScenarioId): MockState {
     providers: seedProviders(),
     catalog: seedCatalog(),
     tags: seedTags(),
-    defaults: seedDefaults(),
+    // `?skipUnlocked=1`: the Settings unlock is on, so the new-chat form offers Skip permissions.
+    defaults: { ...seedDefaults(), ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('skipUnlocked') === '1' ? { skipPermissions: true } : {}) },
     permissions: seedPermissions(),
     reopen: [],
   };

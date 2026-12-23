@@ -2,10 +2,10 @@
 // full access and is tied to the file's exact contents. Everything here is asynchronous.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
-// WHY the shared one: it also ends a program's own children on Windows, which a plain kill does not.
-import { killTree } from '../agy/kill-tree';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { killTree } from '../agy/kill-tree';
+import { interpreterFor, unrunnableReason } from './page-interpreter';
 import type { PageProgramResult } from '../../shared/pages-types';
 import { MAX_PAGE_PROGRAM_INPUT } from '../../shared/pages-types';
 
@@ -18,16 +18,6 @@ const PROGRAM_MAX_OUTPUT = 2 * 1024 * 1024;
 const STDERR_TAIL = 4000;
 /** A page may have this many programs running at once. */
 const MAX_RUNNING_PER_PAGE = 4;
-
-/** Which program starts a file, by its extension; null = refused. Node scripts run on the app's own bundled
- *  Node (`ELECTRON_RUN_AS_NODE`), so a computer without a system Node still runs them. */
-function interpreterFor(file: string): { command: string; env: Record<string, string> } | null {
-  const ext = path.extname(file).toLowerCase();
-  if (ext === '.mjs' || ext === '.js' || ext === '.cjs') return { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } };
-  if (ext === '.py') return { command: process.platform === 'win32' ? 'python' : 'python3', env: {} };
-  if (ext === '.sh') return { command: 'bash', env: {} };
-  return null;
-}
 
 /** Null when missing, not a plain file, or a link (which could be re-pointed outside the folder). */
 async function hashProgramFile(dir: string, file: string): Promise<string | null> {
@@ -116,7 +106,7 @@ export class PageProgramRunner {
   run(pageId: string, owner: string, dir: string, file: string, input: string, opts: { scrubEnv?: boolean } = {}): Promise<PageProgramResult> {
     if (this.closed) return Promise.resolve({ ok: false, reason: 'YouCoded is closing, so the program was not started.' });
     const interp = interpreterFor(file);
-    if (!interp) return Promise.resolve({ ok: false, reason: `A ${path.extname(file) || 'file without a type'} file cannot be run. Programs can be .mjs, .js, .cjs, .py or .sh files.` });
+    if (!interp) return Promise.resolve({ ok: false, reason: unrunnableReason(file) });
     if (Buffer.byteLength(input, 'utf8') > MAX_PAGE_PROGRAM_INPUT) return Promise.resolve({ ok: false, reason: 'The input is larger than 1 MB, which is more than a program may be given.' });
     let mine = 0;
     for (const r of this.running) if (r.pageId === pageId) mine++;
@@ -132,7 +122,7 @@ export class PageProgramRunner {
           env: { ...(opts.scrubEnv ? scrubbedEnv(process.env) : process.env), ...interp.env },
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true,
-          // WHY detached on POSIX: its own process group, so kill() can end a script's children too.
+          // WHY detached on POSIX: its own process group, so killTree() can end a script's children too (Windows: taskkill /T).
           detached: process.platform !== 'win32',
         }) as ChildProcessWithoutNullStreams;
       } catch (e) {

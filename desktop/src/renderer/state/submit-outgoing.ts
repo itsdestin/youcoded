@@ -20,7 +20,7 @@ import { getNativeStartup } from './native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
 import { reportSendFailure } from './native-send-copy';
 import { raiseNotice } from './raise-notice';
-import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
+import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX, QUEUE_REFUSED, attachmentGone } from '../utils/notice-words';
 import { announce } from '../utils/announce';
 import { isClaudeCode, sendsThroughNativeChannel } from '../../shared/session-capabilities';
 
@@ -110,12 +110,17 @@ function readyQueueIdentity(sessionId: string): Promise<ConversationQueueReply> 
 const inFlightQueueSends = new Set<string>();
 async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> {
   let allowLegacyFallback=false; let activeSendId: string | undefined; let drawnSendId: string | undefined;
+  let saved=false; // whether a copy of this send is stored for the later check
+  // For the bubble kept when nothing is saved: the id the computer may know the message by, and whether an earlier,
+  // unanswered attempt could have arrived.
+  let keptSendId=sendId; let earlier=false;
   // The instant bubble comes down whenever this send ends up NOT in the queue (refused, fallen back, unknown).
   const undraw=()=>{if(drawnSendId){o.dispatch({type:'SEND_DISCARD',sessionId:o.sessionId,sendId:drawnSendId});drawnSendId=undefined;}};
   try {
     // The same draft resumes its saved send (same sendId: the queue cannot take it twice). A different draft is never held
     // back by an older unconfirmed one; that one is settled by asking the queue once this send is on its way.
     let request=pendingQueueSend(o.sessionId,o.originalText??o.ptyText,o.paths,inFlightQueueSends);
+    earlier=!!request; // a saved send whose answer never came: the queue may already hold it
     // Drawn at Send, not when Claude Code records the line. Only an idle conversation gets one
     // (a busy one shows the message in the queue strip instead), never a slash command (it may get no echo), and the
     // 'queue' transport keeps the terminal's retry Enter away from it. Confirmed by identity (QUEUE_SYNCED `bound`).
@@ -135,16 +140,23 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
      }
      request={kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId,originalText:o.originalText??o.ptyText,attachments:[...o.paths],displayContent:o.content}};
      savePendingQueueSend(o.sessionId,request);
-    }
+     }
+     saved=true; keptSendId=request.payload.sendId;
     activeSendId=request.payload.sendId; inFlightQueueSends.add(activeSendId);
     const result = await window.claude.session.queue.action(o.sessionId,request);
+    // A refused FIRST attempt never queued it: forget the request, or every later press reuses its stale id and epoch and
+    // is refused again. A refused retry says nothing about the first attempt: while the refusal may pass (or names a
+    // missing file) the saved id stays, or the next try goes out under a new id and arrives twice. A lasting one would be
+    // refused forever, so that goes too.
+    if (result.status === 'rejected' && (!earlier || (!result.retryable && !result.missingFile))) { clearPendingQueueSend(o.sessionId,request); saved=false; }
     if (result.status === 'queued') {clearPendingQueueSend(o.sessionId,request);void settleSavedQueueSends(o.sessionId);return;} // host strip/transcript only
     if (result.status === 'unavailable') throw new QueueSendNotice(MESSAGE_UNSURE, true);
     // WHY plain words (the computer's reason goes to the console and its log): a refusal never queued the message; any
-    // other answer may have, so the person checks before sending again rather than risking a double.
+    // other answer, or an earlier unanswered attempt, may have, so the person checks before sending again.
     console.warn('[queue] send not accepted:', result);
-    throw result.status === 'rejected'
-      ? new QueueSendNotice(CHAT_COULDNT_TAKE_MESSAGE, false)
+    const refused = result.status === 'rejected' && (!earlier || !!result.missingFile);
+    throw result.status === 'rejected' && refused
+      ? new QueueSendNotice(result.missingFile ? attachmentGone(result.missingFile.split(/[\\/]/).pop()!) : (result.reason && QUEUE_REFUSED[result.reason]) || CHAT_COULDNT_TAKE_MESSAGE, false)
       : new QueueSendNotice(MESSAGE_UNSURE, true);
   } catch (error) {
     // A settled failure is already a recovery candidate, even while the notice module loads.
@@ -162,8 +174,21 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
       if (!(error instanceof QueueSendNotice)) console.warn('[queue] send ended unclearly:', error);
       raiseNotice(o.sessionId, 'warn', 'send-unconfirmed', MESSAGE_UNSURE, { leave: 'resolved' });
     }
-    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT,{detail:{sessionId:o.sessionId,text:o.originalText ?? o.ptyText,paths:[...o.paths]}}));
+    const detail: { sessionId: string; text: string; paths: string[]; restored?: boolean } = { sessionId: o.sessionId, text: o.originalText ?? o.ptyText, paths: [...o.paths] };
+    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT,{detail}));
+    // The box takes them only when this chat is on screen and empty. With no saved copy either, keep a bubble
+    // (Send again) or the words would be nowhere. After an earlier attempt it may have arrived, so it says "not sure".
+    if (!detail.restored && !saved) retainFailedOutgoing(o, { status: 'failed', result: earlier ? undefined : { status: 'failed', reason: 'refused' }, sendId: keptSendId });
   } finally { if(activeSendId)inFlightQueueSends.delete(activeSendId); }
+}
+
+/** Claude Code's terminal route: each file path on its own, FILE_GAP_MS apart, then the text and Enter. */
+export function typeIntoTerminal(sessionId: string, paths: readonly string[], text: string, sendId?: string): void {
+  paths.forEach((p, idx) => {
+    setTimeout(() => { window.claude.session.sendInput(sessionId, p + ' '); }, idx * FILE_GAP_MS);
+  });
+  // The pty worker splits text + \r with a gap so Enter is not swallowed by Ink's paste buffer. An attachments-only send is just "\r".
+  setTimeout(() => { window.claude.session.sendInput(sessionId, text + '\r', undefined, sendId); }, paths.length * FILE_GAP_MS);
 }
 
 function sendToClaudeLegacy(o: OutgoingSend, sendId: string): string {
@@ -186,11 +211,7 @@ function sendToClaudeLegacy(o: OutgoingSend, sendId: string): string {
     if (optimisticScreen()) setTimeout(() => window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT)), CC_SEND_CHECK_MS);
     return sendId;
   }
-  o.paths.forEach((p, idx) => {
-    setTimeout(() => { window.claude.session.sendInput(o.sessionId, p + ' '); }, idx * FILE_GAP_MS);
-  });
-  // The pty worker splits text + \r with a gap so Enter is not swallowed by Ink's paste buffer. An attachments-only send is just "\r".
-  setTimeout(() => { window.claude.session.sendInput(o.sessionId, o.ptyText + '\r', undefined, sendId); }, o.paths.length * FILE_GAP_MS);
+  typeIntoTerminal(o.sessionId, o.paths, o.ptyText, sendId);
   // The bubble is already up; a phone also checks once, a few seconds on, that the computer's terminal took the write. A bubble the echo
   // has confirmed by then costs nothing (nothing is asked); one it has not gets the computer's answer on it ("This didn't send" + Send again). Nothing is resent.
   if (optimisticScreen()) setTimeout(() => window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT)), o.paths.length * FILE_GAP_MS + CC_SEND_CHECK_MS);
@@ -417,10 +438,10 @@ export function discardUnsent(args: {
   attachments: readonly string[] | undefined;
   dispatch: (action: ChatAction) => void;
 }): void {
-  const { ptyText } = splitSentContent(args.content, args.attachments);
-  // WHY before the dispatch: nothing the person typed may vanish without a trace; the composer keeps it unless it already holds a draft.
-  if (typeof window !== 'undefined' && ptyText.trim()) {
-    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail: { sessionId: args.sessionId, text: ptyText } }));
+  const { ptyText, paths } = splitSentContent(args.content, args.attachments);
+  // WHY before the dispatch: nothing the person typed or attached may vanish without a trace; the composer keeps it unless it already holds a draft.
+  if (typeof window !== 'undefined' && (ptyText.trim() || paths.length)) {
+    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail: { sessionId: args.sessionId, text: ptyText, paths } }));
   }
   args.dispatch({ type: 'SEND_DISCARD', sessionId: args.sessionId, sendId: args.sendId });
 }

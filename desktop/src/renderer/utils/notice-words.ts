@@ -45,6 +45,7 @@ export const modelSwitchFailedAgain = (model: string): string => `Couldn't switc
 
 // ---- Can't be done here or now ----
 export const commandNotInNativeChat = (command: string): string => `${command} isn't available in YouCoded-runtime sessions yet.`;
+export const commandNeedsEmptyBox = (command: string): string => `Send or clear your message first, then choose ${command}.`;
 export const SKILL_CANT_START_NATIVE = "That skill can't be started from here in a YouCoded-runtime session yet.";
 const WAIT_OR_STOP = 'Stop the current turn (or wait for it to finish) and try again.';
 /** `doing` is "compact", "clear" or "start a skill". */
@@ -70,6 +71,8 @@ export const controlFailureWords = (op: 'compact' | 'clear', why?: 'summary-fail
 // ---- A skill that could not run ----
 export const SKILL_UNREADABLE = "That skill is installed, but its instructions couldn't be read. Reinstalling it from the marketplace usually fixes this.";
 export const skillFailed = (skill: string): string => `Couldn't run /${skill}.`;
+/** One of the person's own command files that would not open. */
+export const commandUnreadable = (name: string, file: string, why?: string): string => `Couldn't run /${name}: ${file} couldn't be read${why ? ` (${why})` : ''}.`;
 /** Two skills with one name: the detail says what to do. */
 export const skillAmbiguous = (skill: string, detail: string): string => `Couldn't run /${skill}: ${detail}`;
 
@@ -99,9 +102,19 @@ export const SEND_HELD_BACK = {
   'card-waiting': 'Antigravity is waiting for your answer on a card. Answer it first, then send your message.',
   'signed-out': `Antigravity says you are not signed in. ${MESSAGE_NOT_SENT}`,
 } as const;
+/** The queue's reasons for refusing a send (QueueRefusalReason). */
+// Not MESSAGE_NOT_SENT: the words may be back in the box or kept as a message, so neither is claimed.
+export const QUEUE_REFUSED: Partial<Record<string, string>> = {
+  'too-many-files': "Too many files at once (32 at most). Your message wasn't sent.",
+  'file-too-large': "A file is too large to send (32 MB at most). Your message wasn't sent.",
+  'file-unreadable': "A file couldn't be read. Your message wasn't sent.",
+};
+/** Cancel or Send now pressed on a queued message that had already left the queue. */
+export const QUEUE_TOO_LATE = { cancel: 'Already sending — too late to cancel.', send: 'Already sending.' } as const;
 /** Names the picture to remove. A replacer function, so `$` in a file name is literal. */
 export const aboutPicture = (words: string, file: string): string => words.replace(/^A picture/, () => file);
 /** Claude Code's queue not ready (retryable): nothing was sent. */
+export const attachmentGone = (file: string): string => `Your message wasn't sent: "${file}" is no longer there.`;
 export const CHAT_NOT_ANSWERING = "Claude Code isn't answering in this chat yet. Your message wasn't sent.";
 /** This device cannot do a live handoff. */
 export const LIVE_HANDOFF_UNAVAILABLE = 'Live handoff is available from a computer or a remote connection to one.';
