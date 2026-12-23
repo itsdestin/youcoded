@@ -3,7 +3,7 @@
 import { UPDATE_FIRST_MESSAGE } from '../../../shared/update-available';
 import { NO_INTERNET_MESSAGE } from '../../../shared/no-internet';
 import React from 'react';
-import { Button, Callout, CARD_LEVEL_1, Dialog, SectionLabel } from '../ui';
+import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, Dialog, SectionLabel } from '../ui';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { ChipRow } from './FactChips';
 
@@ -206,6 +206,19 @@ export function InstallFailed({ name, message, onRetry }: { name: string; messag
       <Callout tone="danger" details={upFront ? undefined : message} actions={<Button size="sm" onClick={onRetry}>Try again</Button>}>
         {name} couldn&rsquo;t be installed.{upFront ? ` ${message}` : ''}
       </Callout>
+    </div>
+  );
+}
+
+/** The in-app red confirm (ConnectionsSection.tsx), in place of the page's buttons. */
+export function RemoveConfirm({ message, label, onCancel, onConfirm }: { message: string; label: string; onCancel(): void; onConfirm(): void }) {
+  return (
+    <div className={`${CARD_LEVEL_2} space-y-2 rounded-lg p-3`}>
+      <p className="text-2xs text-fg-dim leading-relaxed">{message}</p>
+      <div className="flex gap-2">
+        <Button variant="secondary" onClick={onCancel} className="flex-1">Cancel</Button>
+        <Button variant="danger" onClick={onConfirm} className="flex-1">{label}</Button>
+      </div>
     </div>
   );
 }
