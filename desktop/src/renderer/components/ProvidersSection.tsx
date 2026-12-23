@@ -17,6 +17,7 @@ function afterWrite<T>(value: T): T {
 }
 
 import { plainMessage } from '../utils/ipc-error';
+import { useUnsavedText } from './assistant-settings/unsaved-text';
 
 // Settings → Providers. IPC rejects on a throw, but the remote WS resolves { ok:false, error }:
 // the safe* helpers turn both into a throw. testConnection's { ok:false } is a result to show.
@@ -210,6 +211,21 @@ function ProviderRow({ provider, onChanged, initialNote }: {
 
   useEffect(() => { if (initialNote) setNote(initialNote); }, [initialNote]);
 
+  // A server with no key reads "ready" whether or not it is running, and nothing else records it: ask once.
+  const unproven = provider.enabled && provider.type === 'openai-compatible' && !provider.hasKey;
+  const [checking, setChecking] = useState(unproven);
+  useEffect(() => {
+    if (!unproven) return;
+    let live = true;
+    setChecking(true);
+    void safeProviders.test(provider.id).then((res) => {
+      if (!live) return;
+      if (!res.ok) setNote({ tone: 'bad', text: res.message });
+      setChecking(false);
+    });
+    return () => { live = false; };
+  }, [unproven, provider.id, provider.baseUrl]);
+
   const isLocal = provider.type === 'local-engine';
 
   const runTest = async () => {
@@ -265,8 +281,9 @@ function ProviderRow({ provider, onChanged, initialNote }: {
   const shown = note ?? savedRefusal;
   const failed = shown?.tone === 'bad';
   // A failed check outranks the saved state.
-  const models = provider.ready && !failed ? modelsWord(provider) : null;
-  const status = failed && provider.enabled ? 'Not connected' : stateWord(provider);
+  const pending = unproven && checking;
+  const models = provider.ready && !failed && !pending ? modelsWord(provider) : null;
+  const status = failed && provider.enabled ? 'Not connected' : pending ? 'Checking…' : stateWord(provider);
   const title = provider.baseUrl && provider.type === 'openai-compatible'
     ? <>{provider.label} <span className="text-fg-muted font-normal">({hostOf(provider.baseUrl)})</span></>
     : provider.label;
@@ -425,6 +442,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
   const [labelTouched, setLabelTouched] = useState(editing);
   const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? '');
   const [apiKey, setApiKey] = useState('');
+  useUnsavedText(!!apiKey || baseUrl !== (initial?.baseUrl ?? ''));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -461,13 +479,23 @@ function ProviderForm({ initial, onDone, onCancel }: {
     setBusy(true);
     setError(null);
     try {
-      const id = await safeProviders.upsert({
-        ...(initial ? { id: initial.id } : {}),
-        type: choice.kind === 'direct' ? choice.type : 'openai-compatible',
+      // Editing a direct service: try the new key BEFORE saving, so one that was not accepted can't overwrite a
+      // working key. 'unchecked' (offline, or the service busy or down) says nothing about the key, so it saves.
+      if (key && choice.kind === 'direct' && initial?.type === choice.type) {
+        const checked: any = await window.claude.providers.test(initial.id, key);
+        if (checked && !checked.ok && checked.verdict !== 'unchecked') {
+          setError(checked.message);
+          setBusy(false);
+          return;
+        }
+      }
+      const config = {
+        type: choice.kind === 'direct' ? choice.type : 'openai-compatible' as const,
         label: name,
         ...(address ? { baseUrl: address } : {}),
         enabled: initial?.enabled ?? true,
-      });
+      };
+      const id = await safeProviders.upsert({ ...(initial ? { id: initial.id } : {}), ...config });
       try {
         if (key) await safeProviders.setKey(id, key);
       } catch (e) {
@@ -476,8 +504,17 @@ function ProviderForm({ initial, onDone, onCancel }: {
         throw e;
       }
       // A failed check never unsaves what was typed.
-      const res = await safeProviders.test(id);
-      await onDone({ tone: res.ok ? 'ok' : 'bad', text: res.message }, { id, label: name, baseUrl: address });
+      let res = await safeProviders.test(id);
+      let savedUrl = address;
+      // Ollama, LM Studio and most servers answer under /v1, which people leave off: keep that form only if it works.
+      if (!res.ok && choice.kind === 'other' && address && new URL(address).pathname === '/') {
+        const withV1 = `${address.replace(/\/+$/, '')}/v1`;
+        await safeProviders.upsert({ ...config, id, baseUrl: withV1 });
+        const again = await safeProviders.test(id);
+        if (again.ok) { res = again; savedUrl = withV1; }
+        else await safeProviders.upsert({ ...config, id, baseUrl: address });
+      }
+      await onDone({ tone: res.ok ? 'ok' : 'bad', text: res.message }, { id, label: name, baseUrl: savedUrl });
     } catch (e) {
       setError(plainMessage(e, editing ? 'Could not save the provider.' : 'Could not add the provider.'));
       setBusy(false);

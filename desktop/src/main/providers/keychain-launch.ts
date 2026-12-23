@@ -4,10 +4,12 @@ const SECURE_BACKENDS: Record<string, string> = {
 
 /** No usable secure storage on this computer: an explainable reason that reaches the person as-is. Its own
  *  type because KeychainClient replaces a plain Error with a "try again" message that can never work here. */
+export const NO_SECURE_STORAGE_MESSAGE = 'No secure password storage was found on this computer, so the key can\'t be saved safely. '
+  + 'YouCoded keeps keys in GNOME Keyring or KDE Wallet: install or start one, then try again.';
+
 export class NoSecureStorageError extends Error {
   constructor() {
-    super('No secure password storage was found on this computer, so the key can\'t be saved safely. '
-      + 'YouCoded keeps keys in GNOME Keyring or KDE Wallet: install or start one, then try again.');
+    super(NO_SECURE_STORAGE_MESSAGE);
     this.name = 'NoSecureStorageError';
   }
 }

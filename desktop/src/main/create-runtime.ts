@@ -307,19 +307,21 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       const p = (await providerRegistry.list()).find((x) => x.id === binding.providerId);
       return (p?.type as ProfileProviderType) ?? null;
     },
-    // What the catalog says the model takes. Only OpenRouter and the local engine report pictures (same field);
+    // What the catalog says the model takes. OpenRouter, the local engine and added services report pictures (same field);
     // unknown is read as no pictures (a wrong yes fails the turn) and yes tools (nearly every model).
     async (binding) => {
       const providers = await providerRegistry.list();
       const p = providers.find((x) => x.id === binding.providerId);
       if (!p) return null;
       const asks = p.type === 'openrouter' || p.type === 'local-engine';
+      // An added service's rows carry models.dev's picture flag too.
+      const pictures = asks || p.type === 'openai-compatible';
       // `[p]`, not the whole list: get() fetches upstream for any listed provider, and 'openrouter' is
       // enabled by default, so the full list would make an offline local session start wait. The others read
       // only what is already loaded (the window lookup above ran first).
       const models = await modelCatalog.get([p], { cacheOnly: !asks });
       const hit = models.find((m) => m.providerId === binding.providerId && m.id === binding.modelId);
-      return { vision: asks ? hit?.supportsVision : undefined, tools: hit?.supportsTools };
+      return { vision: pictures ? hit?.supportsVision : undefined, tools: hit?.supportsTools };
     },
     // Price, from the SAME catalog the picker shows. Local models skip it (the host stamps them
     // `free`); null means no published price, never a guessed zero.

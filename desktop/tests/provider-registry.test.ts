@@ -922,10 +922,45 @@ describe('saved key checks for direct keys and custom endpoints', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid.', details: [{ reason: 'API_KEY_INVALID' }] } }), { status: 400 })));
     expect(await reg.testConnection(id)).toMatchObject({ ok: false, verdict: 'rejected', message: 'The API key was rejected — check it and try again.' });
   });
+  it.each([
+    ['anthropic', 401, '{}'],
+    ['openai', 401, '{}'],
+    ['google', 400, JSON.stringify({ error: { code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid.', details: [{ reason: 'API_KEY_INVALID' }] } })],
+  ] as const)('a %s key that chat refuses reads refused in Settings, until a reply gets through', async (type, status, body) => {
+    const id = await reg.upsert({ type, label: type, enabled: true });
+    await reg.setKey(id, 'sk-bad');
+    const verdict = async () => (await reg.list()).find((p) => p.id === id)!.health?.verdict;
+    const send = async () => generateText({ model: await reg.languageModel({ providerId: id, modelId: 'm' }), prompt: 'hi', maxRetries: 0 }).catch(() => { /* the reply body is not the point */ });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status, headers: { 'content-type': 'application/json' } })));
+    await send();
+    expect(await verdict()).toBe('rejected');
+    answer(200);
+    await send();
+    expect(await verdict()).toBe('verified');
+  });
+  it('a 403 says the provider refused the check, and does not call the key rejected', async () => {
+    const id = await reg.upsert({ type: 'openai', label: 'OpenAI', enabled: true });
+    await reg.setKey(id, 'sk-good');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { message: 'Country, region, or territory not supported' } }), { status: 403 })));
+    const r = await reg.testConnection(id);
+    expect(r).toEqual({ ok: false, message: 'OpenAI refused the check. It said: “Country, region, or territory not supported”' });
+    answer(403);
+    expect((await reg.testConnection(id)).message).toBe('OpenAI refused the check (HTTP 403).');
+    expect((await reg.list()).find((p) => p.id === id)!.health).toBeUndefined();
+  });
   it('a keyless custom endpoint records nothing', async () => {
     const id = await reg.upsert({ type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', enabled: true });
     answer(401);
     await reg.testConnection(id);
     expect((await reg.list()).find((p) => p.id === id)!.health).toBeUndefined();
+  });
+  it('a late refusal from a chat still holding the old key does not mark the new one', async () => {
+    const id = await reg.upsert({ type: 'openai', label: 'openai', enabled: true });
+    await reg.setKey(id, 'sk-old');
+    const old = await reg.languageModel({ providerId: id, modelId: 'm' });
+    await reg.setKey(id, 'sk-new');
+    answer(401);
+    await generateText({ model: old, prompt: 'hi', maxRetries: 0 }).catch(() => { /* the reply body is not the point */ });
+    expect((await reg.list()).find((p) => p.id === id)!.health?.verdict).toBeUndefined();
   });
 });
