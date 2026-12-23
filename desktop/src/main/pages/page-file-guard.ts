@@ -51,8 +51,7 @@ export interface GuardContext {
 }
 
 export async function guardContext(protectedRoots: string[], homeDir = os.homedir()): Promise<GuardContext> {
-  const set = homeDir;
-  const real = await fs.promises.realpath(set).catch(() => set);
+  const real = await fs.promises.realpath(homeDir).catch(() => homeDir);
   const roots = await Promise.all(protectedRoots.map(async (r) => canonicalize(await fs.promises.realpath(r).catch(() => r), null)));
   return { home: canonicalize(real, null), protectedRoots: roots };
 }
@@ -202,7 +201,8 @@ export async function openForRead(root: string, segs: string[], ctx: GuardContex
 
 /** Open a file inside `root` for writing: `new` refuses an existing one, `replace` needs one. */
 export async function openForWrite(root: string, segs: string[], ctx: GuardContext, level: WriteLevel, mode: 'new' | 'replace'): Promise<Opened | Refused> {
-  if (segs.some(badSegment)) return refuse('That name cannot be used.');
+  // As openForRead: a file the person chose may have a real name a page could not type.
+  if (level !== 'chosen' && segs.some(badSegment)) return refuse('That name cannot be used.');
   const r = await resolveInside(root, segs);
   if ('refused' in r) return r;
   if (isWriteDenied(r.real, ctx, level)) return refuse('Pages cannot change that file or folder.');
