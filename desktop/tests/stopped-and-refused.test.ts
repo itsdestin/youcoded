@@ -60,6 +60,9 @@ describe("a failed helper's report", () => {
     const id = 'ed4da753-0fa2-46f7-8d1f-f3d47b577331';
     expect(specialistFailureText(`[Background specialist failed] Nova the Researcher (researcher): The model is not available right now (provider error 400) (specialist session ${id}). Partial transcript: specialist session ${id}.`))
       .toBe('The model is not available right now (provider error 400)');
+    // With no record of the run, the row has no name of its own, so the report keeps it.
+    expect(specialistFailureText(`[Background specialist failed] Kai (explorer): the provider returned 402. Partial transcript: specialist session c9.`, true))
+      .toBe('Kai (explorer): the provider returned 402');
     expect(specialistFailureText(`the specialist session ${id} was gone before its work could start.`))
       .toBe('the specialist was gone before its work could start.');
   });
