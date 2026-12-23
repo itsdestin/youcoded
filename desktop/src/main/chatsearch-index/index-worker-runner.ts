@@ -21,9 +21,7 @@ export function createIndexWorkerRunner(options: {
   onIdle?: () => void;
 } = {}) {
   const spawn = options.spawn ?? ((job: IndexJob) => new Worker(path.join(__dirname, 'index-worker.js'), { workerData: job }));
-  // WHY below the existing five-minute stale-lock horizon: stop a runaway build
-  // before another process would normally assume its lock is abandoned. A stuck
-  // filesystem can delay thread exit; never delete its lock from this runner.
+  // Below the 5-minute stale-lock horizon. A stuck filesystem can delay thread exit: never delete its lock here.
   const timeoutMs = options.timeoutMs ?? 120_000;
   let active: { worker: IndexWorker; cancel: () => void } | null = null;
 
@@ -48,8 +46,7 @@ export function createIndexWorkerRunner(options: {
         const cancel = (error = 'Chatsearch index refresh stopped.') => {
           if (cancelled) return;
           cancelled = true;
-          // WHY settle immediately but retain active: terminate can wait on IO.
-          // Caller wait is bounded; no replacement writer until the EXIT event.
+          // Settle now but stay active: no replacement writer until the EXIT event.
           finish({ ok: false, error });
           worker.unref();
           void worker.terminate().catch(() => {});
@@ -60,9 +57,7 @@ export function createIndexWorkerRunner(options: {
         worker.on('message', (result) => { if (!cancelled && !reply) reply = result; });
         worker.on('error', (error) => cancel(error.message));
         worker.on('exit', (code) => {
-          // WHY do not terminate on a success message: the worker releases the
-          // shared build lock in finally, then exits naturally. No cleanup here
-          // can accidentally remove a different process's replacement lock.
+          // Never terminate on a success message: the worker releases the build lock in finally, then exits.
           if (active?.worker === worker) active = null;
           finish(code === 0 && reply ? reply : { ok: false, error: 'Chatsearch index worker exited without a result.' });
           options.onIdle?.();

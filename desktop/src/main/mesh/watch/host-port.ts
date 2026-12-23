@@ -25,7 +25,7 @@ export interface HostPortDeps {
 }
 
 /** What this device offers for a chat's model (its own `models:available` answer). */
-interface HostModels { claudeAliases?: string[]; native?: Array<{ providerId: string; modelId: string }> }
+interface HostModels { provider?: string; claudeAliases?: string[]; native?: Array<{ providerId: string; modelId: string }> }
 /** WHY a failed read is its own answer (not "no models"): a device that could not be asked has not said it lacks the model, so the caller refuses `host-error` ("could not be reached"), never `model-not-available`. */
 async function hostModels(app: MeshHostApp, peer: PeerContext, sessionId: string): Promise<HostModels | null> {
   let m: unknown;
@@ -38,6 +38,8 @@ async function hostHasClaudeModel(app: MeshHostApp, peer: PeerContext, sessionId
 }
 async function hostHasNativeModel(app: MeshHostApp, peer: PeerContext, sessionId: string, b: { providerId: string; modelId: string }): Promise<boolean> {
   const m = await hostModels(app, peer, sessionId);
+  // An empty model = an Antigravity level or mode change (policy.ts): only for a chat that really is Antigravity's here.
+  if (b.modelId === '') return m?.provider === 'antigravity';
   return !!m?.native?.some((x) => x.providerId === b.providerId && x.modelId === b.modelId);
 }
 

@@ -1,8 +1,4 @@
-// The Office start screen's backend: the focused project's Office files, a new blank
-// file from the add-on's templates, and the system file picker.
-//
-// WHY no electron import at the top: office-ipc.ts imports this file, and its tests drive the
-// handlers with fakes. The picker loads electron's dialog only when it is used.
+// Office start screen backend. No electron import at the top: office-ipc.ts imports this and its tests use fakes.
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import type { OfficeFile, OfficeKind } from '../../shared/office-types';
@@ -19,41 +15,29 @@ export function isOfficeKind(v: unknown): v is OfficeKind {
   return typeof v === 'string' && Object.prototype.hasOwnProperty.call(EXT, v);
 }
 
-/** Which kind of file a name is, or null when Office can't open it. */
 export function kindFor(name: string): OfficeKind | null {
   return KIND_OF[path.extname(name).slice(1).toLowerCase()] ?? null;
 }
 
-/** A file as the start screen lists it. `at` is when it was opened (Recent) or changed. */
+/** at = opened (Recent) or changed. */
 export function describeFile(filePath: string, kind: OfficeKind, at: Date): OfficeFile {
   return { path: filePath, name: path.basename(filePath), kind, folder: path.basename(path.dirname(filePath)), at: at.toISOString() };
 }
 
-// ── The "In <project>" list ──
-
-/** Folders below the project root that are searched (a file 3 folders down is found). */
 const MAX_DEPTH = 3;
 const MAX_LISTED = 50;
-/** WHY stop early: a conversation's folder can be the home folder, with hundreds of thousands
- *  of files. The walk ends after this many Office files are found, or this many folders are
- *  read, whichever comes first (and at the deadline below) — so opening the start screen stays
- *  quick. The found cap is above MAX_LISTED so "newest first" is judged over more than the
- *  first 50 the walk happens to meet. */
+/** The conversation folder can be home: stop early. Above MAX_LISTED so "newest" is judged over more. */
 const MAX_FOUND = 200;
 const MAX_DIRS = 2000;
 
-/** Not an Office document of the person's: a hidden file, or an editor's own lock file
- *  (Word's "~$name.docx", LibreOffice's ".~lock.name#"). */
+/** Hidden files and editor lock files. */
 const isLockOrHidden = (name: string) => name.startsWith('.') || name.startsWith('~$');
 
-/** WHY a deadline too: the caps bound the work, but not a slow drive — one folder
- *  on a sleeping network mount can take many seconds to answer. The start screen asks for the
- *  project list separately from Recent, and the walk gives back whatever it found by then. */
+/** A sleeping network mount can take seconds: answer with what was found. */
 const WALK_DEADLINE_MS = 1500;
 
-/** The folder entries the walk reads: a name and what kind of entry it is. */
 interface WalkEntry { name: string; isDirectory(): boolean; isFile(): boolean }
-/** The file-system calls the walk makes. Test seam: tests pass slow or counting ones. */
+/** Test seam. */
 interface WalkFs {
   opendir(dir: string): Promise<AsyncIterable<WalkEntry>>;
   stat(p: string): Promise<{ mtime: Date }>;
@@ -65,28 +49,21 @@ export interface WalkOptions {
   maxFound?: number;
   deadlineMs?: number;
   fs?: WalkFs;
-  /** Test seam: called for each folder read. */
   onReadDir?: (dir: string) => void;
 }
 
-/** A walk under way: `done` settles when the walk itself ends (never rejects), and `found()`
- *  is what it has found so far, newest changed first, at most 50. */
+/** done never rejects; found() is newest first, at most 50. */
 export interface ProjectWalk {
   done: Promise<void>;
   found(): OfficeFile[];
 }
 
-/** Office files under `root`, up to 3 folders deep, newest changed first, at most 50. Skips
- *  node_modules and every hidden folder (.git among them). Never throws: an unreadable folder is
- *  skipped, and a root that is gone answers an empty list. Answers within `deadlineMs` with what
- *  it has found by then, even when a folder or file never answers. */
+/** Skips node_modules and hidden folders. Never throws; answers by deadlineMs. */
 export async function projectFiles(root: string, opts: WalkOptions = {}): Promise<OfficeFile[]> {
   return answerBy(startWalk(root, opts), opts.deadlineMs);
 }
 
-/** What a walk has found once it ends, or at the deadline, whichever comes first. WHY separate
- *  from the walk: the walk may go on past the deadline (a hung network folder), and
- *  main keeps that one walk for later requests instead of starting another beside it. */
+/** Separate from the walk: main keeps one hung walk for later requests. */
 export async function answerBy(walk: ProjectWalk, deadlineMs = WALK_DEADLINE_MS): Promise<OfficeFile[]> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<void>((r) => { timer = setTimeout(r, deadlineMs); });
@@ -95,8 +72,7 @@ export async function answerBy(walk: ProjectWalk, deadlineMs = WALK_DEADLINE_MS)
   return walk.found();
 }
 
-/** Start walking `root` in the background (see projectFiles for what it finds). Bounded by the
- *  folder and file caps, not by time. */
+/** Bounded by caps, not time. */
 export function startWalk(root: string, opts: WalkOptions = {}): ProjectWalk {
   const maxDirs = opts.maxDirs ?? MAX_DIRS;
   const maxFound = opts.maxFound ?? MAX_FOUND;
@@ -105,8 +81,7 @@ export function startWalk(root: string, opts: WalkOptions = {}): ProjectWalk {
   let found = 0;
 
   const walk = async () => {
-    // Breadth first: the shallow files — the ones most likely to be the project's own — are met
-    // before any cap is reached.
+    // Breadth first: shallow files before any cap.
     let level: string[] = [root];
     let dirsRead = 0;
     for (let depth = 0; depth <= MAX_DEPTH && level.length; depth++) {
@@ -117,13 +92,11 @@ export function startWalk(root: string, opts: WalkOptions = {}): ProjectWalk {
         opts.onReadDir?.(dir);
         const files: Array<{ path: string; kind: OfficeKind }> = [];
         try {
-          // WHY opendir, not readdir: a folder with 100,000 entries is read only until the cap
-          // is reached — breaking out of the loop closes it.
+          // opendir: a huge folder is read only until the cap.
           for await (const e of await fs.opendir(dir)) {
             if (found >= maxFound) break;
             if (isLockOrHidden(e.name)) continue;
-            // WHY isDirectory/isFile on the entry, not a stat: a link is neither, so the walk
-            // never follows one — a link back up the tree cannot make it loop.
+            // Dirent types, not stat: links are never followed.
             if (e.isDirectory()) {
               if (e.name !== 'node_modules') next.push(path.join(dir, e.name));
             } else if (e.isFile()) {
@@ -132,7 +105,6 @@ export function startWalk(root: string, opts: WalkOptions = {}): ProjectWalk {
             }
           }
         } catch {
-          // gone, or not ours to read: whatever it listed before failing still counts
         }
         await Promise.all(files.map(async (f) => {
           try {
@@ -154,21 +126,13 @@ export function startWalk(root: string, opts: WalkOptions = {}): ProjectWalk {
   };
 }
 
-// ── New blank file ──
-
-/** "Untitled document.docx", then "Untitled document 2.docx", … */
 export function blankName(kind: OfficeKind, n: number): string {
   return n === 1 ? `${BLANK_NAME[kind]}.${EXT[kind]}` : `${BLANK_NAME[kind]} ${n}.${EXT[kind]}`;
 }
 
-/** WHY a bound: a folder already holding thousands of "Untitled document N" files is not a
- *  case to spin on; creating fails and says so instead. */
 const MAX_NUMBER = 1000;
 
-/** Copy the add-on's blank template for `kind` into `dir` as "Untitled <kind>.<ext>", or the
- *  first free "Untitled <kind> N.<ext>". Never replaces an existing file: each name is created
- *  exclusively ('wx'), so a file that appears meanwhile — another window creating at the same
- *  moment — makes this try the next number instead of writing over it. */
+/** Exclusive create ('wx'): never replaces, tries the next number. */
 export async function createBlank(root: string, kind: OfficeKind, dir: string): Promise<OfficeFile> {
   const ext = EXT[kind];
   const bytes = await fsp.readFile(path.join(root, 'templates', `blank.${ext}`));
@@ -181,7 +145,7 @@ export async function createBlank(root: string, kind: OfficeKind, dir: string): 
       if ((e as NodeJS.ErrnoException)?.code === 'EEXIST') continue;
       throw e;
     }
-    // The file is ours from here: a failed write removes it, so no half-written blank is left.
+    // No half-written blank.
     try {
       await fh.writeFile(bytes);
       await fh.close();
@@ -195,19 +159,16 @@ export async function createBlank(root: string, kind: OfficeKind, dir: string): 
   throw new Error(`No free name for a new ${kind} in this folder`);
 }
 
-// ── The system file picker ──
-
 type ShowOpen = (win: unknown, opts: { title?: string; filters: Array<{ name: string; extensions: string[] }>; properties: Array<'openFile'> }) =>
   Promise<{ canceled: boolean; filePaths: string[] }>;
 
 const showOpenDialog: ShowOpen = async (win, opts) => {
   const { dialog } = await import('electron');
-  // WHY parented when there is a window: the picker then sits on top of the window that asked
-  // (and is modal to it) instead of opening somewhere behind it.
+  // Parented so it opens on top and modal.
   return win ? dialog.showOpenDialog(win as Electron.BaseWindow, opts) : dialog.showOpenDialog(opts);
 };
 
-/** Ask the person for an Office file (docx, xlsx, pptx). null when cancelled. */
+/** null when cancelled. */
 export async function pickFile(win: unknown, show: ShowOpen = showOpenDialog): Promise<OfficeFile | null> {
   const r = await show(win, {
     filters: [{ name: 'Office files', extensions: ['docx', 'xlsx', 'pptx'] }],
@@ -215,10 +176,10 @@ export async function pickFile(win: unknown, show: ShowOpen = showOpenDialog): P
   });
   const chosen = r.canceled ? undefined : r.filePaths[0];
   if (!chosen) return null;
-  // WHY checked again: some platforms' pickers let the person switch the filter off.
+  // Some pickers let the filter be turned off.
   const kind = kindFor(chosen);
   if (!kind) return null;
-  // The real path, as office:open will name it, so the tab and Recent agree on the file.
+  // Real path, so the tab and Recent agree.
   const real = await fsp.realpath(chosen).catch(() => chosen);
   return describeFile(real, kind, new Date());
 }

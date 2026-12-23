@@ -1,13 +1,8 @@
-// The Open tasks popup over practice tasks (`shoot dev/open-tasks`). WHY (submit-ticket-5#ST5-Q2):
-// no practice conversation creates tasks, so the real popup only ever showed "No open tasks" and
-// its folded Completed / Marked inactive sections could not be photographed. This mounts the REAL
-// OpenTasksPopup beside the app, in the photo-only build only (index.tsx), like the icon sheet.
-// Never ships.
-//
-// WHY the tasks are made from tool calls (Open tasks rework, 2026-10-13): they go through the
-// app's own buildTasksById, so the picture shows what a real session would — a Claude Code
-// session's TaskCreate / TaskUpdate calls by default, and a native session's TodoWrite list with
-// `?tasks=native` (`dev/open-tasks#native`), the path that was missing before.
+// The Open tasks popup over practice tasks (`shoot dev/open-tasks`), since no practice conversation
+// creates any. Mounts the real OpenTasksPopup in the photo-only build (index.tsx).
+// 
+// Tasks are made from tool calls through buildTasksById: Claude Code's TaskCreate / TaskUpdate by
+// default, a native session's TodoWrite list with `?tasks=native` (`dev/open-tasks#native`).
 import { useEffect, useMemo, useState } from 'react';
 import OpenTasksPopup from '../../components/OpenTasksPopup';
 import { buildTasksById, type TaskState } from '../../state/task-state';
@@ -17,7 +12,6 @@ import { useScreenOpen } from '../../shoot-mode';
 const call = (toolUseId: string, toolName: string, input: Record<string, unknown>, response?: string): ToolCallState =>
   ({ toolUseId, toolName, input, status: 'complete', ...(response !== undefined && { response }) }) as ToolCallState;
 
-/** A Claude Code session: tasks created one by one, then moved along. */
 function claudeCodeCalls(): ToolCallState[] {
   const create = (n: number, subject: string, description: string, activeForm: string) =>
     call(`c${n}`, 'TaskCreate', { subject, description, activeForm }, `Task #${n} created successfully: ${subject}`);
@@ -34,7 +28,7 @@ function claudeCodeCalls(): ToolCallState[] {
   ];
 }
 
-/** A native-harness session: TodoWrite replaces the whole list each time. */
+/** TodoWrite replaces the whole list each time. */
 function nativeCalls(): ToolCallState[] {
   const todo = (content: string, status: string, activeForm: string) => ({ content, status, activeForm });
   return [
@@ -57,7 +51,7 @@ function practiceTasks(): TaskState[] {
   const calls = native ? nativeCalls() : claudeCodeCalls();
   const tasks = [...buildTasksById(new Map(calls.map((c) => [c.toolUseId, c]))).values()]
     .sort((a, b) => a.orderIndex - b.orderIndex);
-  // One stale task already marked inactive, so the Marked inactive fold is in the picture.
+  // One task already marked inactive, so that fold is in the picture.
   const hidden = native ? 'Check last month’s receipts too' : 'Ask about the old sound list';
   return tasks.map((t) => ({ ...t, markedInactive: t.subject === hidden }));
 }
@@ -67,8 +61,7 @@ export default function OpenTasksPractice() {
   const initial = useMemo(practiceTasks, []);
   const [tasks, setTasks] = useState(initial);
   useScreenOpen('dev/open-tasks', () => setOpen(true));
-  // Escape closes it like any layer (shoot --check presses it). Capture phase, like the icon
-  // sheet: this sits OUTSIDE the app's tree, so the app's own Escape handlers sit above it.
+  // Capture phase, as in IconSheet: this sits outside the app's tree.
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };

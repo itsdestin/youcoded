@@ -8,7 +8,7 @@ interface Scope { sessionId: string; purpose: RequestPurpose; logicalStepId: str
 interface Context extends Scope { diagnostics?: ChatGptRequestDiagnostics; attemptId?: string }
 const contexts = new AsyncLocalStorage<Context>();
 export function withChatGptRequest<T>(sessionId: string, purpose: RequestPurpose, work: () => T): T {
-  // WHY: async-local scopes keep concurrent summaries/children off the chat baseline.
+  // Async-local scopes keep concurrent summaries and children off the chat baseline.
   return contexts.run({ sessionId, purpose, logicalStepId: randomUUID() }, work);
 }
 export function bindChatGptRequest<T>(diagnostics: ChatGptRequestDiagnostics, sessionId: string, work: (context: Context) => T, purpose: RequestPurpose = 'unknown'): T {
@@ -37,23 +37,18 @@ const object = (x: unknown): Record<string, unknown> => x !== null && typeof x =
 const MEMORY = 8 * 1024 * 1024;
 const FILE_BYTES = 5 * 1024 * 1024;
 
-/** What one scan of a JSON container yielded, and whether the walk actually reached
- *  that container's closing bracket at the end of the text. */
+/** `complete`: the walk reached the container's closing bracket at the end of the text. */
 interface Scan { entries: Array<[string, string]>; complete: boolean }
 type Scanner = (text: string, array?: boolean) => Scan;
 
-// WHY: re-stringifying parsed objects erases whitespace/number spelling. Compare
-// exact serialized values, not a canonical approximation of the outgoing bytes.
+// Compares exact serialized text: re-stringifying would change whitespace and number spelling.
 export function serializedValues(text: string, array = false): Scan {
   const entries: Array<[string, string]> = [];
   let i = 1;
-  // WHY: a ChatGPT body can be tens of MB of base64 image strings; this walker ran a regex test
-  // per character and stepped through every string byte, freezing the main process for seconds.
-  // ASCII whitespace is tested by char code (same set /\s/ matches there); anything non-ASCII
-  // still goes through /\s/, so the reported entries are identical.
+  // Bodies can be tens of MB of base64: no regex per character on ASCII, or the main process freezes.
   const isSpace = (code: number, ch: string) => code < 128 ? (code === 32 || (code >= 9 && code <= 13)) : /\s/.test(ch);
   const space = () => { while (i < text.length && isSpace(text.charCodeAt(i), text[i])) i++; };
-  // WHY: inside a string only a quote or backslash matters, so jump straight to the next one natively.
+  // Inside a string, jump natively to the next quote or backslash.
   const stringStops = /["\\]/g;
   const endValue = () => {
     let depth = 0;
@@ -90,10 +85,7 @@ export function serializedValues(text: string, array = false): Scan {
     else break;
   }
   space();
-  // WHY: this scanner is the ONLY parser of the outgoing body, so it has to say when it
-  // stopped early. A short walk yields a SHORT fingerprint, and two short fingerprints
-  // of different requests compare equal — the caller must drop such an observation
-  // rather than report it as a comparison.
+  // A walk that stops early gives a short fingerprint that can equal another request's: say so.
   return { entries, complete: text[0] === (array ? '[' : '{') && i === text.length - 1 && text[i] === (array ? ']' : '}') };
 }
 
@@ -113,13 +105,8 @@ export class ChatGptRequestDiagnostics {
   private scheduled = false;
   private expiryTimer?: ReturnType<typeof setTimeout>;
   private readonly now: () => number;
-  /** WHY: `scan` is a test seam beside `now`/`write`. A scanner shortfall cannot be
-   *  provoked with valid JSON, so the only way to pin "a short walk is never a
-   *  comparison" is to hand dispatch a scanner that reports one. */
+  // `scan` and `memoryBytes` are test seams.
   private readonly scan: Scanner;
-  // WHY memoryBytes is injectable: the eviction test used to hash ~570k items to overflow the
-  // real 8 MiB budget, which took 5s idle and blew the 30s test budget under load. A small
-  // budget exercises the same eviction and oversize paths with a tiny fraction of the work.
   constructor(private readonly options: { directory: string; now?: () => number; write?: (row: DiagnosticRecord) => Promise<void>; scan?: Scanner; memoryBytes?: number }) {
     this.now = options.now ?? Date.now;
     this.scan = options.scan ?? serializedValues;
@@ -132,7 +119,7 @@ export class ChatGptRequestDiagnostics {
     if (lane) { this.bytes -= lane.bytes; this.lanes.delete(laneId); this.evicted++; }
   }
   dispatch(scope: Scope, body: unknown, resendParentId: string | null = null): string | undefined {
-    // WHY: bodies exist only on this synchronous stack; queues and retained state are reduced metadata.
+    // Bodies stay on this synchronous stack; only reduced metadata is queued or kept.
     let laneId: string | undefined;
     try {
       const now = this.now();
@@ -144,18 +131,11 @@ export class ChatGptRequestDiagnostics {
       const sessionId = this.hash(scope.sessionId);
       laneId = this.hash(`${sessionId}:${scope.purpose}`);
       if (this.unfinished.size >= 256 || typeof body !== 'string') { this.dropped++; this.forget(laneId); this.schedule(); return undefined; }
-      // WHY: one parser, not two. The scanner already walks every top-level key and every
-      // input item, so a second full JSON.parse bought only three facts (input is an
-      // array, its length, the model id) at the cost of parsing the whole body twice on
-      // the synchronous pre-send path — for a 100k-token request that is megabytes.
+      // No JSON.parse of the body: it is megabytes, on the synchronous pre-send path.
       const top = this.scan(body.trim());
       const serialized = Object.fromEntries(top.entries);
       const inputText = serialized.input;
-      // WHY: a walk that stopped early yields a SHORT fingerprint, and two short
-      // fingerprints of DIFFERENT requests compare equal — the observation would report
-      // `identical` for a request that changed. There is no second parser left to
-      // cross-check against, so an incomplete walk is dropped: a counted loss and a
-      // fresh baseline, never a comparison.
+      // An incomplete walk is a counted loss and a fresh baseline, never a comparison.
       if (!top.complete || typeof inputText !== 'string' || inputText[0] !== '[') { this.dropped++; this.forget(laneId); this.schedule(); return undefined; }
       const scanned = this.scan(inputText, true);
       if (!scanned.complete) { this.dropped++; this.forget(laneId); this.schedule(); return undefined; }
@@ -172,8 +152,7 @@ export class ChatGptRequestDiagnostics {
       const items = Buffer.alloc(scanned.entries.length * 32);
       scanned.entries.forEach(([, item], index) => Buffer.from(this.hash(item), 'hex').copy(items, index * 32));
       const { input: _input, instructions, tools, model: serializedModel, prompt_cache_key: cacheKey, ...settings } = serialized;
-      // WHY: model IDs are a bounded grammar with no escapes, so the serialized fragment
-      // is read directly rather than parsed — anything else is reported as 'unknown'.
+      // Model ids have no escapes, so the fragment is read directly.
       const model = /^"[a-zA-Z0-9._-]{1,100}"$/.test(serializedModel ?? '') ? serializedModel.slice(1, -1) : 'unknown';
       const values = { instructions, tools, model: serializedModel, settings: JSON.stringify(settings), cacheKey };
       const components = Object.fromEntries(COMPONENTS.map(k => [k, this.hash(values[k] ?? 'undefined')])) as Components;
@@ -234,7 +213,7 @@ export class ChatGptRequestDiagnostics {
   }
   private armExpiry() {
     if (this.expiryTimer || !this.unfinished.size) return;
-    // WHY: an abandoned final request must expire even if no later send arrives.
+    // An abandoned last request must expire even if nothing else is sent.
     const oldest = this.unfinished.values().next().value!;
     this.expiryTimer = setTimeout(() => {
       this.expiryTimer = undefined;
@@ -248,7 +227,7 @@ export class ChatGptRequestDiagnostics {
   private schedule() {
     if (this.scheduled || this.draining) return;
     this.scheduled = true;
-    // WHY: neither serialization nor filesystem latency belongs in the token delivery path.
+    // Keep serialization and disk latency out of token delivery.
     setImmediate(() => { this.scheduled = false; void this.flush(); }).unref();
   }
   async flush(): Promise<void> {
@@ -261,7 +240,7 @@ export class ChatGptRequestDiagnostics {
         catch { this.writeFailures++; }
         this.reportedCounters = JSON.stringify(this.counters());
       }
-      // WHY: loss with no completed observation still needs visible coverage evidence.
+      // Losses are written even when no observation completed.
       const counters = this.counters();
       const serializedCounters = JSON.stringify(counters);
       if (serializedCounters !== this.reportedCounters && Object.values(counters).some(Boolean) && !this.options.write) {
@@ -272,8 +251,7 @@ export class ChatGptRequestDiagnostics {
     })();
     try { await this.draining; } finally {
       this.draining = undefined;
-      // WHY: producers can enqueue after the coroutine exits but before this
-      // await continuation releases ownership. Their schedule() saw a live drain.
+      // Rows queued between the drain ending and here saw a live drain and did not schedule.
       const counters = this.counters();
       if (this.queue.length || (!this.options.write && Object.values(counters).some(Boolean) && JSON.stringify(counters) !== this.reportedCounters)) this.schedule();
     }

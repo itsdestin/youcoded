@@ -1,14 +1,8 @@
 // @vitest-environment jsdom
-// Skills drawer browse mode — "Add skills" placement and the empty states
-// (UI review P-9 #3, 2026-08-27), plus the chip row's shape (P-9 #1).
-//
-// Before: <AddSkillsCard/> always lived in its OWN grid after the two sections,
-// so it started a new row even when the row above had a spare slot — and when
-// nothing was installed, that lone dashed card at the far left WAS the empty
-// state. Now it is the last card of the last section that is showing, and an
-// <EmptyState> with a "Browse the Marketplace" button covers the nothing case.
+// Skills drawer browse mode: "Add skills" is the last card of the last visible section, and an <EmptyState>
+// with a "Browse the Marketplace" button covers the nothing case. Also the chip row's shape.
+import { createDrawerFilterStore } from '../src/renderer/state/drawer-filter-store';
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
-import React from 'react';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 import type { SkillEntry, CommandEntry } from '../src/shared/types';
 
@@ -169,10 +163,12 @@ describe('CommandDrawer — chip row (P-9 #1)', () => {
 
 
 // What the drawer leaves out or greys for the kind of chat it is open in (waiting-notice T5).
+const filterWith = (text: string) => { const store = createDrawerFilterStore(); store.set(text); return store; };
+
 describe('CommandDrawer — a built-in (YouCoded-runtime) chat', () => {
   const cmd = (name: string, runsIn?: CommandEntry['runsIn']): CommandEntry => ({ name, description: `${name} does a thing`, source: 'youcoded', clickable: true, ...(runsIn ? { runsIn } : {}) });
   const slashSearch = (provider: string | undefined, onSelect = vi.fn(), onSelectCommand = vi.fn()) => render(
-    <CommandDrawer open searchMode externalFilter="" provider={provider} onSelect={onSelect} onSelectCommand={onSelectCommand}
+    <CommandDrawer open searchMode filterStore={filterWith('')} provider={provider} onSelect={onSelect} onSelectCommand={onSelectCommand}
       onClose={() => {}} onOpenManager={() => {}} onOpenMarketplace={() => {}} />,
   );
 
@@ -181,7 +177,7 @@ describe('CommandDrawer — a built-in (YouCoded-runtime) chat', () => {
     ctx.drawerSkills = [];
     // The drawer lists commands only for a typed search, so type "/does" (each description holds that word).
     const search = (provider: string) => render(
-      <CommandDrawer open searchMode externalFilter="does" provider={provider} onSelect={() => {}} onSelectCommand={() => {}}
+      <CommandDrawer open searchMode filterStore={filterWith('does')} provider={provider} onSelect={() => {}} onSelectCommand={() => {}}
         onClose={() => {}} onOpenManager={() => {}} onOpenMarketplace={() => {}} />,
     );
     const native = search('native');

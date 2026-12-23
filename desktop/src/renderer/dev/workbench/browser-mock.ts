@@ -1,12 +1,9 @@
-// `window.claude.browser` for the workbench (2026-10-13): fixture states so the
-// Browser panel, the ask card and Settings → Browser can be built and
-// photographed without a main process or a real browser.
-//
+// `window.claude.browser` fixtures for the Browser panel, ask card and Settings → Browser.
+// 
 // `?browser=<scene>` picks what the active conversation's browser is doing:
 //   working (default when set) · sandbox (protection off chip) · site · final · local · handoff · no-browser ·
 //   downloading · error · starting · explainer (first-run explainer showing)
-// Without the switch the browser says nothing, exactly like a conversation that
-// never browsed (no header button, no panel).
+// Without the switch it says nothing, like a conversation that never browsed.
 import type { BrowserInfo, BrowserPreferences, BrowserSessionState } from '../../../shared/browser-types';
 import { BROWSER_FRAME_JPEG } from './fixtures/browser-frame';
 
@@ -88,8 +85,7 @@ export function createBrowserMock(sessionIds: () => string[]) {
     selection: async () => '',
     onState: (cb: (s: BrowserSessionState) => void) => {
       stateListeners.add(cb);
-      // Tell the screen about every conversation at once, as the real app does
-      // when a conversation's browser changes.
+      // Report every conversation at once, as the real app does.
       if (scene) setTimeout(() => { for (const id of sessionIds()) cb(stateFor(id)); }, 0);
       return () => { stateListeners.delete(cb); };
     },

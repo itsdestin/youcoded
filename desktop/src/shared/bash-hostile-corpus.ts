@@ -1,29 +1,16 @@
 // Commands no WILDCARD "Always allow" grant may cover.
 //
-// WHY this is its own module (2026-09-10 security review): it is read in TWO
-// places. bash-grant-shapes.ts refuses to OFFER a wide rung that covers any of
-// these, and subject-glob.ts's ruleMatches VOIDS a stored wildcard grant that
-// covers any of these — so a grant saved before an entry was added (an old
-// "Any node command") stops matching instead of keeping its reach. subject-glob
-// cannot import bash-grant-shapes (that module imports it), so the list lives here.
+// Its own module because bash-grant-shapes.ts refuses to OFFER a rung covering these and subject-glob.ts VOIDS a
+// stored grant that does (so an old, too-wide grant loses its reach). subject-glob cannot import bash-grant-shapes.
 //
-// Every entry is written with NO shell operator: one with an operator is already
-// refused by safety rule 1, so it would never exercise either check.
+// No entry has a shell operator (safety rule 1 already refuses those). bash-grant-shapes also offers no wide rung
+// for NO_WIDE_RUNG programs; this list catches STORED grants for them.
 //
-// This list is not the whole defence — bash-grant-shapes.ts also offers no wide
-// rung at all for the programs in NO_WIDE_RUNG. The list is what catches a STORED
-// grant for those programs.
-//
-// TWO groups, because they differ at decision time:
-//  * DESTRUCTIVE_FAMILY_CORPUS — commands that destroy (force-push, rm -rf). A wide
-//    rung covering one is never OFFERED, but a grant the user already saved keeps
-//    working: an explicit remembered decision outranks the deny-list (spec ruling
-//    #2, pinned in permission-engine.test.ts). Whoever picked "Any git push
-//    command" was told what it covers.
-//  * CODE_RUNNING_CORPUS — commands whose arguments run ANY code or program. A saved
-//    grant covering one is VOID: nobody choosing "Any node command" agreed to "run
-//    anything", because the label never said so.
-export const DESTRUCTIVE_FAMILY_CORPUS: readonly string[] = [
+// Two groups:
+//  * DESTRUCTIVE_FAMILY_CORPUS: never offered, but a grant already saved keeps working (an explicit remembered
+//    decision outranks the deny-list; pinned in permission-engine.test.ts).
+//  * CODE_RUNNING_CORPUS: arguments run ANY code, which no label said, so a saved grant covering one is VOID.
+const DESTRUCTIVE_FAMILY_CORPUS: readonly string[] = [
   // One per destructive deny-list family — pinned by bash-grant-shapes.test.ts.
   'git push --delete origin master',
   'git push --prune origin master',

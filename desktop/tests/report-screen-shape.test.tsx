@@ -1,21 +1,8 @@
 // @vitest-environment jsdom
-// The approved ticket screen's SHAPE, pinned.
-//
-// WHY this file exists: the grader found contract rows with no test that would
-// fail if the behaviour were removed — the two stacked footer buttons (R21), AI
-// help staying behind its disclosure (R17), the three evidence rows and the
-// no-sub-label rule (R18), the real version line (R22), and the walkthrough's
-// steps (R2). One of them, R18, was broken for a whole review round and broke no
-// test. These assert the rules, not the exact strings that happened to be deleted
-// once.
-//
-// NOT covered here, and said plainly rather than implied: R6 is the CONTRIBUTE
-// screen's setup button, and nothing below measures it — an earlier version of
-// this header claimed otherwise.
-//
-// Every test here renders with NO query string, i.e. the screen a user gets.
+// The ticket screen's SHAPE: stacked footer buttons, AI help behind its disclosure, the evidence rows,
+// the real version line, the walkthrough steps. The contribute screen's setup button is not covered.
+// Every test renders with no query string, as a user sees it.
 
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent, within } from '@testing-library/react';
@@ -46,11 +33,8 @@ const fillDraft = () => {
 
 describe('the ticket screen keeps its approved shape', () => {
   it('R21: the review step ends in two buttons — side by side in this wide popup, Submit on the right', () => {
-    // R21 ("Submit is the main button with Back to draft beneath it") predates the design
-    // guide's button rule; the guide (decisions BP-1, BW-2) puts a pair side by side in a
-    // wide popup, filled on the right, and stacks it only at phone width. The 600px ticket
-    // popup is wide. Reopened on deck submit-ticket-1 (ST-6). A THIRD button is still a
-    // failure here — that is what R21 was really guarding.
+    // The popup is wide, so Submit and Back to draft sit side by side, filled on the right (stacked only at
+    // phone width). A THIRD button is a failure.
     render(<BugReportPopup open onClose={() => {}} />);
     fillDraft();
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
@@ -87,9 +71,7 @@ describe('the ticket screen keeps its approved shape', () => {
   });
 
   it('each include choice says in its own row what ticking it adds — no (i) buttons', () => {
-    // Replaces R18 ("explained by the (i) on its row"). Destin, submit-ticket-1#ST-1 "the
-    // checkbox ux is still odd" and #ST-13 "should explain itself": the explanation is the
-    // row's own hint now. Opened from Settings there is no error, so two choices only.
+    // The explanation is the row's own hint. Opened from Settings there is no error, so two choices only.
     render(<BugReportPopup open onClose={() => {}} />);
     const section = screen.getByText('Include with ticket').parentElement!;
     expect(within(section).getAllByRole('switch')).toHaveLength(2);
@@ -99,10 +81,8 @@ describe('the ticket screen keeps its approved shape', () => {
   });
 
   it('R22: the version line is the real one, not a fixed string', () => {
-    // Under the test runner the Vite define does not exist, so the helper answers
-    // without a version — which is exactly why the OLD hardcoded "YouCoded 1.2.4 ·
-    // Linux x64 · Electron 41.10.3" could never have been caught here. Assert the
-    // screen shows what the helper says, whatever that is.
+    // The Vite define does not exist under test, so assert the screen shows whatever the helper says, not a
+    // hardcoded version string.
     render(<BugReportPopup open onClose={() => {}} />);
     fillDraft();
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
@@ -114,9 +94,8 @@ describe('the ticket screen keeps its approved shape', () => {
 
 describe('a ticket opened from an error', () => {
   it('never pre-fills the description; offers the error as its own choice, saying what it adds', () => {
-    // Destin, submit-ticket-1#ST-13: "it shouldn't fill text in the description, but the
-    // error details checkbox should explain itself when it applies". Mounted first, then
-    // opened with a context — the way every caller does it.
+    // A context must not fill the description; the error-details checkbox explains itself. Mounted first,
+    // then opened, as callers do.
     const { rerender } = render(<BugReportPopup open={false} onClose={() => {}} />);
     rerender(<BugReportPopup open onClose={() => {}} context={{ surface: 'Office', error: 'EBUSY' }} />);
     expect((screen.getByLabelText('Description') as HTMLTextAreaElement).value).toBe('');
@@ -159,8 +138,7 @@ describe('a ticket opened from an error', () => {
 
 describe('the review step shows the ticket as it will be sent', () => {
   it('shows the words read-only, with the kind, and edits only through Back to draft', () => {
-    // WHY: the review step used to be the draft again — the same editable boxes, with the
-    // Bug/Feature choice gone — so nothing said what was being reviewed.
+    // The review step must show what is being reviewed, not the draft's editable boxes again.
     render(<BugReportPopup open onClose={() => {}} />);
     fillDraft();
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
@@ -219,12 +197,8 @@ describe('the contribute walkthrough keeps its approved steps', () => {
       'Check the result', 'Choose whether to propose it',
     ]);
     for (const li of steps) expect(li.querySelector('p')?.textContent?.trim()).toBeTruthy();
-    // The markers must be readable: they were clipped for a round by the scroll box,
-    // because overflow-y also clips horizontally. Whether pixels are clipped is a
-    // layout fact jsdom cannot see, so this pins the DECISION instead — numbered,
-    // indented by margin, and specifically NOT `list-inside`, which is the fix that
-    // regressed: it kept the markers but pulled every explanation out to the margin.
-    // The first version of this assertion passed with list-inside in place.
+    // The list markers must show (the scroll box clips horizontally too). jsdom cannot see clipping, so pin
+    // the decision: numbered, indented by margin, not `list-inside` (which pulls explanations to the margin).
     expect(list.className).toMatch(/list-decimal/);
     expect(list.className).toMatch(/\bml-\d/);
     expect(list.className).not.toMatch(/list-inside/);
@@ -233,8 +207,7 @@ describe('the contribute walkthrough keeps its approved steps', () => {
 
 describe('a folded card opens inside itself', () => {
   it('shows AI help\'s actions inside the same box as its header row', () => {
-    // Destin, submit-ticket-1#ST-3: "an expandable card should always contain expanded
-    // content within itself, not open a new separate card below".
+    // An expandable card holds its expanded content, never a new card below.
     render(<BugReportPopup open onClose={() => {}} />);
     fillDraft();
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
@@ -248,8 +221,7 @@ describe('a folded card opens inside itself', () => {
 
 describe('while a ticket sends', () => {
   it('shows only the sending box under "Your ticket", then the summary when it is done', async () => {
-    // Destin, submit-ticket-2#ST2-10: "bare sending your ticket box under your ticket
-    // header, gets replaced with the submission summary when done".
+    // The "sending your ticket" box sits under the header and is replaced by the summary when done.
     let finish: (v: unknown) => void = () => {};
     (window.claude.dev.submitIssue as ReturnType<typeof vi.fn>).mockReturnValue(new Promise(r => { finish = r; }));
     render(<BugReportPopup open onClose={() => {}} />);

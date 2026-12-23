@@ -11,7 +11,7 @@ import { tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 import { identityFromSecrets } from '../crypto/identity';
 import { RosterVerifier, makeAddEntry, makeGenesisEntry, seenForNextEntry, type SignedEntry } from '../crypto/roster';
 import { ControlLog, type ControlStoreLike } from './control-log';
-import { decide, type Decision } from './decide';
+import { type Decision } from './decide';
 import { rosterView } from './roster-view';
 
 const CHAT = 'synthetic:crash-chat';

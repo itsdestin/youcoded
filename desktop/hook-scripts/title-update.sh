@@ -1,30 +1,8 @@
 #!/bin/bash
-# PostToolUse hook: asks Claude to name the conversation, WHEN THE APP ASKS.
-# App-owned — always deployed by YouCoded's install-hooks.js.
-#
-# The app owns naming policy (desktop/src/main/session-namer.ts). This script
-# used to decide for itself on a 120s/600s timer, which cost about six title
-# requests per conversation — 277 wasted round trips across 46 sessions in the
-# 2026-08-28 study. It now asks only when it finds an ask-file the app wrote at
-# a scheduled review (completed replies 1, 3, then every 25), and never at all
-# unless naming is set to AI.
-#
-# TWO gate files, both written by the app, both cheap to read:
-#   $YOUCODED_NAMING_MODE_FILE   one word: off | basic | ai. Under the app
-#                                instance's own userData, named by an env var
-#                                the session inherits, so a dev instance cannot
-#                                retune the installed app's naming.
-#   $TOPIC_DIR/ask-<id>          exists = the app wants a name for this session
-#                                now. Keyed by the Claude session id, which is
-#                                unique per session, so the shared directory is
-#                                safe for these.
-#
-# A MISSING mode file falls back to the old timer. That is not laziness: this
-# hook is installed for EVERY `claude` on the machine, including ones run
-# outside YouCoded, and a hook that goes silent there would stop naming those
-# conversations altogether. The app (desktop and Android, which run the same
-# backend) writes the mode file at startup and on every settings change, so
-# sessions it starts always take the scheduled path.
+# PostToolUse hook: asks Claude to name the conversation when the app asks (session-namer.ts owns
+# the policy). Gates: $YOUCODED_NAMING_MODE_FILE (off|basic|ai, per app instance, so dev cannot retune
+# the built app) and $TOPIC_DIR/ask-<id>. A missing mode file means a `claude` outside YouCoded:
+# fall back to a timer so it still gets named.
 
 INPUT=$(cat)
 SESSION_ID=$(echo "$INPUT" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{console.log(JSON.parse(d).session_id||'')}catch{console.log('')}})" 2>/dev/null)
@@ -36,9 +14,7 @@ fi
 TOPIC_DIR="$HOME/.claude/topics"
 mkdir -p "$TOPIC_DIR"
 
-# Prune topic files older than 30 days (matches conversation-index.json
-# retention, so a session's name survives as long as its index entry).
-# Runs at most once per day.
+# Prune topic files after 30 days, like conversation-index.json; at most once a day.
 PRUNE_MARKER="$TOPIC_DIR/.prune-marker"
 NOW=$(date +%s)
 DO_PRUNE=false
@@ -68,9 +44,7 @@ CURRENT_TOPIC=""
 MODE_FILE="${YOUCODED_NAMING_MODE_FILE:-$TOPIC_DIR/naming-mode}"
 MODE=$(head -1 "$MODE_FILE" 2>/dev/null)
 if [ -n "$MODE" ]; then
-    # Off and Basic must not merely discard the result: by the time a title
-    # comes back the model has already been interrupted and asked to write one,
-    # which is the whole cost this gate removes.
+    # Off and Basic must not even ask: the interruption is the cost.
     [ "$MODE" = "ai" ] || exit 0
     # AI naming, but this reply is not one of the scheduled reviews.
     [ -f "$ASK_FILE" ] || exit 0
@@ -100,8 +74,7 @@ if [ ! -f "$TOPIC_FILE" ] || [ ! -s "$TOPIC_FILE" ]; then
     echo "New Session" > "$TOPIC_FILE"
 fi
 
-# WHY: the path is quoted inside the injected command so a HOME with a space (e.g. /c/Users/John Smith)
-# does not break the redirect and leave the session untitled.
+# Quoted in the injected command so a HOME with a space still works.
 if [ -z "$CURRENT_TOPIC" ] || [ "$CURRENT_TOPIC" = "New Session" ]; then
     MSG="[Auto-Title] This conversation has no title yet. Run this Bash command NOW, before anything else: echo \"Topic Here\" > \"$TOPIC_FILE\" — replace Topic Here with a 3-5 word Title Case summary of this conversation. Do NOT skip this."
 else

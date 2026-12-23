@@ -1,23 +1,8 @@
 // @vitest-environment jsdom
-// Pins the quick-chip EDIT surface and the removal of QuickChips' private copy
-// of the default chip list.
-//
-// WHY this test exists: before 2026-08-28 QuickChips had no test at all, and it
-// carried two behaviours that a reader could not tell apart from a bug.
-//   1. Chips were add/remove/reorder only. Retuning a prompt meant deleting the
-//      chip and rebuilding it, which also lost its position — so the editor had
-//      to grow a way to rewrite a chip in place, WITHOUT breaking the pointer
-//      drag that shares the same row.
-//   2. The component held a third copy of the default chip list (the other two
-//      being skill-config-store.ts and SkillConfigStore.kt) and substituted it
-//      whenever the store answered empty. `chips` starts [] and loads async, so
-//      "not loaded yet" and "the user deleted every chip" were the same value:
-//      the row resurrected seven defaults the editor could not see, because the
-//      editor reads the real store list. These pin the honest behaviour — the
-//      row must stay empty in BOTH of those states, which is exactly what the
-//      fallback made impossible.
+// The quick-chip EDIT surface: a chip can be rewritten in place without breaking the row's pointer drag,
+// and QuickChips keeps no default list of its own — the row stays empty both while loading and after the
+// user deleted every chip.
 
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, act, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -44,7 +29,6 @@ function setupWindowClaude(chips: ChipConfig[], getChips?: () => Promise<ChipCon
       setChips,
       setFavorite: vi.fn().mockResolvedValue(undefined),
       setOverride: vi.fn().mockResolvedValue(undefined),
-      getShareLink: vi.fn().mockResolvedValue(''),
       publish: vi.fn().mockResolvedValue({ prUrl: '' }),
     },
   };
@@ -140,7 +124,7 @@ describe('quick chips — editing an existing chip', () => {
     expect(screen.queryByLabelText('Chip message')).toBeNull();
   });
 
-  // Remove asks first, in place, as the Tags card's Delete tag does (final-review#CH-5/CH-6).
+  // Remove asks first, in place.
   it('Remove on the edit page asks first, then deletes that chip and returns to the shelves', async () => {
     await mount();
     openEditor();
@@ -256,8 +240,7 @@ describe('quick chips — set aside', () => {
     expect(setChips.mock.calls[0][0]).toEqual([CHIPS[1], { ...CHIPS[0], hidden: true }]);
   });
 
-  // Final review F42: a press, a move past 5px and a release on the chip's own spot jumped it to
-  // the end of its shelf, saved at once.
+  // A press, a move past the drag threshold and a release on the chip's own spot must move nothing.
   it('dropping a chip back on itself moves nothing and saves nothing', async () => {
     setupWindowClaude(CHIPS);
     await mount();

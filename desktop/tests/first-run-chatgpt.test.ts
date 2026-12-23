@@ -1,32 +1,10 @@
 // @vitest-environment jsdom
 //
-// Pins the first-run wizard's "Log in with ChatGPT" half (design
-// docs/archive/specs/2026-09-05-chatgpt-signin-backend-design.md §5, §8):
-//
-//   - FirstRunManager.handleChatGptLogin: the waiting line, then every outcome
-//     of the browser round-trip — signed-in finishes setup exactly like the
-//     Claude path; timed-out / cancelled / { error } put the buttons back with
-//     one accurate line; a THROW from signIn() (port 1455 held, no keychain) is
-//     folded into lastError verbatim (review R3-3 — both IPC handlers swallow
-//     throws, so without this the button would silently do nothing).
-//   - handleOpenRouterLogin: the OpenRouter button signs in through the browser
-//     and finishes setup on OpenRouter; every other outcome puts the buttons back.
-//   - FirstRunView's completion path: a ChatGPT-only install remembers 'native'
-//     as its runtime default and seeds the model picker with the plan's first
-//     model only when the catalog already has one (review R2-12) — and never
-//     blocks the hand-off to the app on the catalog.
-//   - The ChatGPT button vanishes under the kill switch (chatgpt.supported).
-//   - setupIsUsable: the launch-time "can this install start a session?" test
-//     that main.ts asks on every launch after setup. It used to live inline in
-//     main.ts where nothing could reach it; reverting it to the Claude-only
-//     question would lock a ChatGPT-only install out of its own app on EVERY
-//     launch, and this branch removed the Skip link, so there is no way out.
-//   - markSetupCompleted: forcing the wizard back to AUTHENTICATE must not
-//     demote an established install to "brand new machine" on the next launch.
-//   - The wizard's state folder honours YOUCODED_TOOLKIT_STATE_DIR, so a dev
-//     instance cannot overwrite the installed app's setup state.
-//   - Settings' Claude Code row does not claim a Claude account after a
-//     ChatGPT-only first run.
+// Pins the first-run wizard's ChatGPT and OpenRouter sign-ins (design
+// docs/archive/specs/2026-09-05-chatgpt-signin-backend-design.md §5, §8): every outcome of the browser round
+// trip (a THROW from signIn() becomes lastError, or the button silently does nothing), completion for a
+// ChatGPT-only install without blocking on the model catalog, the kill switch, setupIsUsable (false locks a
+// user out), markSetupCompleted, YOUCODED_TOOLKIT_STATE_DIR, and Settings' Claude Code row.
 import React from 'react';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
@@ -36,10 +14,8 @@ import { render, screen, cleanup, waitFor, act, fireEvent } from '@testing-libra
 import type { FirstRunState } from '../src/shared/first-run-types';
 import { INITIAL_PREREQUISITES } from '../src/shared/first-run-types';
 
-// FirstRunManager persists its state under ~/.claude/toolkit-state at every
-// transition. Point homedir at a scratch directory so the test never reads or
-// writes the real wizard state on this machine. The path is computed inside
-// the factory (vi.mock is hoisted above every top-level const).
+// FirstRunManager persists under ~/.claude/toolkit-state, so homedir is a scratch directory (computed inside
+// the factory: vi.mock is hoisted).
 vi.mock('os', async (importOriginal) => {
   const real = await importOriginal<typeof import('os')>();
   const pathMod = await import('path');
@@ -56,16 +32,16 @@ vi.mock('../src/main/network-check', () => ({ checkInternet: vi.fn(async () => t
 vi.mock('../src/main/prerequisite-installer', () => ({
   detectNode: vi.fn(), detectGit: vi.fn(), detectClaude: vi.fn(), detectAuth: vi.fn(),
   installNode: vi.fn(), installGit: vi.fn(), installClaude: vi.fn(),
-  startOAuthLogin: vi.fn(), pollAuthStatus: vi.fn(), submitApiKey: vi.fn(),
+  startOAuthLogin: vi.fn(), pollAuthStatus: vi.fn(),
   checkDiskSpace: vi.fn(),
 }));
 
 import {
-  FirstRunManager, CHATGPT_FIRST_RUN_TIMEOUT_MS, markSetupCompleted, setupIsUsable,
+  FirstRunManager, CHATGPT_FIRST_RUN_TIMEOUT_MS, markSetupCompleted, setupIsUsable, flushFirstRunWrites,
 } from '../src/main/first-run';
 import type { ChatGptSignInAuth } from '../src/main/first-run';
 import FirstRunView from '../src/renderer/components/FirstRunView';
-import { ClaudeCodeBlock } from '../src/renderer/components/ModelProvidersPopup';
+import { ClaudeCodeBlock } from '../src/renderer/components/ModelProviderBlocks';
 
 const SCRATCH_HOME = join(tmpdir(), `first-run-chatgpt-test-home-${process.pid}`);
 
@@ -105,6 +81,18 @@ function authPrereq(m: FirstRunManager) {
 
 beforeEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
 afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
+
+describe('FirstRunManager — a stale key error', () => {
+  it('does not stay on screen once ChatGPT sign-in starts', async () => {
+    const m = managerAtAuth();
+    (m as any).updateState({ lastError: "Couldn't verify the key: The API key was rejected - check it and try again." });
+    let during: string | undefined = 'unset';
+    const auth = fakeAuth('signed-in');
+    auth.signIn.mockImplementation(async () => { during = m.getState().lastError; return true; });
+    await m.handleChatGptLogin(auth);
+    expect(during).toBeUndefined();
+  });
+});
 
 describe('FirstRunManager — sign-in with no internet', () => {
   const OFFLINE = 'No internet connection. Connect, then try again.';
@@ -172,7 +160,8 @@ describe('FirstRunManager.handleChatGptLogin', () => {
     expect(seen!.prerequisites.find((p) => p.name === 'auth')!.status).toBe('installing');
     expect(auth.signIn).toHaveBeenCalledWith({ timeoutMs: 300_000 });
     expect(CHATGPT_FIRST_RUN_TIMEOUT_MS).toBe(300_000);
-    // The scratch home really is where state went — not Destin's ~/.claude.
+    // The state went to the scratch home, not the real ~/.claude.
+    await flushFirstRunWrites();
     expect(existsSync(join(SCRATCH_HOME, '.claude', 'toolkit-state', 'first-run-state.json'))).toBe(true);
   });
 
@@ -252,8 +241,7 @@ describe('FirstRunManager.handleChatGptLogin', () => {
   });
 });
 
-// Sign in with OpenRouter (2026-09-18) — replaced the "coming in a later
-// update" line the button used to answer with.
+// Sign in with OpenRouter.
 describe('FirstRunManager.handleOpenRouterLogin', () => {
   const auth = (outcome: Awaited<ReturnType<Parameters<FirstRunManager['handleOpenRouterLogin']>[0]['waitForSignIn']>>, throwOnSignIn?: string) => ({
     signIn: vi.fn(async (_o?: { timeoutMs?: number }) => { if (throwOnSignIn) throw new Error(throwOnSignIn); return true; }),
@@ -293,8 +281,8 @@ describe('FirstRunManager.handleOpenRouterLogin', () => {
   });
 });
 
-// Every way setup can go wrong or be abandoned reports ONE fixed word, never the error text (which can hold a key,
-// a path or a user name). Before 2026-11-25 these left an install looking like it had simply stopped.
+// Every way setup can fail or be abandoned reports ONE fixed word, never the error text (which can hold a key,
+// a path or a user name).
 describe('FirstRunManager — setup problems are reported by a fixed word only', () => {
   const sent = () => noteMilestone.mock.calls.map((c) => c[0] as string).filter((n) => n.startsWith('setup_failed_'));
   const SECRET = 'sk-or-v1-SECRET /home/someone';
@@ -311,16 +299,16 @@ describe('FirstRunManager — setup problems are reported by a fixed word only',
     await m.handleOpenRouterLogin(fakeAuth('signed-in') as any);
     expect(sent()).toEqual(['setup_failed_internet']);
   });
-  it('a refused key → key, and the key itself is never sent', async () => {
+  it('a refused key → keyrejected, and the key itself is never sent', async () => {
     const m = managerAtAuth();
     await m.handleNativeApiKey(SECRET, 'openrouter', deps({ ok: false, verdict: 'rejected', message: `refused ${SECRET}` }));
-    expect(sent()).toEqual(['setup_failed_key']);
+    expect(sent()).toEqual(['setup_failed_keyrejected']);
   });
-  it('an OpenRouter sign-in that errors → openrouter; one the person cancels → cancelled', async () => {
+  it('an OpenRouter sign-in that errors → openroutererror; one the person cancels → cancelled', async () => {
     const m = managerAtAuth();
     await m.handleOpenRouterLogin(fakeAuth({ error: SECRET }) as any);
     await m.handleOpenRouterLogin(fakeAuth('cancelled') as any);
-    expect(sent()).toEqual(['setup_failed_openrouter', 'setup_failed_cancelled']);
+    expect(sent()).toEqual(['setup_failed_openroutererror', 'setup_failed_cancelled']);
   });
   it("the wait screen's Cancel → cancelled", async () => {
     const m = managerAtAuth();
@@ -331,10 +319,35 @@ describe('FirstRunManager — setup problems are reported by a fixed word only',
     await m.cancelAuth(); await run;
     expect(sent()).toEqual(['setup_failed_cancelled']);
   });
-  it('a local app that does not answer → local', async () => {
+  it('a local app that does not answer → localnoanswer', async () => {
     const m = managerAtAuth();
     await m.handleConnectLocalApp('http://127.0.0.1:1234', 'LM Studio', deps({ ok: false, message: 'no answer' }));
-    expect(sent()).toEqual(['setup_failed_local']);
+    expect(sent()).toEqual(['setup_failed_localnoanswer']);
+  });
+  // Card #374: which sign-in went wrong, and how — still fixed words only.
+  it('a key that cannot be checked → keycheckfailed; a sign-in that times out names its service', async () => {
+    const m = managerAtAuth();
+    await m.handleNativeApiKey(SECRET, 'openrouter', deps({ ok: false, verdict: 'error', message: SECRET }));
+    await m.handleOpenRouterLogin(fakeAuth('timed-out') as any);
+    await m.handleChatGptLogin(fakeAuth('timed-out') as any);
+    expect(sent()).toEqual(['setup_failed_keycheckfailed', 'setup_failed_openroutertimeout', 'setup_failed_chatgpttimeout', 'setup_failed_auth']);
+  });
+  it('the way in the person picks is noted by a fixed word', async () => {
+    const m = managerAtAuth();
+    await m.handleOpenRouterLogin(fakeAuth('signed-in') as any);
+    const chose = noteMilestone.mock.calls.map((c) => c[0] as string).filter((n) => n.startsWith('setup_chose_'));
+    expect(chose).toEqual(['setup_chose_openrouter']);
+  });
+  // A renamed step or word template would silently change or drop these words.
+  it('Antigravity: its way in is setup_chose_antigravity, and its failures name it (start, timeout, error)', async () => {
+    const agy = (outcome: Outcome, opts: { throwOnSignIn?: string } = {}) => ({ ...fakeAuth(outcome, opts), status: vi.fn(async () => ({ state: 'signed-out' as const })) });
+    const m = managerAtAuth();
+    await m.handleAntigravityLogin(agy('signed-in', { throwOnSignIn: 'could not open the page' }) as any);
+    await m.handleAntigravityLogin(agy('timed-out') as any);
+    await m.handleAntigravityLogin(agy({ error: 'agy exited' } as any) as any);
+    const chose = noteMilestone.mock.calls.map((c) => c[0] as string).filter((n) => n.startsWith('setup_chose_'));
+    expect([...new Set(chose)]).toEqual(['setup_chose_antigravity']);
+    expect(sent()).toEqual(['setup_failed_antigravitystart', 'setup_failed_antigravitytimeout', 'setup_failed_antigravityerror']);
   });
   it('too little free space → disk', async () => {
     const { checkDiskSpace } = await import('../src/main/prerequisite-installer');
@@ -345,14 +358,12 @@ describe('FirstRunManager — setup problems are reported by a fixed word only',
 });
 
 // ---------------------------------------------------------------------------
-// setupIsUsable — the launch-time lock-out test (main.ts calls this on every
-// launch after setup). Answering `false` puts the user back on the sign-in
-// screen, and this branch removed the Skip link, so `false` means locked out.
+// setupIsUsable, asked by main.ts on every launch after setup. There is no Skip link, so `false` means locked
+// out.
 // ---------------------------------------------------------------------------
 
-// The wait screen's Cancel (Destin, 2026-10-03 VM test: "no way to go back/cancel once i click
-// log in with openrouter"). Cancelling returns to the choices with no error, stops the browser
-// round, and a late answer from the cancelled round changes nothing.
+// The wait screen's Cancel returns to the choices with no error, stops the browser round, and ignores that
+// round's late answer.
 describe('FirstRunManager.cancelAuth', () => {
   function pending() {
     let answer!: (o: Outcome) => void;
@@ -403,6 +414,7 @@ describe('setupIsUsable', () => {
     return {
       isSignedIn: vi.fn(() => over.signedIn === true),
       hasUsableProvider: vi.fn(async () => over.ready === true),
+      antigravitySignedInLastTime: vi.fn(async () => false),
       detectAuth: vi.fn(async () => ({ installed: over.claude === true })),
     };
   }
@@ -438,35 +450,36 @@ describe('setupIsUsable', () => {
 });
 
 // ---------------------------------------------------------------------------
-// markSetupCompleted — forcing the wizard back to AUTHENTICATE must not turn
-// an install that has worked for months into a "brand new machine".
+// markSetupCompleted: forcing the wizard back to AUTHENTICATE must not make a working install "brand new".
 // ---------------------------------------------------------------------------
 
 describe('markSetupCompleted and isFirstRun', () => {
-  it('forceStep alone demotes a finished install back to first-run on the next launch', () => {
+  // Reaching COMPLETE records setup_completed itself, so a later forced sign-in cannot demote the install.
+  it('reaching COMPLETE keeps the next launch out of the wizard even after forceStep', async () => {
     const m = new FirstRunManager();
     m.skip(); // reaches COMPLETE, which is what a finished setup looks like
+    await flushFirstRunWrites();
     expect(FirstRunManager.isFirstRun()).toBe(false);
 
     m.forceStep('AUTHENTICATE'); // the launch-time "sign in again" nudge
-    // This is the bug the flag exists to stop: the wizard would re-run the
-    // Node/Git/Claude installers against a working install.
-    expect(FirstRunManager.isFirstRun()).toBe(true);
-  });
-
-  it('marking setup completed first keeps the next launch out of the wizard', () => {
-    const m = new FirstRunManager();
-    m.skip();
-    markSetupCompleted();
-    m.forceStep('AUTHENTICATE');
+    await flushFirstRunWrites();
     expect(FirstRunManager.isFirstRun()).toBe(false);
   });
 
-  it('merges into an existing config rather than replacing it', () => {
+  it('marking setup completed first keeps the next launch out of the wizard', async () => {
+    const m = new FirstRunManager();
+    m.skip();
+    await markSetupCompleted();
+    m.forceStep('AUTHENTICATE');
+    await flushFirstRunWrites();
+    expect(FirstRunManager.isFirstRun()).toBe(false);
+  });
+
+  it('merges into an existing config rather than replacing it', async () => {
     const configPath = join(SCRATCH_HOME, '.claude', 'toolkit-state', 'config.json');
     mkdirSync(join(SCRATCH_HOME, '.claude', 'toolkit-state'), { recursive: true });
     writeFileSync(configPath, JSON.stringify({ something_else: 'kept' }));
-    markSetupCompleted();
+    await markSetupCompleted();
     expect(JSON.parse(readFileSync(configPath, 'utf8'))).toEqual({
       something_else: 'kept', setup_completed: true,
     });
@@ -474,10 +487,8 @@ describe('markSetupCompleted and isFirstRun', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Where the wizard's state file lives. `scripts/run-dev.sh` shifts Electron's
-// userData but cannot shift HOME, so without this override a dev instance
-// walking the setup wizard overwrites the INSTALLED app's setup state — and
-// Destin's real app opens on the setup wizard at its next launch.
+// Where the wizard's state file lives. `run-dev.sh` cannot shift HOME, so without this override a dev instance
+// overwrites the INSTALLED app's setup state.
 // ---------------------------------------------------------------------------
 
 describe('YOUCODED_TOOLKIT_STATE_DIR', () => {
@@ -494,7 +505,8 @@ describe('YOUCODED_TOOLKIT_STATE_DIR', () => {
     const mod = await import('../src/main/first-run');
     const m = new mod.FirstRunManager();
     m.forceStep('AUTHENTICATE');
-    mod.markSetupCompleted();
+    await mod.markSetupCompleted();
+    await mod.flushFirstRunWrites();
 
     expect(existsSync(join(ENV_DIR, 'first-run-state.json'))).toBe(true);
     expect(existsSync(join(ENV_DIR, 'config.json'))).toBe(true);
@@ -507,6 +519,7 @@ describe('YOUCODED_TOOLKIT_STATE_DIR', () => {
     const mod = await import('../src/main/first-run');
     const m = new mod.FirstRunManager();
     m.forceStep('AUTHENTICATE');
+    await mod.flushFirstRunWrites();
 
     expect(existsSync(join(SCRATCH_HOME, '.claude', 'toolkit-state', 'first-run-state.json'))).toBe(true);
     expect(existsSync(join(ENV_DIR, 'first-run-state.json'))).toBe(false);
@@ -592,7 +605,7 @@ describe('FirstRunView completion path (authMode chatgpt)', () => {
     expect(catalog).toHaveBeenCalledTimes(1);
   });
 
-  it('writes only the runtime key when the catalog has no chatgpt row yet (the refresh may still be in flight)', async () => {
+  it('remembers the provider without a model when the catalog has no chatgpt row yet (the refresh may still be in flight)', async () => {
     const { catalog } = stubClaude({
       state: viewState({ currentStep: 'COMPLETE', authMode: 'chatgpt', authComplete: true }),
       catalog: async () => [{ id: 'claude-x', providerId: 'anthropic', label: 'Claude' }],
@@ -602,7 +615,7 @@ describe('FirstRunView completion path (authMode chatgpt)', () => {
     await waitFor(() => expect(catalog).toHaveBeenCalledTimes(1));
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(localStorage.getItem('youcoded-runtime-default')).toBe('native');
-    expect(localStorage.getItem('youcoded-last-binding')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('youcoded-last-binding')!)).toEqual({ providerId: 'chatgpt', modelId: '' });
   });
 
   it('still hands off to the app when the catalog rejects — the runtime key is written, nothing throws', async () => {
@@ -614,29 +627,195 @@ describe('FirstRunView completion path (authMode chatgpt)', () => {
     render(React.createElement(FirstRunView, { onComplete }));
 
     await waitFor(() => expect(localStorage.getItem('youcoded-runtime-default')).toBe('native'));
-    expect(localStorage.getItem('youcoded-last-binding')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('youcoded-last-binding')!)).toEqual({ providerId: 'chatgpt', modelId: '' });
     // The existing 1.5 s hand-off timer is untouched by the catalog failure.
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1), { timeout: 4000 });
   });
 
-  it('writes neither key for a completion through Claude (authMode oauth) — existing users see no change', async () => {
+  it.each(['antigravity', 'native', null])('finished through Claude over an earlier default of %s: new chats open on Claude, and no other model is picked', async (earlier) => {
+    if (earlier) localStorage.setItem('youcoded-runtime-default', earlier);
     const { catalog } = stubClaude({
-      state: viewState({ currentStep: 'COMPLETE', authMode: 'oauth', authComplete: true }),
+      // A provider left over from an earlier setup must not win over the login that just finished.
+      state: viewState({ currentStep: 'COMPLETE', authMode: 'oauth', authComplete: true, setupProvider: 'openrouter' }),
       catalog: async () => [{ id: 'gpt-5-codex', providerId: 'chatgpt', label: 'GPT-5 Codex' }],
     });
     render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
 
-    await waitFor(() => expect(screen.getByText("You're all set")).toBeTruthy());
-    await act(async () => { await Promise.resolve(); });
-    expect(localStorage.getItem('youcoded-runtime-default')).toBeNull();
+    await waitFor(() => expect(localStorage.getItem('youcoded-runtime-default')).toBe('claude'));
     expect(localStorage.getItem('youcoded-last-binding')).toBeNull();
     expect(catalog).not.toHaveBeenCalled();
+  });
+
+  const LISTS = {
+    list: async () => [{ id: 'chatgpt', type: 'chatgpt', label: 'ChatGPT', ready: true }, { id: 'openrouter', type: 'openrouter', label: 'OpenRouter', ready: true }],
+    catalog: async () => [{ id: 'gpt', providerId: 'chatgpt' }, { id: 'gpt-mini', providerId: 'chatgpt' }, { id: 'or', providerId: 'openrouter' }],
+  };
+  const settle = () => act(async () => { await new Promise<void>((r) => setImmediate(r)); });
+  const remembered = () => JSON.parse(localStorage.getItem('youcoded-last-binding') ?? 'null');
+
+  it.each([
+    ['the same provider, not its first model', { providerId: 'chatgpt', modelId: 'gpt-mini' }, 'kept'],
+    ['another provider that still works', { providerId: 'openrouter', modelId: 'or' }, 'replaced'],
+    ['a model the same provider no longer has', { providerId: 'chatgpt', modelId: 'retired' }, 'replaced'],
+    ['a provider that is gone', { providerId: 'gone', modelId: 'old' }, 'replaced'],
+  ])('signed in to ChatGPT, with a remembered model of %s', async (_what, before, then) => {
+    localStorage.setItem('youcoded-last-binding', JSON.stringify(before));
+    stubClaude({ state: viewState({ currentStep: 'COMPLETE', authMode: 'chatgpt', authComplete: true }) });
+    Object.assign((window as any).claude.providers, LISTS);
+    render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
+    await waitFor(() => expect(localStorage.getItem('youcoded-runtime-default')).toBe('native'));
+    if (then === 'replaced') await waitFor(() => expect(remembered()).toEqual({ providerId: 'chatgpt', modelId: 'gpt' }));
+    else { await settle(); expect(remembered()).toEqual(before); }
+  });
+
+  it("a model list that cannot be read: the same provider's remembered model stays, another provider's never does", async () => {
+    for (const [before, after] of [['chatgpt', 'gpt-mini'], ['openrouter', '']]) {
+      localStorage.setItem('youcoded-last-binding', JSON.stringify({ providerId: before, modelId: 'gpt-mini' }));
+      const { catalog } = stubClaude({ state: viewState({ currentStep: 'COMPLETE', authMode: 'chatgpt', authComplete: true }), catalog: async () => { throw new Error('not ready'); } });
+      render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
+      await waitFor(() => expect(catalog).toHaveBeenCalled());
+      await settle();
+      expect(remembered()).toEqual({ providerId: 'chatgpt', modelId: after });
+      cleanup();
+    }
+  });
+
+  const GPT = { runtime: 'native', providerId: 'chatgpt', modelId: 'gpt' };
+  const SONNET = { runtime: 'claude', alias: 'sonnet' };
+  it.each([
+    ['another assistant that still works', { authMode: 'oauth' }, GPT, 'cleared'],
+    ['another provider that still works', { authMode: 'openrouter', setupProvider: 'openrouter' }, GPT, 'cleared'],
+    ['Claude Code, after ChatGPT was picked', { authMode: 'chatgpt' }, SONNET, 'cleared'],
+    ['Claude Code, after it was picked', { authMode: 'oauth' }, SONNET, 'kept'],
+    ['a model of the provider that was picked', { authMode: 'chatgpt' }, { ...GPT, modelId: 'gpt-mini' }, 'kept'],
+    ['a model the picked provider no longer has', { authMode: 'chatgpt' }, { ...GPT, modelId: 'retired' }, 'cleared'],
+  ] as const)('a saved default model never outranks the provider picked in setup: %s', async (_what, ended, startModel, then) => {
+    stubClaude({ state: viewState({ currentStep: 'COMPLETE', authComplete: true, ...ended }) });
+    const get = vi.fn(async () => ({ model: 'sonnet', startModel })); const set = vi.fn(async () => ({}));
+    Object.assign((window as any).claude.providers, LISTS);
+    Object.assign((window as any).claude, { defaults: { get, set } });
+    const told = vi.fn(); window.addEventListener('youcoded:session-defaults-changed', told);
+    render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    if (then === 'cleared') {
+      await waitFor(() => expect(told).toHaveBeenCalled());
+      expect(set).toHaveBeenCalledExactlyOnceWith({ startModel: null, startModelLabel: null });
+    } else {
+      await settle();
+      expect(set).not.toHaveBeenCalled();
+    }
+    window.removeEventListener('youcoded:session-defaults-changed', told);
+  });
+
+  it('a default model of another provider is cleared without waiting for the model list', async () => {
+    const { catalog } = stubClaude({ state: viewState({ currentStep: 'COMPLETE', authMode: 'openrouter', authComplete: true, setupProvider: 'openrouter' }), catalog: () => new Promise(() => {}) });
+    const set = vi.fn(async () => ({}));
+    (window as any).claude.defaults = { get: async () => ({ startModel: GPT }), set };
+    render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
+    await waitFor(() => expect(set).toHaveBeenCalledExactlyOnceWith({ startModel: null, startModelLabel: null }));
+    expect(catalog).toHaveBeenCalled();
+    expect(remembered()).toEqual({ providerId: 'openrouter', modelId: '' });
+  });
+
+  it('a model list that arrives late changes nothing the person has picked since', async () => {
+    let arrive!: (rows: unknown) => void;
+    let startModel = { ...GPT, modelId: 'retired' };
+    localStorage.setItem('youcoded-last-binding', JSON.stringify({ providerId: 'chatgpt', modelId: 'retired' }));
+    const { catalog } = stubClaude({ state: viewState({ currentStep: 'COMPLETE', authMode: 'chatgpt', authComplete: true }), catalog: () => new Promise((r) => { arrive = r; }) });
+    const set = vi.fn(async () => ({}));
+    (window as any).claude.defaults = { get: async () => ({ startModel }), set };
+    render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
+    await waitFor(() => expect(catalog).toHaveBeenCalled());
+    startModel = { runtime: 'native', providerId: 'openrouter', modelId: 'or' };
+    localStorage.setItem('youcoded-last-binding', JSON.stringify({ providerId: 'openrouter', modelId: 'or' }));
+    arrive(await LISTS.catalog());
+    await settle();
+    expect(remembered()).toEqual({ providerId: 'openrouter', modelId: 'or' });
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  describe('setup finished by itself because Claude Code was signed in already', () => {
+    const never = () => new Promise(() => {});
+    const bad = async () => { throw new Error('not ready'); };
+    const OFF = [{ id: 'chatgpt', type: 'chatgpt', label: 'ChatGPT', ready: false }];
+    /** The saved choice (as last-used and as default model) before; answers with what is left of it. */
+    const after = async (choice: Record<string, string>, bridge: { list?: unknown; catalog?: unknown; agy?: unknown } = {}) => {
+      const native = choice.runtime === 'native';
+      localStorage.setItem('youcoded-runtime-default', choice.runtime);
+      if (native) localStorage.setItem('youcoded-last-binding', JSON.stringify({ providerId: choice.providerId, modelId: choice.modelId }));
+      // A provider left over from an earlier setup is not a choice made now.
+      stubClaude({ state: viewState({ currentStep: 'COMPLETE', authMode: 'none', authComplete: true, setupProvider: 'openrouter' }) });
+      const set = vi.fn(async () => ({}));
+      Object.assign((window as any).claude.providers, { list: bridge.list ?? LISTS.list, catalog: bridge.catalog ?? LISTS.catalog });
+      Object.assign((window as any).claude, { defaults: { get: async () => ({ startModel: choice }), set }, antigravity: { status: bridge.agy ?? (async () => ({ state: 'signed-in' })) } });
+      render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
+      await waitFor(() => expect((window.claude as any).firstRun.getState).toHaveBeenCalled());
+      await settle(); await settle();
+      return { runtime: localStorage.getItem('youcoded-runtime-default'), remembered: remembered(), cleared: set.mock.calls.length > 0 };
+    };
+    const { runtime: _r, ...GPT_MODEL } = GPT;
+
+    it.each([
+      ['its provider is ready and lists it', GPT, {}],
+      ['the provider list cannot be read', GPT, { list: bad }],
+      ['the provider list has not answered', GPT, { list: never }],
+      ['the model list cannot be read', GPT, { catalog: bad }],
+      ['the model list has not answered', GPT, { catalog: never }],
+      ['Antigravity is signed in', { runtime: 'antigravity' }, {}],
+      ['Antigravity cannot say', { runtime: 'antigravity' }, { agy: async () => ({ state: 'unknown' }) }],
+      ['Antigravity has not answered', { runtime: 'antigravity' }, { agy: never }],
+    ])('a saved choice stays: %s', async (_why, choice, bridge) => {
+      expect(await after(choice, bridge)).toEqual({ runtime: choice.runtime, remembered: choice.runtime === 'native' ? GPT_MODEL : null, cleared: false });
+    });
+
+    it.each([
+      ['its provider is gone', { ...GPT, providerId: 'gone' }, {}],
+      ['its provider is signed out, with no model list to wait for', GPT, { list: async () => OFF, catalog: never }],
+      ['the model is not listed any more', { ...GPT, modelId: 'retired' }, {}],
+      ['Antigravity is signed out', { runtime: 'antigravity' }, { agy: async () => ({ state: 'signed-out' }) }],
+      ['Antigravity is not installed', { runtime: 'antigravity' }, { agy: async () => ({ state: 'not-installed' }) }],
+    ])('a saved choice that no longer works gives way to Claude Code: %s', async (_why, choice, bridge) => {
+      expect(await after(choice, bridge)).toEqual({ runtime: 'claude', remembered: null, cleared: true });
+    });
+  });
+
+  it.each([
+    ['cancelled in the browser', 'cancelled'],
+    ['failed', { error: 'OpenAI refused the sign-in.' }],
+    ['cancelled on the wait screen', 'pressed Cancel'],
+  ])('a sign-in picked in setup that is %s clears nothing', async (_what, end) => {
+    const manager = new FirstRunManager(); manager.forceStep('AUTHENTICATE');
+    let answer!: (outcome: any) => void;
+    const auth = { signIn: vi.fn(async () => {}), waitForSignIn: vi.fn(() => new Promise<any>((done) => { answer = done; })), cancelSignIn: vi.fn(async () => true) };
+    const binding = { providerId: 'openrouter', modelId: 'or' };
+    localStorage.setItem('youcoded-runtime-default', 'antigravity');
+    localStorage.setItem('youcoded-last-binding', JSON.stringify(binding));
+    const { firstRun } = stubClaude({ state: manager.getState(), chatgptSupported: true });
+    const set = vi.fn(async () => ({}));
+    Object.assign((window as any).claude, { defaults: { get: async () => ({ startModel: { runtime: 'native', ...binding } }), set } });
+    firstRun.onStateChanged.mockImplementation(((handler: any) => { manager.on('state-changed', handler); return handler; }) as any);
+    let run!: Promise<void>;
+    firstRun.startAuth.mockImplementation(() => { run = manager.handleChatGptLogin(auth as any); });
+    firstRun.cancelAuth.mockImplementation(() => manager.cancelAuth());
+    render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
+    fireEvent.click((await screen.findByText('A plan you already pay for')).closest('button')!);
+    fireEvent.click(await screen.findByText('Log in with ChatGPT'));
+    await screen.findByText(/please sign in to ChatGPT\./);
+    await waitFor(() => expect(auth.waitForSignIn).toHaveBeenCalled());
+    if (end === 'pressed Cancel') fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await act(async () => { answer(end === 'pressed Cancel' ? 'cancelled' : end); await run; });
+    await waitFor(() => expect(manager.getState()).toMatchObject({ currentStep: 'AUTHENTICATE', authMode: 'none' }));
+    await settle();
+    expect(screen.queryByText(/please sign in to ChatGPT\./)).toBeNull();
+    expect(localStorage.getItem('youcoded-runtime-default')).toBe('antigravity');
+    expect(remembered()).toEqual(binding);
+    expect(set).not.toHaveBeenCalled();
   });
 
   it('the wait screen offers Cancel, which asks main to stop the sign-in', async () => {
     const { firstRun } = stubClaude({ state: viewState({ currentStep: 'AUTHENTICATE', authMode: 'openrouter' }) });
     render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
-    await waitFor(() => expect(screen.getByText(/Finish signing in to OpenRouter/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/please sign in to OpenRouter/)).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(firstRun.cancelAuth).toHaveBeenCalledTimes(1);
   });
@@ -648,8 +827,7 @@ describe('FirstRunView — the ChatGPT button and the kill switch', () => {
     delete (window as any).claude;
   });
 
-  // Sign-in asks for a kind first (deck first-run-2 P2-3): the plan buttons live behind
-  // the "A plan you already pay for" row, the OpenRouter one behind "Pay as you go".
+  // Sign-in asks for a kind first: plan buttons and the OpenRouter one sit behind their rows.
   async function openKind(title: string) {
     fireEvent.click(await screen.findByText(title));
   }
@@ -793,7 +971,7 @@ describe('FirstRunView — a ChatGPT sign-in still in progress seeds nothing', (
     render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
 
     // The screen is mid-sign-in: the spinner line, not the three buttons.
-    await waitFor(() => expect(screen.getByText(/A browser window should have opened/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Opening your browser, please sign in to/)).toBeTruthy());
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(localStorage.getItem('youcoded-runtime-default')).toBeNull();
     expect(localStorage.getItem('youcoded-last-binding')).toBeNull();
@@ -802,18 +980,11 @@ describe('FirstRunView — a ChatGPT sign-in still in progress seeds nothing', (
 });
 
 // ---------------------------------------------------------------------------
-// Settings → Cloud providers: the Claude Code card reads the LIVE sign-in
+// Settings → Cloud providers: the Claude Code card reads the LIVE sign-in (`claude-code:status`). The wizard's
+// `firstRun.getState()` carries no auth fields after the first launch.
 // ---------------------------------------------------------------------------
-//
-// This block used to drive the card through `firstRun.getState()` — the setup
-// wizard's saved notes. That was the bug found on 2026-09-09: on every launch
-// after the first, main answers that call with a bare `{currentStep:'COMPLETE'}`
-// carrying no auth fields at all, so a signed-in install read as signed-out and
-// the card said "Not set up yet" while every Claude model in the picker was
-// greyed out with "Sign in to use". The card now asks Claude Code itself
-// (`claude-code:status`), so these tests drive that channel instead.
 
-describe('ModelProvidersPopup — the Claude Code card reads the live sign-in', () => {
+describe('Cloud providers — the Claude Code card reads the live sign-in', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
 
   /** Just enough window.claude for the card to mount. `claudeCode.status` is
@@ -881,9 +1052,8 @@ describe('ModelProvidersPopup — the Claude Code card reads the live sign-in', 
   });
 });
 
-// Connection trust (2026-09-18): "Use an API key" with an OpenRouter key checks
-// the key BEFORE saving it. A made-up key used to finish setup, because the old
-// check asked OpenRouter's public model list, which answers any key.
+// An OpenRouter key is checked BEFORE saving: OpenRouter's public model list answers any key, so it cannot be
+// the check.
 describe('FirstRunManager.handleNativeApiKey — OpenRouter', () => {
   function deps(verdict: 'verified' | 'rejected' | 'unchecked') {
     const setKey = vi.fn(async () => {});

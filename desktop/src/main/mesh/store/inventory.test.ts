@@ -24,10 +24,9 @@ describe('every file the store writes is in the inventory', () => {
       const s = await openWith(t.dir, V(1), { chunkBytes: 900 });
       await s.registerVersion(V(2), { chatId: CHAT, runtime: 'native', parent: V(1) });
       for (let i = 0; i < 40; i += 8) await s.append(V(1), 0, i, L.slice(i, i + 8));
-      const h = (await s.hashAt(V(1), 0, 10))!;
       await s.forkVersion(V(1), 35, V(4)); await s.append(V(4), 0, 35, L.slice(35, 40));    // a takeover: a fork
       await s.scrubStep(V(1));
-      const e1 = Buffer.from('e1'); const e2 = Buffer.from('e2');
+      const e1 = Buffer.from('e1'); Buffer.from('e2');
       await s.appendControl({ id: sha(e1), chat: CHAT, seen: [], body: e1 });
       await s.putExtra(sha(Buffer.from('x')), Buffer.from('x'));
       // heal a rotted body line from a resend

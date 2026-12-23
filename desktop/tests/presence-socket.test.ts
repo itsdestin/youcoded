@@ -1,7 +1,4 @@
-// State-machine tests for the platform-owned presence socket (Task 6).
-// Uses the injectable WebSocketCtor + vitest fake timers — NO network, no real
-// 'ws' sockets. The fake models exactly the event-emitter surface the manager
-// consumes (on/send/close/readyState).
+// State-machine tests for the presence socket: injected WebSocketCtor and fake timers, no network.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createPresenceSocket, probeHiddenPresence, wakeEvidence, SUSPEND_GRACE_MS, HUMAN_INPUT_TYPES, type PresenceWebSocketLike } from '../src/main/presence-socket';
 
@@ -323,11 +320,8 @@ describe('presence-socket state machine', () => {
   });
 });
 
-// Roadmap (other-features, 2026-08-11): a friend read "Last seen 7/26/2026"
-// while using the app; presence never came back short of a relaunch. The
-// suspend latch had exactly one clearing edge (powerMonitor 'resume'), and the
-// 'wait' no-token policy could wedge the engine with no retry scheduled.
-// Spec: docs/active/specs/2026-08-11-presence-self-healing-design.md.
+// Presence must heal itself: a suspend latch with one clearing edge, or a no-token 'wait' with no
+// retry scheduled, leaves a user "Last seen …" until relaunch.
 describe('presence self-healing', () => {
   beforeEach(() => { FakeSocket.instances = []; vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
@@ -492,8 +486,8 @@ describe('presence-socket hidden mode (incognito)', () => {
     sock.destroy();
   });
 
-  // Final review F2: switching to hidden used to open the `?hidden=1` socket at once — before the
-  // server had been asked whether it can hide this device, so an older server announced the user.
+  // Switching to hidden must not open the `?hidden=1` socket before the server says it can hide this
+  // device; an older server would announce the user.
   it('switching to hidden closes the visible connection and opens NOTHING until told to connect', () => {
     const { sock } = makeSocket(() => 'tok');
     sock.setDesired(true);
@@ -512,7 +506,7 @@ describe('presence-socket hidden mode (incognito)', () => {
     sock.destroy();
   });
 
-  // Final review F25: a late frame from the socket just replaced must not judge the new one.
+  // A late frame from the replaced socket must not judge the new one.
   it('a late frame from the replaced visible socket does not tear down the new hidden one', () => {
     const { sock, events } = makeSocket(() => 'tok');
     sock.setDesired(true);
@@ -530,7 +524,7 @@ describe('presence-socket hidden mode (incognito)', () => {
     sock.destroy();
   });
 
-  // Final review F30: a frame dropped because this device is hidden is reported as not sent.
+  // A frame dropped because this device is hidden is reported as not sent.
   it('send() reports whether the frame left the device', () => {
     const { sock } = makeSocket(() => 'tok');
     sock.setHidden(true);
@@ -550,7 +544,7 @@ describe('presence-socket hidden mode (incognito)', () => {
     expect(await probeHiddenPresence(answer(200, { hidden: true }))).toBe('yes');
     expect(await probeHiddenPresence(answer(404, { error: 'not found' }))).toBe('no'); // older server
     expect(await probeHiddenPresence(answer(200, { hidden: false }))).toBe('no');
-    // Final review F4: a check that could not be made is not a "no" — it is retried.
+    // A check that could not be made is not a "no": it is retried.
     const offline = vi.fn(async () => { throw new Error('offline'); }) as unknown as typeof fetch;
     expect(await probeHiddenPresence(offline)).toBe('unknown');
     expect(await probeHiddenPresence(answer(503, { error: 'down' }))).toBe('unknown');

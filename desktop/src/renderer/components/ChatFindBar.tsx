@@ -15,9 +15,7 @@ interface Props {
   onClose: () => void;
 }
 
-/** WHY: closed Find must have no controller, effects, index or subscriptions.
- * Keeping its hook in ChatView ran it on every streamed word even while closed.
- * The conditional parent mounts this lifecycle only when the bar is requested. */
+/** Mounted only while open: the Find hook in ChatView ran on every streamed word even closed. */
 export function ChatFindBar({ state, sessionId, contentRef, scrollRef, getEntryEl,
   revealAndPin, unfoldNearViewport, releaseStick, onClose }: Props) {
   const chatFind = useChatMessageFind(

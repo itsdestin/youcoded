@@ -1,8 +1,6 @@
-// Ask first, websites (Destin, 2026-10-31): in a native conversation set to Ask first,
-// the assistant asks the first time it wants to visit each new website. Yes covers that
-// site for the rest of the chat; Always allow remembers it. Auto edit and Full auto never
-// ask. These drive the real HarnessSession loop with the REAL mode rules + decision
-// engine, so a change to either one shows up here.
+// Ask first in a native chat asks on the first visit to each new website (Yes: this chat;
+// Always allow: remembered); Auto edit and Full auto never ask. Drives the real
+// HarnessSession with the real mode rules and decision engine.
 import { describe, it, expect, vi } from 'vitest';
 import { z } from 'zod';
 import { HarnessSession, rememberedRulesFor } from '../src/main/harness/harness-session';

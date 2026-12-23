@@ -3,30 +3,12 @@ import { join } from 'path';
 import { describe, it, expect } from 'vitest';
 import { RENDERER, readStripped, assertScopeIsPopulated, assertPatternMatches } from './helpers/guard-scope';
 
-// INVERTED allowlist for perpetual animations (2026-09-16, simplification
-// audit §7 G4). animation-frame-budget.test.ts pins the animations it KNOWS
-// about — three named sheets, `components/` only, the shorthand shape only —
-// and an `ease-in-out infinite` in globals.css:831/887 sat outside those
-// assertions. This guard sweeps the other way: EVERY stylesheet under
-// styles/, every inline `animation:` string and every Tailwind
-// `animate-[…]` class under src/renderer, in both the shorthand form
-// (`animation: name 2s ease infinite`) and the longhand form
-// (`animation-name` + `animation-iteration-count: infinite` +
-// `animation-timing-function`). Any `infinite` animation whose timing is not
-// `steps(` fails unless its NAME is in SMOOTH_OK with a reason.
-//
-// WHY steps(): on a high-refresh panel a smoothly animating element makes
-// Chromium present a frame at the full refresh rate — ~30% of a core at 180Hz
-// for one pulsing dot. `steps(n)` presents n frames per cycle instead; the
-// investigation and the measurements are in animation-frame-budget.test.ts.
-//
-// Deliberately NOT swept: src/renderer/index.html, components/mascot/
-// default-mascot-paint.css, and the runtime theme CSS theme-engine.ts injects.
-//
-// SMOOTH_OK is a decision list, not an escape hatch. Every entry is an
-// animation that is gated some OTHER way (paused when hidden, bounded by a
-// load) and for which stepping is visibly worse. This guard changes no CSS;
-// it makes the next smooth infinite animation a reviewed decision.
+// Inverted allowlist for perpetual animations: EVERY stylesheet, inline `animation:` string and Tailwind `animate-[…]`
+// under src/renderer, shorthand and longhand. An `infinite` animation not timed with `steps(` fails unless its name is
+// in SMOOTH_OK with a reason. A smooth one presents at full refresh rate (~30% of a core at 180Hz for one dot; see
+// animation-frame-budget.test.ts).
+// Deliberately NOT swept: index.html, default-mascot-paint.css, runtime theme CSS.
+// SMOOTH_OK is a decision list: entries are gated some other way and look worse stepped.
 const SMOOTH_OK: Record<string, string> = {
   'comp-twinkle': 'theme companion SVG — visibility-gated with the scene',
   'comp-spin': 'theme companion SVG — 26s period, visibility-gated with the scene',
@@ -84,12 +66,8 @@ function stepped(single: string, blockTiming: string | null): boolean {
   return /steps\(/.test(single) || (blockTiming !== null && /steps\(/.test(blockTiming));
 }
 
-/**
- * Every innermost `selector { declarations }` block. `[^{}]*` cannot cross a
- * brace, so nested `@media`/`@keyframes` wrappers are never matched as blocks
- * themselves — only their leaf rules are. Comments are stripped first because
- * the WHY prose here quotes the idioms it replaced.
- */
+/** Every innermost `selector { declarations }` block (leaf rules only). Comments are stripped first: WHY prose quotes
+ *  the idioms it replaced. */
 function sweepCss(sheet: string, css: string, out: Finding[]): void {
   const code = css.replace(/\r\n/g, '\n').replace(/\/\*[\s\S]*?\*\//g, ' ');
   for (const m of code.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
@@ -116,11 +94,7 @@ function sweepCss(sheet: string, css: string, out: Finding[]): void {
 }
 
 function sweepTsx(file: string, src: string, out: Finding[]): void {
-  // ANY string literal (either quote, or a template literal) that says
-  // `infinite` — key-agnostic on purpose. The first cut required the quote to
-  // follow `animation:` directly and missed remote-gate.tsx's
-  // `animation: reduced ? 'none' : 'boot-spin 0.7s linear infinite'` (fresh-eyes
-  // review, 2026-09-16). A shorthand lives in the literal, not next to the key.
+  // Any string literal that says `infinite`, whatever key it sits under (a ternary after `animation:` counts).
   for (const m of src.matchAll(/(['"`])([^'"`\n]*\binfinite\b[^'"`\n]*)\1/g)) {
     for (const single of splitTopLevel(m[2])) {
       if (/\binfinite\b/.test(single) && !stepped(single, null)) {
@@ -191,9 +165,7 @@ describe('every infinite animation is stepped, or in SMOOTH_OK with a reason', (
   });
 
   it('finds the known smooth set in the real tree (non-vacuity)', () => {
-    // The companion loops and model-load sweep are smooth on purpose; if the
-    // sweep stops seeing them it is blind, not clean. (The rig body loops left
-    // CSS on 2026-09-26 — MascotRig draws them at 30 fps, rig-body-loop.ts.)
+    // These are smooth on purpose; if the sweep stops seeing them it is blind, not clean.
     const names = new Set(smooth.map((f) => f.name));
     expect(names.has('comp-twinkle')).toBe(true);
     expect(names.has('model-load-sweep')).toBe(true);

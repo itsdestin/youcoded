@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
-// Two players who share a display name must still be able to play each other.
-// The room relays only to the OTHER seat, so every message the hook receives is
-// the opponent's, whatever name it carries.
-// WHY joinGame: the joiner plays second, so the opponent's first move arrives on THEIR turn
-// (moves that arrive on our own turn are now rejected as forged).
+// Two players sharing a display name must still be able to play: the room relays only to the OTHER seat.
+// WHY joinGame: the joiner plays second, so the opponent's first move arrives on THEIR turn (moves on our own
+// turn are rejected as forged).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, act, cleanup } from '@testing-library/react';
 

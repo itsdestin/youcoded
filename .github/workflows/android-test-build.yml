@@ -21,21 +21,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-      # WHY (2026-09-13): this workflow never stamped a version, so its APKs
-      # inherited the hand-set versionName in app/build.gradle.kts — `1.2.4`,
-      # the May release — and every dogfood build reported itself to analytics
-      # (AnalyticsService.kt sends BuildConfig.VERSION_NAME) as a 1.2.4 build.
-      # A 1.3 beta then showed up in the version breakdown as last spring's
-      # release. android-release.yml has stamped since 2026-09-10 and
-      # desktop-test-build.yml since 2026-08-15; this was the last build path
-      # that did not, which is exactly why it was the one telling lies.
-      #
-      # versionCode is deliberately NOT stamped. These APKs install as separate
-      # apps (.dev), so Play never sees the number, and raising
-      # it here would block installing a LOCAL build (still the hand-set 20)
-      # over a CI one — Android refuses a lower versionCode. The analytics
-      # problem is versionName's alone, so versionName is all this touches.
-      # WHY: use the same release-scoped numbering policy as public installers.
+      # Stamp the version, or analytics counts test builds as an old release. versionCode is left alone:
+      # raising it would stop a local build installing over a CI one.
       - uses: ./.github/actions/beta-version
         id: beta
         with:
@@ -46,8 +33,9 @@ jobs:
         env:
           NAME: ${{ steps.beta.outputs.version }}
         run: |
-          sed -i -E "s/versionName = \"[^\"]+\"/versionName = \"${NAME}\"/" app/build.gradle.kts
-          grep -nE 'versionCode|versionName' app/build.gradle.kts | head -2
+          # WHY package.json: Gradle reads the version from desktop/package.json (app/build.gradle.kts → appVersionName).
+          node -e "var p='desktop/package.json',fs=require('fs'),j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.argv[1];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')" "${NAME}"
+          grep -n '"version"' desktop/package.json | head -1
 
       - name: Set up JDK 17
         uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78  # v6.2.0
@@ -64,10 +52,9 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c  # v6
-      # The app's bundled programs (app/runtime/build-runtime.sh) are cross-built with clang + lld and
-      # assembled from pinned downloads, cached by their pins (Android clean rebuild, 2026-10-14).
+      # The bundled programs are cross-built with clang + lld from pinned downloads, cached by their pins.
       - name: Install runtime build tools
-        run: sudo apt-get update -q && sudo apt-get install -y -q clang lld
+        run: (sudo apt-get update -q || echo "::warning::a package list did not refresh") && sudo apt-get install -y -q clang lld
       - name: Test runtime redistribution fixtures
         run: python3 -m unittest discover -s app/runtime -p 'test_*.py' -v
       - name: Configure APK version comparator
@@ -80,27 +67,10 @@ jobs:
           path: app/build/runtime-cache
           key: android-runtime-${{ hashFiles('app/runtime/pins.env') }}
 
-      # LEFTOVER: build-web-ui.sh now runs `npm run build:web` (web bundle only,
-      # no installers; see android-ci.yml), so rpm + bsdtar (libarchive-tools) are
-      # probably no longer needed. Kept because the step is harmless.
-      - name: Install Linux build deps
-        # `apt-get update` prefix: the cached package index on ubuntu-latest
-        # often points to .deb versions that have rolled off the mirror, so
-        # a bare install hits HTTP 404 / exit 100. Refresh the index first.
-        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools
-
-      # Build the full React UI so the APK has a working WebView.
-      # bundleWebUi (Gradle preBuild dep) would do this too, but running
-      # it explicitly here keeps this workflow's intent self-documenting.
-      - name: Build React UI
-        run: ./scripts/build-web-ui.sh
-
       - name: Run unit tests
         run: ./gradlew test
 
-      # WHY one copy (Destin, 2026-11-10: "a single way to test the app"): this used to hand over a Dev copy and a
-      # second, separate shrunk copy. The Dev copy is now shrunk like the release (app/build.gradle.kts), so it is the
-      # only file to install, and android-ci.yml builds that same debug build on every change.
+      # One test copy, shrunk like the release; android-ci.yml builds the same one.
       - name: Build the test copy (YouCoded Dev, R8 shrunk)
         run: ./gradlew assembleDebug
 

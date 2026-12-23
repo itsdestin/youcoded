@@ -21,6 +21,7 @@ import { carriedOn, pointToKeep } from './real-prompt';
 import { feedGeneration } from './chat-feed';
 import { byLength, carriedForward, copyFor, type StoredCopy } from './entry-copy';
 import { combineHeadFor, scanCombine, type LineSource } from './control/combine-chain';
+import { kindOfChatId } from '../../shared/mesh-chat-kind';
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const ZERO = '00'.repeat(32);
@@ -135,7 +136,7 @@ export class HostChange {
           copy = c;
           // WHY a seal is dropped once the holder's copy has gone past it (a move that failed after sealing, then more turns): the newer turns come too, by the ordinary rule. Only for a seal found in the log: a head the
           // holder names in this move is current by definition. If the newer lines never reached this device, nothing here can know of them: the copy it holds is all any rule could take, and the rest stays with the holder.
-          if (!o.final && sealed && await carriedOn(this.#d.store, c.local, sealed.lines, chat.startsWith('native:') ? 'native' : 'claude-code')) { atLeast = sealed.lines; sealed = null; }
+          if (!o.final && sealed && await carriedOn(this.#d.store, c.local, sealed.lines, kindOfChatId(chat))) { atLeast = sealed.lines; sealed = null; }
           break;
         }
         if (now() >= until) { this.#d.log?.('takeover-final-missing', { lines: f.lines, sealed: !o.final }); throw new Error('checking: the old host\'s final copy of the chat has not arrived yet'); }
@@ -179,7 +180,7 @@ export class HostChange {
     let atLines = 0; let atHash = ZERO;
     {
       // How much is kept: real-prompt.ts pointToKeep. WHY only the sealed head counts when the old host named one (one writer per chat): lines the old holder wrote after its seal are ITS tail, a labelled side version.
-      atLines = await pointToKeep(this.#d.store, copy.local, chat.startsWith('native:') ? 'native' : 'claude-code', { sealed: o.final?.lines ?? sealed, handed });
+      atLines = await pointToKeep(this.#d.store, copy.local, kindOfChatId(chat), { sealed: o.final?.lines ?? sealed, handed });
       // WHY refused (live run 12): a point of 0 gives the new host nothing and the chat could be opened nowhere
       if (atLines === 0) throw new Error('nothing-to-continue');
       atHash = (await this.#d.store.hashAt(copy.local, 0, atLines)) ?? ZERO;

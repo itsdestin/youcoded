@@ -1,17 +1,11 @@
-// HarnessSession streaming inactivity watchdog (native runtime). Pins the fix
-// for the "stuck on Thinking, no error, no response" symptom: a provider that
-// holds the socket open but stops emitting (OpenRouter keep-alive pings while an
-// upstream stalls, a half-open connection after a suspend) sends no chunk, no
-// finish, and no error — so without a watchdog the turn hangs forever with the
-// spinner up. The watchdog warns after `stallWarningMs`, then after a further
-// `stallCountdownMs` of silence auto-retries ONCE (when nothing had streamed) or
-// surfaces a session-error. These use shortened watchdog timings (test hook) +
-// REAL timers so there's no fake-timer/microtask juggling against live stream
-// reads. "Shortened", NOT tiny — see STALL_MS for why that distinction cost a
-// Windows CI run.
+// Streaming inactivity watchdog: a provider can hold the socket open and send
+// nothing (keep-alive pings, a half-open connection), with no error. It warns,
+// then retries once if nothing had streamed, else parks or errors. Shortened
+// timings with REAL timers, so no fake-timer juggling against live stream reads.
 import { describe, it, expect, vi } from 'vitest';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
-import { HarnessSession, type HarnessSessionOpts, StreamStallError } from '../src/main/harness/harness-session';
+import { HarnessSession, type HarnessSessionOpts } from '../src/main/harness/harness-session';
+import { StreamStallError } from '../src/main/harness/step-stream';
 import type { HarnessManifest } from '../src/shared/harness-manifest';
 import { looseData, type TranscriptEvent, type EventOf } from '../src/shared/types';
 import { textChunks, finishChunk, stream } from './helpers/scripted-model';
@@ -42,45 +36,16 @@ function modelFromStreams(makers: Array<() => ReadableStream>) {
   });
 }
 
-// One named knob for the watchdog budget, deliberately generous.
-//
-// This was 15ms, which took Windows CI red on PR #185 with "expected length 1
-// but got 2" and then passed on a plain re-run (ROADMAP :176). Nothing here
-// asserts on wall-clock — only on the ORDER and COUNT of events — so the budget
-// exists purely to be longer than the work, and a tight one buys nothing but
-// flakes. Two things made 15ms untenable:
-//
-//   1. Windows' default timer resolution is ~15.6ms, so a setTimeout(15) fires
-//      on the first tick AT OR PAST the budget. The warning timer and the
-//      retry's first chunk landed in the same tick and the winner was scheduler
-//      noise — hence Windows-only and re-run-green.
-//   2. Measured headroom on an idle 32-core Linux box was thin anyway: sweeping
-//      the budget, a spurious second warning first appears at 10ms and is the
-//      majority outcome by 3ms. 15ms was ~4x the ideal path.
-//
-// 250ms is ~16x the Windows tick and ~60x the measured ideal path, and costs
-// the file well under two seconds. Do NOT tighten these back toward the
-// event-loop noise floor to save milliseconds.
-//
-// WHY 750, not 250 (2026-10-09): a full verify at load average ~45 (the suite's own workers,
-// just after a restart) gave the retry's first chunk more than 250ms, so a second warning fired
-// and the first test failed; it passed alone. 750ms is three times the old margin and costs the
-// file a few seconds more.
+// Deliberately generous: nothing asserts wall-clock, only event order and count.
+// Tight budgets flake (Windows timer ticks are ~15ms; a loaded machine can delay
+// the retry's first chunk by hundreds of ms). Do NOT tighten.
 const STALL_MS = 750;
-// The "keeps emitting" case needs the opposite margin: its chunk SPACING must
-// stay far below the window, or a scheduling hiccup between chunks fires the
-// watchdog and fails a never-warns assertion. 4ms spacing vs the window below.
-// WHY 2,000, not 400 (2026-10-09): a full verify at load average ~36 paused the 4ms-spaced
-// chunks past 400ms and the never-warns check failed (it passed alone). The window only costs
-// time when the watchdog fires, which is exactly the failure, so a wide one is free.
+// For "keeps emitting": the 4ms chunk spacing must stay far below this window even
+// when a loaded machine pauses. It only costs time on failure.
 const STREAMING_WINDOW_MS = 2000;
 
-// Raising the watchdog budgets moved the risk rather than removing it: the
-// both-attempts-stall case now spends warn+countdown twice = ~1.0s of REAL time
-// against vitest's default 5000ms testTimeout, i.e. ~5x headroom on a file that
-// previously had ~300x. That is the same too-tight-budget bet this PR exists to
-// kill, just one level up. Bound the test explicitly so only the watchdog
-// constants above govern the outcome.
+// The both-attempts-stall case spends seconds of real time, too close to vitest's
+// default timeout; only the watchdog constants should govern outcomes.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 const HARNESS: HarnessManifest = {
@@ -159,36 +124,21 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
     expect(warns[1].data.stallWarning!.willRetry).toBe(false);  // retry also stalled: no more retries
     const errs = events.filter((e) => e.type === 'session-error');
     expect(errs).toHaveLength(1);
-    // WORDING CHANGED 2026-07-26, deliberately. Every attempt here uses
-    // hangingStream(), so the model never produced a single part — it did not
-    // "stop responding", it never began. Claiming otherwise sends the user
-    // hunting a provider fault that isn't there, and on a local model the real
-    // cause is usually just a long prompt. The mid-stream phrasing is still
-    // pinned by the test below.
+    // No part ever arrived, so the model never began: it must not be reported as
+    // having stopped.
     expect(errs[0].data.text).toMatch(/didn't begin responding/i);
     expect(errs[0].data.text).not.toMatch(/stopped responding/i);
     expect(types(events)).not.toContain('turn-complete');
   });
 
   it('a stall with NOTHING ever streamed still ENDS the turn — Clock 1 is out of scope', async () => {
-    // Two attempts, both hangingStream() with zero chunks — every wait here is
-    // Clock 1 ("nothing has arrived yet", still reading the prompt), never
-    // Clock 2 ("arrived, then went quiet"). This project's park behavior is
-    // deliberately scoped to Clock 2 only: a model that never sent a single
-    // byte hasn't "stalled" in the sense this card means, it just never began,
-    // so once the one silent auto-retry is spent, the turn must still END with
-    // the honest "didn't begin responding" error — not park and hang forever.
+    // Parking applies only after something arrived. With no byte at all, the turn
+    // must still END with the "didn't begin responding" error.
     const model = modelFromStreams([() => hangingStream(), () => hangingStream()]);
     const session = new HarnessSession(makeOpts({}), async () => model as any);
     const events = collect(session);
-    // Don't await send() directly: a parked turn's promise stays pending BY
-    // DESIGN (see waitForEvent's own comment), so if the Clock-1 guard were
-    // ever widened back to also park here, awaiting send() would sit until
-    // this file's 120s testTimeout and report a bare "test timed out" —
-    // two minutes of red CI naming nothing. Race the two possible outcomes
-    // instead, bounded well above the ~500ms this genuinely needs (the
-    // watchdog budget in this file is STALL_MS=250ms, two attempts), so a
-    // regression fails FAST with the real cause. Do not remove this bound.
+    // Never await send() bare: a wrongly parked turn stays pending forever. The
+    // bounded race fails fast with the real cause; keep it.
     void session.send('go');
     const outcome = await Promise.race([
       waitForEvent(events, (e) => e.type === 'session-error', 5_000).then(() => 'session-error' as const),
@@ -201,20 +151,15 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
   });
 
   it('a stall AFTER output has started still says the model STOPPED responding', () => {
-    // The complement of the case above: once parts have flowed, silence really
-    // does mean something went wrong mid-stream, and the wording must say so.
-    // Asserted on the error class directly — driving a real mid-stream stall
-    // needs a provider that emits and then hangs forever, which makes the test
-    // itself hang rather than prove anything extra.
+    // Once parts have flowed, the wording must say it stopped. Asserted on the
+    // error class; driving a real mid-stream stall would hang the test.
     const err = new StreamStallError(75_000, 'streaming');
     expect(err.message).toMatch(/stopped responding/i);
     expect(err.message).not.toMatch(/didn't begin responding/i);
   });
 
   it('stall AFTER content already streamed: PARKS the turn instead of erroring', async () => {
-    // One text delta lands, THEN the stream goes silent. This used to be a
-    // session-error that ended the turn; now it raises the stalled card and the
-    // turn stays alive with the reader still open.
+    // Silence after output raises the stalled card; the turn stays alive.
     const model = modelFromStreams([() => hangingStream(...textChunks('a', 'partial answer'))]);
     const session = new HarnessSession(makeOpts({}), async () => model as any);
     const events = collect(session);
@@ -237,28 +182,14 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
   });
 
   it('a SPECIALIST CHILD never parks — the identical stall ends its turn instead', async () => {
-    // Fix C1 (whole-branch review 2026-08-16), previously untested: deleting the
-    // `!this.opts.isSpecialistChild` clause from the park guard left the whole
-    // suite green.
-    //
-    // WHY a child must not park: its heartbeats are filtered out of the parent's
-    // view (wireChildLive re-emits only tool-use / tool-result / assistant-text),
-    // and the parked signal rides assistant-thinking. So a parked child shows the
-    // user NOTHING — no card, no Retry, no Stop — while its send() never settles
-    // and the parent's Task call waits on it forever. Ending with the stall error
-    // is the behavior the parent's Task tool already knows how to recover from.
-    //
-    // Both halves are asserted from ONE stream shape, so the contrast can only
-    // come from the flag: emit one text delta, then go silent forever.
+    // A specialist child must not park: its heartbeats are hidden from the parent,
+    // so there is no Retry or Stop and the parent's Task call would hang.
     const stalling = () => hangingStream(...textChunks('a', 'partial answer'));
 
     const childModel = modelFromStreams([stalling]);
     const child = new HarnessSession(makeOpts({ isSpecialistChild: true }), async () => childModel as any);
     const childEvents = collect(child);
-    // Don't await send() bare: if the guard regresses, the child PARKS and its
-    // promise never settles — the test would sit until this file's 120s timeout
-    // and report a bare "test timed out", naming nothing. Race the two possible
-    // outcomes so a regression fails fast with the real cause.
+    // Raced, because a regressed (parked) child never settles.
     void child.send('go');
     const outcome = await Promise.race([
       waitForEvent(childEvents, (e) => e.type === 'session-error', 5_000).then(() => 'session-error' as const),
@@ -360,22 +291,9 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
   });
 
   it("Retry erases the abandoned sentence from the MODEL's memory, not just the screen", async () => {
-    // The third leg of the "three-place erase" (spec §4): the screen (dropPart),
-    // the store's buffered part (session-store), and — here — the model's own
-    // conversation history. send() keeps the running assistant text in
-    // `partialAssistantText`, and its catch pushes that text into this.history
-    // as a real assistant message when the turn ends abnormally. The Retry
-    // branch's `reportPartial('')` is the ONLY thing that clears it.
-    //
-    // Deleting that one line breaks nothing visible: the screen is still
-    // correct, no test fails, no error appears. The model just silently
-    // re-reads a sentence the user was told had been erased. This test is the
-    // only thing standing between that line and a silent regression.
-    // The re-run hits a PROVIDER ERROR rather than another stall. That matters:
-    // the interrupt path returns a StepResult instead of throwing, so it never
-    // reaches the catch, and a second stall would just park again (the turn has
-    // already parked, so it can no longer die on its own). A provider error is
-    // the reachable way this turn ends through the catch.
+    // Retry must also erase the partial text the model would push into history
+    // (`reportPartial('')`); nothing visible breaks without it. The re-run ends in
+    // a PROVIDER ERROR because only that path reaches the catch that pushes it.
     const model = modelFromStreams([
       () => hangingStream(...textChunks('a', 'Now I will dispatch')), // stalls mid-sentence
       () => completingStream({ type: 'error', error: new Error('upstream 502 from the provider') }),
@@ -407,10 +325,7 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
   });
 
   it('a retried step that stalls again PARKS again — it never dies on its own', async () => {
-    // Both attempts hang AFTER emitting, so willRetry is false on both, and the
-    // second attempt is a first-byte (Clock 1) wait. turnEverParked forces the
-    // park anyway: once the user has seen the card, the step stops being able
-    // to end the turn by itself.
+    // Once the user has seen the card, the step parks even on a first-byte wait.
     const model = modelFromStreams([
       () => hangingStream(...textChunks('a', 'first try')),
       () => hangingStream(),
@@ -421,15 +336,8 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
 
     await waitForEvent(events, (e) => e.type === 'assistant-thinking' && e.data.stalled === true);
     session.retryStalledStep();
-    // NOTE: the brief's original predicate here was
-    // `e.data.stalled === true && events.indexOf(e) > events.findIndex(dropPart)`,
-    // intended to wait for a SECOND stalled card (one after the drop). It races:
-    // retryStalledStep() resolves synchronously and waitForEvent's first check
-    // runs before any microtask from that resolution has flushed, so at that
-    // instant dropPart hasn't been emitted yet, findIndex(dropPart) is -1, and
-    // the FIRST (already-present) stalled card satisfies "index > -1" trivially
-    // — the wait resolves immediately on the wrong card. Waiting on the COUNT
-    // instead has no such window.
+    // Wait on the COUNT: "a stalled card after dropPart" races, because dropPart
+    // is not emitted yet and the first card would satisfy it.
     await waitForEvent(events, () => stalledCards(events).length >= 2);
     expect(stalledCards(events).length).toBeGreaterThanOrEqual(2);
     expect(types(events)).not.toContain('session-error');
@@ -437,10 +345,7 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
     session.interrupt();
     await sent;
 
-    // Ordering, checked now that the turn has settled (avoids the race the NOTE
-    // above describes): the SECOND stalled card must come AFTER the dropPart
-    // that erased the first attempt's text, or the renderer would show the
-    // retry's own stall before ever clearing the abandoned one.
+    // The second stalled card must come after the dropPart.
     const dropIdx = events.findIndex((e) => e.type === 'assistant-thinking' && e.data.dropPart);
     expect(dropIdx).toBeGreaterThanOrEqual(0);
     const secondStalledIdx = events.indexOf(stalledCards(events)[1]);
@@ -448,15 +353,8 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
   });
 
   it('Retry is a no-op once a real chunk has un-parked the stream — it must not tear down a live stream', async () => {
-    // Regression coverage for the guard: `retryStalledStep()` only tears down
-    // the stream when `resolveRetry` is still live. Deleting the
-    // `this.resolveRetry = null` in runStreamOnce's un-park branch (the "warned
-    // || parked" real-chunk handler) leaves the OLD resolver alive after the
-    // turn has already moved on — a stale Retry click would then kill a stream
-    // that is actively producing GOOD text. Parks, lets a real chunk arrive (so
-    // the turn un-parks and keeps streaming on the SAME connection), then
-    // proves a Retry click at that point is inert: it returns false and emits
-    // no dropPart.
+    // A real chunk un-parks the turn and must disarm Retry, or a stale click kills
+    // a stream that is producing good text.
     let controller: ReadableStreamDefaultController<any>;
     const wakeable = new ReadableStream({
       start(c) {

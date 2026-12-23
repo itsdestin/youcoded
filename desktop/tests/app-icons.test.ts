@@ -6,20 +6,15 @@ import { LinuxPackager } from 'electron-builder';
 import { parse as parseYaml } from 'yaml';
 import { readSource } from './helpers/guard-scope';
 
-// WHY this file exists: the app icon lives in nine generated files across three platforms,
-// named from electron-builder.yml and two Android XML files. None of those readers fail a
-// build when a file is missing or the wrong format — electron-builder quietly falls back to a
-// default icon, and Android shows its green robot — so a broken icon ships with every check
-// green. These tests pin the wiring; scripts/build-icons.mjs owns the pixels.
+// The icon is nine generated files named from electron-builder.yml and two Android XML files. A missing or
+// wrong one fails no build (a default icon or green robot ships), so the wiring is pinned here;
+// scripts/build-icons.mjs owns the pixels.
 
 const DESKTOP = path.join(__dirname, '..');
 const ASSETS = path.join(DESKTOP, 'assets');
 const RES = path.join(DESKTOP, '..', 'app', 'src', 'main', 'res');
 
-// WHY a real parser: the hand-rolled line scanner returned null for every key on a
-// CRLF checkout and made two "must be absent" cases pass for the wrong reason
-// (Windows CI, 2026-09-16 review). electron-builder reads this file with a YAML
-// parser; so does this test now.
+// A real YAML parser: a line scanner returns null on CRLF, passing the "must be absent" cases falsely.
 const CONFIG: Record<string, any> = parseYaml(readSource(path.join(DESKTOP, 'electron-builder.yml')));
 function sectionValue(section: string, key: string): string | null {
   const v = CONFIG?.[section]?.[key];

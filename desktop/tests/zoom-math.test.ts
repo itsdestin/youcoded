@@ -34,8 +34,7 @@ describe('ladderFor', () => {
     expect(ladderFor(0.12)[0]).toBe(0.25);
   });
   it('gives a big picture a first step that is not a leap', () => {
-    // The reported complaint: from a 12% fit the first press used to land on
-    // 50%, more than four times bigger.
+    // From a 12% fit the first press must not jump to 50%.
     expect(ladderFor(0.12)[0] / 0.12).toBeLessThan(2.5);
   });
 });

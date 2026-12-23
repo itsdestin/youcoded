@@ -22,8 +22,7 @@ const DEFAULT_SNAPSHOT: PerformanceConfigSnapshot = {
 export function usePerformanceConfig(): UsePerformanceConfigResult {
   const [loaded, setLoaded] = useState(false);
   const [snapshot, setSnapshot] = useState<PerformanceConfigSnapshot>(DEFAULT_SNAPSHOT);
-  // The last value known to be on disk, and the number of the newest request (review of N1): a failed save must put the toggle back to
-  // what is really saved, not to "the opposite of what was just asked", which is wrong when two quick toggles both fail.
+  // Last value known on disk and newest request number: two quick failures must not toggle wrongly.
   const savedPref = useRef(false);
   const newestRequest = useRef(0);
   const running = useRef(0);
@@ -43,11 +42,7 @@ export function usePerformanceConfig(): UsePerformanceConfigResult {
   }, []);
 
   const setPreferPowerSaving = useCallback(async (value: boolean) => {
-    // Optimistic update: flip saved synchronously so the toggle responds
-    // immediately. If the IPC fails, revert AND re-throw — the re-throw is
-    // load-bearing. Without it, an awaiting consumer in PerformanceSection
-    // sees a clean resolution even when persistence failed, so error UX
-    // (toast, rollback indicator) never fires. Don't "simplify" by swallowing.
+    // Optimistic; revert AND re-throw (the re-throw is how PerformanceSection learns it failed).
     const mine = ++newestRequest.current;
     running.current += 1;
     setSnapshot((prev) => ({ ...prev, preferPowerSaving: value }));
@@ -55,12 +50,11 @@ export function usePerformanceConfig(): UsePerformanceConfigResult {
       await window.claude.performance.set(value);
       savedPref.current = value;
     } catch (err) {
-      // Only the newest request puts the toggle back at once (an older failure must not undo a newer, working choice).
+      // Only the newest request reverts at once.
       if (mine === newestRequest.current) setSnapshot((prev) => ({ ...prev, preferPowerSaving: savedPref.current }));
       throw err;
     } finally {
-      // When the LAST running save settles, the toggle shows the last value known saved, so a late success of an older save can never leave
-      // the screen and the disk disagreeing.
+      // When the last save settles, show the last value known saved.
       running.current -= 1;
       if (running.current === 0) setSnapshot((prev) => (prev.preferPowerSaving === savedPref.current ? prev : { ...prev, preferPowerSaving: savedPref.current }));
     }

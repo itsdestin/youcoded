@@ -1,23 +1,7 @@
 #!/usr/bin/env node
-// Probe: the two SPEED flags in engine-supervisor's spawn shape actually reach a
-// router-spawned model child and actually fire (2026-09-04).
-//
-//   --spec-default      draft-free (n-gram) speculative decoding
-//   --cache-type-k q8_0 8-bit KEY cache (V stays f16 on purpose — a quantized V
-//                       cache is a fatal load error when flash attention is off)
-//
-// The router forwards its own CLI args to each per-model child it spawns; nothing
-// in our unit tests can see that (they mock spawn), and a build that silently
-// stopped forwarding either flag would look exactly like "local models are slow"
-// — which is how the flags were found missing in the first place. So this probe:
-//   1. spawns the router with the EXACT supervisor arg list;
-//   2. sends the rewrite-style task the speedup was measured on (the reply echoes
-//      the prompt, which is what n-gram drafting predicts);
-//   3. asserts the final `timings` frame reports drafted tokens with a >50%
-//      acceptance rate — the drafter fired and mostly guessed right;
-//   4. on Linux, asserts the model child's cmdline carries both flags.
-// Usage: node test-engine/probe-speed.mjs --binary <llama-server>
-// Re-run on EVERY engine bump (with probe-{health,models,chat,tools,download}).
+// Probe: --spec-default and --cache-type-k q8_0 reach the router's model child and fire (>50% draft
+// acceptance). A silent drop just looks like slow models. Re-run on engine bumps.
+//   node test-engine/probe-speed.mjs --binary <llama-server>
 import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';

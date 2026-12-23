@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
-// Freeze hunt 2026-10-22, item 3: a long conversation draws only its newest entries on first mount;
-// the older ones are blank spacers (use-entry-folding.ts) until the observer reports them near the
-// viewport. Real scroll stability is proven in real layout by desktop/scripts/first-draw-scroll-probe.mjs
-// (jsdom has no layout); this pins the part jsdom CAN see: how much is drawn, and that a short one is whole.
-import React from 'react';
+// A long conversation draws only its newest entries on first mount; older ones are blank spacers
+// (use-entry-folding.ts). Scroll stability needs real layout (scripts/first-draw-scroll-probe.mjs);
+// jsdom pins only how much is drawn.
 import { describe, it, expect, vi } from 'vitest';
 import { render } from '@testing-library/react';
 

@@ -1,5 +1,4 @@
-// Pins the Files tab's hidden-file rule and that the "Show hidden files" tick is remembered
-// (2026-11-09 final review, Q-5: "Everywhere, remembered").
+// The Files tab's hidden-file rule, and "Show hidden files" remembered.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { isHiddenPath, readStoredShowHidden, storeShowHidden } from '../src/renderer/components/project-view/hidden-files';
 

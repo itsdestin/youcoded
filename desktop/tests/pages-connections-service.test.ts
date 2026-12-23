@@ -1,9 +1,5 @@
-// Approving a page's connections, and where "Updated 2m" comes from.
-//
-// The store and the door have their own files (page-connections-store,
-// page-fetch); this pins the part that joins them — what Allow writes, what it
-// refuses to write, and the rule that only a request that actually worked may
-// move the time on the band.
+// What Allow writes and refuses to write, and that only a request that actually worked may move the
+// time on the band.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs, mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -222,10 +218,8 @@ describe('a page whose code changed after it was allowed', () => {
   });
 });
 
-// Page start session (spec 2026-10-14, §3): the approval to open a new
-// conversation is keyed to the manifest line, never the page's code — Frontier
-// Lab bakes its data into page.html every week, and that must not re-ask or
-// show the "code changed" note. A page with another approval still gets it.
+// The approval to open a new conversation is keyed to the manifest line, never the page's code: a page
+// that bakes new data into page.html must not re-ask or show "code changed".
 describe('a page that may open a new conversation', () => {
   const SESSION = { id: 'start-session', kind: 'session' };
   const PUBLIC = { id: 'feed', kind: 'public', address: 'hnrss.org' };
@@ -277,9 +271,8 @@ describe('a page that may open a new conversation', () => {
 });
 
 
-// Programs a page runs (spec 2026-10-16). What is pinned: the approval follows the program FILE (an edited
-// file asks again, an edited page does not), and a program runs only for an approved line whose file is
-// exactly the one that was approved — checked again at the moment of the run, not only in the listing.
+// A program's approval follows the program FILE (an edited file asks again, an edited page does not),
+// checked again at run time, not only in the listing.
 describe('a page that runs a program', () => {
   const PROGRAM = { id: 'work', kind: 'program', file: 'work-items.mjs' };
   const ECHO = 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write("echo:"+s));';

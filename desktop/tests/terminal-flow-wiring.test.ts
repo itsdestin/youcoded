@@ -1,10 +1,7 @@
-// Terminal flow control — the main-process WIRING (ipc-handlers.ts + terminal-flow.ts), end to end through the
-// real registerIpcHandlers with a real WindowRegistry. Pins the review findings of 2026-10-04:
-//  * a session with no desktop terminal that can answer (phone-driven, window closed/reloading, orphaned) is
-//    never braked, and what waits for a terminal to mount is capped;
-//  * only desktop windows that mounted a terminal for the session count, a second window mounting cannot zero
-//    the owner's books, and the ack rule follows the ROUTING rule when a session has no owner;
-//  * a window going away or ownership moving releases the brake at once and the session goes back to buffering.
+// Terminal flow control, main-process wiring (ipc-handlers.ts + terminal-flow.ts) through the
+// real registerIpcHandlers and WindowRegistry: only a mounted desktop terminal can brake a
+// session, a second window cannot zero the owner's books, and a closed window or moved
+// ownership releases the brake.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 
@@ -436,9 +433,8 @@ describe('the real SessionManager provides everything the terminal router calls'
 });
 
 
-// A terminal that is mounted AFTER the session already drew into an earlier one (page reload, crash, tear-off to a
-// new window, a buddy window opening) starts EMPTY and nothing makes the program redraw: the terminal stays blank and
-// the chat send gate cannot read an input box. Main asks the program to repaint once per such mount (2026-10-05).
+// A terminal mounted after the session already drew starts blank and nothing redraws it
+// (the chat send gate cannot read it), so main asks for one repaint per such mount.
 describe('terminal flow wiring: a re-mounted terminal is given a picture', () => {
   beforeEach(() => { vi.clearAllMocks(); vi.useRealTimers(); });
   const reload = (w: any) => w.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });

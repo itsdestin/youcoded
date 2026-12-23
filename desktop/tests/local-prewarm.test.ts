@@ -1,10 +1,6 @@
-// Reading a local chat's opening in the background (harness/local-prewarm.ts).
-//
-// WHY these cases: measured on the real engine, a message sent while the
-// background read is still going reads the whole opening a SECOND time beside
-// it (140 s instead of ~80 s). The turn must wait for the read and reuse it,
-// a Stop must still stop, and the read must send exactly what the next
-// request starts with — otherwise it buys nothing.
+// Background read of a local chat's opening (harness/local-prewarm.ts). A message sent mid-read would read the opening
+// twice (~140 s vs ~80 s): the turn waits and reuses it, Stop still stops, and the read sends exactly what the next
+// request starts with.
 import { describe, it, expect, vi } from 'vitest';
 import { MockLanguageModelV4 } from 'ai/test';
 import { LocalPrewarm, type WarmRead } from '../src/main/harness/local-prewarm';

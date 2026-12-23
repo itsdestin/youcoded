@@ -1,8 +1,5 @@
-// Shared lucide-style glyphs for the Project View surfaces (stroke currentColor,
-// consistent with detail-tool-icons.tsx which holds the detail-overlay action
-// icons). These were previously re-declared per file — ProjectView, ProjectHero,
-// ProjectSwitcher, the tabs, and the context popups each carried their own copy
-// of the same paths. One module keeps the glyph language in lockstep.
+// Shared glyphs for the Project View surfaces (stroke currentColor); detail-overlay action icons
+// are in detail-tool-icons.tsx.
 
 import type { FileKind } from '../../../shared/artifacts/categorization';
 
@@ -25,11 +22,6 @@ export function SearchIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-// 2026-08-06: CheckCircleIcon/AlertTriangleIcon/CircleSlashIcon/MonitorIcon
-// (the sync-pill per-state glyphs from the 2026-08-05 mockup) were removed
-// here — the pill reverted to the plain colored dot (sync-spaces.md pins the
-// dot as the one sanctioned status-color use; ProjectSwitcher rows already
-// use it, and two visual languages for one status was the wrong call).
 
 export function InfoIcon({ size = 14, strokeWidth = 2 }: IconProps) {
   return (
@@ -56,8 +48,7 @@ export function DocIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-// Folder shape shared by the All-files segment icon (strokeWidth 2) and the
-// large folder-card glyph in FilesTab (strokeWidth 1.5 at 40px).
+// Also the big folder-card glyph in FilesTab (strokeWidth 1.5 at 40px).
 export function FolderIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
@@ -66,8 +57,7 @@ export function FolderIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-// Type glyphs for the folder-card filename list (image / spreadsheet / code;
-// documents use DocIcon above). One per fileTypeGroup.
+// Type glyphs for the folder-card file list, one per fileTypeGroup.
 export function ImageIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
@@ -95,17 +85,7 @@ export function CodeGlyphIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-export function CheckIcon({ size = 15, strokeWidth = 2 }: IconProps) {
-  return (
-    <svg {...base(size, strokeWidth)}>
-      <path d="M20 6 9 17l-5-5" />
-    </svg>
-  );
-}
-
-// A bin — "remove from the list" on the project switcher's rows (backlog row 10: "a remove
-// icon somewhere"). Not the ✕: the ✕ closes a popup everywhere (guide "Buttons"), so a row's
-// ✕ would read as "close".
+// "Remove from the list" on the project switcher's rows. Not the ✕, which everywhere means close.
 export function TrashIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
@@ -125,9 +105,7 @@ export function PlusIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-/** GitHub octocat mark — same path as the local copies in AccountSection.tsx /
- *  ConnectedAccounts.tsx / SignInPromptModal.tsx, added here (fill, not stroke,
- *  hence no `base()`) for ProjectHero's inline repo link. */
+/** GitHub mark (filled, so no `base()`). */
 export function GitHubIcon({ size = 13 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -146,13 +124,9 @@ export function CogIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-// ── File-kind glyphs ─────────────────────────────────────────────────────────
-// One icon per shared/artifacts/categorization.ts FileKind. Image / sheet /
-// doc / code above are reused; these fill the buckets that file didn't have
-// (text, pdf, audio, video, archive, unknown). Moved out of the attachment-chip
-// mock-up when design C shipped so every tile draws the same glyph per kind.
+// ── File-kind glyphs: one per FileKind (shared/artifacts/categorization.ts) ──
 
-export function TextLinesIcon({ size = 15, strokeWidth = 2 }: IconProps) {
+function TextLinesIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" />
@@ -161,7 +135,7 @@ export function TextLinesIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-export function PdfIcon({ size = 15, strokeWidth = 2 }: IconProps) {
+function PdfIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" />
@@ -170,7 +144,7 @@ export function PdfIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-export function AudioIcon({ size = 15, strokeWidth = 2 }: IconProps) {
+function AudioIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
       <path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" />
@@ -178,7 +152,7 @@ export function AudioIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-export function VideoIcon({ size = 15, strokeWidth = 2 }: IconProps) {
+function VideoIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
       <rect x="2" y="4" width="20" height="16" rx="2" />
@@ -187,7 +161,7 @@ export function VideoIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-export function ArchiveIcon({ size = 15, strokeWidth = 2 }: IconProps) {
+function ArchiveIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
       <rect x="2" y="3" width="20" height="5" rx="1" />
@@ -196,7 +170,7 @@ export function ArchiveIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   );
 }
 
-export function UnknownFileIcon({ size = 15, strokeWidth = 2 }: IconProps) {
+function UnknownFileIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>
       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" />
@@ -223,10 +197,7 @@ export function FileKindIcon({ kind, size = 15 }: { kind: FileKind; size?: numbe
   }
 }
 
-// View-switch glyphs for the Files tab toolbar (grid of thumbnails vs. compact
-// list). Lucide's `layout-grid` and `list` — the two shapes people already read
-// as "pictures" and "rows" from every file manager they've used, so the pair
-// needs no label.
+// Grid and list view-switch glyphs.
 export function GridViewIcon({ size = 15, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>

@@ -12,8 +12,7 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-// WHY (card #151 item 4): updateFolderPath finds its entry through pathKey — case-blind on
-// Windows/macOS only. Platform stubbed so each OS's CI checks all three.
+// updateFolderPath matches by pathKey, case-blind on Windows/macOS only, so the platform is stubbed.
 describe('updateFolderPath with a differently-cased old path', () => {
   const realPlatform = process.platform;
   afterEach(() => Object.defineProperty(process, 'platform', { value: realPlatform }));

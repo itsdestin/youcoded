@@ -17,7 +17,7 @@ const B = file('b.docx');
 beforeEach(() => resetOfficeStoreForTests());
 
 describe('save label', () => {
-  // WHY: waiting-for-autosave must not claim "Saving…" (owner decision 2026-10-01).
+  // Waiting for autosave must not claim "Saving…".
   it('says Edited while changes wait, Saving… only during a save, then Saved', () => {
     markChanged(A.path);
     expect(saveLabel(saveStateFor(A.path))).toBe('Edited');

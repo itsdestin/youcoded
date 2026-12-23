@@ -18,8 +18,8 @@ import type { AppendResult, Head } from '../store';
 import { FrameReject, FrameWait } from '../link';
 import { ackBodyOf, ackMessage, headMessage, KIND_ACK, KIND_NAK, KIND_WANT, nakBodyOf, wantBodyOf, type LinesBody, type NakWhy } from './wire';
 import { UNKNOWN_SPAN } from './signed-heads';
-import { repairFrom, vouchLines, type PeerInfo, type RepCtx, noteFailure } from './ctx';
-import { checkRepair, onCorruptRead, retireAndRecopy, scrubAll } from './repair';
+import { vouchLines, type PeerInfo, type RepCtx, noteFailure } from './ctx';
+import { checkRepair, retireAndRecopy, scrubAll } from './repair';
 import { DISK_FULL_BACKOFF_MS, REASSEMBLY_IDLE_MS } from './budget';
 
 const REASSEMBLY_STALE_MS = 60_000;

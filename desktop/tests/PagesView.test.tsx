@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // WHY: The first-run explanation belongs on the Pages landing screen, not behind Manage pages.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
@@ -49,8 +48,7 @@ describe('PageHost navigation', () => {
     return { store, pick };
   }
 
-  // WHY (owner, 2026-11-01): on a phone the list and the page are two full-width screens that slide; picking a page
-  // slides the list away (it stays mounted but inert), and the toggle buttons bring it back.
+  // On a phone, list and page are two sliding full-width screens; the list stays mounted but inert.
   it('slides between the list and the page on a phone and keeps Back to chat', async () => {
     const { store, pick } = navigation(true);
     const list = () => document.querySelector('.screen-pane--panel') as HTMLElement;

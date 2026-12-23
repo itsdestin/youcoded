@@ -1,25 +1,11 @@
-// BrowserService — the ONE owner of the assistant's Browser
-// (spec docs/archive/specs/2026-10-13-assistant-browser-design.md §2).
-//
-// Runs inside the Browser's utilityProcess (browser-host.ts), never on the
-// Electron main thread: CDP traffic, page outlines and Playwright's own state
-// machine are real CPU, and main serves every window (performance rule 1,
-// design review 1 #6). Electron-free on purpose, so vitest drives it against a
-// real browser.
-//
-// Shape:
-// - ONE browser context (a persistent profile, or the person's own Chrome),
-//   shared by every conversation; each conversation OWNS its tabs. Tools only
-//   ever see their own conversation's tabs. Popups join their opener.
-// - Starts lazily on first use. A conversation's tabs close 30 min after its
-//   last browser call; the browser closes 5 min after its last tab; stop() and
-//   app quit close it.
-// - Show/hide window is app-wide (one process cannot be both): restart() waits
-//   briefly for in-flight calls, reopens every tab by address, and bumps
-//   adds a note to each conversation's next result that element refs went stale.
-// - Asks to the person (site permission, final step, sign-in hand-off, …) are
-//   PROMPTS owned here, drawn as a card by the screen, answered over IPC. One
-//   prompt per conversation at a time.
+// The ONE owner of the assistant's Browser. Runs in the worker process (browser-host.ts); Electron-free,
+// so tests drive a real browser.
+// - One browser context (a persistent profile, or the person's Chrome) for every conversation; each OWNS
+//   its tabs, tools see only those, popups join their opener.
+// - Starts lazily; a conversation's tabs close after 30 idle minutes, the browser 5 minutes after its
+//   last tab.
+// - Show/hide is app-wide: restart() reopens every tab by address and notes that element refs went stale.
+// - Asks (site, final step, sign-in hand-off…) are prompts owned here, one per conversation.
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -34,19 +20,12 @@ const RESTART_DRAIN_MS = 10_000;
 /** A hidden browser renders a common laptop-sized page so sites serve desktop
  *  layouts — until a Browser panel reports its size (setViewSize). */
 const BACKGROUND_VIEWPORT = { width: 1280, height: 800 } as const;
-/** The hidden browser's pixel density when the app names none (tests). The app
- *  passes its screens' own (`pixelRatio`), so the picture is as sharp as the
- *  screen. Only pictures get denser — the assistant's screenshots stay page-sized
- *  (`scale: 'css'` in browser-tool-runners.ts). */
+/** The hidden browser's pixel density when the app names none. Only the live picture gets denser. */
 const HIDDEN_PIXEL_RATIO = 2;
-/** Bounds for a panel-fitted page (CSS px). Below 320 wide no site is usable.
- *  WHY 2560 wide (was 1280, Destin 2026-10-14): an expanded panel on a big
- *  screen showed the page with empty bands either side, unlike any browser. */
+/** Bounds for a panel-fitted page (CSS px); wide enough for an expanded panel on a big screen. */
 const VIEW_MIN = 320;
-/** The page width (CSS px) a panel shows by default. WHY (Destin, 2026-10-15):
- *  laid out at the panel's own ~460 px, sites sent phone layouts (menus behind
- *  ☰, sidebars gone) and the assistant's screenshots were small. A laptop-wide
- *  page shrunk to fit the panel keeps desktop layouts, like Ctrl+minus. */
+/** Default page width for a panel: at the panel's own width sites send phone layouts, so a desktop-wide
+ *  page is shrunk to fit. */
 const AUTO_PAGE_WIDTH = 1024;
 /** The furthest a page can be zoomed out; below this nothing is readable. */
 const ZOOM_MIN = 0.25;
@@ -57,14 +36,10 @@ const VIEW_MAX_H = 2000;
 const PICTURE_MAX = 2560;
 /** Files kept per conversation's download folder. */
 const MAX_DOWNLOADS = 20;
-/** Picture rate cap while the person only watches; each frame also waits for
- *  the screen's ack. */
+/** Frame gap while the person only watches. */
 const MIN_FRAME_GAP_MS = 100;
-/** After the person clicks, scrolls or types on the picture, frames go out as
- *  fast as the screen acks them (no gap) for this long. WHY (measured
- *  2026-10-13, dev app): with the 100 ms gap the picture managed ~8 frames/s
- *  and trailed the person's hands; with none, ~26/s from the browser alone.
- *  Watching the assistant keeps the gap, so an idle panel stays cheap. */
+/** For this long after the person's input, frames go as fast as the screen acks (a 100 ms gap made the
+ *  picture trail their hands). */
 const PERSON_FAST_MS = 3000;
 
 import type { BrowserFrame, BrowserInputEvent, BrowserPrompt, BrowserRunState, BrowserSessionState, PromptAnswer } from '../../shared/browser-types';
@@ -161,9 +136,8 @@ interface SessionEntry {
   wheelPending: { type: 'wheel'; x: number; y: number; dx: number; dy: number } | null;
   /** The drag step waiting its turn; a later step only moves it to the newer point. */
   movePending: { x: number; y: number } | null;
-  /** Tabs that went away without the app closing them, newest last. WHY: when a
-   *  window closes, its tabs close one by one BEFORE the browser reports it
-   *  closed — this is how the browser-closed path still knows what was open. */
+  /** Tabs that closed without the app, newest last: a closing window closes them one by one BEFORE the
+   *  browser reports it closed. */
   justClosed: Array<{ url: string; at: number }>;
 }
 
@@ -172,9 +146,8 @@ let promptSeq = 0;
 /** The text Chromium prints when it cannot build its sandbox on this computer. */
 const SANDBOX_START_FAILURE = /no usable sandbox|sandbox is not supported|failed to move to new namespace|namespace.*(not permitted|operation not permitted)|setuid sandbox|zygote.*sandbox|running as root without --no-sandbox/i;
 
-/** Starts the browser with its sandbox on. Only on Linux, and only when the start fails with a sandbox error, it starts
- *  again without the sandbox (and says so in the log) rather than leaving the Browser unusable on that computer. Any other
- *  failure — and every failure on Windows and macOS — is passed on unchanged. */
+/** Starts with the sandbox. Only on Linux, and only for a sandbox error, retries without it and logs;
+ *  every other failure is passed on. */
 export async function launchSandboxed<T>(
   launch: (chromiumSandbox: boolean) => Promise<T>,
   platform: NodeJS.Platform,
@@ -315,8 +288,7 @@ export class BrowserService extends EventEmitter {
         timer = setTimeout(() => interrupt('deadline'), Math.max(0, opts.deadline - Date.now()));
         timer.unref?.();
       }
-      // WHY: delivery may end before fn does, but the queue must still wait
-      // for fn's real settlement. A raced delivery promise is NOT a lock.
+      // The queue waits for fn's real settlement: a raced delivery promise is not a lock.
       e.queue = prev.catch(() => undefined).then(async () => {
         if (delivered) return;
         if (opts.signal?.aborted) { interrupt('cancelled'); return; }
@@ -394,9 +366,8 @@ export class BrowserService extends EventEmitter {
     try {
       const cfg = await this.opts.getLaunchConfig();
       const ctx = cfg.myChrome ? await this.startMyChrome() : await this.launchOwn(this.windowOverride ?? cfg.showWindow, cfg.browser);
-      // Own browser: every page and embedded-page load is checked at the context,
-      // from the very first request — a popup or iframe can't slip past
-      // (code review F1/F2). Not in My Chrome: the context there is the person's.
+      // Own browser: guard every document load at the context from the first request. Not in My Chrome,
+      // whose context is the person's.
       if (!cfg.myChrome && this.opts.requestGuard) await this.installRequestGuard(ctx, this.opts.requestGuard);
       this.context = ctx;
       this.run = 'running';
@@ -408,7 +379,7 @@ export class BrowserService extends EventEmitter {
       this.emitAll();
       return ctx;
     } catch (err) {
-      // A half-made My Chrome connection must not linger (code review F4).
+      // Do not leave a half-made My Chrome connection.
       const half = this.connected;
       this.connected = null;
       if (half) await half.close().catch(() => undefined);
@@ -436,11 +407,8 @@ export class BrowserService extends EventEmitter {
       if (v) userAgent = normalUserAgent(v, this.opts.platform);
     }
     const ratio = this.opts.pixelRatio ?? HIDDEN_PIXEL_RATIO;
-    // WHY chromiumSandbox (2026-10-30 audit B1): Playwright adds --no-sandbox unless told not to, and this browser visits
-    // arbitrary websites by design. With the sandbox on, a page that breaks the browser's renderer still cannot reach
-    // the person's files. Windows and macOS always support it. Some Linux computers do not (user namespaces switched
-    // off, as on Ubuntu 24.04 for a browser outside its packaged location): there the first start fails with a sandbox
-    // error, so it is retried once WITHOUT the sandbox, and a WARN line in the log says so (see launchSandboxed).
+    // Playwright adds --no-sandbox unless told not to, and this browser visits arbitrary sites. Some Linux
+    // computers cannot sandbox (launchSandboxed retries without).
     const launch = (chromiumSandbox: boolean) => this.opts.chromium.launchPersistentContext(profileDir, {
       chromiumSandbox,
       executablePath: browser.executablePath,
@@ -451,16 +419,11 @@ export class BrowserService extends EventEmitter {
       userAgent,
       acceptDownloads: true,
       timeout: 60_000,
-      // WHY drop --enable-automation: it sets navigator.webdriver and makes many
-      // sites refuse ordinary visits. This avoids sites that reject automation
-      // flags outright; it does not defeat real bot checks (spec §2, honest).
+      // --enable-automation sets navigator.webdriver, and many sites then refuse ordinary visits.
       ignoreDefaultArgs: ['--enable-automation'],
       args: [
         '--disable-blink-features=AutomationControlled', '--no-first-run', '--no-default-browser-check', '--hide-crash-restore-bubble',
-        // WHY: a hidden browser's live picture comes at 1x whatever
-        // deviceScaleFactor says (measured 2026-10-14: a 463-wide page gave a
-        // 463-wide picture at factor 2), so it looked soft on a 1.5x screen.
-        // This flag makes the picture follow the density.
+        // A hidden browser's picture stays 1x whatever deviceScaleFactor says; this flag makes it follow.
         ...(headless ? [`--force-device-scale-factor=${ratio}`] : []),
       ],
       handleSIGINT: false,
@@ -468,8 +431,7 @@ export class BrowserService extends EventEmitter {
       handleSIGHUP: false,
     });
     this.sandboxOff = false;
-    // WHY also remembered (integration review 2026-11-01): the retry without the sandbox used to leave only a log line, so
-    // the person believed the extra protection was on. The panel now says so.
+    // Remembered too, so the panel says the sandbox is off.
     const ctx = await launchSandboxed(launch, this.opts.platform ?? process.platform, (m, d) => { this.sandboxOff = true; this.log('WARN', m, d); }, async () => {
       // A failed first start can leave the profile marked in-use; clear it exactly as before a normal start.
       await clearStaleProfileLock(profileDir, this.opts.platform ?? process.platform, (m, d) => this.log('INFO', m, d));
@@ -477,9 +439,8 @@ export class BrowserService extends EventEmitter {
     this.windowShown = !headless;
     this.myChrome = false;
     this.browserLabel = browser.label;
-    // The persistent context opens with a tab nobody owns (and a profile may try
-    // to restore old ones). Close them once a real tab exists, so no stray page
-    // ever shows in the window or keeps old content around (review 1 #10).
+    // The persistent context opens an unowned tab (and may restore old ones): close them once a real tab
+    // exists.
     for (const p of ctx.pages()) this.blankToClose.add(p);
     return ctx;
   }
@@ -516,11 +477,8 @@ export class BrowserService extends EventEmitter {
       let page: Page | null = null;
       // (A new tab's first page request has no frame yet: Playwright throws.)
       try { page = req.frame().page(); } catch { /* a tab not set up yet */ }
-      // WHY a likely owner: a tab opened by a link asks for its page before the
-      // app has claimed it (the browser holds the claim until this request is
-      // answered), so it had no conversation and a home-network address in it
-      // was refused even in a chat that allowed it. It is the tab of whoever
-      // just acted (its opener's conversation claims it moments later).
+      // A tab opened by a link requests its page before it is claimed, so it would have no conversation:
+      // give it whoever just acted.
       sid = (page && this.owner.get(page)) ?? this.recentActor();
       const verdict = await guard(sid, req.url()).catch(() => 'block' as const);
       if (verdict === 'allow') return route.continue().catch(() => undefined);
@@ -540,8 +498,7 @@ export class BrowserService extends EventEmitter {
     if (this.context !== ctx && this.context !== null) return; // an older generation's late event
     const wasPurpose = this.closingOnPurpose;
     const wasMyChrome = this.myChrome;
-    // WHY (Destin, 2026-10-13): closing the shown window means "hide it", not
-    // "stop the browser" — the pages come back, hidden, in the panel.
+    // Closing the shown window means hide, not stop: the pages come back in the panel.
     const personClosedWindow = !wasPurpose && !wasMyChrome && this.windowShown;
     this.context = null;
     this.connected = null;
@@ -610,12 +567,9 @@ export class BrowserService extends EventEmitter {
   /** Close the browser for everyone. Each conversation's addresses are kept so a
    *  restart can reopen them and a later call can say what was open. */
   async stop(preserveHandoffs = false): Promise<void> {
-    // WHY: an explicit reset ends handoffs even without a running browser;
-    // a window-mode restart is not a reset and must keep the sign-in card/receipt.
+    // An explicit stop ends hand-offs; a window-mode restart keeps them.
     if (!preserveHandoffs) {
-      // WHY: cancelling an active handoff calls endWindowOverride synchronously.
-      // Reset the override first: there is no window to restore during Stop/quit,
-      // and scheduling its normal restoration here could restart the closing browser.
+      // Reset the override first: cancelling a hand-off would otherwise restart the closing browser.
       this.windowOverride = null;
       for (const [id, e] of this.sessions) {
         e.completedHandoff = undefined;
@@ -625,8 +579,7 @@ export class BrowserService extends EventEmitter {
     if (this.starting) await this.starting.catch(() => undefined);
     const ctx = this.context;
     if (!ctx) {
-      // Retry after a failed start: clear the error so the next call starts
-      // afresh and the panel stops showing it (code review F6).
+      // After a failed start, clear the error so the next call starts afresh and the panel stops showing it.
       if (this.run === 'error') { this.run = 'stopped'; this.lastError = null; this.emitAll(); }
       return;
     }
@@ -686,7 +639,7 @@ export class BrowserService extends EventEmitter {
   /** While true, nothing may start the browser (clearing sign-ins deletes its folder). */
   private startsBlocked = false;
 
-  /** Run `fn` with the browser stopped and unable to start (code review F14). */
+  /** Run `fn` with the browser stopped and unable to start. */
   async withStartsBlocked<T>(fn: () => Promise<T>): Promise<T> {
     this.startsBlocked = true;
     try {
@@ -722,25 +675,19 @@ export class BrowserService extends EventEmitter {
     page.on('dialog', (d) => {
       const kind = d.type();
       const msg = d.message().slice(0, 300);
-      // WHY: an unanswered dialog freezes the page for every later action.
-      // Alerts are acknowledged; confirm/prompt are DECLINED (the safe answer to
-      // "Are you sure you want to delete…?") and reported.
+      // An unanswered dialog freezes the page. Alerts are accepted; confirm and prompt are declined.
       if (kind === 'alert' || kind === 'beforeunload') void d.accept().catch(() => undefined);
       else void d.dismiss().catch(() => undefined);
       e.notes.push(kind === 'alert' ? `The page showed a message: "${msg}"` : `The page asked "${msg}" — it was answered No (Cancel).`);
     });
     page.on('download', (dl) => { void this.saveDownload(sessionId, dl); });
     page.on('crash', () => { e.notes.push('A tab crashed. Reopen the page to continue.'); });
-    // The panel's address and title follow the page as it moves, whoever moved
-    // it (the person browses there too now).
-    // Loading and Back/Forward follow the page too, so the panel's buttons can
-    // say Stop while it loads and grey out Back with nowhere to go.
+    // The panel's address, title and buttons follow the page, whoever moved it.
     page.on('framenavigated', (f) => {
       if (f !== page.mainFrame()) return;
       setNav(page, { loading: true });
       this.emitState(sessionId);
-      // An in-page move (a site changing its address without loading) fires
-      // this with no load after it: an already-complete page isn't loading.
+      // An in-page address change fires with no load after it.
       void page.evaluate(() => document.readyState).then(async (rs) => {
         if (rs !== 'complete') return;
         setNav(page, { loading: false });
@@ -757,10 +704,8 @@ export class BrowserService extends EventEmitter {
 
   // ── the panel: its size, and the person browsing ─────────────────────────
 
-  /** The Browser panel's picture area changed. A hidden browser lays the
-   *  conversation's pages out to that size, so the page fits the panel (a
-   *  narrow panel gets a site's narrow layout) instead of a shrunken laptop
-   *  page. A shown window or My Chrome keeps its own size. */
+  /** The panel's picture area changed. A hidden browser lays pages out to it; a shown window or My Chrome
+   *  keeps its own size. */
   setViewSize(sessionId: string, width: number, height: number): void {
     const e = this.entry(sessionId);
     const w = Math.round(Math.max(1, width));
@@ -774,9 +719,7 @@ export class BrowserService extends EventEmitter {
     if (this.zoomOf(e) !== autoBefore) this.emitState(sessionId);
   }
 
-  /** The conversation's page zoom (0.25–1): the person's or the assistant's
-   *  pick, else the default — whatever shows a desktop-width page in the panel.
-   *  Without a panel the page is laptop-sized already, so the default is 100%. */
+  /** The person's or assistant's zoom, else one that shows a desktop-width page in the panel. */
   private zoomOf(e: SessionEntry): number {
     if (e.zoom !== null) return e.zoom;
     return e.viewSize ? Math.max(ZOOM_MIN, Math.min(1, e.viewSize.width / AUTO_PAGE_WIDTH)) : 1;
@@ -786,10 +729,7 @@ export class BrowserService extends EventEmitter {
    *  My Chrome keeps its own size, which the person controls there. */
   canZoom(): boolean { return !this.windowShown && !this.myChrome; }
 
-  /** Set the conversation's page zoom — from the panel's − / + or the assistant
-   *  (BrowserZoom `zoom`). null returns to the default. WHY one setting for
-   *  both (Destin, 2026-10-15): they look at the same page, so a zoom the
-   *  assistant picks must show in the panel's % and the reverse. */
+  /** One zoom for the panel and the assistant: they look at the same page. null is the default. */
   setZoom(sessionId: string, zoom: number | null): number {
     const e = this.entry(sessionId);
     e.zoom = zoom === null || !Number.isFinite(zoom) ? null : Math.max(ZOOM_MIN, Math.min(1, zoom));
@@ -798,10 +738,7 @@ export class BrowserService extends EventEmitter {
     return this.zoomOf(e);
   }
 
-  /** Lay a page out at the panel's area divided by the zoom: zoomed out, the
-   *  page is wider than the panel and its picture is shrunk to fit, so sites
-   *  keep their desktop layouts (Destin, 2026-10-15). No panel yet: the
-   *  laptop-sized page, likewise divided. */
+  /** Lay the page out at the panel's area divided by the zoom. */
   private fitToPanel(e: SessionEntry, page: Page): void {
     if (!this.canZoom()) return;
     const area = e.viewSize ?? BACKGROUND_VIEWPORT;
@@ -813,10 +750,8 @@ export class BrowserService extends EventEmitter {
     void page.setViewportSize(size).catch(() => undefined);
   }
 
-  /** The person typed an address (or words to search for) in the panel. Opens
-   *  it in the conversation's current tab, or a new one. Returns quickly: the
-   *  page keeps loading while the picture shows it. The assistant's permission
-   *  cards don't apply — this is the person, not the assistant. */
+  /** The person typed an address in the panel. Returns quickly; the assistant's permission cards do not
+   *  apply to the person. */
   async personOpen(sessionId: string, url: string): Promise<void> {
     const page = await this.activePage(sessionId, true);
     if (!page) return;
@@ -871,10 +806,8 @@ export class BrowserService extends EventEmitter {
     if (!e || !page || page.isClosed()) return;
     if (ev.type !== 'wheel' && !(ev.type === 'mouse' && ev.action === 'move')) this.lastActor = { sessionId, at: Date.now() };
     this.watchers.get(sessionId)?.goFast(PERSON_FAST_MS);
-    // WHY merge scroll steps (measured 2026-10-13, dev app): a touchpad sends
-    // a step every screen refresh, the browser takes ~35 ms per step, so steps
-    // queued and a 1 s scroll took 6 s to finish showing. A step that arrives
-    // while another is still waiting joins it — never more than one waits.
+    // A touchpad sends a step per screen refresh, faster than the browser takes them: a step joins the one
+    // already waiting.
     if (ev.type === 'wheel') {
       const waiting = e.wheelPending;
       if (waiting) { waiting.x = ev.x; waiting.y = ev.y; waiting.dx += ev.dx; waiting.dy += ev.dy; return; }
@@ -886,8 +819,7 @@ export class BrowserService extends EventEmitter {
       }).catch(() => undefined);
       return;
     }
-    // WHY merge drag steps too: a mouse reports a move every screen refresh;
-    // only where the pointer is NOW matters to a highlight, so one waits at most.
+    // Drag steps merge too: only the latest pointer position matters.
     if (ev.type === 'mouse' && ev.action === 'move') {
       const waiting = e.movePending;
       if (waiting) { waiting.x = ev.x; waiting.y = ev.y; return; }
@@ -912,8 +844,7 @@ export class BrowserService extends EventEmitter {
     const page = e?.active;
     if (!e || !page || page.isClosed()) return '';
     await e.inputChain;
-    // WHY read a text box's own selection: the page's selection is empty while
-    // the highlight is inside an input or textarea. Frames: the focused one.
+    // The page's selection is empty while the highlight is in a text box, so read the box's own.
     const text = await page.evaluate(() => {
       const active = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
       if (active && (active.tagName === 'TEXTAREA' || (active.tagName === 'INPUT' && /^(text|search|url|email|tel|number)?$/i.test(active.type)))) {
@@ -992,8 +923,7 @@ export class BrowserService extends EventEmitter {
       for (const p of [...e.pages]) { this.closingPages.add(p); await p.close().catch(() => undefined); }
       e.lastUrls = [];
       if (!keepNotes) e.notes = [];
-      // WHY: withdrawing a handoff can restart the browser to hide its window.
-      // Close tabs and forget their addresses first, or restoration can reopen them.
+      // Close tabs before withdrawing a hand-off, or its window restore reopens them.
       this.settlePrompt(sessionId, 'cancelled');
     }
     this.stopWatcher(sessionId);
@@ -1053,8 +983,7 @@ export class BrowserService extends EventEmitter {
     return path.join(dir, `${safeId(sessionId)}-${Date.now()}-${this.shotSeq}.jpg`);
   }
 
-  /** Delete screenshots and downloads older than `maxAgeMs` (screenshots can
-   *  show signed-in pages; a page can download on its own — code review F12). */
+  /** Delete old screenshots and downloads: screenshots can show signed-in pages. */
   async pruneOld(maxAgeMs: number): Promise<void> {
     const cutoff = Date.now() - maxAgeMs;
     const sweep = async (dir: string): Promise<void> => {
@@ -1128,9 +1057,7 @@ export class BrowserService extends EventEmitter {
           e.prompt = null;
           this.emitState(sessionId);
         }
-        // A sign-in window shown just for this hand-off goes back to how the
-        // person set it whenever the hand-off ends — done, can't, or withdrawn
-        // (code review F5). Not on 'timeout': the card is still up.
+        // A window shown for this hand-off reverts when it ends; not on 'timeout', where the card is still up.
         if (prompt.kind === 'handoff' && a !== 'timeout') this.endWindowOverride();
         resolve(a);
       };
@@ -1149,15 +1076,13 @@ export class BrowserService extends EventEmitter {
   answerPrompt(sessionId: string, id: string, answer: PromptAnswer): boolean {
     const e = this.sessions.get(sessionId);
     if (!e?.prompt || e.prompt.id !== id) return false;
-    // Only the answers a card offers count for it — a stray 'done' must never
-    // read as permission on a final-step card (code review F8).
+    // Only the card's own answers count: a stray 'done' must never read as permission.
     if (!ANSWERS_BY_KIND[e.prompt.kind].includes(answer)) return false;
     if (e.promptResolve) {
       e.promptResolve(answer);
     } else {
       if (e.prompt.kind === 'handoff') {
-        // WHY: the waiter can time out before the person answers. Preserve the
-        // terminal answer so repeating this message does not recreate its card.
+        // Kept, so a late answer is not lost and the card is not recreated.
         if (answer === 'done' || answer === 'cant') e.completedHandoff = { message: e.prompt.message, answer };
         e.notes.push(answer === 'done' ? 'The person said they are done.' : 'The person said they can\'t do this step.');
         this.endWindowOverride();
@@ -1173,8 +1098,7 @@ export class BrowserService extends EventEmitter {
     if (!e) return;
     if (e.promptResolve) e.promptResolve(answer);
     else if (e.prompt) {
-      // WHY: a timed-out handoff keeps its card but no resolver; withdrawing it
-      // must restore the person's window preference just like an active waiter.
+      // A timed-out hand-off has no resolver left, so restore the window here too.
       if (e.prompt.kind === 'handoff') this.endWindowOverride();
       e.prompt = null;
       this.emitState(sessionId);
@@ -1224,9 +1148,8 @@ export class BrowserService extends EventEmitter {
   }
 }
 
-/** One conversation's screencast. CDP sends the next frame only after an ack;
- *  we ack only after the screen drew the previous frame AND the gap passed — a
- *  busy screen slows the stream instead of queueing pictures. */
+/** One conversation's screencast. We ack a frame only after the screen drew it and the gap passed, so a
+ *  busy screen slows the stream instead of queueing. */
 class LiveView {
   private cdp: CDPSession | null = null;
   private page: Page | null = null;
@@ -1344,10 +1267,8 @@ async function runPersonInput(page: Page, ev: BrowserInputEvent): Promise<void> 
   }
 }
 
-/** A crashed app can leave the profile locked ("SingletonLock" → "<host>-<pid>").
- *  If that pid is gone the lock is stale and Chrome would refuse to start, so
- *  it is removed. A LIVE pid is left alone — start then fails with a specific
- *  message (startFailureMessage) rather than us killing something. */
+/** Remove a stale profile lock ("SingletonLock" → "<host>-<pid>") left by a crash. A live pid is left
+ *  alone: start then fails with a message rather than killing anything. */
 export async function clearStaleProfileLock(profileDir: string, platform: NodeJS.Platform, info: (m: string, d?: Record<string, unknown>) => void): Promise<void> {
   if (platform === 'win32') return;
   let target: string;
@@ -1412,9 +1333,7 @@ function safeId(id: string): string { return id.replace(/[^A-Za-z0-9_-]/g, '_').
 export function sanitizeFileName(name: string): string {
   // eslint-disable-next-line no-control-regex
   const replaced = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_');
-  // WHY: Linux and macOS cap a file name at 255 BYTES, not characters. A long CJK name cut by character count could
-  // still be over 540 bytes, so saving failed; cutting by units could also split an emoji in half. Trim to 200 bytes
-  // (room for uniquePath's " (n)" or timestamp), keep whole characters, and keep the file extension.
+  // Linux and macOS cap names at 255 BYTES. Trim by whole characters, keeping the extension.
   const MAX = 200;
   const byteLen = (t: string) => Buffer.byteLength(t);
   if (byteLen(replaced) <= MAX) return replaced || 'download';
@@ -1435,8 +1354,7 @@ export function sanitizeFileName(name: string): string {
   return cleaned || 'download';
 }
 
-// WHY: a download's file does not exist until saveAs finishes, so two same-named downloads
-// starting together both saw the name as free. Names handed out but not yet written are held here.
+// A download's file does not exist until saveAs finishes, so names handed out are held here.
 const reservedDownloadPaths = new Set<string>();
 
 export async function uniquePath(dir: string, name: string): Promise<string> {

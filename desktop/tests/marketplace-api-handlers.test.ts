@@ -1,13 +1,5 @@
-// Pins that a just-installed item becomes votable WITHOUT relaunching the app
-// (marketplace overhaul Task 18 fold-in; ROADMAP bug found by hand-testing).
-//
-// WHY this test exists: the app told the Worker about exactly one id — the one
-// the user clicked. But installing a plugin also surfaces every skill inside it
-// as its own marketplace page, and (after Task 18) the id the user clicks is
-// routinely a MEMBER whose install actually lands the whole bundle. The Worker
-// gates voting on "do you have this installed?", so those extra pages were
-// refused a vote until the next launch re-ran the full reconcile. Reporting the
-// real installed set right after the install closes that window.
+// A just-installed item becomes votable without a relaunch: the Worker gates voting on the installed set, and one
+// install surfaces more ids than the one clicked (a plugin's skills, a whole bundle).
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -29,8 +21,7 @@ vi.mock('../src/main/social-handlers', () => ({ notifySignedOut: vi.fn() }));
 import { registerMarketplaceApiHandlers } from '../src/main/marketplace-api-handlers';
 import { marketplaceChannels } from '../src/main/ipc/marketplace';
 
-// WHY (2026-09-30 one-core R3-3): marketplace:install is a channel-table entry now (main/ipc/marketplace.ts);
-// registerMarketplaceApiHandlers only builds the client and binds it, so the test binds, then runs the entry.
+// marketplace:install is a table entry: registerMarketplaceApiHandlers binds the client, then the test runs the entry.
 const call = (name: string, payload: unknown) =>
   marketplaceChannels.find((d) => d.name === name)!.handler(payload, { door: 'desktop', runtime: null, broadcast: vi.fn() });
 

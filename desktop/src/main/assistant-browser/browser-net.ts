@@ -1,19 +1,9 @@
-// Where a Browser navigation is allowed to go (design review 1 #5, review 2 #5).
-//
-// Three classes, decided by the RESOLVED address (never the host name's
-// spelling — a public name can point at 192.168.1.1):
-// - 'never'   — cloud-metadata and link-local addresses, the unspecified address,
-//               multicast. No answer from the person can open these: a page or a
-//               prompt-injected model has no business there, and 169.254.169.254
-//               hands out cloud credentials.
-// - 'private' — this computer and the home network (localhost, 127/8, 10/8,
-//               172.16/12, 192.168/16, 100.64/10, fc00::/7, *.local). Asks once per
-//               chat per host:port — developers test their own sites here.
-// - 'public'  — everything else.
-//
-// Same classification family as the web tools' net-guard.ts, which this reuses.
-// Honest limit (stated in the spec): the address is checked, then the browser
-// connects by name, so a DNS answer that changes in between is not caught.
+// Where a Browser navigation may go, decided by the RESOLVED address (a public name can point at
+// 192.168.1.1):
+//   'never'   — cloud metadata, link-local, unspecified, multicast; no answer from the person opens them.
+//   'private' — this computer and the home network; asks once per chat per host:port.
+//   'public'  — everything else.
+// Limit: the browser then connects by name, so a DNS answer changing in between is not caught.
 import { isIP } from 'net';
 import { lookup as dnsLookup } from 'dns/promises';
 import { isPrivateIp } from '../harness/tools/net-guard';
@@ -28,8 +18,7 @@ const defaultLookup: LookupFn = (host) => dnsLookup(host, { all: true });
 export function isNeverAddress(ip: string): boolean {
   const b = parseIpBytes(ip);
   if (!b) return false;
-  // ::1 is this computer (loopback), not "0.0.0.1": embeddedIpv4 reads the
-  // compatible form, which would wrongly make it never-openable.
+  // ::1 is loopback, not the never-openable 0.0.0.1 that embeddedIpv4 reads it as.
   if (b.length === 16 && b.slice(0, 15).every((v) => v === 0) && b[15] === 1) return false;
   const v4 = b.length === 4 ? b : embeddedIpv4(b);
   if (v4) {
@@ -80,8 +69,7 @@ export async function classifyUrl(raw: string, lookup: LookupFn = defaultLookup)
   return cls;
 }
 
-/** host:port as the approval key (review 2 #5: approving one local dev server
- *  must not approve the router). */
+/** host:port as the approval key: approving one local dev server must not approve the router. */
 export function hostPortKey(raw: string): string {
   try {
     const u = new URL(raw);
@@ -102,13 +90,10 @@ function isThisComputer(schemeless: string): boolean {
 /** Only http(s) may be opened. Returns the normalised URL or throws a plain message. */
 export function normaliseAddress(input: string): string {
   let s = input.trim();
-  // WHY: "localhost:3000" and "example.com:8080" look like "scheme:" but the digits
-  // after the colon make them a host and port. Treat those as scheme-less so https://
+  // "localhost:3000" looks like "scheme:", but digits after the colon make it host:port.
   // is added instead of the address being refused as a non-web scheme.
   const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(s) && !/^[^/?#:]+:\d+(?:[/?#]|$)/.test(s);
-  // WHY: a typed local address (a dev server on this computer) has no certificate, so
-  // https:// would fail; it gets http://. Real websites keep https://. Narrow on purpose:
-  // only this computer's own addresses, not home-network ranges or .local names.
+  // A dev server on this computer has no certificate: http. Only this computer, not the home network.
   if (!hasScheme) s = `${isThisComputer(s) ? 'http' : 'https'}://${s}`;
   let u: URL;
   try { u = new URL(s); } catch { throw new Error(`"${input}" isn't a web address.`); }
@@ -132,7 +117,6 @@ export function personAddress(input: string): string | null {
     const local = /^(localhost|127\.|10\.|192\.168\.|\[)/i.test(t);
     return `${local ? 'http' : 'https'}://${t}`;
   }
-  // WHY DuckDuckGo: a hidden browser searching Google is often shown a "unusual
-  // traffic" check instead of results.
+  // DuckDuckGo: Google often answers a hidden browser with a traffic check.
   return `https://duckduckgo.com/?q=${encodeURIComponent(t)}`;
 }

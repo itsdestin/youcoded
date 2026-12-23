@@ -1,17 +1,6 @@
-// warning-color-readable.test.ts — contract R30: "closed, the warning is one
-// amber line, and it still reads as a warning against the theme".
-//
-// WHY THIS EXISTS. Warnings were drawn in ONE fixed amber. A fresh grader
-// running the real app measured that amber at 9.5:1 on Halftone Dimension —
-// crisp — and at 1.05:1 on Meadow Mist, where it sat on that theme's pale-green
-// card at practically the same brightness as the card. Two of the four BUILT-IN
-// themes were just as bad (Light 1.16:1, Creme 1.05:1) and nobody had noticed,
-// because the only theme anyone reviews warnings on is a dark one.
-//
-// Themes are user-installable, so this cannot be fixed by picking a colour for
-// Meadow Mist. The guard below is therefore written against SURFACES, not theme
-// names: every bundled theme plus the two the grader used plus deliberately
-// hostile invented ones, all of which must come out readable.
+// The closed warning line must read on every theme (one fixed amber was ~1.05:1 on pale
+// ones). Themes are user-installable, so the guard runs over surfaces, including hostile
+// invented ones.
 import { describe, it, expect } from 'vitest';
 import { computeOverlayTokens, WARNING_BASE } from '../src/renderer/themes/theme-engine';
 import type { ThemeTokens } from '../src/renderer/themes/theme-types';
@@ -48,9 +37,7 @@ const surfaces = (canvas: string, panel: string, inset: string) =>
 const warningFor = (canvas: string, panel: string, inset: string) =>
   computeOverlayTokens({ ...BASE_TOKENS, canvas, panel, inset }, undefined, undefined, false)['--warning-fg'];
 
-// The four built-in themes and the one bundled community pack, read from their
-// own manifests' tokens, plus the two Destin's grader installed from the real
-// marketplace (surfaces sampled from the grader's screenshots).
+// Bundled themes' tokens, plus two marketplace themes sampled from screenshots.
 const THEMES: Record<string, [string, string, string]> = {
   midnight:            ['#0D1117', '#161B22', '#21262D'],
   dark:                ['#111111', '#191919', '#222222'],

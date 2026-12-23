@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-//
-// The Session naming card's write behaviour. Destin reported a "weird
-// flicker/jitter" switching Off/Basic/AI: the card painted the OLD choice plus
-// a loading row until the write came back. These pin the optimistic shape that
-// replaced it, and the failure handling that shape must not lose.
+// The Session naming card writes optimistically (no flicker to the old choice) without losing failure
+// handling.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, cleanup } from '@testing-library/react';
 import SessionNaming from '../src/renderer/components/assistant-settings/SessionNaming';

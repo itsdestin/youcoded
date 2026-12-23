@@ -1,8 +1,5 @@
-// Connection trust (docs/archive/specs/2026-08-31-openrouter-connection-trust-design.md).
-// Pins the fix for "Settings said Connected while every turn was refused": the
-// OpenRouter Test asks OpenRouter about the KEY (GET /key, which refuses a bad
-// one) instead of the public model list (which answers any key and none), the
-// answer is remembered per key, and a refused chat turn updates it.
+// The OpenRouter Test asks about the KEY (GET /key refuses a bad one), not the public model list,
+// which answers any key. The answer is remembered per key, and a refused chat turn updates it.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os';
 import { NativeHome } from '../src/main/native-home';

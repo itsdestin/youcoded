@@ -8,7 +8,7 @@ import PreferencesPopup from '../src/renderer/components/PreferencesPopup';
 
 afterEach(cleanup);
 
-// Destin's N1 on the preferences popup: a write that did not happen is said beside its control and the control goes back.
+// A write that did not happen is said beside its control, and the control goes back.
 function setup(set: ReturnType<typeof vi.fn>) {
   (window as any).claude = { settings: { get: vi.fn().mockResolvedValue(undefined), set } };
 }
@@ -109,7 +109,7 @@ describe('PreferencesPopup failed saves', () => {
     expect(all[rowIdx + 1].contains(notice)).toBe(true);
   });
 
-  // Second review: text typed inside the pause is not lost when the popup closes, the app closes, or it is reopened quickly.
+  // Text typed inside the save pause survives the popup or app closing.
   describe('text still pending when the popup goes away', () => {
     const notices = () => { const got: string[] = []; const on = (e: Event) => got.push((e as CustomEvent).detail.message); window.addEventListener(APP_NOTICE_EVENT, on); return { got, off: () => window.removeEventListener(APP_NOTICE_EVENT, on) }; };
     const typeAndClose = async (set: ReturnType<typeof vi.fn>) => {
@@ -161,7 +161,7 @@ describe('PreferencesPopup failed saves', () => {
       expect(order.indexOf('write done')).toBeLessThan(order.indexOf('get'));
     });
 
-    // Final review: the commonest close - Close blurs the box first, so the save is already running when the popup goes away.
+    // The commonest close: Close blurs the box first, so the save is already running as the popup goes.
     it.each([
       ['rejects', () => Promise.reject(new Error('locked'))],
       ['answers false', () => Promise.resolve(false)],
@@ -247,7 +247,7 @@ describe('PreferencesPopup failed saves', () => {
       } finally { vi.useRealTimers(); }
     });
 
-    // Third review: the toast follows the same newest-write-decides rule as the inline notice.
+    // The toast follows the same newest-write-decides rule as the inline notice.
     const gates = () => { const list: Array<(v: unknown) => void> = []; const rejecters: Array<(e: unknown) => void> = []; const make = () => new Promise<unknown>((res, rej) => { list.push(res); rejecters.push(rej); }); return { list, make }; };
     const closed = <PreferencesPopup open={false} onClose={() => {}} onOpenAdvanced={() => {}} />;
     const reopened = <PreferencesPopup open onClose={() => {}} onOpenAdvanced={() => {}} />;

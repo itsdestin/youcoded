@@ -13,7 +13,9 @@ describe('resolveRepoRoot', () => {
     try {
       expect(await resolveRepoRoot(dir)).toBeNull();
       execFileSync('git', ['init', '-q'], { cwd: dir });
-      expect(await resolveRepoRoot(dir)).toBe(dir);
+      // WHY normalize: git prints forward slashes ("C:/Users/…") even on Windows,
+      // while the temp dir uses backslashes; same folder, different spelling.
+      expect(path.normalize((await resolveRepoRoot(dir)) ?? '')).toBe(path.normalize(dir));
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

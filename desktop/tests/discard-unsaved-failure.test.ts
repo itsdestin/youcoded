@@ -3,8 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { holdUnsavedEditor, discardUnsaved, unsavedEditsNow, resetUnsavedEditorsForTests } from '../src/renderer/state/unsaved-editors';
 import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
 
-// R-1 batch 1 (Destin H-2): a discard that fails is logged, never shown — the quit still goes on and the other
-// files are still discarded.
+// A discard that fails is logged, never shown: the quit goes on and the other files are still discarded.
 afterEach(() => { resetUnsavedEditorsForTests(); vi.restoreAllMocks(); });
 
 describe('discardUnsaved', () => {

@@ -1,5 +1,4 @@
-// WHY: context records transmit only source summaries; fitted and full bodies
-// stay in the host's startup inventory until one captured row is requested.
+// Context records send only source summaries; full bodies stay in the host until one row is requested.
 export interface ProjectInstructionSummary {
   path: string;
   truncated: boolean;

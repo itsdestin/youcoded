@@ -4,9 +4,6 @@ import { useSaveNotice } from '../hooks/useSaveNotice';
 import type { ExplainerSection } from './SettingsExplainer';
 import { Button, Callout, CARD_LEVEL_1, Dialog, FoldRow, SectionLabel, Toggle, SettingRow } from './ui';
 
-// Explainer copy lives here as a const because it pairs tightly with the
-// controls above it — both are about GPU choice. Sections render inline in
-// the popup body below the toggle/restart/detected-GPU controls.
 const PERFORMANCE_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
   intro:
     "Your laptop has more than one graphics processor (GPU). YouCoded uses " +
@@ -61,21 +58,14 @@ interface Props {
   restart: () => Promise<void>;
 }
 
-// Performance popup. Combines the GPU pref toggle, restart notice, and
-// detected-GPU footer with the explainer copy in a single scrollable body —
-// matching the chip+popup pattern of Sound, Appearance, and Sync.
-//
-// State (saved/needsRestart/etc.) is owned by the parent PerformanceButton
-// so the chip's status label stays in sync with the toggle inside the popup.
+// State is owned by the parent PerformanceButton so the row's label and the toggle stay in sync.
 export default function PerformancePopup({
   onClose, saved, gpuList, needsRestart, setPreferPowerSaving, restart,
 }: Props) {
-  // Always mounted when open (parent uses {open && <PerformancePopup>}) — so open=true is correct here.
   useEscClose(true, onClose);
   const [restarting, setRestarting] = useState(false);
 
-  // N1 (Destin): a failed save is said inside this popup, beside the toggle. The hook (usePerformanceConfig) already puts the
-  // toggle back and re-throws; this turns that rejection into the notice. Always mounted while open, so `open` is true.
+  // A failed save is said here beside the toggle; usePerformanceConfig already reverts it.
   const { run, notice } = useSaveNotice(true);
   const handleToggle = () => {
     void run('power', 'the power saving setting', () => setPreferPowerSaving(!saved), () => { /* the hook already reverted */ }, handleToggle);
@@ -88,9 +78,7 @@ export default function PerformancePopup({
     } catch {
       // On remote browsers the WebSocket disconnect rejects the call.
     } finally {
-      // WHY always (Task 6 fix round 7): a restart is an ordinary quit now, answered at once —
-      // an unsaved Office document may hold it (Review cancels it), and the button must come
-      // back rather than read "Restarting…" forever. If the app does go, this page goes with it.
+      // Always reset: a restart can be cancelled (an unsaved Office document holds the quit).
       setRestarting(false);
     }
   };
@@ -98,20 +86,9 @@ export default function PerformancePopup({
   return (
     <>
       <Dialog screen="settings/performance" open onClose={onClose} title="Performance" size="panel">
-            {/* WHY two cards (popup-spacing SP-3, Destin: "headers/paragraph totally run
-                into eachother and the visual heirarchy is unclear"): the setting and
-                everything about THIS machine in one card; the explanation in a
-                second, its sections folded so the popup opens short. Nothing sits
-                bare on the popup (Remote access is the reference). The old one-line
-                intro ("GPU choice affects performance.") repeated the explainer and
-                is gone; every other word is unchanged. */}
             <section>
             <SectionLabel className="mb-2">Graphics</SectionLabel>
             <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
-              {/* WHY title + switch alone on the row, the explanation full width under
-                  it (nothing-bare-2#N2-3, Destin: "prefer power saving should be aligned
-                  with the toggle, and all copy should be full width under the one line
-                  title/toggle"). The whole row stays clickable, as before. */}
               <div>
               <SettingRow
                 header

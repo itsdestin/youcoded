@@ -1,19 +1,6 @@
-// OfficeView — the body of the built-in Office page (design stage, 2026-09-28).
-//
-// Lives in PageHost's frame pane in place of a page's iframe, so Office gets the
-// page view's band, panel and pinned-button behaviour for free
-// (office-questions#Q-entry: "a pinnable page"). Inside the pane:
-//
-//   ┌ [⌂ Home] [▤ Garden plan ×] [▦ Garden budget] [▢ Garden talk ☾]   Saved  [⟲ Versions] ┐
-//   │                                                                                       │
-//   │   the start screen (Home)  —or—  the Euro-Office editor for the front tab             │
-//
-// Decisions it draws (office-questions answers): tabs in one page (Q-tabs); idle
-// tabs sleep to save memory (Q-sleep); the start screen offers New, Recent and
-// this project's files (Q-start); saving is automatic, with kept versions to go
-// back to (Q-save); the editor wears the theme — colours, font, glass and
-// roundness (Q-theme). The editors are Euro-Office (office-base#Q-base-final),
-// on their own sealed origin; only files and small messages cross.
+// OfficeView — the body of the built-in Office page, drawn in PageHost's frame pane in place of a
+// page's iframe: a tab strip with save state and Versions, over the start screen or the front
+// tab's editor. Idle tabs sleep to save memory; saving is automatic, with kept versions.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, CARD_LEVEL_1, Dialog, DocumentTabs, EmptyState, ErrorState, LoadingState, SearchFilterPill, SectionLabel } from '../ui';
 import { OfficeFileRow, type OfficeRowActions } from './OfficeFileList';
@@ -30,8 +17,7 @@ import { OfficeRecoverOffer } from './OfficeRecoverOffer';
 import { EditorFrame, stripExt } from './EditorFrame';
 import type { EditorFrameHandle } from './EditorFrame';
 import { ScreenMark } from '../../shoot-mode';
-import { BugReportPopup } from '../development/BugReportPopup';
-import type { ReportContext } from '../development/ReportDesign';
+import { BugReportPopup, type ReportContext } from '../development/BugReportPopup';
 import { Tooltip } from '../ui';
 
 function officeBridge(): OfficeBridge | undefined {
@@ -42,31 +28,25 @@ function officeBridge(): OfficeBridge | undefined {
 type StatusLoad = { state: 'loading' } | { state: 'ready'; status: OfficeStatus } | { state: 'failed' } | { state: 'unavailable' };
 
 /** projectRoot: the focused conversation's folder (PageHost passes it), for "In <project>". */
-/** visible: false while the page view is closed or shows another page — the view stays mounted
- *  then, invisible but laid out (PageHost), so no open editor is torn down with unsaved changes
- *  (C2, fix round 1) and none is laid out at zero size. */
+/** visible: false while the page view is closed or elsewhere — this stays mounted, invisible but
+ *  laid out, so no editor is torn down with unsaved changes or laid out at zero size. */
 export function OfficeView({ projectRoot = null, visible = true }: { projectRoot?: string | null; visible?: boolean }) {
   const { docs, active, versionsFor } = useOfficeTabs();
   const [load, setLoad] = useState<StatusLoad>({ state: 'loading' });
   // The project list, with the folder it belongs to — shown only while that is still the
   // focused conversation's folder, so another project's files never appear under this one.
   const [project, setProject] = useState<{ root: string; value: OfficeStatus['project'] } | null>(null);
-  // WHY a counter (fix round 1): answers can arrive out of order — a slow drive's answer for the
-  // previous project, or an earlier showing, landing after a newer one. Only the newest request's
-  // answers are applied.
+  // Answers can arrive out of order (a slow drive); only the newest request's are applied.
   const request = useRef(0);
   const reloadStatus = () => {
     const b = officeBridge();
     if (!b) { setLoad({ state: 'unavailable' }); return; }
     const n = ++request.current;
-    // WHY two requests (fix round 1): status(null) is Recent alone and answers at once; the
-    // project list may sit on a slow drive (main gives it up to ~1.5 s), and must never hold
-    // back Recent or the rest of Home.
+    // Two requests: status(null) is Recent alone and fast; the project list may sit on a slow
+    // drive and must not hold back the rest of Home.
     b.status(null).then(
       (status) => { if (n === request.current) setLoad(status.available ? { state: 'ready', status } : { state: 'unavailable' }); },
-      // WHY (Task 5 carry-over): the remote client and the phone refuse office:* outright, and
-      // their shim stays quiet for it, so this screen must say so itself — as the same fact,
-      // with nothing to retry. Any other rejection is a real failure and keeps Retry.
+      // Remote and phone refuse office:* quietly, so say so here, with nothing to retry.
       (e: unknown) => {
         if (n !== request.current) return;
         setLoad(/^remote-unsupported:/.test(String((e as Error)?.message ?? '')) ? { state: 'unavailable' } : { state: 'failed' });
@@ -76,19 +56,13 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
       const root = projectRoot;
       b.status(root).then(
         (status) => { if (n === request.current) setProject({ root, value: status.available ? status.project : null }); },
-        // The Recent request above reports a failure; a project list that could not be read is
-        // simply not shown.
+        // The Recent request above reports a failure; an unreadable project list is just not shown.
         () => {},
       );
     }
   };
-  // WHY on each showing, not only on mount: the page stays mounted while hidden (see `visible`),
-  // so a file opened meanwhile — from the page itself or from a file panel's Edit — would
-  // otherwise never reach Recent until the app restarts. WHY not while hidden: hidden means idle
-  // (performance rule 2), so a hidden page asks nothing; it asks once when shown again.
-  // WHY also on returning to the Home tab (Destin, 2026-11-14: "nothing showing up in the recents
-  // list"): a file made or opened here, then Home clicked, never left the page — so `visible`
-  // never changed and Recent kept the list from before the file existed.
+  // Asked on each showing and each return to Home (the page stays mounted, so Recent would go
+  // stale); never while hidden.
   const onHome = active === HOME_TAB;
   useEffect(() => { if (visible && onHome) reloadStatus(); }, [projectRoot, visible, onHome]);
   // Each mounted editor's handle, so the strip's save-failed actions reach it.
@@ -96,14 +70,12 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
 
   const front = docs.find((d) => d.file.path === active && !d.closing) ?? null;
   const saveState = useSaveState(front?.file.path ?? null);
-  // While Save a copy runs, the strip's buttons wait for it (fix round 5; the tab won't close).
+  // While Save a copy runs, the strip's buttons wait for it.
   const copying = useCopying(front?.file.path ?? null);
   const frontPath = front?.file.path ?? null;
-  // Stable per front file (fix round 2): a fresh object each render re-asked main whether a copy
-  // can be saved on every render of the strip.
+  // Stable per front file: a fresh object would re-ask main "can this be copied" on every render.
   const frontFrame = useMemo(() => ({ get current() { return frontPath ? frames.current.get(frontPath) : undefined; } }), [frontPath]);
-  // Kept but hidden (fix round 2): whatever the editor had focused must not keep the keyboard —
-  // typing in chat would otherwise land in a document nobody can see.
+  // Hidden, the editor must not keep the keyboard: chat typing would land in the document.
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (visible) return;
@@ -114,12 +86,11 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
     { id: HOME_TAB, label: 'Home', icon: <HomeGlyph />, closable: false },
     // A closing tab is gone from the strip at once; its editor finishes saving out of sight.
     ...docs.filter((d) => !d.closing).map((d) => ({ id: d.file.path, label: stripExt(d.file.name), icon: <OfficeKindGlyph kind={d.file.kind} />, asleep: d.asleep,
-      // Its copy is being written (fix round 6, M6): the ✕ says why it does nothing yet.
+      // Its copy is being written: the ✕ says why it does nothing yet.
       closeNote: copying && d.file.path === front?.file.path ? 'Saving a copy…' : undefined })),
   ];
 
-  // What New or Open last failed with, shown on Home (fix round 1). `general`: the cause is not
-  // known (the request itself failed), so the message guesses nothing and offers a report.
+  // What New or Open last failed with. `general`: cause unknown, so guess nothing, offer a report.
   const [actionError, setActionError] = useState<{ message: string; general: boolean; retry: () => void } | null>(null);
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
   const create = async (kind: OfficeKind) => {
@@ -151,25 +122,19 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
     <div ref={rootRef} className="absolute inset-0 flex flex-col">
       {/* min-h, not h: a failed save's message and Retry (below) are taller than the strip's
           44px; every other state keeps exactly that height. */}
-      {/* WHY the line only on Home (finish plan Task 7): under a document, a full-width line in
-          the dim edge colour sat right on the editor card's own top edge — two lines in two
-          colours ("a line below the header … in a different color"). The card's rounded edge
-          separates the tabs from the document; Home's list still gets its line. */}
+      {/* The line only on Home: over a document it doubled the editor card's own top edge. */}
       <div className={`min-h-11 shrink-0 flex items-center gap-2 px-2 ${active === HOME_TAB ? 'border-b border-edge-dim' : 'border-b border-transparent'}`}>
         <DocumentTabs label="Open documents" tabs={tabs} activeId={active} onSelect={selectTab} onClose={closeDoc} className="flex-1" />
         {front && (
           <div className="shrink-0 flex items-center gap-2 pl-2">
-            {/* Save As / Export (finish plan Task 2): its own slot beside the save status, so it
-                never hides "Saving…" (fix round 1). Where the copy went, or why it could not. */}
-            {/* WHY truncated with a title (fix round 2): a long file or folder name must never squeeze
-                the document tabs beside it; the whole sentence stays on hover. */}
-            {/* Edits kept for a file that changed since: the person chooses (Task 8 fix round 1). */}
+            {/* Save As / Export: its own slot, so it never hides "Saving…". */}
+            {/* Truncated (full text on hover) so a long name never squeezes the tabs. */}
+            {/* Edits kept for a file that changed since: the person chooses. */}
             <OfficeRecoverOffer path={front.file.path} frame={frontFrame} className="max-w-xl" />
             {saveState.phase !== 'failed' && saveState.note && <Tooltip text={saveState.note}>
               <span className="text-2xs text-fg-muted truncate max-w-xs" role="status">{saveState.note}</span>
             </Tooltip>}
-            {/* Saving is automatic (Q-save), so this only confirms it happened — or, when a save
-                failed, says main's own reason with Retry (design §4; error-message-standards). */}
+            {/* Saving is automatic, so this only confirms it — or gives main's reason with Retry. */}
             {saveState.phase === 'failed'
               ? <OfficeSaveFailed
                   path={front.file.path}
@@ -212,25 +177,21 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
             )}
           />
         )}
-        {/* Awake documents stay mounted so switching tabs is instant; the
-            others are hidden (performance rule 2 — a hidden editor sits idle).
-            An asleep one is not mounted at all: that is what saves the memory.
-            WHY not gated on the status load (C2, fix round 1): only Home needs the lists; a
-            status re-fetch that fails or reloads must never unmount an editor with unsaved work. */}
+        {/* Awake documents stay mounted (hidden ones sit idle) so switching is instant; an asleep
+            one is not mounted. Not gated on the status load: a failed or reloading status must
+            never unmount an editor with unsaved work. */}
         {docs.filter((d) => !d.asleep).map((d) => (
           <EditorFrame
             key={d.file.path}
             ref={(h) => { if (h) frames.current.set(d.file.path, h); else frames.current.delete(d.file.path); }}
             file={d.file}
             hidden={d.closing || d.file.path !== active}
-            // Kept but not shown (PageHost): no photo mark — the screen is not on view.
-            // (Photo-only: `-comments` when shoot opened a document with its comments panel.)
+            // No photo mark while hidden. `-comments`: shoot opened the comments panel.
             screen={visible ? `office/${d.file.kind}${officeCommentsPreview() ? '-comments' : ''}` : undefined}
             closing={d.closing}
             onClosed={() => finishClose(d.file.path)}
             onCloseFailed={() => {
-              // The tab comes back with its reason and actions (the frame marked it failed). If
-              // the page is not on view, say so outside it (fix round 2) — never a silent bounce.
+              // The tab comes back marked failed; if the page is hidden, say so outside it.
               cancelClose(d.file.path);
               if (!visible) noteCloseFailedWhileHidden(d.file.path);
             }}
@@ -243,8 +204,7 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
       </div>
 
       {/* Only while on view: a mounted dialog would otherwise show over chat and hold Escape. */}
-      {/* Kept mounted while hidden (not shown, holding no Escape): a restore under way keeps its
-          state and finishes; showing the page again shows the window as it is. */}
+      {/* Stays mounted while hidden (holding no Escape), so a restore under way finishes. */}
       <VersionsDialog file={versionsFor} shown={visible} onClose={() => showVersions(null)} />
       {/* Report bug / Diagnose for a New or Open that failed for an unknown reason. */}
       <BugReportPopup open={visible && !!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} />
@@ -252,10 +212,8 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
   );
 }
 
-// WHY exported + three-way (owner decision, 2026-10-01): 'unsaved' (changes waiting for autosave,
-// up to 20 s on big files) used to read "Saving…", which looked stuck. Now it says "Edited";
-// "Saving…" is only while a save is really running. The store already keeps these phases apart,
-// so the label changes only when the phase does — no extra re-renders per keystroke.
+// Exported for its test. 'unsaved' (waiting for autosave) reads "Edited": "Saving…" for up to
+// 20 s looked stuck.
 export function saveLabel(s: OfficeSaveState): string {
   if (s.phase === 'unsaved') return 'Edited';
   if (s.phase !== 'saved') return 'Saving…';
@@ -271,8 +229,7 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
 }) {
   // Photo-only states (shoot's office/home#search, #all, #rename): the workbench opens them by URL.
   const preview = isWorkbenchDocument() ? new URLSearchParams(location.search).get('officeHome') : null;
-  // WHY here, not in OfficeView: the search box's text changes on every key, and only this list
-  // reads it (performance rule 5) — the editors beside it never redraw for a keystroke.
+  // Here, not in OfficeView: a keystroke then redraws only this list, not the editors.
   const [query, setQuery] = useState(preview === 'search' ? 'garden' : '');
   const [showAll, setShowAll] = useState(false);
   // What the last row action failed with (rename's own refusals show under the name instead).
@@ -283,18 +240,15 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
   if (load.state === 'failed') return <div className="p-6 max-w-xl mx-auto"><ErrorState message="Office could not be started." onRetry={onRetry} /></div>;
   // Specific and certain, and no Retry: nothing the person can do here changes it.
   if (load.state === 'unavailable') return <div className="p-6 max-w-xl mx-auto"><EmptyState message="Office isn't included in this build." /></div>;
-  // WHY Home is drawn while Recent loads (fix round 1): New and "Browse files" need no list, and
-  // must never wait on a slow drive; only the Recent list itself shows it is loading.
+  // Home is drawn while Recent loads: New and "Browse files" need no list.
   const recent = load.state === 'ready' ? load.status.recent : null;
   const projectFiles = (project?.files ?? []).filter((f) => !recent?.some((r) => r.path === f.path));
-  // The search narrows both lists by name, as you type; nothing is fetched (the lists are already
-  // here — Recent's 12 and the project's first 50).
+  // Filters what is already here by name; nothing is fetched.
   const q = query.trim().toLowerCase();
   const matches = (f: OfficeFile) => !q || f.name.toLowerCase().includes(q);
   const recentShown = (recent ?? []).filter(matches);
   const projectMatches = projectFiles.filter(matches);
-  // WHY 12 then "Show all" (Destin's pick, 2026-11-14): the list used to stop at 12 with no sign
-  // more existed. A search shows every match — it is already narrowed.
+  // A cut list says so ("Show all"); a search shows every match.
   const projectShown = showAll || q ? projectMatches : projectMatches.slice(0, PROJECT_FIRST);
   const hidden = projectMatches.length - projectShown.length;
   const nothingMatches = !!q && recent !== null && recentShown.length === 0 && projectMatches.length === 0;
@@ -318,7 +272,7 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
           <div className="flex items-center gap-3">
             <Eyebrow>Recent</Eyebrow>
             <div className="flex-1" />
-            {/* WHY "Browse files" with a folder, search to its right (Destin, review 1 R-1). */}
+            {/* Browse files, search to its right. */}
             <Button variant="secondary" size="sm" onClick={onPick}><MenuIcon name="folder" />Browse files</Button>
             {/* Only once there is something to search (an empty Home has nothing to narrow). */}
             {hasFiles && (
@@ -337,7 +291,7 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
             : <FileList files={recentShown} verb="Opened" actions={recentActions} preview={preview} />}
         </section>
 
-        {/* A file already under Recent is not repeated here (UX review 1, U3). */}
+        {/* A file already under Recent is not repeated here. */}
         {projectShown.length > 0 && project && (
           <section className="flex flex-col gap-2">
             <Eyebrow>In {project.name}</Eyebrow>
@@ -354,20 +308,16 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
   );
 }
 
-/** How many of the project's files show before "Show all" (Recent itself keeps only 12). */
+/** Project files shown before "Show all". */
 const PROJECT_FIRST = 12;
 
-/** The row actions, one stable object (memoised rows — renderer-lists). WHY through main: every
- *  one changes a file or Office's own list, and the renderer never touches a disk. */
+/** The row actions, one stable object (memoised rows). Through main: the renderer touches no disk. */
 type SetRowError = (e: { message: string; retry: () => void } | null) => void;
 function useRowActions(onOpen: (f: OfficeFile) => void, onChanged: () => void, setError: SetRowError): OfficeRowActions {
   const rename = useCallback(async (f: OfficeFile, newName: string): Promise<string | null> => {
     try {
-      // WHY the tab is closed first (main refuses to rename a file Office has open — an editor
-      // would keep saving to the old name): save it, close it, wait until it is fully gone, rename,
-      // then put the tab back. It returns to its ORIGINAL spot with the same tab in front (never
-      // openDoc, which would append it and jump to it), under the new name — or, if the rename
-      // was refused or failed, under the old one.
+      // Main refuses to rename a file Office has open: save, close, wait until gone, rename, then
+      // put the tab back in its ORIGINAL spot, under the old name if the rename failed.
       const place = tabPlace(f.path);
       if (place) {
         const saved = await flushOffice(f.path);
@@ -410,8 +360,7 @@ async function forgetRecent(f: OfficeFile, onChanged: () => void, setError: SetR
   }
 }
 
-// WHY the shared small label, not spaced capitals (decisions "Heading ladder", H-3/L-1…L-4:
-// small labels are 12px medium grey in normal case).
+// The shared small label (not spaced capitals).
 function Eyebrow({ children }: { children: React.ReactNode }) {
   return <SectionLabel className="px-1">{children}</SectionLabel>;
 }
@@ -429,7 +378,7 @@ function NewCard({ kind, onClick }: { kind: OfficeKind; onClick: () => void }) {
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}
-      // WHY card-raised: the Office card sits in the Pages grid, so it is the same raised card (K-6, F-3).
+      // card-raised: it sits in the Pages grid.
       className="bg-panel border border-edge rounded-lg p-4 flex items-center gap-3 cursor-pointer card-interactive card-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent select-none"
     >
       <span className="shrink-0 w-9 h-9 rounded-md bg-inset border border-edge-dim flex items-center justify-center text-fg-2">
@@ -465,8 +414,7 @@ const RESTORE_FAILED = "Office couldn't restore this version.";
 
 function VersionsDialog({ file, shown, onClose }: { file: OfficeFile | null; shown: boolean; onClose: () => void }) {
   const [versions, setVersions] = useState<OfficeVersion[] | null>(null);
-  // The list could not be read (Retry asks again) — never shown as "no versions", which would
-  // tell the person their kept copies are gone.
+  // Unreadable list: offer Retry, never "no versions", which reads as the copies being gone.
   const [listFailed, setListFailed] = useState(false);
   // The version being restored (its button waits), and a restore's failure with what to retry.
   const [restoring, setRestoring] = useState<string | null>(null);
@@ -484,9 +432,8 @@ function VersionsDialog({ file, shown, onClose }: { file: OfficeFile | null; sho
     );
     return () => { current = false; };
   }, [file, asked]);
-  // WHY save first (Task 7, no lost edits): the editor may hold typing autosave has not written
-  // yet. Saved now, it is in the file main keeps as "Kept before a restore" — so restoring never
-  // drops it. If it cannot be saved, nothing is restored: the person keeps their edits and sees why.
+  // Save first, so unwritten typing lands in the "Kept before a restore" copy. If it cannot be
+  // saved, nothing is restored.
   const restore = async (v: OfficeVersion) => {
     if (!file || restoring) return;
     setRestoring(v.id);
@@ -503,13 +450,9 @@ function VersionsDialog({ file, shown, onClose }: { file: OfficeFile | null; sho
     }
   };
   return (
-    // busy while restoring (fix round 1): the window stays until the restore answers, so nothing
-    // can be typed into the editor between its save and the restore.
+    // busy while restoring, so nothing is typed between the save and the restore.
     <Dialog open={file !== null && shown} onClose={onClose} busy={restoring !== null} title="Versions" subtitle={file?.name} size="panel" screen="office/versions">
-      {/* WHY one card for the explanation and the list of copies (final-review#ST-21/#PR-7, the
-          one popup rule): both sat bare on the popup. One card, so no label — and none could be
-          "Versions", which is the title (guide: a label never repeats it). The copies are plain
-          rows inside it (guide: lists of short names are plain rows in one shared box). */}
+      {/* One unlabelled card holds the explanation and the copies (a label would repeat the title). */}
       {failed && <ErrorState message={failed.message} onRetry={() => void restore(failed.version)} />}
       <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
       <p className="text-xs text-fg-muted">

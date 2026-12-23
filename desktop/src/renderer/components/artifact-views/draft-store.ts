@@ -1,33 +1,16 @@
-// Draft stash — the SAFETY NET under the D3 unsaved-changes guards.
+// Draft stash, the safety net under the unsaved-changes guards. Many layout changes unmount
+// the drawer without meaning "leave this file", so an unmount while dirty stashes the draft
+// here and the next mount of that file restores it, with edit mode and concurrency token.
 //
-// The guards (useUnsavedGuard + dirty-editor-guard) prompt on the navigations
-// that MEAN "I'm leaving this file": selecting another file, closing the
-// panel, switching sessions. But the editor lives inside the drawer, and many
-// layout changes unmount the drawer wholesale WITHOUT any of those meanings —
-// the games panel, the chat↔terminal toggle, Project View, a filepath-pill
-// click, and whatever gets added next. Enumerating them is a losing game
-// (three were found in one review pass), so instead of guarding every
-// trigger, an unmount-while-dirty stashes the draft here and the next mount
-// of the same file restores it — edit mode, content, and concurrency token
-// intact. Unknown discard paths degrade to "draft survives", never data loss.
-//
-// Renderer-module state, per window. Cleared on save / cancel / discard /
-// use-disk-version — the stash only ever holds drafts the user has neither
-// kept nor thrown away.
-//
-// WHY each parked draft holds an unsaved mark (Task 6 fix rounds 10–13): a parked draft is
-// unsaved work with no editor on screen — nothing vetoes a quit or the window's close for it, so
-// it was lost without a word. Its mark lists it in the refused-quit prompt (with Save), and
-// it stays marked until the restored draft is back in an editor (settleDraft) — a restore that
-// fails leaves the draft parked, never dropped.
+// Per window; cleared on save / cancel / discard / use-disk. A parked draft holds an unsaved
+// mark so the refused-quit prompt lists it, until it is back in an editor (settleDraft).
 import { canonicalize } from '../../../shared/artifacts/canonicalize';
 import { holdUnsavedEditor } from '../../state/unsaved-editors';
 import { clearRecoveryDraft, readRecoveryDraft, writeRecoveryDraft } from '../../state/draft-recovery';
 
 export interface StashedDraft {
   draft: string;
-  /** The optimistic-concurrency token captured when editing began — restoring
-   * it means a save after restore still conflicts if the disk moved. */
+  /** Concurrency token from when editing began: a save after restore still detects a conflict. */
   mtimeMs: number | null;
   /** The file's name (no folder), for the refused-quit prompt. */
   name?: string;
@@ -64,8 +47,8 @@ export function stashDraft(key: string, entry: StashedDraft): void {
   stash.set(key, { entry, taken: false, release });
 }
 
-/** Hand the parked draft to the editor that opened its file. It stays parked (and marked)
- *  until settleDraft says whether it was applied; a second consumer meanwhile gets nothing. */
+/** Hand the parked draft to the editor opening its file. It stays parked until settleDraft;
+ *  a second consumer meanwhile gets nothing. */
 export function takeDraft(key: string): StashedDraft | undefined {
   const p = stash.get(key);
   if (!p) {

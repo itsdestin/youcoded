@@ -1,21 +1,9 @@
 import React from 'react';
 
 /**
- * SearchFilterPill — the search field with its filter trigger docked INSIDE the
- * right edge. Used by both file browsers: Project View's files tabs and the
- * session Files drawer.
- *
- * Extracted 2026-07-23. The two surfaces had drifted into different controls for
- * the same job — Project View had this pill, while the drawer had a plain
- * rounded field with a bare, unfilled sliders glyph floating beside it — and
- * each file carried its OWN copy of the sliders glyph. One component now owns
- * the shape, the glyphs, and the active-filter badge.
- *
- * Click-outside is deliberately NOT handled here: FileFilterPopover's contract
- * (see its header) is that ONE ref must contain both the trigger and the
- * popover, because owning the listener inside the popover races the trigger's
- * own click and re-toggles. So the wrapper is forwarded as a ref for the parent
- * to watch, and the popover is passed as `children` so it renders inside it.
+ * The search field with its filter trigger docked inside; used by both file browsers and the
+ * marketplace. Click-outside is the parent's job (one ref must hold trigger AND popover, or the
+ * trigger re-toggles): the wrapper's ref is forwarded and the popover is `children`.
  */
 
 function SearchGlyph({ size = 15 }: { size?: number }) {
@@ -27,7 +15,6 @@ function SearchGlyph({ size = 15 }: { size?: number }) {
   );
 }
 
-// lucide-style sliders-horizontal — the standard "filters" glyph.
 function SlidersGlyph({ size = 15 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -45,28 +32,15 @@ export type SearchFilterPillProps = {
   value: string;
   onChange: (next: string) => void;
   placeholder: string;
-  /** Names the input for screen readers (the placeholder alone isn't a label). */
+  /** The placeholder is not a label. */
   inputAriaLabel: string;
-  /**
-   * Count of filters active BEYOND the default view. Drives the accent badge, so
-   * a narrowed list is never mistaken for the full one while the popover is shut.
-   * Each surface decides what counts — defaults-on filters shouldn't be counted.
-   */
+  /** Filters beyond the default view, for the badge. */
   activeFilters?: number;
   filterOpen?: boolean;
-  /**
-   * Opens/closes the filter UI. OPTIONAL since P-1 #2: the marketplace's wide
-   * bar reuses this pill for its search field, but its filters are the chips
-   * beside it — so when this is absent the sliders trigger is not rendered at
-   * all, rather than rendering a button that does nothing.
-   */
+  /** Omit for no trigger. */
   onToggleFilter?: () => void;
-  /** Accessible name for the trigger. Defaults to the file browsers' wording;
-   *  surfaces with no sort (the marketplace) pass their own. */
   filterLabel?: string;
-  /** Sizing for the wrapper (e.g. "flex-1" or a fixed width). */
   className?: string;
-  /** The filter popover — rendered inside the ref'd wrapper. */
   children?: React.ReactNode;
 };
 
@@ -80,16 +54,10 @@ export const SearchFilterPill = React.forwardRef<HTMLDivElement, SearchFilterPil
     ref,
   ) {
     const filterLabel = activeFilters > 0 ? `Filters (${activeFilters} active)` : idleLabel;
-    // Without a trigger the input is the last child, so the right inset matches
-    // the left one instead of the 4px the docked button needs.
+    // Without a trigger the right inset matches the left.
     const hasTrigger = !!onToggleFilter;
     return (
       <div ref={ref} className={`relative ${className}`.trim()}>
-        {/* Fix: focus used to render `border-edge-dim` — LESS contrast than the
-            resting `border-edge`, i.e. an invisible focus state. `border-accent`
-            is the design system's focus token (see InputGroup.tsx / field.ts). */}
-        {/* WHY rounded-control (decisions "Control shape follows the theme"): search boxes take
-            the theme's control corner, never a hard-coded pill — the box and its trigger. */}
         <div className={`flex items-center gap-2 bg-inset border border-edge rounded-control pl-3 ${hasTrigger ? 'pr-1' : 'pr-3'} py-1 w-full focus-within:border-accent`}>
           <span className="text-fg-muted shrink-0"><SearchGlyph /></span>
           <input

@@ -1,17 +1,13 @@
-// Task 10 — the RESUME contract (spec §2.5). rebuildHistory() must reconstruct
-// the SAME ModelMessage[] the driver accumulated live, from nothing but the
-// persisted transcript events. The deep-equal assertions below are the ARBITER
-// of every grouping choice in both harness-session.ts (the live pushes) and
-// history-rebuild.ts (the replay): if the two ever diverge on a COMPLETED turn,
-// one side is wrong. Interrupt partials are the one documented exception —
-// pinned as semantic (same text), not byte-identical, form (see that test).
-import { describe, it, expect, vi } from 'vitest';
+// Resume contract: rebuildHistory() must reconstruct, from the persisted transcript
+// events alone, the same ModelMessage[] the live driver accumulated. Interrupt
+// partials are the one exception (same text, different container).
+import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { HarnessSession, type HarnessSessionOpts } from '../src/main/harness/harness-session';
-import { rebuildHistory, rebuildHistoryWithOrigins, restorePortableHistory, hasUnpairedToolCalls } from '../src/main/harness/history-rebuild';
+import { rebuildHistory, rebuildHistoryWithOrigins, restorePortableHistory, hasUnpairedToolCalls, rebuildImagePaths } from '../src/main/harness/history-rebuild';
 import { compactionSourceDigest } from '../src/main/harness/compaction-record';
 import { NativeHome } from '../src/main/native-home';
 import { SessionStore, type NativeSessionHeader } from '../src/main/harness/session-store';
@@ -68,10 +64,8 @@ const HEADER: NativeSessionHeader = {
   binding: { providerId: 'openrouter', modelId: 'm' }, cwd: 'C:/proj', createdAt: 1,
 };
 
-/** Persist the emitted events through a REAL SessionStore and read them back —
- *  this is exactly what NativeSessionHost.resume feeds rebuildHistory (deltas
- *  coalesced per partId, tool events verbatim). Proves the production resume
- *  path — not just the raw in-memory stream — reconstructs history faithfully. */
+/** Round-trips events through a real SessionStore, which is what resume feeds
+ *  rebuildHistory (deltas coalesced per partId). */
 async function throughStore(events: TranscriptEvent[]): Promise<TranscriptEvent[]> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-rebuild-'));
   try {
@@ -84,6 +78,16 @@ async function throughStore(events: TranscriptEvent[]): Promise<TranscriptEvent[
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
   }
 }
+
+// A saved session-error (the red error note's record) must never reach the model, and an app version that predates the
+// renderer replay simply ignores it: rebuild skips it like any unknown line.
+describe('a saved session-error in the transcript', () => {
+  it('never enters model history', () => {
+    const base = [ev('user-message', { text: 'hi' }, { uuid: 'u1' }), ev('assistant-text', { text: 'yo', partId: 'p' }, { uuid: 'a1' }), ev('turn-complete', { stopReason: 'end_turn' }, { uuid: 't1' })];
+    const withError = [...base, ev('user-message', { text: 'again' }, { uuid: 'u2' }), ev('session-error', { text: 'boom', errorCode: 'x' }, { uuid: 'e1' })];
+    expect(rebuildHistory(withError)).toEqual(rebuildHistory(withError.filter((x) => x.type !== 'session-error')));
+  });
+});
 
 describe('portable compaction restore', () => {
   const event = <T extends TranscriptEventType>(uuid: string, type: T, data: DataOf<T>): EventOf<T> =>
@@ -203,9 +207,9 @@ describe('portable compaction restore', () => {
       transformation: { kind: 'summary', summaryEventUuid: 'sum' } });
     // The valid incoming cut is usable, but no NEW cut may pretend that the
     // synthetic result was persisted. Both potential suffixes fail closed.
-    expect(session.firstEventForCut(0)).toBeNull();
-    expect(session.firstEventForCut(1)).toBeNull();
-    expect(session.firstEventForCut(2)).toBeNull();
+    expect((session as any).modelHistory.firstEventForCut(0)).toBeNull();
+    expect((session as any).modelHistory.firstEventForCut(1)).toBeNull();
+    expect((session as any).modelHistory.firstEventForCut(2)).toBeNull();
     expect(events).toEqual(before);
   });
 
@@ -337,7 +341,7 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
     ]);
     const resumed = new HarnessSession(makeOpts({}), async () => model as any);
     resumed.seedHistory(rebuilt.messages, { eventUuids: persisted.map(e => e.uuid), messageOrigins: rebuilt.origins });
-    expect(resumed.firstEventForCut(3)).toBe(byType('assistant-text')[1]);
+    expect((resumed as any).modelHistory.firstEventForCut(3)).toBe(byType('assistant-text')[1]);
 
     // Sanity: the live history really is the multi-step tool shape we expect.
     expect(live).toEqual([
@@ -412,10 +416,7 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
   });
 
   it('parallel calls, canceled ask on c1: BOTH results back-filled; rebuild deep-equals live', async () => {
-    // Cancel on the FIRST of two calls in one step: the back-fill synthesizes
-    // canceled results for c1 AND c2 (both tool-use events were already emitted
-    // up front), so the persisted transcript carries a matching result for every
-    // tool-call and rebuildHistory reconstructs a valid (non-dangling) history.
+    // Canceling the FIRST of two calls must still persist a result for both.
     const write = fakeTool('Write');
     const model = scriptedModel([
       stream(
@@ -492,10 +493,7 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
     const live = (session as any).history as any[];
     const rebuilt = rebuildHistory(events);
     expect(rebuilt).toEqual(live);
-    // Semantically identical to v0's bare-string assistant message. Bare-string
-    // assistant content is an inherent ModelMessage form, exercised by the v0
-    // suite (harness-session.test.ts); Task 1 pins the array / tool-result form.
-    // streamText accepts both, so the array form here is equivalent.
+    // The array form is equivalent to a bare-string assistant message.
     expect(rebuilt).toEqual([
       { role: 'user', content: 'hi' },
       { role: 'assistant', content: [{ type: 'text', text: 'Hi there' }] },
@@ -519,10 +517,8 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
   });
 
   it('multi-part step text (two partIds) coalesces into ONE assistant text part — deep-equals live', async () => {
-    // The store persists ONE assistant-text event per partId, so a step that
-    // streamed two text blocks (distinct partIds) arrives as TWO events — but the
-    // driver concatenated them into ONE text part live. rebuildHistory must
-    // coalesce consecutive text parts to restore the deep-equal contract.
+    // The store persists one assistant-text event per partId, but the driver
+    // concatenates them into one text part live; rebuild must coalesce them.
     const read = fakeTool('Read');
     const model = scriptedModel([
       stream(
@@ -659,10 +655,8 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
   });
 
   it('seedHistory clears readRegistry + todos on resume (read-registry is NOT reconstructed)', async () => {
-    // The reset-on-resume ruling (spec §2.5): read-before-edit mtimes and the
-    // todo list are per-session RUNTIME state, never persisted. A resumed
-    // session must start with neither — a stale mtime could wrongly satisfy the
-    // read-before-edit gate on the first edit after resume.
+    // Read fingerprints and todos are runtime-only: a stale one after resume
+    // would wrongly satisfy the read-before-edit gate.
     const session = new HarnessSession(makeOpts({ tools: [fakeTool('Read')] }), async () => ({} as any));
     (session as any).readRegistry.set('C:/proj/a.ts', '3:stale-fingerprint');
     (session as any).todos.push({ content: 'stale', status: 'pending', activeForm: 'x' });
@@ -684,13 +678,8 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
   });
 
   it('interrupt partial: SEMANTIC equivalence (same text), not byte-identical form', async () => {
-    // Live: the interrupt path pushes a BARE-STRING assistant message (the
-    // partial). Rebuild produces the ARRAY form ([{type:'text',text}]) from the
-    // emitted assistant-text event. Bare-string assistant content is an inherent
-    // ModelMessage form (exercised by the v0 suite, harness-session.test.ts);
-    // Task 1 pins the array / tool-result form. streamText accepts both, so this
-    // divergence is acceptable — but ONLY for interrupt partials, and the
-    // assertion here is honest about it: same text content, different container.
+    // Interrupt partials only: live pushes a bare string, rebuild produces the
+    // array form. Same text, and streamText accepts both.
     const never = new ReadableStream({
       start(controller) {
         controller.enqueue({ type: 'stream-start', warnings: [] });
@@ -725,10 +714,7 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
   });
 
   it('canceled-ask back-fill round-trips: dangling tool-call gets its tool-result', async () => {
-    // The CRITICAL regression from the loop suite, seen through the RESUME lens:
-    // a canceled permission ask back-fills a canceled tool-result event, so the
-    // persisted transcript carries a matching result for the assistant tool-call.
-    // rebuildHistory must therefore reconstruct a valid (non-dangling) history.
+    // A canceled permission ask must persist a result, or history dangles.
     const write = fakeTool('Write');
     const model = scriptedModel([
       stream(toolCallChunk('c1', 'Write', { file_path: 'x.ts' }), finishChunk('tool-calls')),
@@ -756,11 +742,8 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
   });
 });
 
-// Task 3 (#290 follow-up fix 2): user-attached images vanished on resume
-// because send() only ever persisted { text }. attachments now ride the
-// event as paths (events carry no binary) and rebuildHistory re-reads them
-// via an injected reader — kept out of history-rebuild.ts's imports so the
-// module stays pure and this suite needs no filesystem.
+// Attachments persist as paths (events carry no binary) and are re-read through
+// an injected reader, so history-rebuild.ts stays pure.
 describe('attachment resume (#290 follow-up fix 2)', () => {
   const ev = (type: string, data: any) => ({ type, sessionId: 's', uuid: crypto.randomUUID(), timestamp: 1, data }) as any;
   const fakeReader = (p: string): ImageReadResult =>
@@ -834,10 +817,8 @@ describe('attachment resume (#290 follow-up fix 2)', () => {
   });
 });
 
-// Task 7: model-initiated tool-delivered images (e.g. Read on a picture) must
-// survive resume the same way user attachments do (Task 3 above) — the event
-// carries the path, never the binary, and rebuildHistory re-reads it through
-// the injected reader into the exact live content-output shape (Task 5).
+// Tool-delivered images persist as paths and are re-read on resume like user
+// attachments.
 describe('image tool-result resume', () => {
   const fakeReader = (p: string): ImageReadResult =>
     p.endsWith('ok.png') ? { ok: true, mediaType: 'image/png', data: Buffer.from('png!') }
@@ -855,9 +836,7 @@ describe('image tool-result resume', () => {
     const toolMsg = out.find((m: any) => m.role === 'tool') as any;
     expect(toolMsg.content[0].output).toEqual({
       type: 'content',
-      // filename (Fix 3, 2026-08-11 review): the resumed shape must carry the
-      // same basename-derived filename harness-session.ts's live path does —
-      // otherwise a resumed session labels images differently from a live one.
+      // filename must match the live path's, or resumed images are labeled differently.
       value: [{ type: 'text', text: 'Read image' }, { type: 'file', mediaType: 'image/png', filename: 'ok.png', data: { type: 'data', data: Buffer.from('png!') } }],
     });
   });
@@ -935,5 +914,23 @@ describe('hasUnpairedToolCalls — the pairing test a restored checkpoint must p
       { role: 'assistant', content: 'done' },
     ] as any)).toBe(false);
     expect(hasUnpairedToolCalls([{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }] as any)).toBe(false);
+  });
+});
+
+describe('rebuildImagePaths', () => {
+  it('names exactly the pictures the rebuild reads: model copies over originals, not the originals', () => {
+    const ev = (uuid: string, type: string, data: any) => ({ type, sessionId: 's-1', uuid, timestamp: 0, data }) as any;
+    const events = [
+      ev('u0', 'user-message', { text: 'old', attachments: ['/p/before-clear.png'] }),
+      ev('c', 'context-clear', {}),
+      ev('u1', 'user-message', { text: 'look', attachments: ['/p/original.png'], modelAttachments: ['/cache/copy.png'] }),
+      ev('u2', 'user-message', { text: 'and this', attachments: ['/p/plain.jpg'] }),
+      ev('t1', 'tool-use', { toolUseId: 'x', toolName: 'Read', toolInput: {} }),
+      ev('r1', 'tool-result', { toolUseId: 'x', toolName: 'Read', toolResult: 'ok', images: ['/p/tool.png'] }),
+    ];
+    const read: string[] = [];
+    rebuildHistory(events, (p) => { read.push(p); return { ok: false, reason: 'missing' }; });
+    expect(rebuildImagePaths(events).sort()).toEqual([...read].sort());
+    expect(read).not.toContain('/p/original.png');
   });
 });

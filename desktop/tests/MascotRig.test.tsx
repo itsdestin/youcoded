@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-//
-// MascotRig — the SVG rig that draws the buddy: poses, faces, the springs that
-// move between them, and the cursor-following pupils.
-import React from 'react';
+// The SVG rig that draws the buddy: poses, faces, springs and cursor-following pupils.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { MascotRig, type RigMotion } from '../src/renderer/components/mascot/MascotRig';
@@ -45,18 +42,8 @@ describe('rig animation continuity', () => {
   });
 });
 
-// ── The body actually moves ─────────────────────────────────────────────────
-//
-// WHAT THIS IS GUARDING, in plain terms: the buddy is one box with a face on
-// it, four little limbs, and — until 2026-09-04 — no way for a pose to move the
-// box. `rig-body` was allowed by the type and accepted in a pose, and then
-// silently thrown away: `applyPose` skipped it by name and the spring loop only
-// ever drove limbs. Every way of falling asleep starts with the body settling,
-// so without this the buddy could only ever fall asleep from the elbows down.
-//
-// The sibling test in mascot-poses.test.ts checks the pose TABLE says the right
-// thing. This one checks something reads it — a table nobody applies is exactly
-// the kind of test that passes while the feature does nothing.
+// The body must actually move: a `rig-body` pose value that applyPose or the spring loop skips changes
+// nothing, and mascot-poses.test.ts only checks the pose table.
 describe('body pose', () => {
   afterEach(cleanup);
 
@@ -79,7 +66,6 @@ describe('body pose', () => {
   }
 
   const bodyOf = (c: HTMLElement) => c.querySelector<SVGGElement>('#rig-body');
-  const rootOf = (c: HTMLElement) => c.querySelector<SVGGElement>('#rig-root');
 
   describe('a pose that moves the body', () => {
     it('writes the body transform the pose asks for', async () => {
@@ -94,8 +80,7 @@ describe('body pose', () => {
     });
 
     it('moves a hat drawn beside the body WITH the body, so a sleeping dog keeps its ears on its head', async () => {
-      // The default rig, like the contract's template, draws #slot-hat beside #rig-body (Destin, 2026-10-29: the
-      // morning-rounds dog's ears stayed floating above its head while it slept).
+      // The hat slot moves with the sleeping body, not left floating above it.
       const c = mount('sleep');
       await waitFor(() => expect(bodyOf(c)!.style.transform).not.toBe(''));
       const hat = c.querySelector<SVGGElement>('#slot-hat')!;
@@ -124,32 +109,15 @@ describe('body pose', () => {
   });
 
   describe('a pose change animates instead of teleporting', () => {
-    // THE DEFECT, in plain terms: React rebuilds the mascot's host element when
-    // the pose changes, and the code used to throw away every spring at that
-    // moment and rebuild each one ALREADY SITTING AT its new target. So no pose
-    // change in the whole app ever animated — the limbs arrived instantly while
-    // the body eased underneath them. Destin, 2026-09-05: "the animation to
-    // transition between states can be improved."
-    //
-    // The assertion is deliberately "not there YET" rather than a frame count:
-    // the springs are physics on a timer, and a test that counts frames is a test
-    // about vitest's clock. What matters is that the instant the pose changes,
-    // the limb has NOT already arrived.
+    // A pose change rebuilds the host element; springs rebuilt already at their target never animate. Asserted
+    // as "not there yet", not a frame count.
     const tyOf = (c: HTMLElement) => {
       const t = c.querySelector<SVGGElement>('#rig-arm-left')!.style.transform;
       return Number(/translate\([^,]+,\s*(-?[\d.]+)px/.exec(t)?.[1] ?? NaN);
     };
 
-    const transformOf = (c: HTMLElement) =>
-      c.querySelector<SVGGElement>('#rig-arm-left')!.style.transform;
-
-    // The clock is DRIVEN, not waited on. The first version of this waited for the
-    // idle loop to write a transform different from the one it started with — but
-    // the arm starts parked at its idle target, so the only thing that can change
-    // that string is the idle sway, and a sway that rounds to the same two decimals
-    // never changes it. It passed here and hung for the full 4s timeout on CI's
-    // Linux and Windows runners. Advancing the timers ourselves removes the
-    // question: the loop has ticked because we ticked it.
+    // The clock is driven, not waited on: the arm starts at its idle target, so waiting for a changed
+    // transform can hang on idle sway that rounds to the same string.
     const settle = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 
     it('does not put the limb at its destination on the frame the pose changes', async () => {
@@ -192,18 +160,8 @@ describe('body pose', () => {
   });
 });
 
-// ── A rig that predates a face ──────────────────────────────────────────────
-//
-// A theme drawn before these faces existed must never end up with NO FACE.
-//
-// WHAT THIS IS GUARDING, in plain terms: `happy` and `shut-down` are new
-// (2026-09-05), and the four community characters — Halftone Dimension, Kuromi
-// Dreamer, Strawberry Kitty, Golden Sunbreak — have not been redrawn yet. The
-// mascot shows a face by hiding all of them and un-hiding the one that matches,
-// so asking for a face a rig does not have hid EVERY face: a blank head on
-// somebody's installed theme, arriving in an app update they did not ask for.
-// The buddy is also on the permission screen, the moved screen, in Settings and
-// in the mini-game, so it would not be a small blank head either.
+// A theme rig drawn before a face existed (`happy`, `shut-down`) must never show NO face: faces are picked
+// by hiding all and showing one, so an unknown face would blank the head.
 
 // A rig from before the new faces: the contract's originals, nothing more.
 const OLD_RIG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -5 30 30"><g id="rig-root">
@@ -256,10 +214,7 @@ describe('a rig that predates a face', () => {
   });
 });
 
-// ── Cursor-following pupils ─────────────────────────────────────────────────
-// Only the curious face follows the cursor, so only a curious pose may hold a
-// window pointermove listener. Every mascot used to register one for life and
-// bail inside it.
+// Only the curious pose may hold a window pointermove listener.
 describe('MascotRig cursor tracking', () => {
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -295,10 +250,8 @@ describe('MascotRig cursor tracking', () => {
   });
 });
 
-// The idle body loop (breathe, bounce, …) is drawn by the rig's own 30 fps
-// update, not by a CSS keyframe loop — a smooth CSS loop made the browser draw
-// at the panel's full refresh rate (measured 2026-09-26: most of an idle
-// welcome screen's graphics cost at 180 Hz).
+// The idle body loop rides the rig's 30 fps update, not CSS keyframes, which make the browser draw at the
+// panel's full refresh rate.
 describe('idle body loop rides the 30 fps update', () => {
   afterEach(() => { cleanup(); vi.useRealTimers(); });
   const rootOf = (c: HTMLElement) => c.querySelector<SVGGElement>('#rig-root');

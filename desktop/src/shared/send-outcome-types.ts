@@ -1,11 +1,6 @@
-// send-outcome-types.ts — "did the computer get my message?" (one-core R5-4b, Destin approved 2026-10-01: the lost-send note).
-//
-// WHY: a message sent from a phone goes out as a fire-and-forget write (a Claude Code session) or a request whose answer can be lost
-// (a native session). If the connection dies at that moment the phone does not know whether the computer ever got it. Each send now carries an id the
-// phone makes up; the computer's record notes the ids it received; on reconnect the phone asks the record about its sends it has no echo for, and says
-// what it learned on the message itself instead of guessing. Never resent automatically: a resend is the person's decision (a duplicate is worse).
-//
-// Types and the id rule only: nothing here runs. In shared/ because the renderer, the preload and main all read them.
+// "Did the computer get my message?" A phone's send can be lost when the connection drops, so each carries an id the phone
+// makes up; the computer's record notes received ids, and on reconnect the phone asks and says on the message what it
+// learned. Never resent automatically: a duplicate is worse. Types and the id rule only; renderer, preload and main read it.
 
 /**
  * What the computer's record can say about one send id:

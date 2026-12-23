@@ -1,7 +1,6 @@
-// R3-SEC (2026-10-01): every file read a PHONE can reach refuses the phone deny list (a project's .git, saved logins,
-// private keys, the app's own secrets), judged on the resolved path, and the computer's own windows are unchanged.
-// Also: a phone's fs:read-head is held to the folders the computer shows (plus the upload folder), and file:upload
-// has a size cap and a sweep of old files. Real files, a real symlink, both doors driven end to end.
+// Every file read a PHONE can reach refuses the phone deny list, judged on the resolved path, leaving
+// the computer's windows unchanged. fs:read-head is held to shown folders plus uploads; file:upload
+// has a size cap and a sweep. Real files and a real symlink, through both doors.
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -136,7 +135,6 @@ describe('the deny list itself', () => {
     '/home/u/p/id_rsa', '/home/u/p/id_ed25519', '/home/u/p/id_ecdsa', '/home/u/p/id_dsa', '/home/u/p/a.pem', '/home/u/p/A.KEY', '/home/u/p/a.p12',
     '/home/u/p/a.pfx', '/home/u/p/.ssh/config', '/home/u/.claude/youcoded-remote.json', '/home/u/.claude/youcoded-remote.dev.json',
     '/home/u/.claude/.remote-devices.json', '/home/u/.config/youcoded/native-secrets.json', '/home/u/.claude.json', '/home/u/.claude/.credentials.json',
-    // review fixes
     '/home/u/.config/youcoded/github-token.json', '/home/u/.config/youcoded/marketplace-auth.json', '/home/u/.config/youcoded/search-providers.json',
     '/home/u/.config/youcoded/page-connections.json', '/home/u/.config/rclone/rclone.conf', '/home/u/.gitconfig', '/home/u/.bash_history',
     '/home/u/.zsh_history', '/home/u/.local/share/fish/fish_history', '/home/u/.python_history', '/home/u/.node_repl_history', '/home/u/vault.kdbx',

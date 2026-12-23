@@ -1,26 +1,15 @@
-// Marketplace overhaul (design 2026-08-27, docs/active/investigations/
-// 2026-08-27-marketplace-strategy.md §4 Layers A–B): what a catalog row must
-// carry for a listing to be judged BEFORE install — what kind of thing it is,
-// who published it, what it can do on the machine, and whether it has been
-// checked. Everything hangs off `SkillEntry.catalog`, which is optional so
-// today's registry (which has none of these fields) keeps loading unchanged.
-//
-// Two trust signals are kept deliberately separate — "who made it" (origin)
-// and "what it does / was it checked" (capabilities + scan) — because merging
-// them into one score hides the reason, and the reason is what a non-technical
-// user needs to decide (design decision #2, 2026-08-27).
+// What a catalog row carries so a listing can be judged BEFORE install. All under `SkillEntry.catalog`, optional
+// so a registry without these fields keeps loading.
+// "Who made it" (origin) and "what it does / was it checked" (capabilities + scan) stay separate on purpose: one
+// merged score would hide the reason, which is what a non-technical user needs.
 
-/** The five browsable kinds of installable thing. Themes stay a separate
- *  registry with their own entry type. Commands and hooks are NOT types —
- *  they only exist inside a plugin bundle. */
+/** The browsable kinds of installable thing. Themes are a separate registry; commands and hooks only exist
+ *  inside a plugin bundle. */
 export type CatalogItemType = 'plugin' | 'skill' | 'specialist' | 'tool' | 'prompt';
 
 export const CATALOG_ITEM_TYPES: readonly CatalogItemType[] = ['plugin', 'skill', 'specialist', 'tool', 'prompt'];
 
-/** User-facing words (accessibility rule: no jargon in menus). "Connection"
- *  is the word for an MCP server — Destin, 2026-08-28: "Connections for now";
- *  non-MCP tools may join later. "Specialist" is the app's existing word for
- *  an agent definition (see Permissions). */
+/** User-facing words (no jargon in menus): "Connection" = MCP server, "Specialist" = agent definition. */
 export const CATALOG_TYPE_LABEL: Record<CatalogItemType, { one: string; many: string }> = {
   plugin: { one: 'Plugin', many: 'Plugins' },
   skill: { one: 'Skill', many: 'Skills' },
@@ -66,11 +55,8 @@ export interface CatalogMeta {
    *  Grouped views hide members; type-filtered views and search show them. */
   partOf?: { id: string; displayName: string };
   origin: { tier: OriginTier; mirroredFrom?: string };
-  /** `rules` is the version of the scan rule set that produced this verdict
-   *  (`SCAN_RULES_VERSION`). Never rendered — the ingest reads it back through
-   *  `/admin/catalog/shas` so that improving the scanner re-scans the catalog
-   *  on the next hourly run instead of waiting for someone to remember
-   *  `--force-rescan`. */
+  /** `rules` = the scan rule-set version behind this verdict. Never rendered: the ingest reads it back
+   *  (`/admin/catalog/shas`) so an improved scanner re-scans on the next run. */
   scan: { status: ScanStatus; checkedAt?: string; findings?: string[]; rules?: string };
   capabilities: Capability[];
   /** SPDX id, e.g. "MIT". Absent = unknown / all rights reserved. */
@@ -91,18 +77,9 @@ export function catalogType(meta: CatalogMeta | undefined): CatalogItemType {
   return meta?.itemType ?? 'plugin';
 }
 
-/** Can the app's installer actually take this row?
- *
- *  True for plugins cloned from git (`local` / `url` / `git-subdir`) and for
- *  prompt rows, which install as a private prompt rather than a package.
- *  False for Connections mirrored from the MCP registry (`mcp-registry`) and
- *  single-file rows (`file`) — the installer answers both with "Unknown source
- *  type", so an Install button on them could only ever fail. Those listings show
- *  "Open source" instead; per-type install is a ROADMAP follow-up.
- *
- *  A prompt counts as installable ONLY when the prompt text travels in the row:
- *  the mirrored "instructions" listings are prompt-typed pointers carrying no
- *  text, and installing one would store an empty prompt. */
+/** Can the app's installer take this row? True for plugins cloned from git (`local` / `url` / `git-subdir`) and
+ *  for prompts whose text travels in the row. False for `mcp-registry` and `file` rows, which the installer
+ *  rejects with "Unknown source type"; those show "Open source" instead. */
 export function isInstallableSource(entry: { type?: string; sourceType?: string; prompt?: string }): boolean {
   if (entry.type === 'prompt') return typeof entry.prompt === 'string' && entry.prompt.trim().length > 0;
   return entry.sourceType === 'local' || entry.sourceType === 'url' || entry.sourceType === 'git-subdir';

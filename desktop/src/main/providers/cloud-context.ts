@@ -1,10 +1,8 @@
 import type { CatalogModel, ProviderType } from '../../shared/provider-types';
 import type { ContextPreferences } from '../../shared/context-preferences';
 
-// WHY approximate tiers: 250k retains Codex's 272k operating default; 500k
-// caps at 500,000. The 1M choice admits advertised windows up to 1.2M, not
-// unlimited growth into a multi-million-token model. Reply reserve and compaction
-// margins remain owned by the harness budget planners, not subtracted again here.
+// "250k" keeps Codex's 272k default; "1M" admits windows up to 1.2M, not more. Reply reserve and
+// compaction margins belong to the harness budget planners.
 const STANDARD_CEILING = 272_000;
 const MEDIUM_CEILING = 500_000;
 const LONG_CEILING = 1_200_000;
@@ -21,7 +19,7 @@ export function cloudContextLength(type: ProviderType | undefined, model: Catalo
   if (type !== 'chatgpt' && type !== 'openrouter') return ordinary;
 
   const mode = preferences[type];
-  // WHY: 500k must use ChatGPT's supported maximum too, not its 272k default.
+  // Above standard, ChatGPT needs its supported maximum, not the 272k default.
   const expanded = mode !== 'standard';
   const maximum = type === 'chatgpt' ? windowSize(model?.maxContextLength) : ordinary;
   // Standard mode also respects a maximum smaller than the advertised default.

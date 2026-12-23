@@ -1,18 +1,6 @@
-// Theme delivery for a framed page (Phase 1 shell).
-//
-// The theme engine paints the app by writing CSS custom properties on <html>
-// (theme-engine.ts → root.style.setProperty). A page runs in an opaque-origin
-// frame that inherits none of that, so the host reads the same properties off
-// the document and hands them over: once, baked into the document before it is
-// framed (no flash of the wrong theme), and again by postMessage whenever the
-// theme changes. The page never rebuilds — a <style> block is swapped, nothing
-// else — so a theme change keeps its working state (scope §2).
-//
-// WHY a fixed token list rather than every custom property on :root: the app's
-// root also carries layout/perf knobs (--right-pane-width, --panels-blur …)
-// that mean nothing inside a page and would tempt page code to depend on
-// host internals. The list below is the design guide's token vocabulary (§2)
-// plus the radius and font scale, i.e. what the style kit is written against.
+// Theme delivery for a framed page. The frame is opaque-origin and inherits nothing, so the
+// host copies a FIXED list of tokens (not every :root property, which would expose host
+// internals) into the document and again by postMessage on change, without rebuilding it.
 
 import { PAGES_SOLID_ATTR } from '../../themes/look-overrides';
 import { PAGE_KIT_JS } from './page-kit';
@@ -25,91 +13,67 @@ const PAGE_THEME_TOKENS: readonly string[] = [
   'edge', 'edge-dim',
   'link', 'link-hover',
   'destructive', 'destructive-fg', 'on-destructive',
-  // WHY: the theme's own warning amber (theme-engine derives it per theme so it
-  // clears contrast on pale themes too). Pages that warn — a card near its limit,
-  // a late bill — would otherwise hand-pick an amber that vanishes on Meadow Mist.
+  // The theme's contrast-safe warning amber.
   'warning-fg',
-  // WHY: a chat's tags (youcoded.chats.list) name the app's tag colour slot, e.g. `tag-amber`; the page paints it
-  // as var(--tag-amber), which is the theme's own legible shade of that colour on every theme.
+  // A chat's tags name a tag colour slot; the page paints var(--tag-amber).
   'tag-red', 'tag-orange', 'tag-amber', 'tag-green', 'tag-teal', 'tag-blue', 'tag-indigo', 'tag-purple', 'tag-pink', 'tag-gray',
   'radius', 'radius-sm', 'radius-md', 'radius-lg', 'radius-xl', 'radius-full',
   'font-sans', 'font-mono',
 ];
 
-/** The message the host posts into a page frame when the theme changes. */
 export const PAGE_THEME_MESSAGE = 'youcoded:theme';
-/** The message a page posts to the host to save its own data (design §5). */
 export const PAGE_DATA_SET_MESSAGE = 'youcoded:data:set';
-/** Posted when Esc is pressed inside the page: the frame has focus, so the
- *  host's own Esc handling never sees the key (design review, item 7). */
+/** The frame has focus, so the host never sees Esc. */
 export const PAGE_ESC_MESSAGE = 'youcoded:esc';
-/** Host → page: the page's saved data changed underneath it (a sync arrival,
- *  or another window). This is what makes `youcoded.onData` fire — before
- *  Phase 2 a page could register a callback nothing ever called. */
+/** Host → page: saved data changed underneath (sync, another window); fires `youcoded.onData`. */
 export const PAGE_DATA_MESSAGE = 'youcoded:data';
-/** Host → page: the band's refresh button was pressed, so fetch again (§5). */
+/** Host → page: the refresh button. */
 export const PAGE_REFRESH_MESSAGE = 'youcoded:refresh';
-/** Page → host: `youcoded.fetch(url, opts)`, carrying its own request id. */
+/** Page → host: `youcoded.fetch`, with its own request id. */
 export const PAGE_FETCH_MESSAGE = 'youcoded:fetch';
-/** Host → page: the answer to one `youcoded:fetch`, matched by request id. */
 export const PAGE_FETCH_RESULT_MESSAGE = 'youcoded:fetch:result';
-/** Page → host: `youcoded.plaid(request)` (finance dashboard). Host → page: the
- *  whole PlaidResult, ok or not, matched by the page's own id — a refusal is a
- *  normal answer here (a bank that needs signing in again), not a thrown error. */
+/** Plaid request and result. A refusal is a normal answer, not a thrown error. */
 export const PAGE_PLAID_MESSAGE = 'youcoded:plaid';
 export const PAGE_PLAID_RESULT_MESSAGE = 'youcoded:plaid:result';
-/** The live socket (spec 2026-10-04). Page → host: open / send / close, each
- *  carrying the page's OWN socket id; host → page: one event kind for both a
- *  state change and a batch of messages, matched by that same id. */
+/** Live socket: open/send/close by the page's own socket id; one event kind back. */
 export const PAGE_SOCKET_OPEN_MESSAGE = 'youcoded:socket:open';
 export const PAGE_SOCKET_SEND_MESSAGE = 'youcoded:socket:send';
 export const PAGE_SOCKET_CLOSE_MESSAGE = 'youcoded:socket:close';
 export const PAGE_SOCKET_EVENT_MESSAGE = 'youcoded:socket:event';
-/** Camera video (spec 2026-10-04, Part 2). Page → host: start / stop / ack (the
- *  page is done with the picture numbered `n`); host → page: one event kind for a
- *  state change and for a picture (an ImageBitmap, transferred). */
+/** Camera video: start/stop/ack; state and pictures (ImageBitmap, transferred) back. */
 export const PAGE_VIDEO_START_MESSAGE = 'youcoded:video:start';
 export const PAGE_VIDEO_STOP_MESSAGE = 'youcoded:video:stop';
 export const PAGE_VIDEO_ACK_MESSAGE = 'youcoded:video:ack';
 export const PAGE_VIDEO_EVENT_MESSAGE = 'youcoded:video:event';
-/** Page start session (spec 2026-10-14). Page → host: `{ id, prompt, project? }`;
- *  host → page: `{ id, result: { ok } }` once the new-conversation window is
- *  open (not "a conversation started" — the person still presses Start). */
+/**
+ * Start session: `{ id, prompt, project? }` → `{ id, result: { ok } }` once the window is
+ * open (the person still presses Start).
+ */
 export const PAGE_SESSION_START_MESSAGE = 'youcoded:session:start';
 export const PAGE_SESSION_START_RESULT_MESSAGE = 'youcoded:session:start:result';
-/** Page chats (spec 2026-10-16). Page → host: `{ id, request: { op, … } }`; host → page: `{ id, result }`
- *  where `result` is `{ ok: true, … }` or `{ ok: false, reason }`. */
+/** Chats: `{ id, request: { op, … } }` → `{ id, result: { ok, … } }`. */
 export const PAGE_CHATS_MESSAGE = 'youcoded:chats';
 export const PAGE_CHATS_RESULT_MESSAGE = 'youcoded:chats:result';
-/** Page programs (spec 2026-10-16). Page → host: `{ id, file, input }`; host → page: `{ id, result }`. */
+/** Programs: `{ id, file, input }` → `{ id, result }`. */
 export const PAGE_PROGRAM_MESSAGE = 'youcoded:program';
 export const PAGE_PROGRAM_RESULT_MESSAGE = 'youcoded:program:result';
 const PAGE_THEME_STYLE_ID = 'youcoded-theme';
 
-/** True when the app's page pane is glass: the theme has a wallpaper/gradient
- *  AND the chrome style is floating or float. This is EXACTLY the condition
- *  under which styles/globals.css ("Screens in floating chrome") and
- *  styles/float-chrome.css make `.screen-pane` see-through, so a page that goes
- *  transparent here is always sitting on glass and never on a hole. WHY here and
- *  not in CSS: the page lives in a sandboxed frame and cannot see the host's
- *  attributes, so the host reads them and tells it. */
+/**
+ * EXACTLY the condition under which globals.css and float-chrome.css make `.screen-pane`
+ * see-through, so a transparent page always sits on glass. The frame cannot see host attributes.
+ */
 export function paneIsGlass(root: HTMLElement = document.documentElement, body: HTMLElement = document.body): boolean {
   const style = body.getAttribute('data-chrome-style');
-  // WHY the switch is read here, off <html>: Settings → Appearance → "Show theme background behind pages" is ONE global
-  // switch (owner, 2026-10-05). ThemeProvider mirrors it onto <html> as PAGES_SOLID_ATTR (present = OFF, so the default
-  // needs no attribute). Reading the DOM lets every consumer (page pane, page document, Office) follow it live through
-  // the observers they already have, with no new prop, IPC or per-page storage.
+  // The Appearance switch "Show theme background behind pages" is mirrored onto <html> as
+  // PAGES_SOLID_ATTR (present = off), so observers already watching see it change.
   return root.hasAttribute('data-wallpaper') && !root.hasAttribute(PAGES_SOLID_ATTR) && (style === 'floating' || style === 'float');
 }
 
 
-/** The attribute the page's own CSS keys on (`:root[data-yc-see-through]`). */
 export const PAGE_SEE_THROUGH_ATTR = 'data-yc-see-through';
 
-/** Snapshot of the current theme as one `:root { … }` rule. Reads computed
- *  values, so it works whether a token came from a stylesheet or from the
- *  engine's inline setProperty. Unset tokens are skipped rather than emitted
- *  empty, so a page's own fallback (`var(--x, …)`) still applies. */
+/** The theme as one `:root` rule. Unset tokens are skipped so a page's `var(--x, …)` fallback applies. */
 export function readThemeCss(root: HTMLElement = document.documentElement, seeThrough = false): string {
   const cs = getComputedStyle(root);
   const lines: string[] = [];
@@ -117,35 +81,23 @@ export function readThemeCss(root: HTMLElement = document.documentElement, seeTh
     const v = cs.getPropertyValue(`--${t}`).trim();
     if (v) lines.push(`--${t}: ${v};`);
   }
-  // The theme's glass density, only while the page is see-through: a page that
-  // lets the wallpaper show draws its own cards with the same recipe the app's
-  // panes use (--panel at --panels-opacity). Not in the token list: it means
-  // nothing to a page that is not see-through.
+  // Glass density, only for a see-through page drawing the app's card recipe.
   if (seeThrough) {
     const op = Number.parseFloat(cs.getPropertyValue('--panels-opacity'));
     lines.push(`--panels-opacity: ${Number.isFinite(op) ? op : 1};`);
   }
-  // color-scheme steers native controls (scrollbars, date pickers) inside the
-  // frame the same way the host's <html> steers its own.
+  // So native controls inside the frame follow the theme.
   const scheme = cs.getPropertyValue('color-scheme').trim() || cs.colorScheme;
   if (scheme) lines.push(`color-scheme: ${scheme};`);
   return `:root { ${lines.join(' ')} }`;
 }
 
-/** Runs INSIDE the page: applies theme updates the host posts, and gives the
- *  page `window.youcoded` — its saved data (baked in by the host, so it is
- *  there before the page's own scripts run; review F4), `save(data)` which
- *  posts the data to the host, `onData(cb)` for a later change, `fetch(url,
- *  opts)` (the page's only door out — a postMessage round trip the host
- *  forwards to `pages:fetch`, design §5) and `onRefresh(cb)` for the band's
- *  refresh button. Kept tiny and dependency-free because it is stringified
- *  into the page document.
- *
- *  WHY the two guards in the message listener: the frame is sandboxed with
- *  allow-popups, so a window this page opened holds `opener` and can post to
- *  it. `e.source !== parent` drops anything that did not come from the host,
- *  and every answer is matched against this bootstrap's own request map, so a
- *  forged `youcoded:fetch:result` resolves nothing (design review 1, finding 8). */
+/**
+ * Runs INSIDE the page (stringified, so dependency-free): applies posted themes and defines
+ * `window.youcoded`, with saved data baked in before the page's scripts run. WHY the guards:
+ * with allow-popups, a window the page opened can post to it, so `e.source !== parent` is
+ * dropped and answers must match this bootstrap's own request ids.
+ */
 function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false, chatsAccess: 'none' | 'lookup' | 'full' = 'none', programFiles: readonly string[] = []): string {
   return `(function(){
   var ID = ${JSON.stringify(PAGE_THEME_STYLE_ID)};
@@ -439,24 +391,15 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
 })();`;
 }
 
-/** The policy the framed document carries, built from what the page is allowed
- *  to reach (design §6). `connect-src 'none'` on every page, including an open
- *  one: the page's only door is `youcoded.fetch`, which main checks against the
- *  approvals on disk, so the browser's own network is closed either way.
- *
- *  WHY `webrtc 'block'` and the DNS-prefetch meta: ICE gathering and link
- *  prefetching are not `connect-src`, and both reach an attacker's nameserver
- *  (design review 1, finding 9). `'unsafe-inline'` for script and style is not
- *  a hole — the page's own code is the thing being sandboxed, and the frame is
- *  an opaque origin with no app access. */
+/**
+ * The frame's policy, built from what the page may reach. `connect-src 'none'` on every page:
+ * `youcoded.fetch` is the only door. webrtc 'block' and no DNS prefetch close the routes
+ * connect-src misses. 'unsafe-inline' is fine: the page's own code is what is sandboxed.
+ */
 function pageCsp(connections: readonly { kind: string }[]): string {
-  // An open page may SHOW pictures, video and webfonts from the internet
-  // (deck Q-open: a reader page is useless without them). It still cannot
-  // open a socket of its own.
+  // An open page may show remote pictures, video and fonts, but opens no socket.
   const open = connections.some((c) => c.kind === 'open');
-  // A recorded clip arrives as a data: link from youcoded.fetch(url, {as:'video'})
-  // (spec 2026-10-04, Part 3). WHY only with a device connection: that is the only
-  // kind main will fetch a clip for, so no other page needs to play a data: video.
+  // Device clips arrive as data: links; only device connections can fetch them.
   const device = connections.some((c) => c.kind === 'device');
   return [
     "default-src 'none'",
@@ -473,19 +416,13 @@ function pageCsp(connections: readonly { kind: string }[]): string {
   ].join('; ');
 }
 
-/** Elements whose content is text, not markup. A `<head>` inside a
- *  `<textarea>` or a `<script>` is characters on the page, and treating it as
- *  the document's head is exactly the class of mistake finding 1 is about. */
+/** Their content is text: a `<head>` inside them is not a tag. */
 const RAW_TEXT_ELEMENTS = new Set(['script', 'style', 'textarea', 'title', 'xmp', 'noembed', 'noframes', 'noscript', 'iframe']);
 const WRAPPER_ELEMENTS = new Set(['html', 'head', 'body']);
 
 interface WrapperTag { name: string; close: boolean; start: number; end: number; attrs: string }
 
-/** Walks the author's document the way a parser would — skipping comments,
- *  declarations and raw-text element contents — and reports where its
- *  `<html>`, `<head>` and `<body>` tags really are. Not a full HTML parser;
- *  just enough that no comment, attribute value or `<textarea>` can pass for
- *  one of the three tags we rewrite. */
+/** Finds the real `<html>`, `<head>`, `<body>` tags, skipping comments and raw text. */
 function scanWrappers(html: string): { tags: WrapperTag[]; doctypeEnd: number } {
   const lower = html.toLowerCase();
   const tags: WrapperTag[] = [];
@@ -502,8 +439,7 @@ function scanWrappers(html: string): { tags: WrapperTag[]; doctypeEnd: number } 
     if (lower.startsWith('<!', lt) || lower.startsWith('<?', lt)) {
       const end = html.indexOf('>', lt + 2);
       const stop = end < 0 ? html.length : end + 1;
-      // Only a doctype BEFORE any markup is ours to drop; a stray one later is
-      // the author's text and stays where it is.
+      // Only a leading doctype is dropped.
       if (lower.startsWith('<!doctype', lt) && html.slice(0, lt).trim() === '') doctypeEnd = stop;
       i = stop;
       continue;
@@ -512,7 +448,6 @@ function scanWrappers(html: string): { tags: WrapperTag[]; doctypeEnd: number } 
     if (!m) { i = lt + 1; continue; }
     const close = m[1] === '/';
     const name = m[2];
-    // The '>' that ends a tag is the first one outside a quoted attribute value.
     let j = lt + m[0].length;
     let quote = '';
     let gt = -1;
@@ -524,23 +459,20 @@ function scanWrappers(html: string): { tags: WrapperTag[]; doctypeEnd: number } 
     }
     const tagEnd = gt < 0 ? html.length : gt + 1;
     if (WRAPPER_ELEMENTS.has(name)) {
-      // An unterminated tag (no '>' before the end of the document) has no
-      // trustworthy attribute text — carrying it over would swallow the rest
-      // of the page into an attribute value. Drop it instead.
+      // An unterminated tag's attributes would swallow the page, so drop them.
       const attrs = close || gt < 0 ? '' : html.slice(lt + m[0].length, gt).replace(/\/\s*$/, '').trim();
       tags.push({ name, close, start: lt, end: tagEnd, attrs });
     }
     i = tagEnd;
     if (!close && RAW_TEXT_ELEMENTS.has(name)) {
       const end = lower.indexOf(`</${name}`, i);
-      i = end < 0 ? html.length : end; // the close tag itself is scanned normally
+      i = end < 0 ? html.length : end; // the close tag is scanned normally
     }
   }
   return { tags, doctypeEnd };
 }
 
-/** Everything in [from, to) except the spans in `cuts`, which are the author's
- *  wrapper tags and leading doctype — the four bytes we replace with our own. */
+/** [from, to) minus the author's wrapper tags and leading doctype. */
 function excise(html: string, from: number, to: number, cuts: readonly { start: number; end: number }[]): string {
   let out = '';
   let pos = from;
@@ -553,14 +485,10 @@ function excise(html: string, from: number, to: number, cuts: readonly { start: 
   return out + html.slice(pos, to);
 }
 
-/** The author's document taken apart: what belonged in its head, what belonged
- *  in its body, and the attributes it put on `<html>` and `<body>` (a page may
- *  style either, so dropping them would change how it draws).
- *
- *  A head section exists only when a real `<head>` has a real end — `</head>`
- *  or the `<body>` that implies it. Anything else, including a document with
- *  no head at all, is all body: a `<style>` there still comes after ours in
- *  document order, so the author's styles still win a tie. */
+/**
+ * The author's head, body and html/body attributes. A head exists only with a real end;
+ * otherwise all is body, and the author's styles still win by order.
+ */
 function splitAuthorDocument(html: string): { head: string; body: string; htmlAttrs: string; bodyAttrs: string } {
   const { tags, doctypeEnd } = scanWrappers(html);
   const first = (name: string, close: boolean) => tags.find((t) => t.name === name && t.close === close) ?? null;
@@ -598,17 +526,11 @@ function splitAuthorDocument(html: string): { head: string; body: string; htmlAt
   };
 }
 
-/** Builds the document that is framed: OUR shell — the policy, the theme, the
- *  style kit and the bootstrap — with the author's document appended into it.
- *
- *  WHY a shell rather than an injection (design review 1, finding 1): the old
- *  version found the author's `<head>` with a regular expression, so a page
- *  whose first line was `<!-- <head> -->` put the policy, the theme AND the
- *  bootstrap inside a comment, where they did nothing at all and nothing said
- *  so. Our head is emitted first and cannot be moved by anything the author
- *  writes; the author's head content follows it, so their styles still win a
- *  tie. Their own `<meta http-equiv="Content-Security-Policy">`, if they write
- *  one, can only narrow ours — policies combine, they never widen. */
+/**
+ * OUR shell with the author's document inside, never an injection into theirs: a commented-out
+ * `<head>` must not swallow the policy and bootstrap. Our head comes first; an author CSP can
+ * only narrow ours.
+ */
 export function prepareHostedDocument(
   html: string,
   themeCss: string,
@@ -617,15 +539,13 @@ export function prepareHostedDocument(
   connections: readonly { kind: string; id?: string; address?: string; approved?: boolean; access?: string; file?: string }[] = [],
   seeThrough = false,
 ): string {
-  // `</script>` inside the data would end the script early; escape the one
-  // sequence that matters in a JSON literal placed in a script.
+  // `</script>` inside the data would end the script early.
   const dataJson = JSON.stringify(data ?? null).replace(/<\//g, '<\\/');
-  // Each allowed device as `http://<address>`: the page builds its requests
-  // on this, and main still refuses anything that is not exactly that device.
+  // `http://<address>` per allowed device; main still refuses anything else.
   const devices: Record<string, string> = {};
   for (const c of connections) if (c.kind === 'device' && c.approved && c.id && c.address) devices[c.id] = `http://${c.address}`;
   const devicesJson = JSON.stringify(devices).replace(/<\//g, '<\\/');
-  // Chats and programs: only an APPROVED line gives the page its call, and only the access it was approved for.
+  // Only an APPROVED line gives the page its call, with the approved access.
   const chatsLine = connections.find((c) => c.kind === 'chats' && c.approved);
   const chatsAccess: 'none' | 'lookup' | 'full' = !chatsLine ? 'none' : chatsLine.access === 'full' ? 'full' : 'lookup';
   const programFiles = connections.flatMap((c) => (c.kind === 'program' && c.approved && typeof c.file === 'string' ? [c.file] : []));
@@ -634,26 +554,20 @@ export function prepareHostedDocument(
     '<meta http-equiv="x-dns-prefetch-control" content="off">' +
     `<style id="${PAGE_THEME_STYLE_ID}">${themeCss}</style>` +
     `<style id="youcoded-kit">${kitCss}</style>` +
-    // Only an APPROVED session line gives the page startSession. A page waiting
-    // for a yes is never framed anyway; this keeps the bootstrap honest alone.
     `<script>${bootstrap(dataJson, devicesJson, connections.some((c) => c.kind === 'session' && c.approved), chatsAccess, programFiles)}</script>` +
-    // WHY here, before the author's head: the kit's dropdown (page-kit.ts PAGE_KIT_JS) must
-    // register its listeners before the page's own, so an open list owns its keys and no page
-    // ever shows the browser's own white dropdown list (design guide, "Building a Page").
+    // Before the author's head: the kit's dropdown must register its listeners first, so no
+    // browser-native list appears.
     `<script id="youcoded-kit-js">${PAGE_KIT_JS}</script>`;
   const a = splitAuthorDocument(html);
-  // WHY the attribute is baked in: set from first paint, the page never flashes
-  // an opaque canvas before the host's first message arrives.
+  // Baked in so the page never flashes opaque.
   const see = seeThrough ? ` ${PAGE_SEE_THROUGH_ATTR}` : '';
   return `<!doctype html><html${a.htmlAttrs}${see}><head>${ours}${a.head}</head><body${a.bodyAttrs}>${a.body}</body></html>`;
 }
 
-/** Watches the host document for anything the theme engine touches — the
- *  inline style and data attributes on <html> and <body> — and reports the
- *  fresh CSS plus whether the page should be see-through (the pane is glass,
- *  which already includes the global Appearance switch). Attribute-level, not
- *  a React subscription, so a theme-pack reload, the appearance sliders and the
- *  switch itself all count, not only a theme switch. */
+/**
+ * Watches attributes on <html>/<body>, so reloads, sliders and the switch all count, not only
+ * theme switches.
+ */
 export function watchThemeCss(onChange: (css: string, seeThrough: boolean) => void): () => void {
   const read = () => {
     const see = paneIsGlass();

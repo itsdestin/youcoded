@@ -1,19 +1,9 @@
 import { app, BrowserWindow, webContents } from 'electron';
 
-// WHY this module (2026-09-16 audit W2, W12): the 10 s status push re-read every
-// status file and sent the same payload to every window and phone, minimised or
-// not, and the sync health check probed DNS on the same nobody-is-looking
-// schedule. Both now ask one question — can anyone see a status bar? — answered
-// by hasAudience(): a main window that is visible and not minimised, or a
-// connected phone. Buddy windows stay Electron-shown while CSS-hidden
-// (buddy-floater rule), so only main windows count.
-//
-// The push adds two rules on top: (a) a payload equal to the last one sent is
-// dropped unless the set of windows changed (there is no status:get, so a new
-// window's only source is this push); (b) a tick skipped for lack of an
-// audience is made up the moment someone looks again — a window shown,
-// restored or focused, or a phone connecting — so the bar is at most one build
-// stale on return instead of waiting out the rest of the 10 s.
+// Runs the status push (and the sync health check) only while someone can see it: a visible main
+// window or a connected phone. Buddy windows stay Electron-shown while CSS-hidden, so they don't count.
+// An unchanged payload is dropped unless the window set changed (there is no status:get, so a new
+// window's only source is this push). A skipped tick is made up as soon as someone looks again.
 
 interface WindowRegistryLike { getMainWindowIds(): number[]; getWindowIds(): number[] }
 interface RemoteServerLike {
@@ -26,6 +16,8 @@ export interface StatusPushGateOptions {
   build: () => Promise<unknown>;
   /** Sends a payload to every window and phone. */
   deliver: (data: any) => void;
+  /** Sends a payload to one window. */
+  deliverTo?: (windowId: number, data: any) => void;
   mainWindow: BrowserWindow;
   windowRegistry?: WindowRegistryLike;
   remoteServer?: RemoteServerLike | null;
@@ -35,19 +27,21 @@ export interface StatusPushGateOptions {
 export interface StatusPushGate {
   /** Build now and deliver unless identical to the last delivery. */
   push(): void;
+  /** A window's page just loaded: hand it the last payload, since unchanged ones are not re-sent. */
+  handTo(windowId: number): void;
   /** Can anyone see a status bar right now? */
   hasAudience(): boolean;
   stop(): void;
 }
 
-// A window double without the visibility methods (tests) reads as visible —
-// the behaviour before the gate existed.
+// A window double without the visibility methods (tests) reads as visible.
 const windowIsVisible = (win: BrowserWindow | null): boolean =>
   !!win && !win.isDestroyed() && (typeof win.isVisible !== 'function' || (win.isVisible() && !win.isMinimized()));
 
 export function startStatusPushGate(opts: StatusPushGateOptions): StatusPushGate {
   const { mainWindow, windowRegistry, remoteServer } = opts;
   let lastSent = '';
+  let lastData: unknown = null;
   let lastWindows = '';
   let skipped = false;
   let stopped = false;
@@ -62,14 +56,14 @@ export function startStatusPushGate(opts: StatusPushGateOptions): StatusPushGate
   };
 
   const push = (): void => {
-    // WHY the catch (review F8): a failed build (a manager that is gone, a status file that vanished) used to become an unhandled
-    // rejection, which fails a test run long after the test ended and is noise in the app. The next tick tries again anyway.
+    // Caught so a failed build is never an unhandled rejection; the next tick retries.
     void opts.build().then((data) => {
       if (stopped) return;
       const serialized = JSON.stringify(data);
       const windows = windowRegistry ? windowRegistry.getWindowIds().join(',') : '';
       if (serialized === lastSent && windows === lastWindows) return;
       lastSent = serialized;
+      lastData = data;
       lastWindows = windows;
       opts.deliver(data);
     }).catch((e) => { console.warn('[status-push] could not build status data:', e instanceof Error ? e.message : e); });
@@ -97,6 +91,7 @@ export function startStatusPushGate(opts: StatusPushGateOptions): StatusPushGate
 
   return {
     push,
+    handTo(windowId) { if (lastData === null) push(); else opts.deliverTo?.(windowId, lastData); },
     hasAudience,
     stop() {
       stopped = true;

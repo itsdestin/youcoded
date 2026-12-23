@@ -1,27 +1,14 @@
-// theme-fingerprint.ts — a short "what the theme store lists for this theme's files" stamp.
-//
-// WHY: the marketplace "Update" badge for a theme used to look only at the version number.
-// A theme edited in place without a version bump (Morning Rounds, 1.0.0 -> 1.0.0 with a new
-// mascot) therefore never offered Update. The theme store lists a SHA-256 for every file
-// (`fileHashes`) and, on older entries, one `contentHash`; both change only when the files
-// change. We stamp the installed record with this value at install/update time and flag an
-// update when the listed value differs.
-//
-// Known limitation: an install recorded under `contentHash` (or with no stamp) stays quiet after
-// the registry starts listing `fileHashes`, until the user next reinstalls/updates that theme:
-// a missed Update, never a false one.
-//
-// Pure JS (no node crypto) because the main process (to record) and the renderer (to compare)
-// must compute exactly the same string from the same registry entry.
+// A short stamp of what the theme store lists for a theme's files, so a theme edited without a version bump still offers
+// Update. Built from `fileHashes`, or `contentHash` on older entries. An install stamped with one kind stays quiet when
+// the registry switches kinds: a missed Update, never a false one.
+// Pure JS (no node crypto): main records and the renderer compares the same string.
 
 export interface FingerprintSource {
   fileHashes?: Record<string, string>;
   contentHash?: string;
 }
 
-// cyrb53-style 53-bit string hash, twice with different seeds, so the stamp stays short in the
-// synced config file. It only has to notice "something changed", not resist an attacker (the
-// installer's own SHA-256 check is what protects the download).
+// cyrb53-style hash with two seeds: only has to notice change (the installer's SHA-256 protects the download).
 function hash53(str: string, seed: number): string {
   let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
   for (let i = 0; i < str.length; i++) {
@@ -35,10 +22,8 @@ function hash53(str: string, seed: number): string {
 }
 
 /**
- * The stamp for a registry entry, or undefined when the entry lists nothing to compare
- * (such a theme stays quiet rather than guessing). The prefix names the kind of evidence so a
- * stamp recorded from one kind is never compared with the other (a registry that gains
- * `fileHashes` later must not make every older `contentHash` install look changed).
+ * The stamp for a registry entry, or undefined when it lists nothing to compare. The prefix names the kind of evidence so
+ * one kind is never compared with the other.
  */
 export function themeFingerprint(entry: FingerprintSource | null | undefined): string | undefined {
   if (!entry) return undefined;
@@ -52,10 +37,7 @@ export function themeFingerprint(entry: FingerprintSource | null | undefined): s
   return undefined;
 }
 
-/**
- * True only when BOTH sides carry the same kind of stamp and the values differ. Missing on either
- * side (installs made before this existed, local themes, entries with no hashes) is "no news".
- */
+/** True only when BOTH sides carry the same kind of stamp and they differ; missing either side is "no news". */
 export function themeFilesChanged(recorded: string | undefined, listed: string | undefined): boolean {
   if (!recorded || !listed) return false;
   if (recorded.slice(0, 3) !== listed.slice(0, 3)) return false;

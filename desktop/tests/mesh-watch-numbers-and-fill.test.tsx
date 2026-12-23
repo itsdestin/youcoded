@@ -21,7 +21,7 @@ describe('the status bar of a chat another device runs', () => {
   });
   it('a watched chat shows none of this device\'s numbers, whichever plan the chat is on', () => {
     for (const plan of [false, true]) {
-      const { result } = renderHook(() => useStatusBarData(feed as never, 's1', plan, true));
+      const { result } = renderHook(() => useStatusBarData(feed as never, 's1', plan, false, true));
       expect(result.current).toMatchObject({ usage: null, contextPercent: null, gitBranch: null, sessionStats: null });
     }
   });
@@ -69,7 +69,7 @@ describe('attention for a chat another device runs', () => {
     vi.doMock('../src/renderer/utils/sounds', () => ({ playSound: (c: string) => { played.push(c); } }));
     const { useAttentionSound: hook } = await import('../src/renderer/hooks/useAttentionSound');
     const sessions = [{ id: 'local' }, { id: 'watched' }]; // a watched chat is listed among the window's own sessions (RemoteChats.infosFor)
-    const { rerender } = renderHook(({ s }) => hook(sessions, s, false), { initialProps: { s: new Map([['local', 'green'], ['watched', 'green']]) } });
+    const { rerender } = renderHook(({ s }) => hook(sessions, s, false, null), { initialProps: { s: new Map([['local', 'green'], ['watched', 'green']]) } });
     rerender({ s: new Map([['local', 'green'], ['watched', 'red']]) });
     expect(played).toEqual(['attention']);
   });

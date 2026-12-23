@@ -1,15 +1,7 @@
-// Hardening pins for the two invariants spec §4.5 calls out explicitly:
-//   1. Interrupt WHILE A TOOL IS EXECUTING (not during a permission ask — that
-//      canceled-ask case is already pinned in harness-session-loop.test.ts). The
-//      guarantee under test: when the user interrupts mid-execute, send() still
-//      resolves, a user-interrupt event fires, AND the persisted history ends
-//      fully PAIRED (every assistant tool-call has a matching tool-result), so
-//      the NEXT send() ships history a provider API won't 400 on.
-//   2. A model swap (setBinding) re-resolves the live capability profile, so a
-//      swap to a small-local profile tightens the doom-loop window and flips
-//      tool presentation for the next turn.
-// Both are DRIVER-level guarantees, so they're pinned against the real
-// HarnessSession over scripted-model fakes — no real subprocess involved.
+// Driver-level hardening pins, on a real HarnessSession over scripted models:
+//   1. Interrupt while a tool is EXECUTING: send() resolves, user-interrupt fires and history stays fully
+//      paired, or the next request 400s.
+//   2. setBinding re-resolves the capability profile (tighter doom loop, other tool presentation).
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import type { TranscriptEvent } from '../src/shared/types';
@@ -22,11 +14,8 @@ import { BashTool } from '../src/main/harness/tools/bash';
 
 describe('HarnessSession hardening — interrupt-during-tool-execute', () => {
   it('interrupt while a tool is EXECUTING: send() resolves, user-interrupt fires, history stays fully paired', async () => {
-    // An abortable fake tool: execute() blocks until ctx.signal aborts, then
-    // RESOLVES with a normal result (exactly how the real Bash tool behaves on
-    // abort). `started` lets the test wait until execute() has actually been
-    // reached before interrupting — so the interrupt lands DURING execution, not
-    // before it, and the pin is deterministic (no timing guesswork).
+    // execute() blocks until ctx.signal aborts, then RESOLVES like the real Bash tool; `started` makes the
+    // interrupt land during execution.
     let started = false;
     const slow = fakeTool('Slow', {
       onExecute: (_args, ctx) => new Promise((resolve) => {
@@ -84,15 +73,8 @@ describe('HarnessSession hardening — interrupt-during-tool-execute', () => {
     expect(lastToolMsg.content.every((p: any) => p.type === 'tool-result')).toBe(true);
   });
 
-  // Bash-abort verification (spec §2.1 interrupt-mid-tool ruling). bash.ts ALREADY
-  // kills its spawned child on ctx.signal abort — see src/main/harness/tools/bash.ts
-  // lines 66-72: onAbort() calls child.kill('SIGKILL') and resolves the canceled
-  // result, and the `if (ctx.signal.aborted) onAbort()` guard covers a signal that
-  // fired before the listener attached. This test exercises that exact branch
-  // deterministically and portably by passing an ALREADY-aborted signal: the tool
-  // must kill the child and resolve the canceled result WITHOUT hanging (no
-  // long-running subprocess — the child is killed immediately). `echo hi` is
-  // portable across Git Bash, PowerShell, and /bin/bash.
+  // An ALREADY-aborted signal exercises bash.ts's guard for an abort before the listener attached: kill the
+  // child and resolve canceled without hanging.
   it('Bash kills its child and resolves the canceled result when ctx.signal is already aborted', async () => {
     const ctrl = new AbortController();
     ctrl.abort();
@@ -130,22 +112,13 @@ describe('HarnessSession hardening — model-swap re-resolves the capability pro
     expect(session.binding.modelId).toBe('small');
     expect((session as any).opts.contextLength).toBe(8192);
 
-    // In-flight-turn guarantee (covered by comment, not asserted — expressing it
-    // cleanly needs a modelFactory override makeSession doesn't expose): send()
-    // constructs `model = await this.modelFactory(this.binding, ...)` ONCE at the
-    // top of a turn (harness-session.ts, in send()), so a setBinding() that lands
-    // mid-turn cannot swap the model under the running turn — the new binding
-    // takes effect only on the NEXT send(). (The profile fields read live inside
-    // runOneTool — e.g. doomLoopThreshold — are the intentional exception, but the
-    // MODEL itself is turn-stable.)
+    // Not asserted: the model is built once per turn, so a mid-turn setBinding takes effect on the next send()
+    // (profile fields read live in runOneTool are the exception).
   });
 });
 
-// 2026-09-16 (docs/roadmap/native-harness.md → cost): swapping models while a
-// turn was still streaming used to re-price every token the OLD model had
-// already produced at the NEW model's rate and label the turn with the new
-// model's name — measured 2026-08-27 as a $7 turn reported as $70. The rate
-// card and model id are now snapshotted at turn start.
+// A mid-turn model swap must not re-price the running turn: rate card and model id are snapshotted at turn
+// start.
 describe('HarnessSession hardening — a mid-turn model swap never re-prices the running turn', () => {
   const ALLOW: PermissionDecision = { action: 'allow', denyListed: false };
 

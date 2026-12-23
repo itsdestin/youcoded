@@ -68,7 +68,7 @@ describe('parseSystemProfilerVram', () => {
   });
 });
 
-// ---------- which chip is it, and what may it be offered? (2026-09-05 §A3) ----------
+// ---------- which chip is it, and what may it be offered? ----------
 
 import {
   parseDrmVendorId,
@@ -83,8 +83,7 @@ import { pickAsset } from '../src/main/engine/engine-pin';
 
 describe('parseDrmVendorId', () => {
   it('reads THIS machine\'s card', () => {
-    // /sys/class/drm/card1/device/vendor on this laptop, 2026-09-05. Note there
-    // is no card0 at all — card numbering is not dense.
+    // A real AMD vendor file. Card numbering is not dense (there may be no card0).
     expect(parseDrmVendorId('0x1002\n')).toBe('amd');
   });
   it('the other two ids we act on', () => {
@@ -223,14 +222,8 @@ describe('backendOptions — every gate', () => {
     const opts = backendOptions({ ...base, platform: 'linux', arch: 'x64', vendor: 'amd', gfxTarget: 'gfx1151' });
     expect(opts).toEqual([{ backend: 'rocm', label: 'Try ROCm (AMD) — usually slower in real use', state: 'ready' }]);
   });
-  // 2026-09-05, measured on this machine (engine b10665, AMD Strix Halo /
-  // Radeon 8060S, Qwen3.5-9B Q8 and Qwen3.8-27B Q8, 200 forced tokens,
-  // non-repeating prompt, speculation off): ROCm read the prompt ~20% FASTER
-  // and wrote the reply 24–46% SLOWER than Vulkan. The old label said "faster
-  // on AMD" — an unmeasured claim, and false for the half a user sits and
-  // watches. This pins the retraction: restoring the promise fails here, so a
-  // future edit has to confront the numbers first. Table and method:
-  // docs/engine-dependencies.md → "ROCm vs Vulkan, measured".
+  // Measured: ROCm reads the prompt faster but writes replies 24–46% slower than Vulkan, so the label must not
+  // promise "faster". Table: docs/engine-dependencies.md → "ROCm vs Vulkan, measured".
   it('never sells ROCm as simply faster — its label names the trade', () => {
     const opts = backendOptions({ ...base, platform: 'linux', arch: 'x64', vendor: 'amd', gfxTarget: 'gfx1151' });
     expect(opts[0].label).not.toMatch(/faster on amd/i);
@@ -248,10 +241,8 @@ describe('backendOptions — every gate', () => {
   });
 
   it('reads the LINUX row\'s list, not "the pin\'s": gfx1153 is Windows-only', () => {
-    // The two ROCm rows carry different target lists (T1, verified at b10665).
-    // gfx1153 is compiled into the Windows build and NOT the Linux one, so a
-    // Linux machine with that chip must be refused — a shared list would offer
-    // it a build with no machine code for it, which dies at the first token.
+    // The two ROCm rows have different target lists: gfx1153 is compiled into the Windows build only, and a
+    // Linux build without it dies at the first token.
     expect(pickAsset('win32', 'x64', 'rocm')?.gfxTargets).toContain('gfx1153');
     expect(pickAsset('linux', 'x64', 'rocm')?.gfxTargets).not.toContain('gfx1153');
     expect(backendOptions({ ...base, platform: 'linux', arch: 'x64', vendor: 'amd', gfxTarget: 'gfx1153' })).toEqual([]);
@@ -306,10 +297,8 @@ describe('gpuDeviceName — the marker\'s device list', () => {
     const devices = [{ backend: 'ROCm0', name: 'AMD Radeon 8060S Graphics (RADV GFX1151)', totalMiB: 65536, freeMiB: 60000, isGpu: true }];
     expect(gpuDeviceName(devices)).toBe('AMD Radeon 8060S Graphics');
   });
-  // The exact two-device reading captured from this machine's own
-  // `llama-server --list-devices` (engine-acquisition.test.ts, 2026-09-05),
-  // parsed into the marker shape. Note the software renderer's 124406 MiB:
-  // that is system RAM, not a graphics chip.
+  // A real `llama-server --list-devices` reading. The software renderer's 124406 MiB is system RAM, not a
+  // graphics chip.
   const REAL_GPU = { backend: 'Vulkan0', name: 'AMD Radeon 8060S Graphics (RADV STRIX_HALO)', totalMiB: 86016, freeMiB: 83633, isGpu: true };
   const REAL_LLVMPIPE = { backend: 'Vulkan1', name: 'llvmpipe (LLVM 22.1.6, 256 bits)', totalMiB: 124406, freeMiB: 80073, isGpu: false };
 
@@ -348,10 +337,8 @@ describe('gpuDeviceName — the marker\'s device list', () => {
   });
 });
 
-// Roadmap (local-models, 2026-09-07): on an AMD APU the drm "VRAM" file is the
-// BIOS carve-out. Readings below are this Strix Halo laptop's own, 2026-09-23:
-// card1 mem_info_vram_total 4294967296, mem_info_gtt_total 85899345920; kfd
-// node 0 = CPU (32 cores, 0 SIMDs), node 1 = GPU (80 SIMDs, local_mem_size 0).
+// On an AMD APU the drm "VRAM" file is only the BIOS carve-out. Readings are a real Strix Halo's (kfd node 0 =
+// CPU, node 1 = GPU).
 describe('amdLinuxPool — carve-out + GTT on an APU, VRAM on a discrete card', () => {
   const T = 121.5 * GB;
   const cpu = parseKfdNode('cpu_cores_count 32\nsimd_count 0\ngfx_target_version 0\n');

@@ -1,12 +1,5 @@
-// Guard: the registered CORE_TOOLS set and the manifest's advertised
-// NATIVE_TOOL_NAMES must stay in lockstep. WHY: presets advertise their tool
-// suite via NATIVE_TOOL_NAMES, and the Assistant/Coder prompt bodies name tools
-// by that list; if a name is advertised but not registered in CORE_TOOLS, a
-// preset instructs the model to call a tool that doesn't exist (hallucinated
-// calls / dead capability). If a tool is registered but not advertised, it
-// ships invisibly. This test makes either drift a build failure. (Flagged during
-// the Plan B Task 13 review, where the manifest briefly listed WebSearch/
-// AskUserQuestion before they were registered.)
+// CORE_TOOLS and the manifest's NATIVE_TOOL_NAMES stay in lockstep: an advertised but
+// unregistered tool makes presets call something that does not exist.
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -55,11 +48,7 @@ describe('tool registry ↔ manifest parity', () => {
   });
 });
 
-// Conditional tools are the exception this guard's rule implies. `Skill` is
-// attached per session only when the capability profile can afford its catalog
-// and skills are actually installed — so advertising it statically would commit
-// the very sin above: telling the model about a tool that, on a small local model
-// or a machine with no skills, is not attached.
+// Conditional tools (Skill) are attached per session only, so they are not advertised.
 describe('conditional tools stay OUT of the advertised set', () => {
   it('Skill is not advertised — its existence depends on the model', () => {
     expect([...NATIVE_TOOL_NAMES]).not.toContain('Skill');
@@ -80,47 +69,26 @@ describe('conditional tools stay OUT of the advertised set', () => {
     for (const name of CONDITIONAL_TOOL_NAMES) expect(advertised).not.toContain(name);
   });
 
-  // Task 15 pin (1a review, flagged unpinned): the guard above proves 'Task'
-  // is correctly OUT of NATIVE_TOOL_NAMES, but "conditional" must not be
-  // allowed to quietly mean "never built" either — syncTaskTool
-  // (harness-session.ts) attaches it via createTaskTool() only when
-  // profile.canDelegate is true, so nothing else in this file's static sweep
-  // (which only walks CORE_TOOLS) ever constructs or names it. Without this,
-  // a manifest entry for a tool nobody registered would read identically to
-  // one that's correctly gated — this asserts the registered half exists.
+  // Task is attached only when profile.canDelegate, outside CORE_TOOLS; conditional must not
+  // come to mean never built.
   it('but Task IS implemented — conditional must not mean absent', () => {
     const tool = createTaskTool();
     expect(tool.name).toBe('Task');
   });
 
-  // Same direction, Task 14's own addition — ModelSearch rides the identical
-  // canDelegate gate as Task (harness-session.ts's syncTaskTool attaches both
-  // together) and is exported as a ready-built const rather than a factory,
-  // so the "real implementation" check is even more direct here.
+  // ModelSearch rides the same canDelegate gate.
   it('but ModelSearch IS implemented — conditional must not mean absent', () => {
     expect(ModelSearchTool.name).toBe('ModelSearch');
   });
 });
 
 // -----------------------------------------------------------------------
-// Guard (Task 14): the bounds contract applies to every tool, including ones
-// nobody has written yet. Two halves, both pinned here:
-//   (1) a tool that CAN cut its own output must set `bounds` on the call
-//       where it actually cut something (spec §2.3 / Task 1).
-//   (2) a tool that can be capped by the PIPELINE's own char limit (Task 19)
-//       must declare a static `moreHint` — the fallback composeNotice uses
-//       when the tool itself declared no `bounds` for that call. Without it,
-//       a capped result gives the model a byte count and no way to widen.
-// Both are "silent regression" bugs: nothing throws, nothing red-lines in a
-// manual test of the tool. Only a sweep across the whole registry catches
-// them, which is what makes this the guard for FUTURE tools, not just the
-// ones already fixed on this branch.
+// The bounds contract, for every tool including future ones:
+//   (1) a tool that cuts its own output sets `bounds` on that call;
+//   (2) a tool the pipeline's char limit can cap declares a static `moreHint`, or the model
+//       gets a byte count and no way to widen.
 
-// Tools that CANNOT exceed their cap, with the reason — verified against each
-// tool's own execute() on 2026-08-06, not copied from the brief unread.
-// Keeping exemptions LISTED (rather than an implicit "not tested") is the
-// point: the list is reviewable, and a wrong reason here is the same failure
-// mode as a wrong test — it hides a real gap instead of catching one.
+// Tools that CANNOT exceed their cap, listed with the reason so it is reviewable.
 const BOUNDS_EXEMPT: Record<string, string> = {
   // Not wrapped by defineTool at all (ask-user-question.ts) — the driver
   // routes it straight to askUser() and execute() never runs, so neither
@@ -144,28 +112,15 @@ const BOUNDS_EXEMPT: Record<string, string> = {
   // one-line-confirmation shape as SendUserFile; it names URLs, it never
   // returns their contents.
   SendUserLink: 'returns a one-line confirmation or a per-URL error list; never HTML or page content',
-  // T8 (doc-comments build, §5) — ReplyToComment/ResolveComment/ReopenComment/
-  // AddComment/MoveComment each return a single fixed-shape confirmation line
-  // naming only the path and comment id (never the comment TEXT itself,
-  // unlike ReadFileComments below, which is not exempt) — same one-line-
-  // confirmation shape as Write/Edit, verified against each tool's own
-  // execute() in doc-comments-tools.ts.
+  // Doc-comment write tools return one line naming path and comment id, never the text
+  // (ReadFileComments is not exempt).
   ReplyToComment: 'returns a one-line confirmation naming path + comment id; never the comment text',
   ResolveComment: 'returns a one-line confirmation naming path + comment id; never the comment text',
   ReopenComment: 'returns a one-line confirmation naming path + comment id; never the comment text',
   AddComment: 'returns a one-line confirmation naming path + the new comment id; never the comment text',
   MoveComment: 'returns a one-line confirmation naming path + comment id; never the comment text',
-  // The brief also exempted Skill here ("returns catalog text already bounded
-  // by the injection budget"). That description belongs to a DIFFERENT code
-  // path: native-session-host.ts's invokeSkill() (the /skill-name slash
-  // command) calls fitInjection() on the skill body before it ever reaches
-  // history. The Skill TOOL's own execute() (skill.ts) returns
-  // catalog.load(id).body VERBATIM through defineTool with no length cap of
-  // its own and no `bounds` — unlike Write/Edit/TodoWrite, its output scales
-  // with an arbitrary SKILL.md on disk, so it genuinely CAN exceed the
-  // pipeline's 30k-char cap. Corrected: removed from this list. See the
-  // dedicated test below, which now pins that skill.ts declares a static
-  // moreHint fallback for exactly this case.
+  // Skill is NOT exempt: its execute() returns the SKILL.md body uncapped (only the slash
+  // command path calls fitInjection).
 };
 
 describe('every bounded tool declares its bounds', () => {
@@ -199,16 +154,9 @@ describe('every bounded tool declares its bounds', () => {
       const bash = await BashTool.execute({ command: `node -e "process.stdout.write('q'.repeat(300000))"` }, ctx);
       expect(bash.bounds, 'Bash').toBeDefined();
 
-      // Grep: content-mode output past the 24,000+6,000-char retention window.
-      // 480 matching lines (under grep.ts's own `--max-count 500`, so rg
-      // itself does not clip the match count first) at ~300 chars each pushes
-      // total stdout past ~64KB — big enough to span multiple pipe 'data'
-      // events, not just past the 30k-char cap. grep.ts's retention check
-      // (`if (head.length < 24_000) head += s`) runs BEFORE appending, so a
-      // single stdout chunk under ~64KB (Node's default highWaterMark) lands
-      // entirely in `head` regardless of size, and `dropped` never flips —
-      // the same head-cap "dead zone" bash.ts's own comment describes fixing
-      // for itself. Sized to actually cross a chunk boundary, not just the cap.
+      // Grep content mode past the 24,000+6,000 retention window. Output must exceed ~64KB (under
+      // rg's --max-count 500): one stdout chunk smaller than that lands whole in `head` and
+      // `dropped` never flips.
       const grepFile = path.join(dir, 'grep-target.txt');
       fs.writeFileSync(grepFile, Array.from({ length: 480 }, (_, i) => `needle line ${i} ${'x'.repeat(280)}`).join('\n'));
       const grep = await GrepTool.execute({ pattern: 'needle', path: 'grep-target.txt', output_mode: 'content' }, ctx);
@@ -226,26 +174,14 @@ describe('every bounded tool declares its bounds', () => {
   }, 90_000);
 
   it('the Skill tool declares a static moreHint fallback for its unbounded SKILL.md body', () => {
-    // This is the test the corrected exemption comment above points at. Skill's
-    // execute() (skill.ts) still returns an unbounded SKILL.md body with no
-    // per-call `bounds` — a large skill file can still hit defineTool's
-    // pipeline cap. skill.ts:51 now supplies the STATIC fallback (types.ts
-    // NativeTool.moreHint) for exactly that case, naming only the `skill`
-    // param this schema actually has (the "no tool advises a parameter its
-    // own schema does not accept" guard below would fail the build otherwise).
-    // This was a deliberately-red pin before that fix landed; it is now a
-    // green regression guard, not a documented gap.
+    // A large SKILL.md can hit the pipeline cap, so Skill must keep its static moreHint.
     const tool = createSkillTool({ list: () => [{ id: 'x', description: 'd' }], load: () => { throw new Error('unused'); } });
     expect(tool.moreHint, 'Skill can exceed the pipeline cap (unbounded SKILL.md) and must keep declaring a static moreHint').toBeTruthy();
   });
 
   it('no tool advises a parameter its own schema does not accept', () => {
-    // The generalized form of the bug this whole branch exists to fix: the
-    // shared truncation string used to tell EVERY caller to "use
-    // offset/limit", which Bash and WebSearch do not accept, and two
-    // reviewing models followed it into a dead end. Covers `moreHint` too
-    // (Task 19's static fallback) — it is a user-visible advice string just
-    // like description/shortDescription, and can name a parameter on its own.
+    // Advice strings (moreHint too) must not name a parameter the tool's schema lacks, such as
+    // offset/limit for Bash.
     for (const tool of CORE_TOOLS) {
       // zod v4's ZodObject exposes `.shape` directly (the `_def.shape()`
       // accessor form was zod v3) — verified against the installed
@@ -263,12 +199,7 @@ describe('every bounded tool declares its bounds', () => {
 });
 
 // -----------------------------------------------------------------------
-// Guard (Task 19's own request): "Task 14's manifest guard asserts every
-// non-exempt tool declares [a static moreHint]." Separate from the
-// drove-past-cap tests above, which only exercise five tools directly — this
-// sweeps every CORE_TOOL so a future tool that CAN be capped but forgets its
-// static fallback fails here even before anyone constructs a case big enough
-// to trigger it.
+// Sweeps every CORE_TOOL for a static moreHint, beyond the few driven past the cap above.
 describe('every non-exempt CORE_TOOL declares a static moreHint', () => {
   it('reuses BOUNDS_EXEMPT: a tool that can never approach the cap needs no fallback for it', () => {
     for (const tool of CORE_TOOLS) {
@@ -281,16 +212,8 @@ describe('every non-exempt CORE_TOOL declares a static moreHint', () => {
 });
 
 // -----------------------------------------------------------------------
-// BLOCKER fix (2026-08-06): every guard above sweeps CORE_TOOLS — the
-// statically-registered set (index.ts). MCP-derived tools (mcp-tools.ts) are
-// NOT in that array; they are built at runtime, one per server, from
-// mcpToolsFor(). A guard that can structurally only see CORE_TOOLS cannot
-// catch a whole tool FAMILY shipping with no static moreHint — which is
-// exactly what happened here: MCP tools inherited the pipeline's default cap
-// with no fallback, so a big response from ANY MCP server hit composeNotice's
-// bare no-advice branch. This block exercises mcpToolsFor() directly so a
-// future regression (a moreHint accidentally dropped from mcp-tools.ts) fails
-// a test instead of shipping silently again.
+// MCP tools are built at runtime (mcpToolsFor), outside CORE_TOOLS, so the sweeps above
+// cannot see a missing moreHint there.
 describe('MCP-derived tools declare a static moreHint too (structural gap the CORE_TOOLS sweep above cannot see)', () => {
   function fakeServer(toolNames: string[]) {
     return {
@@ -310,10 +233,7 @@ describe('MCP-derived tools declare a static moreHint too (structural gap the CO
   });
 
   it('the MCP static hint never guesses a parameter name — the arguments belong to the SERVER schema, not this file', () => {
-    // Same failure mode the CORE_TOOLS guard checks for offset/limit, applied
-    // to MCP tools' own vocabulary risk: mcp-tools.ts never validates
-    // `rawInputSchema` (it is passthrough), so a hint that named a specific
-    // parameter would be a guess this file cannot back up.
+    // mcp-tools.ts passes schemas through unvalidated, so its hint must name no parameter.
     const tools = mcpToolsFor(fakeServer(['search_threads']));
     for (const tool of tools) {
       expect(tool.moreHint).not.toMatch(/\boffset\b|\blimit\b/);
@@ -322,17 +242,9 @@ describe('MCP-derived tools declare a static moreHint too (structural gap the CO
 });
 
 // -----------------------------------------------------------------------
-// Ledger D-2 (2026-08-26 native-tools investigation): every NATIVE tool's
-// input schema must REJECT unknown parameters. Before this, all of them were
-// plain z.object() — a model trained on Claude Code that sent `Grep {pattern,
-// "-i": true}` got a case-SENSITIVE search and no error, because zod dropped
-// the key it did not recognize. This sweep covers the static CORE_TOOLS and
-// the three runtime-attached tools (Skill, Task, ModelSearch), which
-// CORE_TOOLS can structurally never see. MCP tools are the deliberate
-// exception: their schema is `z.object({}).passthrough()` because the SERVER
-// is the authority on its own arguments (mcp-tools.ts), so they are pinned
-// as NOT strict here — a future "make everything strict" sweep must not
-// break every MCP server.
+// Native tool schemas REJECT unknown parameters (zod would silently drop them), including
+// Skill, Task and ModelSearch. MCP tools are deliberately passthrough: the server is the
+// authority.
 describe('native tool schemas reject unknown parameters (D-2)', () => {
   const runtimeTools = [
     createSkillTool({ list: () => [{ id: 'x', description: 'd' }], load: () => { throw new Error('unused'); } }),

@@ -8,7 +8,9 @@ import path from 'path';
 vi.mock('../src/main/logger', () => ({ log: vi.fn() }));
 import { persistPathToShellProfiles } from '../src/main/prerequisite-installer';
 
-describe('persistPathToShellProfiles', () => {
+// WHY: persistPathToShellProfiles is a deliberate no-op on Windows (no POSIX shell
+// profiles there), so every case below would fail on the Windows CI shard.
+describe.skipIf(process.platform === 'win32')('persistPathToShellProfiles', () => {
   let home: string;
   const origShell = process.env.SHELL;
   const origHome = process.env.HOME;
@@ -30,7 +32,9 @@ describe('persistPathToShellProfiles', () => {
     persistPathToShellProfiles('/x/bin');
     expect(has('.bash_profile')).toBe(false);
     expect(has('.bashrc')).toBe(false);
-    expect(has('.zshrc')).toBe(false);
+    // WHY: macOS counts as a zsh machine whatever $SHELL says (zsh is its default),
+    // so the app creates ~/.zshrc there on purpose; elsewhere a bash user gets none.
+    if (process.platform !== 'darwin') expect(has('.zshrc')).toBe(false);
     expect(read('.profile')).toContain('/x/bin');
   });
 

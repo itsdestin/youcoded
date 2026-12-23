@@ -1,15 +1,10 @@
-// Card #236 (round 2 Q-dot "red"): is any connected sign-in expired? Feeds the
-// Settings gear's red dot.
-//
-// WHY when it reads (Destin, 2026-09-14 Q-check-when): "on app open and when a
-// message fails. dont need the every 30 min check". So: once when the window opens,
-// again whenever a sign-in finishes (the dot must clear itself), and again when a
-// reply comes back "sign-in failed" (`recheckExpiredSignIns`). No timer.
+// Is any connected sign-in expired (the gear's red dot)? Read on app open, when a sign-in finishes and when a reply fails
+// with "sign-in failed". No timer, by design.
 import { useEffect, useState } from 'react';
 import { useSignInPhase } from '../state/provider-sign-in-store';
 
 const recheckers = new Set<() => void>();
-/** Ask again — called when a reply comes back "sign-in failed". */
+/** Call when a reply comes back "sign-in failed". */
 export function recheckExpiredSignIns(): void { for (const r of recheckers) r(); }
 
 export function useExpiredSignIns(): boolean {
@@ -24,8 +19,8 @@ export function useExpiredSignIns(): boolean {
   }, []);
   useEffect(() => {
     let alive = true;
-    const api = (window as any).claude;
-    // Each answer is optional: a surface without a channel says nothing, never "expired".
+    const api = window.claude;
+    // A missing channel says nothing, never "expired".
     void Promise.all([
       Promise.resolve(api?.claudeCode?.status?.(nonce > 0 ? { refresh: true } : undefined)).catch(() => null),
       api?.chatgpt?.supported === true ? Promise.resolve(api.chatgpt.status()).catch(() => null) : null,

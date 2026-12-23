@@ -103,8 +103,8 @@ describe('a device with nobody paired is its own set', () => {
   }, 180_000);
 });
 
-describe('a set of one joins another set the ordinary way (no second question), its chats come along once each', () => {
-  it('X alone with three chats enters the code of a two-device set (A+C): X is not asked, and every chat is listed exactly once on all three devices, with every line', async () => {
+describe('a set of one joins another set the ordinary way, its chats come along once each', () => {
+  it('X alone with three chats enters the code of a two-device set (A+C): X confirms the number, and every chat is listed exactly once on all three devices, with every line', async () => {
     J = await new JoinWorld().init();
     await J.boot('A'); await J.boot('C'); await J.boot('X', { setOfOne: true });
     await J.makeSet('A', 'C');
@@ -116,7 +116,7 @@ describe('a set of one joins another set the ordinary way (no second question), 
     expect(J.get('X').isSetOfOne()).toBe(true);
     let asked = false;
     await J.pair('A', 'X', { onJoinPrompt: () => { asked = true; } });
-    expect(asked).toBe(false);
+    expect(asked).toBe(true);
     const want = IDS.map((id) => `claude-code:${id}`).sort();
     await until(async () => { for (const n of ['A', 'C', 'X']) { const s = await summarize(J!.get(n)); if (Object.keys(s).sort().join() !== want.join() || Object.values(s).some((v) => v.lines === 0)) return false; } return true; }, 'all three list all four chats with their lines', 90_000);
     for (const n of ['A', 'C', 'X']) for (const v of Object.values(await summarize(J.get(n)))) expect(v.logical).toBe(1);

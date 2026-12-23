@@ -8,7 +8,7 @@ import { SessionStore } from '../src/main/harness/session-store';
 import { NativeSessionHost } from '../src/main/harness/native-session-host';
 import { sizesOf, growth } from './helpers/leak-probe';
 
-// R-4 phase 0/2: the native chat engine holds 21 per-chat lists; this opens and closes 50 chats with a helper report waiting.
+// The engine's per-chat lists: opens and closes 50 chats with a helper report waiting.
 describe('native host per-chat memory', () => {
   let root = ''; let host: NativeSessionHost | undefined;
   afterEach(async () => { await host?.destroyAll(); vi.restoreAllMocks(); if (root) fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); });
@@ -22,7 +22,7 @@ describe('native host per-chat memory', () => {
     for (let i = 0; i < 50; i++) {
       const id = `chat-${i}`;
       await host.create({ sessionId: id, cwd: root, binding: { providerId: 'openrouter', modelId: 'offline-mock' } });
-      h.pendingDeliveryParents.add(id); // a finished helper's report is waiting for this chat
+      h.deliveries.pendingDeliveryParents.add(id); // a finished helper's report is waiting for this chat
       await host.destroy(id);
     }
     const grew = growth(before, sizesOf('host', h));

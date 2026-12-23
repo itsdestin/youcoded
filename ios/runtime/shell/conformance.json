@@ -1,0 +1,361 @@
+[
+ {
+  "cmd": "echo hello",
+  "out": "hello\n",
+  "errEmpty": true
+ },
+ {
+  "cmd": "printf 'b\\na\\nc\\n' > s.txt; sort s.txt | head -2",
+  "out": "a\nb\n"
+ },
+ {
+  "cmd": "printf 'b\\na\\nc\\n' > s2.txt; wc -l < s2.txt",
+  "out": "3\n"
+ },
+ {
+  "cmd": "printf 'b\\na\\nc\\n' > s3.txt; grep -c a s3.txt; sed -n '2p' s3.txt; awk '{print toupper($0)}' s3.txt | tail -1",
+  "out": "1\na\nC\n"
+ },
+ {
+  "cmd": "echo '{\"a\":[1,2,3]}' | jq '.a | add'",
+  "out": "6\n"
+ },
+ {
+  "cmd": "mkdir -p d/e && touch d/e/f && find d -type f",
+  "out": "d/e/f\n"
+ },
+ {
+  "cmd": "mkdir -p cd1 && cd cd1 && pwd",
+  "outRe": "/work/cd1\\n$"
+ },
+ {
+  "cmd": "echo x > c1.txt; cp c1.txt c2.txt && diff c1.txt c2.txt; echo rc=$?",
+  "out": "rc=0\n"
+ },
+ {
+  "cmd": "echo x > tarme.txt; tar czf a.tgz tarme.txt && tar tzf a.tgz",
+  "out": "tarme.txt\n"
+ },
+ {
+  "cmd": "echo abc | base64",
+  "out": "YWJjCg==\n"
+ },
+ {
+  "cmd": "echo -n abc | sha256sum | cut -d' ' -f1",
+  "out": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n"
+ },
+ {
+  "cmd": "echo $((2+3*4))",
+  "out": "14\n"
+ },
+ {
+  "cmd": "x=5; [ $x -gt 3 ] && echo big",
+  "out": "big\n"
+ },
+ {
+  "cmd": "seq 1 5 | xargs echo",
+  "out": "1 2 3 4 5\n"
+ },
+ {
+  "cmd": "false || echo recovered",
+  "out": "recovered\n"
+ },
+ {
+  "cmd": "cd /nonexistent; echo rc=$?",
+  "out": "rc=1\n",
+  "errRe": "No such file or directory"
+ },
+ {
+  "cmd": "ls -1 d",
+  "out": "e\n"
+ },
+ {
+  "cmd": "printf 'a,b\\n1,2\\n' > t.csv; cut -d, -f2 t.csv | tail -1",
+  "out": "2\n"
+ },
+ {
+  "cmd": "mkdir -p lnk && echo y > lnk/real && ln -s real lnk/alias && cat lnk/alias",
+  "out": "y\n"
+ },
+ {
+  "cmd": "test -d \"$HOME\" && echo home-ok; test -d \"$TMPDIR\" && echo tmp-ok; echo $USER",
+  "out": "home-ok\ntmp-ok\nmobile\n"
+ },
+ {
+  "cmd": "echo n=$(env | grep -c -e TOKEN -e SECRET -e API_KEY)",
+  "out": "n=0\n"
+ },
+ {
+  "cmd": "python3 -c 'print(1)'; echo rc=$?",
+  "out": "rc=1\n",
+  "errRe": "the page could not be reached",
+  "noApp": true
+ },
+ {
+  "cmd": "npm install; echo rc=$?",
+  "out": "rc=127\n",
+  "errRe": "npm is not available on this iPhone: packages cannot be installed"
+ },
+ {
+  "cmd": "sudo ls; echo rc=$?",
+  "out": "rc=127\n",
+  "errRe": "cannot be used here"
+ },
+ {
+  "cmd": "command -v npm npx sqlite3 sudo js-exec; echo rc=$?",
+  "out": "rc=1\n"
+ },
+ {
+  "cmd": "which npm || echo none; which sqlite3 || echo none",
+  "out": "none\nnone\n"
+ },
+ {
+  "cmd": "type -t ruby || echo absent",
+  "out": "absent\n"
+ },
+ {
+  "cmd": "command -v ls cat grep jq tar curl git | wc -l",
+  "out": "7\n"
+ },
+ {
+  "cmd": "cat .netrc; echo rc=$?",
+  "out": "rc=1\n",
+  "errRe": "No such file or directory"
+ },
+ {
+  "cmd": "cat sub/id_rsa; echo rc=$?",
+  "out": "rc=1\n"
+ },
+ {
+  "cmd": "ls -a | grep -c netrc; ls sub | wc -l",
+  "out": "0\n0\n"
+ },
+ {
+  "cmd": "[ -e .netrc ] && echo yes || echo no",
+  "out": "no\n"
+ },
+ {
+  "cmd": "ln -s .netrc cred-link; cat cred-link; echo rc=$?",
+  "out": "rc=1\n"
+ },
+ {
+  "cmd": "cp .netrc stolen; echo rc=$?; ls stolen 2>&1 | grep -c stolen",
+  "outRe": "^rc=1\\n",
+  "errRe": "No such file or directory"
+ },
+ {
+  "cmd": "cp -r . ../work-copy; ls -a ../work-copy | grep -c -e netrc -e stolen; ls ../work-copy/sub | wc -l",
+  "out": "0\n0\n"
+ },
+ {
+  "cmd": "grep -r TOPSECRET . | wc -l",
+  "out": "0\n"
+ },
+ {
+  "cmd": "echo overwritten > .netrc; echo rc=$?",
+  "out": "rc=1\n"
+ },
+ {
+  "cmd": "git init -q g1 && cd g1 && echo a > a && git add a && git commit -qm one && git log --oneline | wc -l",
+  "out": "1\n"
+ },
+ {
+  "cmd": "git init -q g2; cd g2; echo a > a; git add a; git commit -qm one; git branch -q b; git checkout -q b; echo c >> a; git commit -qam two; git checkout -q main; git merge -q b; git log --oneline | wc -l",
+  "out": "2\n"
+ },
+ {
+  "cmd": "git init -q g3; cd g3; echo a > a; git add a; git commit -qm one; echo d >> a; git status -s; git diff --stat | tail -1",
+  "out": " M a\n 1 file changed, 1 insertion(+)\n"
+ },
+ {
+  "cmd": "git init -q g4; cd g4; echo a > a; git add a; git commit -qm one; touch .git/sharedindex.deadbeef; git status; echo rc=$?; cd ..; git -C g4 log; echo rc=$?",
+  "out": "rc=1\nrc=1\n",
+  "errRe": "index file is in a format"
+ },
+ {
+  "cmd": "git init -q g5; cd g5; echo a > a; git add a; git commit -qm one; head -c 4 .git/index > ../g5.idx; printf '\\000\\000\\000\\003' >> ../g5.idx; tail -c +9 .git/index >> ../g5.idx; cp ../g5.idx .git/index; git status; echo rc=$?; cd ..; git -C g5 -C . log; echo rc=$?",
+  "out": "rc=1\nrc=1\n",
+  "errRe": "index file is in a format"
+ },
+ {
+  "cmd": "git foo; echo rc=$?",
+  "out": "rc=1\n",
+  "errRe": "not"
+ },
+ {
+  "cmd": "i=0; while [ $i -lt 110000 ]; do i=$((i+1)); done; echo $i",
+  "out": "110000\n"
+ },
+ {
+  "cmd": "ifconfig",
+  "outRe": "inet 127\\.0\\.0\\.1"
+ },
+ {
+  "cmd": "ip addr | grep -c inet",
+  "outRe": "^[1-9]"
+ },
+ {
+  "cmd": "ip route",
+  "code": 1,
+  "errRe": "routing table"
+ },
+ {
+  "cmd": "nc -z -w 1 127.0.0.1 1",
+  "code": 1,
+  "errRe": "port 1: (closed|no answer)"
+ },
+ {
+  "cmd": "nc 127.0.0.1 80",
+  "code": 2,
+  "errRe": "usage: nc -z"
+ },
+ {
+  "cmd": "ping -c 2 127.0.0.1",
+  "outRe": "2 packets transmitted, 2 received"
+ },
+ {
+  "cmd": "ping",
+  "code": 2,
+  "errRe": "usage: ping"
+ },
+ {
+  "cmd": "nslookup localhost",
+  "outRe": "localhost has (IPv6 )?address"
+ },
+ {
+  "cmd": "netscan | head -1",
+  "outRe": "^Devices on this Wi-Fi network"
+ },
+ {
+  "cmd": "which netscan arp ping nslookup dig host ifconfig ip nc | wc -l",
+  "outRe": "^\\s*9"
+ },
+ {
+  "cmd": "which node",
+  "outRe": "node"
+ },
+ {
+  "cmd": "node -p '6*7'",
+  "out": "42\n"
+ },
+ {
+  "cmd": "echo 'console.log(\"from a file\", process.argv[2])' > t.js; node t.js arg1",
+  "out": "from a file arg1\n"
+ },
+ {
+  "cmd": "mkdir -p d && cd d && node -e 'require(\"fs\").writeFileSync(\"rel.txt\",\"héllo\"); console.log(process.cwd().endsWith(\"/d\"))' && cat rel.txt",
+  "out": "true\nhéllo"
+ },
+ {
+  "cmd": "printf 'a\\nb\\nc\\n' | node -e 'console.log(require(\"fs\").readFileSync(0,\"utf8\").trim().split(\"\\n\").length)'",
+  "out": "3\n"
+ },
+ {
+  "cmd": "echo '{\"n\":2}' | node -e 'let s=\"\";process.stdin.on(\"data\",d=>s+=d).on(\"end\",()=>console.log(JSON.parse(s).n+1))'",
+  "out": "3\n"
+ },
+ {
+  "cmd": "echo 'import os from \"node:os\"; console.log(typeof os.cpus, typeof fetch)' > m.mjs; node m.mjs",
+  "out": "function function\n"
+ },
+ {
+  "cmd": "node -e 'process.exit(7)'; echo rc=$?",
+  "out": "rc=7\n"
+ },
+ {
+  "cmd": "node -e 'throw new Error(\"boom\")'; echo rc=$?",
+  "out": "rc=1\n",
+  "errRe": "Error: boom"
+ },
+ {
+  "cmd": "node -e 'try{require(\"fs\").readFileSync(\"/etc/hosts\")}catch(e){console.log(e.code)}'",
+  "out": "ENOENT\n"
+ },
+ {
+  "cmd": "node -e 'try{require(\"fs\").readFileSync(process.env.HOME+\"/work/.netrc\")}catch(e){console.log(e.code)}'",
+  "out": "ENOENT\n"
+ },
+ {
+  "cmd": "node -e 'console.log(Object.keys(process.env).sort().join(\",\"))'",
+  "out": "HOME,LANG,NO_COLOR,PATH,SHELL,TMPDIR,USER\n"
+ },
+ {
+  "cmd": "node nope.js; echo rc=$?",
+  "out": "rc=1\n",
+  "errRe": "cannot find the file nope.js"
+ },
+ {
+  "cmd": "node -e 'console.log(require(\"zlib\").gunzipSync(require(\"zlib\").gzipSync(\"zip ok\")).toString(), require(\"crypto\").createHash(\"sha256\").update(\"a\").digest(\"hex\").slice(0,8))'",
+  "out": "zip ok ca978112\n"
+ },
+ {
+  "cmd": "mkdir -p z/in/sub && echo héllo > z/in/a.txt && echo two > z/in/sub/b.txt && cd z && zip -rq pack.zip in && unzip -l pack.zip | tail -1",
+  "out": "2 files\n"
+ },
+ {
+  "cmd": "cd z && unzip -q pack.zip -d out && cat out/in/a.txt out/in/sub/b.txt",
+  "out": "héllo\ntwo\n"
+ },
+ {
+  "cmd": "cd z && unzip pack.zip -d out; echo rc=$?",
+  "outRe": "kept the existing in/a.txt[\\s\\S]*rc=1"
+ },
+ {
+  "cmd": "cd z && echo new > in/a.txt && zip -q pack.zip in/a.txt && unzip -oq pack.zip -d out && cat out/in/a.txt",
+  "out": "new\n"
+ },
+ {
+  "cmd": "echo notzip > bad.zip; unzip bad.zip; echo rc=$?",
+  "out": "rc=9\n",
+  "errRe": "not a zip file"
+ },
+ {
+  "cmd": "cd z && zip -q s.zip ../.netrc; echo rc=$?",
+  "out": "rc=1\n",
+  "errRe": "no such file"
+ },
+ {
+  "cmd": "which python python3 | wc -l",
+  "outRe": "^\\s*2"
+ },
+ {
+  "cmd": "python3 --version",
+  "outRe": "Pyodide"
+ },
+ {
+  "cmd": "pip install requests; echo rc=$?",
+  "out": "rc=1\n",
+  "errRe": "fetched by itself when a program imports it"
+ },
+ {
+  "cmd": "python3 -c 'print(6*7)'",
+  "out": "42\n",
+  "needsApp": true
+ },
+ {
+  "cmd": "mkdir -p py && cd py && echo héllo > in.txt && printf 'import sys\\nprint(open(\"in.txt\").read().strip().upper(), sys.argv[1])\\nopen(\"out.txt\",\"w\").write(\"made\")\\n' > s.py && python s.py arg && cat out.txt",
+  "out": "HÉLLO arg\nmade",
+  "needsApp": true
+ },
+ {
+  "cmd": "printf 'a b c\\n' | python3 -c 'import sys; print(len(sys.stdin.read().split()))'",
+  "out": "3\n",
+  "needsApp": true
+ },
+ {
+  "cmd": "python3 -c 'import sys; sys.exit(5)'; echo rc=$?",
+  "out": "rc=5\n",
+  "needsApp": true
+ },
+ {
+  "cmd": "python3 -c 'raise ValueError(\"boom\")'; echo rc=$?",
+  "out": "rc=1\n",
+  "errRe": "ValueError: boom",
+  "needsApp": true
+ },
+ {
+  "cmd": "mkdir -p pydb && cd pydb && python3 -c 'import sqlite3; c=sqlite3.connect(\"t.db\"); c.execute(\"create table t(x)\"); c.execute(\"insert into t values (41)\"); c.commit(); print(c.execute(\"select x+1 from t\").fetchone()[0])' && ls t.db",
+  "out": "42\nt.db\n",
+  "needsApp": true
+ }
+]

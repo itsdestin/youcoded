@@ -4,16 +4,9 @@ import { join } from 'path';
 import { RENDERER, readSource } from './helpers/guard-scope';
 import { applyThemeToDom } from '../src/renderer/themes/theme-engine';
 
-// THE BUG (Destin, 2026-09-18): "switching tabs feels weird because the blur/glass
-// effect isn't present at the beginning of the animation, then pops-in right as
-// the animation ends".
-//
-// The arrival faded the conversation's WRAPPER. An ancestor with opacity < 1 is a
-// backdrop root, and a bubble's backdrop-filter cannot sample past one — so the
-// glass was off for the whole fade. The fix has two halves in two languages, which
-// is why this is a test and not an ast-grep rule: theme-engine.ts stamps
-// `data-bubble-glass` exactly when bubbles are frosted, and motion.css keys a
-// glass-safe arrival off it. Either half drifting alone brings the bug back.
+// A wrapper with opacity < 1 is a backdrop root, so bubbles' backdrop-filter goes off for
+// a fading arrival. The fix spans two languages: theme-engine.ts stamps `data-bubble-glass`
+// and motion.css keys a glass-safe arrival off it.
 
 const minimalTheme = {
   name: 'Test Theme', slug: 'test-theme', dark: false,

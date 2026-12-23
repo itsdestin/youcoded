@@ -1,30 +1,15 @@
 import { fingerSized } from '../device';
 import { getWatchState } from '../state/watch-state';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, TextInput } from './ui';
 import { usePlanMenu, nextTerminalUpdate } from '../hooks/usePlanMenu';
 import { getVisibleScreenText } from '../hooks/terminal-registry';
 import { feedbackOption, type PlanMenu } from '../parser/plan-menu-parser';
 import { answerPlanMenu, sanitizeFeedback, PLAN_TIMING, type PlanAnswer, type PlanAnswerFailure } from '../state/plan-menu-driver';
 
-// --- ExitPlanMode approval card ---
-//
-// WHY this replaced the old four fixed buttons (2026-09-23): Claude Code's plan
-// menu is not fixed. Its rows change with settings and session modes ("Yes,
-// clear context …" first when that setting is on; "Yes, and switch to BYPASS
-// PERMISSIONS …" when bypass is available; an Ultraplan row), and its last row
-// is a TEXT BOX, not a button. The old card sent "down-arrow × position, then
-// Enter" for four assumed rows, so "No, refine plan" could land on "Yes,
-// manually approve edits" and approve the plan.
-//
-// Now every button is one of the rows Claude Code is actually showing, in its
-// own words (plan-menu-parser.ts), and answering types that row's printed
-// number after re-checking the screen (plan-menu-driver.ts). If the menu can't
-// be read with certainty the card shows NO buttons and says to answer in the
-// terminal view — it never guesses and never falls back to a default.
+// ExitPlanMode approval card. Claude Code's plan menu is not fixed, so each button is a row it is actually showing;
+// answering types that row's number after re-checking the screen. An unreadable menu shows NO buttons: never guess.
 
-/** How long the options may stay unreadable before the card stops waiting and
- *  says so. Covers Claude Code's first paint and brief redraws. */
 const READ_GRACE_MS = 1500;
 
 const FAILURE_COPY: Record<PlanAnswerFailure, string> = {
@@ -35,9 +20,7 @@ const FAILURE_COPY: Record<PlanAnswerFailure, string> = {
   'text-mismatch': "YouCoded couldn't confirm your feedback reached Claude Code, so it wasn't sent. Check terminal view — your text may be waiting in the feedback box there.",
 };
 
-// Status colours, the same carve-out the permission buttons use (ToolCard.tsx,
-// spec §11 change 61): approve reads green, a "No" row red, anything else blue.
-// The colour follows Claude Code's own wording, since the rows are not fixed.
+// Colour follows Claude Code's wording: approve green, "No" red, else blue.
 const CHOICE_STYLES = {
   accept: 'bg-green-600/60 hover:bg-green-600/80 text-green-100',
   reject: 'bg-red-600/60 hover:bg-red-600/80 text-red-100',
@@ -61,8 +44,6 @@ export function PlanApprovalCard({ sessionId, onAnswered, requestId }: {
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
 
-  // Keep showing the last good menu through brief unreadable frames (redraws),
-  // and only give up after READ_GRACE_MS of no good read.
   const [menu, setMenu] = useState<PlanMenu | null>(read.status === 'ready' ? read.menu : null);
   const [gaveUp, setGaveUp] = useState(false);
   useEffect(() => {
@@ -77,11 +58,7 @@ export function PlanApprovalCard({ sessionId, onAnswered, requestId }: {
 
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
-  // The LATEST onAnswered, not the one captured at click time: while the keys
-  // are being typed the card can change under us — Claude Code kills the hook
-  // on Esc or clear-context, so the card becomes a kept card with no request
-  // id, or its placeholder id is swapped for the real one. The completion must
-  // settle whatever the card is NOW (review 2026-09-23, F5).
+  // The LATEST onAnswered: the card can change under us while keys are typed (hook killed, request id swapped).
   const onAnsweredRef = useRef(onAnswered);
   onAnsweredRef.current = onAnswered;
 
@@ -99,8 +76,7 @@ export function PlanApprovalCard({ sessionId, onAnswered, requestId }: {
     }
     const res = await answerPlanMenu(shown.signature, a, {
       read: () => getVisibleScreenText(sessionId),
-      // A deliberate menu-driving write: it must NOT go through pty-input-gate
-      // (driving this menu is its whole purpose — see that module's header).
+      // Deliberately bypasses pty-input-gate: driving this menu is its purpose.
       write: (d) => window.claude.session.sendInput(sessionId, d),
       settle: (ms) => nextTerminalUpdate(sessionId, ms),
       now: () => Date.now(),
@@ -108,7 +84,7 @@ export function PlanApprovalCard({ sessionId, onAnswered, requestId }: {
     if (!mounted.current) return;
     if (res.ok) {
       onAnsweredRef.current();
-      return; // the card is about to be replaced by the running tool
+      return;
     }
     setSending(false);
     setError(FAILURE_COPY[res.reason]);
@@ -152,8 +128,7 @@ export function PlanApprovalCard({ sessionId, onAnswered, requestId }: {
           ))}
         </div>
       )}
-      {/* Claude Code's free-text row: its placeholder is the box's placeholder,
-          and sending types the text into that row and presses Enter there. */}
+      {/* Claude Code's free-text row. */}
       <div className="flex items-center gap-2">
         <TextInput
           size="sm"
@@ -171,9 +146,7 @@ export function PlanApprovalCard({ sessionId, onAnswered, requestId }: {
         </Button>
       </div>
       <div className="flex items-center gap-2">
-        {/* Esc: Claude Code's own cancel. It has no row in the menu, so the label
-            borrows Claude Code's words for the result ("The user doesn't want to
-            proceed…" is what Claude is told). */}
+        {/* Esc, Claude Code's own cancel; it has no menu row. */}
         <Button variant="ghost" size="sm" disabled={sending} onClick={() => void answer(menu, { kind: 'reject' })}>
           Don&apos;t proceed
         </Button>

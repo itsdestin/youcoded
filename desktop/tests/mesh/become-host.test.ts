@@ -8,9 +8,6 @@ import { FaultFs, InjectedCrash } from './support/store/fault-fs';
 import { realFs } from '../../src/main/mesh/store/fsio';
 import type { BesideInfo } from '../../src/main/mesh/become-host';
 import { serviceWorld } from './service-world';
-import { ControlLog } from '../../src/main/mesh/control';
-import { Replicator } from '../../src/main/mesh/replicator/replicator';
-import { vi } from 'vitest';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); memo.clear(); });
@@ -23,7 +20,6 @@ const once = (k: string, f: () => Buffer[]): Buffer[] => { if (!memo.has(k)) mem
 const done = (n: number): Buffer[] => once(`d${n}`, () => [cc.user(`question ${n}`, { sessionId: SESSION }), cc.block(`h${n}`, 'end_turn', 'text', { sessionId: SESSION }), cc.turnDuration()]);
 const unfinished = (n: number): Buffer[] => once(`u${n}`, () => [cc.user(`half ${n}`, { sessionId: SESSION }), cc.block(`u${n}`, 'tool_use', 'tool_use', { sessionId: SESSION })]);
 const fileOf = (d: Dev): string => { const dir = path.join(d.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true }); return path.join(dir, `${SESSION}.jsonl`); };
-import { chatFacts } from '../../src/main/mesh/chat-facts';
 const rowOf = async (d: Dev) => (await d.svc.chats()).find((r) => r.chatId === CHAT);
 const hexOf = (d: Dev): string => d.svc.status().deviceId;
 const cat = (b: Buffer[]): Buffer => Buffer.concat(b);

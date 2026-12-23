@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// Where Office shows up, and what the Office page says when it cannot run (design §5; R28).
-// The office namespace exists on desktop, the remote browser and the phone alike, so every
-// entry point waits for the desktop's own "available" answer — and the Office page says so
-// plainly when there is none.
+// Where Office shows up and what its page says when it cannot run. The office namespace exists on
+// desktop, remote browser and phone alike, so every entry point waits for the desktop's "available".
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
@@ -222,8 +220,7 @@ describe('Office entry points', () => {
     await waitFor(() => expect(result.current).toBeNull());
   });
 
-  // Final review, finding 1: main only translates docx/xlsx/pptx, so an older .doc must keep
-  // the default-app button and must not offer an Edit that ends in a refusal.
+  // main only translates docx/xlsx/pptx, so an old .doc keeps the default-app button and offers no Edit.
   it('leave an old .doc its default-app button and offer no Office edit for it', async () => {
     const status = vi.fn(async () => READY);
     (window as unknown as { claude: unknown }).claude = {

@@ -45,7 +45,7 @@ describe('copy a chat\'s project through two real services', () => {
   it('B asks, the project arrives, sync is on for it, and edits go both ways', async () => {
     fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n'); fs.writeFileSync(path.join(folderA, '.env'), 'SECRET=1');
     const { A, B } = await setup();
-    const pa = await A.svc.shareFolder(folderA);
+    await A.svc.shareFolder(folderA);
     expect(A.svc.projectShared(folderA)).toBe(true);
     const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
     const facts = await settle(B.svc.fetchProjectFacts(CHAT), 'the answer to the confirmation');
@@ -118,7 +118,7 @@ describe('copy a chat\'s project through two real services', () => {
     expect(events.find((e) => e.type === 'failed')).toBeUndefined();
     expect(A.svc.projectShared(folderA)).toBe(true); expect(B.svc.projectShared(dest)).toBe(true);   // both devices have it registered now
     expect(fs.readFileSync(path.join(dest, 'a.txt'), 'utf8')).toBe('from A\n');
-    const pa = A.svc.sharedProject(folderA)!; const pb = B.svc.sharedProject(dest)!;
+     
     fs.writeFileSync(path.join(folderA, 'later.txt'), 'edit on A\n');
     await live(() => fs.existsSync(path.join(dest, 'later.txt')), 'a later edit on A reaches B');
     fs.writeFileSync(path.join(dest, 'back.txt'), 'edit on B\n');

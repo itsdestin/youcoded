@@ -49,10 +49,7 @@ describe('admin-command floor: sudo asks, whatever shape it hides in', () => {
   });
 });
 
-// Review T1-1: a heredoc BODY is text fed to a command, not a command — the
-// missing splitHeredocs() call read a body's first line as a second top-level
-// shell command, so a harmless script mentioning one of the five words on its
-// own line got asked (or, worse, silently refused with no card at all).
+// A heredoc BODY is text fed to a command, not a command.
 describe('admin-command floor: heredoc bodies are text, not commands', () => {
   it('a heredoc body mentioning sudo is NOT flagged when the feeder only writes it', () => {
     expect(adminCommandVerdict('cat <<EOF\nsudo x\nEOF')).toBeNull();
@@ -83,18 +80,13 @@ describe('admin-command floor: doas/su/pkexec/run0 refuse outright', () => {
     expect(adminCommandVerdict(cmd)).toEqual({ kind: 'refuse', word });
   });
 
-  // The known limit of a floor that reads shell syntax, not a sandbox
-  // (admin-password design §4): an interpreter's inline call to execvp still
-  // reaches polkit. Documented here so the gap is not silently "fixed" by
-  // reading it as an accidental pass.
+  // Known limit (a floor reading shell syntax, not a sandbox): an interpreter's execvp still reaches polkit.
   it('does not look inside an interpreter one-liner (documented limit)', () => {
     expect(adminCommandVerdict('python3 -c "import os; os.execvp(\'pkexec\', [\'pkexec\', \'x\'])"')).toBeNull();
   });
 });
 
-// The re-review's everyday sweep (2026-09-23, tests/fixtures/everyday-shell-commands.txt):
-// real commands a developer types daily, none of which name sudo/doas/su/pkexec/run0
-// as their actual command. Confirms the floor stays quiet on all of them.
+// Everyday developer commands that name no sudo/doas/su/pkexec/run0 as their command stay quiet.
 describe('everyday commands never trip the admin floor', () => {
   const fixture = fs.readFileSync(fileURLToPath(new URL('./fixtures/everyday-shell-commands.txt', import.meta.url)), 'utf8');
   const commands = fixture.split('\n@@\n').map((c) => c.replace(/\n$/, '')).filter(Boolean);
@@ -181,7 +173,7 @@ describe('visibleSudoLines: sudo argv with sudo and its own options stripped', (
     expect(visibleSudoLines('doas apt update')).toEqual([]);
   });
 
-  // Same two fixes as adminCommandVerdict, kept symmetric (review T1-1/T1-2).
+  // visibleSudoLines follows the same rules as adminCommandVerdict.
   it('finds a sudo line inside find -exec', () => {
     // WHY the explicit linux ctx: `\;` is a POSIX escape. Without a ctx the
     // tokenizer follows the HOST platform (below), so on a Windows runner the
@@ -197,15 +189,8 @@ describe('visibleSudoLines: sudo argv with sudo and its own options stripped', (
     expect(visibleSudoLines('bash <<EOF\nsudo apt update\nEOF')).toEqual([['apt', 'update']]);
   });
 
-  // Code review F3: visibleSudoLines used to hardcode POSIX tokenizing
-  // (`tokenize(text, true)`) regardless of platform, while
-  // adminCommandVerdict already read the SAME command text under the
-  // platform-aware rule. A backslash is an ESCAPE on POSIX but a literal
-  // character on Windows, so `apt\ update` splits into one word on POSIX
-  // (the space is escaped) and two on Windows (it isn't) — before the fix,
-  // visibleSudoLines would have returned the POSIX split even under a
-  // win32 ctx, silently disagreeing with adminCommandVerdict's own
-  // platform-aware read of the identical text.
+  // visibleSudoLines must tokenize by the same platform rule as adminCommandVerdict: a backslash escapes on
+  // POSIX and is literal on Windows.
   it('tokenizes with the SAME platform rule as adminCommandVerdict, given the same ctx (F3)', () => {
     const command = 'sudo apt\\ update';
     const win = { platform: 'win32' as const };
@@ -221,11 +206,8 @@ describe('visibleSudoLines: sudo argv with sudo and its own options stripped', (
   });
 });
 
-// admin-password-service.ts (design §2.4/§3 item 5): the up-front/mid-command
-// card's command text, built from a REAL sudo process's own argv (already
-// read from /proc/<sudo>/cmdline) rather than parsed shell text — the same
-// option-stripping rule as visibleSudoLines above, applied to a plain argv
-// array instead.
+// The card's command text comes from a real sudo's argv (/proc/<sudo>/cmdline), with the same option
+// stripping as visibleSudoLines.
 describe('displayCommandFromSudoArgv', () => {
   it('strips sudo itself (by basename) and joins the rest with spaces', () => {
     expect(displayCommandFromSudoArgv(['sudo', 'apt', 'update'])).toBe('apt update');

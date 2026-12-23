@@ -1,20 +1,8 @@
 /**
- * First-party default buddy (spec §3.6) — the capsule character in the
- * approved 2.5D-soft skin, ported from wecoded-themes/mascots/skins/
- * 2-5d-soft.svg. Ships as a rig so every user gets the full experience
- * (trailing limbs, eight faces, peek hands) out of the box, and doubles as
- * the rig contract's reference implementation.
- *
- * Tinting: body/limbs use var(--default-mascot-body), face/sockets var(--default-mascot-face)
- * (default-mascot-paint owns the Light/Crème art palette; other themes keep
- * accent/on-accent). Catchlights use independent --default-mascot-catchlight paint. The skin's amber-derived highlight/
- * shade colors are replaced with white/black overlays at matching opacities so
- * the lighting works on ANY accent color, not just amber. Fallbacks keep the
- * demo palette so the SVG previews standalone.
- * NOT currentColor — that renders black through the legacy <img> path.
- *
- * Limbs are drawn HANGING DOWN from their data-pivot (the pose-data
- * convention) and painted before the body so they sit behind it.
+ * The first-party default buddy, also the rig contract's reference. Tinted by
+ * --default-mascot-body / -face / -catchlight; shading is white/black overlays so it works on
+ * any accent. Fallbacks let the SVG preview alone. Not currentColor (black through <img>).
+ * Limbs hang DOWN from their data-pivot and paint behind the body.
  */
 export const DEFAULT_BUDDY_RIG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -5 30 30" data-default-mascot="rig">
   <defs>

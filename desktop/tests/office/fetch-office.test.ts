@@ -193,9 +193,9 @@ describe('sweepStaleStaging', () => {
 
   it('removes a staging directory whose pid is no longer alive', async () => {
     const dest = await tempDest();
-    // A pid this high is not a real running process in a normal test run — process.kill(pid, 0)
-    // reliably throws ESRCH for it, standing in for "the run that made this dir is gone".
-    const deadPidDir = `${dest}.staging-999999`;
+    // Above every system's process-id ceiling, so the "owner is gone" check cannot hit a real process
+    // (999999 can exist on Linux).
+    const deadPidDir = `${dest}.staging-2147483647`;
     await mkdir(deadPidDir, { recursive: true });
     await sweepStaleStaging(dest);
     expect(await readdirOrEmpty(path.dirname(dest))).not.toContain(path.basename(deadPidDir));
@@ -238,11 +238,9 @@ async function readdirOrEmpty(dir: string): Promise<string[]> {
   return readdir(dir).catch(() => []);
 }
 
-// WHY (release build): three things must agree for an installer to carry Office —
-// office-pin.json's platform keys, the folder `npm run build` fetches each one into
-// (fetch-office.mjs --release), and the folder electron-builder.yml packs for each
-// platform/arch. None of them imports the others, so a rename in one ships an installer with
-// no Office and every build still green. Each test reads the REAL files.
+// office-pin.json's platform keys, the folder fetch-office.mjs --release fills and the folder
+// electron-builder.yml packs must agree; a mismatch ships an installer without Office and a green
+// build. These read the REAL files.
 const DESKTOP = path.join(__dirname, '..', '..');
 const CONFIG: Record<string, any> = parseYaml(readSource(path.join(DESKTOP, 'electron-builder.yml')));
 const office = (CONFIG.extraResources as { from: string; to: string }[]).find((r) => r.to === 'office')!;

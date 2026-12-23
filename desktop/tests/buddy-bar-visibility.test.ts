@@ -11,10 +11,7 @@ describe('BarVisibilityTracker', () => {
     expect(changes).toEqual([true, false]);
   });
 
-  // The rule Destin asked for on 2026-07-16: the bar's actions are useless
-  // without an open chat, so nothing but the chat may summon it. Hover used to
-  // be an input here; it isn't tracked at all any more (see buddy-dock.ts —
-  // the peek timer it also fed is gone).
+  // The bar's actions are useless without an open chat, so only the chat opens it (not hover).
   it('the chat is the only thing that opens it', () => {
     const t = new BarVisibilityTracker(() => {});
     expect(t.wantsVisible()).toBe(false);

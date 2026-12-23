@@ -3,8 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import pin from '../../../office-pin.json';
 
-// WHY two places: packaged builds carry the add-on as an extraResource ("office"); dev runs
-// use the folder scripts/fetch-office.mjs fills.
+// Packaged builds carry "office" as an extraResource; dev uses what fetch-office.mjs fills.
 export function officeRoot(o: { packaged?: boolean; resourcesPath?: string; appPath?: string } = {}): string {
   const packaged = o.packaged ?? app.isPackaged;
   return packaged

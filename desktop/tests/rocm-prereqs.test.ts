@@ -12,10 +12,7 @@ import {
 import * as fs from 'fs';
 import * as path from 'path';
 
-// The real `ldconfig -p` output from this machine (CachyOS, ROCm 7.2.4 installed),
-// read on 2026-09-05. Kept verbatim — including the leading tabs and the count
-// line — because a fabricated fixture would prove the parser matches my guess
-// about the format rather than the format.
+// Real `ldconfig -p` output with ROCm installed, verbatim including tabs and the count line.
 const REAL_LDCONFIG = [
   '2246 libs found in cache `/etc/ld.so.cache\'',
   '\tlibrocblas.so.5 (libc6,x86-64) => /opt/rocm/lib/librocblas.so.5',
@@ -27,7 +24,7 @@ const REAL_LDCONFIG = [
   '\tlibc.so.6 (libc6,x86-64) => /usr/lib/libc.so.6',
 ].join('\n');
 
-// This machine's real /etc/os-release, read on 2026-09-05.
+// A real /etc/os-release.
 const REAL_CACHYOS = [
   'NAME="CachyOS Linux"',
   'PRETTY_NAME="CachyOS"',
@@ -163,10 +160,8 @@ describe('rocmSetupGuide — the distro table', () => {
     expect(g.docsUrl).toContain('rocm.docs.amd.com');
   });
 
-  // §F types this string into the user's own shell for them to press Enter on.
-  // A carriage return anywhere inside it RUNS it with no keypress — measured on
-  // bash, zsh and fish — so every command here must be one line of plain
-  // printable ASCII. This is the assertion that keeps that true.
+  // This string is typed into the user's shell for them to press Enter: a carriage return would RUN it, so
+  // every command is one line of printable ASCII.
   it('every command is a single line of printable ASCII, no control characters', () => {
     const ids = ['arch', 'cachyos', 'manjaro', 'endeavouros', 'fedora', 'rhel', 'nobara',
       'ubuntu', 'debian', 'mint', 'pop', 'voidlinux'];
@@ -271,14 +266,10 @@ describe('enginePrereqs — the channel', () => {
     }
   });
 
-  // BLOCKER: the card's "Check again" is the whole point of the set-up box —
-  // the user runs the command, then presses it. The reading is cached (status()
-  // warms it on every AMD machine), so a call that does not refresh reports the
-  // state from BEFORE the install, for the rest of the app run.
+  // "Check again" must refresh: the reading is cached, so it would report the pre-install state.
   it('every surface\'s engine:prereqs handler passes refresh', () => {
     const read = (...p: string[]) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
-    // WHY (2026-09-30 one-core R3-6): engine:prereqs is ONE table entry (main/ipc/engine.ts) for the window and the
-    // phone, so there is one line to check, and no second copy that could forget `refresh`.
+    // One table entry serves window and phone, so there is one line to check for `refresh`.
     const entry = read('src', 'main', 'ipc', 'engine.ts').split('\n').find((l) => l.includes('IPC.ENGINE_PREREQS'));
     expect(entry).toBeDefined();
     expect(entry).toContain('{ refresh: true }');

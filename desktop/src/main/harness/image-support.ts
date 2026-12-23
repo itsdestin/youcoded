@@ -1,30 +1,22 @@
-// The ONE extension table + disk reader for image delivery (spec 2026-08-11).
-// #290 shipped two disagreeing tables: Read's IMAGE_EXTENSIONS included
-// .bmp/.svg/.avif that imagePartsFor's IMAGE_MEDIA_TYPES could not deliver —
-// harmless while the tool only refused images, a silent dead end the moment it
-// promises one. Everything image-shaped imports from here now.
+// The one extension table and disk reader for image delivery: a second table once let Read promise
+// formats that could not be delivered.
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ImageLimits } from './capability-profile';
 
-// Only formats every mainstream vision model accepts (moved verbatim from
-// harness-session.ts).
+// Only formats every mainstream vision model accepts.
 const IMAGE_MEDIA_TYPES: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.gif': 'image/gif', '.webp': 'image/webp',
 };
 
-// Real image formats we deliberately do NOT deliver (providers reject or
-// mis-handle them). Read names these honestly instead of promising them.
+// Real formats providers reject or mishandle; Read names them honestly.
 export const UNDELIVERABLE_IMAGE_EXTENSIONS = new Set(['.bmp', '.svg', '.avif']);
 
-// Attachments are base64'd into the request, so a huge one is a request-size
-// failure AND a token bill. 10 MB is far above any screenshot (moved from
-// harness-session.ts).
+// Attachments are base64'd into the request: request size and token bill.
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
-// Model-initiated fetch budgets (spec "Budgets" — starting numbers, tunable).
-// Roo caps 20 MB/task, Cline 8 MiB/request; unlimited is the ecosystem outlier.
+// Budget for model-initiated picture fetches (tunable).
 export const MAX_IMAGES_PER_TURN = 8;
 export const MAX_IMAGE_BYTES_PER_TURN = 20 * 1024 * 1024;
 
@@ -32,8 +24,7 @@ export function deliverableImageMediaType(p: string): string | null {
   return IMAGE_MEDIA_TYPES[path.extname(p).toLowerCase()] ?? null;
 }
 
-/** OpenAI bills and limits pictures in 32-px tiles ("patches"); the one
- *  rejection ever captured named exactly ceil(w/32)*ceil(h/32). */
+// OpenAI counts 32-px tiles: ceil(w/32)*ceil(h/32).
 export const IMAGE_PATCH_PX = 32;
 export function patchCount(width: number, height: number): number {
   return Math.ceil(width / IMAGE_PATCH_PX) * Math.ceil(height / IMAGE_PATCH_PX);
@@ -41,18 +32,13 @@ export function patchCount(width: number, height: number): number {
 export function withinImageLimits(dims: { width: number; height: number }, limits: ImageLimits): boolean {
   return Math.max(dims.width, dims.height) <= limits.maxEdgePx && patchCount(dims.width, dims.height) <= limits.maxPatches;
 }
-/** `limits` narrowed to a stricter long-edge cap the provider named mid-conversation
- *  (null = none). WHY a cap, not a new default (2026-10-20): Anthropic's 2000 px applies
- *  only once a request holds over 20 pictures, so it is learned from that rejection
- *  instead of shrinking every picture for every provider up front. Never loosens. */
+// Narrow `limits` to a stricter edge the provider named mid-conversation. Never loosens.
 export function withEdgeCap(limits: ImageLimits, edgePx: number | null): ImageLimits {
   return edgePx === null || edgePx >= limits.maxEdgePx ? limits : { ...limits, maxEdgePx: edgePx };
 }
 
-/** Width/height from the first bytes of a deliverable image, or null. Pure and
- *  total: junk, truncation and unknown layouts yield null, never a throw.
- *  WHY a hand parser instead of decoding: judge a 50-megapixel file without
- *  ever allocating its pixels on the main thread. */
+// Size from the first bytes, or null; never throws. Hand-parsed so a huge file is judged without
+// decoding pixels on the main thread.
 export function imageDimensions(buf: Buffer): { width: number; height: number } | null {
   if (buf.length >= 24 && buf.readUInt32BE(0) === 0x89504e47 && buf.toString('ascii', 12, 16) === 'IHDR') {
     return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
@@ -68,8 +54,7 @@ export function imageDimensions(buf: Buffer): { width: number; height: number } 
     return null;
   }
   if (buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
-    // WHY a segment walk: SOF (the size) usually sits behind EXIF/APPn
-    // segments, so skip each by its declared length until a SOF marker.
+    // SOF usually sits behind EXIF/APPn segments.
     let i = 2;
     while (i + 9 < buf.length) {
       if (buf[i] !== 0xff) { i++; continue; }
@@ -78,7 +63,7 @@ export function imageDimensions(buf: Buffer): { width: number; height: number } 
       if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
       if (marker === 0xd9 || marker === 0xda) return null;
       const len = buf.readUInt16BE(i + 2);
-      // SOF0..SOF15, excluding DHT (c4), JPG (c8) and DAC (cc), which share the range.
+      // SOF0..SOF15 minus DHT, JPG and DAC.
       if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
         return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) };
       }
@@ -89,13 +74,9 @@ export function imageDimensions(buf: Buffer): { width: number; height: number } 
   return null;
 }
 
-// The ONE wording family for a picture the model did not get. Every site —
-// live driver, rebuild, portable restore, collapse — labels by BASENAME, so
-// live and resumed histories are byte-identical and the accepted-history
-// store (which recomputes a note from fields on restore) can describe either.
-// parseImageNote must stay the exact inverse of imageNote.
-// `downscaled` (a picture the model DID get, but smaller) shares the family so
-// the store and the rebuild describe it the same way.
+// The one wording family for a picture the model did not get (or got smaller: `downscaled`).
+// Labelled by basename, so live and resumed histories are byte-identical. parseImageNote must stay the
+// exact inverse of imageNote (the store recomputes notes on restore).
 export type ImageNote =
   | { kind: 'oversized'; label: string; width: number; height: number }
   | { kind: 'unavailable'; label: string; reason: 'missing' | 'too-many-bytes' | 'undeliverable' | 'prepare-failed' | 'over-count'; detail?: string }
@@ -105,30 +86,23 @@ const UNAVAILABLE_TEXT = {
   'too-many-bytes': `exceeds the ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB per-image size limit`,
   'undeliverable': 'is not a deliverable image format',
   'prepare-failed': 'could not be downscaled for the model',
-  // An earlier picture no longer sent because the conversation holds more than
-  // the provider accepts in one request (ImageLimits.maxImagesPerRequest).
+  // Over the provider's per-request picture count.
   'over-count': 'is no longer sent: this conversation holds more pictures than this model accepts in one request — open it again if you still need it',
 } as const;
 export function imageNote(n: ImageNote): string {
   if (n.kind === 'oversized') return `[image not attached: ${n.label} is ${n.width}×${n.height} px, above this model's image size limit]`;
   if (n.kind === 'downscaled') {
-    // WHY the percentage is derived, not stored: parse ignores it and the
-    // store's recompute check (imageNote(parse(x)) === x) rejects a tampered one.
+    // Derived, not stored: the recompute check rejects a tampered percentage.
     const pct = Math.round((100 * Math.max(n.shownWidth / Math.max(1, n.width), n.shownHeight / Math.max(1, n.height))));
     return `[image downscaled: ${n.label} was ${n.width}×${n.height} px, shown at ${n.shownWidth}×${n.shownHeight} px (${pct}%); small text may be unreadable]`;
   }
-  // `detail` (prepare-failed only) carries the preparer's own reason so the model
-  // learns WHY (unreadable format, too slow, shrink failed, over the decode
-  // bound) and what to do.
+  // `detail` carries the preparer's reason.
   const detail = n.reason === 'prepare-failed' && n.detail ? `: ${n.detail}` : '';
   return `[image not attached: ${n.label} ${UNAVAILABLE_TEXT[n.reason]}${detail}]`;
 }
 const OVERSIZED_RE = /^\[image not attached: (.+) is (\d+)×(\d+) px, above this model's image size limit\]$/;
 const PREPARE_FAILED_RE = /^\[image not attached: (.+?) could not be downscaled for the model(?:: (.+))?\]$/;
-/** The "[image downscaled: …]" note when the delivered copy really is smaller
- *  than the original on either edge, else null. One helper for the live send
- *  (image-history userAttachmentParts) and the reopen (history-rebuild), so both
- *  write the identical sentence. Labelled by the ORIGINAL's basename. */
+// One helper for live send and reopen, so both write the identical sentence.
 export function downscaledNote(original: { path: string; width: number; height: number }, shown: { width?: number; height?: number }): string | null {
   if (shown.width === undefined || shown.height === undefined) return null;
   if (shown.width >= original.width && shown.height >= original.height) return null;
@@ -156,40 +130,55 @@ export type ImageReadResult =
   | { ok: true; mediaType: string; data: Buffer; width?: number; height?: number }
   | { ok: false; reason: 'undeliverable' | 'missing' | 'too-many-bytes' | 'oversized'; width?: number; height?: number };
 
-/** Bytes+mediaType for a deliverable image, or a refusal (missing, unreadable,
- *  too many bytes, oversized, or not a deliverable format). Never throws,
- *  because every caller (attachment push, tool delivery, resume rebuild)
- *  treats a bad file as a skip-with-note, not a dead turn.
- *  Since 2026-10-07 the result says WHY it declined, and `limits` (the session
- *  profile's imageLimits) turns on the pixel gate — a 6.8 MB, 2904×17528 PNG
- *  was 49,868 patches against 30,000 and poisoned a conversation (2026-10-06).
- *  Dimensions come from the bytes already read; still exactly one stat and one
- *  read (tests/main-blocking-calls.allowlist.json counts them). An unparseable
- *  header passes through unmeasured. */
+// Deliverable image bytes, or a named refusal. Never throws. `limits` turns on the pixel gate (an
+// over-limit picture poisons the conversation). Exactly one stat and one read
+// (main-blocking-calls.allowlist.json counts them). Unparseable headers pass unmeasured.
 export function readImageFromDisk(absPath: string, limits?: ImageLimits): ImageReadResult {
   const mediaType = deliverableImageMediaType(absPath);
   if (!mediaType) return { ok: false, reason: 'undeliverable' };
   try {
     const st = fs.statSync(absPath);
     if (st.size > MAX_ATTACHMENT_BYTES) return { ok: false, reason: 'too-many-bytes' };
-    const data = fs.readFileSync(absPath);
-    const dims = imageDimensions(data);
-    if (dims && limits && !withinImageLimits(dims, limits)) return { ok: false, reason: 'oversized', ...dims };
-    // WHY (release 1.3.4, deck release-1-4-late L-3: "count from last use"): the startup sweep
-    // (image-prepare sweepStale) deletes shrunk copies untouched for 90 days. Reopening a chat
-    // re-reads its copies HERE, by path, not through the preparer — so without this touch a chat
-    // opened every week still lost its pictures 90 days after they were made. Only our own copies
-    // are touched (never a user's original), and asynchronously so the read stays one stat + one read.
-    if (isImageCacheCopy(absPath)) { const now = new Date(); void fs.promises.utimes(absPath, now, now).catch(() => { /* best-effort */ }); }
-    return { ok: true, mediaType, data, ...(dims ?? {}) };
+    return judgeImage(absPath, mediaType, fs.readFileSync(absPath), limits);
   } catch { return { ok: false, reason: 'missing' }; }
 }
 
-/** The folder ImagePreparer writes its shrunk copies into (create-runtime: userData/image-cache). */
+// Shared with the async preloader so both answer alike.
+function judgeImage(absPath: string, mediaType: string, data: Buffer, limits?: ImageLimits): ImageReadResult {
+  const dims = imageDimensions(data);
+  if (dims && limits && !withinImageLimits(dims, limits)) return { ok: false, reason: 'oversized', ...dims };
+  // Touch our own copies (never a user's original) so reopened chats keep them past the sweep.
+  if (isImageCacheCopy(absPath)) { const now = new Date(); void fs.promises.utimes(absPath, now, now).catch(() => { /* benign: best-effort touch; a missed one only shortens the copy's life */ }); }
+  return { ok: true, mediaType, data, ...(dims ?? {}) };
+}
+
+const PRELOAD_CONCURRENCY = 4;
+
+// Reads pictures off the engine thread before a resume, answering like readImageFromDisk; unseen paths
+// fall back to the sync reader.
+export async function preloadImages(paths: Iterable<string>, limits?: ImageLimits, stopped: () => boolean = () => false): Promise<(absPath: string) => ImageReadResult> {
+  const done = new Map<string, ImageReadResult>();
+  const queue = [...new Set(paths)].filter((p) => deliverableImageMediaType(p));
+  const worker = async () => {
+    // `stopped`: the chat was closed while reopening.
+    for (let p = queue.shift(); p !== undefined && !stopped(); p = queue.shift()) {
+      const mediaType = deliverableImageMediaType(p)!;
+      try {
+        const st = await fs.promises.stat(p);
+        if (st.size > MAX_ATTACHMENT_BYTES) { done.set(p, { ok: false, reason: 'too-many-bytes' }); continue; }
+        const data = await fs.promises.readFile(p);
+        done.set(p, judgeImage(p, mediaType, data, limits));
+      } catch { done.set(p, { ok: false, reason: 'missing' }); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PRELOAD_CONCURRENCY, queue.length) }, worker));
+  return (absPath) => done.get(absPath) ?? readImageFromDisk(absPath, limits);
+}
+
+// Where ImagePreparer writes (create-runtime: userData/image-cache).
 export const IMAGE_CACHE_DIR_NAME = 'image-cache';
-/** Only files ImagePreparer could have written: derivativeName's shape, or its in-flight `.tmp`. */
+// derivativeName's shape or its `.tmp`.
 export const IMAGE_CACHE_FILE_RE = /^[0-9a-f]{16}-.+\.(png|jpg)(\.\d+\.tmp)?$/;
-/** True for a shrunk copy in the image cache — never for a user's own picture. */
 export function isImageCacheCopy(absPath: string): boolean {
   return path.basename(path.dirname(absPath)) === IMAGE_CACHE_DIR_NAME && IMAGE_CACHE_FILE_RE.test(path.basename(absPath));
 }

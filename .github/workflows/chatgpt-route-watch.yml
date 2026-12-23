@@ -1,17 +1,8 @@
 name: ChatGPT sign-in watch
 
-# Is the Codex route that Sign in with ChatGPT runs on still open?
-#
-# WHY: the app borrows the Codex CLI's client id and a private ChatGPT endpoint,
-# which OpenAI can close at any time. OpenAI's official route is built in but
-# switched off (Destin, 2026-10-05); a red run here is the signal to switch it on.
-# desktop/test-engine/chatgpt-route-watch.mjs explains each check and what it
-# cannot see.
-#
-# Needs NO secrets: it signs nobody in and sends nothing to a model. A red run is
-# the alarm (GitHub emails a failed scheduled run). An answer it cannot read, such
-# as a Cloudflare page in front of chatgpt.com, is a yellow warning on the run's
-# summary, not a red run, so a bot wall alone never sends a false alarm.
+# Is the Codex route behind Sign in with ChatGPT still open? It is private and OpenAI can close it;
+# a red run means switch on the official route (test-engine/chatgpt-route-watch.mjs).
+# No secrets. A bot wall is a yellow warning, not a failure.
 on:
   schedule:
     # 09:17 UTC daily, off the hour on purpose (GitHub delays :00 cron under load).

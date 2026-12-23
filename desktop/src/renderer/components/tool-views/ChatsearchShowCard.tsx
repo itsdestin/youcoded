@@ -6,15 +6,8 @@ import { COPY } from '../../../shared/chatsearch-refs';
 import { useTagLabelIndex, resolveChatsearchTags } from './chatsearch-tags';
 import { ChatsearchMetaLine } from './ChatsearchMetaLine';
 
-// Task 4: this used to draw its own `rounded-lg border border-edge bg-well`
-// box with a "Past conversation · <provider>" header line. That header said
-// exactly what ToolCard's own header already says (COPY.headerShow, via
-// friendlyToolDisplay) — two headers, two chevrons, one sentence twice. So
-// this component is now just the body: title, the same metadata-line
-// composition the find rows use, and the same real Preview/Resume. It reads
-// as the same family of object as a find row, just singular and a size up on
-// the title (text-base vs text-xs) to carry the "slightly more prominent"
-// the owner asked for.
+// ONLY the body (ToolCard draws the header): one conversation, like a find row with a larger
+// title.
 export default function ChatsearchShowCard({ id, provider: _provider, onUnavailable }: { id: string; provider: string; onUnavailable?: () => void }) {
   const { results, loading, unavailable } = useResolvedConversations([id]);
   const tagIndex = useTagLabelIndex();

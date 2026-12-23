@@ -1,25 +1,7 @@
 // @vitest-environment jsdom
-// T5 of the doc-comments build (docs/active/specs/2026-09-26-doc-comments-
-// build-design.md §7): the renderer's `useDocComments` hook against a FAKE
-// `window.claude.docComments` bridge — pins that the rewrite onto real IPC
-// (list/watch/mutate/reconcile/refuse/roll back) behaves as designed, while
-// `tests/ReadingHighlights.test.tsx` (unmodified by this task) is the proof
-// that the public hook API itself didn't move.
-//
-// T5 IMPLEMENTATION REVIEW additions (2026-09-27): F3 (two projects sharing a
-// relative path must never merge), F5 (the last viewer closing commits a
-// non-empty draft instead of losing it — rewritten 2026-09-28, see the data-
-// loss fix below), F6 (a hidden-but-mounted viewer pauses its watch), F7 (a
-// failure lands on the COMMENT, not a page-level toast), F8 (an unused
-// (project,path) entry is pruned), F9 (a stale rollback never clobbers a
-// newer server-truth refresh).
-//
-// Data-loss fix (Destin, 2026-09-28): typing used to re-arm a 400ms debounced
-// `docComments:add` on every keystroke, so a pause mid-composition persisted
-// only what had been typed so far and silently dropped everything typed
-// after — see `commitDraft`'s own WHY in doc-comments-store.ts. Typing now
-// only ever updates local state; every test below that types into a fresh
-// draft and expects it to reach `ipc.add` now commits it explicitly first.
+// The `useDocComments` hook against a fake `window.claude.docComments` bridge. Typing only
+// updates local state (a debounced add saved truncated text), so tests commit a draft before
+// expecting `ipc.add`.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import {
@@ -37,16 +19,13 @@ function makeFakeIpc() {
   const listeners = new Set<(evt: { path: string; projectRoot?: string }) => void>();
   const ipc = {
     list: vi.fn(async (_path: string, _projectRoot?: string): Promise<ListResult> => ({ ok: true, comments: [] })),
-    // F4 (T5 review): the real server now echoes the CALLER's id back — the
-    // default fake mirrors that (a specific test below overrides this to
-    // exercise the docx/xlsx-style "server mints its own, different, id"
-    // reconciliation path, which is still a real, supported case).
+    // The server echoes the caller's id (one test overrides this for the docx/xlsx case where it
+    // mints its own).
     add: vi.fn(async (_path: string, _selector: unknown, _text: string, _author: string, _projectRoot?: string, id?: string): Promise<MutationResult> => ({ ok: true, id })),
     reply: vi.fn(async (): Promise<MutationResult> => ({ ok: true })),
     resolve: vi.fn(async (): Promise<MutationResult> => ({ ok: true })),
     reopen: vi.fn(async (): Promise<MutationResult> => ({ ok: true })),
     move: vi.fn(async (): Promise<MutationResult> => ({ ok: true })),
-    // Edit/delete build (2026-09-28).
     edit: vi.fn(async (): Promise<MutationResult> => ({ ok: true })),
     editReply: vi.fn(async (): Promise<MutationResult> => ({ ok: true })),
     delete: vi.fn(async (): Promise<MutationResult> => ({ ok: true })),
@@ -129,9 +108,7 @@ describe('useDocComments — list on open, watch while mounted', () => {
     expect(ipc.list).toHaveBeenCalledTimes(1);
   });
 
-  // F3 (T5 implementation review): every store map is keyed by (projectRoot,
-  // path), not bare path — two projects with the same relative filename must
-  // never merge comments, misroute a write, or share a watch refcount.
+  // Store maps are keyed by (projectRoot, path): same relative name, different projects.
   describe('two projects sharing a relative path never merge (F3)', () => {
     it('keeps each project\'s comments in its own list', async () => {
       const { ipc } = installIpc();
@@ -187,8 +164,7 @@ describe('useDocComments — list on open, watch while mounted', () => {
       let id = '';
       act(() => { id = a.result.current.addComment('quote', 'README.md'); });
       act(() => { a.result.current.setCommentText(id, 'hello from A'); });
-      // Typing alone never persists (data-loss fix, 2026-09-28) — an explicit
-      // commit is what turns it into a real docComments:add call.
+      // Only an explicit commit calls docComments:add.
       act(() => { a.result.current.commitDraft(id); });
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(ipc.add).toHaveBeenCalledWith('README.md', expect.anything(), 'hello from A', 'user', '/proj-a', id);
@@ -208,15 +184,8 @@ describe('useDocComments — mutations, id minting, refusal + inline error (F4/F
     expect(id).toBeTruthy();
   });
 
-  // Data-loss fix (Destin, 2026-09-28 — "comment text gets changed/
-  // truncated/erased after saving"; on disk the saved texts were prefixes of
-  // what was actually typed: 'h', 'hiiiii ', 'cur', 'hiii as'). Cause: typing
-  // used to re-arm a 400ms debounced `docComments:add` on every keystroke —
-  // a pause mid-composition (exactly what happens while someone types a real
-  // sentence) fired it early, persisting only what had been typed so far,
-  // and every keystroke after that point had nowhere left to go (comments
-  // have no "edit" IPC) until the next unrelated `docComments:changed` push
-  // overwrote the box with that truncated saved prefix — mid-typing too.
+  // Typing must never persist on a timer: a pause mid-sentence saved a prefix and the rest was
+  // lost.
   it('typing never calls docComments:add by itself, however long the pause between keystrokes', async () => {
     vi.useFakeTimers();
     const { ipc } = installIpc();
@@ -243,7 +212,7 @@ describe('useDocComments — mutations, id minting, refusal + inline error (F4/F
     expect(id).toMatch(/^c-/);
     expect(result.current.comments.map((c) => c.id)).toEqual([id]);
     act(() => { result.current.setCommentText(id, 'h'); });
-    // >400ms pause after the very first character (Destin's repro).
+    // Pause longer than 400ms after the first character.
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     act(() => { result.current.setCommentText(id, 'he'); });
     act(() => { result.current.setCommentText(id, 'hello'); });
@@ -293,14 +262,8 @@ describe('useDocComments — mutations, id minting, refusal + inline error (F4/F
   });
 
   it('a docComments:changed refresh that lands its own server copy WHILE add() is still in flight never leaves a duplicate', async () => {
-    // Pins an end-to-end bug found reviewing this against the real workbench
-    // (2026-09-27): the mock's own `add()` fires `docComments:changed`
-    // SYNCHRONOUSLY before it resolves, so this window's own `list()`
-    // refresh can pick up the just-added comment (under its REAL server id)
-    // before this window's own `add()` promise — and this store's id-swap —
-    // ever resolves. Renaming the local placeholder unconditionally at that
-    // point created a SECOND element with the same id (a React duplicate-key
-    // crash). See `persistNewComment`'s own WHY.
+    // The mock's add() emits docComments:changed SYNCHRONOUSLY, so list() can hold the server id
+    // before add() resolves: the id swap must not create a duplicate. See persistNewComment.
     vi.useFakeTimers();
     const { ipc, emitChanged } = installIpc();
     const { result } = renderHook(() => useDocComments('race.md', '/proj'));
@@ -362,12 +325,7 @@ describe('useDocComments — mutations, id minting, refusal + inline error (F4/F
     expect(result.current.comments).toHaveLength(0);
   });
 
-  // Data-loss fix regression: while a draft is still being composed, an
-  // unrelated `docComments:changed` push (someone else's write, or this same
-  // window's own watcher echo) must never clobber what's on screen — before
-  // the fix, the FIRST keystroke debounce firing removed the draft's id from
-  // `pendingLocalIds`, so a refresh landing after that point silently
-  // replaced the box's live text with the truncated saved prefix.
+  // A docComments:changed push mid-draft must not alter the draft's text.
   it('a docComments:changed push arriving mid-draft never alters the draft\'s own text', async () => {
     const { ipc, emitChanged } = installIpc();
     const { result } = renderHook(() => useDocComments('mid-draft.md', '/proj'));
@@ -394,8 +352,7 @@ describe('useDocComments — mutations, id minting, refusal + inline error (F4/F
     expect(ipc.add).not.toHaveBeenCalled();
   });
 
-  // F7 (T5 implementation review): a failed add KEEPS the draft (so Retry can
-  // replay it) and attaches the error to THAT comment, not a page-level toast.
+  // A failed add keeps the draft, for Retry, with the error on THAT comment.
   it('a failed add keeps the draft and attaches the error to it, and Retry replays the same call', async () => {
     vi.useFakeTimers();
     const { ipc } = installIpc();
@@ -443,10 +400,7 @@ describe('useDocComments — mutations, id minting, refusal + inline error (F4/F
     expect(result.current.comments[0].error?.message).toBe("This comment couldn't be found anymore.");
   });
 
-  // §7's reconcile rule (design review round 2, F1) — the SAME race
-  // `persistNewComment`'s own id-swap guards against, now closed for `reply`
-  // too (design review round 3, F2 — the built `addReply` used to be a bare
-  // `if (res.ok) return;`).
+  // reply needs the same id-swap reconciliation as add.
   describe('addReply reconciles an in-flight optimistic reply against a docComments:changed push', () => {
     function seedOneComment(ipc: ReturnType<typeof makeFakeIpc>['ipc'], path: string) {
       ipc.list.mockResolvedValueOnce({
@@ -591,12 +545,7 @@ describe('useDocComments — mutations, id minting, refusal + inline error (F4/F
       expect(result.current.comments[0].replies.map((r: any) => r.id)).toEqual(['w-1-r1', 'w-1-r2']);
     });
 
-    // Live-refresh review (docs/active/reviews/2026-09-27-doc-comments-live-
-    // refresh-review.md, finding #2): the reconcile rule is format-agnostic —
-    // it only ever reads `res.reply`, never a format-specific id shape — but
-    // every existing test above only ever exercised a docx-shaped (`w-`) id.
-    // Now that xlsx's own reply path is enriched too (§4.3), this proves the
-    // SAME swap works for an xlsx-shaped (`xt-`) persisted id.
+    // The same swap must work for an xlsx-shaped (`xt-`) id.
     it('swaps the optimistic local reply id for the real persisted one on success, given an xlsx-shaped id', async () => {
       const { ipc } = installIpc();
       seedOneComment(ipc, 'sheet.xlsx');
@@ -615,13 +564,7 @@ describe('useDocComments — mutations, id minting, refusal + inline error (F4/F
       expect(result.current.comments[0].replies[0].id).toBe('xt-1-A1-04C1C54B-2744-A647-93D1-A99C27C7EFDC-r1');
     });
 
-    // Live-refresh review, finding #2's own "untested combination worth
-    // closing": a reply response with NO enrichment at all (the plain
-    // `{ok:true}` shape the default fake IPC already returns, above) — a
-    // backwards-compatible fallback for any caller that never enriches
-    // (e.g. a future pending-mutation-queue applier). The reconcile rule
-    // must still land correctly once the NEXT push carries the real reply,
-    // with no duplicate and no stuck-forever placeholder.
+    // A reply response with no persisted reply is reconciled by the next push, with no duplicate.
     it('a reply response with no persisted reply attached is still correctly reconciled once the next push lands', async () => {
       const { ipc, emitChanged } = installIpc();
       seedOneComment(ipc, 'unenriched.md');
@@ -677,10 +620,7 @@ describe('useDocComments — mutations, id minting, refusal + inline error (F4/F
     expect(ipc.resolve).toHaveBeenCalledTimes(2);
   });
 
-  // F9 (T5 implementation review): a `docComments:changed` refresh landing
-  // WHILE a reply/resolve/reopen mutation is in flight must not have its
-  // failure branch reapply a now-stale pre-mutation snapshot over the newer
-  // server truth — it re-lists instead.
+  // A refresh landing mid-mutation: failure must re-list, not roll back to the stale snapshot.
   it('a mutation failure re-lists instead of rolling back to a stale snapshot when a refresh landed mid-flight (F9)', async () => {
     const { ipc, emitChanged } = installIpc();
     ipc.list.mockResolvedValueOnce({
@@ -741,10 +681,7 @@ describe('useDocComments — mutations, id minting, refusal + inline error (F4/F
   });
 });
 
-// Edit/delete build (E-1..E-6, docs/archive/design/2026-09-24-doc-comments/
-// doc-comments.edit-delete.questions.answers.json): editComment/editReply/
-// deleteComment/deleteReply — same optimistic-update/rollback/inline-error
-// shape as resolveComment/addReply above, pinned separately here.
+// Edit/delete: the same optimistic update, rollback and inline error.
 describe('useDocComments — editComment/editReply/deleteComment/deleteReply', () => {
   function seedThread(ipc: ReturnType<typeof makeFakeIpc>['ipc'], path: string, replies: any[] = []) {
     ipc.list.mockResolvedValueOnce({
@@ -900,14 +837,8 @@ describe('useDocComments — editComment/editReply/deleteComment/deleteReply', (
   });
 });
 
-// F5 (T5 implementation review), corrected (data-loss bug, 2026-09-28): the
-// ORIGINAL F5 fix discarded ANY draft still uncommitted when the last viewer
-// unmounted — harmless for one nobody had typed into, but since typing no
-// longer auto-persists at all (this file's own data-loss fix above), that
-// window now covers the WHOLE time someone is composing a note, so a plain
-// close-the-file would have silently thrown away real typed text. Closing
-// now COMMITS a non-empty draft instead (same outcome Enter/"Comment"/
-// click-away already produce) and only discards one that's still empty.
+// Closing the last viewer COMMITS a non-empty draft (typing never persists by itself) and
+// discards only an empty one.
 describe('useDocComments — the last viewer closing commits a non-empty draft instead of losing it (F5)', () => {
   it('commits (docComments:add) a draft with real typed text when the last viewer unmounts', async () => {
     const { ipc } = installIpc();
@@ -947,9 +878,7 @@ describe('useDocComments — the last viewer closing commits a non-empty draft i
   });
 });
 
-// F6 (T5 implementation review, performance.md rule 2): a hidden-but-mounted
-// viewer (a background session's ChatView, kept alive per performance.md
-// rule 2) must not keep a live docComments:watch running.
+// A hidden-but-mounted viewer must not keep a live watch.
 describe('useDocComments — pauses the watch while off screen (F6)', () => {
   it('unwatches when OnScreenContext flips to false, and re-lists/re-watches on returning', async () => {
     const { ipc } = installIpc();
@@ -975,10 +904,7 @@ describe('useDocComments — pauses the watch while off screen (F6)', () => {
   });
 });
 
-// F8 (T5 implementation review): an unused (project, path) entry — no live
-// subscriber AND no comments left — is pruned, not kept forever. Observed
-// through `showResolved`, which resets to its default once the entry is
-// pruned rather than "remembering" a toggle nobody can see anymore.
+// An entry with no subscriber and no comments is pruned; seen via `showResolved` resetting.
 describe('useDocComments — prunes an unused (project, path) entry (F8)', () => {
   it('forgets a toggled showResolved flag once the file has zero comments and no viewers', async () => {
     const { ipc } = installIpc();

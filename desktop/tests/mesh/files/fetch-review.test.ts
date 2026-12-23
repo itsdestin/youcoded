@@ -4,7 +4,7 @@ import path from 'path';
 import { execFileSync } from 'child_process';
 import { randomBytes } from 'crypto';
 import { describe, expect, it } from 'vitest';
-import { A_HEX, B_HEX, CHAT, jobRig, until } from './fetch-rig';
+import { CHAT, jobRig, until } from './fetch-rig';
 import { beginBody, KIND_FETCH_BEGIN } from '../../../src/main/mesh/files/fetch-wire';
 import type { HeldProject } from '../../../src/main/mesh/files/fetch';
 import { listFiles } from './world';

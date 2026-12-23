@@ -17,13 +17,8 @@ import {
 
 const DESKTOP = path.resolve(__dirname, '..');
 
-/** A cell in the shape `estimateCells` actually consumes — `id`, `caseId`, and
- *  `model`, the fields matrix.ts's Cell really has. (The plan sketch called the
- *  first one `cellId`; that is the OUTPUT field name, and using it as an input
- *  would have silently priced a row whose id was `undefined`.) `caseId`
- *  defaults to a case with no entry in MEASURED_CASE_TOKENS, so every existing
- *  test that doesn't care about the case tier keeps exercising the battery/
- *  fallback tiers exactly as before. */
+/** A cell as `estimateCells` consumes it (`id`, not the output's `cellId`). `caseId` defaults to a case with
+ *  no measured entry, so other tests use the fallback tiers. */
 const cell = (id: string, model: string, caseId = 'generic-unmeasured-case') => ({ id, caseId, model });
 
 describe('estimateCells', () => {
@@ -59,10 +54,7 @@ describe('estimateCells', () => {
   });
 
   it('treats a price of 0 as a real answer, not as a missing entry', () => {
-    // OpenRouter genuinely lists free models. "Is there an entry" and "is the
-    // number truthy" are different questions, and conflating them would report
-    // a free model as unpriced — a false alarm that trains people to ignore the
-    // list that exists to stop them overspending.
+    // Free models exist: a 0 price is not "unpriced".
     const out = estimateCells([cell('c1', 'Grok 4.5')], { 'Grok 4.5': { inputPerM: 0, outputPerM: 0 } });
     expect(out.unpriced).toEqual([]);
     expect(out.perCell[0].usd).toBe(0);
@@ -93,12 +85,7 @@ describe('estimateCells', () => {
   });
 
   it('does not report an unpriced model as ALSO unmeasured — the two lists contradict', () => {
-    // Fix pass 1 (2026-08-12 review, MINOR): a model that is both unpriced and
-    // unmeasured used to appear in both lists, and the CLI prints prose under
-    // each: "priced from the worst measured run, so those rows read HIGH" and
-    // "no price for these — NOT in the total above". Only the second is true of
-    // such a row; it was never priced from anything. `unmeasured` now means
-    // "priced, but from an assumption".
+    // `unmeasured` means "priced, but from an assumption", so an unpriced row is not also listed there.
     const out = estimateCells([cell('c1', 'MYSTERY')], {});
     expect(out.unpriced).toEqual(['MYSTERY']);
     expect(out.unmeasured).toEqual([]);
@@ -108,9 +95,7 @@ describe('estimateCells', () => {
   it('refuses a mis-shaped cell rather than pricing a row called undefined', () => {
     expect(() => estimateCells([{ model: 'Grok 4.5' } as never], {})).toThrow(/needs a non-empty string "id"/);
     expect(() => estimateCells([{ id: 'c1', caseId: 'x' } as never], {})).toThrow(/cell "c1" has no "model"/);
-    // caseId is the new field (2026-08-13): a cell missing it would silently key
-    // into MEASURED_CASE_TOKENS[undefined], which is just `undefined` — a quiet
-    // fall-through to the battery tier rather than a loud error.
+    // A missing caseId would otherwise fall through silently to the battery tier.
     expect(() => estimateCells([{ id: 'c1', model: 'Grok 4.5' } as never], {})).toThrow(/cell "c1" has no "caseId"/);
   });
 
@@ -119,16 +104,13 @@ describe('estimateCells', () => {
   });
 });
 
-// --- the case-token tier: the fix for the 8x-high estimate (2026-08-13) -----
+// --- the case-token tier -----
 
 describe('estimateCells, MEASURED_CASE_TOKENS tier', () => {
   const M1: Price = { inputPerM: 1, outputPerM: 10 };
 
   it('prices a cell whose case+model IS in the table from it, not from the battery table', () => {
-    // The discriminating assertion: if the lookup order were ever flipped (or a
-    // dead branch left the battery table reachable first), this would still pass
-    // as long as SOME number came out — so it must compare against what the
-    // WRONG number would have been and prove they differ.
+    // Compare against the number the WRONG lookup order would give, and prove they differ.
     const sample = MEASURED_CASE_TOKENS['config-investigation']['Claude Opus 5'];
     const out = estimateCells([cell('c1', 'Claude Opus 5', 'config-investigation')], { 'Claude Opus 5': M1 });
     const fromCaseTable = (sample.inputTokens / 1e6) * 1 + (sample.outputTokens / 1e6) * 10;
@@ -164,10 +146,8 @@ describe('estimateCells, MEASURED_CASE_TOKENS tier', () => {
   });
 
   it('does NOT flag the harness-battery case as battery-priced — the battery table IS a measurement of it', () => {
-    // harness-battery has no entry in MEASURED_CASE_TOKENS (it does not need
-    // one: the whole-battery tables already measure exactly this case), so it
-    // falls to tier 2 like any other unlisted case. The one thing that must NOT
-    // happen is `batteryPriced` calling that an over-estimate — it isn't one.
+    // harness-battery has no case entry by design (the battery tables measure it), so it must not be called an
+    // over-estimate.
     expect(MEASURED_CASE_TOKENS['harness-battery']).toBeUndefined();
     const out = estimateCells([cell('c1', 'Claude Opus 5', 'harness-battery')], { 'Claude Opus 5': M1 });
     const expected =
@@ -178,10 +158,7 @@ describe('estimateCells, MEASURED_CASE_TOKENS tier', () => {
   });
 
   it('takes the MAX of the samples per the doctrine, not the mean recorded in the comment', () => {
-    // Qwen 3.8 Max / config-investigation is the case with the widest recorded
-    // spread: max 342,207 input against a mean of 189,087 on the same case. If
-    // this table were ever accidentally filled with means instead of maxes, this
-    // is the row that would catch it.
+    // The widest recorded spread (max far above mean): catches a table filled with means.
     const sample = MEASURED_CASE_TOKENS['config-investigation']['Qwen 3.8 Max'];
     expect(sample.inputTokens).toBe(342_207);
     expect(sample.inputTokens).toBeGreaterThan(189_087); // the mean — max must exceed it
@@ -190,16 +167,8 @@ describe('estimateCells, MEASURED_CASE_TOKENS tier', () => {
 
 describe('the measured token tables', () => {
   it('accounts for every label in the shipped roster — measured, or explicitly truncated', () => {
-    // WHY read the real roster file: the tables are keyed by roster LABEL, and a
-    // label typo ("Deepseek v4 Flash 0731" vs the roster's lowercase "flash")
-    // silently degrades that model to the conservative fallback instead of
-    // erroring. Nothing else would catch it.
-    //
-    // Fix pass 1 (2026-08-12 review, IMPORTANT 1): a label may now be accounted
-    // for in TRUNCATED_SAMPLES instead of in the tables. That is NOT a loosening
-    // — a new or renamed roster label still appears in none of the three and
-    // still fails here; the only thing allowed is a label whose exclusion was
-    // written down on purpose.
+    // WHY the real roster file: a label typo silently degrades a model to the fallback. A label must be in the
+    // tables or deliberately listed in TRUNCATED_SAMPLES.
     const roster = JSON.parse(
       fs.readFileSync(path.join(DESKTOP, 'test-engine/review-roster.json'), 'utf8'),
     ) as { label: string }[];
@@ -216,11 +185,7 @@ describe('the measured token tables', () => {
   });
 
   it('prices a TRUNCATED sample from the conservative fallback and names it, rather than from its own run', () => {
-    // The finding: Qwen 3.6 27B's numbers came from a run that gave up after 7
-    // tool calls. Its 29,987 input tokens are ~20x below Opus's 620,813 for the
-    // same battery, and that gap is early termination, not cheapness — so a
-    // matrix weighted toward it estimated LOW, the one direction this module
-    // exists to prevent.
+    // A run that gave up early has far too few tokens, and weighting toward it would estimate LOW.
     const [label, sample] = Object.entries(TRUNCATED_SAMPLES)[0];
     const M: Price = { inputPerM: 1, outputPerM: 10 };
     const out = estimateCells([cell('c1', label)], { [label]: M });
@@ -247,7 +212,7 @@ describe('the measured token tables', () => {
 
 describe('parsePriceCatalog', () => {
   it('converts OpenRouter per-token strings to dollars per million', () => {
-    // A real response shape, copied from a live GET /api/v1/models on 2026-08-12.
+    // A real GET /api/v1/models response shape.
     const body = {
       data: [
         { id: 'anthropic/claude-opus-5', pricing: { prompt: '0.000005', completion: '0.000025' } },
@@ -299,12 +264,8 @@ describe('formatUsd', () => {
 // --- the judge, which the per-cell figure does not price ---------------------
 
 describe('judgeCostLines', () => {
-  // Fix pass 1 (2026-08-12 review, IMPORTANT 1). `estimateCells` prices one
-  // model run per cell; grading adds a SECOND paid call per graded cell that
-  // appeared nowhere in the printed figure — the figure the operator answers
-  // "Spend up to $X? [y/N]" against, and the only bound a run without
-  // --max-spend has. These pin what the disclosure says, and that it never
-  // invents a dollar amount for a call nobody has measured.
+  // Grading is a second paid call per graded cell, not in the estimate the operator approves: it must be
+  // disclosed, without inventing a dollar amount.
   const P: Price = { inputPerM: 0.5, outputPerM: 2 };
 
   it('names the judge, the call count, and that none of it is in the total', () => {
@@ -318,10 +279,7 @@ describe('judgeCostLines', () => {
   });
 
   it('invents no dollar figure for the judge, because no judge call was ever measured', () => {
-    // THE DISCRIMINATING ASSERTION. A helpful-looking "≈ $0.41 of judging" would
-    // be arithmetic over a token count nobody has: the measured tables in this
-    // module come from whole-battery model runs and say nothing about a grading
-    // call. So the cost is named and bounded in CALLS, never in dollars.
+    // No judge call was ever measured, so the cost is stated in CALLS, never dollars.
     const lines = judgeCostLines({ modelId: 'x-ai/grok-4.5', maxCalls: 12, price: P }).join('\n');
     expect(lines).toMatch(/token count is unknown/i);
     expect(lines).toMatch(/no dollar figure for it is invented/i);

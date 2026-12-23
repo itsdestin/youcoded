@@ -1,4 +1,3 @@
-import React from 'react';
 import { Radio, RadioGroup } from '../ui';
 
 import type { AdminApprovalScope } from '../../../shared/admin-approval';
@@ -9,8 +8,7 @@ const OPTIONS: { scope: AdminApprovalScope; label: string; limits: string }[] = 
   { scope: 'session', label: 'Allow all for this session', limits: 'All passwordless admin commands in any permission mode. Resets when this session closes.' },
 ];
 
-/** WHY: extend the existing Always allow confirmation, not a separate admin
- * menu. Match its compact width choices and keep its command, warning and actions. */
+/** Extends the Always allow confirmation, keeping its command, warning and actions. */
 export function AdminApprovalChoices({ scope, onChange, responding }: {
   scope: AdminApprovalScope;
   onChange: (scope: AdminApprovalScope) => void;

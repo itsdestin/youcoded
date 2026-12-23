@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Card 267 task 11: lets the phone hand a made picture, sound or video to its own viewer ("Open" on a media box).
+  WHY only the cache folder "mediaopen": the app copies the approved file there first (runtime/MediaOpen.kt copyForViewer) and grants the viewer
+  that copy alone, so the app's private files are never shared and a file swapped after the check cannot reach the viewer.
+-->
+<paths>
+    <cache-path name="mediaopen" path="mediaopen/" />
+</paths>

@@ -1,8 +1,5 @@
-// Resolves a stored/requested harnessId to the full runtime preset (manifest +
-// main-side prompt body + permission posture). THE ONE place the legacy
-// 'chat' → Assistant mapping lives (spec decision 8: Chat preset cut; old
-// sessions resume as Assistant). Unknown ids also fall back to Assistant —
-// a header written by a NEWER app version must resume, never brick.
+// Resolves a harnessId to the runtime preset. The ONE place legacy 'chat' maps to Assistant; unknown
+// ids (from a newer app) also fall back so the session resumes.
 import { ASSISTANT_PRESET, CODER_PRESET, type HarnessManifest } from '../../shared/harness-manifest';
 import type { NativePermissionMode, PermissionRule } from '../../shared/permission-types';
 import { ASSISTANT_DEFAULT_BODY } from './prompts/assistant-default';

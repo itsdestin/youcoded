@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // "Restore deleted files" (design-2 S-3): phones only; grouped by project; per-file and Restore all; a kept-under-another-name restore says where it went.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

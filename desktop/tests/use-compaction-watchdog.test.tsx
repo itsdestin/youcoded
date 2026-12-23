@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The screen's own compaction watchdog (one-core R5-4a review): a spinner THIS screen raised (picking "Resume from summary") must still end
-// after 180 s on a host with a record; one the computer raised (hostOwned) or a native call's own answer ends must not be guessed at here.
+// A compaction spinner THIS screen raised must still end after 180 s; a hostOwned or native
+// one is not guessed at here.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { chatReducer } from '../src/renderer/state/chat-reducer';

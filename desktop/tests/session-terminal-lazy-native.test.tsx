@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-// A native session gets no terminal (xterm + WebGL context) until its terminal
-// view is first selected; a Claude Code or shell session gets one at once
-// (2026-09-16 audit W15).
+// A native session gets no terminal (xterm + WebGL context) until its terminal view is first selected.
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
@@ -33,6 +31,14 @@ describe('SessionTerminal', () => {
     expect(getByTestId('terminal').getAttribute('data-visible')).toBe('false');
     expect(mounts.count).toBe(1);
     expect(mounts.live).toBe(1);
+  });
+
+  it('an Antigravity session has no PTY, so it mounts no terminal in chat view and one when terminal view is first selected', () => {
+    const { queryByTestId, rerender, getByTestId } = render(<SessionTerminal sessionId="a1" provider="antigravity" visible={false} />);
+    expect(queryByTestId('terminal')).toBeNull();
+    expect(mounts.count).toBe(0);
+    rerender(<SessionTerminal sessionId="a1" provider="antigravity" visible={true} />);
+    expect(getByTestId('terminal')).toBeTruthy();
   });
 
   it('a Claude Code session mounts its terminal at once, hidden or not', () => {

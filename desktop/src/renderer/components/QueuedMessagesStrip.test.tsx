@@ -4,12 +4,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import QueuedMessagesStrip from './QueuedMessagesStrip';
 
-// Task 12: docked strip for queued messages. Mocking approach mirrors the
-// deleted UserMessage affordance test (Task 11) — QueuedMessagesStrip does no
-// IPC/dispatch itself (pure callback-prop component), so these tests cover
-// render-gating (nothing queued → nothing rendered) and that clicks call
-// through with the right args, mirroring how ChatView actually wires
-// sessionId + queueId + text through to App's handlers.
+// QueuedMessagesStrip is a pure callback-prop component: these cover render gating and click arguments.
 
 afterEach(() => {
   cleanup();
@@ -112,7 +107,7 @@ describe('QueuedMessagesStrip (Task 12)', () => {
     expect(screen.queryByTestId('queued-file-chips')).toBeNull();
   });
 
-  // Card #62 (Destin 2026-11-12): chips sit in the same row as the words, after them, and a long message does not hide them.
+  // A long message must not hide the file chips that follow it in the same row.
   it('puts the file chips in the same row as the message words, after them', () => {
     render(<QueuedMessagesStrip queuedMessages={[{ queueId: 'q-i', content: 'a very long message '.repeat(20), timestamp: 1, status: 'waiting', attachments: ['/x/a.pdf'] }]} />);
     const row = screen.getByTestId('queued-row-text');

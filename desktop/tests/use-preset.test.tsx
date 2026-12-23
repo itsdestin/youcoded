@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
-// Guards the native-harness preset lifecycle hook (RuntimeBinding.usePreset).
-// The regression these cover is I2: the per-form copies re-armed by resetting a
-// `touched` ref AND re-setting cwd to the default folder, relying on a cwd change
-// to re-run a useEffect([cwd]). After the first create the folder is ALREADY the
-// default, so the cwd never changed → the effect never re-ran → the user's last
-// manual pick stuck across reopen. usePreset keys the re-arm on the `active`
-// (form-open) false→true edge instead, so an UNCHANGED cwd can't trap it.
+// usePreset re-arms on the form-open false→true edge. Keying on a cwd change left the last
+// manual pick stuck, since the folder is already the default.
 import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { usePreset } from '../src/renderer/components/RuntimeBinding';

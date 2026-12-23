@@ -4,7 +4,6 @@
 // and catches up to the same bytes.
 // GATED like the other rig tests: MESH_RIG=1 npx vitest run tests/mesh-rig/chat-rig.test.ts   (optional MESH_RIG_BUILD=<dir> to reuse a compiled backend,
 // MESH_RIG_WORKER=<dir> for a worker checkout that has its dependencies; MESH_RIG_REPORT=<file> receives the measured times).
-import { randomBytes } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -53,6 +52,8 @@ describe.skipIf(!enabled || !avail.ok)('chat rig: a chat written on A is readabl
     await until(async () => !!(await devs.A.control!.post<any>('/pair/prompt')).prompt, 'the host prompt');
     const p = (await devs.A.control!.post<any>('/pair/prompt')).prompt;
     await devs.A.control!.post('/pair/decide', { conn: p.conn, approve: true });
+    await until(async () => (await devs.B.control!.post<any>('/pair/join-status')).stage === 'await-agree', 'the new device is asked');
+    await devs.B.control!.post('/pair/join-decide', { approve: true }); // its person confirms the number
     await until(async () => (await devs.B.control!.post<any>('/pair/join-status')).done === true, 'B joined');
     await until(async () => (await status(devs.B)).relay === 'ready', 'B on the relay');
     // let both finish the roster exchange before the measured part, so the measurement is the chat's path and not the pairing's tail

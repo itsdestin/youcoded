@@ -1,33 +1,17 @@
-// Attaching YouCoded's SendUserLink tool to a CLAUDE CODE session.
+// Attaching YouCoded's SendUserLink and NotifyUser tools to a CLAUDE CODE session, with a small MCP server
+// per session.
 //
-// Claude Code ships SendUserFile and no link equivalent, so the app gives each
-// session it launches a one-tool MCP server of its own. Everything here is
-// per-session and app-owned:
-//
-//   - the server source and its config are written into the app's OWN userData
-//     dir, never into ~/.claude.json. The plugin-manifest route writes entries
-//     into that shared file and NEVER removes them again (mcp-reconciler.ts:
-//     "additive-only — never overwritten, never removed"), which would leave a
-//     dead server pointing at a missing file behind after an uninstall, in
-//     every Claude Code on the machine — including plain terminal ones, where
-//     there is no YouCoded window to draw the card the tool promises.
-//   - both flags are passed at spawn (--mcp-config, --allowedTools), so a
-//     `claude` run outside YouCoded is completely unaffected.
-//   - --allowedTools pre-approves exactly this one tool, so handing the user a
-//     link never raises a permission prompt. It ADDS to the session's allowlist
-//     rather than restricting anything else.
-//
-// The server source is embedded rather than shipped as a separate file so it
-// needs no packaging step and no asar unpacking — the app writes it out, and
-// the plain node process Claude Code spawns reads it from a real directory.
-// Android runs this same code (there is no second copy; claude-code-mcp.test.ts says so).
+// The files go in the app's own userData, never ~/.claude.json: entries there are never removed
+// (mcp-reconciler.ts), and plain terminal sessions have no window to draw the card. Both flags are passed at
+// spawn; --allowedTools adds to the allowlist. The source is embedded so it needs no packaging or asar unpack.
+import type { ToolServerConfig } from './agy/tool-files';
 import fs from 'fs';
 import path from 'path';
 import { CLAUDE_CODE_LINK_TOOL, CLAUDE_CODE_MCP_SERVER_ID } from '../shared/send-user-link';
+import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_INSTRUCTION } from '../shared/notify-user';
 
-/** The MCP server, verbatim. Held in String.raw so the embedded copy stays
- *  byte-identical to the Android asset — the server source therefore may not
- *  contain a backtick or a `${`, which the parity test also checks. */
+/** The MCP server, verbatim, in String.raw: the source may not contain a backtick or a `${`
+ *  (claude-code-mcp.test.ts checks). */
 export const LINK_SERVER_JS = String.raw`// YouCoded's SendUserLink MCP server — the Claude Code half of the link
 // deliverable (spec 2026-09-02, slice A).
 //
@@ -86,6 +70,44 @@ var TOOL = {
   },
 };
 
+// Notify the user (shared/notify-user.ts, card #232). This server only checks the input: the app reads the call itself. The wording is the
+// native tool's, pinned by tests/claude-code-mcp.test.ts.
+var NOTIFY_TOOL_NAME = 'NotifyUser';
+var NOTIFY_LABEL_MAX = 24;
+
+var NOTIFY_TOOL = {
+  name: NOTIFY_TOOL_NAME,
+  // Claude Code hides an MCP tool behind its tool search unless it carries this, and a model then never learns what the tool is for.
+  _meta: { 'anthropic/alwaysLoad': true },
+  description: [
+    'Notify the user with a short label of your own. It shows on this conversation in their list, where they may be looking at another one. Nothing of it shows in the conversation itself.',
+    'Use it when something is worth coming back for: a result or draft is ready, a checkpoint they could steer from while you keep working, or a finished job you can name better than the app can.',
+    'The app itself tells them when you finish, so skip this for quick answers, routine progress, and pauses where you only wait for your own helpers or background work.',
+    'Say everything they need to know or decide, a question included, in your reply.',
+  ].join(' '),
+  inputSchema: {
+    type: 'object',
+    properties: {
+      label: { type: 'string', minLength: 1, description: 'Two or three words, such as Draft ready or Tests passing. At most 24 characters.' },
+      needs_answer: { type: 'boolean', description: 'Rare. True only when you are stopping and nothing at all can move forward until the user answers. Leave it out for an optional question, an offer to do more, or when other work can continue.' },
+    },
+    required: ['label'],
+    additionalProperties: false,
+  },
+};
+
+function callNotify(id, args) {
+  var label = typeof args.label === 'string' ? args.label.trim() : '';
+  if (!label) {
+    replyResult(id, { content: [{ type: 'text', text: 'NotifyUser failed — nothing was shown: label must be a non-empty string.' }], isError: true });
+    return;
+  }
+  var text = label.length > NOTIFY_LABEL_MAX
+    ? 'Notified the user. The label was cut to ' + NOTIFY_LABEL_MAX + ' characters in their list; keep labels to two or three words.'
+    : 'Notified the user.';
+  replyResult(id, { content: [{ type: 'text', text: text }], isError: false });
+}
+
 function write(msg) {
   process.stdout.write(JSON.stringify(msg) + '\n');
 }
@@ -134,6 +156,7 @@ function validate(links) {
 
 function callTool(id, params) {
   var name = params && params.name;
+  if (name === NOTIFY_TOOL_NAME) { callNotify(id, (params && params.arguments) || {}); return; }
   if (name !== TOOL_NAME) {
     replyError(id, -32602, 'Unknown tool: ' + String(name));
     return;
@@ -181,7 +204,7 @@ function handle(msg) {
     return;
   }
   if (method === 'ping') { replyResult(id, {}); return; }
-  if (method === 'tools/list') { replyResult(id, { tools: [TOOL] }); return; }
+  if (method === 'tools/list') { replyResult(id, { tools: [TOOL, NOTIFY_TOOL] }); return; }
   if (method === 'tools/call') { callTool(id, msg.params); return; }
   replyError(id, -32601, 'Unknown method: ' + String(method));
 }
@@ -218,31 +241,27 @@ export interface ClaudeCodeMcpDeployment {
   serverPath: string;
   /** The --mcp-config file naming that server. */
   configPath: string;
+  /** The same servers as the config file holds, for a caller that does not pass a file (Antigravity). Holds secrets where the file does: never log it. */
+  servers: Record<string, ToolServerConfig>;
   /** The exact CLI flags to append when spawning `claude`. */
   args: string[];
+  /** For `--append-system-prompt`: when to use NotifyUser. Text and not a file: it has no quotes or braces for a Windows command line to break. */
+  appendPrompt: string;
 }
 
 /** Directory name under userData — its own folder so the two files are
  *  obviously ours and can be wiped as a unit. */
 export const CLAUDE_CODE_MCP_DIR = 'claude-code-mcp';
 
-/**
- * Write the server + its config under `baseDir` and return the flags that
- * attach them to one Claude Code session. Rewritten on every launch, so an app
- * update refreshes the server and a half-written file from a crash cannot
- * outlive the session that produced it.
- *
- * `nodePath` is the interpreter Claude Code will spawn the server with. The
- * caller passes the SAME resolved path it uses for the PTY worker rather than a
- * bare 'node': Claude Code spawns MCP servers with its own environment, and on
- * Windows a bare command name is not resolved for it.
- */
+/** Write the server and config under `baseDir` (every launch) and return the flags that attach them.
+ *  `nodePath` must be the resolved path: on Windows Claude Code does not resolve a bare 'node'. */
 export function deployClaudeCodeLinkMcp(baseDir: string, nodePath: string): ClaudeCodeMcpDeployment {
   const dir = path.join(baseDir, CLAUDE_CODE_MCP_DIR);
   fs.mkdirSync(dir, { recursive: true });
 
-  const serverPath = path.join(dir, 'send-user-link-mcp.js');
-  fs.writeFileSync(serverPath, LINK_SERVER_JS, 'utf8');
+  // `.cjs`, as for the other app MCP servers: a parent `package.json` with "type": "module" (the home folder, say) makes node
+  // read `.js` as a module, and one using `require` then silently fails to start.
+  const serverPath = path.join(dir, 'send-user-link-mcp.cjs');
 
   const configPath = path.join(dir, 'mcp-config.json');
   const config = {
@@ -250,10 +269,19 @@ export function deployClaudeCodeLinkMcp(baseDir: string, nodePath: string): Clau
       [CLAUDE_CODE_MCP_SERVER_ID]: { type: 'stdio', command: nodePath, args: [serverPath] },
     },
   };
-  fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
+  // Written beside, then moved over: every chat rewrites these shared files while another chat's server may be reading them.
+  for (const [file, content] of [[serverPath, LINK_SERVER_JS], [configPath, JSON.stringify(config, null, 2)]]) {
+    const fresh = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(fresh, content, 'utf8');
+    try { fs.renameSync(fresh, file); } catch {
+      // Windows refuses to replace a file another program has open: write it in place.
+      fs.rmSync(fresh, { force: true });
+      fs.writeFileSync(file, content, 'utf8');
+    }
+  }
 
   // A FILE path, not inline JSON: --mcp-config accepts either, but these args
   // reach node-pty, which re-joins them into a single command line on Windows.
   // A path carries no quotes or braces that have to survive that; JSON does.
-  return { serverPath, configPath, args: ['--mcp-config', configPath, '--allowedTools', CLAUDE_CODE_LINK_TOOL] };
+  return { serverPath, configPath, servers: config.mcpServers, args: ['--mcp-config', configPath, '--allowedTools', CLAUDE_CODE_LINK_TOOL, CLAUDE_CODE_NOTIFY_TOOL], appendPrompt: `You are running inside YouCoded. ${NOTIFY_INSTRUCTION}` };
 }

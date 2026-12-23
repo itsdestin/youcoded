@@ -1,14 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 
-// Fix (Track B final review, Finding F1): listInstalledPluginDirs()'s
-// marketplace-subtree loop used to add EVERY child directory unconditionally
-// — no dot-prefix skip, no manifest check — so a stranded `.upgrade-<id>-<pid>`
-// or `.old-<id>-<pid>` directory left by a killed mid-swap upgrade got fed
-// into hook-reconciler.ts / mcp-reconciler.ts as a second real plugin,
-// registering duplicate hooks/MCP servers. These tests pin the fix directly
-// against the exported function, mirroring Android's ClaudeCodeRegistry.kt
-// hasPluginManifest + dot-skip tests (Task B5 review round 2).
+// A killed mid-swap upgrade leaves `.upgrade-*` / `.old-*` directories; listInstalledPluginDirs() must
+// skip dot-directories and ones without a manifest, or their hooks and MCP servers register twice.
+// Mirrors Android's ClaudeCodeRegistry.kt tests.
 
 let home: string; let origHome: string | undefined;
 const w = (p: string, s: string) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s); };
@@ -18,10 +13,8 @@ const cacheDir = () => path.join(home, '.claude', 'plugins');
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-registry-listing-'));
   origHome = process.env.HOME;
-  // WHY: claude-code-registry.ts computes CLAUDE_DIR/YOUCODED_PLUGINS_DIR as
-  // module-level consts from os.homedir() at import time, not per-call —
-  // without resetModules() every test after the first would read/write
-  // against the FIRST test's (already-deleted) tmp home dir.
+  // WHY: claude-code-registry.ts computes its directories from os.homedir() at import time, so without
+  // resetModules() later tests use the first test's deleted tmp home.
   process.env.HOME = home; process.env.USERPROFILE = home; vi.resetModules();
 });
 afterEach(() => {

@@ -1,12 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { isFileLockError, isSpawnEnoent } from '../src/main/prerequisite-installer';
 
-// Pins the file-lock detection used by installClaude's retry loop and the
-// friendly-error mapping. The strings below are the real shapes seen in the
-// wild: Anthropic's bootstrap surfaces a Windows sharing violation as
-// "being used by another process" / "cannot access the file" (PowerShell
-// Invoke-WebRequest -OutFile), and Node raises EBUSY for the same condition.
-// Root case captured 2026-05-30 from a real first-run install.
+// File-lock detection for installClaude's retry loop, using real shapes: Windows sharing violations
+// as Anthropic's bootstrap reports them, and Node's EBUSY.
 describe('isFileLockError', () => {
   it('matches the real bootstrap sharing-violation message', () => {
     const msg =
@@ -33,13 +29,8 @@ describe('isFileLockError', () => {
   });
 });
 
-// Pins the missing-executable detection used by runClaudeBootstrap's POSIX
-// branch. Node marks a spawn failure (binary not on PATH) with the STRING
-// code 'ENOENT'; a child that launched but exited non-zero gets a NUMERIC
-// exit code on the same field. The distinction is load-bearing: a failing
-// install SCRIPT must keep surfacing its own stderr, while a missing `bash`
-// must map to the accurate "bash was not found on PATH" message instead of
-// the raw "spawn bash ENOENT".
+// A missing executable has the STRING code 'ENOENT'; a child that ran and failed has a NUMERIC exit
+// code in the same field. A failing script keeps its stderr, a missing `bash` says bash was not found.
 describe('isSpawnEnoent', () => {
   it('matches a real spawn-ENOENT error shape', () => {
     // Shape Node produces when the executable does not exist on PATH.

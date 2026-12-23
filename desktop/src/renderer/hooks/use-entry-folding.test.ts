@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
-// Guard for perf cycle 3's folding controller.
-//
-// THE POINT OF THIS FILE: folding replaces a distant entry's body with a spacer
-// of the height it last occupied. Every way that can go wrong is a way to move
-// the scroll position under a reader, which is the one regression in this area
-// the user has already reported by feel. So the cases here are the ones where a
-// naive implementation silently produces a WRONG HEIGHT or folds at the wrong
-// moment — not the happy path.
+// The folding controller swaps a distant entry's body for a spacer of its last height. Every failure
+// moves the scroll position under the reader, so these cover wrong heights and wrong-moment folds.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
 import { renderHook, render, act } from '@testing-library/react';
@@ -41,7 +35,7 @@ function entry(key: string, height: number) {
 }
 
 describe('useEntryFolding', () => {
-  // Freeze hunt 2026-10-22, item 3: a long conversation opens with its older entries already folded.
+  // A long conversation opens with its older entries already folded.
   it('starts seeded entries folded at their estimated height, and draws them when they come near', () => {
     const { result } = renderHook(() => useEntryFolding(true, rootRef, true, [['old-1', 300], ['old-2', 500]]));
     expect(result.current.isFolded('old-1')).toBe(true);
@@ -56,8 +50,8 @@ describe('useEntryFolding', () => {
     expect(result.current.isFolded('old-2')).toBe(true);
   });
 
-  // Review 2026-10-22: a guessed-height spacer above the reader turning into its real body must not move the view,
-  // even in a browser with no scroll anchoring of its own (nothing here compensates: jsdom has none).
+  // A guessed-height spacer above the reader turning into its real body must not move the view, even
+  // without browser scroll anchoring (jsdom has none).
   it('puts the entry the reader is looking at back in place when an unfolded body is taller than its spacer', () => {
     const root = document.createElement('div');
     rootRef = { current: root };
@@ -185,12 +179,8 @@ describe('useEntryFolding', () => {
   });
 
   it('folds an entry that was NEVER on screen, by measuring it at fold time', () => {
-    // THE 6% BUG. Requiring a prior visible report quietly required every entry
-    // to have passed within FOLD_ROOT_MARGIN of the viewport. A page prepends
-    // ~60 entries at once and only the top few land inside that band, so ~56 of
-    // every 60 were never measured and never foldable: measured at 433/7000,
-    // 294/5000 and 1/100 in three separate builds. At fold time the element is
-    // in the DOM with a real height, so measure it then.
+    // An entry never reported visible (a page prepends ~60 at once; few land in the margin) must still be
+    // foldable: measure it at fold time.
     const { result } = renderHook(() => useEntryFolding(true, rootRef));
     const el = entry('never-seen', 500);
     act(() => { result.current.registerEntry(el); });
@@ -289,10 +279,8 @@ describe('useEntryFolding', () => {
     let release!: () => void;
     act(() => { release = result.current.registerEntry(el); });
     expect(lastOptions?.rootMargin).toBe(FOLD_ROOT_MARGIN);
-    // ROOT MUST BE THE SCROLLER. With root:null the margin expands the document
-    // viewport only — the .chat-scroll clip still applies at its true bounds, so
-    // the 1500px lead evaporates and entries unfold as they enter view. That is
-    // the pop-in Destin saw scrolling slowly (2026-09-03).
+    // The observer root must be the scroller: with root:null the margin expands only the document viewport,
+    // .chat-scroll still clips, and entries pop in as they enter view.
     expect(lastOptions?.root).toBe(rootRef.current);
     expect(observed).toContain(el);
     act(() => { release(); });
@@ -300,11 +288,8 @@ describe('useEntryFolding', () => {
   });
 
   it('keeps registerEntry stable across renders and across fold-state changes', () => {
-    // A ref callback whose identity changes is detached and re-attached by React
-    // on EVERY entry, EVERY render. At 7,000 entries that is 7,000
-    // unobserve+observe pairs per render, and because observe() delivers a fresh
-    // intersection report each time, it also restarted the fold idle timer — so
-    // folding could never fire and the change measured WORSE than doing nothing.
+    // The ref callback identity must be stable: otherwise React re-observes every entry each render, and each
+    // fresh report restarts the fold idle timer, so nothing ever folds.
     const { result, rerender } = renderHook(() => useEntryFolding(true, rootRef));
     const first = result.current.registerEntry;
     rerender();
@@ -319,12 +304,8 @@ describe('useEntryFolding', () => {
   });
 
   it('folds an entry that was off-screen BEFORE it was ever measured, once it has been seen', () => {
-    // THE 6% BUG, pinned. An entry prepended above the viewport is observed while
-    // already outside the band, so its one and only out-of-view report arrives
-    // before it has ever been measured. The first version drained a queue and
-    // cleared it, so that entry was skipped and — since IntersectionObserver
-    // reports TRANSITIONS, and it never transitions again — could never be folded
-    // for the rest of the session. Measured: 741 of 12,100 entries folded.
+    // An entry prepended above the view gets its one out-of-view report before it is measured, and the
+    // observer only reports transitions: it must not be dropped from the queue.
     const { result } = renderHook(() => useEntryFolding(true, rootRef));
     const el = entry('late', 180);
     act(() => { result.current.registerEntry(el); });
@@ -360,13 +341,8 @@ describe('useEntryFolding', () => {
     expect(result.current.isFolded('m2')).toBe(true);
   });
 
-  // ── Session switch (2026-09-18) ────────────────────────────────────────────
-  // WHY these exist: a background pane is content-visibility:hidden, so the
-  // observer reports EVERY entry out of view, and 0.8s later the whole
-  // conversation was a column of blank spacers. Switching back played the
-  // arrival animation on those spacers and the messages popped in afterwards
-  // (Destin, 2026-09-18: "messages often appear to pop-in instead of animating
-  // in smoothly").
+  // Session switch: a background pane is content-visibility:hidden, so the observer reports every entry
+  // out of view; folding them would leave blank spacers to pop in on return.
 
   it('a pane that just went to the background keeps what was on screen', () => {
     const { result, rerender } = renderHook(({ active }) => useEntryFolding(true, rootRef, active), { initialProps: { active: true } });
@@ -434,8 +410,7 @@ describe('useEntryFolding', () => {
     expect(result.current.isFolded('far')).toBe(true);
   });
 
-  // Freeze hunt 2026-10-22: a fast flick on a loaded renderer showed a blank spacer because unfolding waited
-  // 100 ms after the observer's report. Neither of these may wait for a timer.
+  // Unfolding must not wait on a timer, or a fast flick shows a blank spacer.
   it('draws an entry the observer reports as near the moment it reports, with no timer wait', () => {
     const { result } = renderHook(() => useEntryFolding(true, rootRef, true, [['old', 300]]));
     const el = entry('old', 300);
@@ -475,9 +450,8 @@ describe('useEntryFolding', () => {
   });
 
   it('unfoldNearViewport stops measuring at the first entry above the band', () => {
-    // It runs inside the click, ahead of the switch's first frame. A conversation
-    // read to its top holds thousands of folded entries far above; measuring all
-    // of them on every switch was a visible delay (Destin, 2026-09-18).
+    // Runs inside the click, before the switch's first frame, so it must not measure the thousands of folded
+    // entries far above.
     const { result } = renderHook(() => useEntryFolding(true, rootRef));
     rootRef.current!.getBoundingClientRect = () => ({ top: 0, bottom: 800 } as DOMRect);
     let reads = 0;
@@ -510,15 +484,8 @@ describe('useEntryFolding', () => {
   });
 
   it('folds an entry that was already present when the list mounted', () => {
-    // Ref callbacks run in React's commit phase, BEFORE this hook's own
-    // useEffect creates the IntersectionObserver — so an entry rendered as
-    // part of the very first commit calls registerEntry() while
-    // observer.current is still null. Every other test in this file calls
-    // registerEntry manually via `act()` after renderHook has already flushed
-    // effects, which hides exactly this ordering. Mount through `render` with
-    // a real ref prop so React itself drives the timing, the way ChatView /
-    // PreviewTimeline actually mount their first screen of
-    // entries.
+    // Ref callbacks run at commit, before the hook's effect creates the IntersectionObserver, so
+    // registerEntry() sees observer.current null. Calling it by hand hides that order; mount via `render`.
     let api!: EntryFolding;
     function List() {
       api = useEntryFolding(true, rootRef);

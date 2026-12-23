@@ -47,10 +47,8 @@ describe('exa backend', () => {
       .rejects.toThrow(/quota exhausted/i);
   });
 
-  // C1: a real MULTI-event SSE stream — a notifications/* frame BEFORE the result
-  // frame, with genuine "\n\n" event framing (newlines NOT stripped). The old
-  // parser concatenated every data: line across the whole stream and parsed once,
-  // so "{note}{result}" → JSON.parse throws → a VALID response was misreported.
+  // A real multi-event SSE stream (a notifications frame BEFORE the result): concatenating every data:
+  // line and parsing once misreports a valid response.
   it('extracts the result from a multi-event SSE stream (progress frame first)', async () => {
     const resultBody = JSON.parse(fixture('exa-response.json'));
     const noteFrame = 'event: message\ndata: ' + JSON.stringify({ jsonrpc: '2.0', method: 'notifications/progress', params: { progress: 0.5 } }) + '\n\n';

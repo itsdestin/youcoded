@@ -15,6 +15,7 @@ import { deviceLabel, failureWords, watchWords } from './mesh/mesh-words';
 import { useEscClose } from '../hooks/use-esc-close';
 import { MB } from '../../shared/format-bytes';
 import type { MeshChatFact, MeshFailure } from '../../shared/mesh-devices-types';
+import { canMove } from '../../shared/mesh-chat-kind';
 
 /** What the chip says. WHY one shared rule (mesh-words `deviceLabel`): the status-bar chip and this row must name this device and the others the same way. */
 const rowLabel = (f: MeshChatFact): string => deviceLabel({ name: f.deviceName, isThis: f.isThisDevice, offline: !f.deviceOnline });
@@ -56,6 +57,17 @@ export function resumeRoute(f: MeshChatFact | undefined): MeshResumeRoute {
 }
 
 /**
+ * What the preview says where the conversation would be, for a chat with nothing on this device to read.
+ * WHY the offline line for a chat that cannot move yet (Antigravity): "Resume this chat to read it" would be untrue while its device is off, since Resume can only say it is offline.
+ */
+export function meshPreviewWords(f: MeshChatFact): string {
+  if (f.contents === 'arriving') return 'You can read this chat once it arrives.';
+  if (f.contents === 'away') return "This chat isn't on this device yet.";
+  if (!f.isThisDevice && !f.deviceOnline && !canMove(f.runtime)) return watchWords.storedOffline(f.deviceName);
+  return 'Resume this chat to read it.';
+}
+
+/**
  * What the Resume screen does with the answer of `mesh.openChat` for a chat that runs on another device.
  * WHY a function: in "Welcome back" the single row's Resume used to call onClose() on success, which in that mode removes nothing, so the click looked dead
  * (the chat opened behind the panel). The bulk Resume marks its rows as launched; the single row must do exactly the same. In the normal Resume list the
@@ -93,8 +105,9 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
   useEscClose(!!prompt, onClose);
   if (!prompt) return null;
   const { fact, busy, failure } = prompt;
-  const away = prompt.kind === 'away';
-  const name = away ? (fact.heldOn ?? fact.deviceName) : fact.deviceName;
+  // An Antigravity chat cannot move between devices yet, so like a chat that is not here it can only be waited for.
+  const away = prompt.kind === 'away' || !canMove(fact.runtime);
+  const name = prompt.kind === 'away' ? (fact.heldOn ?? fact.deviceName) : fact.deviceName;
   // Words awaiting the owner's approval: "<name> is offline" would be false for these two.
   const why = away ? undefined : fact.needsContinue;
   return (

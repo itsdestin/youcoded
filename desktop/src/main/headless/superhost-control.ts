@@ -3,7 +3,7 @@
 //
 // SAFETY: a Unix socket is reachable only through the file system: the folder is made 0700 and the socket 0600, so only this user (and root) can connect; there is no
 // network port and no token to leak. It answers exactly six things and nothing else: `claude` (could a Claude chat run here), `status` (is this device in a set), `join <code>` (type the code a screen
-// device shows), `join-status` (the matching number to compare, and whether it finished), `make-super-host` (turn the role on for THIS box, the same as its button) and `quit`. It cannot remove devices, send, read chats or approve anything: the
+// device shows), `join-status` (the matching number to compare, and whether it finished), `join-confirm` (the number matched, or not), `make-super-host` (turn the role on for THIS box, the same as its button) and `quit`. It cannot remove devices, send, read chats or add a device to any list: the
 // approval ("Add this device?" with the same matching number) is made on the device that has a screen. One JSON object per line, request lines capped.
 // NOTHING HERE LOGS a code, a number or a reply body.
 import fs from 'fs';
@@ -20,6 +20,7 @@ export interface PairTarget {
   claude(): Promise<{ refusal: string | null }>;
   join(code: string): Promise<{ ok: boolean; error?: string }>;
   joinStatus(): Promise<{ stage: string; sas?: string; done: boolean; failed?: string }>;
+  joinDecide(yes: boolean): Promise<void>;
   /** Turn the super-host role on for this device (the same call as the button on the Devices screen). */
   makeSuperHost(): Promise<{ ok: boolean; reason?: string }>;
   /** Ask the running super-host to shut down cleanly. */
@@ -40,6 +41,7 @@ export function serviceTarget(svc: MeshService, onQuit: () => void = () => undef
       catch (e) { return { ok: false, error: e instanceof Error && /invalid-code/.test(e.message) ? 'invalid-code' : e instanceof Error && /already in a set/.test(e.message) ? 'already-in-a-set' : 'could-not-join' }; }
     },
     joinStatus: async () => svc.joinStatus(),
+    joinDecide: async (yes) => { svc.joinDecide(yes); },
     makeSuperHost: async () => { const r = await svc.makeSuperHost(); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     // WHY a short delay: the answer reaches the terminal before the process starts closing the socket it is answering on
     quit: async () => { setTimeout(onQuit, 100).unref(); return { ok: true }; },
@@ -94,11 +96,12 @@ function somethingAnswers(sockPath: string): Promise<boolean> {
 }
 
 async function answer(t: PairTarget, line: string): Promise<Record<string, unknown>> {
-  let q: { cmd?: unknown; code?: unknown };
+  let q: { cmd?: unknown; code?: unknown; yes?: unknown };
   try { q = JSON.parse(line) as typeof q; } catch { return { ok: false, error: 'bad-request' }; }
   if (q.cmd === 'status') return { ok: true, ...(await t.status()) };
   if (q.cmd === 'join') return typeof q.code === 'string' && q.code.length <= 64 ? { ...(await t.join(q.code)) } : { ok: false, error: 'bad-request' };
   if (q.cmd === 'join-status') return { ok: true, ...(await t.joinStatus()) };
+  if (q.cmd === 'join-confirm') { await t.joinDecide(q.yes === true); return { ok: true }; }
   if (q.cmd === 'make-super-host') return { ...(await t.makeSuperHost()) };
   if (q.cmd === 'claude') return { ok: true, ...(await t.claude()) };
   if (q.cmd === 'quit') return { ...(await t.quit()) };
@@ -121,6 +124,7 @@ export function socketTarget(sockPath: string): PairTarget {
     status: async () => (await call({ cmd: 'status' }, STATUS_MS)) as unknown as Awaited<ReturnType<PairTarget['status']>>,
     join: async (code) => (await call({ cmd: 'join', code })) as unknown as Awaited<ReturnType<PairTarget['join']>>,
     joinStatus: async () => (await call({ cmd: 'join-status' })) as unknown as Awaited<ReturnType<PairTarget['joinStatus']>>,
+    joinDecide: async (yes) => { await call({ cmd: 'join-confirm', yes }); },
     makeSuperHost: async () => (await call({ cmd: 'make-super-host' })) as unknown as Awaited<ReturnType<PairTarget['makeSuperHost']>>,
     claude: async () => (await call({ cmd: 'claude' })) as unknown as Awaited<ReturnType<PairTarget['claude']>>,
     quit: async () => (await call({ cmd: 'quit' })) as unknown as Awaited<ReturnType<PairTarget['quit']>>,

@@ -1,11 +1,12 @@
-// Pins the pure finder behind the bottom-of-chat cards, the floater strip and
-// the red session dot (their wiring is not rendered here). Before 2026-09-16 those only
-// looked at the main assistant's own tools in the active turn, so a helper's
-// request — often in a background hire's card several turns up — told the user
-// nothing (the "still pending on their screen" phantom approval).
+// The pure finder behind the bottom-of-chat cards, the floater strip and the red dot: a helper's request may
+// sit in a background hire's card several turns up.
 import { describe, it, expect } from 'vitest';
 import { helperAsksOf, hasHelperAsk } from '../src/renderer/utils/specialist-cards';
-import type { ToolCallState } from '../src/shared/types';
+import { eventToAction } from '../src/renderer/state/transcript-event-actions';
+import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
+import { chatReducer } from '../src/renderer/state/chat-reducer';
+import type { ChatState } from '../src/renderer/state/chat-types';
+import type { HookEvent, ToolCallState, TranscriptEvent } from '../src/shared/types';
 
 const task = (id: string, segs: ToolCallState['subagentSegments'], title = 'Wren the Whistling Worker'): ToolCallState => ({
   toolUseId: id,
@@ -61,5 +62,45 @@ describe('helperAsksOf', () => {
       ['t1', task('t1', [seg('c1', 'awaiting-approval', 'r1'), seg('c2', 'awaiting-approval', 'r2')])],
     ]);
     expect(helperAsksOf(calls).map((a) => a.requestId)).toEqual(['r2']);
+  });
+});
+
+// Claude Code helpers' requests arrive on an `Agent` card, not `Task`. Payload captured live
+// (docs/cc-dependencies.md, CLI 2.1.327).
+describe('a Claude Code helper\'s request', () => {
+  const S = 's1';
+  const event = (type: string, data: Record<string, unknown>) => ({ type, sessionId: S, uuid: `${type}-${JSON.stringify(data).length}`, timestamp: 1, data }) as unknown as TranscriptEvent;
+  const request: HookEvent = { type: 'PermissionRequest', sessionId: S, timestamp: 2, payload: {
+    _requestId: 'r1', tool_name: 'Bash', tool_input: { command: 'touch x' }, agent_id: 'adb5558250c1b37c5', agent_type: 'general-purpose', permission_mode: 'default',
+  } };
+  const helper = [
+    event('tool-use', { toolUseId: 'a1', toolName: 'Agent', toolInput: { description: 'Make a file', subagent_type: 'general-purpose' } }),
+    event('tool-result', { toolUseId: 'a1', toolResult: 'launched', isError: false, backgroundTaskId: 'adb5558250c1b37c5' }),
+  ];
+  function run(...entries: Array<TranscriptEvent | HookEvent>) {
+    let state: ChatState = chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: S });
+    for (const e of entries) {
+      const actions = 'payload' in e ? [hookEventToAction(e)!] : eventToAction(e, { live: true });
+      for (const a of actions) state = chatReducer(state, a);
+    }
+    return state.get(S)!.toolCalls;
+  }
+
+  it('shows at the bottom of the chat and counts for the red dot, named as Claude Code names the helper', () => {
+    const calls = run(...helper, request);
+    expect(calls.size).toBe(1); // it is on the helper's card, so there is no other card for it
+    expect(helperAsksOf(calls)).toMatchObject([{ toolName: 'Bash', input: { command: 'touch x' }, requestId: 'r1', specialist: { childId: 'adb5558250c1b37c5', title: 'general-purpose' } }]);
+    expect(hasHelperAsk(calls)).toBe(true);
+  });
+
+  it('is gone from both once it is answered', () => {
+    const calls = run(...helper, request, { type: 'PermissionResolved', sessionId: S, timestamp: 3, payload: { _requestId: 'r1' } });
+    expect(helperAsksOf(calls)).toEqual([]);
+    expect(hasHelperAsk(calls)).toBe(false);
+  });
+
+  it('still shows when the helper had already been marked finished', () => {
+    const calls = run(...helper, event('background-task', { toolUseId: 'a1', backgroundTask: { taskIds: ['adb5558250c1b37c5'], status: 'completed' } }), request);
+    expect(hasHelperAsk(calls)).toBe(true);
   });
 });

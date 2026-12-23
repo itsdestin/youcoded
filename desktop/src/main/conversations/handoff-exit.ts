@@ -1,5 +1,5 @@
-// The lease and destination pin must have the SAME proof boundary, even when
-// a window close or remote destroy calls SessionManager without going through IPC.
+// WHY: the lease and destination pin need the same proof boundary, even when a window close or
+// remote destroy bypasses IPC.
 export function createTransferredExitGate(
   admission: { protect(id: string): void; clearProtection(id: string): boolean; markExit(id: string, stop?: Promise<void>): void },
   hasSession: (sessionId: string) => boolean,
@@ -11,14 +11,12 @@ export function createTransferredExitGate(
     const exit = exits.get(sessionId);
     if (!exit || !proven.has(sessionId) || exit.settling) return;
     exit.settling = true;
-    // WHY: PTY proof can arrive BEFORE session-exit even starts teardown.
-    // Never free either the pin or the hub lease until BOTH barriers pass.
+    // WHY: PTY proof can precede teardown; free neither pin nor lease until both pass.
     void exit.stop.then(() => {
       ended(sessionId);
       admission.clearProtection(exit.conversationId);
       admission.markExit(exit.conversationId);
-      // Keep a small tombstone to make duplicate exit/proof notifications
-      // idempotent; failures remain fenced for the process lifetime.
+      // Tombstones keep duplicate notifications idempotent.
       if (exits.size > 1024) for (const [id, old] of exits) {
         if (exits.size <= 1024) break;
         if (id !== sessionId && old.settling && !old.failed) { exits.delete(id); proven.delete(id); }
@@ -34,8 +32,7 @@ export function createTransferredExitGate(
     onExit(sessionId: string, conversationId: string, stop: Promise<void>): boolean {
       if (exits.has(sessionId)) return true;
       if (!hasSession(sessionId)) return false;
-      // WHY: early session-exit is not stop proof. Protect even if proof
-      // already arrived; asynchronous teardown may still fail afterwards.
+      // WHY: session-exit is not stop proof, and teardown can still fail.
       admission.protect(conversationId);
       exits.set(sessionId, { conversationId, stop, settling: false, failed: false });
       settle(sessionId);

@@ -37,13 +37,8 @@ import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 
 /**
- * Everything the scanner holds open, released together when the overlay leaves the screen.
- *
- * WHY: the camera is bound to the ACTIVITY's lifecycle, not the overlay's, so removing the
- * overlay from the screen did not stop it. The camera (green dot, battery), the analysis
- * thread and the ML Kit client all kept running until the app was backgrounded (review
- * 2026-11-18 B-5). Kept as a plain class so a unit test can pin the behaviour without a device.
- * Each step is isolated so one failing release cannot skip the others.
+ * The camera is bound to the Activity, so removing the overlay does not stop it: release everything
+ * here, each step isolated.
  */
 internal class QrScannerSession(
     private val unbindCamera: () -> Unit,
@@ -80,10 +75,7 @@ enum class QrScanKind(val title: String, val hint: String, private val prefix: S
     }
 }
 
-/**
- * Full-screen QR scanner overlay using CameraX + ML Kit.
- * Returns scanned URL via [onScanned] or null via [onDismiss].
- */
+/** Full-screen CameraX + ML Kit scanner: onScanned(url) or onDismiss. */
 @SuppressLint("UnsafeOptInUsageError")
 @Composable
 fun QrScannerOverlay(

@@ -1,29 +1,14 @@
-// Artifact categorization — splits files into two buckets:
-//   'document' — things a non-developer can open and understand
-//                (Markdown, Word, Excel, PDF, images, HTML mockups, etc.)
-//   'code'     — code, configs, shell scripts, logs, everything else
-// Used by the "Hide code & configs" toggle in Session Drawer + Project View.
-// Unknown extensions default to 'code' (conservative — keep the category
-// labeled "Documents and Mockups" reserved for things we're confident about).
+// Splits files into 'document' (things a non-developer can open and understand) and 'code' (everything else).
+// Unknown extensions default to 'code', so "Documents and Mockups" holds only things we are confident about.
 
 export type ArtifactCategory = 'document' | 'code';
 
-// Extensions a non-technical user would expect to read directly.
-// Lowercase, no leading dot. Edge calls:
-//   - html/htm → 'document' (agent-generated mockups; we treat them as previewable)
-//   - svg → 'document' (renders as image even though it's XML)
-//   - csv → 'document' (tabular data, readable like a spreadsheet)
-//   - json/yaml/toml → 'code' (config-shaped by default; per-file override is v2)
+// Lowercase, no leading dot. html, svg and csv count as documents (previewable, readable); json/yaml/toml are config, so 'code'.
 const DOCUMENT_EXTENSIONS: ReadonlySet<string> = new Set([
-  // Prose
   'md', 'markdown', 'txt', 'rtf',
-  // Office
   'doc', 'docx', 'xls', 'xlsx', 'csv', 'tsv', 'ppt', 'pptx',
-  // Print
   'pdf',
-  // Images (rendered)
   'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif',
-  // Mockups
   'html', 'htm',
 ]);
 
@@ -38,14 +23,7 @@ export function categorizeArtifact(path: string): ArtifactCategory {
   return DOCUMENT_EXTENSIONS.has(ext) ? 'document' : 'code';
 }
 
-// ── Fine-grained type groups ─────────────────────────────────────────────────
-// A finer split of the binary categorizer, used by the Project View type filter
-// and card labels. Every path lands in exactly ONE group, so filtering by each
-// group in turn always covers the whole list:
-//   'image'    — rendered image formats
-//   'sheet'    — tabular data (spreadsheets, csv)
-//   'document' — remaining prose / office / mockup formats
-//   'code'     — everything categorizeArtifact calls code (source, configs, logs)
+// A finer split for the Project View type filter and card labels. Every path lands in exactly ONE group.
 export type FileTypeGroup = 'document' | 'image' | 'sheet' | 'code';
 
 const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
@@ -55,7 +33,7 @@ const SHEET_EXTENSIONS: ReadonlySet<string> = new Set(['xls', 'xlsx', 'csv', 'ts
 
 export function fileTypeGroup(path: string): FileTypeGroup {
   if (categorizeArtifact(path) === 'code') return 'code';
-  // Document per the binary categorizer — refine by extension.
+  // A document: refine by extension.
   const lastSlash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
   const filename = lastSlash >= 0 ? path.slice(lastSlash + 1) : path;
   const ext = filename.slice(filename.lastIndexOf('.') + 1).toLowerCase();
@@ -64,7 +42,6 @@ export function fileTypeGroup(path: string): FileTypeGroup {
   return 'document';
 }
 
-// Human label for a file card's second line ("Document" / "Image" / …).
 const GROUP_LABELS: Record<FileTypeGroup, string> = {
   document: 'Document', image: 'Image', sheet: 'Spreadsheet', code: 'Code',
 };
@@ -72,14 +49,8 @@ export function fileTypeLabel(path: string): string {
   return GROUP_LABELS[fileTypeGroup(path)];
 }
 
-// ── File kinds for tiles and chips ───────────────────────────────────────────
-// A finer split again, for surfaces that show a per-file glyph and decide what
-// preview a tile can cheaply render (the composer's attachment cards, first).
-// Layers pdf / audio / video / archive / text / markdown / unknown buckets over
-// fileTypeGroup(), whose 'code' group is really "everything else" — a `.dat`
-// sensor log is not code, and a tile that calls it code would lie. Moved here
-// from the attachment-chip mock-up when design C shipped (2026-08-27) so the
-// composer, the mock-up page, and any future tile share ONE mapping.
+// A finer split again, for tiles that show a per-file glyph and a cheap preview. fileTypeGroup's 'code' means "everything
+// else": a `.dat` sensor log is not code, and a tile that calls it code would lie.
 export type FileKind =
   | 'image' | 'sheet' | 'document' | 'code' | 'text' | 'markdown'
   | 'pdf' | 'audio' | 'video' | 'archive' | 'unknown';
@@ -89,8 +60,7 @@ const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(['mp4', 'mov', 'webm', 'mk
 const ARCHIVE_EXTENSIONS: ReadonlySet<string> = new Set(['zip', 'tar', 'gz', 'tgz', '7z', 'rar']);
 const MARKDOWN_EXTENSIONS: ReadonlySet<string> = new Set(['md', 'markdown']);
 const PLAIN_TEXT_EXTENSIONS: ReadonlySet<string> = new Set(['txt', 'text', 'log']);
-// Extensions we are confident hold source/config text. Anything else that
-// lands in fileTypeGroup's 'code' bucket is 'unknown' for tile purposes.
+// Extensions that surely hold source or config text; anything else in the 'code' group is 'unknown' to a tile.
 const KNOWN_CODE_EXTENSIONS: ReadonlySet<string> = new Set([
   'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'kt', 'kts', 'java', 'rs', 'go', 'rb', 'sh',
   'bash', 'zsh', 'fish', 'ps1', 'bat', 'json', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf',
@@ -119,12 +89,7 @@ export function fileKind(path: string): FileKind {
   return group;
 }
 
-// What a tile can show for a file without opening a viewer:
-//   'image'    — the picture itself
-//   'markdown' — the first bytes, RENDERED (headings, bold, lists — never a raw
-//                `##`; Destin's rule, 2026-08-27)
-//   'text'     — the first bytes in a small mono block (plain text, code, csv)
-//   'glyph'    — the big type icon + extension in caps (pdf, office, media, …)
+// What a tile can show without opening a viewer. 'markdown' is always RENDERED, never raw `##`.
 export type PreviewKind = 'image' | 'markdown' | 'text' | 'glyph';
 
 const IMAGE_PREVIEW_EXTENSIONS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']);
@@ -132,10 +97,7 @@ const IMAGE_PREVIEW_EXTENSIONS: ReadonlySet<string> = new Set(['png', 'jpg', 'jp
 export function previewKind(path: string): PreviewKind {
   const kind = fileKind(path);
   const ext = fileExtension(path);
-  // Only the formats today's composer chip already thumbnails (its
-  // isImagePath set). svg/ico/avif stay on the glyph: an <img> from an
-  // arbitrary path can't be trusted to decode them, and a broken picture is
-  // worse than an honest icon.
+  // svg/ico/avif stay on the glyph: an <img> from an arbitrary path may not decode them, and a broken picture is worse than an icon.
   if (kind === 'image') return IMAGE_PREVIEW_EXTENSIONS.has(ext) ? 'image' : 'glyph';
   if (kind === 'markdown') return 'markdown';
   if (kind === 'text' || kind === 'code') return 'text';

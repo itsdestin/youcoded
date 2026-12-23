@@ -1,7 +1,5 @@
-// HarnessSession v0 — the native runtime's turn loop (Phase 1 Plan A, Task 8).
-// A plain Vercel AI SDK streamText call (NO tools) that emits the EXACT
-// transcript-event protocol the chat reducer already consumes. These tests pin
-// the emit surface — it's the contract Phase 2's tool agent must not move.
+// The turn loop with no tools. Pins the transcript-event protocol the chat
+// reducer consumes.
 import { describe, it, expect, vi } from 'vitest';
 import { HarnessSession, describeProviderError } from '../src/main/harness/harness-session';
 import { ASSISTANT_PRESET } from '../src/shared/harness-manifest';
@@ -12,10 +10,8 @@ import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import { EMPTY_SKILL_CATALOG } from './helpers/harness-fakes';
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import { looseData } from '../src/shared/transcript-event-types';
-// WHY: these tests feed the mock model RAW provider stream parts on purpose, with
-// deliberately minimal shapes (usage carries only `total`, finishReason may be
-// partial). The strict LanguageModelV4StreamPart type demands every usage field,
-// so the literal is cast once here rather than padding every fixture.
+// Fixtures are minimal raw provider stream parts, cast once here because the
+// strict type demands every usage field.
 const asParts = (chunks: unknown[]): LanguageModelV4StreamPart[] => chunks as unknown as LanguageModelV4StreamPart[];
 
 function mockModel(parts: any[]) {
@@ -24,11 +20,8 @@ function mockModel(parts: any[]) {
   });
 }
 
-// RAW provider (LanguageModelV4StreamPart) chunk shape — verified against
-// @ai-sdk/provider in ai@7.0.22: deltas carry the chunk in `delta` (NOT `text`,
-// which is the *transformed* fullStream field my implementation reads), and
-// `finish.usage` is the nested V4 shape ({ inputTokens: { total }, outputTokens:
-// { total } }). streamText transforms both into the flat forms the code consumes.
+// Raw provider chunk shape (LanguageModelV4StreamPart): deltas use `delta`, not
+// the transformed fullStream's `text`, and usage is nested.
 const TEXT_FINISH = [
   { type: 'stream-start', warnings: [] },
   { type: 'text-start', id: 'p1' },
@@ -47,9 +40,7 @@ function collect(session: HarnessSession): TranscriptEvent[] {
 }
 
 describe('HarnessSession', () => {
-  // skillCatalog: without it buildAiTools scans the REAL ~/.claude and the
-  // attached tool set depends on the machine (Ubuntu CI found skills, macOS and
-  // Windows did not — 2026-07-29).
+  // skillCatalog: without it buildAiTools scans the real ~/.claude and the tool set depends on the machine.
   const opts = { sessionId: 's-1', cwd: 'C:/x', harness: ASSISTANT_PRESET, binding: { providerId: 'openrouter', modelId: 'm' }, skillCatalog: EMPTY_SKILL_CATALOG };
 
   it.each(['send', 'skill', 'compact', 'clear', 'binding', 'splice'] as const)('refuses %s before startup can mutate model history', async (kind) => {
@@ -201,17 +192,8 @@ describe('HarnessSession', () => {
     expect(((session as any).history as any[]).some((m) => m.role === 'assistant')).toBe(false);
   });
 
-  // 2026-08-10 incident: the live roster run's Kimi K3 session died after 37
-  // tool calls with session-error text literally '[object Object]' — the
-  // ENTIRE error the user got, even though a *different* model's 402 (same
-  // run, same cause: OpenRouter out of credits) surfaced perfectly via the
-  // 'a wrapped provider error...' test below. Root cause: the AI SDK's
-  // fullStream can hand back an 'error' part whose `.error` is a plain object
-  // rather than an Error instance (confirmed via node_modules/ai's own
-  // eventProcessor, which treats `part.error` as opaque). The old handler did
-  // `new Error(String(part.error))` — String() on a plain object always
-  // yields the literal text '[object Object]', discarding statusCode/message/
-  // data before describeProviderError ever got a chance to read them.
+  // A fullStream 'error' part can carry a plain object; String() on it gives
+  // '[object Object]' and discards the real detail.
   it('an error PART carrying a plain (non-Error) object surfaces its real detail, not [object Object]', async () => {
     const ERROR_MIDSTREAM_PLAIN_OBJECT = [
       { type: 'stream-start', warnings: [] },
@@ -244,18 +226,8 @@ describe('HarnessSession', () => {
     expect(err.data.text).toMatch(/402/);
   });
 
-  // Same incident, second half: the AI SDK's streamText has a DEFAULT
-  // `onError` of `({ error }) => console.error(error)` — printing the raw
-  // error object (stack + statusCode + responseHeaders, which can include a
-  // set-cookie value, + responseBody) as a multi-line dump. Confirmed by
-  // reading node_modules/ai/dist/index.js: any fullStream 'error' part
-  // ALSO triggers `await onError({ error })` independent of the throw our
-  // switch/case does — the SAME event this file's HarnessSession never
-  // opted out of. This is "the CLI printed a giant raw error object" half of
-  // the bug report: the harness's streamText call passed no `onError`, so a
-  // stream failure — for EVERY model, not just the one whose text field
-  // showed '[object Object]' — dumped its full raw shape to the console
-  // instead of one bounded line.
+  // streamText's default onError console.errors the raw object (headers can
+  // include a cookie), so the harness must pass its own.
   it('a stream error never lets the SDK dump the raw object to console — logging stays bounded and string-only', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
@@ -285,10 +257,8 @@ describe('HarnessSession', () => {
   });
 
   it('a wrapped provider error surfaces the ACTIONABLE detail, not the generic wrapper', async () => {
-    // The exact shape captured from OpenRouter during live acceptance: an
-    // AI_RetryError wrapping an AI_APICallError whose responseBody nests the
-    // upstream reason at error.metadata.raw. The bare .message is useless
-    // ("Provider returned error" / "Failed after 3 attempts").
+    // OpenRouter's shape: an AI_RetryError wrapping an AI_APICallError whose real
+    // reason is at responseBody error.metadata.raw.
     const apiErr: any = new Error('Provider returned error');
     apiErr.name = 'AI_APICallError';
     apiErr.statusCode = 429;

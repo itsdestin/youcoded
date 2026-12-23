@@ -1,17 +1,9 @@
 // @vitest-environment jsdom
 /**
- * The skills drawer never calls a load it could not finish "No skills installed yet."
- *
- * Error inventory 2026-09-10, false message 10. SkillProvider loads skills.list,
- * getFavorites, getChips and getCuratedDefaults in one Promise.all whose catch only
- * logged — so if any of them failed, `installed` stayed [] for the whole app run and the
- * drawer told someone with skills "No skills installed yet." and sent them to the
- * Marketplace. Nothing retried it short of restarting the app.
- *
- * Drives the REAL SkillProvider and CommandDrawer (command-drawer-add-skills.test.tsx
- * stubs the context, so it cannot see this).
+ * The skills drawer never calls a failed load "No skills installed yet.": SkillProvider loads four lists in one
+ * Promise.all, and a failure must not leave `installed` empty for the app run. Drives the REAL SkillProvider
+ * (command-drawer-add-skills.test.tsx stubs the context).
  */
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
 import { render, cleanup, screen, act, fireEvent } from '@testing-library/react';

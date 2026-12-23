@@ -1,10 +1,6 @@
-// sheet-measure — column widths from what a cell will SHOW, for the windowed spreadsheet viewers.
-//
-// WHY (review fix 4, 2026-10-04): the grid draws only visible columns, so every column's width must be known
-// without drawing it. The first version used the stored value and a flat 7.2 px a character, which cut formatted
-// numbers ("1,234.50", "50%"), dates, capitals and CJK text short with "…" where the old auto-sizing table showed
-// them whole. Now: the width comes from the DISPLAYED text; per column only the widest-looking text (by a
-// glyph-weighted length) is measured, with a canvas, so it costs a few measurements per column, not 200,000.
+// Column widths for the windowed spreadsheet viewers, from the DISPLAYED text (formatted
+// numbers, dates, wide glyphs). Per column only the widest-looking few are measured on a
+// canvas.
 
 import { useSyncExternalStore } from 'react';
 
@@ -13,11 +9,7 @@ const SAFETY = 1.04;          // a hair wider than measured: bold cells, sub-pix
 const FALLBACK_CHAR_PX = 7.4; // when there is no canvas (tests, odd WebViews)
 const MAX_TEXT_COL_W = 400; // text columns stop growing here (the cell then ends in "…" and carries a title)
 
-/**
- * A rough width for a string in "average character" units, used only to pick WHICH few strings of a column are
- * worth measuring for real: capitals, wide glyphs (CJK, emoji) and runs of m/w count more, narrow ones (i, l, 1,
- * punctuation) less. The real width is then measured (below), so this only has to rank sensibly.
- */
+/** Rough width in "average characters", used only to rank which strings to measure. */
 export function weightedLength(s: string): number {
   let w = 0;
   for (let i = 0; i < s.length; i++) {
@@ -31,9 +23,8 @@ export function weightedLength(s: string): number {
   return w;
 }
 
-// ── Fonts. A cell's width depends on the font it is drawn in, which can change after a sheet was sized (a theme's
-// web font finishing loading, the theme changing). `fontEpoch` counts such changes; the viewers re-size when it
-// moves, and the measuring context re-reads the font when it does.
+// A cell's width depends on the font, which can change after sizing (web font, theme):
+// `epoch` counts such changes and viewers re-size when it moves.
 let epoch = 0;
 const epochListeners = new Set<() => void>();
 let watching = false;
@@ -76,7 +67,7 @@ function measurer(): ((s: string) => number) | null {
   if (!c) return null;
   if (ctxEpoch !== epoch) {
     ctxEpoch = epoch;
-    // The grid's own font: its size is set on the table, the family is the page's.
+    // The grid sets its own size; the family is the page's.
     c.font = `13px ${typeof getComputedStyle === 'function' ? getComputedStyle(document.body).fontFamily || 'sans-serif' : 'sans-serif'}`;
   }
   return (s: string) => c.measureText(s).width;

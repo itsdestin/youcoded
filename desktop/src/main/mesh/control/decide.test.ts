@@ -118,7 +118,7 @@ describe('who hosts the chat', () => {
     expect(mainOf(d)).toMatchObject({ host: id(D), pending: false });
   });
   it('when the host was removed the version has no host and the row says who was removed', () => {
-    const l = new Log(); const c = l.mk(B, claim(B));
+    const l = new Log(); l.mk(B, claim(B));
     const r = roster([A, B, C], [{ by: A, target: B }]);
     const d = decide(CHAT, l.all, r.view);
     expect(mainOf(d)).toMatchObject({ host: null, hostRemoved: id(B) });
@@ -206,7 +206,7 @@ describe('order, duplication, the roster', () => {
     const merged = decide(CHAT, l.all, gone);
     expect(Object.values(merged.versions).map((v) => v.hostEntry)).toEqual([t2.idHex]);
   });
-  it('mutual removal is the roster\'s answer (first-admitted stays); decide just follows it', () => {
+  it('a removal written after seeing your own removal changes nothing, and decide follows the roster', () => {
     const l = new Log(); l.mk(A, claim(A));
     const r = roster([A, B, C], [{ by: A, target: B }, { by: B, target: A }]);
     const d = decide(CHAT, l.all, r.view);

@@ -14,14 +14,14 @@ import { chatGptMiddleware } from '../src/main/providers/chatgpt-model';
 import { completed, richToolStep, silentReasoningStep, sse, textStep } from './helpers/responses-fakes';
 import { pngHeader } from './helpers/image-fixtures';
 import { imageNote } from '../src/main/harness/image-support';
-// A believable summary: the app refuses junk ones (compaction.ts isJunkSummary). Starts with the words the assertions below look for.
-const SUMMARY_TEXT = 'Compressed history. ' + 'The user and assistant agreed what to do next. '.repeat(2);
-const TINY_SUMMARY_TEXT = 'Safe memory of the chat.';
+// A believable summary: junk ones are refused and one without the template's headings is asked for again
+// (compaction.ts). Starts with the words the assertions look for.
+const SUMMARY_TEXT = '## Objective\nCompressed history. ' + 'The user and assistant agreed what to do next. '.repeat(2);
+const TINY_SUMMARY_TEXT = '## Objective\nSafe memory.';
 
 /** The identity string the registry would build for a signed-in ChatGPT account
  *  (`provider\0model\0sha256(accountId)\0credentialEpoch`) — the host never
  *  builds it itself, it asks `continuationIdentityFor`. */
-const IDENTITY = 'chatgpt\u0000gpt-test\u0000acct-hash\u0000epoch-1';
 const BINDING = { providerId: 'chatgpt', modelId: 'gpt-test' } as const;
 const NO_CONTEXT = async () => ({ contextLength: null, totalSlots: null });
 /** The shape ProviderRegistry.continuationIdentity builds for ChatGPT, so a
@@ -313,9 +313,7 @@ describe('NativeSessionHost durable continuation', () => {
     await fx.host.destroy('unpaired');
     const manifestPath = fx.acceptedHistory.manifestPath('unpaired');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    // Drop every tool message: the assistant's calls are left unanswered, the
-    // shape a mid-call throw published (2026-10-20). Digests cover the
-    // transcript, not the message list, so the store itself still accepts it.
+    // Unanswered tool calls, as a mid-call throw publishes; digests cover the transcript, so the store accepts it.
     manifest.messages = manifest.messages.filter((m: any) => m.role !== 'tool');
     fs.writeFileSync(manifestPath, JSON.stringify(manifest));
 
@@ -425,7 +423,7 @@ describe('NativeSessionHost durable continuation', () => {
     await fx.host.create({ sessionId: 'abandoned', cwd, binding: BINDING });
     await turn(fx.host, 'abandoned', 'go');
     // It really did reach disk — that is what makes the exclusion meaningful.
-    const persisted = JSON.stringify(fx.host.getHistory('abandoned'));
+    const persisted = JSON.stringify((await fx.host.getHistoryAsync('abandoned')));
     expect(persisted).toContain('abandoned reasoning');
     await fx.host.destroy('abandoned');
 
@@ -436,10 +434,8 @@ describe('NativeSessionHost durable continuation', () => {
     expect(wire).not.toContain('cipher-empty-1');
   });
   it('a reasoning item that never emits a summary still publishes, and its ciphertext returns to the wire', async () => {
-    // WHY: the SDK opens a reasoning part for an encrypted item even with no summary
-    // token, and `ai` keeps that text:'' part. An empty string has no transcript anchor,
-    // so before the store's `empty` descriptor this whole turn was unpublishable and the
-    // session could never become durable — the ciphertext was lost at every close.
+    // An encrypted reasoning item with no summary gives a text:'' part with no transcript anchor; the store's `empty`
+    // descriptor keeps the turn publishable.
     const fx = makeHost({ home, userData, fetchImpl: scriptedFetch([], [silentReasoningStep('msg-silent', 'answered', 'SILENT-CIPHERTEXT')]) });
     const outcomes = recordPublishes(fx.acceptedHistory);
     await fx.host.create({ sessionId: 'silent', cwd, binding: BINDING });
@@ -486,7 +482,7 @@ describe('NativeSessionHost durable continuation', () => {
     const second = makeHost({ home, userData, fetchImpl: scriptedFetch([], [textStep('sum', SUMMARY_TEXT)]) });
     expect(await second.host.resume('private-reopen', cwd)).toBe(true);
     const resumed = (second.host as any).live.get('private-reopen').session;
-    expect(resumed.firstEventForCut(resumed.compactionCut(true))).toBeTruthy();
+    expect(resumed.modelHistory.firstEventForCut(resumed.compactionCut(true))).toBeTruthy();
     expect(await second.host.compact('private-reopen')).toEqual({ ok: true });
     await second.host.drain('private-reopen');
     expect(second.sessionStore.readEvents('private-reopen', cwd).filter(e =>
@@ -546,10 +542,7 @@ describe('NativeSessionHost durable continuation', () => {
     await fx.host.drain('summarised');
     const manifest = JSON.parse(fs.readFileSync(fx.acceptedHistory.manifestPath('summarised'), 'utf8'));
     expect(manifest.transformation).toEqual({ kind: 'summary', summaryEventUuid: expect.any(String) });
-    // The receipt is a REFERENCE to the persisted compact-summary event, not a
-    // copy of it: the capture records the summary uuid into the accepted set,
-    // so the store can cite it. That is what keeps a long summary — real user
-    // conversation, compressed — out of the private sidecar entirely.
+    // The receipt REFERENCES the persisted compact-summary event, keeping the summary out of the private sidecar.
     expect(manifest.messages[0].content).toEqual({ kind: 'event', field: 'summary-text', uuid: expect.any(String) });
     expect(fs.readFileSync(fx.acceptedHistory.manifestPath('summarised'), 'utf8')).not.toContain('Compressed history.');
     await fx.host.destroy('summarised');
@@ -634,7 +627,7 @@ describe('NativeSessionHost durable continuation', () => {
   it('Stop before the append cancels the candidate; destroy after append starts waits for adoption', async () => {
     const fx = makeHost({ home, userData, fetchImpl: scriptedFetch([], [
       textStep('one', 'first answer'), textStep('two', 'second answer'), textStep('three', 'third answer'),
-      textStep('sum-1', 'First summary. ' + SUMMARY_TEXT), textStep('sum-2', 'Second summary. ' + SUMMARY_TEXT),
+      textStep('sum-1', SUMMARY_TEXT.replace('Compressed history.', 'First summary. Compressed history.')), textStep('sum-2', SUMMARY_TEXT.replace('Compressed history.', 'Second summary. Compressed history.')),
     ]) });
     await fx.host.create({ sessionId: 'race-commit', cwd, binding: BINDING });
     for (const text of ['first', 'second', 'third']) await turn(fx.host, 'race-commit', text);
@@ -693,20 +686,15 @@ describe('NativeSessionHost durable continuation', () => {
     const fx = makeHost({ home, userData, fetchImpl: scriptedFetch([], replies) });
     await fx.host.create({ sessionId: 'injected', cwd, binding: BINDING });
     await turn(fx.host, 'injected', 'inspect both');
-    expect(JSON.stringify(fx.host.getHistory('injected'))).not.toContain('Always mention the raven.');
+    expect(JSON.stringify((await fx.host.getHistoryAsync('injected')))).not.toContain('Always mention the raven.');
     await fx.host.destroy('injected');
 
     const { body } = await reopenAndSend('injected');
     expect(JSON.stringify(body.input)).toContain('Always mention the raven.');
   });
   it('a spliced background report restores from its transcript event, never as a manifest literal', async () => {
-    // The post-Stop delivery path (drainDeliveries in 'splice' mode) pushes a
-    // finished helper's report into history at an IDLE boundary and runs NO
-    // turn of its own — the user's next turn is what carries it to the model,
-    // and that turn's own boundary publication is what makes it durable. So
-    // the splice needs no fence of its own; what it DOES need is for the push
-    // to be recorded against the `user-message` event it emitted, or the whole
-    // report gets copied into the private sidecar as a bounded literal.
+    // drainDeliveries in 'splice' mode pushes a helper's report at an idle boundary with no turn: the push must be
+    // recorded against its `user-message` event, or the report is copied into the sidecar.
     const REPORT = `[Background specialist] Nadia finished: ${'the answer is 42. '.repeat(40)}`;
     const fx = makeHost({
       home, userData,
@@ -778,7 +766,7 @@ describe('NativeSessionHost durable continuation', () => {
       contextAndSlots: async () => ({ contextLength: 32_768, totalSlots: null }) });
     await first.host.create({ sessionId: 'fitted', cwd, binding: BINDING });
     await turn(first.host, 'fitted', 'give me a long answer');
-    const longUuid = first.host.getHistory('fitted')!.find((e: any) => e.data?.text?.startsWith('LLL'))!.uuid;
+    const longUuid = (await first.host.getHistoryAsync('fitted'))!.find((e: any) => e.data?.text?.startsWith('LLL'))!.uuid;
     await first.host.destroy('fitted');
 
     const bodies: any[] = [];
@@ -792,7 +780,7 @@ describe('NativeSessionHost durable continuation', () => {
     await fx.host.drain('fitted');
     expect(events.some(e => e.type === 'turn-complete')).toBe(false);
     expect(bodies).toHaveLength(0); // No truncated request was sent.
-    expect(fx.host.getHistory('fitted')!.some((e: any) => e.uuid === longUuid)).toBe(true);
+    expect((await fx.host.getHistoryAsync('fitted'))!.some((e: any) => e.uuid === longUuid)).toBe(true);
     const manifest = JSON.parse(fs.readFileSync(fx.acceptedHistory.manifestPath('fitted'), 'utf8'));
     expect(manifest.eventUuids).toContain(longUuid);
     await fx.host.destroyAll();
@@ -954,7 +942,7 @@ describe('NativeSessionHost durable continuation', () => {
       stamp('turn-complete', {}), '',
     ].join('\n'));
     const second = makeHost({ home, userData, vision: true, fetchImpl: scriptedFetch([], [textStep('two', 'second answer')]) });
-    const secondLog = vi.spyOn(second.host as any, 'logContinuation');
+    const secondLog = vi.spyOn((second.host as any).history, 'logContinuation');
     expect(await second.host.resume('collapsed-reopen', cwd)).toBe(true);
     // WHICH path restored: the appended lines moved the transcript past the first
     // host's checkpoint, so the private restore fails 'transcript-advanced' and the
@@ -969,7 +957,7 @@ describe('NativeSessionHost durable continuation', () => {
     await turn(second.host, 'collapsed-reopen', 'and now');       // publishes a checkpoint describing the collapsed result
     await second.host.destroyAll();
     const third = makeHost({ home, userData, vision: true, fetchImpl: scriptedFetch([], []) });
-    const thirdLog = vi.spyOn(third.host as any, 'logContinuation');
+    const thirdLog = vi.spyOn((third.host as any).history, 'logContinuation');
     expect(await third.host.resume('collapsed-reopen', cwd)).toBe(true);
     // This time the PRIVATE CHECKPOINT (published after the second host's turn,
     // describing the collapsed result as `pruned.oversized`) is what restored:

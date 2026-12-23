@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
-// desktop/tests/connect-four-keyboard.test.tsx
-//
-// Connect 4's columns were plain <div>s with mouse handlers only, so the game
-// could not be played without a mouse and assistive tech had no name for a
-// column — while chess in the same arcade panel renders every square as a
-// labelled <button>. These cases pin the keyboard route so it cannot quietly
-// regress to divs again.
+// Connect 4 must be playable by keyboard with named columns: pins the columns as labelled buttons, not
+// mouse-only divs.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

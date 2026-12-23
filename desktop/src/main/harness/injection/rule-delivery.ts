@@ -10,8 +10,8 @@ const fullContent = (t: PathTrigger, budget: number) =>
 // fitInjection may fit *only* a notice; that is not guidance for a later write.
 const noticeOnly = (content: string) => /<project-rule source="[^"]*">\n\s*\[\.\.\.truncated/.test(content);
 
-/** WHY: both post-read and pre-write selection use the same validated subject
- * and exact retained-body dedupe. Non-path tool subjects are never file paths. */
+/** Post-read and pre-write selection share this subject check and exact-body dedupe.
+*  Non-path tool subjects are never file paths. */
 export function pendingRules(calls: readonly PathCall[], index: TriggerIndex | undefined,
   byName: ReadonlyMap<string, NativeTool>, budget: number, nonPath: ReadonlySet<string>,
   injected: Set<string>, retained: Set<string>): PathTrigger[] {
@@ -34,9 +34,8 @@ export function pendingRules(calls: readonly PathCall[], index: TriggerIndex | u
       pending.push(rule);
     }
   }
-  // A resumed pre-write group may retain its *bounded* body rather than the
-  // per-file full-budget fit. Compare exact app-generated content, not source
-  // alone; a changed body must still be delivered again.
+  // A resumed pre-write group may hold the bounded body, so compare exact content: a
+  // changed body is delivered again.
   const bounded = fitRuleGroupDelivery(pending, budget);
   return pending.filter((rule, i) => {
     const content = bounded.contents[pending.length > 1 && bounded.contents.length === 1 ? 0 : i];
@@ -48,12 +47,9 @@ export function pendingRules(calls: readonly PathCall[], index: TriggerIndex | u
   });
 }
 
-/** Once a complete paired tool result has been committed, publish guidance as
- * app-generated history. A partial rule counts as delivered; do not replan it forever.
- * WHY the pre-write (bounded) group always counts as delivered, even when a
- * rule only fit as a "Read <file>" notice (Destin, 2026-09-28, Q-5): the model
- * has been told the rule exists and where it is, and gets exactly one replan.
- * Holding it back would re-trigger the pre-write stop on every retry. */
+/** Publishes guidance once a paired tool result is committed; a partial rule counts
+*  as delivered. A pre-write group always does, even as a "Read <file>" notice, or
+*  every retry would hit the pre-write stop again. */
 export function deliverRules(rules: readonly PathTrigger[], budget: number, bounded: boolean,
   injected: Set<string>, retained: Set<string>, append: (text: string) => void): void {
   const fitted = bounded ? fitRuleGroupDelivery(rules, budget) : null;

@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-//
-// Pins the direction of the narrow toggle. It shows the view you'd switch TO,
-// not the one you're in — the kind of thing that reads as correct either way
-// when you're editing the file and is only obviously wrong in the running app.
+// The toggle shows the view you would switch TO, not the current one; either direction looks right in code.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import NarrowViewToggle from './NarrowViewToggle';
@@ -43,8 +40,7 @@ describe('NarrowViewToggle', () => {
     expect(container.querySelector('[data-view-toggle]')).toBeTruthy();
   });
 
-  // Destin asked for this to match the artifact button's footprint, so the two
-  // read as a matched pair in the right cluster.
+  // Matches the artifact button's footprint so the two read as a pair.
   it('matches the artifact button footprint', () => {
     const { container } = render(<NarrowViewToggle viewMode="chat" onToggleView={vi.fn()} />);
     expect(container.querySelector('.bg-inset.rounded-md.p-0\\.5')).toBeTruthy();

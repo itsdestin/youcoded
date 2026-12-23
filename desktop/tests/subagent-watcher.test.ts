@@ -34,13 +34,8 @@ function toolUseLine(uuid: string, toolUseId: string, toolName: string, input: a
   };
 }
 
-// Fixed sleep. ONLY valid before a NEGATIVE assertion ("nothing was emitted"),
-// where there is no condition to poll for — a too-short sleep there fails safe
-// (the assertion still holds). NEVER sleep before a POSITIVE assertion: the
-// watcher's reads are async and fs.watch delivery is load-dependent (macOS
-// FSEvents coalescing, Windows under vitest's parallel pool), so a fixed budget
-// is a bet that loses as the machine gets busy — that was this file's flake.
-// Use `vi.waitFor(...)` to poll until the condition actually holds instead.
+// Fixed sleep, ONLY valid before a NEGATIVE assertion (too short still passes). Before a
+// positive one use vi.waitFor: reads and fs.watch delivery are load-dependent.
 function wait(ms = 50): Promise<void> {
   return new Promise(r => setTimeout(r, ms));
 }
@@ -50,12 +45,7 @@ function wait(ms = 50): Promise<void> {
 const SETTLE_MS = 5_000;   // in-process: watcher read + emit
 const WATCH_MS = 15_000;   // fs.watch/stat-poll delivery of an external write
 
-// ...and the second knob, without which the ceilings above are fiction: a file
-// with no vi.setConfig inherits vitest's DEFAULT 5000ms testTimeout, so a
-// 15_000ms vi.waitFor can never actually wait 15s — the test dies at 5s first.
-// Same gap that kept sync-spaces-engine.test.ts flaking on macOS after PR #180
-// raised its poll ceiling and nothing else. One bounds the poll, one bounds the
-// test; both are required.
+// Also raise testTimeout: the default 5s would kill a test before a longer vi.waitFor.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 describe('SubagentWatcher', () => {
@@ -146,10 +136,7 @@ describe('SubagentWatcher', () => {
     expect(emitted).toHaveLength(0); // buffered
 
     index.recordParentAgentToolUse('toolu_parent', 'Find bug', 'Explore');
-    // Retry the flush rather than flushing once behind a fixed sleep: the read
-    // is async, so under load the single flush ran against an empty buffer and
-    // the assertion below never saw the event. A flush with nothing pending is a
-    // no-op, so retrying is safe.
+    // Retry the flush: the read is async, and a flush with nothing pending is a no-op.
     await vi.waitFor(() => {
       watcher.flushPendingFor('abc');
       expect(emitted).toHaveLength(1);
@@ -202,10 +189,7 @@ describe('SubagentWatcher', () => {
     expect(emitted).toHaveLength(0); // both lines buffered, no parent yet
 
     index.recordParentAgentToolUse('toolu_parent', 'Find bug', 'Explore');
-    // Retry the flush until the async read has buffered both lines. This is the
-    // exact case that failed on Windows under vitest's parallel pool: the read
-    // landed after the fixed 100ms sleep, so flushAllPending() found an empty
-    // buffer and the length-2 assertion below saw nothing.
+    // Retry the flush until the async read has buffered both lines.
     await vi.waitFor(() => {
       watcher.flushAllPending();
       expect(emitted).toHaveLength(2);
@@ -219,7 +203,7 @@ describe('SubagentWatcher', () => {
     expect(looseData(emitted[0]).agentId).toBe('abc');
   });
 
-  // ---- Blocking-call batch B1 (2026-09-24): the scan and replay are async ----
+  // ---- the scan and replay are async ----
 
   it('getHistory never touches a blocking fs call, and a missing directory is an empty replay', async () => {
     writeMeta(subagentsDir, 'abc', 'Find bug', 'Explore');
@@ -289,10 +273,8 @@ describe('SubagentWatcher', () => {
   });
 
   it('a helper whose parent was recorded while its first read was in flight still emits (no lost output)', async () => {
-    // The race the async scan widened: tracked with no parent → first read in
-    // flight → the parent's Agent tool_use lands and flushAllPending() finds
-    // an EMPTY buffer → the read then buffers the lines. Before the fix nothing
-    // flushed them again, so the helper's output never showed.
+    // The parent's tool_use lands while the first read is in flight: flushAllPending() finds
+    // an empty buffer, and the lines buffered afterwards must still be flushed.
     writeMeta(subagentsDir, 'race', 'Race task', 'Explore');
     appendLine(subagentsDir, 'race', toolUseLine('u-r', 'toolu_R', 'Read', { file_path: '/r' }));
     const realOpen = fs.promises.open;
@@ -319,8 +301,7 @@ describe('SubagentWatcher', () => {
 });
 
 // ---------------------------------------------------------------------------
-// UTF-8 boundary safety (2026-07-10 review) — mirrors the TranscriptWatcher
-// byte-carry fix: a multi-byte char split across two reads must reassemble.
+// UTF-8 boundary safety: a multi-byte char split across two reads must reassemble.
 // ---------------------------------------------------------------------------
 describe('SubagentWatcher read integrity', () => {
   let tmpRoot: string;
@@ -390,10 +371,7 @@ describe('SubagentWatcher read integrity', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Timer lifecycle (2026-07-10 perf pass): event-driven kick + poll settle.
-// The old behavior leaked one 1s dir poll per session forever (even sessions
-// that never ran a subagent) and a 2s stat-poll per subagent file that was
-// never pruned — the main "idle CPU creeps up over a long day" candidate.
+// Timer lifecycle: no per-session or per-file polls may be left running (idle CPU).
 // ---------------------------------------------------------------------------
 describe('SubagentWatcher timer lifecycle', () => {
   let tmpRoot: string;
@@ -458,8 +436,7 @@ describe('SubagentWatcher timer lifecycle', () => {
     expect(watcher.hasActiveWatch('done')).toBe(true);
     await watcher.settleByParent('toolu_parent_done');
     expect(watcher.hasActivePoll('done')).toBe(false);
-    // Perf (many tabs): a finished helper no longer holds its own fs.watch —
-    // every helper ever spawned used to keep one until the session closed.
+    // A finished helper holds no fs.watch of its own.
     expect(watcher.hasActiveWatch('done')).toBe(false);
     // The entry stays (offset only) so a re-scan never replays it from byte 0.
     expect(watcher.trackedCount()).toBe(1);
@@ -512,9 +489,7 @@ describe('SubagentWatcher timer lifecycle', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Timers are armed on demand (simplification audit W8). Every session used to
-// start two 5 s timers for helper files that usually never exist, and each
-// helper added a third beside its own watch, on every platform.
+// Timers are armed only when there is something to poll.
 // ---------------------------------------------------------------------------
 describe('SubagentWatcher arms timers only when there is something to poll', () => {
   let tmpRoot: string;
@@ -601,10 +576,8 @@ describe('SubagentWatcher arms timers only when there is something to poll', () 
     expect(vi.getTimerCount()).toBe(2); // directory poll + this helper's file poll
   });
 
-  // A settled helper has no watch of its own, and a directory re-scan skips
-  // files it already tracks — so on the poll paths below, only the poll's
-  // drain of settled helpers reads output a background helper writes after
-  // its parent's tool result. Without it that output was silently lost.
+  // A settled helper has no watch and a re-scan skips it, so only the poll's drain reads
+  // output written after the parent's tool result.
   it('with the directory watch failed, a settled helper\'s late write still arrives via the directory poll', async () => {
     setPlatform('linux');
     fs.mkdirSync(subagentsDir, { recursive: true });
@@ -647,9 +620,8 @@ describe('SubagentWatcher arms timers only when there is something to poll', () 
   });
 });
 
-// 2026-10-22 freeze hunt: helpers that already exist when watching starts are NOT replayed (their
-// history reaches the chat through getHistory, as the parent transcript's does), reads are capped, and
-// helpers that appear or grow afterwards are still delivered in full.
+// Helpers that already exist are NOT replayed (getHistory carries them), reads are capped,
+// and ones that appear or grow later are delivered in full.
 describe('SubagentWatcher default: existing helper files are not replayed', () => {
   let tmpRoot: string; let subagentsDir: string; let index: SubagentIndex; let emitted: TranscriptEvent[]; let watcher: SubagentWatcher;
   beforeEach(() => {
@@ -674,9 +646,22 @@ describe('SubagentWatcher default: existing helper files are not replayed', () =
     expect(looseData(emitted[0]).toolUseId).toBe('toolu_NEW');
   });
 
+  it('does not replay an existing file when the clock runs a tick behind the disk', async () => {
+    writeMeta(subagentsDir, 'old', 'Find bug', 'Explore');
+    appendLine(subagentsDir, 'old', toolUseLine('u-old', 'toolu_OLD', 'Read', { file_path: '/old' }));
+    index.recordParentAgentToolUse('toolu_parent', 'Find bug', 'Explore');
+    // WHY pinned to the file's own time: start() sees a clock 20 ms earlier, as a Windows clock tick can make it.
+    const born = fs.statSync(path.join(subagentsDir, 'agent-old.jsonl'));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Math.floor(born.birthtimeMs || born.mtimeMs) - 20);
+    try { watcher.start(); } finally { clock.mockRestore(); }
+    await vi.waitFor(() => expect((watcher as any).perFile.has('old')).toBe(true), { timeout: SETTLE_MS });
+    await wait(200);
+    expect(emitted).toHaveLength(0);
+  });
+
   it('still reads a helper that first appears after start from its first byte', async () => {
     watcher.start();
-    await wait(20); // a helper made in the very same instant as start() counts as already there
+    await wait(150); // well past NEW_FILE_MARGIN_MS: a helper made in the very same instant as start() counts as already there
     index.recordParentAgentToolUse('toolu_parent', 'Find bug', 'Explore');
     writeMeta(subagentsDir, 'fresh', 'Find bug', 'Explore');
     appendLine(subagentsDir, 'fresh', toolUseLine('u1', 'toolu_F1', 'Read', { file_path: '/a' }));

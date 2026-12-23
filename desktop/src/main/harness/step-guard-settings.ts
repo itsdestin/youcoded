@@ -3,8 +3,7 @@ import { NativeHome } from '../native-home';
 const CONFIG_FILE = 'config.json';
 
 export function normalizeStepGuard(value: unknown): number | null {
-  // WHY fail closed to "unset" instead of coercing: stale or hand-edited config
-  // must not unexpectedly interrupt a long-running native session.
+  // Fail closed to unset: stale config must not interrupt a long session.
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
@@ -20,8 +19,7 @@ export class StepGuardSettings {
   }
 
   async update(value: unknown): Promise<number | null> {
-    // WHY validate before opening the config mutation so malformed IPC writes cannot
-    // silently clear a valid preference or disturb unrelated settings.
+    // Validate first so bad IPC cannot clear a valid preference.
     if (value !== null && normalizeStepGuard(value) === null) {
       throw new TypeError('Step guard must be null or a positive safe integer');
     }

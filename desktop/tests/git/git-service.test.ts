@@ -31,11 +31,7 @@ function sh(cwd: string, args: string[]): string {
 describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
   let root: string;
   beforeEach(async () => {
-    // WHY realpath: on macOS os.tmpdir() is a /var -> /private/var symlink
-    // alias; git's own toplevel answer is always canonical. Tests below
-    // compare absolute paths (e.g. shell.trashItem args) against `root` —
-    // without this, those assertions would fail on macOS CI even with the
-    // production fix applied, since `root` itself would be the alias form.
+    // WHY realpath: on macOS os.tmpdir() is a symlink alias and git answers with the canonical path.
     root = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-git-svc-')));
     invalidateRepoRootCache();
     sh(root, ['init', '-b', 'main']);
@@ -134,10 +130,7 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
   });
 
   it('fileReview: untracked symlink outside the repo renders as binary stub, never follows the link', async () => {
-    // A malicious/careless untracked symlink pointing outside the repo root
-    // (e.g. at /etc/passwd) must never have its TARGET content read into
-    // hunks — that would leak arbitrary filesystem content through the git
-    // review surface. lstat (not stat) is what prevents the follow.
+    // lstat, not stat: an untracked symlink pointing outside the repo must never have its target read.
     const outside = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-symlink-target-')));
     try {
       const secretPath = path.join(outside, 'secret.txt');
@@ -314,10 +307,7 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
   });
 
   it('handles non-ASCII filenames despite core.quotepath default (fix: -c core.quotepath=false)', async () => {
-    // With the default core.quotepath=true, git C-quotes "café.md" as
-    // "caf\303\251.md" in porcelain/numstat output, which never matches the
-    // plain `rel` string this service compares against — undercounting
-    // stagedCount and dropping the file's review card entirely.
+    // With core.quotepath=true git C-quotes "café.md", which never matches the plain path the service compares.
     const name = 'café.md';
     await fs.promises.writeFile(path.join(root, name), 'one\n');
     sh(root, ['add', '.']);
@@ -353,17 +343,9 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     // commits) — Windows process-spawn latency blows past vitest's 5000ms default.
   }, 60000);
 
-  // Rename-tracking regression: `git log --follow` lists a file's commits
-  // across a rename, but per-commit diffs must ask `git show` with the
-  // HISTORICAL path (the name the file had AT that commit), not its current
-  // path — otherwise every pre-rename commit's diff comes back empty even
-  // though the timeline lists it as touching the file.
+  // Per-commit diffs must use the HISTORICAL path the file had at that commit, or pre-rename diffs are empty.
   it('gitFileReview + gitCommitFileDiff follow a rename: historical paths, empty rename-only diff', async () => {
-    // WHY this exact content: --follow's rename detection is CONTENT-based
-    // (-M), not name-based — if old.md's content ever became byte-identical
-    // to a.txt's ('one\ntwo\n', committed in beforeEach), git would spuriously
-    // attach a.txt's unrelated "initial" commit to this file's history too.
-    // Keep old.md's content disjoint from a.txt's at every step.
+    // --follow detects renames by CONTENT, so old.md must never match a.txt or its history gets attached.
     await fs.promises.writeFile(path.join(root, 'old.md'), 'alpha\n');
     sh(root, ['add', '.']); sh(root, ['commit', '-m', 'add old.md']);
     await fs.promises.writeFile(path.join(root, 'old.md'), 'alpha\nbeta\n');
@@ -390,10 +372,7 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     expect(editOld.counts).toEqual({ added: 1, removed: 0 });
     expect(moveCommit.counts).toEqual({ added: 0, removed: 0 });
 
-    // THE BUG, pinned: asking for the pre-move edit commit's diff with the
-    // CURRENT path returns nothing — this is what shipped and read as "No
-    // direct changes to this file in this commit." despite the timeline
-    // listing the commit.
+    // Asking with the CURRENT path returns nothing.
     const buggy = await gitCommitFileDiff(root, editOld.sha, 'docs/new.md');
     expect(buggy.ok).toBe(true);
     expect(buggy.hunks).toEqual([]);
@@ -411,16 +390,9 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     expect(moveDiff.hunks).toEqual([]);
   });
 
-  // Regression for the macOS/Windows CI failure: locate() computed
-  // `path.relative(repoRoot, abs)` from the CALLER's projectRoot while
-  // repoRoot came from `git rev-parse --show-toplevel`, which git resolves to
-  // the CANONICAL physical path. Any non-canonical alias for the same
-  // directory (macOS `/var` -> `/private/var` symlink, Windows short 8.3
-  // names, or — as reproduced here — a plain symlink into the repo) makes
-  // `rel` a garbage `../../...` string and every git call fails as
-  // "outside repository". This test builds that exact symlink-alias
-  // situation on Linux (where it wouldn't otherwise occur, since /tmp isn't
-  // a symlink) so the bug is caught here without needing macOS/Windows CI.
+  // `rel` must be computed against git's canonical toplevel: through a path alias (macOS /var, Windows 8.3, a
+  // symlink) it becomes `../..` and every git call fails "outside repository". Built with a symlink so Linux
+  // catches it.
   it('resolves paths through a symlinked projectRoot alias (macOS /var + Windows short-path regression)', async () => {
     const parent = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-symlink-alias-'));
     try {
@@ -448,13 +420,8 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     } finally { await fs.promises.rm(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
   });
 
-  // Reproduces the youcoded-dev workspace shape: `worktrees/<name>` is
-  // gitignored by the outer project repo and holds a LINKED WORKTREE of a
-  // completely different repo (per CLAUDE.md's "use worktrees for non-trivial
-  // work" convention). locate() used to resolve the repo root from the fixed
-  // projectRoot, so `git status`/`git rev-list` always ran against the OUTER
-  // repo — which can never see a path it gitignores — silently hiding real
-  // changes (and the Review changes button) for every file under a worktree.
+  // `worktrees/<name>` is gitignored by the outer repo and holds another repo's worktree: status must resolve
+  // against the file's OWN repo or changes are hidden.
   it('fileStatus: a file inside a gitignored linked worktree resolves against the WORKTREE\'s own repo, not the outer project repo', async () => {
     await fs.promises.writeFile(path.join(root, '.gitignore'), 'worktrees/\n');
     sh(root, ['add', '.gitignore']);
@@ -487,9 +454,7 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     }
   });
 
-  // Fix (2026-07-22 bug): the porcelain parser skipped `u` (unmerged) lines,
-  // so a repo mid-merge reported its conflicted files as CLEAN — no counts,
-  // no review card. The mirror must never lie about a conflict.
+  // Unmerged (`u`) porcelain lines must report as conflicted, never clean.
   it('fileStatus + fileReview: a mid-merge conflicted file reports conflicted, never clean', async () => {
     sh(root, ['checkout', '-b', 'side']);
     await fs.promises.writeFile(path.join(root, 'a.txt'), 'side\ntwo\n');
@@ -513,7 +478,7 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     const r = await gitFileReview(root, 'a.txt');
     expect(r.ok).toBe(true);
     expect(r.uncommitted?.conflicted).toBe(true);
-    // The review card shows the real conflict-marked diff, like any modified file.
+    // The review card shows the conflict-marked diff, like any modified file.
     expect(r.uncommitted?.hunks.length).toBeGreaterThan(0);
     expect(r.uncommitted?.hunks.flatMap((h) => h.lines).some((l) => l.includes('<<<<<<<'))).toBe(true);
     expect(r.stagedCount).toBe(0);

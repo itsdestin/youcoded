@@ -1,11 +1,5 @@
-// Regression tests for the terminal view's clipboard key handling (2026-07-16).
-//
-// Bug: the Ctrl/Cmd+V branch called terminal.paste() itself and returned false,
-// but returning false from attachCustomKeyEventHandler only skips xterm's OWN
-// key processing — it does not preventDefault the browser keydown. Chromium
-// then still fired its native 'paste' event into xterm's hidden textarea, and
-// xterm's paste listener wrote the clipboard to the PTY a second time: every
-// Ctrl+V in terminal view pasted twice.
+// Terminal clipboard keys. Returning false from attachCustomKeyEventHandler does not
+// preventDefault, so Ctrl+V also fired xterm's native paste and pasted twice.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createTerminalKeyHandler, type ClipboardTerminal } from '../src/renderer/components/terminal-key-handler';
 

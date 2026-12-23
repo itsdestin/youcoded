@@ -1,11 +1,9 @@
 // host-bridge.ts — the headless backend's line to the app that started it.
 //
-// WHY (2026-10-14, Android clean rebuild P1): on a phone the backend is a plain Node process the
-// Android app starts. Things only the phone can do — open a link in the browser, keep the CPU
-// awake, show a notification, pick a file — are asked of the app over one local socket, one JSON
-// object per line: {id, method, params} → {id, result} | {id, error}. The app names the socket in
-// YOUCODED_HOST_SOCKET (a Linux abstract socket name, written "@name"). Without it (the backend run
-// on a laptop for testing) every call answers locally: links are printed, the rest are no-ops.
+// Phone-only things (browser, wake lock, notifications, file picker) are asked of the app over a
+// local socket, one JSON object per line: {id, method, params} → {id, result} | {id, error}.
+// YOUCODED_HOST_SOCKET is "@name" (Linux abstract socket), or "tcp:<port>" on iOS, which has no
+// abstract sockets; there the first line sent is the run's host token. Unset (laptop): no host.
 import net from 'net';
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
@@ -23,16 +21,46 @@ function socketPath(): string | null {
   return name.startsWith('@') ? `\0${name.slice(1)}` : name;
 }
 
+function tcpPort(target: string): number | null {
+  const m = /^tcp:(\d{1,5})$/.exec(target);
+  return m ? Number(m[1]) : null;
+}
+
+// Read once and removed from the environment, like the owner token (headless-main.ts).
+const HOST_TOKEN = process.env.YOUCODED_HOST_TOKEN ?? '';
+delete process.env.YOUCODED_HOST_TOKEN;
+
+/** The phone OS, or null on a computer. Android's Node reports "linux", so process.platform is
+ *  not enough; YOUCODED_HOST_OS lets a laptop test imitate a phone. */
+export function hostOs(): 'android' | 'ios' | null {
+  const said = process.env.YOUCODED_HOST_OS;
+  // WHY (Mesh): the Linux super-host runs this same headless backend with a port set, and is a computer, not a phone (headless/host-os.ts).
+  if (process.env.YOUCODED_HEADLESS_PLATFORM === 'linux') return null;
+  if (said === 'ios' || said === 'android') return said;
+  if ((process.platform as string) === 'ios') return 'ios';
+  return hasHost() || process.env.YOUCODED_HEADLESS_PORT ? 'android' : null;
+}
+
+/** Can this device start other programs? iOS forbids it; every feature that needs one asks this
+ *  ONE question. The page sees it as `capabilities.programs`. */
+export function canRunPrograms(): boolean {
+  return process.env.YOUCODED_HOST_OS !== 'ios' && (process.platform as string) !== 'ios';
+}
+
 function connect(): Promise<net.Socket | null> {
   if (socket) return Promise.resolve(socket);
   if (connecting) return connecting;
   const target = socketPath();
   if (!target) return Promise.resolve(null);
   connecting = new Promise((resolve) => {
-    const s = net.createConnection(target);
+    const port = tcpPort(target);
+    const s = port !== null ? net.createConnection({ host: '127.0.0.1', port }) : net.createConnection(target);
     let buf = '';
     s.setEncoding('utf8');
-    s.on('connect', () => { socket = s; connecting = null; resolve(s); });
+    s.on('connect', () => {
+      if (port !== null) s.write(JSON.stringify({ hello: HOST_TOKEN }) + '\n');
+      socket = s; connecting = null; resolve(s);
+    });
     s.on('data', (chunk: string) => {
       buf += chunk;
       let nl: number;
@@ -54,6 +82,8 @@ function connect(): Promise<net.Socket | null> {
       for (const p of pending.values()) p.reject(new Error('The app stopped answering.'));
       pending.clear();
       resolve(null);
+      // iOS can cut the line while suspended; listeners must reconnect to hear "back on screen".
+      if (eventListeners.size > 0) { const t = setTimeout(() => { void connect(); }, 1000); t.unref?.(); }
     };
     s.on('error', fail);
     s.on('close', fail);
@@ -66,13 +96,14 @@ export function hasHost(): boolean {
   return socketPath() !== null;
 }
 
-/** Ask the host app to do something only it can. Rejects when the host refuses or is gone. */
-export async function hostCall<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+/** Ask the host app to do something only it can. Rejects when the host refuses or is gone.
+ *  Some calls are long (iPhone Python runs a whole program first), hence `timeoutMs`. */
+export async function hostCall<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs = HOST_CALL_TIMEOUT_MS): Promise<T> {
   const s = await connect();
   if (!s) throw new Error(`No host app to handle ${method}.`);
   const id = nextId++;
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`The app did not answer ${method}.`)); }, HOST_CALL_TIMEOUT_MS);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`The app did not answer ${method}.`)); }, timeoutMs);
     timer.unref?.();
     pending.set(id, {
       resolve: (v) => { clearTimeout(timer); resolve(v as T); },
@@ -82,14 +113,36 @@ export async function hostCall<T = unknown>(method: string, params: Record<strin
   });
 }
 
-/** Fire-and-forget form for calls whose answer nobody waits on (keep-awake, notifications). */
+/** After an iOS pause the socket can look open and carry nothing (see pause-watch.ts). Ping:
+ *  any answer, even a refusal, counts; silence drops and reconnects. */
+export async function refreshHostLine(timeoutMs = 3000): Promise<'no-app' | 'answering' | 'reconnecting'> {
+  if (!hasHost()) return 'no-app';
+  const s = socket;
+  if (!s) { void connect(); return 'reconnecting'; }
+  const id = nextId++;
+  const answered = await new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => { pending.delete(id); resolve(false); }, timeoutMs);
+    timer.unref?.();
+    pending.set(id, {
+      resolve: () => { clearTimeout(timer); resolve(true); },
+      // `fail` rejects with exactly this text when the socket died; any other rejection is the app answering.
+      reject: (e) => { clearTimeout(timer); resolve(e.message !== 'The app stopped answering.'); },
+    });
+    try { s.write(JSON.stringify({ id, method: 'ping', params: {} }) + '\n'); } catch { /* benign: no answer will come and the timer above settles it */ }
+  });
+  if (answered) return 'answering';
+  s.destroy();
+  if (socket === s) { socket = null; void connect(); }
+  return 'reconnecting';
+}
+
+/** Fire-and-forget form. */
 export function hostNotify(method: string, params: Record<string, unknown> = {}): void {
   if (!hasHost()) return;
   void hostCall(method, params).catch((e) => console.warn(`[host-bridge] ${method} failed:`, e instanceof Error ? e.message : e));
 }
 
-/** WHY (2026-11-01 phone test): after a web sign-in (Claude, ChatGPT) the person was stranded on the browser's
- *  "you can close this window". Tell the app to bring YouCoded back to the front. No-op on a computer. */
+/** After a web sign-in the phone stays on the browser; bring the app back. */
 export function returnToApp(): void {
   hostNotify('bringToFront');
 }

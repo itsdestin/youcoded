@@ -4,14 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
-let cloudSync = true;
-vi.mock('../src/renderer/platform', async (orig) => { const m = await orig<typeof import('../src/renderer/platform')>(); return { ...m, getCapabilities: () => ({ ...m.getCapabilities(), cloudSync }) }; });
+let ownBackup = true;
+vi.mock('../src/renderer/platform', async (orig) => { const m = await orig<typeof import('../src/renderer/platform')>(); return { ...m, getCapabilities: () => ({ ...m.getCapabilities(), ownBackup }) }; });
 import { AMBER_AFTER_MS, BackupStatusAndRestore, BackupStatusRow, backupLook, backupProviders, wiredProviders } from '../src/renderer/components/mesh/BackupStatusAndRestore';
 import { DESKTOP_WINDOW_CAPABILITIES, ANDROID_LOCAL_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 
 const NOW = 1_800_000_000_000; const H = 3_600_000;
 const mesh = (o: Record<string, unknown>) => { (window as unknown as { claude: unknown }).claude = { mesh: o }; };
-afterEach(() => { cleanup(); delete (window as { claude?: unknown }).claude; cloudSync = true; });
+afterEach(() => { cleanup(); delete (window as { claude?: unknown }).claude; ownBackup = true; });
 
 describe('the status ladder', () => {
   it('green with the time within 48 hours, amber after, red when an upload failed, grey before the first upload', () => {
@@ -126,7 +126,7 @@ describe('Restore from backup', () => {
     expect(await screen.findByText("Couldn't restore from your backup.")).toBeInTheDocument();
   });
   it('draws nothing at all where this device has no cloud backup of its own (an iPhone, a screen that only watches a computer)', async () => {
-    cloudSync = false;
+    ownBackup = false;
     on({ restoreFromGithub: vi.fn() });
     const { container } = render(<BackupStatusAndRestore configured={['github']} />);
     await Promise.resolve();
@@ -148,8 +148,8 @@ describe('which backups are set up', () => {
   });
 });
 
-describe('the cloudSync capability', () => {
+describe('the ownBackup capability', () => {
   it('is on for a computer window and the Android app, off for a screen that only watches a computer', () => {
-    expect([DESKTOP_WINDOW_CAPABILITIES.cloudSync, ANDROID_LOCAL_CAPABILITIES.cloudSync, REMOTE_SCREEN_CAPABILITIES.cloudSync]).toEqual([true, true, false]);
+    expect([DESKTOP_WINDOW_CAPABILITIES.ownBackup, ANDROID_LOCAL_CAPABILITIES.ownBackup, REMOTE_SCREEN_CAPABILITIES.ownBackup]).toEqual([true, true, false]);
   });
 });

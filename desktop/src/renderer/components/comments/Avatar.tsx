@@ -1,19 +1,11 @@
-// Shared comment-thread avatar — CommentCard and HighlightHoverCard each had
-// their own byte-identical copy, which had drifted (round 3 finding: the
-// user's initial was 'D' — Destin's own initial — while the name it sits next
-// to reads "You", a mismatch nobody would type on purpose twice). One
-// component now owns the mapping so the two can't disagree again.
-//
-// WHY a letter/glyph, not an accent fill: G-8 reserves the accent colour for
-// STATE (selection, focus, primary actions) — a resting avatar is decoration,
-// so it stays neutral like every other tag/badge in the app.
+// Comment-thread avatar and author names, shared by CommentCard and HighlightHoverCard.
+// Neutral, not accent: the accent colour is reserved for state (design guide G-8).
 import type { CommentAuthor } from '../../state/doc-comments-store';
 
 export function authorName(author: CommentAuthor): string {
   if (author === 'assistant') return 'Claude';
   if (author === 'user') return 'You';
-  // A colleague's comment from a Word/Excel file: their own name, as Word
-  // shows it (doc-comments-store.ts CommentAuthor's WHY).
+  // A colleague's comment from a Word/Excel file keeps their own name.
   return author.slice('person:'.length);
 }
 

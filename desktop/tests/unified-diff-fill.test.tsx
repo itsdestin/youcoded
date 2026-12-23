@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
-// unified-diff-fill.test.tsx — pins the `fill` prop that the git review
-// timeline relies on (2026-07-23). The review wraps each diff in its own
-// 45vh scroll box; UnifiedDiff's internal 15-line preview cap + "Expand"
-// button would stack a second, redundant scrollbar inside that box and the
-// "Expand" click barely moved anything. `fill` must suppress BOTH the cap and
-// the button so the host is the sole scroll surface — this test is the guard
-// against that regressing back to the nested-scroll jank Destin reported.
-import React from 'react';
+// The `fill` prop suppresses UnifiedDiff's 15-line cap and "Expand" button, so a host with
+// its own scroll box (git review) is the only scroll surface.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { diffLines } from 'diff';
 
@@ -134,10 +128,7 @@ describe('UnifiedDiff fill prop', () => {
   });
 });
 
-// Two hunks so hunkBoundaries carries a real, non-zero index. Because every
-// drawn slice (collapsed or the chunked reveal) always starts at row 0, `idx`
-// inside `drawn.map` stays the ORIGINAL row index without re-indexing — this
-// pins that alignment surviving both slice paths.
+// Two hunks give a non-zero boundary index, which must stay aligned with the row index.
 const twoHunks = (n1: number, n2: number): StructuredPatchHunk[] => [
   { oldStart: 1, oldLines: 0, newStart: 1, newLines: n1, lines: Array.from({ length: n1 }, (_, i) => `+A${i + 1}`) },
   { oldStart: n1 + 1, oldLines: 0, newStart: n1 + 1, newLines: n2, lines: Array.from({ length: n2 }, (_, i) => `+B${i + 1}`) },
@@ -148,10 +139,7 @@ describe('hunk separator stays aligned to the original row after slicing', () =>
   beforeEach(() => { io = installFiringIntersectionObserver(); });
   afterEach(() => io.restore());
 
-  // The separator div and each row div are DOM siblings (React.Fragment adds
-  // no wrapper), so "immediately precedes B1" is a real position check, not
-  // just a presence count — a re-indexed slice keeps the same separator COUNT
-  // but attaches it to the wrong row (proved by the break-it run below).
+  // Check POSITION: a re-indexed slice keeps the separator count but moves it.
   const separatorPrecedes = (rowText: string) => {
     const row = screen.getByText(rowText).closest('.items-start');
     return row?.previousElementSibling?.textContent?.trim();

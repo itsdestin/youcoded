@@ -1,16 +1,8 @@
 /**
- * Sound engine — synthesized + custom notification sounds via Web Audio API.
- *
- * Two sound categories, each with selectable presets (shared stock list)
- * plus optional custom sound files:
- * - attention: played when a session turns red (awaiting approval)
- * - ready:     played when any session finishes thinking (response complete)
- *
- * Custom sound format support: Chromium's decodeAudioData handles mp3, wav,
- * ogg, opus, flac, aac, m4a, webm natively. AIFF is NOT in Chromium's codec
- * set, so parseAiffToAudioBuffer() below decodes it in pure JS — this is what
- * makes Apple's /System/Library/Sounds/*.aiff files work on macOS.
- */
+* Sound engine: synthesized and custom notification sounds via Web Audio. Two categories:
+* attention (a session needs approval) and ready (a reply finished). Chromium's
+* decodeAudioData lacks AIFF, so parseAiffToAudioBuffer() decodes it (macOS system sounds).
+*/
 
 // ── Storage keys ─────────────────────────────────────────────────────────────
 
@@ -20,7 +12,6 @@ const SOUND_ATTENTION_KEY = 'youcoded-sound-attention';    // red status preset
 const SOUND_READY_KEY     = 'youcoded-sound-ready';        // blue status preset
 const SOUND_ATTENTION_ENABLED_KEY = 'youcoded-sound-attention-enabled';
 const SOUND_READY_ENABLED_KEY     = 'youcoded-sound-ready-enabled';
-// Custom sound file paths per category
 const SOUND_CUSTOM_PATH_PREFIX = 'youcoded-sound-custom-path-'; // + category
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -28,9 +19,7 @@ const SOUND_CUSTOM_PATH_PREFIX = 'youcoded-sound-custom-path-'; // + category
 export interface SoundPreset {
   id: string;
   label: string;
-  /** Short tone signature shown under the label, e.g. "C5 → E5". Lifted from
-   *  the trailing comments these definitions used to carry — with 15 presets
-   *  in one list, the label alone is not enough to tell them apart. */
+  /** Short tone signature shown under the label, e.g. "C5 → E5". */
   desc?: string;
   /** Synthesize the sound at the given volume (0–1) */
   play: (volume: number) => void;
@@ -41,39 +30,30 @@ export type SoundCategory = 'attention' | 'ready';
 // ── Synthesizer helpers ──────────────────────────────────────────────────────
 
 /**
- * WHY one shared, pre-built AudioContext (freeze hunt 2026-10-22, long-reply freeze): building a
- * context makes the page wait on the app's main process (a synchronous round trip to find the
- * audio device). The end-of-reply chime built a fresh one at the exact moment a long reply
- * finished - when the main process is busiest - so the page froze for as long as the main process
- * was behind: measured 1.5 s after a 2,000-line reply and 20 s after a 700 KB one (CPU profile:
- * the whole stall is `new AudioContext()`, nothing in markdown; muted, the freeze is gone).
- * Now the context is built once, at idle after start-up (prepareSounds), kept asleep between
- * chimes and woken for each one. The notes, volume and timing are unchanged.
- */
+* One shared AudioContext, built at idle after start-up (prepareSounds), suspended between
+* chimes. `new AudioContext()` is a synchronous round trip to the main process: built at the
+* end of a long reply, when main is busiest, it froze the page for seconds.
+*/
 let sharedCtx: AudioContext | null = null;
 let sleepTimer: ReturnType<typeof setTimeout> | undefined;
 function sharedContext(): AudioContext {
   if (!sharedCtx || sharedCtx.state === 'closed') sharedCtx = new AudioContext();
   return sharedCtx;
 }
-/** Put the context back to sleep once the last chime in flight has finished (so no audio stream stays open). */
-// WHY the deadline only moves later (independent review, 2026-10-24): a stock chime asks for sleep after 1.5 s while a longer custom
-// file may still be playing; the old "restart the timer" let the shorter request replace the longer one and cut the file off.
+/** Suspend once the last chime in flight finishes. */
+// The deadline only moves later: a short chime must not cut off a longer custom file.
 let sleepAt = 0;
 function sleepSoon(afterMs: number) {
   sleepAt = Math.max(sleepAt, Date.now() + afterMs);
   if (sleepTimer) clearTimeout(sleepTimer);
   sleepTimer = setTimeout(() => { sleepTimer = undefined; void sharedCtx?.suspend().catch(() => {}); }, Math.max(0, sleepAt - Date.now()));
 }
-/** Wake the context. A suspended context's clock is stopped, so notes scheduled before this starts at the same moment they would have. */
+/** A suspended context's clock is stopped, so notes scheduled before this start at the same moment. */
 function wake(ctx: AudioContext) {
   if (sleepTimer) { clearTimeout(sleepTimer); sleepTimer = undefined; }
   if (ctx.state !== 'running') void ctx.resume().catch(() => {});
 }
-/**
- * Build the shared context now, off the critical moment, and put it to sleep. Scheduled once
- * below, a few seconds after this file loads. A failure is ignored: the first chime then builds it as before.
- */
+/** Build the shared context off the critical moment. On failure the first chime builds it. */
 export function prepareSounds() {
   try {
     if (typeof AudioContext === 'undefined') return;
@@ -81,9 +61,7 @@ export function prepareSounds() {
     void ctx.suspend().catch(() => {});
   } catch { /* no audio available: playSound will report it when a chime is due */ }
 }
-// WHY here and not in App.tsx: this module is loaded once by the app shell, so the context is built a few
-// seconds after start-up, when nothing is busy. Nothing is played. Guarded so tests and non-browser
-// loads of this file do nothing.
+// Here, not App.tsx: loaded once by the app shell. Guarded for tests and non-browser loads.
 if (typeof window !== 'undefined' && typeof setTimeout === 'function') setTimeout(prepareSounds, 4000);
 
 function synth(recipe: (ctx: AudioContext, gain: GainNode) => void, volume: number) {
@@ -96,9 +74,7 @@ function synth(recipe: (ctx: AudioContext, gain: GainNode) => void, volume: numb
     wake(ctx);
     sleepSoon(1500);
   } catch (e) {
-    // Log instead of silently swallowing — previously any AudioContext construction
-    // failure (autoplay policy, per-page AudioContext cap, sandbox restriction) was
-    // invisible and made remote debugging of "sound not playing" impossible.
+    // Logged, or "sound not playing" is impossible to debug.
     console.warn('[sound] synth failed', e);
   }
 }
@@ -181,9 +157,7 @@ function doubleTap(freq: number, type: OscillatorType = 'sine') {
 
 // ── Stock preset definitions (shared across both categories) ────────────────
 
-// The tone signature moved from a trailing comment into `desc` so the UI can
-// show it. It is the only thing that distinguishes "Ping" from "Blip" from
-// "Pop" before you hear them.
+// `desc` is shown in the UI: it tells similar presets apart before you hear them.
 export const STOCK_PRESETS: SoundPreset[] = [
   { id: 'chime',     label: 'Chime',     desc: 'C5 → E5',         play: twoTone([523.25, 659.25]) },
   { id: 'bell',      label: 'Bell',      desc: 'E5 → G5',         play: twoTone([659.25, 783.99], 'triangle') },
@@ -215,27 +189,17 @@ function isAiffPath(filePath: string): boolean {
   return /\.(aiff|aif|aifc)$/i.test(filePath);
 }
 
-/**
- * Build a file:// URL from an absolute path, URL-encoding path segments so
- * macOS paths with spaces (e.g. /Users/First Last/Music/foo.aiff) or unicode
- * characters don't produce a malformed URL that fetch rejects. Windows
- * backslashes are normalized to forward slashes first.
- */
+/** file:// URL from an absolute path, segments encoded (spaces, unicode), backslashes
+*  normalized. */
 export function fileUrlFromPath(filePath: string): string {
   if (filePath.startsWith('file://')) return filePath;
   const normalized = filePath.replace(/\\/g, '/');
-  // encodeURI preserves / and : but encodes spaces/unicode/etc.
-  // WHY: encodeURI leaves '#' and '?' alone, so the URL parser treated them as
-  // fragment/query and dropped the rest of the file name (sound never played).
+  // encodeURI leaves '#' and '?', which would truncate the file name.
   const encoded = encodeURI(normalized).replace(/#/g, '%23').replace(/\?/g, '%3F');
   return encoded.startsWith('/') ? `file://${encoded}` : `file:///${encoded}`;
 }
 
-/**
- * Parse 80-bit IEEE 754 extended precision float (big-endian) used by AIFF for
- * sample rate. AIFF stores sample rate this way because it predates IEEE 754
- * doubles — real-world files almost always use integer rates (44100, 48000).
- */
+/** 80-bit IEEE 754 extended float (big-endian), AIFF's sample-rate format. */
 function readIeee80(view: DataView, offset: number): number {
   const sign = (view.getUint8(offset) & 0x80) ? -1 : 1;
   const exponent = ((view.getUint8(offset) & 0x7f) << 8) | view.getUint8(offset + 1);
@@ -244,16 +208,11 @@ function readIeee80(view: DataView, offset: number): number {
     mantissa = mantissa * 256 + view.getUint8(offset + 2 + i);
   }
   if (exponent === 0 && mantissa === 0) return 0;
-  // Bias for 80-bit extended is 16383; mantissa is 64 bits with explicit leading 1
+  // Exponent bias 16383; 64-bit mantissa with explicit leading 1.
   return sign * mantissa * Math.pow(2, exponent - 16383 - 63);
 }
 
-/**
- * Decode an AIFF/AIFC file into an AudioBuffer. Handles uncompressed big-endian
- * PCM (8/16/24/32-bit). AIFC with compression (e.g. μ-law, IMA4) is not supported —
- * the COMM compressionType will be something other than 'NONE'/'sowt', and we
- * throw so the caller can log and the user can pick a different sound.
- */
+/** Decode AIFF/AIFC: uncompressed PCM (8/16/24/32-bit) only; other compression throws. */
 function parseAiffToAudioBuffer(ctx: AudioContext, arrayBuffer: ArrayBuffer): AudioBuffer {
   const view = new DataView(arrayBuffer);
   const readAscii = (off: number, len: number) => {
@@ -340,12 +299,7 @@ function parseAiffToAudioBuffer(ctx: AudioContext, arrayBuffer: ArrayBuffer): Au
   return buffer;
 }
 
-/**
- * Play a custom audio file at the given volume.
- * Uses fetch + decodeAudioData for formats Chromium supports; routes AIFF
- * through the JS parser above. Falls back to HTMLAudioElement for anything
- * decodeAudioData rejects.
- */
+/** Play a custom file: decodeAudioData (AIFF via the parser above), HTMLAudioElement fallback. */
 async function playCustomFile(filePath: string, volume: number) {
   const fileUrl = fileUrlFromPath(filePath);
   try {
@@ -370,10 +324,10 @@ async function playCustomFile(filePath: string, volume: number) {
     gain.connect(ctx.destination);
     source.start();
     wake(ctx);
-    // WHY register a deadline at start: a stock chime starting mid-file asks for sleep after 1.5 s; without a deadline
-    // covering this file's full length that request would suspend the shared context and freeze the file part-way.
+    // Register the file's full length now, or a chime starting mid-file suspends the shared
+    // context after 1.5s and freezes it.
     sleepSoon(buffer.duration * 1000 + 300);
-    // WHY sleep after the file ends, not close: the context is shared with the stock chimes (see sharedContext).
+    // Suspend, not close: the context is shared.
     source.onended = () => sleepSoon(300);
   } catch (e) {
     console.warn('[sound] custom file playback failed, trying HTMLAudioElement fallback', filePath, e);

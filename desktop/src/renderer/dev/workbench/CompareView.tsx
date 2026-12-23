@@ -1,30 +1,15 @@
-// src/renderer/dev/workbench/CompareView.tsx
-//
-// Side-by-side comparison with iteration tracking. Three candidate designs for
-// one surface, rendered simultaneously against the same mock backend, with a
-// pick recorded per round so a design can be narrowed over several passes:
-// pick one of three → Claude authors three more from it → pick again.
-//
-// WHY THIS EXISTS: the alternatives loop before this ran through a query-param
-// switcher (the former design-variant util, now deleted), which meant flipping between candidates
-// one at a time, from memory, and editing the production component to hold all
-// of them. Both are bad for judging small differences. Here they sit next to
-// each other, the production files stay clean, and the round history says how a
-// design got where it did.
-//
-// WHAT IT IS NOT: a generator. Candidates are authored by Claude in
-// compare/registry.tsx — this is the harness that mounts, arranges and records
-// them. Picking the last available round tells you to ask for the next one.
-//
-// Reached at ?mode=workbench&view=compare. Dev-only, like the rest of dev/.
+// Side-by-side comparison of candidate designs for one surface, against the same mock backend,
+// with a pick recorded per round. The candidates are authored in compare/registry.tsx.
+// 
+// Reached at ?mode=workbench&view=compare.
 import React from 'react';
 import { Select } from '../../components/ui/Select';
 import { COMPARE_SURFACES } from './compare/registry';
 import { Frame, paneWidthRange } from './compare/Frame';
 import type { CompareSurface } from './compare/types';
 
-// Pick history lives in localStorage so a reload — which HMR does constantly —
-// doesn't lose the thread. Shape: { [surfaceId]: { [roundNumber]: candidateId } }
+// Picks live in localStorage because HMR reloads constantly.
+// Shape: { [surfaceId]: { [roundNumber]: candidateId } }
 const PICKS_KEY = 'youcoded-workbench-compare-picks';
 type Picks = Record<string, Record<string, string>>;
 
@@ -40,9 +25,7 @@ export function CompareView() {
   const [picks, setPicks] = React.useState<Picks>(readPicks);
   const surface: CompareSurface | undefined = COMPARE_SURFACES.find((s) => s.id === surfaceId);
 
-  // The round on screen. Defaults to the furthest one the picks have unlocked,
-  // so reopening the workbench resumes where the last session stopped rather
-  // than at round 1.
+  // The round on screen. Defaults to the furthest one the picks have unlocked.
   const surfacePicks = (surface && picks[surface.id]) || {};
   const furthest = React.useMemo(() => {
     if (!surface) return 1;
@@ -53,8 +36,7 @@ export function CompareView() {
   const [viewingRound, setViewingRound] = React.useState<number | null>(null);
   const round = surface?.rounds[(viewingRound ?? furthest) - 1];
 
-  // Switching surface drops the manual round override — otherwise you land on
-  // "round 3" of a surface that only has one.
+  // Switching surface drops the manual round override, or a one-round surface shows "round 3".
   React.useEffect(() => { setViewingRound(null); }, [surfaceId]);
 
   const pick = (candidateId: string) => {
@@ -65,7 +47,7 @@ export function CompareView() {
     };
     setPicks(next);
     writePicks(next);
-    setViewingRound(null);   // jump to whatever this pick unlocked
+    setViewingRound(null);
   };
 
   const resetSurface = () => {
@@ -92,7 +74,6 @@ export function CompareView() {
 
   return (
     <div className="h-screen w-screen bg-canvas text-fg flex flex-col overflow-hidden">
-      {/* ── Header: what is being compared, and the lineage ─────────────── */}
       <div className="shrink-0 border-b border-edge px-4 py-3 flex flex-col gap-2">
         <div className="flex items-center gap-3 flex-wrap">
           <label className="flex items-center gap-1.5 text-3xs text-fg-muted">
@@ -117,9 +98,7 @@ export function CompareView() {
           )}
         </div>
 
-        {/* Breadcrumb. Each step is clickable so an earlier round can be
-            revisited — the point of tracking rounds is being able to say "R2
-            was better than R3", which needs both still reachable. */}
+        {/* Each step is clickable so an earlier round can be revisited. */}
         <div className="flex items-center gap-1 flex-wrap">
           {surface.rounds.map((r, i) => {
             const picked = surfacePicks[String(r.n)];
@@ -152,7 +131,6 @@ export function CompareView() {
         )}
       </div>
 
-      {/* ── The three candidates ────────────────────────────────────────── */}
       <div className="flex-1 min-h-0 overflow-auto p-4">
         <div className="flex items-start gap-4 justify-center flex-wrap">
           {round.candidates.map((c, i) => {
@@ -175,9 +153,7 @@ export function CompareView() {
                   </button>
                 </div>
                 {c.note && <p className="text-3xs text-fg-muted leading-snug">{c.note}</p>}
-                {/* The accent ring marks the pick without recolouring the
-                    candidate itself — tinting the surface would change the
-                    thing being judged. */}
+                {/* A ring, not a tint: tinting would change the thing being judged. */}
                 <div className={`rounded-lg p-2 ${chosen ? 'ring-2 ring-accent' : ''}`}>
                   <Frame frame={surface.frame} width={paneWidthRange(surface.paneWidth).min}>{c.render()}</Frame>
                 </div>
@@ -186,8 +162,7 @@ export function CompareView() {
           })}
         </div>
 
-        {/* The handoff back to Claude. Without this the view silently dead-ends
-            at the last authored round and looks broken. */}
+        {/* Without this the view silently dead-ends at the last authored round. */}
         {pickedThisRound && isLastRound && (
           <p className="text-2xs text-fg-muted text-center mt-6">
             Round {round.n} picked:{' '}

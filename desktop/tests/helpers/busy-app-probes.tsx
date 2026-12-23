@@ -1,16 +1,8 @@
-// Probes the busy-app harness (tests/helpers/busy-app.tsx) installs through
-// vi.mock BEFORE the app's modules load. Kept apart from busy-app.tsx on
-// purpose: a vi.mock factory that imported App.tsx would import the very
-// module it is mocking (App → ChatView → factory → App) and deadlock.
-//
-// Two jobs:
-//   1. A fake xterm. jsdom has no canvas/WebGL; the app's TerminalView only
-//      needs a Terminal-shaped object to mount, write into and dispose.
-//   2. Render counters around each session's heavy subtrees (ChatView and
-//      TerminalView). The wrapper is a <Profiler> INSIDE a copy of the real
-//      export's memo — so it bails out exactly when the real component would,
-//      and it fires when that component renders OR anything under it commits
-//      (a ThinkingIndicator's own timer, a context read deep in a bubble).
+// Probes the busy-app harness installs through vi.mock BEFORE the app loads. A separate module, because a factory
+// importing App.tsx would import what it is mocking and deadlock.
+//   1. A fake xterm (jsdom has no canvas/WebGL).
+//   2. Render counters on ChatView and TerminalView: a <Profiler> INSIDE a copy of the real memo, so it bails out as
+//      the real one does and fires on anything committing beneath it.
 import React from 'react';
 
 /** sessionId → number of commits that touched that session's subtree. */
@@ -58,11 +50,8 @@ export function probe<P extends { sessionId: string }>(real: any, kind: Kind): R
 }
 
 // ── Named-component probes (switching budgets) ──────────────────────────────
-// WHY (2026-10-05): the per-session probes above only see ChatView/TerminalView,
-// so a switch that rebuilt Settings, the command drawer and every closed dialog
-// passed. These count, by NAME, the commits that touch one component's subtree —
-// summed over all its instances (SkillCard has dozens). Same Profiler-inside-memo
-// trick: a memoised component still bails out exactly as in the real app.
+// Counts commits touching one named component's subtree, over all instances, so a switch that rebuilds Settings or
+// closed dialogs is caught.
 export const namedRenders = new Map<string, number>();
 export function resetNamedRenders(): void { namedRenders.clear(); }
 const bumpNamed = (name: string) => namedRenders.set(name, (namedRenders.get(name) ?? 0) + 1);

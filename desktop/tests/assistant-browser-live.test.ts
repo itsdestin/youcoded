@@ -1,10 +1,6 @@
-// The Browser end to end against a REAL Chromium-family browser on this
-// machine (spec docs/archive/specs/2026-10-13-assistant-browser-design.md).
-// Drives the same runBrowserTool both session kinds use, against local fixture
-// pages, and answers the app's ask cards the way the person would.
-//
-// Skipped (with the reason printed) when no Chrome/Edge/Chromium/Brave is
-// installed — CI's Linux runners ship Google Chrome, so it runs there.
+// The Browser end to end against a REAL Chromium-family browser on fixture pages, through the same
+// runBrowserTool both session kinds use, answering ask cards as a person would. Skipped, with the reason,
+// when none is installed (CI's Linux runners have Chrome).
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import * as http from 'http';
 import * as fs from 'fs';
@@ -555,9 +551,7 @@ describe('Browser, live', () => {
     expect((await runBrowserTool(env, 'BrowserNavigate', { go: 'forward' }, ctx('s-zoom'))).text).toContain('Place order');
   }, 60_000);
 
-  // Destin, 2026-10-14: an expanded panel showed the page with empty bands either
-  // side (pages stopped at 1280 wide), and the picture was soft on a dense screen
-  // (it came at 1x whatever the page's density).
+  // A wide panel gets a page as wide as it, and the picture is as dense as the page's screen.
   live()('a wide panel gets a page as wide as it, and the picture is as dense as the page', async () => {
     await runBrowserTool(env, 'BrowserNavigate', { url: `${base}/` }, ctx('s-wide'));
     const page = service.pages('s-wide')[0];
@@ -568,12 +562,8 @@ describe('Browser, live', () => {
     service.on('frame', onFrame);
     try {
       service.watch('s-wide');
-      // The picture's own pixel width (the JPEG's frame header): the test service
-      // draws at density 2, so 1800 page pixels arrive as 3600 — over the 2560 cap, so 2560.
-      // WHY repaint-and-wait rather than read the first 1800 frame: under load the
-      // screencast can label a frame painted just before the resize (1024 x 2 = 2048
-      // pixels) with the new 1800 width (seen 2026-10-16, load 52 on 32 threads); the
-      // settled picture is what must be 2560, exactly as the narrow half below waits.
+      // The JPEG's own pixel width: density 2 makes 1800 page pixels 3600, capped at 2560. Repaint and wait for
+      // the settled frame: under load the screencast can label a pre-resize frame with the new width.
       await vi.waitFor(async () => {
         await page.evaluate(() => { document.body.style.background = `#${Math.floor(Math.random() * 900 + 100)}`; });
         const f = frames.filter((x) => x.width === 1800).at(-1);

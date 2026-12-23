@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// WHY: a bad signing identity/keychain should fail BEFORE the full Mac suite.
-// Use the same builder keychain implementation as packaging, then prove private-
-// key access with codesign on a disposable COPY, never an installed executable.
+// Fail on a bad signing identity before the whole Mac suite: electron-builder's own keychain code,
+// then codesign on a disposable copy.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -30,9 +29,8 @@ export async function checkMacSigningKeychain({
     if (!env[name]) throw new Error(`${name} is required for Mac signing preflight`);
   }
   if (!/^[A-Z0-9]{10}$/.test(env.APPLE_TEAM_ID)) throw new Error('APPLE_TEAM_ID is not a valid team identifier');
-  // WHY: v26 can fail AFTER creating/importing but BEFORE returning its handle.
-  // Its deterministic path (macCodeSign.js createKeychain) lets cleanup remove
-  // that partial keychain too. Preflight and packaging must stay sequential.
+  // v26 can fail after creating the keychain but before returning it; its path is deterministic, so
+  // cleanup can still remove it. Preflight and packaging must not overlap.
   const expectedKeychain = path.join(process.env.APP_BUILDER_TMP_DIR || os.tmpdir(), `${createHash('sha256').update(cwd).update('app-builder').digest('hex')}.keychain`);
   let info;
   try {

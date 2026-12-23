@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Pins "plain connections only to the phone itself or Tailscale" (2026-10-30 audit A1). Same cases as desktop/tests/cleartext-hosts.test.ts. */
+/** Plain connections only to the phone or Tailscale. Same cases as desktop/tests/cleartext-hosts.test.ts. */
 class CleartextPolicyTest {
     @Test fun `the phone itself and Tailscale are allowed`() {
         for (h in listOf("localhost", "127.0.0.1", "127.8.8.8", "[::1]", "100.64.0.1", "100.127.255.254", "fd7a:115c:a1e0::1",

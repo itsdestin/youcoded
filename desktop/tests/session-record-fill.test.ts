@@ -1,5 +1,5 @@
-// The parts of the session record a screen is FILLED from (one-core R5-2): the merged tail, the terminal stream, and the
-// asks as replayable events. The ring and the resume rule have their own file (session-record.test.ts).
+// The parts of the session record a screen is FILLED from: the merged tail, the terminal stream and the
+// asks as replayable events. Ring and resume rule: session-record.test.ts.
 import { describe, it, expect } from 'vitest';
 import { SessionRecords, TAIL_MAX_ENTRIES, PTY_STREAM_UNITS } from '../src/main/session-record';
 
@@ -55,8 +55,7 @@ describe('the fill tail', () => {
     r.note(S, 'transcript:event', user(1));
     r.note(S, 'hook:event', { type: 'PermissionRequest', sessionId: S, payload: { _requestId: 'a' }, timestamp: 1 });
     r.note(S, 'native:permission-mode', { sessionId: S, mode: 'ask' });
-    r.note(S, 'transcript:shrink', { sessionId: S });
-    expect(r.fillTail(S).map((t) => t.type)).toEqual(['transcript:event', 'transcript:shrink']);
+    expect(r.fillTail(S).map((t) => t.type)).toEqual(['transcript:event']);
   });
 
   it('stays inside its bounds and, when it trims, starts again at a user message', () => {

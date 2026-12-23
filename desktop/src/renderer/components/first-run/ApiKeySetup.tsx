@@ -2,20 +2,13 @@ import { useState } from 'react';
 import { Button, Select, TextInput } from '../ui';
 import { KEY_SERVICES, KEY_SERVICE_LABEL, recogniseKey, type KeyService } from './recognise-key';
 
-/**
- * "Use an API key" on the first-run sign-in card, as its own page (round 3
- * review A-7, Destin 2026-09-14: "this should open a second page, like the local
- * model button"). Any key the app supports (F-1), run on YouCoded's own assistant
- * (F-2).
- */
+/** "Use an API key" as its own setup page: any supported key, on YouCoded's own assistant. */
 
-// WHY every action is the card's outlined pill: first-run rule, Destin 2026-09-14.
 const PILL = 'px-6 py-3 rounded-full font-semibold text-base w-full';
 
 export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit: (key: string, service: KeyService) => void }) {
   const [apiKey, setApiKey] = useState('');
-  // F-1 "recognise it": the prefix names the service; only a key the prefixes
-  // cannot place asks which service it is for.
+  // The key prefix names the service; ask only when it cannot.
   const [pickedService, setPickedService] = useState<KeyService>('openai');
   const recognised = recogniseKey(apiKey);
   const unrecognised = !recognised && apiKey.trim().length >= 8;

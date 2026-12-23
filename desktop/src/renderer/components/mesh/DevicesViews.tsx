@@ -183,11 +183,12 @@ export function JoinTypeBody({ value, onChange, onJoin, busy, failure, onReport 
 
 const BigNumber = ({ n }: { n: string }) => <div className="bg-inset border border-edge-dim rounded-lg py-3 text-center text-2xl font-semibold tracking-widest text-fg" aria-label={`Matching number ${n}`}>{n}</div>;
 
-/** On the device already in the set: the new device's name and number, and the question. */
-export function NumberAskBody({ name, number, onAdd, onCancel, busy }: { name: string; number: string; onAdd: () => void; onCancel: () => void; busy: boolean }) {
+/** The number and the question. On the device already in the set it names the new device; the new device confirms on this same card without a name
+ *  (WHY: it cannot tell which of the other devices is showing the number, so it says only "the other device"). */
+export function NumberAskBody({ name, number, onAdd, onCancel, busy }: { name?: string; number: string; onAdd: () => void; onCancel: () => void; busy: boolean }) {
   return (
     <OneJobCard actions={<><Button onClick={onAdd} disabled={busy}>{W.askAdd}</Button><Button variant="secondary" onClick={onCancel} disabled={busy}>{W.cancel}</Button></>}>
-      <OneJobText><p><span className="text-fg font-medium">{name}</span>{W.askAfterName}</p></OneJobText>
+      <OneJobText><p>{name === undefined ? W.waitBody : <><span className="text-fg font-medium">{name}</span>{W.askAfterName}</>}</p></OneJobText>
       <BigNumber n={number} />
     </OneJobCard>
   );
@@ -205,10 +206,12 @@ export function NumberWaitBody({ number, onCancel, waiting }: { number: string |
 
 // ── B-5: what each side holds ─────────────────────────────────────────────────────
 
-export function CountsBody({ mine, theirs, onYes, onCancel, busy }: { mine: MeshHoldings | null; theirs: NonNullable<MeshHosting['combine']>['theirs']; onYes: () => void; onCancel: () => void; busy: boolean }) {
+export function CountsBody({ mine, theirs, number, onYes, onCancel, busy }: { mine: MeshHoldings | null; theirs: NonNullable<MeshHosting['combine']>['theirs']; number?: string; onYes: () => void; onCancel: () => void; busy: boolean }) {
   return (
     <OneJobCard actions={<><Button onClick={onYes} disabled={busy}>{W.combineYes}</Button><Button variant="secondary" onClick={onCancel} disabled={busy}>{W.cancel}</Button></>}>
       <OneJobText><p>{combineIntroFor(mine, theirs)}</p></OneJobText>
+      {/* WHY on the new device only: its yes here is also its confirmation of the number */}
+      {number !== undefined && <><OneJobText><p>{W.waitBody}</p></OneJobText><BigNumber n={number} /></>}
       <div className="space-y-2">
         <SettingRow variant="item" title={W.combineThis} value={holdingsText(mine)} />
         <SettingRow variant="item" title={W.combineOthers} value={holdingsText(theirs)} />

@@ -3,7 +3,7 @@
 // opponent asked first; it greys out only after WE ask.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { GameProvider, useGameDispatch } from '../src/renderer/state/game-context';
 import type { GameAction } from '../src/renderer/state/game-types';
 import GameOverlay from '../src/renderer/components/game/GameOverlay';

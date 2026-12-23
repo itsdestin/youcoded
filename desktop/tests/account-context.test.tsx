@@ -1,16 +1,8 @@
 // @vitest-environment jsdom
-// account-context.test.tsx
-// Tests for the AccountProvider React context.
-// Runs in jsdom so React DOM + document are available.
-//
-// Timer note: the provider now registers a 15-minute setInterval (focus/interval
-// profile revalidation) whenever signedIn is true. vi.runAllTimersAsync() would
-// try to exhaust that infinite interval and throw at the loop limit, so these
-// tests advance time with a BOUNDED vi.advanceTimersByTimeAsync(N) (N well under
-// 15min) — the poll loop's short setTimeout fires, the revalidation interval
-// never does. pollIntervalMs is set to 10ms so the poll loop resolves quickly.
+// The AccountProvider context. Signed in, it runs a 15-minute revalidation interval, so advance timers by a
+// bounded amount (runAllTimersAsync hits the loop limit). pollIntervalMs is 10ms.
 
-import React, { useState } from "react";
+import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act, cleanup } from "@testing-library/react";
 import {
@@ -76,7 +68,7 @@ function makeMock() {
       // account:refresh — force /auth/me; returns the fresh user or null.
       refresh: vi.fn().mockResolvedValue({ id: "github:1", login: "u", avatar_url: "http://a" }),
       signOut: vi.fn().mockResolvedValue(undefined),
-      // Account-mutation methods (accounts Phase 1). ApiResult-shaped returns.
+      // Account-mutation methods: ApiResult-shaped returns.
       updateProfile: vi.fn().mockResolvedValue({ ok: true }),
       setHandle: vi.fn().mockResolvedValue({ ok: true }),
       deleteAccount: vi.fn().mockResolvedValue({ ok: true }),
@@ -205,7 +197,7 @@ describe("AccountProvider", () => {
     expect(getByTestId("user").textContent).toBe("u");
   });
 
-  // ── Account-mutation actions (accounts Phase 1) ─────────────────────────────
+  // ── Account-mutation actions ────────────────────────────────────────────────
 
   it("updateProfile throws with the server message when !res.ok", async () => {
     (globalThis as any).window.claude = {
@@ -295,11 +287,8 @@ describe("AccountProvider", () => {
   });
 
   it("setHandle 401 clears the session — context flips signed-out AND surfaces the error", async () => {
-    // Regression: a pre-migration (or 90-day-idle-expired) token leaves the client
-    // locally "signed in" but every auth'd call 401s. The main process now clears
-    // the session on a 401, so signedIn()/user() read false/null on the reload the
-    // context runs BEFORE re-throwing. Assert the UI both flips signed-out and still
-    // shows the error message.
+    // An expired token leaves the client "signed in" while every call 401s; main clears the session on 401,
+    // so after the reload the UI must flip signed out and still show the error.
     (globalThis as any).window.claude = {
       account: {
         // Mount → signed in; post-401 reload → signed out (main cleared it).
@@ -363,7 +352,7 @@ describe("AccountProvider", () => {
     expect(getByTestId("user").textContent).toBe("u");
   });
 
-  // ── Phase 2: signInError surfacing, epoch cancellation, refresh() ───────────
+  // ── signInError, epoch cancellation, refresh() ──────────────────────────────
 
   it("startSignIn failure sets signInError; a retry clears it (knowledge-debt #6)", async () => {
     (globalThis as any).window.claude = {
@@ -572,7 +561,7 @@ describe("AccountProvider", () => {
   });
 });
 
-// The "signed out by itself" notice (card #216): the main process sends a presence event of type "session-lost".
+// The "signed out by itself" notice: main sends a presence event of type "session-lost".
 describe("AccountProvider — signed out by the app", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { cleanup(); vi.useRealTimers(); });

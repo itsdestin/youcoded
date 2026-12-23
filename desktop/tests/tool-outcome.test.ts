@@ -1,7 +1,5 @@
-// One rule for "how did this card's work end", shared by the collapsed group
-// header, the headline text and the Subagents chip (2026-10-22 audit A3/B9):
-// the launch receipt (`status: 'complete'`) says nothing about whether
-// background work failed or was stopped afterwards.
+// One rule for how a card's work ended: a launch receipt (`status: 'complete'`) says nothing
+// about whether background work later failed or was stopped.
 import { describe, it, expect } from 'vitest';
 import { toolOutcome } from '../src/renderer/utils/tool-outcome';
 import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';

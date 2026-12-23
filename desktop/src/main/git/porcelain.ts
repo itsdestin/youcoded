@@ -1,6 +1,4 @@
-// Pure parsers for git plumbing output. No I/O, no electron imports — every
-// function takes strings so the whole module unit-tests with fixtures.
-// Spec: docs/archive/specs/2026-07-22-git-surface.md section 3.
+// Pure parsers for git plumbing output: strings in, no I/O or electron imports.
 import type { StructuredPatchHunk } from '../../shared/types';
 import type { GitFileCounts, GitLogEntry } from '../../shared/git-types';
 
@@ -10,7 +8,7 @@ export interface PorcelainEntry {
   unstaged: boolean;
   untracked: boolean;
   kind: 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflicted';
-  // WHY: lets Discard bring a renamed file's old path back; only set for rename/copy lines.
+  // Lets Discard restore a renamed file's old path; only set for rename/copy lines.
   origPath?: string;
 }
 
@@ -23,8 +21,7 @@ export interface PorcelainEntry {
 export function parsePorcelainV2(text: string): { branch: string | null; files: PorcelainEntry[] } {
   let branch: string | null = null;
   const files: PorcelainEntry[] = [];
-  // WHY: -z preserves literal tabs/newlines/quotes; rename sources occupy a
-  // separate record and must be consumed even if they look like status entries.
+  // A rename source is its own record: consume it even if it looks like a status entry.
   const records = text.split('\0');
   for (let i = 0; i < records.length; i++) {
     const line = records[i];
@@ -33,11 +30,9 @@ export function parsePorcelainV2(text: string): { branch: string | null; files: 
       branch = name === '(detached)' ? null : name;
     } else if (line.startsWith('1 ') || line.startsWith('2 ')) {
       const xy = line.slice(2, 4);
-      // Fields are space-separated; the path is everything after the 8th field
-      // (v2 format is fixed-width up to the path).
+      // The path follows a fixed number of space-separated fields.
       const fieldCount = line.startsWith('2 ') ? 9 : 8;
       const p = line.split(' ').slice(fieldCount).join(' ');
-      // original path, not another status entry
       const origPath = line.startsWith('2 ') ? records[++i] : undefined;
       const staged = xy[0] !== '.';
       const unstaged = xy[1] !== '.';
@@ -48,13 +43,8 @@ export function parsePorcelainV2(text: string): { branch: string | null; files: 
         : 'modified';
       files.push(origPath !== undefined ? { path: p, staged, unstaged, untracked: false, kind, origPath } : { path: p, staged, unstaged, untracked: false, kind });
     } else if (line.startsWith('u ')) {
-      // Fix (2026-07-22 bug): unmerged lines used to be SKIPPED entirely, so a
-      // repo mid-merge showed its conflicted files as clean in the git panel.
-      // Porcelain v2: `u XY <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>` —
-      // 10 fixed space-separated fields before the path (vs 8 for `1` lines).
-      // Any XY (UU, AA, DU, …) renders the same honest "Conflict" state.
-      // staged:false is deliberate — git refuses to commit an unmerged index
-      // entry, so it must not inflate the repo-wide staged count either.
+      // Unmerged lines have 10 fields before the path. staged:false on purpose: git
+      // cannot commit them, so they must not inflate the staged count.
       const p = line.split(' ').slice(10).join(' ');
       files.push({ path: p, staged: false, unstaged: true, untracked: false, kind: 'conflicted' });
     } else if (line.startsWith('? ')) {
@@ -72,10 +62,8 @@ interface NumstatRecord {
   binary: boolean;
 }
 
-// WHY: in --numstat -z only an empty path field signals a rename/copy:
-// counts\t\0old\0new\0. Literal arrows, braces and tabs are just filename bytes.
-// Share this cursor reader with log so source/destination records cannot be
-// mistaken for commit headers (even when a filename contains control bytes).
+// In --numstat -z an empty path field signals a rename (counts\t\0old\0new\0). Log parsing
+// shares this reader so rename records are never mistaken for commit headers.
 function readNumstat(records: string[], index: number): { entry: NumstatRecord; next: number } | null {
   const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(records[index]);
   if (!match) return null;
@@ -103,9 +91,8 @@ export function parseNumstat(text: string): Map<string, { added: number; removed
   return out;
 }
 
-// LOG_FORMAT emits NUL-separated metadata prefixed by an empty record.
-// WHY: neither newline nor 0x1e/0x1f is safe in paths/subjects. NUL framing
-// plus consuming rename pairs keeps metadata separate from arbitrary paths.
+// LOG_FORMAT emits NUL-separated metadata after an empty record: only NUL is safe in
+// paths and subjects.
 export function parseLogRecords(text: string): GitLogEntry[] {
   const records = text.split('\0');
   const out: GitLogEntry[] = [];

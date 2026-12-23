@@ -3,17 +3,12 @@ import { Button, Dialog, OneJobCard, OneJobText } from './ui';
 import { useScreenOpen } from '../shoot-mode';
 import { gemmaNoticeFor, type GemmaNotice } from '../../shared/gemma-terms';
 
-// The short "before you download" popup for Gemma models (card #45). Cancel and Download, nothing else to fill in.
-// WHY a popup and not a line on the screen: Destin, 2026-11-12 ("a short confirmation popup after clicking
-// download/continue, that offers cancel/download buttons"). WHY one hook both download buttons share: first-run
-// setup, Settings > Local models and "Add from Hugging Face" all draw the same RepoCard / quant rows, so gating
-// there covers all three with no way for one to drift.
-// WHY the words are two (docs/error-message-standards.md: never present a guess as knowledge): the Gemma 4 wording
-// states what the model's own page says (see shared/gemma-terms.ts for the sources); any other Gemma build says
-// plainly that its terms were not checked.
+// Confirm popup before downloading a Gemma model. One hook gates every download button. Two
+// wordings: Gemma 4 states what its model page says (shared/gemma-terms.ts); other builds say
+// their terms were not checked. Never present a guess as fact.
 
 function GemmaTermsDialog({ notice, onCancel, onDownload }: { notice: GemmaNotice; onCancel: () => void; onDownload: () => void }) {
-  const open = (url: string) => { void (window as any).claude?.shell?.openExternal?.(url); };
+  const open = (url: string) => { void window.claude?.shell?.openExternal?.(url); };
   return (
     <Dialog open onClose={onCancel} title={notice.kind === 'apache' ? 'Download Gemma 4?' : 'Download this Gemma model?'} size="panel" layer={3} screen="settings/assistant/local/gemma-terms">
       <OneJobCard actions={<>
@@ -39,14 +34,14 @@ function GemmaTermsDialog({ notice, onCancel, onDownload }: { notice: GemmaNotic
   );
 }
 
-/** `ask(go)`: runs `go` straight away for any model that is not Gemma, otherwise shows the popup and runs it on Download. */
+/** `ask(go)`: runs `go` at once unless Gemma, else on Download in the popup. */
 export function useGemmaTermsGate(repo: string, shootOpener = false): { ask: (go: () => void) => void; dialog: React.ReactNode } {
   const [pending, setPending] = useState<(() => void) | null>(null);
   const notice = gemmaNoticeFor(repo);
   const ask = useCallback((go: () => void) => {
     if (!notice) go(); else setPending(() => go);
   }, [notice]);
-  // Photo-only build: `shoot` opens the popup by name, on the first Gemma 4 card only (one opener, however many cards mount).
+  // Photo-only build: one opener however many cards mount.
   useScreenOpen('settings/assistant/local/gemma-terms', () => setPending(() => () => {}), undefined, shootOpener && /gemma-4-e4b/i.test(repo));
   const dialog = pending && notice ? (
     <GemmaTermsDialog notice={notice} onCancel={() => setPending(null)} onDownload={() => { const go = pending; setPending(null); go(); }} />

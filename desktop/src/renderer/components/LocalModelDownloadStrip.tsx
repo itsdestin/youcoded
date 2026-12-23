@@ -7,21 +7,11 @@ import { StatusStrip } from './ui/StatusStrip';
 import type { SetupDownloadStatus } from '../../shared/first-run-types';
 
 /**
- * The band above the message box while a model chosen at setup is still
- * downloading, or was left half-downloaded (design
- * 2026-09-14-first-run-local-models: Q-4 "open while downloading", Q-7 "open the
- * app, with a notice and a button to finish").
- *
- * One strip, two states, because they are the same fact at two moments: this
- * conversation's model is not on the computer yet.
- *
- * Round 3 review (B-5/B-6, Destin 2026-09-14): ONLY for the first download, when
- * the app would otherwise be unusable. If any other model or provider can already
- * answer, main reports null and this strip never appears — an ordinary download
- * started from Local models is not announced here.
+ * The band above the message box while the model chosen at setup is downloading
+ * or half-downloaded. Only for that first download: if any other model can
+ * answer, main reports null.
  */
 
-// WHY (2026-09-30 one-core R3-3): declared once in shared/first-run-types.ts.
 export type { SetupDownloadStatus };
 
 /** Seconds a showing band keeps polling through null answers before hiding. */
@@ -30,55 +20,37 @@ const NULL_GRACE_READS = 3;
 export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | null }) {
   const [status, setStatus] = useState<SetupDownloadStatus | null>(null);
 
-  // WHY polling is gated (perf B11, 2026-09-24): this strip sits in EVERY
-  // chat's message box for the life of the app, and each read makes main do a
-  // blocking file read — yet the answer is null for everyone past setup. So:
-  // read once on mount (and per session), then keep the once-a-second read
-  // (shared seconds clock, audit W19: stops while hidden or off screen) only
-  // while a setup download is still showing (downloading or stopped). Main
-  // never brings the band back once it answers null (it clears the record), so
-  // a null or "done" answer stops the clock. Coming back on screen re-reads
-  // once, so a read that failed transiently is not final.
+  // In every chat's message box, and each read blocks main on a file read, so:
+  // read once, then poll only while a setup download is showing.
   const [polling, setPolling] = useState(true);
   const shownRef = useRef(false);
   const nullsRef = useRef(0);
   const [wake, setWake] = useState(0);
   const onScreen = useOnScreen();
   const tick = useSecondsTick(polling);
-  // WHY frozen while not polling: an inactive useSecondsTick still returns the
-  // shared clock's latest reading whenever this component re-renders (every
-  // keystroke in the message box), which would otherwise re-run the read below.
+  // Frozen while not polling: useSecondsTick still returns the latest reading on
+  // any re-render, which would re-run the read.
   const pollTick = useRef(tick);
   if (polling) pollTick.current = tick;
   const readKey = pollTick.current;
   const wasOnScreen = useRef(onScreen);
   useEffect(() => {
-    // Re-arm the clock in the same render as the wake, so arming it does not
-    // cause a second read on top of the wake's own.
+    // Re-arm in the same render as the wake, or it reads twice.
     if (onScreen && !wasOnScreen.current) { setPolling(true); setWake((w) => w + 1); }
     wasOnScreen.current = onScreen;
   }, [onScreen]);
   // A read that lands after the next one began is dropped in favour of the newer one.
   useEffect(() => {
-    const read = (window as any).claude?.firstRun?.localDownload;
-    // WHY a missing channel renders nothing: until the backend exists, no install
-    // has a setup download to report, and a strip must never claim one.
+    const read = window.claude?.firstRun?.localDownload;
+    // No channel: never claim a download.
     if (typeof read !== 'function') { setPolling(false); return; }
     let alive = true;
-    // WHY no argument (2026-09-30 one-core R3-3): main's handler never read the sessionId this used to
-    // send (the band describes the computer's one setup download, not a chat). sessionId stays in
-    // this effect's deps only so switching chats re-reads the band, exactly as before.
+    // sessionId is a dep only so switching chats re-reads.
     Promise.resolve(read())
       .then((s: SetupDownloadStatus | null) => {
         if (!alive) return;
-        // WHY keep polling briefly after a null that follows a showing band
-        // (review F4, 2026-09-24): main also answers null when its read throws,
-        // without clearing the record, so one transient error used to hide a
-        // live download until the chat scrolled off and back. The band hides at
-        // once either way (a finished download disappears exactly as before);
-        // only the polling continues NULL_GRACE_READS more seconds, so a
-        // transient null recovers on its own. A null on the first read
-        // (everyone past setup) still stops at once.
+        // main also answers null when its read throws, so after a showing band keep
+        // polling a few more reads.
         if (!s && shownRef.current && nullsRef.current < NULL_GRACE_READS) {
           nullsRef.current += 1;
           setStatus(null);
@@ -94,7 +66,7 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
   }, [sessionId, readKey, wake]);
 
   const resume = useCallback(() => {
-    void (window as any).claude?.firstRun?.resumeLocalDownload?.();
+    void window.claude?.firstRun?.resumeLocalDownload?.();
   }, []);
 
   if (!status || status.state === 'done') return null;

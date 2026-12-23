@@ -55,8 +55,7 @@ describe('WindowRegistry subscriptions', () => {
   });
 
   it('releaseSession drops the dead session’s subscriber set, not just its owner', () => {
-    // A buddy window subscribes without owning; before 2026-09-16 the set
-    // outlived the session until the buddy window itself closed.
+    // A buddy window subscribes without owning; the set must not outlive the session.
     reg.subscribe('sess-1', 200);
     reg.assignSession('sess-1', 100);
     reg.releaseSession('sess-1');

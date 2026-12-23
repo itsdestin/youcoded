@@ -22,9 +22,7 @@ describe('detectFilepaths', () => {
     expect(matches[0].path).toBe('./docs/plan.md');
   });
 
-  // Was: "does not match unwhitelisted extensions". The whitelist is gone
-  // (2026-09-05) — every file type is clickable now, and the viewer says
-  // honestly when it can't display one.
+  // Every file type is clickable; the viewer says when it cannot display one.
   it('matches media, archives and source files, not just readable documents', () => {
     for (const [text, path] of [
       ['see /tmp/song.mp3', '/tmp/song.mp3'],
@@ -40,7 +38,6 @@ describe('detectFilepaths', () => {
   });
 
   it('matches a doubled extension', () => {
-    // `.bak` used to fail the whitelist, so this whole path was skipped.
     expect(detectFilepaths('abc/foo.md.bak').map((m) => m.path)).toEqual(['abc/foo.md.bak']);
   });
 
@@ -83,7 +80,7 @@ describe('detectFilepaths', () => {
   });
 
   it('matches a path followed by sentence-final punctuation', () => {
-    // "The file is /docs/plan.md." — the trailing period is prose, not path.
+    // The trailing period is prose, not path.
     expect(detectFilepaths('The file is /docs/plan.md.')[0].path).toBe('/docs/plan.md');
     expect(detectFilepaths('Did you mean src/app.tsx?')[0].path).toBe('src/app.tsx');
     expect(detectFilepaths('Done — see docs/notes.md!')[0].path).toBe('docs/notes.md');
@@ -137,7 +134,6 @@ describe('detectFilepaths', () => {
   });
 
   it('does not make a chip of a bare known name with no folder', () => {
-    // Same rule as a bare "plan.md": a folder separator is required.
     expect(detectFilepaths('update the Dockerfile')).toEqual([]);
   });
 
@@ -167,7 +163,7 @@ describe('detectFilepaths', () => {
     });
 
     it('never chips a meaningless tail of a spaced path', () => {
-      // The old rule pilled "Posts/plan.md" here: the right file, or nothing.
+      // The right file or nothing.
       expect(paths('/home/d/White House Posts/plan.md')).toEqual(['/home/d/White House Posts/plan.md']);
     });
 

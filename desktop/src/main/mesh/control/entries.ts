@@ -59,7 +59,7 @@ export interface SegmentBody { kind: 'segment'; segment: number; previousHead: H
 /** WHY `parent` is a list: a takeover names the host entry it takes over AND every host entry its own device wrote that is still a tip (rule 4). Empty only for `host-removed` (rule 9). */
 export interface TakeoverBody { kind: 'takeover'; parent: string[]; to: string; segment: number; atLines: number; atHash: string; knowing: boolean; reason: TakeoverReason }
 /** The old host (or whoever speaks for it) says how long its tail beyond a takeover's point is (rule 10). `owner` is whose lines these are; `onBehalfOf` is kept only as the design's name for owner != author. */
-export interface ReleasedBody { kind: 'released'; takeover: string; role: ReleaseRole; owner: string; segment: number; tailLines: number; tailHash: string; lastReplyEndInTail: number | null }
+interface ReleasedBody { kind: 'released'; takeover: string; role: ReleaseRole; owner: string; segment: number; tailLines: number; tailHash: string; lastReplyEndInTail: number | null }
 /** "a and b are host entries neither of which names the other as parent: is one a prefix of the other?" (rule 5). */
 /** WHY `basis`: absent = the two heads' RAW chains were compared (the original rule). 'combine' = their `combine` heads were compared (design 5.4 rule 5, 5.1 combining), so invisible bookkeeping lines never count as a difference. Only two claims that both carry a current `combine` can be related this way, and only the host of the longer one may write it (decide.ts). */
 export interface RelationBody { kind: 'relation'; a: string; b: string; prefix: boolean; basis?: 'combine' }

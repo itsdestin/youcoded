@@ -1,37 +1,36 @@
 import { useEffect, useRef } from 'react';
+import type { SessionSummary } from '../../shared/session-summary-types';
 import { playSound } from '../utils/sounds';
 import { playSoundOncePerBurst } from '../utils/sound-burst';
 
 /**
- * The 'attention' sound: plays when one of THIS window's sessions turns red (awaiting approval). Red is a visible state, so
- * colour-driven dedup is correct here.
- *
- * WHY `oncePerBurst` (phone only): on a phone's reconnect or first summary, several sessions can already be red and each one is
- * "first seen red", which used to play one sound per session. With it on, any number of sessions turning red together sound once;
- * a session that turns red later, on its own, still sounds. The computer passes false and plays exactly as before.
- *
- * WHY it walks `sessions` rather than the whole map (2026-09-07): sessionStatuses also contains sessions OTHER windows own;
- * chiming on those would play the same alert once per open window on top of the owner's own chime.
- */
+* The 'attention' sound: once per card halting one of THIS window's sessions, even a second card on an already-red one (the
+* computer's `alerts` count; an older computer has only the colour). `oncePerBurst`: several on reconnect sound once. Walks
+* `sessions`: statuses also hold other windows' chats.
+*/
 export function useAttentionSound(
   sessions: ReadonlyArray<{ id: string }>,
   statuses: ReadonlyMap<string, string>,
   oncePerBurst: boolean,
+  summaries: Readonly<Record<string, SessionSummary>> | null,
 ): void {
-  const prevRef = useRef<Map<string, string>>(new Map());
+  const prevRef = useRef<Map<string, { color?: string; alerts?: number }>>(new Map());
   useEffect(() => {
     const prev = prevRef.current;
-    const next = new Map<string, string>();
-    let newRed = 0;
+    const next = new Map<string, { color?: string; alerts?: number }>();
+    let raised = false;
     for (const s of sessions) {
       const color = statuses.get(s.id);
-      if (!color) continue;
-      next.set(s.id, color);
-      if (color === 'red' && prev.get(s.id) !== 'red') newRed++;
+      const summary = summaries?.[s.id];
+      const alerts = summary?.alerts;
+      const was = prev.get(s.id);
+      next.set(s.id, { color, alerts: alerts ?? was?.alerts });
+      // Waiting NOW only, and not the card already heard when this screen first saw red.
+      if (alerts !== undefined) raised ||= (summary!.awaitingCount > 0 || summary!.attention === 'stalled') && alerts > (was?.alerts ?? (was?.color === 'red' ? alerts : 0));
+      else raised ||= color === 'red' && was?.color !== 'red';
     }
     prevRef.current = next;
-    // Computer: one sound per newly-red session, exactly as before this hook existed.
-    if (oncePerBurst) { if (newRed > 0) playSoundOncePerBurst('attention'); }
-    else for (let i = 0; i < newRed; i++) playSound('attention');
-  }, [statuses, sessions, oncePerBurst]);
+    if (!raised) return;
+    if (oncePerBurst) playSoundOncePerBurst('attention'); else playSound('attention');
+  }, [statuses, sessions, oncePerBurst, summaries]);
 }

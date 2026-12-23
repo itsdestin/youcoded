@@ -5,15 +5,11 @@ import { ChipAction } from '../tags/TagChip';
 import { plainMessage } from '../../utils/ipc-error';
 import type { VoiceVocabularyBridge } from '../../../shared/voice-types';
 
-// WHY: stable remove props let typing in Add leave every existing chip idle.
+// Stable remove props let typing in Add leave every chip idle.
 const VocabularyChip = React.memo(function VocabularyChip({ phrase, disabled, onRemove }: {
   phrase: string; disabled: boolean; onRemove: (phrase: string) => void;
 }) {
-  // WHY the shared remove disc (final review F52): a "×" letter in a ghost button was a
-  // hand-made remove beside the app's one (the tag pills' ChipAction, same aria name).
-  // WHY a tag-sized pill (vocab-chips-1#V-4, Destin picked "Tag chip size and ×"): the same
-  // height, roundness, 12px words and remove disc as a tag on a session (SessionDetails
-  // AppliedPill), in the plain panel colours — a word has no colour of its own.
+  // The shared remove disc, in a pill sized like a session's tag chip.
   return <span className="max-w-full shrink-0 inline-flex items-center gap-1.5 pl-2.5 pr-2 h-6.5 rounded-full border border-edge bg-inset text-xs leading-none text-fg">
     <span className="break-all min-w-0">{phrase}</span>
     <ChipAction kind="remove" label={phrase} size="md" disabled={disabled} onClick={() => onRemove(phrase)} />
@@ -21,7 +17,7 @@ const VocabularyChip = React.memo(function VocabularyChip({ phrase, disabled, on
 });
 
 export default function VocabularyPanel({ bridge, onClose }: { bridge: VoiceVocabularyBridge; onClose: () => void }) {
-  // WHY: keystrokes stay local; only the bounded chip region grows on scroll.
+  // Keystrokes stay local; only the chip region grows on scroll.
   const [draft, setDraft] = useState('');
   const [phrases, setPhrases] = useState<string[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
@@ -46,9 +42,8 @@ export default function VocabularyPanel({ bridge, onClose }: { bridge: VoiceVoca
     return () => { alive = false; };
   }, [bridge, loadAttempt]);
 
-  // WHY each change saves at once (vocab-chips-1, proposal: like a tag added to a session or a
-  // quick chip edited): no Save button and no "unsaved changes" line; closing never loses a word.
-  // A failed save keeps the list as shown and offers Try again, which saves it again.
+  // Each change saves at once (no Save button), so closing never loses a word. A failed save keeps the list
+  // as shown and offers Try again.
   const commit = async (next: string[]) => {
     setPhrases(next);
     setSaving(true);
@@ -75,11 +70,7 @@ export default function VocabularyPanel({ bridge, onClose }: { bridge: VoiceVoca
   const save = () => commit(phrases);
 
   return <Dialog screen="chat/voice/vocabulary" open onClose={onClose} size="panel" title="Voice vocabulary">
-    {/* WHY one labelled card shaped like Tags (vocab-chips-1, Destin: "propose visual redesigns for
-        voice/quick chips that better align with tags"): the words as tag-sized pills, then "Add a
-        word" over one box that adds on Enter (vocab-chips-2#D-2, Destin picked "Enter only"; the
-        box says so), and the explanation as grey words under the box (popup-cards-3#B-1). Saves
-        as you go (#D-1). */}
+    {/* One labelled card shaped like Tags: pills, one box that adds on Enter, then the explanation. */}
     <div className="space-y-4">
       {saved === null && !error && <LoadingState what="vocabulary" variant="inline" />}
       {saved !== null && <section>
@@ -107,17 +98,14 @@ export default function VocabularyPanel({ bridge, onClose }: { bridge: VoiceVoca
         </div>
         </div>
       </section>}
-      {/* WHY a fixed sentence with the raw words folded under Details (final review, guide
-          "Status and notices": machine words only under a Details fold, never the sentence —
-          the Contribute failure's and Git review's shape): the bridge's message is for a bug
-          report. The sentence says what happened and what still holds, guessing no cause. */}
+      {/* A fixed sentence with the bridge's words folded under Details, guessing no cause. */}
       {error && <div className="space-y-2">
         <ErrorState busy={saving}
           message={error.action === 'load'
             ? 'Your vocabulary couldn’t be loaded.'
             : 'Your changes couldn’t be saved. They’re still here, so you can try again.'}
           onRetry={() => { if (error.action === 'load') setLoadAttempt((n) => n + 1); else void save(); }}
-          details={error.detail} /* popup-cards-8#Q-1: Details sits inside the error box, everywhere */ />
+          details={error.detail} />
       </div>}
     </div>
   </Dialog>;

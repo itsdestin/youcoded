@@ -11,18 +11,14 @@
 //      - its signer must have been introduced by an effective `add` among its ancestors, else void (a ghost admitted by a void entry is no
 //        member, and nothing it signs counts);
 //      - `add` of a device already introduced is void (a key is never overwritten);
-//      - once a device is removed by an effective removal, what it signed that the removal did NOT see (not an ancestor of it) is void; what it
-//        signed after seeing its own removal is void as well. So a removed member can never hand out further changes, and devices it admitted
-//        concurrently are not members (N7);
-//      - exception, MUTUAL removal (A removes B and B removes A, neither seeing the other): the earlier-admitted device stays (see
-//        `fold`), so exactly one of the two stands, the same on every device. A device a removed member admitted EARLIER stays a member until
-//        removed by hand (it may be honest: the owner's phone, paired through a laptop that was later lost).
-//  * Which removals are effective is settled deterministically (compute()): removals are tried from the most senior signer down; one is taken
-//    when it stands on its own in the state that results, and one taken earlier is dropped if the new one voids it (its signer was removed by
-//    the new one without having seen it). This makes "A removes B while B removes C while C removes A" come out the same everywhere. If that
-//    ever fails to settle (a long cycle) a second, plainly ordered pass decides. A removal that loses is shown as void.
-//  * Concurrent removals of the same device, removal of a removed device (no-op), removal by a member that is itself concurrently removed
-//    (void, unless mutual): all follow from the rules above; nothing depends on who delivered what first.
+//      - REMOVED IS GONE FOR GOOD (owner's decision 2026-12-22): removals only add up and none cancels another. A removal counts whether or not
+//        its signer was itself removed at the same time; only one written after its signer had SEEN that signer's own removal does not. So two
+//        devices that remove each other while apart are both out, and a removed device can never come back. Trade-off, accepted: with a stolen
+//        device's keys and a relay that does not stop it, a thief can back-date removals of the other devices, which then pair again;
+//      - every other entry a removed device signed that the removal did NOT see (not an ancestor of it) is void, as is anything signed after
+//        seeing its own removal. So a removed member can never hand out further changes, and devices it admitted concurrently are not members
+//        (N7). A device a removed member admitted EARLIER stays a member until removed by hand (it may be honest: the owner's phone, paired
+//        through a laptop that was later lost).
 // The shared SECRET follows the roster the same way (crypto/generation.ts, device-core.ts): its identity names the exact set of excluded
 // devices it was made for, there is a derived order of who makes the next one with takeover, and any holder can re-seal the same secret.
 //
@@ -211,8 +207,6 @@ export interface EntryFacts {
   kind: string;
   /** The entry's `seen` closure contains an effective removal of its own signer: the signer knew it was removed. */
   signerKnewOwnRemoval: boolean;
-  /** Some effective removal of the signer is concurrent with this entry (neither cites the other). */
-  signerRemovedEarlierInLog: boolean;
   /** True when the entry has no effect (see "VOID" in the header). It still counts as an ancestor. */
   void: boolean;
   /** Why it has no effect (diagnostics only). */
@@ -244,7 +238,7 @@ export const ROSTER_REMOVE_RESERVE = 64;
  *    2. when it is reached it drops only THAT signer's own excess, never another signer's entry;
  *    3. what is dropped is chosen from the set alone (canonical order), so no device's answer depends on arrival order.
  *  So a hostile member that floods can only lose its own entries; no honest device's entry is ever displaced by it. The caps: entries per
- *  signer (MAX_ENTRIES_PER_DEVICE), removals per signer taken into the ranking (one per target), parked entries per delivering member and stale secrets per minter (device-core.ts), waiting
+ *  signer (MAX_ENTRIES_PER_DEVICE), parked entries per delivering member and stale secrets per minter (device-core.ts), waiting
  *  frames per relay-stamped writer (link.ts), roster entries answered per peer (device-core.ts). Generic test: tests/mesh/round3.test.ts. */
 // WHY no limit on how many devices one signer may add or remove (2026-12-22): there used to be 4 adds and 8 removals for the life of a device, which
 // ordinary re-pairing used up, silently. What bounds the work and the size of the set is MAX_KNOWN_KEYS (keys ever named) and MAX_SET_DEVICES.
@@ -283,8 +277,6 @@ export class RosterVerifier implements VerifiedRoster {
   readonly #perDevice = new Map<string, number>();
   /** device (hex) -> ids (hex) of every held `add` that names its key: the entry that introduces a signer must be among its own ancestors. */
   readonly #introAdds = new Map<string, Set<string>>();
-  /** Work done by the last evaluation (tests and the cost invariant): whole-set passes and removals taken into the ranking. */
-  readonly diag = { folds: 0, considered: 0 };
   #calc: Computed | null = null;
   #setId: Buffer | undefined;
   get size(): number {
@@ -450,7 +442,6 @@ export class RosterVerifier implements VerifiedRoster {
   }
 
   private compute(): Computed {
-    this.diag.folds = 0;
     const order = [...this.#order].sort((x, y) => (this.#depth.get(toHex(x.id)) as number) - (this.#depth.get(toHex(y.id)) as number) || Buffer.compare(x.id, y.id));
     const n = order.length;
     const pos = new Map<string, number>();
@@ -467,113 +458,47 @@ export class RosterVerifier implements VerifiedRoster {
       rows.push(row);
     }
     const inClosure = (of: number, x: number): boolean => (rows[of][x >>> 5] & (1 << (x & 31))) !== 0;
-    // SENIORITY: a device's seniority is where the add that introduced it sits in the canonical order (the set's creator first). An
-    // introducer is always more senior than the device it introduces, and nobody can make themselves more senior than the devices that
-    // admitted them. WHY it matters: removals are decided from the most senior signer down, and a removal that would undo the effect of a more
-    // senior one is not applied. So when a removal and a ghost's later removal contradict each other (A removes H; H's ghost G removes A, all
-    // at once: two self-consistent readings exist), the senior one stands.
-    const introPos = new Map<string, number>();
-    for (let p = 0; p < n; p++) if (order[p].kind === 'add') {
-      const id = toHex(deviceIdFor(readAdd(order[p].body).signKey));
-      if (!introPos.has(id)) introPos.set(id, p);
-    }
-    const senior = (devHex: string): number => introPos.get(devHex) ?? Number.MAX_SAFE_INTEGER;
-    // WHY the selection below (third review, serious 1): the old code took "the first 96 removals by signer seniority", so a senior hostile device
-    // signing 96 junk removals pushed every honest removal out of consideration. Now: (a) a removal that can have no effect at all (its signer was never
-    // introduced, or it names a device nobody introduced) is not a candidate, found by a plain pass with no removal in force; (b) each signer's own
-    // candidates are one per distinct target, first in canonical order, so repeating a removal adds nothing; (c) what is
-    // left is bounded by (devices that can sign) x (devices known), which also bounds the work per arriving entry.
-    const targetOfPos = (p: number): string => toHex(asBytes(asMap(order[p].body, 'remove body').target, 'target', 16));
-    const baseFold = this.fold(order, rows, pos, inClosure, new Set(), senior, true);
-    const targetsBy = new Map<string, Set<string>>();
-    const removals: number[] = [];
-    const allRemovals: number[] = [];
-    for (let p = 0; p < n; p++) {
-      if (order[p].kind === 'remove') allRemovals.push(p);
-      if (order[p].kind !== 'remove' || baseFold.voidedPos.has(p)) continue;
-      const who = toHex(order[p].device);
-      const tg = targetOfPos(p);
-      const set = targetsBy.get(who) ?? new Set<string>();
-      targetsBy.set(who, set);
-      if (set.has(tg)) continue;
-      set.add(tg);
-      removals.push(p);
-    }
-    this.diag.considered = removals.length;
-    removals.sort((x, y) => senior(toHex(order[x].device)) - senior(toHex(order[y].device)) || x - y);
-    const eff = new Set<number>();
-    let res = this.fold(order, rows, pos, inClosure, eff, senior);
-    // WHY a cap: every decision costs a pass over the set, and nobody honest writes this many removals.
-    // A removal is taken when it is valid in the state that results from taking it; a removal taken earlier that the new one voids (its
-    // signer was removed by the new one and had not seen it) is dropped. Candidates go from the most senior signer down, so a junior device
-    // can override a senior one only with a removal that stands on its own, never one that depends on what it voids.
-    // A removal turned down early (its signer looked removed) is tried again after later ones changed the picture; a few passes settle it.
-    let changed = true;
-    for (let pass = 0; pass < 6 && changed; pass++) {
-    changed = false;
-    for (const r of removals) {
-      if (eff.has(r)) continue;
-      const tried = new Set(eff);
-      tried.add(r);
-      let t = this.fold(order, rows, pos, inClosure, tried, senior);
-      if (t.voidedPos.has(r)) continue;
-      for (let guard = 0; guard < removals.length + 1; guard++) {
-        const drop = [...tried].filter((e) => t.voidedPos.has(e));
-        if (drop.length === 0) break;
-        for (const e of drop) tried.delete(e);
-        t = this.fold(order, rows, pos, inClosure, tried, senior);
-      }
-      if (t.voidedPos.has(r) || !tried.has(r)) continue;
-      eff.clear();
-      for (const e of tried) eff.add(e);
-      res = t;
-      changed = true;
-    }
-    }
-    if (changed) {
-      // Three or more removals that each remove the signer of the next, all at once, can flip back and forth forever. Deterministic way out: go
-      // through them once from the most senior signer down and keep a removal only if it voids none of those already kept.
-      eff.clear();
-      res = this.fold(order, rows, pos, inClosure, eff, senior);
-      for (const r of removals) {
-        const tried = new Set(eff);
-        tried.add(r);
-        const t = this.fold(order, rows, pos, inClosure, tried, senior);
-        let ok = !t.voidedPos.has(r);
-        if (ok) for (const e of eff) if (t.voidedPos.has(e)) { ok = false; break; }
-        if (ok) { eff.add(r); res = t; }
-      }
-    }
-    // a removal that lost to a more senior one has no effect
-    for (const r of allRemovals) {
-      if (eff.has(r) || res.voidedPos.has(r)) continue;
-      const id = toHex(order[r].id);
-      res.out.voided.add(id);
-      const f = res.out.facts.get(id);
-      if (f) { f.void = true; f.why = removals.includes(r) ? 'overridden-by-senior' : 'not-considered'; }
-    }
-    return { ...res.out, pos, rows };
+    return { ...this.fold(order, rows, pos, inClosure, this.removalsThatCount(order, inClosure)), pos, rows };
   }
 
-  private fold(order: SignedEntry[], rows: Uint32Array[], pos: Map<string, number>, inClosure: (of: number, x: number) => boolean, eff: Set<number>, senior: (d: string) => number, lenient = false): { out: Omit<Computed, 'pos' | 'rows'>; voidedPos: Set<number> } {
-    this.diag.folds++;
+  /** The removals that count (canonical positions). WHY one pass over each entry's OWN ancestors: whether an entry counts here can never be changed
+   *  by one that arrives later, so a removal once seen is never undone and every device holding the same entries agrees. */
+  private removalsThatCount(order: SignedEntry[], inClosure: (of: number, x: number) => boolean): Set<number> {
+    const counted = new Set<number>();
+    const admits = new Map<string, number[]>(); // device -> positions of the adds that really admitted it
+    const removals = new Map<string, number[]>(); // device -> positions of the counted removals of it
+    order.forEach((e, p) => {
+      const signer = toHex(e.device);
+      if (p > 0 && !(admits.get(signer) ?? []).some((a) => inClosure(p, a))) return;
+      if ((removals.get(signer) ?? []).some((q) => inClosure(p, q))) return; // written knowing it was removed
+      if (e.kind === 'add') {
+        const id = toHex(deviceIdFor(readAdd(e.body).signKey));
+        admits.set(id, [...(admits.get(id) ?? []), p]);
+      } else if (e.kind === 'remove') {
+        const target = removeTarget(e);
+        if (!this.#keyOf.has(target)) return; // names a device nobody introduced
+        counted.add(p);
+        removals.set(target, [...(removals.get(target) ?? []), p]);
+      }
+    });
+    return counted;
+  }
+
+  private fold(order: SignedEntry[], rows: Uint32Array[], pos: Map<string, number>, inClosure: (of: number, x: number) => boolean, counted: Set<number>): Omit<Computed, 'pos' | 'rows'> {
     const n = order.length;
     const devices = new Map<string, RosterDevice>();
     const admitted = new Map<string, number>(); // device -> canonical position of its effective introducing add
     const removed = new Set<string>();
     const confirmed = new Set<string>();
     const voided = new Set<string>();
-    const voidedPos = new Set<number>();
     const facts = new Map<string, EntryFacts>();
     const removalsOf = new Map<string, number[]>();
     const roleVotes: Array<{ at: number; signer: string; id: string; to: string | null; pos: number }> = []; // every effective `super-host` statement; the winner is picked after the loop
-    const killers = new Map<string, number[]>(); // target -> positions of the removals taken as effective
-    void pos;
-    for (const q of eff) {
-      const t = toHex(asBytes(asMap(order[q].body, 'remove body').target, 'target', 16));
+    const killers = new Map<string, number[]>(); // target -> positions of the counted removals of it
+    for (const q of counted) {
+      const t = removeTarget(order[q]);
       killers.set(t, [...(killers.get(t) ?? []), q]);
     }
-    const targetOf = (p: number): string => toHex(asBytes(asMap(order[p].body, 'remove body').target, 'target', 16));
     let setId: Buffer = this.#setId as Buffer;
     for (let p = 0; p < n; p++) {
       const e = order[p];
@@ -582,29 +507,17 @@ export class RosterVerifier implements VerifiedRoster {
       let isVoid = false;
       let why = '';
       let knew = false;
-      let concurrent = false;
-      if (p === 0) {
-        // genesis: self-add, accepted at ingest
-      } else {
+      // WHY a counted removal is not judged again here: it stands even when its signer is being removed, or was admitted by an entry that
+      // turned out void, at the same moment (removals only add up).
+      if (p > 0 && !counted.has(p)) {
         const ip = admitted.get(signer);
         if (ip === undefined || !inClosure(p, ip)) { isVoid = true; why = 'no-intro'; } // no effective introduction among its ancestors
-        else {
-          for (const q of killers.get(signer) ?? []) {
-            if (q === p || inClosure(q, p)) continue; // made before the removal and seen by it: it stands
-            if (inClosure(p, q)) { knew = true; isVoid = true; why = 'knew-removal'; break; } // it knew it was removed
-            concurrent = true;
-            if (COUNTS_BESIDE_REMOVAL.has(e.kind)) continue;
-            // concurrent with its own removal: void, except one half of a mutual removal
-            let allowed = false;
-            if (e.kind === 'remove' && targetOf(p) === toHex(order[q].device) && !inClosure(p, q)) {
-              // WHY first-admitted (owner's round-15 note; coordinator decision, wave 2): a set can never lose both of two devices that remove each other. Nothing in an entry
-              // says when it was signed and a thief can lengthen its own ancestry at will, so any rule that rewards "newer" can be gamed; admission order cannot be forged.
-              // Residual: a thief holding an EARLIER-admitted device wins against a later-admitted remover (the relay still refuses the thief's statement).
-              allowed = senior(signer) < senior(toHex(order[q].device)); // the later-admitted one does not stand
-            }
-            if (!allowed) { isVoid = true; why = 'concurrent-with-own-removal'; break; }
-          }
+        for (const q of killers.get(signer) ?? []) {
+          if (inClosure(q, p)) continue; // made before the removal and seen by it: it stands
+          if (inClosure(p, q)) { knew = true; isVoid = true; why = 'knew-removal'; break; } // it knew it was removed
+          if (!isVoid && !COUNTS_BESIDE_REMOVAL.has(e.kind)) { isVoid = true; why = 'concurrent-with-own-removal'; }
         }
+        if (!isVoid && e.kind === 'remove') { isVoid = true; why = 'unknown-target'; }
       }
       if (!isVoid) {
         if (e.kind === 'add') {
@@ -613,7 +526,7 @@ export class RosterVerifier implements VerifiedRoster {
           if (p > 0 && admitted.has(id)) { isVoid = true; why = 'duplicate-add'; } // a key can never be overwritten
           // WHY (third review, serious 2): at most MAX_SET_DEVICES active devices (one constant, app and relay), decided in canonical order so every
           // device agrees. A hostile member can therefore never make the set too big for a new secret to be sealed and read.
-          else if (p > 0 && !lenient && devices.size - removed.size >= MAX_SET_DEVICES) { isVoid = true; why = 'set-full'; }
+          else if (p > 0 && [...devices.keys()].filter((d) => !removed.has(d)).length >= MAX_SET_DEVICES) { isVoid = true; why = 'set-full'; }
           else {
             admitted.set(id, p);
             devices.set(id, { ...info, deviceId: deviceIdFor(info.signKey) });
@@ -628,17 +541,16 @@ export class RosterVerifier implements VerifiedRoster {
           const named = to === null ? null : toHex(to);
           if (named === null || named === signer) roleVotes.push({ at: roleAt(e.at), signer, id: idHex, to: named, pos: p });
         } else if (e.kind === 'remove') {
-          const target = targetOf(p);
-          if (!devices.has(target)) { isVoid = true; why = 'unknown-target'; } // names a device nobody introduced
-          else if (eff.has(p)) {
-            removed.add(target);
-            removalsOf.set(target, [...(removalsOf.get(target) ?? []), p]);
-          }
+          const target = removeTarget(e);
+          removed.add(target);
+          removalsOf.set(target, [...(removalsOf.get(target) ?? []), p]);
         }
       }
-      if (isVoid) { voided.add(idHex); voidedPos.add(p); } else if (p > 0 || e.kind === 'add') confirmed.add(signer);
-      facts.set(idHex, { index: p, signer, kind: e.kind, signerKnewOwnRemoval: knew, signerRemovedEarlierInLog: concurrent, void: isVoid, why });
+      if (isVoid) voided.add(idHex); else if (p > 0 || e.kind === 'add') confirmed.add(signer);
+      facts.set(idHex, { index: p, signer, kind: e.kind, signerKnewOwnRemoval: knew, void: isVoid, why });
     }
+    // only devices the list actually holds count as removed (a removal can name one whose admission is void)
+    for (const t of removed) if (!devices.has(t)) removed.delete(t);
     const removalsHex = new Map<string, string[]>();
     for (const [t, ps] of removalsOf) removalsHex.set(t, ps.map((q) => toHex(order[q].id)));
     // WHY decided here, after every removal is known: a statement signed by a device that is removed (and gated void) never gets here, and a statement NAMING a removed or unknown device counts as "none".
@@ -651,9 +563,11 @@ export class RosterVerifier implements VerifiedRoster {
       const w = latest[0];
       superHost = { to: w.to !== null && devices.has(w.to) && !removed.has(w.to) ? w.to : null };
     }
-    return { out: { setId, devices, removed, confirmed, voided, facts, admitted, removalsOf: removalsHex, superHost }, voidedPos };
+    return { setId, devices, removed, confirmed, voided, facts, admitted, removalsOf: removalsHex, superHost };
   }
 }
+
+const removeTarget = (e: SignedEntry): string => toHex(asBytes(asMap(e.body, 'remove body').target, 'target', 16));
 
 /**
  * Verify a roster log given in any causal order (each entry after the entries it cites). Throws MeshCryptoError('bad-roster'|'bad-entry'|

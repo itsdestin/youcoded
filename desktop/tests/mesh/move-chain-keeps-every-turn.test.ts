@@ -16,7 +16,7 @@ import { descendsFrom } from '../../src/main/mesh/transcript-place';
 import { loadAdoptions, saveAdoption } from '../../src/main/mesh/become-host';
 import { realFs } from '../../src/main/mesh/store/fsio';
 import { tmp } from './helpers';
-import { CHAT, SESSION, files, prompt, reply, rig, stopRig, world, type Dev } from './move-rig';
+import { CHAT, SESSION, prompt, reply, rig, stopRig, world, type Dev } from './move-rig';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { bindMeshHost(null); bindMeshWatcher(null); bindRemoteChats(null); bindMoveHost(null); setActiveMeshUi(null); await W?.stopAll(); await stopRig(); });

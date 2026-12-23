@@ -1,12 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChromeRect } from '../components/theme-effects-mask';
 
-// CSS classes of the always-on glassmorphism chrome panels. These are the
-// elements whose backdrop-filter cost we want to make static. Dynamic
-// overlays (.settings-drawer, .layer-surface popups) are intentionally
-// excluded — masking them would require tracking show/hide/animate state
-// and is not worth the complexity. Cost while a popup is open is a
-// known, accepted trade-off documented in the plan.
+// The always-on glass chrome panels, whose backdrop-filter cost is made static. Popups are deliberately excluded.
 const CHROME_SELECTORS = ['.header-bar', '.status-bar', '.input-bar-container'];
 
 function sameRects(a: ChromeRect[], b: ChromeRect[]): boolean {
@@ -16,8 +11,7 @@ function sameRects(a: ChromeRect[], b: ChromeRect[]): boolean {
 
 export function useChromeGeometry(): ChromeRect[] {
   const [rects, setRects] = useState<ChromeRect[]>([]);
-  // ThemeEffects reads the window size inline when it renders, and this state change is what renders it — so a
-  // window resize that leaves every chrome rect where it was must still hand back a fresh array (review 2026-11-27).
+  // ThemeEffects reads window size at render, so a resize must hand back a fresh array even if no rect moved.
   const viewport = useRef('');
 
   useEffect(() => {
@@ -35,25 +29,17 @@ export function useChromeGeometry(): ChromeRect[] {
         const r = el.getBoundingClientRect();
         return { left: r.left, top: r.top, width: r.width, height: r.height };
       });
-      // WHY keep the old array when nothing moved (hitch audit 2026-11-27): a fresh array re-rendered ThemeEffects and
-      // rebuilt its clip-path string, which repaints the full-window particle canvas — on every ResizeObserver tick of
-      // the input bar while typing, even when no rectangle changed. Same rects → same state → no render.
+      // Keep the old array when nothing moved: a new one rebuilds the clip path and repaints the full-window particle canvas.
       const size = `${window.innerWidth}x${window.innerHeight}`;
       const resized = size !== viewport.current;
       viewport.current = size;
       setRects((prev) => (!resized && sameRects(prev, next) ? prev : next));
     };
 
-    // Synchronous initial measurement avoids a frame where the canvas is
-    // unmasked while React is still scheduling the first observer callback.
+    // Measure at once: no unmasked frame.
     measure();
 
-    // Perf: `window.resize` is NOT frame-batched. On Wayland the compositor
-    // emits a configure per frame during a drag-resize, and each one ran a full
-    // getBoundingClientRect sweep + setState — forcing layout and a React render
-    // in the exact window where the compositor is waiting for our new-size
-    // frame, which shows up as content lagging behind the window edge.
-    // Coalesce to one measure per frame.
+    // `window.resize` is not frame-batched (Wayland sends one per frame while dragging): one measure per frame, or content lags the edge.
     let rafId: number | null = null;
     const measureOnFrame = () => {
       if (rafId !== null) return;
@@ -63,8 +49,7 @@ export function useChromeGeometry(): ChromeRect[] {
       });
     };
 
-    // ResizeObserver stays direct — the browser already delivers its callbacks
-    // at most once per frame, so throttling it would only add a frame of lag.
+    // ResizeObserver is already frame-paced.
     const observer = new ResizeObserver(measure);
     elements.forEach((el) => observer.observe(el));
     window.addEventListener('resize', measureOnFrame);

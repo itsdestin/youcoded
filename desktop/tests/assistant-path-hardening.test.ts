@@ -1,12 +1,12 @@
-// Security hardening 2026-10-30: the assistant's file tools follow symlinks before judging a path,
-// refuse the app's own secret files and common secret files, and protect their own settings files.
+// The assistant's file tools follow symlinks before judging a path, refuse the app's and common secret
+// files, and protect their own settings files.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { checkPathGuard, canonicalize } from '../src/main/harness/tools/guards';
 import { isCredentialPath, isPhoneDeniedPath, APP_SECRET_BASENAMES } from '../src/main/harness/tools/credential-paths';
-import { isProtectedConfigPath, bashTouchesProtectedConfig } from '../src/main/harness/tools/protected-config';
+import { isProtectedConfigPath } from '../src/main/harness/tools/protected-config';
 
 const isWin = process.platform === 'win32';
 const HOME = os.homedir();
@@ -98,6 +98,15 @@ describe('protected settings files (always ask)', () => {
     path.join(HOME, '.claude', 'settings.local.json'),
     path.join(HOME, '.claude', 'hooks', 'x.sh'),
     path.join(HOME, '.config', 'youcoded', 'settings.json'),
+    path.join(HOME, '.youcoded', 'providers.json'),
+    path.join(HOME, '.youcoded', 'mcp.json'),
+    path.join(HOME, '.youcoded', 'specialists', 'helper.md'),
+    path.join(HOME, '.youcoded', 'automations', 'nightly.json'),
+    path.join(HOME, '.youcoded', 'engine', 'models.ini'),
+    path.join(HOME, '.youcoded', 'a-file-added-next-year.json'),
+    path.join(HOME, '.youcoded', 'sessions', '..', 'permissions.json'),
+    path.join(HOME, '.config', 'youcoded', 'engine', 'x'),
+    path.join(HOME, '.config', 'youcoded', 'native-secrets.json'),
     path.join(CWD, '.git', 'hooks', 'pre-commit'),
     path.join(CWD, '.git', 'config'),
     path.join(CWD, '.claude', 'settings.json'),
@@ -106,6 +115,9 @@ describe('protected settings files (always ask)', () => {
   it.each([
     path.join(CWD, 'src', 'a.ts'), path.join(CWD, '.claude', 'rules', 'x.md'), path.join(CWD, '.github', 'workflows', 'a.yml'),
     path.join(HOME, 'Documents', 'a.md'), path.join(HOME, '.claude', 'topics', 'topic-1'),
+    path.join(HOME, '.youcoded', 'sessions', '-home-x', 'a.jsonl'), path.join(HOME, '.youcoded', 'cache', 'slug-r1.json'),
+    path.join(HOME, '.youcoded', 'logs', 'a.log'), path.join(HOME, '.config', 'youcoded', 'provider-health.json'),
+    path.join(HOME, '.config', 'youcoded', 'logs', 'desktop.log'),
   ])('%s is not', (p) => { expect(isProtectedConfigPath(p, CWD)).toBe(false); });
 
   it.skipIf(isWin)('a link in the project that points at ~/.youcoded/permissions.json is protected', () => {
@@ -116,11 +128,4 @@ describe('protected settings files (always ask)', () => {
       expect(isProtectedConfigPath(l, proj)).toBe(true);
     } finally { fs.rmSync(proj, { recursive: true, force: true }); }
   });
-
-  it.each([
-    'echo x > ~/.youcoded/permissions.json', 'cp a $HOME/.claude/settings.json', 'sed -i s/a/b/ ~/.youcoded/permission-modes.json',
-    'cat evil >> .git/hooks/pre-commit', 'cat ~/.youcoded/config.json; rm ~/.youcoded/permissions.json',
-  ])('Bash %s asks', (c) => { expect(bashTouchesProtectedConfig(c)).toBe(true); });
-  it.each(['cat ~/.youcoded/config.json', 'ls .git/hooks', 'npm test', 'git status', 'echo hi > out.txt'])(
-    'Bash %s does not', (c) => { expect(bashTouchesProtectedConfig(c)).toBe(false); });
 });

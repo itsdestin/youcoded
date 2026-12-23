@@ -1,7 +1,7 @@
 // Pairing a device that has no screen (design 5.10), on top of the existing pairing flow. The headless box is the NEW device: a person opens
 // Devices -> Add device on a device WITH a screen, which shows the typed code; they type that code here. The matching number appears on
-// BOTH devices and the person approves on the screen device ("Add this device?"), exactly the check the design requires (round-15 P-2). This side can
-// never approve itself: the host (a set member) decides, so a code read over a shoulder still cannot add this box without the person at the screen.
+// BOTH devices; the person approves on the screen device ("Add this device?") and then confirms the number here too. A yes here adds nothing by itself: the
+// host (a set member) decides, so a code read over a shoulder still cannot add this box without the person at the screen.
 //
 // Input and output are injected so a terminal, a test, or a later browser view can drive it. Nothing printed contains more than the matching number
 // (which must be shown) and fixed phrases; the typed code is never echoed.
@@ -36,11 +36,19 @@ export async function pairWithoutScreen(t: PairTarget, io: PairIo, o: { giveUpMs
     else { io.print('Could not reach the other device. Check that it is online and the code is still showing.'); return 'failed'; }
   }
   if (!started) { io.print('Too many wrong codes. Start again.'); return 'failed'; }
-  let shown = false; let waited = 0;
+  let shown = false; let asked = false; let waited = 0;
   const poll = o.pollMs ?? POLL_MS; const limit = o.giveUpMs ?? GIVE_UP_MS;
   for (;;) {
     const s = await t.joinStatus();
     if (s.sas && !shown) { shown = true; io.print(`Matching number: ${s.sas}`); io.print('Only approve on the other device if it shows the SAME number.'); }
+    // WHY asked here too (owner's decision 2026-12-22): the new device also confirms the number, after the other device's person said yes
+    if (s.stage === 'await-agree' && !asked) {
+      asked = true;
+      const a = await io.readLine(`Did the other device show ${s.sas}? Type yes: `);
+      const yes = a?.trim().toLowerCase() === 'yes';
+      await t.joinDecide(yes);
+      if (!yes) { io.print('Cancelled.'); return 'cancelled'; }
+    }
     if (s.done) { io.print('Added. This device now keeps your chats current.'); return 'paired'; }
     if (s.failed) { io.print(`Pairing did not finish (${s.failed}). Start again from the other device.`); return 'failed'; }
     if (waited >= limit) { io.print('Timed out waiting for approval. Start again.'); return 'failed'; }

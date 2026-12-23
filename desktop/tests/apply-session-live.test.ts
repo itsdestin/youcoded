@@ -1,4 +1,4 @@
-// What a screen does with one session:live push (one-core R5-4a): the App's handler, driven without mounting App.
+// What a screen does with one session:live push: App's handler, without mounting App.
 import { describe, it, expect, vi } from 'vitest';
 import { applySessionLive } from '../src/renderer/state/apply-session-live';
 

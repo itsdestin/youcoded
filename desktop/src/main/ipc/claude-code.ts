@@ -1,10 +1,7 @@
 // claude-code.ts — Claude Code's own sign-in, read live, and installing it, one table entry each.
 //
-// WHY (2026-09-30 one-core R3-6): written twice. Both answer from THE COMPUTER's `claude` (a phone has no
-// binary of its own). With no account object yet, status is `unknown`, which every reader treats as
-// available: a screen must never grey a model out on the strength of a missing object. WHAT A PHONE SEES,
-// before -> now: the same, including that a paired phone's page can already start the install on the
-// computer (a question for Destin in the R3-6 report). Android's own app refuses it; that is not this door.
+// Both answer from THE COMPUTER's `claude`. With no account object yet, status is `unknown`, which readers
+// treat as available: never grey a model out on a missing object.
 import { IPC } from '../../shared/backend-contract';
 import { installClaude, nodeRefusal } from '../prerequisite-installer';
 import { claudeSignIn } from '../claude-sign-in';
@@ -17,9 +14,7 @@ export const claudeCodeChannels: MainChannelDef[] = [
       const account = ctx.runtime?.claudeAccount ?? null;
       if (opts?.refresh) account?.invalidate();
       const status = account ? await account.status() : { state: 'unknown' as const };
-      // WHY (bug): the card learns the end of a sign-in only from this reply. A login that ended with
-      // an error now says so here (an extra field; readers that ignore it are unaffected, and the
-      // phone/Android use this same channel), so the card can stop waiting and show Try again.
+      // The card learns a sign-in ended only from this reply; a failure lets it stop waiting and offer Try again.
       const signInFailed = claudeSignIn.lastFailure();
       return signInFailed ? { ...status, signInFailed } : status;
     },
@@ -28,8 +23,7 @@ export const claudeCodeChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.CLAUDE_CODE_INSTALL, kind: 'handle',
     handler: async (_p, ctx) => {
-      // WHY Node first (2026-10-02): setup no longer installs it for everyone, and Claude Code sessions cannot start
-      // without it. Both doors, as before (the computer's handler and the phone's case each had this).
+      // Node first: setup doesn't install it for everyone, and Claude Code sessions need it.
       const refusal = await nodeRefusal('to install Claude Code');
       if (refusal) return { success: false, error: refusal };
       const result = await installClaude();
@@ -37,9 +31,8 @@ export const claudeCodeChannels: MainChannelDef[] = [
       return result;
     },
   }),
-  // Sign in again (card #236). Reuses first launch's `claude auth login` (claude-sign-in.ts). `desktopOnly`: a VISITING
-  // phone is refused and told false (its card says "Sign in again from your host computer"); the Android app's own page
-  // is the backend's owner and is let through, as for first-run sign-in. A thrown sentence reaches the card as-is.
+  // Sign in again. `desktopOnly`: a visiting phone gets false (card says sign in from the host computer); the
+  // Android app's own page is the owner and passes. A thrown sentence reaches the card as is.
   defineChannel({
     name: IPC.CLAUDE_CODE_SIGN_IN, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: false },
     handler: async (_p, ctx) => {

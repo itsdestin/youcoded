@@ -1,21 +1,9 @@
-// Unit tests for the two lease-file sweeps (2026-07-30 lease-churn fix).
-//
-// Context: lease files are a 30s-per-open-session heartbeat. They used to be
-// written into the PERSONAL SYNC SPACE, so every renew was picked up by the
-// watcher and committed to the space's git repo — 93% of all file-changes in
-// the real Personal repo, 30k commits, 673 MB. Two sweeps clean up after that:
-//
-//   sweepExpiredLeases()  — ongoing hygiene in the NEW (userData) location.
-//                           Nothing deleted these before, so 59 of 60 lease
-//                           files on the reporting machine were long expired.
-//   sweepLegacyLeaseDir() — one-time removal of the OLD in-space directory, so
-//                           the tracked files leave the repo in a single final
-//                           delete-commit instead of churning forever.
+// sweepExpiredLeases(): lease files in userData that nothing else would ever delete.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { sweepExpiredLeases, sweepLegacyLeaseDir } from '../src/main/conversations/lease-client';
+import { sweepExpiredLeases } from '../src/main/conversations/lease-client';
 
 let tmp: string;
 
@@ -64,51 +52,5 @@ describe('sweepExpiredLeases', () => {
 
     expect(sweepExpiredLeases(dir)).toBe(0);
     expect(fs.existsSync(readme)).toBe(true);
-  });
-});
-
-describe('sweepLegacyLeaseDir', () => {
-  it('removes lease files from the old in-space dir and drops the dir', () => {
-    const personal = path.join(tmp, 'Personal');
-    const legacy = path.join(personal, 'Leases');
-    // Mix of expired and still-live: the legacy location must be emptied
-    // REGARDLESS of expiry — the point is to stop syncing them at all, and a
-    // live lease is re-written to the new userData location within 30s.
-    writeLease(legacy, 'expired', Date.now() - 60_000);
-    writeLease(legacy, 'live', Date.now() + 300_000);
-
-    expect(sweepLegacyLeaseDir(personal)).toBe(2);
-    expect(fs.existsSync(legacy)).toBe(false);
-  });
-
-  it('never removes a non-lease file, and keeps the dir when one survives', () => {
-    // Defensive, matching sweepProjectSymlinks' discipline: this deletes inside
-    // the user's own synced folder, so it only ever removes files it can positively
-    // identify as leases. Anything else keeps the directory alive.
-    const personal = path.join(tmp, 'Personal');
-    const legacy = path.join(personal, 'Leases');
-    writeLease(legacy, 'expired', Date.now() - 60_000);
-    const mine = path.join(legacy, 'notes.txt');
-    fs.writeFileSync(mine, 'user data');
-
-    expect(sweepLegacyLeaseDir(personal)).toBe(1);
-    expect(fs.existsSync(mine)).toBe(true);
-    expect(fs.existsSync(legacy)).toBe(true);
-  });
-
-  it('does not recurse into subdirectories', () => {
-    // Never recursive — the same rule sweepProjectSymlinks follows, because a
-    // recursive delete through a junction irreversibly destroys the target.
-    const personal = path.join(tmp, 'Personal');
-    const legacy = path.join(personal, 'Leases');
-    const nestedDir = path.join(legacy, 'nested');
-    const nested = writeLease(nestedDir, 'deep', Date.now() - 60_000);
-
-    expect(sweepLegacyLeaseDir(personal)).toBe(0);
-    expect(fs.existsSync(nested)).toBe(true);
-  });
-
-  it('is a no-op when the legacy dir was never created', () => {
-    expect(sweepLegacyLeaseDir(path.join(tmp, 'Personal'))).toBe(0);
   });
 });

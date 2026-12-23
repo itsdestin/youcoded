@@ -1,18 +1,7 @@
 #!/usr/bin/env node
-// Daily "is anything YouCoded ships known to be vulnerable?" check.
-//
-// WHY this exists: GitHub's Dependabot only sees packages listed in package-lock.json / Gradle
-// files. It is blind to the big pieces YouCoded bundles some other way:
-//   - the phone app's Alpine Linux programs (Node.js, git, bash, musl...), picked at build time
-//   - Electron's built-in Chrome (its security fixes ship as Electron patch releases, rarely as CVEs)
-//   - the Node.js, GitHub CLI and Git for Windows versions the desktop installer downloads
-//   - the Claude Code version the phone app bundles
-// Each check below compares what we SHIP against a public security source and returns findings.
-// main() turns findings into GitHub issues labelled `security-watch` (one per problem, updated in
-// place, closed automatically once the problem is gone) and pings Destin's phone for High/Critical.
-//
-// Every check is independent: a source being down produces a "check could not run" finding rather
-// than silently passing, because a watcher that quietly stops watching is worse than none.
+// Daily check of what Dependabot cannot see: the phone's Alpine programs and Claude Code, Electron's
+// Chrome, the desktop installer's Node, gh and Git. Findings become `security-watch` issues and, when
+// High/Critical, a phone ping. A source that is down is itself a finding.
 
 import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -25,10 +14,7 @@ const DAY = 86_400_000;
 
 // ---------- version helpers ----------
 
-// Alpine versions look like 24.18.1-r0, 20260909-r0, 1.2.6-r2, 2.4_rc1-r0. This is an approximate
-// comparator (numbers compared numerically, the -rN release last). Good enough to say "newer";
-// WHY not exact apk semantics: an occasional wrong order only causes a spurious or missed
-// "rebuild" note that the issue text tells a human to double-check, never a silent ship.
+// Approximate Alpine version order; a wrong order only yields a note a human double-checks.
 export function compareAlpine(a, b) {
   const split = (v) => {
     const [main, rel = 'r0'] = v.split('-r').length > 1 ? [v.slice(0, v.lastIndexOf('-r')), v.slice(v.lastIndexOf('-r') + 2)] : [v];
@@ -87,7 +73,7 @@ export function checkAlpineShipped({ release, shipped, secdb, branch }) {
     title: `Phone app needs a rebuild: Alpine fixed ${total} known flaw(s) in its bundled programs`,
     body: [
       `The phone app's last release (${release}) bundles Alpine ${branch} programs. Alpine has since published fixed versions.`,
-      `**What to do:** rebuild and release the Android app. The build picks up Alpine's newest versions automatically; no code change is needed unless a test fails.`,
+      `**What to do:** the build uses the exact versions in \`app/runtime/alpine-lock.json\`. Run the "Phone programs refresh" workflow (it also runs every Monday), test the pull request it opens on a real phone, merge it, then release the Android app.`,
       '',
       ...unique.map(({ pkg, cves }) => `- **${pkg.name}** ${pkg.version} → ${cves.length} fix(es): ${cves.slice(0, 12).join(', ')}${cves.length > 12 ? ', …' : ''}`),
       '',
@@ -255,7 +241,7 @@ function alpineIndexVersion(branch, name) {
   return block?.split('\n').find((l) => l.startsWith('V:'))?.slice(2);
 }
 
-async function readPins(root) {
+export async function readPins(root) {
   const pins = Object.fromEntries((await readFile(join(root, 'app/runtime/pins.env'), 'utf8'))
     .split('\n').filter((l) => /^[A-Z_]+=/.test(l)).map((l) => { const i = l.indexOf('='); return [l.slice(0, i), l.slice(i + 1).replace(/^"|"$/g, '')]; }));
   const prereq = await readFile(join(root, 'desktop/src/main/prerequisite-installer.ts'), 'utf8');
@@ -348,8 +334,7 @@ async function notifyPhone(newUrgent, repo) {
   await fetch(`https://ntfy.sh/${topic}`, {
     method: 'POST',
     headers: { Title: 'YouCoded security alert', Priority: 'high', Tags: 'warning', Click: `https://github.com/${repo}/issues?q=is%3Aopen+label%3A${LABEL}` },
-    // WHY "hotfix candidate": Destin chose (2026-11-07) that an urgent item is answered by telling
-    // the assistant "yes hotfix", which runs the normal reviewed hotfix process (runbook §7).
+    // "hotfix candidate": urgent items are answered by the reviewed hotfix process (runbook §7).
     body: `${newUrgent.length} new urgent security item(s) — hotfix candidate. Tap to open GitHub; say "yes hotfix" to the assistant to start the fix.`,
   });
 }

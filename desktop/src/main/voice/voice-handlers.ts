@@ -1,13 +1,6 @@
-// The speech service behind voice typing (the voice:* channels are table entries in main/ipc/voice.ts), plus the audio it
-// streams and the events it gets back. Structurally a sibling of
-// arcade-handlers.ts / social-handlers.ts: one module, one start function
-// called from main.ts.
-//
-// WHY the microphone permission prompt lives in main (ipc/voice.ts) and not in the renderer: on
-// macOS, Chromium does not raise the system prompt for us — an Electron app that
-// touches the microphone without having asked is KILLED by the operating
-// system, with no dialog and no error the user can read. So `voice:start` asks
-// first, waits for the answer, and only then lets the microphone open.
+// Hosts the voice service (channels in main/ipc/voice.ts).
+// The mic permission is asked in main (ipc/voice.ts) before the mic opens: macOS
+// KILLS an Electron app that touches the mic without asking.
 import { app, utilityProcess, webContents } from 'electron';
 import { voiceVocabularyAssetPath } from './voice-recognizer-vocabulary';
 import type { VoiceEvent } from '../../shared/voice-types';
@@ -27,32 +20,24 @@ export function getVoiceVocabularyStore(): VoiceVocabularyStore {
   return vocabulary;
 }
 
-/** The running speech service, for the voice:* table entries (main/ipc/voice.ts); null before main starts it. */
+/** null before main starts it. */
 export function getVoiceService(): VoiceService | null { return service; }
 
-/** Start the speech engine's own program.
- *
- *  `utilityProcess` (not `child_process.fork`) because it runs Electron's own
- *  Node, which is what the speech add-on was built against, and because Electron
- *  ties its lifetime to the app's. `stdio: 'pipe'` is not decoration: the last
- *  line the engine prints is the only true thing we have to show the user if we
- *  ever have to close it. */
+/** utilityProcess: the Node the add-on was built for, tied to the app's lifetime.
+ *  stderr is piped: its last line is what we show on a forced close. */
 function spawnVoiceWorker(userDataPath: string, vocabulary: readonly string[] = []): VoiceWorkerHandle {
-  // WHY: the fork has no Electron app API and native BPE reads need a real file
-  // outside asar. Resolve from the app directory in dev, resources in packages.
+  // The fork has no app API, and native reads need a real file outside asar.
   const asset = voiceVocabularyAssetPath(app.getAppPath(), app.isPackaged ? process.resourcesPath : undefined);
   const child = utilityProcess.fork(voiceWorkerPath(), [userDataPath, asset], {
     serviceName: 'youcoded-voice',
     stdio: 'pipe',
   });
-  // WHY: 2000 long phrases exceed Windows' argv limit. Structured-clone sends
-  // the immutable snapshot once, ordered before start, without a temporary file.
+  // Long lists exceed Windows' argv limit, so send them as one message before start.
   const snapshot = Object.freeze([...vocabulary]);
   let configured = false;
   return {
     send: (msg) => {
-      // Register lifecycle callbacks before this first send can throw; the
-      // service then still owns (and can close) a fork whose pipe fails.
+      // Register lifecycle callbacks before this send can throw, so the fork stays owned.
       if (!configured && snapshot.length) child.postMessage({ type: 'vocabulary', phrases: snapshot });
       configured = true;
       child.postMessage(msg);
@@ -68,16 +53,12 @@ function spawnVoiceWorker(userDataPath: string, vocabulary: readonly string[] = 
   };
 }
 
-/** Start the speech service for the composer's microphone. Called once from main.ts.
- *  WHY (2026-10-01 one-core R3-8): the seven voice:* channels are table entries (main/ipc/voice.ts) that reach this instance
- *  through getVoiceService(); nothing is registered with Electron here any more, so only the engine is replaced on a reload. */
+/** Called once from main.ts. */
 export function startVoice(userDataPath: string): void {
-  // Fix (whole-branch review F9): let go of the engine the previous start owned. Without this the dev reload this function
-  // must survive leaked a live 1.14 GB utilityProcess every time — the module-level `service` below was simply overwritten,
-  // leaving nothing able to reach the old one.
+  // Shut down the previous engine, or a reload leaks a 1.14 GB process.
   service?.shutdown();
 
-  // WHY: preferences share the install's profile, not the cloud/sync spaces.
+  // Preferences are per install, not synced.
   vocabulary = new VoiceVocabularyStore(userDataPath);
   const assets = new VoiceAssets(userDataPath);
   const instance = new VoiceService({
@@ -101,9 +82,7 @@ export function startVoice(userDataPath: string): void {
   service = instance;
 }
 
-/** Quit. Kills the speech engine's program so it cannot outlive the app —
- *  a 1.14 GB process left behind after "Quit" is the kind of thing a person
- *  finds days later in their Task Manager. */
+/** So a 1.14 GB process can't outlive Quit. */
 export function shutdownVoiceHandlers(): void {
   service?.shutdown();
   service = null;

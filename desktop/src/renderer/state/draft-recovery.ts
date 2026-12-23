@@ -34,10 +34,18 @@ export function readRecoveryDraft(key: string): RecoveryDraft | null {
   return null;
 }
 
+/** What follows `prefix` in every saved draft's key (this computer's drafts only). */
+export function recoveryDraftIds(prefix: string): string[] {
+  const full = keyFor(prefix);
+  const keys = new Set(pending.keys());
+  try { for (let i = 0; i < window.sessionStorage.length; i++) keys.add(window.sessionStorage.key(i) ?? ''); } catch { /* benign: denied storage holds no drafts, so only what is still in memory counts */ }
+  return [...keys].filter((k) => k.startsWith(full)).map((k) => k.slice(full.length));
+}
+
 export function clearRecoveryDraft(key: string): void {
   try {
     const full = keyFor(key);
-    pending.delete(full); // WHY: a delayed write must not resurrect a submitted/discarded draft.
+    pending.delete(full); // a delayed write must not resurrect a cleared draft
     window.sessionStorage.removeItem(full);
   } catch { /* editing still works without browser storage */ }
 }
@@ -48,17 +56,14 @@ export function writeRecoveryDraft(key: string, draft: RecoveryDraft): void {
   try {
     pending.set(keyFor(key), draft);
     if (!listening) { window.addEventListener('pagehide', flushRecoveryDrafts); listening = true; }
-    // WHY: no storage serialization on every keystroke; at most one small batch per 250 ms.
+    // At most one batch per 250 ms, not per keystroke.
     if (!timer) timer = setTimeout(flushRecoveryDrafts, 250);
   } catch { /* no window/storage in an unavailable browser context */ }
 }
 
-// WHY (perf, 2026-10-22): every 250 ms flush re-parsed EVERY other stored draft in full just to
-// read its `at` stamp — up to 32 drafts of up to 2.25 M characters each, tens of ms apiece, while
-// the user typed. Records this module wrote start with `{"v":1,"at":<number>,` (JSON.stringify
-// writes keys in insertion order), so the stamp is read from that prefix. Anything not in that
-// shape, or not ending like an object, takes the old full-parse path, so odd/damaged records
-// behave exactly as before (a failed parse sorts first, to be evicted first).
+// Reads the `at` stamp from the record's prefix (keys keep insertion order) instead of
+// parsing multi-MB drafts on every flush. Anything else is fully parsed; a failed parse
+// sorts first, to be evicted first.
 const AT_PREFIX_RE = /^\{"v":1,"at":(\d+),/;
 export function storedAt(raw: string): number {
   const m = raw.charCodeAt(raw.length - 1) === 125 /* } */ ? AT_PREFIX_RE.exec(raw.slice(0, 48)) : null;

@@ -1,9 +1,5 @@
-// admin-password-copy.ts — the words shown when YouCoded turns down an admin
-// password request, in ONE place (Destin reviews them on a deck, 2026-09-26:
-// "this must never feel broken"). Shared: the main process appends the model
-// line to the command's result; the card finds that line in the saved result
-// and shows the card line — so the explanation survives reloads and reaches a
-// phone without any extra event.
+// The words shown when YouCoded turns down an admin password request. Main appends the model line to the command's result and
+// the card finds that line in the saved result, so the explanation survives reloads and reaches a phone without an extra event.
 
 /** What the person sees on the command's card. */
 export const ADMIN_REFUSED_CARD_LINE =

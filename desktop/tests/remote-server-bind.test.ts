@@ -2,20 +2,10 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
 
 /**
- * Contract row R10: other devices reach this computer only through Tailscale; its direct
- * home-network address no longer answers. This used to be a source-text pin on the exact
- * `server.listen(this.config.port, this.bindAddress ?? undefined, …)` call shape — it broke on
- * any rename or reformat and proved nothing about a real bind. Rewritten (Plan B Task 4,
- * 2026-09-16) to actually start the server and inspect the socket it opens.
- *
- * WHY 127.0.0.1 instead of a tailnet IP: no CI runner has a tailnet interface, but loopback
- * exists on every OS this suite runs on (Linux/macOS/Windows). RemoteConfig.detectTailscale is
- * mocked to hand back that address, exactly as it would hand back a real tailnet IP — the code
- * under test (`start()` binding to `this.bindAddress`) does not know or care which address it is.
- *
- * `ws` is intentionally left unmocked here (unlike tests/remote-server.test.ts): the WebSocketServer
- * just attaches upgrade handling to the real http.Server, and no test below opens a socket to it.
- */
+* Other devices reach this computer only through Tailscale; the home-network address does not answer.
+* Starts the real server and inspects the socket. 127.0.0.1 stands in for the tailnet IP (no CI runner
+* has one) via a mocked detectTailscale; `ws` is left real and no socket is opened.
+*/
 
 const detection: { installed: boolean; connected: boolean; ip: string | null } =
   { installed: true, connected: true, ip: '127.0.0.1' };

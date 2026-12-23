@@ -1,24 +1,13 @@
-// A tolerant, hand-rolled frontmatter parser for specialist definition files.
-// WHY hand-rolled: no YAML dependency exists anywhere in desktop/ — every
-// config reader in this codebase (settings.json, permissions.json, the skill
-// registries) is hand-rolled JSON or a bespoke reader, and pulling in a full
-// YAML library for a handful of scalar/list/map shapes would be the first
-// dependency of its kind. The parser only needs to understand the small
-// subset of YAML that a specialist frontmatter block actually uses.
-//
-// It is deliberately tolerant: a shape it doesn't recognize becomes a plain
-// string rather than throwing, so a typo'd specialist file degrades to a
-// loader warning (definition-files.ts) instead of taking down the whole
-// catalog read.
+// Hand-rolled, tolerant frontmatter parser (no YAML dependency in desktop/). An
+// unrecognized shape becomes a string, so a typo gives a loader warning rather
+// than breaking the catalog read.
 
 export type FrontmatterValue = string | string[] | { nested: true };
 
 export function parseFrontmatter(
   raw: string,
 ): { data: Record<string, FrontmatterValue>; body: string } | { error: string } {
-  // Normalize CRLF/CR up front so every downstream comparison is against a
-  // single '\n'-delimited line array — CC and hand-edited files on Windows
-  // both show up with \r\n.
+  // Normalize CRLF/CR first.
   const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const lines = normalized.split('\n');
 
@@ -45,8 +34,7 @@ export function parseFrontmatter(
   while (i < fmLines.length) {
     const line = fmLines[i];
     if (line.trim() === '' || indentOf(line) > 0) {
-      // Stray blank/indented line not consumed as a continuation of the
-      // previous key (e.g. a blank line between two top-level keys) — skip it.
+      // Stray blank or indented line: skip.
       i++;
       continue;
     }
@@ -59,12 +47,9 @@ export function parseFrontmatter(
     const rest = line.slice(colonIndex + 1).trim();
     i++;
 
-    // Collect any following indented lines — these are either a block list
-    // (`- item`), a nested map, or the body of a folded/literal scalar.
+    // Indented lines: a block list, nested map or folded scalar.
     const indentedLines: string[] = [];
-    // WHY: blank lines inside the block (paragraph breaks, gaps between list
-    // items) belong to it; only an unindented line ends it. Previously the
-    // first blank line ended collection and the rest was silently dropped.
+    // Blank lines belong to the block; only an unindented line ends it.
     while (i < fmLines.length && (fmLines[i].trim() === '' || indentOf(fmLines[i]) > 0)) {
       indentedLines.push(fmLines[i]);
       i++;
@@ -73,7 +58,7 @@ export function parseFrontmatter(
     while (indentedLines.length > 0 && indentedLines[indentedLines.length - 1].trim() === '') {
       indentedLines.pop();
     }
-    // WHY: YAML comments inside a block list must not make it look like a map.
+    // YAML comments in a block list must not make it look like a map.
     const contentLines = indentedLines.filter(
       (l) => l.trim() !== '' && !l.trim().startsWith('#'),
     );
@@ -84,8 +69,7 @@ export function parseFrontmatter(
       } else if (contentLines.every((l) => /^\s*-\s/.test(l))) {
         data[key] = contentLines.map((l) => stripQuotes(l.replace(/^\s*-\s*/, '').trim()));
       } else {
-        // We only need to KNOW a nested map is present (e.g. hooks:/skills:)
-        // so the loaders can warn — not represent its contents.
+        // Loaders only need to know a nested map is present, to warn.
         data[key] = { nested: true };
       }
     } else if (rest === '>' || rest === '>-' || rest === '|' || rest === '|-') {
@@ -93,15 +77,14 @@ export function parseFrontmatter(
       if (joiner === '\n') {
         data[key] = indentedLines.map((l) => l.trim()).join('\n');
       } else {
-        // WHY: in a folded scalar a blank line is a paragraph break, not a space.
+        // In a folded scalar a blank line is a paragraph break.
         data[key] = foldParagraphs(indentedLines);
       }
     } else if (rest.startsWith('[') && rest.endsWith(']')) {
       const inner = rest.slice(1, -1).trim();
       data[key] = inner === '' ? [] : inner.split(',').map((s) => stripQuotes(s.trim()));
     } else if (contentLines.length > 0 && !rest.startsWith('"') && !rest.startsWith("'")) {
-      // WHY: a plain value wrapped onto indented lines is one folded string;
-      // before, only the first line was kept and the rest silently dropped.
+      // A plain value wrapped onto indented lines is one folded string.
       data[key] = foldParagraphs([rest, ...indentedLines.filter((l) => !l.trim().startsWith('#'))]);
     } else {
       data[key] = stripQuotes(rest);

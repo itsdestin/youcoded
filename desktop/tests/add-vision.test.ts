@@ -1,11 +1,6 @@
-// Guards for "Add vision" (design §E4, task T17).
-//
-// The load-bearing one is "the shadowing pair" below. `<cacheDir>/X.gguf` and
-// `<cacheDir>/X/` are ONE model id to llama-server, which serves exactly one of
-// them and silently drops the other — unpredictably, because the outcome follows
-// directory-entry order. So these tests do not merely check the end state: they
-// re-check the invariant after EVERY filesystem mutation the move makes, on the
-// success path, on a failure at every single step, and through the rollback.
+// Guards for "Add vision". `<cacheDir>/X.gguf` and `<cacheDir>/X/` are ONE model id to llama-server, which
+// serves one by directory-entry order and drops the other. So the invariant is re-checked after every
+// filesystem step of the move, on success, on failure at each step, and through rollback.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -73,15 +68,9 @@ function assertNoShadowPair(modelId: string): void {
   }
 }
 
-/** Wrap every filesystem mutation the move makes so the invariant is re-checked
- *  the instant each one lands — not only at the end — and record the order.
- *  `failAt` makes the Nth rename (0-based) throw, standing in for a real
- *  EACCES/EBUSY; `undoAlsoFails` then breaks the rollback too.
- *
- *  It goes through the MoveOps seam because `import * as fs` is an ESM namespace
- *  vi.spyOn cannot redefine — measured: the spy records nothing and the real
- *  rename runs anyway, which is a green test proving the opposite of what it
- *  claims. */
+/** Re-checks the invariant as each mutation lands and records the order. `failAt` makes the Nth rename
+ *  (0-based) throw; `undoAlsoFails` breaks rollback too. Goes through MoveOps because vi.spyOn cannot
+ *  redefine an ESM namespace: the spy records nothing and the real rename runs. */
 function watchMoves(
   modelId: string, order: string[], failAt?: number, undoAlsoFails = false
 ): MoveOps {
@@ -110,10 +99,8 @@ describe('moveIntoOwnFolder — the shadowing pair can never exist', () => {
   it('moves a single-file model with no instant where both layouts are loadable', () => {
     const id = installFlat();
     const order: string[] = [];
-    // The inode BEFORE. A rename keeps it; a copy-then-delete does not — and a
-    // copy is precisely the implementation that would put a loadable file in the
-    // folder while the loadable flat one is still there, which the per-step
-    // check below cannot see because both halves happen inside one call.
+    // A rename keeps the inode; copy-then-delete (which the per-step check cannot see, both halves being one
+    // call) does not.
     const inodeBefore = fs.statSync(path.join(cacheDir, `${id}.gguf`)).ino;
     moveIntoOwnFolder(cacheDir, id, `${id}.gguf`, 1, watchMoves(id, order));
     expect(fs.statSync(path.join(cacheDir, id, `${id}.gguf`)).ino).toBe(inodeBefore);
@@ -184,10 +171,8 @@ describe('moveIntoOwnFolder — the shadowing pair can never exist', () => {
 
   it('refuses to merge into a folder that is already there — mkdir is deliberately not recursive', () => {
     const id = installFlat();
-    // A DIRECTORY in the way, not a file: `mkdir(dir, {recursive: true})` does
-    // not throw on one, so this is the case that pins the non-recursive form —
-    // which is both the "don't silently merge into someone else's folder" rule
-    // and the mutex that makes two concurrent Add-vision calls safe.
+    // A DIRECTORY in the way: recursive mkdir would not throw. Non-recursive means no merging into someone's
+    // folder, and doubles as the lock against two concurrent Add-vision calls.
     const folder = path.join(cacheDir, id);
     fs.mkdirSync(folder);
     fs.writeFileSync(path.join(folder, 'someone-elses-notes.txt'), 'keep me');
@@ -203,10 +188,8 @@ describe('moveIntoOwnFolder — the shadowing pair can never exist', () => {
     const id = installFlat();
     const stray = path.join(cacheDir, id, 'another-instance-wrote-this.txt');
     const ops = watchMoves(id, [], 1);          // fail the model file's move
-    // Another app instance drops a file into the folder just before the undo
-    // finishes — the dev instance and the built app really do share this cache
-    // dir. A recursive force would delete it; rmdir refuses, which is the
-    // difference between "a check" and "a force".
+    // The dev and built apps share this cache dir: a file dropped in just before the undo must survive, so the
+    // undo uses rmdir, not a recursive force.
     const guarded: MoveOps = { ...ops, rmdir: (dir) => { fs.writeFileSync(stray, 'not mine'); ops.rmdir(dir); } };
     let message = '';
     try { moveIntoOwnFolder(cacheDir, id, `${id}.gguf`, 1, guarded); } catch (e: any) { message = e.message; }
@@ -442,10 +425,7 @@ describe('addVisionToModel — what it refuses, and why', () => {
   });
 });
 
-// The move is two or more syscalls. No ordering makes a crash between them
-// impossible — only harmless for what the ENGINE serves, which the ordering
-// above does guarantee. What it cannot do is tidy up, and both states below were
-// dead ends until this healing existed (reproduced 2026-09-05).
+// The move is several syscalls, so a crash between them must be healable; neither state may be a dead end.
 describe('healInterruptedMove — a crash mid-move is not a dead end', () => {
   /** The record moved, the weights did not: steps 1–2 done, step 3 not. */
   function crashAfterTheRecord(): string {
@@ -496,10 +476,8 @@ describe('healInterruptedMove — a crash mid-move is not a dead end', () => {
     expect(fs.existsSync(path.join(cacheDir, id, `${id}.gguf`))).toBe(true);
   });
 
-  /** A 3-part set with the record, part 1 AND part 2 moved: step 4 got half way.
-   *  This is the fixture the healing ORDER matters for — undo it forwards and
-   *  part 1 lands back flat while part 2 is still in the folder, which is the
-   *  shadowing pair. */
+  /** Step 4 half done (record, parts 1 and 2 moved). Healing must undo in reverse, or part 1 lands flat
+   *  while part 2 is still in the folder: the shadowing pair. */
   function crashMidFollowers(): string {
     const id = installFlat({ parts: 3 });
     fs.mkdirSync(path.join(cacheDir, id));
@@ -537,10 +515,8 @@ describe('healInterruptedMove — a crash mid-move is not a dead end', () => {
       fs.writeFileSync(path.join(cacheDir, id, 'mmproj-F16.gguf'), 'eye');
       return id;
     }],
-    // Isolates the projector refusal: the folder holds a projector and NO
-    // weights (a vision model whose weights were deleted — cache-scan reports
-    // that folder on purpose), so every OTHER condition is satisfied and only
-    // "there is a projector in there" stops the heal from eating it.
+    // The folder holds a projector and no weights (cache-scan reports it on purpose), so only the projector
+    // check stops the heal from eating it.
     ['a leftover projector folder beside a complete flat model', () => {
       const id = installFlat();
       fs.mkdirSync(path.join(cacheDir, id));

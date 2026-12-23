@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { render, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useTagRegistry, refreshTagRegistry, __resetTagRegistryForTests } from './useTagRegistry';

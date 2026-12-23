@@ -1,26 +1,14 @@
-// foldStream — the ChatGPT middleware's "run the stream and hand back what a
-// one-shot call would have returned" helper (backend design §4.2, P0-5: the
-// endpoint refuses a non-streaming call, and the auto-title feeder makes one).
-//
-// The happy path is already covered end to end in provider-registry.test.ts.
-// What is pinned HERE is the ways it can go wrong QUIETLY, because each of them
-// used to mutate green: turning `case 'error': throw` into a `break`, dropping
-// the 'other' finish-reason default, and not closing the connection when the
-// fold gives up. What the user would see: a session title written from half a
-// failed answer, a cut-off turn treated as a clean stop, and dead network
-// connections piling up behind a run of failures.
+// foldStream runs the ChatGPT stream and returns what a one-shot call would (the endpoint refuses
+// non-streaming calls). Pinned here: the quiet failures (swallowed stream errors, a missing
+// finish-reason default, a connection left open when the fold gives up).
 import { describe, it, expect } from 'vitest';
 import { foldStream, transformParams, chatGptMiddleware } from '../src/main/providers/chatgpt-model';
 import { ChatGptRequestDiagnostics, currentChatGptRequest } from '../src/main/providers/chatgpt-request-diagnostics';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 
-/** A stream of the given parts. `onCancel` fires if the reader cancels it —
- *  which is how we prove a bailed-out fold closes the network connection
- *  instead of leaving the socket open until the garbage collector notices.
- *  `close: false` leaves the stream OPEN after the parts, the way a real
- *  response body is when the fold gives up part-way: a stream that has already
- *  ended cannot be cancelled at all, so a self-closing fixture would make the
- *  cancel assertion below impossible to fail. */
+/** A stream of the given parts; `onCancel` fires if the reader cancels it. `close: false` leaves it
+ *  open, like a response body abandoned part-way: an ended stream cannot be cancelled, so a
+ *  self-closing fixture would make the cancel assertion unable to fail. */
 function partsStream(parts: any[], o: { onCancel?: () => void; close?: boolean } = {}) {
   return new ReadableStream<any>({
     start(controller) {
@@ -148,9 +136,7 @@ describe('foldStream', () => {
 
 describe('transformParams', () => {
   it('strips maxOutputTokens — the endpoint 400s "Unsupported parameter: max_output_tokens" otherwise', () => {
-    // Reproduced 2026-09-07: every real turn sends this from the harness's own
-    // token budget, so leaving it in place breaks the very first message a
-    // signed-in user sends.
+    // The harness's token budget puts this on every real turn.
     const params = {
       prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
       maxOutputTokens: 4096,

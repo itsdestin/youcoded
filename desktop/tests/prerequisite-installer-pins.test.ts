@@ -9,10 +9,8 @@ import {
   buildRefreshedPath,
 } from '../src/main/prerequisite-installer';
 
-// Invariant 1: runCommand flips `shell: true` ONLY for Windows .cmd/.bat shims
-// (the CVE-2024-27980 EINVAL mitigation). Real .exe/bare paths must stay
-// shell:false so the no-shell-injection guarantee holds; non-Windows never
-// needs the shell flag.
+// runCommand uses `shell: true` ONLY for Windows .cmd/.bat shims (the CVE-2024-27980 EINVAL
+// mitigation); .exe and bare paths stay shell:false to keep the no-injection guarantee.
 describe('shouldUseShell (runCommand shell-flag decision)', () => {
   it('uses shell for .cmd/.bat on win32 (case-insensitive)', () => {
     expect(shouldUseShell('C:\\Program Files\\nodejs\\npm.cmd', 'win32')).toBe(true);
@@ -32,12 +30,9 @@ describe('shouldUseShell (runCommand shell-flag decision)', () => {
   });
 });
 
-// Invariant 2: getRegPath() returns a QUOTED path (interpolated into a cmd.exe
-// execSync string) while getPowerShellPath() returns an UNQUOTED path (passed as
-// the file arg of execFile with shell:false — embedded quotes would become part
-// of the filename and CreateProcess fails with ENOENT). The asymmetry is
-// load-bearing. These read System32 via fs.existsSync, so they only resolve to
-// the real absolute paths on Windows; on other OSes both fall back to bare names.
+// getRegPath() is QUOTED (interpolated into a cmd.exe string); getPowerShellPath() is UNQUOTED (an
+// execFile path with shell:false, where quotes become part of the filename). Only Windows resolves real
+// absolute paths.
 describe.runIf(process.platform === 'win32')('reg/powershell path quoting asymmetry', () => {
   it('getRegPath() is quoted and points at reg.exe', () => {
     const reg = getRegPath();
@@ -53,10 +48,8 @@ describe.runIf(process.platform === 'win32')('reg/powershell path quoting asymme
   });
 });
 
-// Invariant 3: refreshPath() expands the registry's %VARS% and keeps the app's other PATH
-// entries. Unexpanded `%SystemRoot%\system32` / `%USERPROFILE%\...\WindowsApps` entries are
-// invisible to Windows' PATH search, which made winget vanish right after it installed Node
-// (clean Windows 11 VM, 2026-10-02: setup then dead-ended at Git with "winget is missing").
+// refreshPath() must expand the registry's %VARS% and keep the app's other PATH entries: Windows'
+// PATH search ignores unexpanded ones, which hides winget right after it installs Node.
 describe('buildRefreshedPath (Windows PATH rebuilt from the registry)', () => {
   const env = { SystemRoot: 'C:\\Windows', USERPROFILE: 'C:\\Users\\Ann' };
 

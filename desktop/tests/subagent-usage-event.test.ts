@@ -1,17 +1,6 @@
-// A specialist's spend belongs to the session that delegated it (spec §2). It
-// cannot ride the child's own turn-complete: SUBAGENT_DISPLAY_TYPES excludes
-// that deliberately, because a stamped copy would end the PARENT's turn in the
-// reducer and attribute the child's model to the parent.
-//
-// Two halves are pinned here:
-//   (1) the REDUCER half — a `subagent-usage` action folds one finished
-//       specialist into the parent's totals exactly ONCE, mints nothing for a
-//       session this window doesn't hold, and touches neither the timeline nor
-//       the turn;
-//   (2) the PRODUCER half — a real (scripted) specialist run through the real
-//       NativeSessionHost emits exactly one such event on the PARENT's stream,
-//       priced at the CHILD's own model, and persists it to the PARENT's
-//       record so a resume replays it.
+// A specialist's spend belongs to the delegating session. It cannot ride the child's
+// turn-complete (a stamped copy would end the parent's turn), so a `subagent-usage` event
+// carries it. Pins the reducer half and the producer half.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os';
 import { SUBAGENT_DISPLAY_TYPES, NativeSessionHost } from '../src/main/harness/native-session-host';
@@ -23,6 +12,20 @@ import { scriptedModel, stream, textChunks, toolCallChunk, finishChunk } from '.
 import { resolveSpecialist } from '../src/main/harness/specialists/registry';
 import * as logger from '../src/main/logger';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
+
+// Lets one test act the instant a helper's run resolves, before its spend is priced.
+const afterRun = vi.hoisted(() => ({ hook: null as null | ((childId: string) => void) }));
+vi.mock('../src/main/harness/specialists/child-run', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/main/harness/specialists/child-run')>();
+  return {
+    ...real,
+    runSpecialistTurns: async (...args: Parameters<typeof real.runSpecialistTurns>) => {
+      const result = await real.runSpecialistTurns(...args);
+      afterRun.hook?.(args[1]);
+      return result;
+    },
+  };
+});
 
 const SID = 'p1';
 const start = (): ChatState => chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: SID });
@@ -64,9 +67,7 @@ describe('subagent-usage — the reducer half', () => {
   });
 
   it('marks the session free when the specialist ran on a local engine', () => {
-    // The addition beyond the plan: `free` is resolved for the SPECIALIST's own
-    // model, so a metered parent that delegates to a local specialist still
-    // reports that some of its work cost nothing to run.
+    // `free` is resolved for the specialist's own model, not the parent's.
     let s = start();
     s = chatReducer(s, subagentUsage('su3', {
       inputTokens: 900, outputTokens: 90, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: null, free: true,
@@ -76,10 +77,8 @@ describe('subagent-usage — the reducer half', () => {
     expect(t.anyPriced).toBe(false);     // free is never a $0.00 bill
     expect(t.costUsd).toBe(0);
     expect(t.specialistRuns).toBe(1);
-    // Free is NOT a spelling of "no published price". The emitted shape here is
-    // exactly the one a free PARENT turn carries (costUsd: null AND free: true —
-    // costForUsage returns null for a free model), so the specialist path and
-    // the turn path must reach the same verdict.
+    // Free is not "no published price": a free run emits costUsd null AND free true, like a
+    // free parent turn.
     expect(t.anyUnpriced).toBe(false);
   });
 
@@ -121,10 +120,7 @@ describe('subagent-usage — the reducer half', () => {
     warn.mockRestore();
   });
 
-  // The other half of the same rule, and the one that matters more: a SECOND
-  // delivery of the same report is expected and normal (a resume replays what
-  // the live stream already delivered). Warning there would print on ordinary
-  // healthy use, which is exactly how a warning stops being read.
+  // A duplicate delivery is normal (resume replays it) and must not warn.
   it('stays silent on a duplicate delivery — that one is normal, not a fault', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     let s = start();
@@ -172,20 +168,16 @@ describe('subagent-usage — the producer half', () => {
   let store: SessionStore;
   let host: NativeSessionHost;
 
-  // The parent runs on 'm' (NO published price); the specialist is delegated to
-  // a DIFFERENT model that does have one. That asymmetry is the whole test: if
-  // the run were priced with the parent's binding the cost would come back
-  // null, so a number here can only have come from the child's own rate.
+  // Parent 'm' has no published price and the specialist's model does, so a cost can only
+  // come from the child's rate.
   const PRICES: Record<string, any> = {
     'm': null,
     'child-model': { in: 3, out: 15 },
     'free-model': { in: 0, out: 0 },
   };
 
-  // providerType defaults to null (→ the host's cloud-safe 'openrouter'
-  // fallback). It is a parameter because "free" is resolved from the provider
-  // TYPE while the cost is resolved from the rate card — the only way to script
-  // the two disagreeing is to set them independently.
+  // providerType is a parameter because "free" comes from the provider type and cost from
+  // the rate card.
   function boot(scripts: any[][], providerType: string | null = null) {
     const model = scriptedModel(scripts);
     store = new SessionStore(new NativeHome(root));
@@ -206,7 +198,7 @@ describe('subagent-usage — the producer half', () => {
   ];
 
   beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-subusage-')); });
-  afterEach(async () => { await host?.destroyAll(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); });
+  afterEach(async () => { afterRun.hook = null; await host?.destroyAll(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); });
 
   async function runOne(childModelId: string, providerType: string | null = null) {
     boot(RUN, providerType);
@@ -222,14 +214,7 @@ describe('subagent-usage — the producer half', () => {
     return { seen, childId };
   }
 
-  // Fix 2026-09-16 (Destin: "lets also fix 1"). runSpecialist summed the run's
-  // spend in a CLOSURE LOCAL and only returned it on the success path, and
-  // runDelegation reported it only there — so a helper that was STOPPED, or that
-  // hit a provider error after several real turns, reported nothing at all. The
-  // parent's Cost chip went quietly short with nothing to trace it to, which is
-  // the exact loss the teardown-race branch already logs an ERROR about.
-  //
-  // Both tests drive the REAL failure paths through runDelegation's catch.
+  // A stopped or failed run must still report what it spent.
   describe('a run that does not finish still reports what it spent', () => {
     /** Run a specialist, injecting one event on the CHILD's own session as soon
      *  as the child names itself — which is how the harness ends a run early. */
@@ -270,8 +255,7 @@ describe('subagent-usage — the producer half', () => {
 
       const reports = seen.filter((e) => e.type === 'subagent-usage');
       expect(reports).toHaveLength(1);
-      // The abandoned turn's 300k, on top of whatever the run had completed
-      // before it — never zero, which is what it used to be.
+      // The abandoned turn's 300k counts, on top of completed turns.
       expect(reports[0].data.usage.inputTokens).toBeGreaterThanOrEqual(300_000);
       expect(reports[0].data.usage.outputTokens).toBeGreaterThanOrEqual(8_000);
       // …and priced at the CHILD's own model, exactly like a finished run.
@@ -301,13 +285,8 @@ describe('subagent-usage — the producer half', () => {
     });
   });
 
-  // Fix 2026-09-16. A specialist that compacts pays for its own summarize call,
-  // and that money was counted absolutely nowhere: runSpecialist's accumulator
-  // only read `turn-complete`, and a child's `compact-summary` is not in
-  // SUBAGENT_DISPLAY_TYPES either, so it never reached the parent's stream to be
-  // picked up downstream. Not an edge case — the wrap-up steer in runSpecialist
-  // exists precisely because a small local window makes a specialist compact
-  // repeatedly mid-run.
+  // A child's compaction spend must be counted: compact-summary is not a display type, and
+  // specialists on small windows compact often.
   it('folds the CHILD\'s own compaction spend into the run it reports', async () => {
     boot(RUN);
     await host.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
@@ -381,17 +360,11 @@ describe('subagent-usage — the producer half', () => {
     expect(parentEvents[0].data.agentId).toBe(childId);
     // And it comes back out of getHistory() — the exact list the replay handler
     // streams to a resuming window.
-    expect(host.getHistory('root-1')!.filter((e) => e.type === 'subagent-usage')).toHaveLength(1);
+    expect((await host.getHistoryAsync('root-1'))!.filter((e) => e.type === 'subagent-usage')).toHaveLength(1);
   });
 
-  // Task 23 item 1 — the specialist-path twin of Task 22 item 1 (which fixed
-  // the same contradiction for a parent's own turn-complete, in
-  // harness-session.ts). `free` comes from the provider TYPE and `costUsd`
-  // comes from the rate card: two independent answers with nothing stopping
-  // them disagreeing. A specialist delegated to a model that runs on this
-  // machine, whose model id ALSO carries a published rate, reported a run that
-  // was billed AND cost nothing to run. The status bar has to trust one of
-  // them; `free` wins, and a free run is reported as null, never $0.00.
+  // Type says free but the model id has a published rate: `free` wins, and a free run is
+  // null, never $0.00.
   it('never reports a specialist run as billed AND free', async () => {
     const { seen } = await runOne('child-model', 'local-engine');
     const ev = seen.find((e) => e.type === 'subagent-usage');
@@ -399,38 +372,15 @@ describe('subagent-usage — the producer half', () => {
     expect(ev.data.usage.costUsd).toBeNull();
   });
 
-  // Task 23 item 2. The report is only emitted when BOTH sessions are still
-  // live — the child must still be in `this.live` for its price card to be
-  // readable. That `if` had no `else`, so a teardown race between the run
-  // finishing and the report being priced took a path that logged NOTHING: the
-  // parent's totals silently went short by a whole delegated run. A cost figure
-  // that is quietly short is worse than one that is visibly missing.
+  // A teardown race can leave no price card; the parent's total then runs short, so log it.
   it('says so in the log when a finished specialist\'s spend cannot reach its parent', async () => {
     const logSpy = vi.spyOn(logger, 'log');
     store = new SessionStore(new NativeHome(root));
     let call = 0;
     let childId = '';
-    // Drops the PARENT's live entry as the child's final step begins — the
-    // teardown race the missing `else` was hiding. Reaching into `live` is the
-    // only way to stage it deterministically: the real race is a destroy
-    // landing inside a window a test cannot otherwise aim at.
-    //
-    // Task 25 item 1 — this comment used to say the CHILD half could not
-    // genuinely go missing, because runSpecialist's own throwIfEnded notices a
-    // missing child. That was wrong, and it invited a future reader to delete a
-    // live branch as dead code. throwIfEnded checks `this.live.has(childId)`
-    // only DURING the run and never again once runSpecialist has RETURNED,
-    // while the spend is priced after that return. Worse, the cascade order
-    // makes the child half the MORE likely of the two in production:
-    // destroy(parent) awaits destroyChildrenOf(parent) — which destroys each
-    // child, deleting the child's own live entry — BEFORE it reaches
-    // `this.live.delete(parent)`. A parent teardown landing in that await gap
-    // therefore removes the CHILD first and leaves the parent live.
-    //
-    // So the split here is only about what each test can STAGE, not about what
-    // can happen: a doStream hook runs while the run is still going, which is
-    // the parent half; the child half needs a hook that fires after
-    // runSpecialist resolves, which is the test right below this one.
+    // Drops the PARENT's live entry as the child's final step begins. The child half is the
+    // likelier one in production (destroy(parent) removes children first) and can go missing
+    // after runSpecialist returns; the next test stages it.
     const model = new MockLanguageModelV4({
       doStream: async () => {
         const chunks = RUN[Math.min(call, RUN.length - 1)];
@@ -473,27 +423,17 @@ describe('subagent-usage — the producer half', () => {
     logSpy.mockRestore();
   });
 
-  // Task 25 items 1 + 2. The CHILD half of the same race — and the proof that
-  // the branch the test above's old comment called unreachable is not only
-  // reachable but the more likely one (the cascade order is spelled out there).
-  // It also pins a SECOND of the three `missing` phrases: with only the parent
-  // phrase pinned, collapsing that three-way ternary to one hardcoded string
-  // passed the suite while telling the user the wrong half had gone missing.
+  // The child half of the race, which also pins a second of the three `missing` phrases.
   it('names the SPECIALIST half when the child is the session that went missing', async () => {
     const logSpy = vi.spyOn(logger, 'log');
     boot(RUN);
     await host.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
-    // The post-return hook the comment above describes: wrap runSpecialist so
-    // the child's live entry disappears the instant the run RESOLVES — after
-    // throwIfEnded's last check, before the spend is priced. That is the exact
-    // window destroy() opens by tearing children down ahead of the parent.
-    const runSpecialist = (host as any).runSpecialist.bind(host);
+    // Remove the child's live entry the moment the run resolves: after throwIfEnded's last
+    // check, before the spend is priced.
     let childId = '';
-    (host as any).runSpecialist = async (cid: string, prompt: string) => {
-      const result = await runSpecialist(cid, prompt);
+    afterRun.hook = (cid) => {
       childId = cid;
       (host as any).live.delete(cid);   // the child goes; the parent stays live
-      return result;
     };
     const seen: any[] = [];
     host.on('transcript-event', (e) => seen.push(e));
@@ -516,18 +456,7 @@ describe('subagent-usage — the producer half', () => {
     logSpy.mockRestore();
   });
 
-  // Task 28 item 3. The THIRD `missing` phrase — the one for when BOTH halves
-  // are gone. It was the last one left unpinned: with only the parent and child
-  // phrases covered (the two tests above), this arm could be rewritten to
-  // either of theirs and all 16 tests stayed green, so a teardown that took
-  // both sessions would have named ONE of them and implied the other was fine.
-  //
-  // Reachable by the same cascade as the child half, one step further along it:
-  // destroy(parent) deletes the child's live entry (via destroyChildrenOf) and
-  // then the parent's, and destroyAll() at app quit walks every live session
-  // doing exactly that. A specialist run whose spend is priced after both
-  // deletions have landed — the background path in particular, which nothing is
-  // awaiting — finds neither session to price it against.
+  // The third `missing` phrase: both sessions gone (destroy or destroyAll before pricing).
   it('says NEITHER was live when both entries are gone by the time the spend is priced', async () => {
     const logSpy = vi.spyOn(logger, 'log');
     boot(RUN);
@@ -535,14 +464,11 @@ describe('subagent-usage — the producer half', () => {
     // The same post-return hook the test above uses, dropping BOTH entries: the
     // window opens after throwIfEnded's last check and before the spend is
     // priced, which is the only place this arm can be observed.
-    const runSpecialist = (host as any).runSpecialist.bind(host);
     let childId = '';
-    (host as any).runSpecialist = async (cid: string, prompt: string) => {
-      const result = await runSpecialist(cid, prompt);
+    afterRun.hook = (cid) => {
       childId = cid;
       (host as any).live.delete(cid);        // the child goes...
       (host as any).live.delete('root-1');   // ...and so does the parent
-      return result;
     };
     const seen: any[] = [];
     host.on('transcript-event', (e) => seen.push(e));

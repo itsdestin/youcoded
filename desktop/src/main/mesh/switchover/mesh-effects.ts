@@ -4,10 +4,11 @@
 import type { MeshService } from '../service';
 import { importOutcome } from './import';
 import type { Outcome } from './driver';
+import { type MeshChatKind } from '../../../shared/mesh-chat-kind';
 
 export interface MeshEffectPaths {
   /** Where this device's Claude Code chat folders are (`projects`). */
-  chatRoots: Array<{ runtime: 'claude-code' | 'native'; dir: string }>;
+  chatRoots: Array<{ runtime: MeshChatKind; dir: string }>;
   /** Today's sync copy of the chats (the "mirror"), when it exists. */
   oldSyncConversationsDir?: string;
   /** The switch-over folder (progress notes), outside the store. */

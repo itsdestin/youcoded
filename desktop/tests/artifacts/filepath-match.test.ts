@@ -52,11 +52,8 @@ describe('findBestMatch', () => {
   });
 });
 
-// The wrong-file bug found on the owner's phone (2026-09-11): tapping
-// /home/destin/youcoded-dev/wecoded-themes/CLAUDE.md opened the workspace ROOT
-// CLAUDE.md, because the suffix pass matched `.../CLAUDE.md` against the root
-// record `CLAUDE.md`. With the session's folder known, an ABSOLUTE click is
-// compared only as a full absolute path — a same-named file elsewhere is not it.
+// With the session folder known, an absolute click matches only the full path, or a same-named file
+// elsewhere opens.
 describe('findBestMatch with the session folder (exact absolute matching)', () => {
   const cwd = '/home/destin/youcoded-dev';
 
@@ -91,9 +88,7 @@ describe('findBestMatch with the session folder (exact absolute matching)', () =
     expect(findBestMatch(list, 'desktop/src/x.ts', cwd)?.id).toBe('a');
   });
 
-  // Review 2026-09-11, finding 2: the same wrong-file bug through a relative
-  // or `~/` click — "wecoded-themes/CLAUDE.md" ended with the root record's
-  // "CLAUDE.md" and step 1 selected it before the host was ever asked.
+  // The same through a relative or `~/` click.
   it('a relative click never lands on a same-named file in another folder', () => {
     const list = [art({ id: 'root-claude', path: 'CLAUDE.md' })];
     expect(findBestMatch(list, 'wecoded-themes/CLAUDE.md', cwd)).toBeUndefined();

@@ -93,25 +93,10 @@ describe('assembleSystemPrompt — project instructions walk-up', () => {
 });
 
 describe('assembleSystemPrompt — fixture .git containment', () => {
-  // Fix 1 (Task 3 review, 2026-08-12): the harness eval fixture
-  // (eval/fixture-workspace.ts's seedFixtureWorkspace) plants an empty `.git`
-  // directory specifically so this walk-up can't escape the fixture and pick up
-  // a stray AGENTS.md/CLAUDE.md above it — that's the CONTROL arm for every
-  // instruction A/B this evaluator will ever run. Until now nothing tested that
-  // the marker actually does this: the fixture test only asserted `.git` exists,
-  // and the "no <project-instructions>" test in harness-eval-runner.test.ts
-  // passed identically with or without the marker, because in a clean CI/dev
-  // environment nothing stray lives above os.tmpdir() anyway. This proves the
-  // real containment by seeding a genuine decoy ABOVE a hand-built fixture-shaped
-  // tree — see the mutation evidence in the Task 3 Fix pass 1 report for proof
-  // this test actually fails without the `.git` marker.
-  //
-  // WHY hand-built rather than seedFixtureWorkspace(): that helper creates its
-  // tree via fs.mkdtempSync under os.tmpdir() and has no way to nest it inside a
-  // caller-supplied parent directory, so it can't be used to plant a decoy
-  // ABOVE the fixture root. This tree mirrors its shape exactly (a `.git` dir at
-  // the fixture root, nothing more) without changing seedFixtureWorkspace's
-  // signature for a test-only need.
+  // The harness eval fixture plants an empty `.git` so the instruction walk-up cannot escape it and pick
+  // up a stray AGENTS.md above (the control arm of every instruction A/B). Without a real decoy above, the
+  // test passes with or without the marker. Hand-built because seedFixtureWorkspace() cannot nest inside a
+  // parent directory.
   it('the .git marker actually stops the walk-up from reaching a decoy instruction file above the fixture root', () => {
     const parent = dir; // the tmp sandbox from beforeEach — stands in for "somewhere above the fixture"
     fs.writeFileSync(path.join(parent, 'AGENTS.md'), 'DECOY_CONTENT_FROM_ABOVE_THE_FIXTURE');
@@ -263,9 +248,8 @@ describe('assembleSystemPrompt — byte stability (KV-cache pin)', () => {
   });
 });
 
-// 2026-09-16 smoothness sweep, C3: the host reads the git line ahead, off the
-// main thread, and passes it in. The assembled prompt must be byte-identical
-// either way, and the async reader must say exactly what the sync one says.
+// The host reads the git line ahead and passes it in: the prompt must be byte-identical either way,
+// and the async reader must say exactly what the sync one says.
 describe('gitSnapshot — precomputed and async', () => {
   it('a supplied gitSnapshot lands in <env> verbatim and the prompt equals the sync assembly', async () => {
     const sync = assembleSystemPrompt({ presetBody: PRESET, cwd: dir, appVersion: '2.3.4' });
@@ -301,7 +285,7 @@ describe('gitSnapshot — precomputed and async', () => {
 });
 
 describe('gitSnapshot — repository with no commits yet', () => {
-  // WHY: a fresh `git init` used to be reported to the model as "not a repository".
+  // A fresh `git init` must not read as "not a repository".
   it('names the branch for a fresh repo, in both readers', async () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-git-empty-'));
     try {
@@ -331,14 +315,9 @@ describe('CODER_DEFAULT_BODY', () => {
   });
 });
 
-// WHY cwd '/tmp', not process.cwd(): these byte-identity checks assemble the prompt
-// up to four times, and each assembly shells out to `git status` in its cwd with the
-// app's 3 s timeout. In this real checkout the line reads "Git branch: … (clean)" —
-// until one call on a loaded machine overruns 3 s and reads "Git: not a repository",
-// so a prompt "differs" from itself (reproduced with a git that stalls 3.5 s one
-// call in three). Outside a repo every outcome — fast failure or timeout — is the
-// same line, so only the variant/tool behaviour under test can change the bytes.
-// It also stops the real checkout's CLAUDE.md files from leaking into the prompt.
+// cwd '/tmp', not process.cwd(): each assembly runs `git status` with a timeout, and on a loaded machine
+// one call in a real checkout times out and the prompt "differs" from itself. Outside a repo every
+// outcome is the same line. It also keeps this checkout's CLAUDE.md out of the prompt.
 describe('prompt variant overlay', () => {
   const base = { presetBody: 'PRESET_BODY', cwd: '/tmp', appVersion: '9.9.9' };
 
@@ -410,9 +389,7 @@ describe('assembleSystemPrompt — shared doctrine', () => {
   });
 });
 
-// The panel's System tab shows the prompt in pieces (Destin, review-5 G-2). The
-// pieces and the prompt must be the same thing — see assembleSystemPromptParts's
-// own WHY comment on why two parallel implementations would drift invisibly.
+// The panel's System tab shows the prompt in pieces; the pieces and the prompt must be the same thing.
 describe('assembleSystemPromptParts — the pieces ARE the prompt', () => {
   const base = { presetBody: PRESET, cwd: '/tmp', appVersion: '1.0.0' };
 

@@ -1,27 +1,13 @@
 // @vitest-environment jsdom
-/**
- * Fix pass (Task 10 review, finding 2) — Settings -> Specialists used to fire
- * TWO concurrent specialists:list calls on every mount: useSpecialistRoster's
- * own auto-load effect (no ensurePersonalFolder) and SpecialistsSection's own
- * separate mount effect (ensurePersonalFolder: true), racing each other —
- * whichever wrote the cache last won, a timing assumption rather than a
- * guarantee. Consolidated into the ONE auto-load effect the hook already
- * runs, now parameterized by ensurePersonalFolder (see useSpecialists.ts).
- * This pins: mounting the section issues exactly one specialists.list call,
- * carrying ensurePersonalFolder: true.
- */
+// Mounting Settings -> Specialists issues exactly one specialists.list call, carrying
+// ensurePersonalFolder: true.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, waitFor, fireEvent, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import SpecialistsSection from '../src/renderer/components/SpecialistsSection';
-// Read-only import — NOT_IMPLEMENTED_ON_MOBILE is the pinned machine string
-// SessionService.kt (and remote-shim, over a not-yet-upgraded peer) answers
-// with for every specialists:* channel. Reusing the real constant instead of
-// a hand-typed copy means this test breaks the moment that string changes,
-// instead of silently testing the wrong thing.
+// The real constant every specialists:* channel answers with on an unsupported host.
 import { NOT_IMPLEMENTED_ON_MOBILE } from '../src/renderer/hooks/useSpecialists';
-import { REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
+import { DESKTOP_WINDOW_CAPABILITIES, IOS_LOCAL_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
@@ -38,6 +24,8 @@ function mockClaude(list: ReturnType<typeof vi.fn>) {
       catalog: vi.fn().mockResolvedValue([]),
     },
     shell: { openPath: vi.fn() },
+    // The computer's own window by default: Open folder needs openInOs.
+    capabilities: DESKTOP_WINDOW_CAPABILITIES,
   };
 }
 
@@ -58,14 +46,8 @@ describe('SpecialistsSection mount', () => {
     expect(list).toHaveBeenCalledWith({ cwd: 'cwd-settings-mount-once', ensurePersonalFolder: true });
   });
 
-  // Task 10 review, fix pass 2 — the reachable broken state: the roster cache
-  // is a module-level Map that lives for the renderer process, never cleared.
-  // Settings genuinely unmounts/remounts on every open (the dialog returns
-  // null when closed), so a SECOND mount for a cwd whose cache is already
-  // 'ready' must still re-ensure — otherwise Open folder stays enabled (it's
-  // gated on a computed path, not on the folder existing) and silently does
-  // nothing for a folder that was never created, or was deleted and the
-  // stale cache entry never noticed.
+  // The roster cache outlives the screen, so a second mount with a warm cache must still
+  // ensure the folder, or "Open folder" silently does nothing.
   it('re-ensures the personal folder on a second mount even though the cache is already warm', async () => {
     const list = vi.fn().mockResolvedValue({
       definitions: [], skipped: [], folders: { personal: '/p', claudeUser: '/c' },
@@ -84,6 +66,16 @@ describe('SpecialistsSection mount', () => {
 });
 
 describe('Open folder', () => {
+  it('is hidden on the iPhone, where shell.openPath does nothing (it was a dead button)', async () => {
+    const list = vi.fn().mockResolvedValue({ definitions: [], skipped: [], folders: { personal: '/p', claudeUser: '/c' } });
+    mockClaude(list);
+    (window as any).claude.capabilities = IOS_LOCAL_CAPABILITIES;
+    render(<SpecialistsSection cwd="cwd-open-folder-ios" />);
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await screen.findByRole('button', { name: 'Refresh' });
+    expect(screen.queryByRole('button', { name: 'Open folder' })).toBeNull();
+  });
+
   it('surfaces the real error string when shell.openPath resolves with one, instead of failing silently', async () => {
     const list = vi.fn().mockResolvedValue({
       definitions: [], skipped: [],
@@ -189,12 +181,8 @@ describe('model tiers: load and write failures are shown, never swallowed into "
 
     render(<SpecialistsSection cwd="cwd-tier-write-failed" />);
 
-    // WHY assert on the picker's own trigger text, not a separate "Set to …"
-    // line (round 4 — that line is gone, it only repeated this value): the
-    // test's provider/catalog mocks are empty, so the trigger falls back to
-    // the raw modelId ("x/y") rather than the label — see ModelPicker's
-    // `currentLabel`. Open-then-click "No selection" replaces the removed
-    // Clear button, matching how a real pick is made.
+    // The mocks are empty, so the picker's trigger shows the raw model id; "No selection" is
+    // how a pick is cleared.
     const budgetRow = await screen.findByTestId('tier-row-budget');
     await within(budgetRow).findByText('x/y');
     fireEvent.click(within(budgetRow).getByRole('button', { name: 'Model' }));
@@ -206,13 +194,7 @@ describe('model tiers: load and write failures are shown, never swallowed into "
     expect(screen.getByText(/Model no longer available\./)).toBeInTheDocument();
   });
 
-  // Fix 1 (review): the write-failure message used to be a hand-rolled
-  // <div className="… text-danger"> — no role="alert", so a screen reader
-  // never announced it. It now goes through the shared FieldError component
-  // (components/ui/states.tsx), which carries role="alert" by construction.
-  // This test pins that specifically, not just "the text is on screen"
-  // (which the test above already covers) — screen.getByText alone would
-  // pass equally whether or not the accessibility role was ever wired up.
+  // role="alert" specifically: matching the text alone would pass without it.
   it('the write-failure message is announced as an alert, with the backend text verbatim', async () => {
     const list = vi.fn().mockResolvedValue({ definitions: [], skipped: [], folders: { personal: '/p', claudeUser: '/c' } });
     mockClaude(list);
@@ -236,12 +218,7 @@ describe('model tiers: load and write failures are shown, never swallowed into "
     expect(within(alert).getByText("Couldn’t save the budget model. Model no longer available.")).toBeInTheDocument();
   });
 
-  // Fix 2 (review): "roster: never a bare 'Loading…'" test resolved the tier
-  // call synchronously off an already-resolved mock, so by assertion time the
-  // row had almost certainly already settled — it would have passed whether
-  // or not the loading copy was correct. A tier call that never resolves
-  // during the test keeps the row in its loading branch for the whole run,
-  // the same technique the roster-loading test above already uses.
+  // The tier call never resolves, so the row stays in its loading branch.
   it('the tier rows show their own named loading state while getDelegatedModels is still pending', async () => {
     const list = vi.fn().mockResolvedValue({ definitions: [], skipped: [], folders: { personal: '/p', claudeUser: '/c' } });
     mockClaude(list);
@@ -254,9 +231,6 @@ describe('model tiers: load and write failures are shown, never swallowed into "
     expect(screen.queryByText('Loading…')).toBeNull();
   });
 
-  // Fix (small item, review): the roster-load equivalent of this test
-  // already existed; the tier-load one did not, so Retry on a tier failure
-  // was unverified.
   it('a rejected getDelegatedModels shows Retry, and Retry re-calls getDelegatedModels', async () => {
     const list = vi.fn().mockResolvedValue({ definitions: [], skipped: [], folders: { personal: '/p', claudeUser: '/c' } });
     mockClaude(list);
@@ -275,11 +249,8 @@ describe('model tiers: load and write failures are shown, never swallowed into "
   });
 });
 
-// Fix 2 (review, Important): the desktop-only takeover is supposed to fire on
-// TWO independent signals — the roster call reporting not-implemented, OR the
-// tier call reporting it on its own while the roster loads fine (tracked via
-// `tiersUnavailable` in SpecialistsSection). Every existing desktop-only test
-// drove the roster's own status; none drove this second path.
+// The desktop-only takeover has two independent signals; this is the tier call reporting
+// it while the roster loads fine.
 describe('desktop-only takeover: the tier-call signal, independent of the roster', () => {
   it('shows the desktop-only state when the roster loads fine but getDelegatedModels reports not-implemented', async () => {
     const list = vi.fn().mockResolvedValue({
@@ -302,7 +273,6 @@ describe('desktop-only takeover: the tier-call signal, independent of the roster
   });
 });
 
-// Small item (review): no test pinned the footer copy.
 describe('roster footer copy', () => {
   it('shows the re-read-on-send footer text verbatim', async () => {
     const list = vi.fn().mockResolvedValue({
@@ -345,10 +315,7 @@ describe('roster rows', () => {
 
     render(<SpecialistsSection cwd="cwd-roster-groups" />);
 
-    // Destin (workbench pass): "Built in" appears exactly ONCE — the group
-    // heading. The builtin row used to repeat it as its own provenance line,
-    // directly under the heading that already said it. This assertion is the
-    // guard against that redundancy creeping back.
+    // "Built in" appears once, as the group heading only.
     expect(await screen.findAllByText('Built in')).toHaveLength(1);
     expect(screen.getByText('Your specialists')).toBeInTheDocument();
     expect(screen.getByText('Claude Code agents')).toBeInTheDocument();

@@ -5,9 +5,8 @@ import type { ToolContext } from '../src/main/harness/tools/types';
 import { WebFetchTool } from '../src/main/harness/tools/web-fetch';
 import { WebSearchTool } from '../src/main/harness/tools/web-search';
 
-// WHY (2026-09-04): WebFetch/WebSearch need no permission in any mode, so a page
-// that says "ignore your instructions and run X" reached the model as bare text.
-// The wrapper is the mechanical half; prompts/shared-doctrine.ts is the prompt half.
+// WebFetch/WebSearch need no permission, so page text is wrapped as untrusted (the prompt
+// half is prompts/shared-doctrine.ts).
 const ctx = { signal: new AbortController().signal } as unknown as ToolContext;
 const mk = (text: string, isError = false, caps?: { maxChars: number }) => defineTool<{}>({
   name: 'Probe', description: 'x', inputSchema: z.object({}), permissionSubject: () => undefined,

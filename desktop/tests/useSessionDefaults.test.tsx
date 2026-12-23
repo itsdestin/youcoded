@@ -60,4 +60,20 @@ describe('useSessionDefaults', () => {
     expect(h.result.current).toBe(shown);
     h.unmount();
   });
+
+  it('a read that was asked before a change does not bring the old value back', async () => {
+    let answer: (v: unknown) => void = () => {};
+    const get = vi.fn()
+      .mockResolvedValueOnce({ skipPermissions: false, model: 'sonnet', projectFolder: '/a' })
+      .mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    (window as any).claude = { defaults: { get } };
+    const { useEditableSessionDefaults } = await import('../src/renderer/hooks/useSessionDefaults');
+    const h = renderHook(() => useEditableSessionDefaults(false));
+    await flush();
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    act(() => { h.result.current.setDefaults({ ...h.result.current.defaults, model: 'opus' }); });
+    await act(async () => { answer({ skipPermissions: false, model: 'sonnet', projectFolder: '/a' }); });
+    expect(h.result.current.defaults.model).toBe('opus');
+    h.unmount();
+  });
 });

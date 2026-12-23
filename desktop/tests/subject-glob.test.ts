@@ -70,7 +70,7 @@ describe('ruleMatches — safety rule 1: a wildcard never swallows a second comm
     'npm run build < /etc/passwd',
     'npm run build `id`',
     'npm run build $(id)',
-    // A single '&' starts the next command immediately (2026-09-10 security review).
+    // A single '&' starts the next command immediately.
     'npm run build & rm -rf /',
     'npm run build &rm -rf /',
     'npm run build & sudo x &',
@@ -92,7 +92,7 @@ describe('ruleMatches — safety rule 1: a wildcard never swallows a second comm
   it('a trailing && or a second & is still a second command', () => {
     expect(ruleMatches(grant('npm run*'), 'npm run dev &&')).toBe(false);
     expect(ruleMatches(grant('npm run*'), 'npm run dev & &')).toBe(false);
-    // The exact shape the review reproduced against a remembered "git status" grant.
+    // Against a remembered "git status" grant.
     expect(ruleMatches(grant('git status*'), 'git status & rm -rf ~')).toBe(false);
   });
 
@@ -142,8 +142,7 @@ describe('ruleMatches — chains, wildcard boundaries and code-running grants st
     ({ tool: 'Bash', pattern, action: 'allow', match: 'glob' });
 
   it('an operator stored inside the pattern no longer lets it cover a chain', () => {
-    // `cd src;ls` used to store the grant `cd src;ls*`, and an operator the pattern
-    // itself carried was exempt from rule 1.
+    // An operator inside the remembered pattern itself must not exempt the command.
     expect(ruleMatches(grant('cd src;ls*'), 'cd src;ls; rm -rf ~')).toBe(false);
     expect(ruleMatches(grant('echo $(date)*'), 'echo $(date) $(rm -rf ~)')).toBe(false);
   });

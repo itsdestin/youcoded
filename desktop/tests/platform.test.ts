@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-// platform.ts sets window.__PLATFORM__ once on import from
-// synchronously-available signals (location.protocol, window.claude).
-// Packaged Electron on Windows loads the renderer via `win.loadFile()`,
-// so location.protocol is 'file:' — the same as Android's WebView.
-// The detection must prefer the window.claude signal (injected by the
-// Electron preload) over the protocol check, otherwise packaged desktop
-// is mis-tagged as Android.
+// Packaged desktop on Windows loads via loadFile(), so location.protocol is 'file:' like Android's
+// WebView: the preload's window.claude signal must win over the protocol check.
 
 async function runBootstrap(): Promise<string | undefined> {
   vi.resetModules();
@@ -68,13 +63,13 @@ describe('getCapabilities', () => {
 
   test('a screen that has heard nothing from its host gets the conservative set', async () => {
     const { getCapabilities } = await load();
-    expect(getCapabilities()).toMatchObject({ nativeWindows: false, openInOs: false, nativeSessions: false, terminalTransport: 'text' });
+    expect(getCapabilities()).toMatchObject({ nativeWindows: false, openInOs: false, nativeSessions: false });
   });
 
   test('reads what the host said, on every call (the answer can change when the screen reconnects elsewhere)', async () => {
     const { getCapabilities } = await load();
-    (window as any).claude = { capabilities: { openInOs: true, terminalTransport: 'raw-bytes' } };
-    expect(getCapabilities()).toMatchObject({ openInOs: true, terminalTransport: 'raw-bytes', nativeWindows: false });
+    (window as any).claude = { capabilities: { openInOs: true } };
+    expect(getCapabilities()).toMatchObject({ openInOs: true, nativeWindows: false });
     (window as any).claude = { capabilities: { openInOs: false } };
     expect(getCapabilities().openInOs).toBe(false);
   });

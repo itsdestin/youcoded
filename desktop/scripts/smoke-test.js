@@ -1,10 +1,6 @@
 /**
- * Smoke test — launches the production Electron build and verifies the
- * renderer actually mounts (i.e. #root has children). Exits 0 on success,
- * 1 on failure. Used in CI to catch white-screen crashes before release.
- *
- * Usage:  node scripts/smoke-test.js [path-to-unpacked-dir]
- *         Defaults to release/win-unpacked (or platform equivalent).
+ * Launches the built app and checks the window drew something; exit 1 if not.
+ * Usage: node scripts/smoke-test.js [unpacked-dir]
  */
 
 const { execFile } = require('child_process');
@@ -52,10 +48,7 @@ function findExecutable(unpackedDir) {
     if (apps.length) return path.join(unpackedDir, apps[0], 'Contents', 'MacOS', apps[0].replace('.app', ''));
     return null;
   }
-  // Linux: look for the main executable (lowercase name, no extension).
-  // Exclude Electron's bundled helpers (chrome-sandbox, chrome_crashpad_handler)
-  // which also match "extensionless + executable" but are NOT the app entrypoint.
-  // Launching chrome-sandbox directly aborts with "setuid sandbox API version" errors.
+  // Skip chrome-sandbox and the crash handler: they also look like the app's executable.
   const HELPER_BINARIES = new Set(['chrome-sandbox', 'chrome_crashpad_handler']);
   const bins = fs.readdirSync(unpackedDir).filter(f => {
     if (HELPER_BINARIES.has(f)) return false;
@@ -133,10 +126,8 @@ async function main() {
         return;
       }
 
-      // The app's own answer (src/main/smoke-probe.ts), printed only under
-      // YOUCODED_SMOKE_TEST=1. WHY not ordinary log lines: this used to wait for
-      // "Hooks installed" + "RemoteServer", which a refactor silently moved and
-      // which never proved the window drew anything. Pinned by smoke-probe.test.ts.
+      // The app's own answer (src/main/smoke-probe.ts), not log lines, which can move and prove nothing.
+      // Pinned by smoke-probe.test.ts.
       if (combined.includes(SMOKE_BLANK)) {
         clearInterval(checkInterval);
         console.error('SMOKE TEST FAIL: The main window stayed blank (nothing rendered)');

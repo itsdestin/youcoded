@@ -14,19 +14,14 @@ export interface SessionMeasurement {
 export interface PackInput {
   sessions: readonly SessionMeasurement[];
   activeId: string | null;
-  /** The room the strip's CONTENT box has for its children — the wrapper's
-   *  width minus the strip's own padding (SessionStrip's stripBudget). Until
-   *  2026-09-03 the wrapper's full width was passed, so a full row was packed
-   *  12px too wide and the active pill (the one flex item allowed to shrink)
-   *  absorbed it: its name rendered 25px narrower than the packer had
-   *  reserved, and a drag — judged against the reserved widths — moved every
-   *  dot 25px too far, which snapped back on release. */
+  /** The room in the strip's CONTENT box: the wrapper's width minus the strip's
+   *  padding (SessionStrip's stripBudget). Too wide here shrinks the active pill
+   *  and throws drag geometry off. */
   budget: number;
   gap: number;
   triggerWidth: number;
-  /** Width of the "+N" overflow chip (with its margin), reserved only when
-   *  something overflows — the same squeeze as above, from the other tail
-   *  element the packer did not know about. Default 0 keeps the pure tests. */
+  /** Width of the "+N" overflow chip (with margin), reserved only when something
+   *  overflows. Default 0 keeps the pure tests. */
   overflowChipWidth?: number;
 }
 

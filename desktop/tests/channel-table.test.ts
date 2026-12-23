@@ -1,8 +1,6 @@
-// The channel table (one-core R2): an entry placed in it is served by BOTH doors, the desktop's
-// ipcMain and the phone's RemoteServer, from the same handler and the same policy.
-//
-// The mechanism, pinned with test-only names (`test:*`) that the file adds to the table and
-// removes again. What each REAL family answers is pinned by channel-table-families.test.ts.
+// The channel table: an entry placed in it is served by BOTH doors (desktop ipcMain and the phone's
+// RemoteServer) from the same handler and policy. The mechanism is pinned with `test:*` names added
+// and removed here; real families are pinned by channel-table-families.test.ts.
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { EventEmitter } from 'node:events';
 
@@ -146,13 +144,12 @@ describe('a table entry is served by both doors', () => {
 
   it('a throwing handler rejects on Electron and answers {ok:false,error} on the phone', async () => {
     await expect(Promise.resolve().then(() => overIpc('test:throws', {}))).rejects.toThrow('boom from the handler');
-    // WHY the flag (2026-09-30 one-core R3-2): it is what lets the phone's page reject this reply
-    // for ANY channel; without it the caller would receive a failure object as if it were data.
+    // WHY the flag: it lets the phone's page reject this reply for ANY channel; without it the
+    // caller would receive a failure object as if it were data.
     expect(await overRemote('test:throws', {})).toEqual({ ok: false, error: 'boom from the handler', [TABLE_ERROR_FLAG]: true });
   });
 
-  // WHY (2026-09-30 one-core R3-7, R3-6 review): the old phone cases answered String(err) for a thrown non-Error;
-  // the table had begun to say a generic sentence instead, hiding what a library threw.
+  // A generic sentence instead would hide what a library threw.
   it('a handler that throws a bare string still tells the phone what was thrown', async () => {
     expect(await overRemote('test:throws-string', {})).toEqual({ ok: false, error: 'a library threw a bare string', [TABLE_ERROR_FLAG]: true });
   });

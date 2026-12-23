@@ -66,7 +66,7 @@ describe('native queued message — Edit puts it back in the message box', () =>
   });
 });
 
-// A queue action the computer would not confirm: its own words never reach the screen (waiting-notice, review A5).
+// An action the computer does not confirm never puts the computer's own words on screen.
 describe('Claude Code queued message — an action the computer does not confirm', () => {
   afterEach(() => { delete (window as any).claude; clearChatNotice('s9'); vi.restoreAllMocks(); });
 

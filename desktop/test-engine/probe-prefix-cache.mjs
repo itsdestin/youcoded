@@ -1,40 +1,11 @@
-// test-engine/probe-prefix-cache.mjs — measures whether llama-server reuses
-// a shared KV cache when consecutive requests share an identical long system
-// prefix (spec §4 KV-cache discipline; plan 1a "specialists" fan-out). NOT a
-// unit test: run against a live llama-server.
-//
-// Two runs, both against one already-loaded model:
-//   (a) two requests sharing an IDENTICAL ~2,000-token system prefix, with
-//       different user turns, sent sequentially
-//   (b) two requests with FULLY DISTINCT ~2,000-token system prefixes (no
-//       shared prefix at all), sent sequentially
-// For each request this reads prefill time from the llama-server completion
-// payload (`timings.prompt_ms`); if a build ever omits that field, it falls
-// back to wall-clocking the full non-streaming round-trip — an UPPER BOUND on
-// prefill (includes the small generation), good enough for the <50% comparison.
-//
-// Verdict: prefix reuse is proven if run (a)'s SECOND request prefills
-// materially faster than run (b)'s SECOND request — "materially faster"
-// meaning (a)'s second prefill is under 50% of (b)'s second prefill. Both
-// runs' second request is the one that matters: it's the one that could
-// have reused a cached prefix from the request immediately before it.
-//
-// Follows the probe-tools.mjs / probe-parallel.mjs convention: this script
-// does NOT spawn a server. Launch one yourself first, matching
-// engine-supervisor.ts's real router-mode spawn (engine-supervisor.ts, the spawn()):
-//
-//   llama-server --host 127.0.0.1 --port 8199 --no-webui --jinja \
-//     --models-dir <cacheDir> --models-max 2 --spec-default --cache-type-k q8_0 \
-//     --models-preset <models.ini>
-//
-// Usage: node test-engine/probe-prefix-cache.mjs <baseURL> <modelId>
+// Is a shared ~2,000-token prefix reused across sequential requests? Proven if the second shared
+// request prefills in under half the time of the second unshared one. Launch llama-server first
+// (engine-supervisor.ts's spawn shape).
+//   node test-engine/probe-prefix-cache.mjs <baseURL> <modelId>
 const [base, model] = process.argv.slice(2);
 if (!base || !model) { console.error('usage: probe-prefix-cache.mjs <baseURL> <modelId>'); process.exit(2); }
 
-// ~2,000-token filler prefix built from a fixed sentence repeated enough times
-// to clear the target under a rough ~33-tokens-per-sentence estimate for this
-// wording; the script prints the server-reported actual `prompt_n` for the
-// ground truth rather than trusting the estimate.
+// The token estimate is rough; the server's prompt_n is the truth.
 function buildPrefix(seed, approxTokens = 2000) {
   const sentence = `Seed ${seed}: the quarterly engineering review covers parallel workstream coordination, specialist dispatch discipline, and prefix-sharing across sequential child-style requests handled by the router. `;
   const tokensPerSentence = 33;

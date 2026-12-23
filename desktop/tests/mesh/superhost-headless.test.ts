@@ -104,7 +104,7 @@ describe('pairing a box with no screen', () => {
     await screen.createSet(); await screen.openRelay(); await until(() => screen.status().relay === 'ready', 'screen on relay');
     const { code } = await screen.openPairingViaRelay();
     const out: string[] = [];
-    const paired = pairWithoutScreen(serviceTarget(box), typist(['not a code', code], out), patient);
+    const paired = pairWithoutScreen(serviceTarget(box), typist(['not a code', code, 'yes'], out), patient);
     await until(() => !!screen.pairingPrompt(), 'the screen device asks "Add this device?"');
     const shown = screen.pairingPrompt()!;
     await until(() => out.some((l) => l.startsWith('Matching number:')), 'the box shows its number');
@@ -133,6 +133,19 @@ describe('pairing a box with no screen', () => {
     expect(await pairWithoutScreen(serviceTarget(await mk('Empty')), typist([], []))).toBe('cancelled');
   });
 
+  it('the box adds itself only after the number is confirmed at the box too: anything but yes leaves it outside', async () => {
+    relay = await new FakeRelay().ready();
+    const screen = await mk('Desktop'); const box = await mk('Pi', true);
+    await screen.createSet(); await screen.openRelay(); await until(() => screen.status().relay === 'ready', 'screen on relay');
+    const { code } = await screen.openPairingViaRelay();
+    const r = pairWithoutScreen(serviceTarget(box), typist([code, 'no'], []), patient);
+    await until(() => !!screen.pairingPrompt(), 'prompt');
+    await screen.hostPairingDecide(screen.pairingPrompt()!.conn, true);
+    expect(await r).toBe('cancelled');
+    expect(box.status().inSet).toBe(false);
+    expect(screen.status().rosterCount).toBe(1);
+  });
+
   it('the local socket answers only status / join / join-status / make-super-host / quit, is private to the owner, and carries a pairing end to end', async () => {
     relay = await new FakeRelay().ready();
     const screen = await mk('Desktop'); const box = await mk('Pi', true);
@@ -146,7 +159,7 @@ describe('pairing a box with no screen', () => {
     expect((await t.join('short')).error).toBe('invalid-code');
     const { code } = await screen.openPairingViaRelay();
     const out: string[] = [];
-    const r = pairWithoutScreen(t, typist([code], out), patient);
+    const r = pairWithoutScreen(t, typist([code, 'yes'], out), patient);
     await until(() => !!screen.pairingPrompt(), 'prompt');
     await screen.hostPairingDecide(screen.pairingPrompt()!.conn, true);
     expect(await r).toBe('paired');
@@ -227,7 +240,7 @@ describe('pairing a box with no screen', () => {
       const w = await world(); const m = machine();
       const { code } = await w.screen.openPairingViaRelay();
       const out: string[] = [];
-      const done = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code], out));
+      const done = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code, 'yes'], out));
       await approve(w.screen);
       expect(await done).toBe(0);
       expect(w.counts()).toEqual({ quits: 1, starts: 1 });                       // our own copy steps aside for the unit
@@ -249,7 +262,7 @@ describe('pairing a box with no screen', () => {
       const { code } = await w.screen.openPairingViaRelay();
       const refused = async (cmd: string, args: string[]) => (cmd === 'loginctl' && args[0] === 'enable-linger' ? { code: 1, out: '' } : m.run(cmd, args));
       const o1: string[] = [];
-      const done = runCli(['setup'], { ...w.cli, run: refused, startBackend: w.start }, typist([code], o1));
+      const done = runCli(['setup'], { ...w.cli, run: refused, startBackend: w.start }, typist([code, 'yes'], o1));
       await approve(w.screen);
       expect(await done).toBe(0);
       expect(o1).toContain('To do it later, run: loginctl enable-linger u');
@@ -263,7 +276,7 @@ describe('pairing a box with no screen', () => {
     it('running it again on a set-up box starts nothing new, pairs nothing and still ends done', async () => {
       const w = await world(); const m = machine({ linger: 'yes' });
       const { code } = await w.screen.openPairingViaRelay();
-      const first = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code], []));
+      const first = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code, 'yes'], []));
       await approve(w.screen); expect(await first).toBe(0);
       await w.open();                                                             // the unit has started it, as systemd would
       const before = w.counts(); const out: string[] = [];
@@ -276,7 +289,7 @@ describe('pairing a box with no screen', () => {
     it('when systemctl cannot enable the unit it says so with the exact command and exits 1', async () => {
       const w = await world(); const m = machine({ enableCode: 1 });
       const { code } = await w.screen.openPairingViaRelay(); const out: string[] = [];
-      const done = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code], out));
+      const done = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code, 'yes'], out));
       await approve(w.screen);
       expect(await done).toBe(1);
       expect(out).toContain('It could not be set to start at login, so the super-host is off.');
@@ -312,6 +325,7 @@ describe('pairing a box with no screen', () => {
         status: async () => { if (!up) throw new Error('superhost-not-running'); return { inSet: true, alone: true, keeper: false, canPair: true, deviceId: 'x', ...o.status }; },
         join: async () => o.join ?? { ok: false, error: 'could-not-join' },
         joinStatus: async () => ({ stage: 'idle', done: false }),
+        joinDecide: async () => {},
         makeSuperHost: async () => ({ ok: true }),
         claude: async () => ({ refusal: o.claude ?? null }),
         quit: async () => { seen.quits++; up = false; return { ok: true }; },

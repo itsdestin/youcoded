@@ -1,9 +1,5 @@
-// Pins which marketplace values the installer treats as YouCoded's own repo.
-// WHY: the retirement of the archived youcoded-core plugin drops the legacy
-// 'youcoded-core' marketplace value; normal entries ('youcoded', upstream
-// 'anthropic', or unset) must resolve exactly as before. getCacheRepoName,
-// getMarketplaceRepo and isOwnMarketplace share one rule, and the exported
-// marketplaceCacheDir exposes the cache-repo half of it.
+// Which marketplace values the installer treats as YouCoded's own repo ('youcoded', upstream
+// 'anthropic', or unset). getCacheRepoName, getMarketplaceRepo and isOwnMarketplace share one rule.
 import { describe, it, expect } from 'vitest';
 import path from 'node:path';
 import { marketplaceCacheDir } from '../src/main/plugin-installer';

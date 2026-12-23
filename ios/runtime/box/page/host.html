@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- host.html — the hidden page that holds "the box" (host-worker.mjs). It draws nothing: the box runs on a
+     background thread, and this page only starts that thread and passes its few status lines to the app
+     (the app reads lines that start with "BOX " from the page's log). -->
+<meta charset="utf-8">
+<title>box</title>
+<script type="module">
+const say = (o) => { const line = 'BOX ' + JSON.stringify(o); console.log(line); try { window.webkit.messageHandlers.box.postMessage(line); } catch { /* not in the app (desk test) */ } };
+window.onerror = (m, s, l) => say({ pageError: String(m), at: `${s}:${l}` });
+window.onunhandledrejection = (e) => say({ pageRejection: String(e.reason && e.reason.message || e.reason) });
+const w = new Worker('host-worker.mjs' + location.search, { type: 'module' });
+w.onmessage = (e) => say(e.data);
+w.onerror = (e) => say({ failed: String(e.message || e), at: `${e.filename}:${e.lineno}` });
+say({ page: true, isolated: self.crossOriginIsolated === true });
+</script>

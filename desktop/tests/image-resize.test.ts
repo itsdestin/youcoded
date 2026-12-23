@@ -11,13 +11,8 @@ import { IMAGE_LIMITS_DEFAULT } from '../src/main/harness/capability-profile';
 import { writeRealPng, webpVp8Header, pngHeader } from './helpers/image-fixtures';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 
-/** Writing, decoding, box-filtering and re-encoding an 18-MP PNG in pure JS — CPU work, so it is
- *  budgeted in CPU time, not wall time (test-suite-hygiene.md "Never assert on wall-clock time").
- *  WHY 15 s of CPU: 3× measured, floored at 15 s. The built worker resized the larger 51-MP
- *  incident size (2904×17528 → 1221×7372) in 1.87 s flat / 3.11 s noise (2026-10-07, Linux).
- *  WHY not wall time any more (2026-10-14): alone this test took 2.7 s at load 56, but in the full
- *  suite at load 25-67 on 32 threads it passed its 15 s WALL limit with nothing regressed — the
- *  wall clock measured the machine. The wide wall limit below only catches a hang. */
+/** An 18-MP PNG round trip in pure JS is CPU work, so it is budgeted in CPU time (test-suite-hygiene.md): under load
+ *  wall time measures the machine. 15 s is far above the measured cost; the wall limit only catches a hang. */
 const REAL_PNG_CPU_BUDGET_MS = 15_000;
 
 describe('boxDownscale averages the source block of every destination pixel, channel by channel', () => {

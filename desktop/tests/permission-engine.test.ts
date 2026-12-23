@@ -97,12 +97,8 @@ describe('decidePermission', () => {
     expect(d.denyListed).toBe(false);
   });
 
-  // Task 6 — the Task tool's mode-baseline decision, PINNED (not an accident,
-  // per rulesForMode's own comment): under 'ask', the Task call itself is the
-  // one moment the user consents to the whole delegated envelope, so it must
-  // NOT be in the always-allow baseline. Under auto-edit/full-auto, delegating
-  // grants a specialist nothing beyond what those modes already grant the
-  // parent directly, so Task is allowed with no extra ask.
+  // Under 'ask', the Task call is the one moment the user consents to the delegated envelope, so Task is
+  // not in the always-allow baseline; auto-edit and full-auto grant nothing extra by delegating.
   it('Task asks under ask mode (the ask IS the envelope-consent moment)', () => {
     expect(decidePermission('Task', 'src', layers('ask')).action).toBe('ask');
   });
@@ -111,12 +107,8 @@ describe('decidePermission', () => {
     expect(decidePermission('Task', 'src', layers('full-auto')).action).toBe('allow');
   });
 
-  // D1 (2026-08-26) — the walk-away autonomy above was granted for BUILT-IN
-  // helpers, whose behaviour ships with the app. It was silently covering
-  // file-defined helpers too, because the baseline Task rule carries no
-  // pattern: in auto-edit no consent card rendered at all, which bypassed both
-  // halves of the plan-1c hire-grant design at once. A file-defined hire's
-  // subject contains ':file:' (tools/task.ts) and a built-in's never does.
+  // The walk-away allowance is for BUILT-IN helpers only. A file-defined one's subject contains ':file:'
+  // (tools/task.ts) and must still ask.
   it('auto-edit: a BUILT-IN hire still runs with no ask (unchanged)', () => {
     expect(decidePermission('Task', 'read-write:/proj', layers('auto-edit')).action).toBe('allow');
   });
@@ -136,16 +128,8 @@ describe('decidePermission', () => {
       .toBe('allow');
   });
 
-  // Task 6 review fix 4: the Task tool's consent key is now CHARTER-SCOPED
-  // (`${charter}:${work_dir}`, tools/task.ts's permissionSubject) precisely so
-  // a remembered "Always allow" earned by a read-only specialist can never
-  // silently cover a read-write one at the same path — the charter is the
-  // unit of envelope consent (spec §5). subjectMatches does exact/glob text
-  // matching with no charter-awareness of its own, so this is a property of
-  // the SUBJECT SHAPE, not of decidePermission's logic — proving it here
-  // (rather than only where the subject is built) pins that the two stay in
-  // sync: if a future change made the two charters share a prefix or dropped
-  // the charter from one side, this is what would catch it.
+  // Consent is keyed `${charter}:${work_dir}`, so an "Always allow" for a read-only specialist cannot
+  // cover a read-write one. subjectMatches knows nothing of charters; this holds the subject shape.
   it("a remembered rule scoped to 'read-only:/proj' does NOT match a 'read-write:/proj' subject — a standing grant never crosses charters", () => {
     const d = decidePermission('Task', 'read-write:/proj',
       layers('ask', [{ tool: 'Task', pattern: 'read-only:/proj', action: 'allow' }]));
@@ -188,9 +172,7 @@ describe('decidePermission with the matcher safety rules', () => {
   });
 });
 
-// Product decision (doc-comments follow-up, 2026-09-27): the assistant asks
-// before changing comments ONLY on Word/Excel files, and never asks for
-// plain-text/markdown/code comments or for reading comments at all.
+// The assistant asks before changing comments only on Word/Excel files, never for text files or reads.
 describe('doc-comments tools follow the same tier Edit/Write already have, per mode', () => {
   const MUTATIONS = ['ReplyToComment', 'ResolveComment', 'ReopenComment', 'AddComment', 'MoveComment'] as const;
 

@@ -1,10 +1,6 @@
-// U11 — switching a native chat to a model it no longer fits.
-//
-// Destin (2026-09-23): "fine if we block, but it should be a popup with a
-// 'summarize and switch' button or an x/esc button." These pin the backend half:
-// a fitting chat switches exactly as before; an overfull one changes NOTHING
-// until the user chooses Summarize and switch; that summary runs on the CURRENT
-// model but is sized for the new one; every failure stays on the current model.
+// Switching a native chat to a model it no longer fits: a fitting chat just switches; an overfull
+// one changes NOTHING until the user chooses Summarize and switch. That summary runs on the CURRENT
+// model but is sized for the new one, and every failure stays on the current model.
 import { describe, it, expect, vi } from 'vitest';
 import { NativeSessionHost } from '../src/main/harness/native-session-host';
 import { makeSession, scriptModel, FAKE_SUMMARY } from './helpers/harness-fakes';
@@ -17,13 +13,13 @@ describe('HarnessSession.fitForWindow', () => {
 
   it('a chat well inside the new window fits', () => {
     const s = makeSession({ contextLength: 200_000 });
-    (s as any).history = long(2);
+    (s as any).modelHistory.messages = long(2);
     expect(s.fitForWindow(128_000)).toBe('fits');
   });
 
   it('a chat past the new window\'s trigger needs a summary first', () => {
     const s = makeSession({ contextLength: 200_000 });
-    (s as any).history = long(40);   // ~40k tokens
+    (s as any).modelHistory.messages = long(40);   // ~40k tokens
     expect(s.fitForWindow(32_768)).toBe('needs-summary');
   });
 
@@ -34,7 +30,7 @@ describe('HarnessSession.fitForWindow', () => {
 
   it('an unknown window never blocks (it would otherwise be guessed as 32k)', () => {
     const s = makeSession({ contextLength: 200_000 });
-    (s as any).history = long(40);
+    (s as any).modelHistory.messages = long(40);
     expect(s.fitForWindow(null)).toBe('fits');
   });
 
@@ -76,7 +72,7 @@ function fakeHost(fit: 'fits' | 'needs-summary' | 'too-small', compactResult: an
   const host: any = {
     entryReady: (NativeSessionHost.prototype as any).entryReady,
     live: new Map([['s', entry]]),
-    contextModeFor: new Map(),
+    settings: { contextMode: () => undefined },
     resolveContextAndProfile: vi.fn(async () => ({ contextLength: 32_768 })),
     compact: vi.fn(async () => compactResult),
     setBinding: vi.fn(async () => true),
@@ -139,12 +135,12 @@ it('Summarize and switch says a compaction began, on the same push every screen 
   const host: any = {
     entryReady: (NativeSessionHost.prototype as any).entryReady,
     live: new Map([['s', entry]]),
-    contextModeFor: new Map(),
+    settings: { contextMode: () => undefined },
     resolveContextAndProfile: vi.fn(async () => ({ contextLength: 32_768 })),
     setBinding: vi.fn(async () => true),
-    publishAcceptedHistory: vi.fn(),
+    history: { publish: vi.fn() },
     emit: (name: string, payload: any) => emitted.push([name, payload]),
-    pendingDeliveryParents: new Set(), pendingHostNotices: new Map(),
+    deliveries: { hasWaiting: () => false, kickIdle: vi.fn() },
   };
   host.compact = NativeSessionHost.prototype.compact.bind(host);
   const result = await NativeSessionHost.prototype.switchModel.call(host, 's', { providerId: 'p', modelId: 'small' }, true);
@@ -152,9 +148,8 @@ it('Summarize and switch says a compaction began, on the same push every screen 
   expect(emitted).toContainEqual(['compaction', { sessionId: 's', phase: 'start', id: expect.any(String), startedAt: expect.any(Number) }]);
 });
 
-// Merge with the skill repeat guard (master, 2026-09-23): a summary retires the
-// skill's body, so the guard must forget it — or the model is told a skill it
-// no longer has is "already loaded".
+// A summary retires a loaded skill's body, so the repeat guard must forget it, or the model is told
+// a skill it no longer has is "already loaded".
 it('a committed summary forgets which skills were loaded', async () => {
   const s = makeSession({ contextLength: 200_000, model: scriptModel([{ text: FAKE_SUMMARY }]) });
   s.seedHistory(Array.from({ length: 40 }, (_, i) => ([

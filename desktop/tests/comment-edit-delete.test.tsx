@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-// Edit/delete build (E-1..E-6, docs/archive/design/2026-09-24-doc-comments/
-// doc-comments.edit-delete.questions.answers.json): CommentCard's and
-// HighlightHoverCard's own Edit/Delete icons, inline editor and inline
-// delete-confirm (components/comments/CommentActions.tsx, shared by both).
-// Store-level editComment/editReply/deleteComment/deleteReply are pinned
-// separately in use-doc-comments.test.tsx; these pin the UI that drives them.
+// Edit/delete on CommentCard and HighlightHoverCard (shared CommentActions.tsx). The store's edit/delete
+// functions are pinned in use-doc-comments.test.tsx; these pin the UI.
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
@@ -139,9 +135,7 @@ describe('CommentCard — Edit/Delete icons next to the Resolve toggle (E-1)', (
     expect(document.activeElement).toBe(box);
   });
 
-  // Destin, 2026-09-28: Cancel/Save move inside the field's own border,
-  // bottom-right — one bordered box, not a border on the textarea plus a
-  // separate row below it.
+  // One bordered box, with Cancel/Save inside it at bottom-right.
   it('Cancel and Save sit INSIDE the same bordered box as the edit textarea, not below it', () => {
     render(
       <CommentCard
@@ -351,17 +345,9 @@ describe('HighlightHoverCard — Edit/Delete icons (E-1, "code/xlsx surfaces reu
   });
 });
 
-// Cursor flicker fix (Destin, dev instance: "cursor seems to flicker/stutter
-// when hovering between/across the different buttons" — Resolve/Edit/Delete).
-// Root cause: a bare <button>'s UA stylesheet sets `cursor: default`, which
-// BREAKS inheritance rather than falling back to it — so it never picked up
-// the card background's `cursor-pointer`. The tiny gap-0.5 slivers between
-// the tightly-packed icons stayed on the inherited pointer, and every button/
-// gap crossing flipped the OS cursor glyph. jsdom applies neither Tailwind's
-// stylesheet nor the browser's UA defaults (see unselectable-chrome.test.ts's
-// own WHY), so this pins the CLASS NAME half of the fix — every button and
-// every gap-only <div> in the row carries an explicit `cursor-pointer`, which
-// cannot disagree with anything else regardless of what an ancestor does.
+// One cursor across Resolve/Edit/Delete: a bare <button> gets the UA's `cursor: default`, which breaks
+// inheritance from the card's `cursor-pointer` and makes the cursor flicker across gaps. jsdom applies no
+// stylesheet, so this pins the class on every button and gap-only <div>.
 describe('Resolve/Edit/Delete row — one cursor, no dead gaps (hover flicker fix)', () => {
   it("CommentCard's top-right row: Edit, Delete, Resolve and both wrapping gaps are all cursor-pointer", () => {
     render(
@@ -424,11 +410,8 @@ describe('Resolve/Edit/Delete row — one cursor, no dead gaps (hover flicker fi
     expect(editBtn.parentElement?.parentElement?.className).toContain('cursor-pointer');
   });
 
-  // Companion check, not the cursor fix itself: a docComments:changed push
-  // landing mid-hover (same id, fresh object — CommentCard.tsx's own
-  // `editingDraft` WHY describes exactly this shape) must not tear down and
-  // recreate the row's buttons, or a hover mid-sweep would re-trigger the
-  // opacity-reveal transition and read as another stutter.
+  // A docComments:changed push mid-hover (same id, fresh object) must not recreate the row's buttons, or the
+  // opacity reveal replays.
   it('a same-id comment refresh mid-hover keeps the same Edit/Delete/Resolve DOM nodes', () => {
     const c1 = baseComment();
     const { rerender } = render(
@@ -452,12 +435,8 @@ describe('Resolve/Edit/Delete row — one cursor, no dead gaps (hover flicker fi
   });
 });
 
-// Restyle round (Destin, 2026-09-28, reviewing the dev instance screenshot):
-// edit mode now matches CommentComposer's styling (Save filled like the send
-// arrow), hides the row's other controls behind a single "Editing" pill, and
-// swaps Save for Delete once the box is emptied. CommentCard and
-// HighlightHoverCard share every bit of this through CommentActions.tsx's
-// InlineEditField + CommentRowActions/EditingPill, so both are pinned here.
+// Edit mode matches CommentComposer's styling, hides the row's other controls behind an "Editing" pill and
+// swaps Save for Delete once the box is emptied. Both cards share InlineEditField and CommentRowActions.
 describe('CommentCard — while editing: hide reply box + delete/resolve, show the "Editing" pill (asks 2-3)', () => {
   it('editing a comment hides its own Delete AND Resolve, replacing both (and Edit) with the "Editing" pill', () => {
     render(

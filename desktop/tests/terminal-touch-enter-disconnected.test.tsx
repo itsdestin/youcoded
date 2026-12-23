@@ -1,16 +1,9 @@
 // @vitest-environment jsdom
 /**
- * The terminal touch box keeps what you typed when it cannot send it.
- *
- * Error inventory 2026-09-10, false message 6. In terminal-touch mode (`minimal`), Enter
- * called `session.sendInput(...)` and then `setText('')` unconditionally. Over remote
- * access, `session:input` is a user action the shim REFUSES while the connection is down
- * (remote-shim.ts MESSAGE_KIND) — so the box cleared as if the text had been sent, and the
- * words were gone. The regular composer already asks `session.canSend()` first and says
- * "Not connected — your message is still here." This Enter path skipped that check.
+ * In terminal-touch mode, Enter must keep the text when it cannot send: the remote shim
+ * refuses session:input while disconnected.
  */
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';

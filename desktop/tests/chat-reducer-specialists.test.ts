@@ -3,12 +3,8 @@ import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { ChatState, ChatAction } from '../src/renderer/state/chat-types';
 import type { SpecialistRunView, SubagentSegment } from '../src/shared/types';
 
-// Task 11: the reducer half of "specialists". A Task card's status IS its
-// ledger record — SPECIALIST_RUN_CHANGED folds a run view onto the launching
-// card and rebuilds its Activity-trail note rows from run.notes. This file is
-// the branch's FIRST renderer specialist reducer test — several cases below
-// pin behavior that already shipped (the ask nesting/reclaim plumbing); the
-// note-rebuild and short-circuit cases are what actually drive new code.
+// The reducer half of specialists: a Task card's status IS its ledger record. SPECIALIST_RUN_CHANGED
+// folds a run view onto the launching card and rebuilds its note rows from run.notes.
 
 const SESSION = 'test-session';
 const TASK_ID = 'task-1';
@@ -23,10 +19,8 @@ function dispatch(state: ChatState, action: ChatAction): ChatState {
   return chatReducer(state, action);
 }
 
-/** Seeds a session with one Task card (the way a real Task tool-use event
- *  creates it) so SPECIALIST_RUN_CHANGED / PERMISSION_REQUEST
- *  have a card to fold onto — mirrors the real event that always precedes a
- *  ledger write (chat-reducer.ts's SPECIALIST_RUN_CHANGED comment). */
+/** Seeds a session with one Task card, so SPECIALIST_RUN_CHANGED and PERMISSION_REQUEST have a card to
+ *  fold onto (a real Task tool-use always precedes a ledger write). */
 function seedTaskCard(state: ChatState, toolUseId = TASK_ID): ChatState {
   return dispatch(state, {
     type: 'TRANSCRIPT_TOOL_USE', timestamp: 1,
@@ -109,10 +103,8 @@ describe('SPECIALIST_RUN_CHANGED — note rows from run.notes', () => {
   });
 
   it('two notes with the same timestamp and text are TWO rows', () => {
-    // Ambiguity resolved for the implementer: note segment ids are
-    // index-based (sa-note-<childId>-<i>), not timestamp-based, precisely so
-    // two notes landing in the same millisecond don't collide on id and get
-    // deduped down to one row.
+    // Note segment ids are index-based (sa-note-<childId>-<i>), so two notes in the same millisecond
+    // don't collide and get deduped to one row.
     const run = baseRun({ notes: [note('same', 500), note('same', 500)] });
     state = dispatch(state, { type: 'SPECIALIST_RUN_CHANGED', sessionId: SESSION, run });
 
@@ -153,10 +145,8 @@ describe('SPECIALIST_RUN_CHANGED — note rows from run.notes', () => {
   });
 
   it('a run view identical to the card’s current one returns the SAME state object (no churn)', () => {
-    // Models the delivery-bookkeeping cycle (claim / mark-attempted / confirm
-    // / release): the projection reaching the renderer is byte-identical
-    // across up to four ledger writes, and the reducer — not the emit path —
-    // must absorb them.
+    // One delivery cycle writes the ledger up to four times with byte-identical projections; the
+    // reducer, not the emit path, absorbs them.
     const run = baseRun({ notes: [note('only', 1)] });
     state = dispatch(state, { type: 'SPECIALIST_RUN_CHANGED', sessionId: SESSION, run });
     const settled = state;
@@ -172,11 +162,8 @@ describe('SPECIALIST_RUN_CHANGED — note rows from run.notes', () => {
   });
 
   it('replay then live: a newer live run view lands after a replayed one and wins; the replayed one re-sent afterwards does not regress or duplicate note rows', () => {
-    // The main-process replay loop is synchronous — a live event cannot land
-    // INSIDE it. This models the window right after replay completes: the
-    // replayed (older, fewer notes) run lands first, a live (newer, more
-    // notes) run lands right after and wins, and then — the case this test
-    // actually exists to pin — the stale replayed run is re-sent.
+    // The replay loop is synchronous, so a live event can only land after it: replayed (older) run,
+    // then live (newer) run, then the stale replayed one re-sent.
     const replayedRun = baseRun({ steps: 1, notes: [note('first', 100)] });
     const liveRun = baseRun({ steps: 3, notes: [note('first', 100), note('second', 200)] });
 
@@ -187,14 +174,8 @@ describe('SPECIALIST_RUN_CHANGED — note rows from run.notes', () => {
     expect(card.specialistRun).toEqual(liveRun);
     expect(noteSegments(state)).toHaveLength(2);
 
-    // The stale replayed run is re-sent. It is NOT deep-equal to the card's
-    // current (live) run, so the short-circuit does not apply — per the
-    // reducer's stated contract that only fires on an exact match, this run
-    // event still applies normally (SPECIALIST_RUN_CHANGED has no notion of
-    // "older"; there is no sequence/version field on SpecialistRunView to
-    // detect staleness). What must NOT happen is losing the note row the live
-    // run already added: notes are merged by id (never replaced wholesale),
-    // so a resend that carries fewer notes cannot delete one already shown.
+    // The stale run is not deep-equal to the live one, so it applies normally (there is no version
+    // field to detect staleness). Notes are merged by id, so fewer notes cannot delete a shown row.
     state = dispatch(state, { type: 'SPECIALIST_RUN_CHANGED', sessionId: SESSION, run: replayedRun });
 
     card = state.get(SESSION)!.toolCalls.get(TASK_ID)!;
@@ -303,11 +284,8 @@ describe('SPECIALIST_RUN_CHANGED — stale pushes cannot rewind a card (ROADMAP 
   });
 
   it('the delivery-cycle short-circuit still absorbs identical pushes that differ ONLY by seq', () => {
-    // One delivery cycle (claim / mark-attempted / confirm / release) rewrites
-    // the ledger four times and projects four views. They are byte-identical
-    // apart from the stamp, so the structural comparison must ignore it — or
-    // Task 11's short-circuit would never fire again and every cycle would
-    // push four new state objects through the tree.
+    // The four views of one delivery cycle differ only by the stamp, so the structural comparison
+    // must ignore it, or each cycle pushes four new state objects through the tree.
     state = dispatch(state, {
       type: 'SPECIALIST_RUN_CHANGED', sessionId: SESSION,
       run: baseRun({ seq: 1, status: 'completed', endedAt: 2000 }),
@@ -396,13 +374,8 @@ describe('PERMISSION_REQUEST — a helper ask with no Task card', () => {
 });
 
 describe('SPECIALIST_RUN_CHANGED — a note lands WHERE it happened in the Activity trail, not at the bottom', () => {
-  // Investigation 2026-09-01 (specialist-notes-not-interleaved): the ledger
-  // always resends the FULL notes array, and reconcileNoteSegments used to
-  // APPEND every unseen note to the tail of the segment list. Live that is
-  // usually right (nothing later has arrived yet), but on a card replay —
-  // reattach, restart, a late run push — every tool row is already on the
-  // card, so a note sent mid-run showed up AFTER tool calls that happened
-  // after it. The trail is an audit log; the order has to be true.
+  // The ledger always resends the FULL notes array. On a card replay every tool row is already there,
+  // so appending unseen notes to the tail would put them after calls that happened later.
   let state: ChatState;
 
   /** A child tool-use event the way the harness stamps it — parented to the
@@ -474,12 +447,8 @@ describe('SPECIALIST_RUN_CHANGED — a note lands WHERE it happened in the Activ
     expect(trail(state)).toEqual(['tool:t1', 'note:mid', 'tool:t2']);
   });
 
-  // Review of fix/specialists-ledger-bugs (2026-09-04, F2/F6): placement used
-  // to be one-directional — a note was slotted by time among rows already on
-  // the card, but a ROW arriving after a later-stamped note was still appended
-  // below it. Reachable live: transcript events are rAF-batched (one frame),
-  // `specialists:event` is dispatched synchronously, so a child tool-use
-  // stamped in the frame before the user's note lands after it.
+  // Reachable live: transcript events are rAF-batched but `specialists:event` dispatches at once, so
+  // a child tool-use stamped before the user's note can arrive after it.
   it('a tool row stamped EARLIER than a note already on the card is inserted before that note, not appended', () => {
     state = dispatch(state, { type: 'SPECIALIST_RUN_CHANGED', sessionId: SESSION, run: baseRun({ notes: [note('mid', 200)] }) });
     state = dispatch(state, childTool('t1', 100));
@@ -536,12 +505,10 @@ describe('SPECIALIST_RUN_CHANGED — a note lands WHERE it happened in the Activ
   });
 });
 
-// ── 2026-10-22 audit B2 / B3: a RESUMED child ────────────────────────────────
-// Resuming a finished helper (Task with task_id) restarts the SAME ledger row: status running,
-// startedAt reset, endedAt cleared. The run still belongs to the ORIGINAL card, but the child's
-// live events and asks are stamped with the NEW resume-call card. Main-side assumption (see the
-// native-engine work): the run record keeps arriving with the original child id, and a resumed
-// run is recognisable by status 'running' / a later startedAt than the one the card holds.
+// ── A RESUMED child ──
+// Resuming a finished helper (Task with task_id) restarts the SAME ledger row. The run still belongs to
+// the ORIGINAL card, but its live events and asks are stamped with the NEW resume-call card. A resumed
+// run is recognisable by status 'running' and a later startedAt than the card holds.
 describe('a resumed child', () => {
   const RESUME_CALL = 'task-resume-call';
   const base = (): ChatState => {

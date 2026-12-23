@@ -14,7 +14,7 @@ class FakeWorker extends EventEmitter {
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-it('keeps project precedence and Claude context identical to synchronous discovery', () => {
+it('keeps project precedence and Claude context identical to synchronous discovery', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'session-discovery-'));
   vi.spyOn(os, 'homedir').mockReturnValue(root);
   const project = path.join(root, 'project');
@@ -24,13 +24,13 @@ it('keeps project precedence and Claude context identical to synchronous discove
     write(path.join(project, '.claude/skills/shared/SKILL.md'), '---\nname: Project\ndescription: project\n---\nProject body');
     write(path.join(project, 'CLAUDE.md'), 'Project instructions');
     const expected = createSkillCatalog(undefined, project);
-    const reply = runDiscoveryJob({ kind: 'skills', cwd: project });
+    const reply = await runDiscoveryJob({ kind: 'skills', cwd: project });
     expect(reply.ok).toBe(true);
     if (!reply.ok || !Array.isArray(reply.value)) throw new Error('expected inventory');
     const actual = createSkillCatalog(reply.value);
     expect(actual.list()).toEqual(expected.list());
     expect(actual.load('shared').body).toBe('Project body');
-    expect(runDiscoveryJob({ kind: 'claude-context', cwd: project, modelLabel: 'Model' })).toEqual({
+    expect(await runDiscoveryJob({ kind: 'claude-context', cwd: project, modelLabel: 'Model' })).toEqual({
       ok: true, value: buildClaudeCodeContext(project, 'Model'),
     });
   } finally {

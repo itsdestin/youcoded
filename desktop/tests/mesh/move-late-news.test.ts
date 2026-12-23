@@ -37,11 +37,13 @@ async function pair(host: Dev, joiner: Dev): Promise<void> {
   let toHost: Buffer[] = [J(() => joiner.svc.joinStart({ room: Buffer.from(room, 'hex'), code }))];
   let decided = false;
   for (let i = 0; i < 20 && toHost.length; i++) {
-    const toJoiner = H(() => toHost.flatMap((m) => host.svc.hostPairingMessage('c', m)));
+    const toJoiner: Buffer[] = [];
+    for (const m of toHost) toJoiner.push(...await H(() => host.svc.hostPairingMessage('c', m)));
     toHost = [];
     for (const m of toJoiner) toHost.push(...(await J(() => joiner.svc.joinMessage(m))).out);
     const p = host.svc.pairingPrompt();
     if (p && !decided) { decided = true; for (const m of await H(() => host.svc.hostPairingDecide(p.conn, true))) toHost.push(...(await J(() => joiner.svc.joinMessage(m))).out); }
+    toHost.push(...(await J(async () => joiner.svc.joinDecide(true))));
   }
   if (!joiner.svc.inSet()) throw new Error('pairing did not finish');
 }

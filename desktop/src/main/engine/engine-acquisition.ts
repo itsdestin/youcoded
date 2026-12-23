@@ -12,45 +12,32 @@ import { ENGINE_VERSION, assetUrl } from './engine-pin';
 import type { EngineBackend, EngineInstallProgress } from '../../shared/engine-types';
 import { fetchToFile, type OpenWrite } from '../download-stream';
 import { sha256Hex } from '../file-digest';
+import { atomicWriteSync } from '../atomic-write';
 
 const execFileAsync = promisify(execFile);
 
 // On Windows, `tar` MUST be the System32 bsdtar (libarchive): it reads BOTH the
 // .zip Windows engine builds AND .tar.gz. A bare `tar` on PATH can resolve to
-// Git's GNU tar, which CANNOT read zip and fails the unpack. Verified 2026-07-13.
+// Git's GNU tar, which CANNOT read zip and fails the unpack.
 function systemTar(): string {
   return process.platform === 'win32'
     ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
     : 'tar';
 }
 
-/** One compute device the pinned binary reports for THIS build, read straight
- *  off `llama-server --list-devices` and frozen into the `.complete` marker at
- *  install time (design §A2). Later code — the memory estimator, the engine
- *  card's device line — asks the marker how much graphics memory this machine
- *  has instead of spawning the engine again. */
+/** One compute device from `llama-server --list-devices`, frozen into the `.complete` marker at
+ *  install so later code need not spawn the engine to know the graphics memory. */
 export interface EngineDevice {
-  /** The engine's OWN device id, exactly as it prints it: `Vulkan0`, `CUDA0`,
-   *  `ROCm0`, `Metal0`. Kept verbatim because it is both the token `--device`
-   *  accepts and the prefix the post-install check matches on (design §A4). */
+  /** The engine's own device id (`Vulkan0`, `CUDA0`), verbatim: `--device` accepts it
+   *  and the post-install check matches on its prefix. */
   backend: string;
   name: string;
-  /** As the engine reports them. **null means "not measured"** — a device line
-   *  in a shape this parser does not recognise keeps its name and loses its
-   *  numbers, rather than being recorded as a 0 MiB pool. A zero would read
-   *  downstream as "this graphics chip has no memory", which is a claim we
-   *  never made. */
+  /** **null means "not measured"** (unrecognised line shape), never 0: a zero would
+   *  read downstream as "no memory". */
   totalMiB: number | null;
   freeMiB: number | null;
-  /** False for software renderers. llvmpipe and SwiftShader are the CPU
-   *  pretending to be a graphics card. Counting one as a GPU would tell the
-   *  user their model is running on hardware acceleration while every token is
-   *  actually being computed by the processor — and would hand the memory
-   *  estimator a pool that does not exist: forced into view on this machine,
-   *  llvmpipe reports 124406 MiB of "VRAM", which is simply system RAM.
-   *  b10665 filters CPU-type Vulkan devices out by default (it took
-   *  GGML_VK_VISIBLE_DEVICES to see one here), so this is insurance against
-   *  other machines and other builds, not a bug being papered over today. */
+  /** False for software renderers (llvmpipe, SwiftShader): they are the CPU, and report
+   *  system RAM as "VRAM". */
   isGpu: boolean;
 }
 
@@ -67,8 +54,7 @@ export interface InstalledEngine {
   backend: EngineBackend;
   binaryPath: string;   // absolute path to llama-server(.exe)
   dir: string;
-  /** From the marker. `undefined` = this install predates the device list and
-   *  has not been backfilled yet; `[]` = the engine reports no GPU at all. */
+  /** From the marker. `undefined` = not backfilled yet; `[]` = no GPU at all. */
   devices?: EngineDevice[];
   /** Why the device list is unknown, in the engine's own words. Set when
    *  `--list-devices` could not be run or read; `devices` is then `[]`, and the
@@ -84,30 +70,13 @@ interface CompleteMarker {
   devicesError?: string;
 }
 
-// `--list-devices` costs ~70 ms on this machine (measured, b10665 Vulkan). The
-// cap is for the pathological case — a wedged GPU driver blocking on device
-// enumeration — where hanging the install (or, for the lazy backfill, leaking a
-// stuck process on every status read) is the real failure.
-//
-// TWO mechanisms, because one is not enough and the gap is exactly the case
-// this exists for. execFile's own `timeout` only SIGNALS the child, and a
-// process wedged inside a driver call (or one that ignores the signal) never
-// dies — measured: a child with `trap '' TERM` left the promise unsettled past
-// 30 s, i.e. an install frozen forever with a stuck progress bar and no error.
-// So the signal is SIGKILL, which cannot be trapped, AND the whole call races a
-// hard deadline so this function returns even if the process somehow outlives
-// it (uninterruptible sleep in a kernel driver is not killable at all).
+// The cap is for a wedged GPU driver. execFile's `timeout` only signals the child, so it is
+// SIGKILL AND the call races a hard deadline (uninterruptible sleep cannot be killed).
 const LIST_DEVICES_TIMEOUT_MS = 15_000;
-// A little past the signal, so the ordinary path reports the child's own
-// failure and the race is genuinely the last resort.
+// A little past the signal, so the child's own failure is normally what gets reported.
 const LIST_DEVICES_DEADLINE_MS = LIST_DEVICES_TIMEOUT_MS + 2_000;
 
-/** The two caps above, overridable. WHY a seam: the only way to prove a wedged
- *  probe stops on its own is to let one try, and at the real numbers that test
- *  costs 15 s of every `vitest related` run on a subsystem still under active
- *  change — which is how a suite stops being run. The MECHANISM is what is
- *  under test, not the wall clock, so the test drives these down to
- *  milliseconds. Production never passes them. */
+/** Test seam: tests shrink the two caps above; production never passes them. */
 export interface DeviceProbeTimeouts { timeoutMs: number; deadlineMs: number }
 const DEFAULT_PROBE_TIMEOUTS: DeviceProbeTimeouts = {
   timeoutMs: LIST_DEVICES_TIMEOUT_MS, deadlineMs: LIST_DEVICES_DEADLINE_MS,
@@ -121,31 +90,17 @@ export class EngineInstallDeferred extends Error {
 }
 
 export class EngineAcquisition {
-  /** Installs whose device list we have already tried to backfill this process
-   *  — success OR failure — each mapped to the RUN that did it.
-   *
-   *  WHY it records failures too: `installed()` is called from `status()`,
-   *  which runs on every engine event, so a binary that cannot answer
-   *  `--list-devices` would otherwise be re-spawned dozens of times a minute.
-   *
-   *  WHY it holds the promise and not just a flag: `install()` awaits this to
-   *  guarantee a device list before it returns, and with a bare "already
-   *  claimed" flag that await would return INSTANTLY while the first run was
-   *  still in flight — handing back `devices: undefined`. Since `status()` runs
-   *  constantly, the first run is nearly always already in flight by then, so
-   *  that was the likely path rather than the exotic one. Everyone now joins
-   *  the same run. */
+  /** Backfill runs per install dir this process. Failures are kept too, or `status()` would
+   *  re-spawn a broken binary constantly. A promise, not a flag, so `install()` can await an
+   *  in-flight run. */
   private devicesBackfilled = new Map<string, Promise<void>>();
 
-  /** engineRoot = <userData>/engine — per-machine, never synced (Phase 0 §1). */
+  /** engineRoot = <userData>/engine: per-machine, never synced. */
   constructor(
     private engineRoot: string,
     private fetchImpl: typeof fetch = fetch,
-    /** Called after a lazy backfill rewrites a marker. The backfill cannot block
-     *  `status()` (it is synchronous and this spawns a process), so the fresh
-     *  device list lands a moment later — this is how the caller learns to
-     *  re-read it instead of showing "Processor only" until the next unrelated
-     *  engine event. */
+    /** Called after a lazy backfill rewrites a marker, so the caller re-reads it
+     *  instead of showing "Processor only" until another engine event. */
     private onMarkerUpdated?: () => void,
     /** Test seam only — see DeviceProbeTimeouts. */
     private probeTimeouts: DeviceProbeTimeouts = DEFAULT_PROBE_TIMEOUTS,
@@ -157,23 +112,15 @@ export class EngineAcquisition {
     return path.join(this.engineRoot, `${version}-${backend}`);
   }
 
-  /** Newest USABLE install: a dir with a .complete marker whose binary exists.
-   *  Prefers the pinned version so an old engine keeps serving while a pin
-   *  bump downloads the new one. Within the pinned version, prefers
-   *  preferBackend: after a Vulkan→CPU fallback the config records the backend
-   *  that actually BOOTED, and the leftover (installed-but-non-booting) Vulkan
-   *  dir still carries a valid .complete marker — without this preference it
-   *  could shadow the working CPU build and re-enter the crash loop. */
+  /** Newest usable install (marker + binary), preferring the pinned version. preferBackend is the
+   *  one that actually booted: a leftover non-booting dir also has a valid marker and could
+   *  shadow it. */
   installed(preferBackend?: EngineBackend): InstalledEngine | null {
     let entries: string[] = [];
     try { entries = fs.readdirSync(this.engineRoot); } catch { return null; }
     const found: InstalledEngine[] = [];
     for (const name of entries) {
-      // Never treat an in-progress unpack as an install. The marker inside
-      // `<dir>.unpacking` is real and valid for the instant before the rename,
-      // so a status() landing in that window would adopt a directory that is
-      // about to be renamed out from under it — and would now also spawn a
-      // binary out of it for the device backfill.
+      // `.unpacking` can hold a valid marker just before the rename; never adopt it.
       if (name.endsWith('.unpacking')) continue;
       const dir = path.join(this.engineRoot, name);
       try {
@@ -191,30 +138,18 @@ export class EngineAcquisition {
     let chosen: InstalledEngine | null = null;
     if (preferBackend) chosen = pinned.find((f) => f.backend === preferBackend) ?? null;
     chosen ??= pinned[0] ?? found[0] ?? null;
-    // An engine installed before this feature existed has no device list in its
-    // marker, so the memory estimator would have nothing to size a model
-    // against. Fill it in from the binary that is already on disk, once, in the
-    // background — never on the first install path (install() writes it before
-    // the directory is even renamed into place). Fire-and-forget on purpose:
-    // this method is called from the synchronous status() and must not spawn a
-    // process the caller has to wait on.
+    // Older installs have no device list: fill it in once, in the background,
+    // because the synchronous status() calls this.
     if (chosen && chosen.devices === undefined) void this.backfillDevices(chosen);
     return chosen;
   }
 
-  /** One-shot lazy fill of a pre-feature marker's device list. Rewrites the
-   *  marker in place (temp file + rename, so a crash mid-write cannot leave a
-   *  marker that `installed()` can no longer parse — which would make a working
-   *  engine look uninstalled). Never throws: a failure records the engine's own
-   *  words in `devicesError` and stops there. */
+  /** Fills a marker's device list. The write is atomic: an unparsable marker would make
+   *  a working engine look uninstalled. Never throws; failure goes in `devicesError`. */
   private backfillDevices(install: InstalledEngine, force = false): Promise<void> {
     const inFlight = this.devicesBackfilled.get(install.dir);
-    // `force` deliberately walks past the once-per-process cache. A probe that
-    // failed ONCE — a driver busy for fifteen seconds, a machine under load —
-    // otherwise writes `devicesError` into the marker permanently: nothing ever
-    // re-probes a directory that already has a `devices` key, so the post-
-    // install device check (engine-manager §A4) would refuse that build for the
-    // life of the install, quoting an error that is no longer true.
+    // `force` skips the cache: without it a one-off probe failure stays in the marker
+    // forever and the post-install device check keeps refusing the build.
     if (inFlight && !force) return inFlight;
     const run = this.runBackfill(install, force);
     this.devicesBackfilled.set(install.dir, run);
@@ -226,37 +161,19 @@ export class EngineAcquisition {
     try {
       const markerPath = path.join(install.dir, '.complete');
       const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8')) as CompleteMarker;
-      // Re-check under the read: another process (the built app alongside a dev
-      // instance shares nothing here, but a second install can) may have filled
-      // it already, and its list came from the same binary.
+      // A second install may have filled it meanwhile.
       if (marker.devices !== undefined && !force) return;
       marker.devices = probed.devices;
       if (probed.error) marker.devicesError = probed.error;
-      // A re-probe that SUCCEEDED must take the stale error away with it, or
-      // the pair keeps saying "we don't know" over a list we now have.
+      // A successful re-probe must remove the stale error.
       else delete marker.devicesError;
-      // Per-process temp name: the built app and a dev instance can hold the
-      // same engine directory, and two of them racing one fixed `<file>.tmp`
-      // makes the loser's rename throw ENOENT over a half-written marker.
-      const tmp = `${markerPath}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(marker));
-      fs.renameSync(tmp, markerPath);
+      atomicWriteSync(markerPath, JSON.stringify(marker));
     } catch { return; /* unreadable/unwritable marker → leave it alone */ }
     this.onMarkerUpdated?.();
   }
 
-  /** Remove one install from disk. Called when a freshly-installed engine turns
-   *  out not to BOOT on this machine.
-   *
-   *  WHY this has to exist: `install()` writes the `.complete` marker and renames
-   *  the directory into place BEFORE anything runs the binary, and `installed()`
-   *  prefers the pinned version over every other. So an engine that downloads and
-   *  unpacks perfectly but will not start (old GPU driver, unusual distro) SHADOWS
-   *  a working older install and takes local models down with it. That was survivable
-   *  while the only route in was a user pressing Install and reading the error; the
-   *  launch auto-update makes it unattended, so the failed install has to be undone.
-   *  Returns false if the directory could not be removed (a caller may still be
-   *  holding the binary open) — the caller decides whether that is fatal. */
+  /** Remove a freshly installed engine that will not BOOT: `installed()` prefers the pinned
+   *  version, so it would shadow a working older one. False if the dir could not be removed. */
   discard(installed: InstalledEngine): boolean {
     try {
       fs.rmSync(installed.dir, { recursive: true, force: true });
@@ -266,41 +183,24 @@ export class EngineAcquisition {
     }
   }
 
-  /** Delete every install that is not `keep`. Called only AFTER a replacement has
-   *  proven it boots — `installed()` already prefers the pinned version, so an
-   *  older engine left behind is dead weight (100-500 MB unpacked) rather than a
-   *  usable fallback. Best-effort: a dir that will not delete is skipped, never
-   *  thrown, because failing to reclaim disk must not fail an engine update. */
+  /** Delete every install but `keep`. Call only AFTER the replacement has proven it boots.
+   *  Best-effort: failing to reclaim disk must not fail an engine update. */
   pruneOthers(keep: InstalledEngine): void {
     let entries: string[] = [];
     try { entries = fs.readdirSync(this.engineRoot); } catch { return; }
     for (const name of entries) {
       const dir = path.join(this.engineRoot, name);
       if (dir === keep.dir) continue;
-      // Only touch directories that ARE installs (they carry a .complete marker).
-      // Never blind-delete siblings — the engine root also holds `.download`
-      // archives and `.unpacking` scratch that install() manages itself.
+      // Only installs (with a marker): the root also holds `.download` and
+      // `.unpacking` scratch that install() manages.
       if (!fs.existsSync(path.join(dir, '.complete'))) continue;
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort */ }
     }
   }
 
-  /** How many bytes pressing Install will really pull: the engine archive PLUS
-   *  the separate runtime archive some backends need, asked of the server
-   *  BEFORE the first byte is downloaded.
-   *
-   *  WHY it exists and why it must be known up front: at the pinned b10665 the
-   *  Windows CUDA switch is a 238 MB engine and a 373 MB CUDA runtime — 611 MB
-   *  against the 32 MB Vulkan default, nineteen times larger; Linux ROCm is
-   *  204 MB, about seven times. A progress bar that opens at "of 238 MB" and
-   *  silently doubles partway, or a confirmation that never says the number at
-   *  all, is a 611 MB surprise on someone's metered connection. Callers show
-   *  this before asking the user to commit, and `install()` uses the same sum
-   *  so the bar and the warning agree.
-   *
-   *  `totalBytes` is null when ANY part's size could not be read (a proxy that
-   *  drops Content-Length, an offline machine). Null says "we don't know" — a
-   *  partial sum shown as a whole would understate the download. */
+  /** Total bytes Install will pull (engine plus any runtime archive, hundreds of MB for CUDA),
+   *  asked before downloading so the confirmation and progress bar agree. `totalBytes` is null if
+   *  any part is unknown: a partial sum would understate it. */
   async probeDownloadSize(asset: EngineAsset): Promise<EngineDownloadSize> {
     const wanted = [asset.assetName, ...(asset.runtime ? [asset.runtime.assetName] : [])];
     const parts: { assetName: string; bytes: number | null }[] = [];
@@ -330,14 +230,8 @@ export class EngineAcquisition {
             version: ENGINE_VERSION, backend: asset.backend, binaryPath: bin, dir: finalDir,
             devices: m.devices, devicesError: m.devicesError,
           };
-          // Pressing Install on the build you already run must still leave a
-          // device list behind: the post-install check (design §A4) reads the
-          // marker either way, and waiting here is free — the user is already
-          // sitting in front of an install.
-          // Re-probe when the list is missing OR when the last probe failed:
-          // a recorded `devicesError` is the one state the post-install device
-          // check refuses on, and pressing Switch again is exactly the moment
-          // to find out whether it is still true.
+          // Re-probe when the list is missing or the last probe failed: the post-install
+          // device check reads the marker and refuses on a `devicesError`.
           if (already.devices === undefined || already.devicesError !== undefined) {
             await this.backfillDevices(already, already.devices !== undefined);
             const refreshed = this.readMarker(finalDir);
@@ -355,13 +249,8 @@ export class EngineAcquisition {
     const runtimePath = asset.runtime
       ? path.join(this.engineRoot, `${asset.runtime.assetName}.download`)
       : null;
-    // Scratch archives from an install that never finished are only removed on
-    // SUCCESS, so a failure between download and rename strands them — and with
-    // two archives a failed CUDA attempt strands 612 MB, on a disk that may
-    // have run out of room in the first place. Sweep every `.download` that is
-    // not one of the two this install is about to use, so a retry (and a pin
-    // bump, which changes every filename) reclaims the old ones while keeping
-    // the bytes it can actually resume from.
+    // Sweep stranded `.download` archives (failed installs, old pins), keeping the
+    // two this install can resume from.
     const keep = new Set([archivePath, ...(runtimePath ? [runtimePath] : [])]);
     for (const name of fs.readdirSync(this.engineRoot)) {
       if (!name.endsWith('.download')) continue;
@@ -370,9 +259,7 @@ export class EngineAcquisition {
       try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* best-effort */ }
     }
     try {
-      // Both sizes first, so the ONE progress stream can quote the real total
-      // from its very first event rather than discovering the second archive
-      // halfway through. See probeDownloadSize().
+      // Both sizes first, so progress quotes the real total from the first event.
       const planned = await this.probeDownloadSize(asset);
       onProgress({ kind: 'download', receivedBytes: 0, totalBytes: planned.totalBytes });
 
@@ -388,10 +275,7 @@ export class EngineAcquisition {
       }
 
       if (asset.runtime && runtimePath) {
-        // The second archive continues the SAME stream: its bytes are offset by
-        // the engine archive already on disk, so the bar keeps climbing instead
-        // of snapping back to zero for a second download the user was never
-        // told about.
+        // Offset by the first archive so the bar keeps climbing.
         const already = fs.statSync(archivePath).size;
         await this.download(
           assetUrl({ ...asset, assetName: asset.runtime.assetName }),
@@ -401,11 +285,7 @@ export class EngineAcquisition {
         onProgress({ kind: 'verify' });
         const runtimeHash = await sha256Hex(runtimePath);
         if (runtimeHash !== asset.runtime.sha256) {
-          // ONLY the corrupt one goes. The engine archive beside it passed its
-          // own checksum moments ago, and now that download() skips a file that
-          // is already complete, the retry genuinely reuses those bytes instead
-          // of re-fetching them — 239 MB of someone's connection that we would
-          // otherwise be throwing away to save nothing.
+          // ONLY the corrupt one goes; the retry reuses the verified engine archive.
           fs.rmSync(runtimePath, { force: true });
           throw new Error(
             `The ${asset.backend.toUpperCase()} runtime files failed their integrity check — please try installing again.`
@@ -417,13 +297,9 @@ export class EngineAcquisition {
       const partialDir = `${finalDir}.unpacking`;
       fs.rmSync(partialDir, { recursive: true, force: true });
       fs.mkdirSync(partialDir, { recursive: true });
-      // System bsdtar handles BOTH shapes: .zip (Windows builds) and .tar.gz —
-      // no unzip dependency to bundle. See systemTar() for the Windows caveat.
       await execFileAsync(systemTar(), ['-xf', archivePath, '-C', partialDir]);
-      // The runtime unpacks into the SAME directory, not a sibling: those DLLs
-      // are what the engine loads at start-up, and Windows searches the folder
-      // the .exe lives in. Anywhere else and the CUDA build dies at load on a
-      // PC without the toolkit installed.
+      // The runtime unpacks into the SAME directory: Windows loads those DLLs from the
+      // .exe's folder, and CUDA dies at load otherwise.
       if (runtimePath) await execFileAsync(systemTar(), ['-xf', runtimePath, '-C', partialDir]);
 
       const binaryPath = path.join(partialDir, asset.binaryRelPath);
@@ -434,25 +310,13 @@ export class EngineAcquisition {
       }
       if (process.platform !== 'win32') fs.chmodSync(binaryPath, 0o755);
 
-      // Ask the freshly-unpacked binary what it can actually run on, BEFORE the
-      // directory is renamed into place. Two reasons it happens here and for
-      // every backend, not just the new ones: the answer is what later tells the
-      // user how much graphics memory a model has to fit into, and running it
-      // now means the marker is complete the instant the install becomes
-      // visible — never a window where an install exists with no pool. A probe
-      // that fails does NOT fail the install (the engine may still boot fine);
-      // it records the engine's own words instead.
+      // Probe BEFORE the rename so the marker is complete the instant the install is
+      // visible. A failed probe does not fail the install.
       const probed = await listDevices(binaryPath, this.probeTimeouts);
 
-      // Marker LAST, then atomic rename into place — the only two orders that
-      // can crash mid-way both leave either no finalDir or a fully-usable one.
-      // (Killed between the probe and the rename is the same as killed during
-      // the unpack: `.unpacking` is scrubbed in the finally below and finalDir
-      // was never touched.)
-      // The last moment the swap can still be declined, with nothing yet visible.
-      // WHY a SYNCHRONOUS check right before the rename: the background update asks
-      // "is the engine in use?" here and, if not, closes its gate in the same tick,
-      // so no chat can start the old binary between the answer and the swap.
+      // Marker LAST, then atomic rename, so a crash leaves no finalDir or a usable one.
+      // beforeReveal must stay SYNCHRONOUS and right before the swap: the background update
+      // closes its gate in the same tick, so no chat can start the old binary between.
       if (opts.beforeReveal && !opts.beforeReveal()) throw new EngineInstallDeferred();
       const marker: CompleteMarker = {
         version: ENGINE_VERSION, backend: asset.backend, binaryRelPath: asset.binaryRelPath,
@@ -497,23 +361,9 @@ export class EngineAcquisition {
     } catch { return null; }
   }
 
-  /** Streaming download with Range-based resume. GitHub release assets are
-   *  redirect-served (Node fetch follows) and support Range requests.
-   *
-   *  `offsetBytes` = bytes of the SAME install already downloaded in an earlier
-   *  archive, and `plannedTotal` = the summed size of every archive, so two
-   *  downloads report as one continuous stream. `plannedTotal` null (a size we
-   *  could not read) falls back to this archive's own Content-Length plus the
-   *  offset — the bar then still only ever moves forwards, it just doesn't know
-   *  the finish line until the last archive starts.
-   *
-   *  `expectedBytes` = what the server said this archive weighs, so a file that
-   *  is ALREADY complete is left alone. Without it, resuming a finished file
-   *  asks for `Range: bytes=<size>-`, gets a 416, deletes it and re-downloads
-   *  every byte — which now costs real money: an interruption during the 373 MB
-   *  CUDA runtime leaves the 239 MB engine archive complete on disk, and the
-   *  retry would re-fetch all of it. The checksum a moment later is what proves
-   *  the kept bytes are good, so this can never install a corrupt archive. */
+  /** Streaming download with Range resume. `offsetBytes`/`plannedTotal` make several archives one
+   *  progress stream. `expectedBytes` leaves a complete file alone: resuming one gets a 416 and
+   *  re-downloads it all (the checksum still verifies kept bytes). */
   private async download(
     url: string, dest: string, onProgress: (p: EngineInstallProgress) => void,
     opts: { offsetBytes?: number; plannedTotal?: number | null; expectedBytes?: number | null } = {},
@@ -527,9 +377,6 @@ export class EngineAcquisition {
       return;
     }
 
-    // WHY shared: the Range/416/200-restart/stream-error-guard mechanics are the same
-    // for every big download (download-stream.ts). What stays HERE is the engine's own:
-    // its sentences, and one progress stream across two archives (offset + planned total).
     await fetchToFile({
       fetchImpl: this.fetchImpl, url, dest, openWrite: this.openWrite,
       errors: {
@@ -545,10 +392,7 @@ export class EngineAcquisition {
   }
 }
 
-// Software renderers: Mesa's Vulkan-on-CPU driver reports itself as
-// "llvmpipe (LLVM 22.1.6, 256 bits)", Google's as "SwiftShader Device". Matched
-// on the NAME because that is all the engine gives us — both announce
-// themselves through the Vulkan backend exactly like a real card does.
+// Software renderers present like real Vulkan cards, so only the NAME tells them apart.
 const SOFTWARE_RENDERERS = ['llvmpipe', 'swiftshader'];
 
 // `  Vulkan0: AMD Radeon 8060S Graphics (RADV STRIX_HALO) (86016 MiB, 83660 MiB free)`
@@ -559,24 +403,8 @@ const DEVICE_LINE = /^\s+(\S+):\s*(.+?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)\s*
 // honestly, drop the numbers rather than invent them.
 const DEVICE_LINE_LOOSE = /^\s+(\S+):\s*(\S.*?)\s*$/;
 
-/** Parse `llama-server --list-devices`. Returns null when the output is not a
- *  device listing at all (an error, a usage dump, an empty stream) — which is a
- *  DIFFERENT answer from "there are no devices" and must not be flattened into
- *  one. Verified against the real b10665 binary on 2026-09-05:
- *
- *      Available devices:
- *        Vulkan0: AMD Radeon 8060S Graphics (RADV STRIX_HALO) (86016 MiB, 83660 MiB free)
- *
- *  and, with only the software driver visible,
- *
- *      Available devices:
- *        Vulkan0: llvmpipe (LLVM 22.1.6, 256 bits) (124406 MiB, 80267 MiB free)
- *
- *  and, with none at all (which is also what a CPU-only build prints),
- *
- *      Available devices:
- *        (none)
- */
+/** Parse `llama-server --list-devices` ("Available devices:" then indented lines, or "(none)").
+ *  Returns null when the output is not a listing at all: NOT the same as "no devices". */
 export function parseDeviceList(output: string): EngineDevice[] | null {
   const lines = output.split(/\r?\n/);
   const headerAt = lines.findIndex((l) => /^Available devices:\s*$/.test(l));
@@ -584,15 +412,9 @@ export function parseDeviceList(output: string): EngineDevice[] | null {
   const devices: EngineDevice[] = [];
   for (const line of lines.slice(headerAt + 1)) {
     if (!line.trim()) continue;
-    // The block has no terminator of its own, so it ends at the first line that
-    // is NOT indented. Without this, any later `  note: built with RPC support`
-    // would be filed as a device — and one printed above the real card would
-    // become "the first GPU", handing the memory estimator a null pool for a
-    // machine that has 86 GB. Cheap insurance against an engine bump changing
-    // what else `--list-devices` prints.
+    // The block ends at the first unindented line; later notes must not count as devices.
     if (!/^\s/.test(line)) break;
-    // `  (none)` carries no colon, so neither pattern claims it — the empty
-    // list it implies is exactly what we return.
+    // `(none)` has no colon, so neither pattern claims it.
     const m = DEVICE_LINE.exec(line);
     if (m) {
       devices.push({
@@ -619,17 +441,8 @@ export function isGpuDeviceName(name: string): boolean {
   return !SOFTWARE_RENDERERS.some((sw) => lower.includes(sw));
 }
 
-/** The first device that is really a graphics chip — what "how much VRAM is
- *  there?" and the engine card's device line both mean. Null when the machine
- *  has none, or when the only ones it has never reported their memory. */
-export function firstGpuDevice(devices: EngineDevice[] | undefined): EngineDevice | null {
-  return devices?.find((d) => d.isGpu) ?? null;
-}
-
-/** Run the unpacked binary's `--list-devices` and read the block back.
- *  Never throws — every failure comes back as `{ devices: [], error }` carrying
- *  the engine's own words, so nothing downstream has to guess why the list is
- *  empty and nothing invents a number to fill the gap. */
+/** Run the binary's `--list-devices`. Never throws: failures return `{ devices: [], error }`
+ *  in the engine's own words. */
 async function listDevices(
   binaryPath: string, timeouts: DeviceProbeTimeouts = DEFAULT_PROBE_TIMEOUTS,
 ): Promise<{ devices: EngineDevice[]; error?: string }> {
@@ -641,18 +454,13 @@ async function listDevices(
     // beside it (the Windows CUDA runtime lands there).
     const run = execFileAsync(binaryPath, ['--list-devices'], {
       timeout: timeouts.timeoutMs,
-      // SIGKILL, not the default SIGTERM: a child stuck in a driver call — the
-      // very case the cap is for — can ignore or never receive a catchable
-      // signal, and then execFile's promise never settles at all.
+      // SIGKILL: a catchable signal may be ignored and the promise never settle.
       killSignal: 'SIGKILL',
       cwd: path.dirname(binaryPath),
       maxBuffer: 1024 * 1024,
       windowsHide: true,
     });
-    // …and even SIGKILL cannot reap a process asleep in an uninterruptible
-    // kernel call, so this function stops waiting on its own. Installing an
-    // engine must never be able to hang forever on a question that is only
-    // informational.
+    // Even SIGKILL cannot reap an uninterruptible process, so stop waiting ourselves.
     const timedOut = Symbol('list-devices-deadline');
     const r = await Promise.race([
       run,
@@ -673,8 +481,7 @@ async function listDevices(
     }
     stdout = r.stdout; stderr = r.stderr;
   } catch (e: any) {
-    // A non-zero exit or a timeout still often prints the block first; take it
-    // if it is there, and otherwise report what actually went wrong verbatim.
+    // A failed run often prints the block first; take it if there.
     stdout = String(e?.stdout ?? '');
     stderr = String(e?.stderr ?? '');
     const parsed = parseDeviceList(stdout);
@@ -697,4 +504,3 @@ async function listDevices(
     error: `llama-server --list-devices printed no device list${detail ? `: ${detail}` : ''}`,
   };
 }
-

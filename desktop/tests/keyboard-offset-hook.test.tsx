@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// Pins what the page does when the on-screen keyboard opens (hooks/useVisualViewport.ts, card #213).
-// WHY (2026-11-09): this code carries six separate phone fixes Destin signed off on a Galaxy Z Flip7 and had no test
-// that ran it. It was written BEFORE the code was split into parts, against the unsplit code, so the split is proved
-// to change nothing. Each case names the complaint it protects.
+// What the page does when the on-screen keyboard opens (hooks/useVisualViewport.ts): each case names the phone
+// complaint it protects.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useVisualViewport } from '../src/renderer/hooks/useVisualViewport';

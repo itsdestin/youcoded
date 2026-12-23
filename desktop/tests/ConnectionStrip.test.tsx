@@ -30,6 +30,15 @@ describe('the phone\'s connection band', () => {
     expect(screen.getByText('Up to date.')).toBeTruthy();
   });
 
+  it('on the phone\'s own assistant it says "Reconnecting…" without naming a computer, and never "can\'t reach your computer"', () => {
+    vi.useFakeTimers();
+    render(<ConnectionStrip sessionId="s1" conversationStatus="reconnecting" ownBackend />);
+    expect(screen.getByText('Reconnecting…')).toBeTruthy();
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(screen.getByText('Reconnecting…')).toBeTruthy();
+    expect(screen.queryByText(/computer/)).toBeNull();
+  });
+
   it('shows "Up to date." for a moment after catching up, then the slow-computer line if that still applies, else nothing', () => {
     vi.useFakeTimers();
     const { rerender, container } = render(<ConnectionStrip sessionId="s1" conversationStatus="restoring" />);

@@ -3,18 +3,9 @@ import { describe, it, expect } from 'vitest';
 import { join } from 'path';
 import { RENDERER, readStripped, assertPatternMatches } from './helpers/guard-scope';
 
-// Guard for "app chrome is not highlightable or copyable" (Destin, 2026-09-10).
-//
-// What Ctrl+A paints is decided by CSS and class names, which no DOM test sees:
-// jsdom applies neither the stylesheet nor Tailwind. So this pins the SOURCE of
-// the stylesheet half. The right-click half is pinned behaviourally in
-// components/context-menu/build-menu.test.tsx.
-//
-// WHY only globals.css here (Plan B, 2026-09-16): the class-name half — every
-// chrome root carries select-none, and both file-name buttons opt back in with
-// select-text — is the ast-grep rules chrome-root-select-none-* and
-// file-name-button-select-text. The stylesheet stays a text read: CSS is not an
-// ast-grep language in this rule set.
+// "App chrome is not highlightable or copyable". jsdom applies no CSS, so this reads the
+// stylesheet source. The class-name half is the ast-grep rules chrome-root-select-none-* and
+// file-name-button-select-text; right-click is in context-menu/build-menu.test.tsx.
 
 const read = (...parts: string[]) => readStripped(join(RENDERER, ...parts));
 
@@ -38,8 +29,8 @@ describe('globals.css: chrome is unselectable, text fields are not', () => {
 
   const BUTTON_NONE = /(^|[\s,}])button\s*\{[^}]*(?<![-\w])user-select:\s*none/;
   const FIELDS_TEXT = /textarea:focus[^{]*\{[^}]*(?<![-\w])user-select:\s*text/;
-  // A bare `textarea`/`input` selector (no :focus) re-enabling selection makes
-  // Ctrl+A paint the empty composer's placeholder, measured 2026-09-10.
+  // A bare `textarea`/`input` selector re-enabling selection makes Ctrl+A paint the empty
+  // composer's placeholder.
   const ALWAYS_ON_FIELD = /(^|[\s,{}])(textarea|input)\s*[,{]/;
 
   it('text fields are NOT re-enabled while unfocused', () => {

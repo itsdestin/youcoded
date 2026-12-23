@@ -9,14 +9,8 @@ import {
 import type { ProjectSidecar } from '../../src/shared/artifacts/types';
 import sample from '../../../shared-fixtures/artifacts/sample-sidecar.json';
 
-// 2026-08-27 — "YouCoded dies after 12 h of use". PR #318 queued the sidecar
-// WRITER; every READER stayed unguarded, and one Edit now costs ~11 full parses
-// of a 6.4 MB artifacts.json (LIST_SESSION, artifacts:get per visible card,
-// check-existence, the watcher's id map, every open tab at startup…). Under a
-// burst those parses pile up — the core dump held 477 copies ≈ 3.0 GB. The
-// shared read below bounds that to ONE parsed copy per project, however many
-// callers ask at once, and to ZERO extra parses after a write the app itself
-// just made. Full evidence: docs/archive/investigations/2026-08-27-artifacts-sidecar-oom-crash.md.
+// Every reader of artifacts.json (several MB) shares ONE parsed copy per project however many ask at once,
+// with no extra parse after the app's own write, or memory piles up.
 
 const sidecarReads = (spy: { mock: { calls: unknown[][] } }) =>
   spy.mock.calls.filter((c) => String(c[0]).endsWith('artifacts.json')).length;

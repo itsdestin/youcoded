@@ -1,29 +1,8 @@
 // @vitest-environment jsdom
-// tooltip-primitive.test.tsx — the decisions behind the app's own hover hint,
-// pinned so a later session cannot quietly undo one of them.
-//
-// Every number and shape here is an ANSWER from the questions deck
-// `app-themed-tooltips-questions` (2026-09-10), not a default:
-//
-//   Q-3 long-press   a hint must be reachable with no pointer at all, because
-//                    the Android app runs this same renderer and Destin drives
-//                    this machine by touchscreen.
-//   Q-4 match-today  the deck kept the OS's full second over the under-half-
-//                    second I recommended; trying it live, Destin corrected his
-//                    own answer to "a smidge faster" (800 ms) and asked for a
-//                    short wait plus a fade between neighbours instead of the
-//                    instant hand-off. Do not shorten either further.
-//
-// The no-extra-DOM guard is not from the deck: it is what makes Q-2's cost
-// estimate hold. The 2026-09-01 investigation priced this work on every swap
-// turning an attribute into a WRAPPER, which can perturb flex/grid in dense
-// rows like the status bar. Cloning the child instead is why the status bar
-// cannot shift, and a future rewrite that reintroduces a wrapper would silently
-// reintroduce that whole risk.
-//
-// jsdom has no layout, so nothing here proves what a browser PAINTS — position
-// and clamping belong to anchor-position.ts and were checked in the real app.
-import React from 'react';
+// The app's own hover hint. Decided behaviour, not defaults: reachable by long-press (touch
+// devices have no pointer); 800 ms delay with a fade between neighbours, do not shorten; and
+// no wrapper element (the child is cloned), or dense rows like the status bar can shift.
+// Painted position is anchor-position.ts's job: jsdom has no layout.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent, screen, act } from '@testing-library/react';
 import { Tooltip } from '../src/renderer/components/ui/Tooltip';
@@ -37,15 +16,8 @@ afterEach(() => {
 const shown = (t: string) => screen.queryByText(t) !== null;
 
 /**
- * Date must be faked alongside the timers, and every test must start on a clock
- * strictly LATER than the one before it.
- *
- * The warm window is module-level (it belongs to the app, not to one hint) and
- * is compared against `Date.now()`. Faking only the timers leaves `Date.now()`
- * real, so warmth from an earlier test never expires; faking Date but restarting
- * each test at the real wall clock is worse, because a test that advanced the
- * clock by a second leaves the NEXT test starting a second in its past. Stepping
- * an hour per test makes the order of the file irrelevant.
+ * Fake Date too, and start each test an hour after the last: the warm window is module-level
+ * and compared against Date.now().
  */
 let clock = Date.now();
 const useTimers = () => {
@@ -98,8 +70,7 @@ describe('Q-4 — the hint waits as long as the OS bubble did', () => {
 
     fireEvent.pointerLeave(a, mouse);
     fireEvent.pointerEnter(b, mouse);
-    // Not instant — an instant hand-off teleports the bubble along the row, one
-    // hard cut per chip, which is what Destin rejected on the live deck.
+    // Not instant: an instant hand-off teleports the bubble along the row.
     expect(shown('Maximize')).toBe(false);
     act(() => { vi.advanceTimersByTime(130); });
     expect(shown('Maximize')).toBe(true);
@@ -194,11 +165,8 @@ describe('the swap cannot move anything on screen', () => {
   });
 
   it('adds none around a DISABLED control either', () => {
-    // Chromium suppresses `click` on a disabled control, which looks like it
-    // would need a wrapper to listen on. Measured with real CDP mouse input on
-    // 2026-09-10: pointerover / pointerenter / pointermove all fire there, so
-    // the clone is enough. A wrapper here would have collapsed StatusBar's
-    // `w-full` theme-cycle row — the one disabled control that has a hint.
+    // Chromium suppresses `click` on a disabled control but still fires pointer events there, so
+    // the clone is enough; a wrapper would collapse StatusBar's `w-full` row.
     const { container } = render(
       <div>
         <Tooltip text="At least one theme must stay in the cycle">
@@ -315,10 +283,7 @@ describe('a click or tap does not leave the hint behind', () => {
   });
 });
 
-// A session created without a name (session.create from an API caller) reached
-// the header with `name: undefined`, and this hint's empty-text check threw —
-// "YouCoded failed to start — Cannot read properties of undefined (reading
-// 'trim')". A missing hint is the same as an empty one: render the control, no bubble.
+// An undefined hint (a session created without a name) must not throw.
 describe('a missing hint text', () => {
   it('renders the control and never throws when the text is undefined', () => {
     expect(() => render(<Tooltip text={undefined as unknown as string}><button>pill</button></Tooltip>)).not.toThrow();

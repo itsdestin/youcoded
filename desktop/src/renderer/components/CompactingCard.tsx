@@ -1,17 +1,12 @@
 import { useSecondsTick } from '../hooks/useSecondsTick';
 
-// Spinner card shown during /compact (typed or triggered by resume-from-summary).
-// Claude Code's summarization takes 10-30s; before this card the user saw nothing
-// happening and would often send a second message or give up.
+// Shown during /compact, which takes 10-30s with no other sign of life.
 
 interface Props {
   startedAt: number;
 }
 
 export default function CompactingCard({ startedAt }: Props) {
-  // Live elapsed counter — reassures the user that something is still happening.
-  // The card exists only while compacting, so it rides the shared clock for its
-  // whole life; the number derives from startedAt, never from counted ticks.
   const now = useSecondsTick(true);
   const elapsed = Math.max(0, Math.floor((now - startedAt) / 1000));
 

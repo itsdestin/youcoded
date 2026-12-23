@@ -1,13 +1,6 @@
-// The native host never lets the prompt assembler shell out to git.
-//
-// assembleSystemPrompt(Parts) runs `git rev-parse` and `git status` for the
-// <env> block — synchronously unless the caller hands it the line. The host
-// reads it first with gitSnapshotAsync (off the main thread) at every place a
-// session is built: create, resume, and BOTH specialist paths — the helper
-// spawn mid-turn is the one that used to freeze the whole app for up to two
-// 3 s timeouts on a big or dirty repo. Guard: every call in the host passes
-// `gitSnapshot`, and the only callers of the sync reader are the assembler's
-// own fallback (for the evaluator and tests).
+// The native host never lets the prompt assembler shell out to git: it reads the line with
+// gitSnapshotAsync wherever a session is built (create, resume, both specialist paths) and passes it in,
+// or the app can freeze on a big or dirty repo.
 import { join } from 'path';
 import { describe, it, expect } from 'vitest';
 import { readStripped } from './helpers/guard-scope';

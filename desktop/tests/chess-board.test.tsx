@@ -1,14 +1,6 @@
 // @vitest-environment jsdom
-// desktop/tests/chess-board.test.tsx
-//
-// The two halves of "chess is playable": the board that takes the clicks, and
-// the client that carries them to the other player.
-//
-// The board's job is to make ONLY legal moves reachable — every illegal click
-// has to be a no-op, because a board that offers a move the rules refuse is a
-// board that desyncs the two players. The client's job is to assume the other
-// side is lying: `chess-room.ts` is a relay, so a move off the wire is applied
-// only if chess.js agrees it is legal.
+// The chess board and the client that carries moves. Only legal moves may be reachable, or the two
+// players desync. `chess-room.ts` is a relay, so an incoming move is applied only if chess.js agrees.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, renderHook, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

@@ -1,6 +1,5 @@
-// WHY: native and MCP must reject the entire request before queue admission,
-// startup, asks or mutations. Schemas check shapes; this browser-local preflight
-// checks action-specific meaning. Legacy fields are accepted ONLY at this boundary.
+// The whole request is rejected before anything runs; schemas check shapes, this checks what each action
+// needs. Legacy fields are accepted only here.
 import { z } from 'zod';
 import { BROWSER_TOOL_SPECS, type BrowserToolName, type BrowserToolArgs } from './browser-tool-specs';
 import { normaliseAddress } from './browser-net';

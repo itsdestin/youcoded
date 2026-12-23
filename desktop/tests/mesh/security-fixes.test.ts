@@ -27,27 +27,10 @@ function threeDevices() {
 const activeHex = (s: RosterStore) => s.activeDevices().map((d) => d.deviceId.toString('hex'));
 
 // ---------------------------------------------------------------------------------------------- S1
-describe('S1: a removed device cannot remove the device that removed it (first-come: no time window, one removal stands)', () => {
-  it('a "remove A" signed by B and handed over at ANY time after A removed B has no effect; A stays (no clock involved)', async () => {
+describe('S1: a removed device stays removed (removals only add up, no clock involved)', () => {
+  it('its removal of the remover, signed without seeing its own, counts whenever and after whatever restart it arrives, and it never returns', async () => {
     const { A, B, C, log } = threeDevices();
-    let t = 1_000_000;
-    const s = new RosterStore(tmp('s1-'), () => t);
-    await s.load();
-    for (const e of log) await s.append(e);
-    // B's forgery: made with only what B knew before it was removed (it does not cite the removal)
-    const forged = makeRemoveEntry(B, A.deviceId, seenForNextEntry(log, B.deviceId), 5);
-    await s.append(makeRemoveEntry(A, B.deviceId, seenForNextEntry(log, A.deviceId), 10));
-    for (const later of [0, 1_000, 10 * 60_000 + 1, 30 * 24 * 3_600_000]) {
-      t += later;
-      await s.append(forged, { remote: true, from: C.deviceId.toString('hex') });
-      expect(activeHex(s)).toContain(A.deviceId.toString('hex'));
-      expect(activeHex(s)).toContain(C.deviceId.toString('hex'));
-      expect(activeHex(s)).not.toContain(B.deviceId.toString('hex'));
-    }
-  });
-  it('the same forgery after a restart (the removal\'s arrival time is unknown) has no effect either', async () => {
-    const { A, B, log } = threeDevices();
-    const dir = tmp('s1r-');
+    const dir = tmp('s1-');
     const s = new RosterStore(dir);
     await s.load();
     for (const e of log) await s.append(e);
@@ -55,50 +38,8 @@ describe('S1: a removed device cannot remove the device that removed it (first-c
     await s.append(makeRemoveEntry(A, B.deviceId, seenForNextEntry(log, A.deviceId), 10));
     const again = new RosterStore(dir);
     await again.load();
-    await again.append(forged);
-    expect(activeHex(again)).toContain(A.deviceId.toString('hex'));
-    expect(activeHex(again)).not.toContain(B.deviceId.toString('hex'));
-  });
-  it('a two-device set never empties: the removed device cannot take the other one with it', async () => {
-    const A = generateIdentity(), B = generateIdentity();
-    const g = makeGenesisEntry(A, 'A', 'linux', 1);
-    const add = makeAddEntry(A, { name: 'B', platform: 'linux', signKey: B.signKey, agreeKey: B.agreeKey }, [g.id], 2);
-    const log = [g, add, makeHelloEntry(B, seenForNextEntry([g, add], B.deviceId), 3)];
-    const forged = makeRemoveEntry(B, A.deviceId, seenForNextEntry(log, B.deviceId), 4);
-    const real = makeRemoveEntry(A, B.deviceId, seenForNextEntry(log, A.deviceId), 6);
-    for (const order of [[real, forged], [forged, real]]) {
-      const s = new RosterStore(tmp('s1b-'));
-      await s.load();
-      for (const e of [...log, ...order]) await s.append(e);
-      expect(activeHex(s)).toEqual([A.deviceId.toString('hex')]);
-    }
-  });
-  it('SIMULTANEOUS mutual removal (A removes B while B removes A) leaves exactly one of them, the same one on three devices in every delivery order', async () => {
-    const { A, B, C, log } = threeDevices();
-    const rA = makeRemoveEntry(A, B.deviceId, seenForNextEntry(log, A.deviceId), 10);
-    const rB = makeRemoveEntry(B, A.deviceId, seenForNextEntry(log, B.deviceId), 10);
-    const outcomes = new Set<string>();
-    for (const order of [[rA, rB], [rB, rA]]) for (let device = 0; device < 3; device++) {
-      const s = new RosterStore(tmp('s1m-'));
-      await s.load();
-      for (const e of log) await s.append(e);
-      for (const e of order) await s.append(e, { remote: true, from: C.deviceId.toString('hex') });
-      outcomes.add(activeHex(s).sort().join(','));
-    }
-    // the rule: the earlier-admitted device (A, the creator) stands; B is out; C is untouched
-    expect([...outcomes]).toEqual([[A, C].map((d) => d.deviceId.toString('hex')).sort().join(',')]);
-  });
-  it('mutual removal between two later devices: the earlier-admitted of the two stands, whatever the order', async () => {
-    const { B, C, log } = threeDevices();
-    const rBC = makeRemoveEntry(B, C.deviceId, seenForNextEntry(log, B.deviceId), 10);
-    const rCB = makeRemoveEntry(C, B.deviceId, seenForNextEntry(log, C.deviceId), 10);
-    for (const order of [[rBC, rCB], [rCB, rBC]]) {
-      const s = new RosterStore(tmp('s1n-'));
-      await s.load();
-      for (const e of [...log, ...order]) await s.append(e);
-      expect(activeHex(s)).not.toContain(C.deviceId.toString('hex'));
-      expect(activeHex(s)).toContain(B.deviceId.toString('hex'));
-    }
+    await again.append(forged, { remote: true, from: C.deviceId.toString('hex') });
+    expect(activeHex(again)).toEqual([C.deviceId.toString('hex')]);
   });
 });
 

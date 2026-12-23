@@ -6,18 +6,8 @@ import {
   matchProjectByPath,
 } from '../src/renderer/components/project-view/ProjectView';
 
-// ── Which project the view opens on ─────────────────────────────────────────
-// Project view homes to the FOCUSED conversation's folder every time it opens,
-// rather than restoring whatever project was browsed last (the component never
-// unmounts, so the old code's `prev` branch made the selection sticky for the
-// life of the app run). `matchProjectByPath` is the lookup that decision rests
-// on; the open-time effect in ProjectView falls back to projects[0] when it
-// returns null.
-//
-// The spellings matter: a project's `path` comes off the central index, the cwd
-// comes off the live session, and on Windows those two can disagree on
-// separators and case for the SAME folder. A miss here is invisible — the view
-// just silently opens on the wrong project.
+// Project view opens on the focused conversation's folder, else projects[0]. matchProjectByPath decides:
+// on Windows the index path and session cwd can differ in separators and case, and a miss is silent.
 describe('matchProjectByPath', () => {
   const P = (path: string) => ({ path });
 
@@ -58,17 +48,9 @@ describe('matchProjectByPath', () => {
   });
 });
 
-// ── "+ Add file" import result wording ──────────────────────────────────────
-// Pins the "+ Add file" import result WORDING — the project's error-message
-// standards surface for this flow (docs/error-message-standards.md). Two rules
-// it has to keep obeying:
-//   - specific and accurate, or general and non-committal; NEVER a guessed
-//     cause. Unknown codes fall through carrying the real code + detail.
-//   - the sentence names the file the user picked, not whatever path main
-//     happened to refuse (for a destination-folder refusal that path is a
-//     FOLDER, and a 3-file batch printed the same folder three times).
-// Plus the modal title, which used to read "Import failed" over bodies
-// reporting a partial success or a plain no-op.
+// "+ Add file" result wording (docs/error-message-standards.md): unknown codes carry the real code and
+// detail, never a guessed cause; the sentence names the file picked, not a refused destination folder; and
+// the title is not "Import failed" over a partial success or no-op.
 describe('describeImportFailure', () => {
   describe('needs-confirm', () => {
     it('names the picked file AND the protected destination', () => {
@@ -164,9 +146,7 @@ describe('importResultTitle', () => {
   });
 });
 
-// ── Remove: the confirm closes once the project is gone (final review F8) ────
-// After a successful remove, a rejected folders.remove() or list refresh used to leave the
-// dialog stuck open with an empty error line, though the project was already gone.
+// After a successful remove, a rejected folders.remove() or refresh must not leave the dialog stuck open.
 describe('runProjectRemove', () => {
   const steps = (over: Partial<Parameters<typeof runProjectRemove>[0]> = {}) => ({
     removeSynced: null,

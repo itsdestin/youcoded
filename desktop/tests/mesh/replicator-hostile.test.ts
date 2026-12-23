@@ -8,14 +8,13 @@ import { chatGroup } from '../../src/main/mesh/replicator/ctx';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import { SignedHeads } from '../../src/main/mesh/replicator/signed-heads';
 import { ackBodyOf, ackMessage, headMessage, headsBodyOf, KIND_ACK, KIND_HEADS, KIND_LINES, KIND_NAK, linesBody, nakBodyOf } from '../../src/main/mesh/replicator/wire';
-import { chainStep, defaultChainSeeds } from '../../src/main/mesh/store';
+import { chainStep } from '../../src/main/mesh/store';
 import { signWith } from '../../src/main/mesh/crypto/identity';
 import { realFs } from '../../src/main/mesh/store/fsio';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w = null; });
 
-const seedOf = (): Buffer => defaultChainSeeds({ chatId: CHAT, version: new Uint8Array(), segment: 0 }).raw;
 async function trio(): Promise<{ world: World; V: Buffer }> {
   const world = await repWorld(['A', 'B', 'C']);
   w = world;

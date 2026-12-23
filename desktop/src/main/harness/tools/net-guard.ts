@@ -1,11 +1,8 @@
-// SSRF guard for the web tools: private/localhost/RFC-1918 blocked
-// by default, http/https only, and — because redirects are followed MANUALLY —
-// EVERY hop is re-validated (a public URL 302ing to http://192.168.1.1/ is the
-// classic bypass). Same guard family as the secret-path denial in guards.ts.
+// SSRF guard for the web tools: http/https only, private and local addresses blocked, and
+// redirects followed MANUALLY so EVERY hop is re-validated.
 //
-// HONESTY LIMIT (PITFALLS): we validate the DNS answer, then fetch by hostname,
-// so a TOCTOU DNS-rebind between check and fetch is theoretically possible.
-// Honest friction, not a security boundary — the accepted Phase 2 posture.
+// Limit: we validate the DNS answer, then fetch by hostname, so DNS rebinding between check
+// and fetch is possible. Honest friction, not a security boundary.
 import { isIP } from 'net';
 import { lookup as dnsLookup } from 'dns/promises';
 import { isHomeIpv4 } from '../../../shared/page-device-address';
@@ -26,17 +23,13 @@ export function isPrivateIp(ip: string): boolean {
   if (isIP(ip) === 4) {
     if (PRIVATE_V4.some(([re]) => re.test(ip))) return true;
     const [first, second] = ip.split('.').map(Number);
-    // WHY (review 2026-11-13): multicast 224.0.0.0/4, reserved 240.0.0.0/4 (with the broadcast address) and the benchmarking block
-    // 198.18.0.0/15 are never a public website either, so a literal or a resolved answer in them is refused like the private ranges.
+    // 224+ (multicast, reserved, broadcast) and 198.18/15 are never public websites either.
     if (first >= 224) return true;
     if (first === 198 && (second === 18 || second === 19)) return true;
     return first === 172 && second >= 16 && second <= 31;
   }
-  // WHY bytes, not text (live-socket step 3 review, finding 1): `new URL` writes
-  // an IPv6 literal in one canonical spelling, but a DNS answer or another caller
-  // may not, and the v4-compatible form (::127.0.0.1 -> ::7f00:1) was never
-  // matched. Parse to bytes so every spelling of an address is the same address.
-  // (`new URL` also turns hex/octal/shorthand IPv4 into dotted before it gets here.)
+  // Compare parsed BYTES, not text: every spelling of an address must be the same address,
+  // including the v4-compatible form (::127.0.0.1).
   const bytes = parseIpBytes(ip);
   if (!bytes) return false;
   const v4 = embeddedIpv4(bytes);
@@ -47,16 +40,11 @@ export function isPrivateIp(ip: string): boolean {
   return false;
 }
 
-/** Addresses a camera's WebRTC answer may NEVER make the app dial, whatever
- *  else is allowed: this computer itself, the link-local range (which holds the
- *  cloud-metadata address 169.254.169.254), the unspecified address and the
- *  AWS IPv6 metadata block. Home-network addresses (192.168/16, 10/8, ...) are
- *  fine: that is where a camera lives. Uses the same ranges as PRIVATE_V4
- *  above, narrowed to the ones that are never a camera. */
+/** Addresses a camera's WebRTC answer may NEVER make the app dial: this computer, link-local
+ *  (incl. cloud metadata), unspecified, AWS IPv6 metadata. Home-network ranges are allowed:
+ *  that is where cameras live. */
 export function isNeverDialIp(ip: string): boolean {
-  // WHY bytes (step 3 review, finding 1): the old text comparison missed
-  // "0:0:0:0:0:0:0:1", "::127.0.0.1", "fd00:0ec2::254" and every other spelling
-  // of the same address. Test the parsed bytes instead.
+  // Test the parsed bytes: text comparison misses other spellings of the same address.
   const b = parseIpBytes(ip);
   if (!b) return false;
   if (b.length === 4) return neverDialV4(b);
@@ -67,15 +55,13 @@ export function isNeverDialIp(ip: string): boolean {
   return b[0] === 0xfd && b[1] === 0x00 && b[2] === 0x0e && b[3] === 0xc2; // fd00:ec2::/32 AWS metadata
 }
 
-/** 0/8, loopback, link-local (holds 169.254.169.254), multicast and reserved
- *  (224+, incl. broadcast), and Alibaba's metadata address: never a camera. */
+/** Never a camera: 0/8, loopback, link-local, 224+, and Alibaba's metadata address. */
 function neverDialV4(b: Uint8Array): boolean {
   const [a, x, y, z] = b;
   return a === 0 || a === 127 || a >= 224 || (a === 169 && x === 254) || (a === 100 && x === 100 && y === 100 && z === 200);
 }
 
-/** Scheme + address validation for ONE URL. Throws NetGuardError with an honest,
- *  specific message (docs/error-message-standards.md). Returns the parsed URL. */
+/** Scheme + address validation for ONE URL. Throws NetGuardError with a specific message. */
 export async function assertPublicHttpUrl(raw: string, lookup: LookupFn = defaultLookup, signal?: AbortSignal): Promise<URL> {
   signal?.throwIfAborted();
   let url: URL;
@@ -93,9 +79,7 @@ export async function assertPublicHttpUrl(raw: string, lookup: LookupFn = defaul
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) {
     throw new NetGuardError(`${host} is a local address — fetching it is blocked.`);
   }
-  // WHY: DNS promises do not accept a portable cancellation signal. Settle our
-  // wait on abort while consuming any late lookup result/rejection. The listener
-  // is scoped to this hop; the same signal/deadline is shared by every hop.
+  // DNS lookups cannot be cancelled: stop waiting on abort and swallow any late result.
   const resolveHost = () => Promise.resolve().then(() => {
     signal?.throwIfAborted();
     try {
@@ -125,14 +109,9 @@ export async function assertPublicHttpUrl(raw: string, lookup: LookupFn = defaul
   return url;
 }
 
-/** The mirror image of assertPublicHttpUrl, for a page's device connection
- *  (home-device deck, S-only-home: "only addresses inside your home or your
- *  Tailscale network"). The address must be a home IPv4 literal, or a name
- *  whose EVERY answer is one — so a `.ts.net` or `.local` name that resolves
- *  to the public internet is refused, and the connection can never be turned
- *  into a way out. IPv6 answers are ignored rather than trusted: no home
- *  device in scope needs one, and link-local fe80:: answers are unusable
- *  without a zone anyway. Same DNS-rebind honesty limit as above. */
+/** Mirror of assertPublicHttpUrl for a page's device connection: a home IPv4 literal, or a
+ *  name whose EVERY answer is one, so it can never be turned into a way out. IPv6 answers are
+ *  ignored rather than trusted. Same DNS-rebind limit as above. */
 export async function assertHomeHttpUrl(raw: string, lookup: LookupFn = defaultLookup, signal?: AbortSignal): Promise<URL> {
   signal?.throwIfAborted();
   let url: URL;
@@ -158,9 +137,7 @@ export async function assertHomeHttpUrl(raw: string, lookup: LookupFn = defaultL
 
 const MAX_REDIRECTS = 5;
 
-/** An allowHost answer. A refusal carries the sentence the caller shows; it is
- *  never invented here, because only the caller knows what the host was asked
- *  to reach (docs/error-message-standards.md). */
+/** A refusal carries the caller's sentence: only the caller knows what was being asked. */
 export type HostDecision = { ok: true } | { ok: false; message: string };
 
 export interface GuardedFetchOpts {
@@ -174,14 +151,9 @@ export interface GuardedFetchOpts {
   /** Sent with the first hop only; see the redirect rule in guardedFetch. */
   body?: string;
   /**
-   * Consulted BEFORE every hop's request, including the first. Refusing throws
-   * a NetGuardError carrying the message.
-   *
-   * WHY (design review 1, finding 4): this function followed redirects by hand
-   * and re-checked only that each hop was PUBLIC. A caller that attached a
-   * credential to `headers` had it spread into every hop, so one 302 handed a
-   * page's API key to whatever host the answer named. Public is not the same
-   * question as allowed.
+   * Consulted BEFORE every hop's request. Refusing throws a NetGuardError with the message.
+   * A hop being public does not make it allowed: without this a redirect can carry a
+   * caller's API key to any host.
    */
   /** `url` is the whole hop address, for a caller whose rule includes the
    *  port (a page's device connection: one service on one box). */
@@ -199,11 +171,9 @@ export interface GuardedFetchOpts {
    */
   credentialQueryParams?: readonly string[];
   /**
-   * `public` (default): every hop must be on the public internet — the guard
-   * every web tool and page connection has always had. `home`: every hop must
-   * be INSIDE the home or Tailscale network, for a page's approved device
-   * connection only. Never both: a request that could reach either is exactly
-   * the bridge from the internet into the home the default exists to stop.
+   * `public` (default): every hop must be on the public internet. `home`: every hop must be
+   * inside the home or Tailscale network. Never both: that would bridge the internet into
+   * the home.
    */
   reach?: 'public' | 'home';
 }
@@ -214,9 +184,7 @@ export interface GuardedFetchOpts {
 export async function guardedFetch(rawUrl: string, opts: GuardedFetchOpts): Promise<{ res: Response; finalUrl: string }> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const lookup = opts.lookup ?? defaultLookup;
-  // ONE deadline for the WHOLE call: 30s is the TOTAL wall-clock budget ACROSS
-  // all redirect hops, not per-hop. Built once before the loop — building it
-  // inside would give 6 hops × 30s = up to 180s, defeating the cap.
+  // ONE deadline for all hops together, not per hop.
   const deadline = AbortSignal.any([opts.signal, AbortSignal.timeout(opts.timeoutMs ?? 30_000)]);
   let current = rawUrl;
   let originHost: string | null = null;
@@ -230,9 +198,7 @@ export async function guardedFetch(rawUrl: string, opts: GuardedFetchOpts): Prom
     if (originHost === null) originHost = host;
     const decision = opts.allowHost?.(url.hostname, hop, url);
     if (decision && !decision.ok) throw new NetGuardError(decision.message);
-    // Off-host: the request goes on, the credential does not. Both the header
-    // form and the in-the-URL form, because a service that redirects while
-    // preserving the query string would otherwise carry the key across.
+    // Off-host: the request goes on, the credential (header or URL) does not.
     const onOrigin = host === originHost;
     if (!onOrigin) for (const p of opts.credentialQueryParams ?? []) url.searchParams.delete(p);
     const target = url.toString();
@@ -252,11 +218,8 @@ export async function guardedFetch(rawUrl: string, opts: GuardedFetchOpts): Prom
       const location = res.headers.get('location');
       if (!location) throw new NetGuardError(`${url.hostname} answered ${res.status} with no Location header.`);
       if (hop >= MAX_REDIRECTS) throw new NetGuardError(`Gave up after ${MAX_REDIRECTS} redirects (last: ${target}).`);
-      // The redirect rule browsers use, written out because we follow by hand:
-      // 303 always becomes a GET, and 301/302 on a write becomes one too. Only
-      // 307/308 repeat the method and the body. Replaying a POST body to a
-      // redirect target nobody named is how a "harmless" follow becomes a
-      // second write.
+      // Browser redirect rule: 303, and 301/302 on a write, become GET. Replaying a POST body to
+      // a target nobody named would be a second write.
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && method !== 'GET' && method !== 'HEAD')) {
         method = 'GET';
         body = undefined;
@@ -269,10 +232,8 @@ export async function guardedFetch(rawUrl: string, opts: GuardedFetchOpts): Prom
   }
 }
 
-/** Stream the body up to maxBytes; flag truncation instead of buffering unbounded.
- *  Note: the cap is a BYTE cut, so a multi-byte UTF-8 codepoint straddling the
- *  boundary decodes to a single U+FFFD replacement char — acceptable for a
- *  truncated preview; the tool layer already signals truncation to the user. */
+/** Stream the body up to maxBytes and flag truncation. A byte cut, so the last character may
+ *  decode as U+FFFD. */
 export async function readBodyCapped(res: Response, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
   if (!res.body) return { text: await res.text(), truncated: false };
   const { bytes, truncated } = await readBytesCapped(res, maxBytes);

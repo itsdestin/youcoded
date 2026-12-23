@@ -43,15 +43,8 @@ import com.youcoded.app.R
 import kotlinx.coroutines.delay
 
 /**
- * The phone's own loading screens ("Setting up YouCoded…", "Unpacking the assistant…", "Starting the assistant…"),
- * shown before the page exists.
- *
- * WHY (Destin, 2026-11-01: "make the starting/unpacking screens match brand styling, and use our braille spinners"):
- * they were a grey Material spinner on the dark default theme, the one surface of the app that looked like a different
- * product. This draws the setup screen's brand surface instead — the same colours, Outfit and wordmark as
- * desktop/src/renderer/styles/brand.css and components/brand/BrandLockup.tsx — with the app's own braille spinner
- * (components/BrailleSpinner.tsx: the same ten frames every 80 ms, the colour stepping every 600 ms). These are the
- * brand's fixed colours, not theme tokens: no theme is known yet at this point.
+ * Loading screens before the page exists, drawn like brand.css / BrandLockup.tsx with the app's braille
+ * spinner. Fixed brand colours: no theme is known yet.
  */
 
 private val Outfit = FontFamily(

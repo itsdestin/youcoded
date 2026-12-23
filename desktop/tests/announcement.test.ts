@@ -3,9 +3,7 @@ import { isExpired } from '../src/shared/announcement';
 
 describe('isExpired', () => {
   beforeEach(() => {
-    // Pin "today" to 2026-04-20 local time. Use local-time constructor
-    // (year, monthIndex, day) not a UTC string, because isExpired uses
-    // local-date components.
+    // Pin "today" with the local-time constructor: isExpired uses local date parts.
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 3, 20, 12, 0, 0));
   });

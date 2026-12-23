@@ -1,6 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 
 // WHY: the buddy's desktop screenshot must be saved owner-only in a private folder, and old ones swept.

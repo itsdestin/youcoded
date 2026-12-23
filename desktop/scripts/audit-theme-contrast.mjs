@@ -1,30 +1,7 @@
 #!/usr/bin/env node
-// Theme contrast audit — all 4 built-in themes plus every community theme in
-// the sibling wecoded-themes checkout.
-//
-// WHY THIS WAS REWRITTEN (2026-07-19)
-// -----------------------------------
-// This script used to carry its own hand-written list of 8 token pairs, all
-// measured against `canvas`. It was the THIRD independent implementation of the
-// same idea — alongside the theme-builder's contrast-rules.js and
-// wecoded-themes/scripts/audit-contrast.mjs — each with different pairs and
-// different thresholds.
-//
-// Three tables in three repos is how the app shipped with:
-//   - `fg-muted` failing on raised surfaces in 9 of 11 themes
-//   - `fg-faint` never once passing on a raised surface in any shipped theme,
-//     while being used as real text in ~107 places
-//   - meadow-mist painting text at a genuine 1.01 contrast (identical
-//     luminance) while every audit reported 1.24, because they all measured the
-//     flat `inset` token instead of the glass composite the app actually paints
-//
-// The rules now live in ONE place — the theme-builder skill in
-// wecoded-marketplace — and this script consumes a vendored copy at
-// scripts/vendor/contrast-rules.js. Do not edit that file by hand.
-// tests/theme-builtin-sources.test.ts uses the same copy, so the audit and the
-// test can no longer disagree about what "passing" means.
-//
-// Run from anywhere: node scripts/audit-theme-contrast.mjs
+// Theme contrast audit of the built-in and community themes. Rules live in one place
+// (scripts/vendor/contrast-rules.js, a copy from wecoded-marketplace; do not edit by hand).
+// Run: node scripts/audit-theme-contrast.mjs
 
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
@@ -37,21 +14,8 @@ const rules = require('./vendor/contrast-rules.js');
 
 const builtinDir = resolve(scriptDir, '..', 'src', 'renderer', 'themes', 'builtin');
 
-// --- Coverage floor -------------------------------------------------------
-// WHY this exists: on 2026-07-22 a consolidation (PR #187) dropped `panel/canvas`
-// and `on-destructive/destructive` from the rule table. Nothing failed — the audit
-// printed "All 11 themes pass" while creme still shipped panel/canvas at 1.051 and
-// every theme shipped a danger label at 4.21:1. Removing a check makes this script
-// QUIETER, not louder, so two live bugs hid behind a green run and their repro
-// commands silently stopped reproducing.
-//
-// The lesson recorded at the time: "a consolidation that removes checks needs a
-// before/after count of rules evaluated, because a shrinking rule set is invisible
-// in a green run." These constants are that count. A green run must now also prove
-// the audit actually CHECKED something.
-//
-// Bump these deliberately when adding rules to contrast-rules.js. If a change
-// LOWERS them, that is the review conversation this guard exists to force.
+// Coverage floor: removing a rule makes this script quieter, not louder, so a green run must also
+// prove it checked this many. Lowering these needs a reason.
 const EXPECTED_RULES = { HARD: 32, SURFACE: 6, SOFT: 4 }; // SOFT 4: + Minimalist control outline (2026-09-24)
 
 const coverage = { HARD: new Set(), SURFACE: new Set(), SOFT: new Set() };
@@ -163,10 +127,7 @@ for (const tier of ['HARD', 'SURFACE', 'SOFT']) {
   }
 }
 
-// A rule skipped for EVERY theme is checking nothing. This is the second way the
-// 2026-07-22 incident hid: destructive/on-destructive were skipped for all themes
-// because most packs never declare those tokens, so "auditing only declared
-// tokens skipped every theme" — green, and blind.
+// A rule skipped for EVERY theme checks nothing.
 for (const [rule, count] of skippedEverywhere) {
   if (!evaluatedSomewhere.has(rule) && count === themes.length) {
     coverageErrors.push(`"${rule}" was SKIPPED for all ${themes.length} themes — it is checking nothing`);

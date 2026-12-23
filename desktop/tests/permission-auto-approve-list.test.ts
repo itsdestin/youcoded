@@ -1,10 +1,6 @@
-// The auto-approve decision must refuse to auto-allow the plan approval and the question.
-//
-// WHY (2026-09-24): Android's copy of the auto-approve decision excluded only
-// AskUserQuestion, so with "approve all" on it auto-allowed ExitPlanMode. Claude
-// Code ignores a hook allow for plans, so the plan card vanished while the plan
-// menu still waited in the terminal — a gap desktop had already closed. The phone now runs this same
-// code (Android clean rebuild (2026-10-14): the phone runs the desktop backend), so only the desktop list remains.
+// Auto-approve must never auto-allow the plan approval or the question: Claude Code ignores a hook
+// allow for plans, so the card vanishes while the terminal menu still waits. The phone runs this same
+// desktop code.
 import { describe, it, expect } from 'vitest';
 import path from 'path';
 import { readSource } from './helpers/guard-scope';

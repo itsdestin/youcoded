@@ -1,25 +1,12 @@
 // @vitest-environment jsdom
-// Voice prompting — the composer's hook (T6).
+// Voice prompting, the composer's hook. On a computer the hardware beats the model folder; a
+// phone's recogniser owns the mic, so the hook never looks for one; a refused mic is a
+// "check again" card, not "voice stopped"; host "still working" pings restart the give-up
+// clock.
 //
-// What these pin, in plain terms:
-//  - On a COMPUTER, what the hardware says beats what the model folder says: a
-//    downloaded speech model is worth nothing if the microphone is unplugged or
-//    the operating system refused it.
-//  - On a PHONE none of that happens. The phone's own recogniser owns the
-//    microphone, so the hook must not go looking for one — and must never show
-//    the phone the desktop's words about "your computer".
-//  - A refused microphone is a "check again" card, not the "voice stopped" error
-//    card. Those are two different screens with two different buttons.
-//  - The give-up clock is restarted by the host's "still working" pings, so a
-//    long sentence is never cut off — and if the words turn up after we gave up,
-//    they still land in the box.
-//
-// WHY the workbench gate's PREDICATE is not tested here: under vitest
-// `import.meta.env.DEV` is always true, so the dev-only `isWorkbenchMode()` acts
-// exactly like the safe one and no runtime case can tell them apart. The
-// production-build half is held by the workspace ast-grep rules
-// voice-mic-gate-uses-workbench-document and
-// workbench-document-checks-vite-workbench (Plan B, 2026-09-16).
+// The workbench gate's predicate is not testable here (import.meta.env.DEV is always true);
+// the ast-grep rules voice-mic-gate-uses-workbench-document and
+// workbench-document-checks-vite-workbench hold it.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { MIC_REFUSED_SENTENCE } from '../src/shared/voice-types';
 import { renderHook, act } from '@testing-library/react';
@@ -195,8 +182,7 @@ describe('useVoiceInput — who opens the microphone', () => {
   });
 
   it('the WORKBENCH is not a desktop for this purpose — its fake offers both members and still opens no microphone', async () => {
-    // The design-review tab would otherwise raise a real Chrome permission
-    // prompt over the mock-up, and report "no microphone" in the headless rig.
+    // The workbench tab must not raise a real permission prompt or report "no microphone".
     window.history.replaceState({}, '', '/?mode=workbench');
     installBridge({ desktop: true, access: 'denied' });
     const { result } = mount();
@@ -261,11 +247,8 @@ describe('useVoiceInput — who opens the microphone', () => {
 });
 
 describe('the last thing you said', () => {
-  // Destin, 2026-09-05: "the last bit of whatever I said doesn't get
-  // transcribed when I let go of spacebar". Three things were being thrown
-  // away at the moment the mic closed — the worklet's part-filled bucket, any
-  // slice already posted but not yet handled, and whatever was still inside the
-  // browser's own microphone pipeline — and all three are the END of a sentence.
+  // The END of a sentence sits in the worklet's part-filled bucket, unhandled slices and the
+  // browser's pipeline: drain them before stopping.
   it('drains the microphone before telling the host to stop', async () => {
     const { bridge } = installBridge({ desktop: true });
     const order: string[] = [];
@@ -312,16 +295,8 @@ describe('the last thing you said', () => {
 });
 
 describe('letting go before the microphone is even open', () => {
-  // Guard for review finding F1. The hold-to-talk key-up used to land on a
-  // `stop()` that handed straight back — the phase still said "idle", because
-  // `start()` only says "listening" once the host call and the microphone have
-  // both come back. On macOS the host call sits on the system permission
-  // dialog, so that window is as long as the user takes to answer it. The mic
-  // then opened with nobody holding the key, and in a quiet room nothing shut
-  // it: the two-second silence stop only arms after speech is heard.
-  //
-  // Every earlier hold test used a `start` that resolved instantly, so the
-  // window they were meant to cover never existed. This one holds the door open.
+  // A key-up while start() is still waiting (macOS permission dialog) must not leave the mic
+  // open with nobody holding it. `start` is held unresolved to create that window.
   it('never opens the microphone when the key comes up mid-start', async () => {
     const { bridge } = installBridge({ desktop: true });
     let release!: () => void;
@@ -391,11 +366,7 @@ describe('useVoiceInput — the give-up clock', () => {
     expect(cap.closes).toBe(1);
   });
 
-  // WHY: this clock used to start at `start()`, before anything could possibly have
-  // answered — which made it a LOAD timer, and at twelve seconds it was five times
-  // shorter than the minute the host allows to load the speech model. The first
-  // dictation after an idle unload, on a healthy machine, ended in "Voice stopped
-  // responding". Found reviewing T6, 2026-09-05.
+  // The give-up clock must not run during engine load: the host allows a minute for that.
   it('does not fire while the engine is still loading, before it has answered once', async () => {
     vi.useFakeTimers();
     installBridge({ desktop: true });
@@ -408,9 +379,7 @@ describe('useVoiceInput — the give-up clock', () => {
     expect(result.current.phase).toBe('listening');
   });
 
-  // WHY: without this the host keeps the session and refuses the NEXT tap with
-  // "already listening in this window" — about a window where nothing is listening
-  // — so one give-up used to break the mic until the app restarted.
+  // Without this the host keeps the session and refuses the next tap.
   it('tells the host it gave up, so the next tap is not refused', async () => {
     vi.useFakeTimers();
     const { emit, bridge } = installBridge({ desktop: true });
@@ -483,12 +452,8 @@ describe('useVoiceInput — events while the mic is closed', () => {
   });
 });
 
-// WHY both cases: the flow the contract row describes is first tap → the system's
-// own prompt → decline, and that landed on the "voice stopped" card whose only
-// button is OK, so the Check again button appeared only on some later look. And
-// Electron wraps everything a main handler throws, so the careful sentence reached
-// the user with "Error invoking remote method 'voice:start': Error: " bolted on.
-// Found reviewing T5, 2026-09-05.
+// Both cases: a declined prompt must open the check-again card, and Electron's "Error
+// invoking remote method" prefix must not reach the user.
 describe('a refusal from the operating system', () => {
   it('opens the check-again card, not the voice-stopped card', async () => {
     const { bridge } = installBridge({ desktop: true });
@@ -515,8 +480,7 @@ describe('a refusal from the operating system', () => {
 });
 
 
-// Fixes from the 2026-09-30 "voice dies randomly" investigation. Each of these
-// used to leave voice broken until the app was restarted, or lose the words.
+// Each of these must not leave voice broken until restart, or lose words.
 describe('voice keeps working after something goes wrong', () => {
   // WHY: closing only our own microphone on unmount left the host holding a
   // session nothing would ever end, and every later tap in the window was
@@ -590,10 +554,8 @@ describe('voice keeps working after something goes wrong', () => {
   });
 });
 
-// WHY (2026-09-30 review): the host knows sessions only by window, and a new
-// start now replaces a window's leftover session. A start unwinding late — its
-// composer taken off screen while the mic was opening — used to send a cancel
-// that ended the NEWER composer's live dictation instead of its own.
+// The host knows sessions only by window, so a late-unwinding start must not cancel the
+// newer composer's dictation.
 describe('a late unwind never ends a newer dictation', () => {
   it('an abandoned start does not cancel the start that replaced it', async () => {
     const { bridge } = installBridge({ desktop: true });
@@ -619,9 +581,7 @@ describe('a late unwind never ends a newer dictation', () => {
 });
 
 describe('a microphone that hears nothing says so', () => {
-  // A muted microphone still opens and still sends slices — every one of them
-  // silent. The strip used to say "Listening" over it, and Stop left an empty
-  // box with no word about why.
+  // A muted mic still sends slices, all silent.
   async function listen() {
     const { emit } = installBridge({ desktop: true });
     let feed: ((chunk: ArrayBuffer, rms: number) => void) | undefined;

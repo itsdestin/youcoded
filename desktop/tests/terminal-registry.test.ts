@@ -1,7 +1,4 @@
-// Tests the buffer-serialization logic of terminal-registry.getScreenText —
-// in particular the tail-read added in the 2026-07-10 perf pass so the hot
-// callers (prompt detector per buffer-flush, attention classifier at 1Hz)
-// stop serializing the entire scrollback on every read.
+// terminal-registry.getScreenText serialization, including the tail-read for hot callers.
 import { describe, it, expect, afterEach } from 'vitest';
 import { Terminal } from '@xterm/xterm';
 import {
@@ -11,11 +8,7 @@ import {
   getVisibleScreenText,
 } from '../src/renderer/hooks/terminal-registry';
 
-/**
- * Minimal fake of the xterm Terminal surface getScreenText touches:
- * `buffer.active.{length,getLine}` and `rows`. Each entry is
- * [text, isWrapped]; wrapped lines join onto the previous logical line.
- */
+/** The surface getScreenText touches: `buffer.active` and `rows`; lines are [text, isWrapped]. */
 function fakeTerminal(lines: Array<[string, boolean]>, rows = 24): Terminal {
   return {
     rows,
@@ -59,10 +52,7 @@ describe('getScreenText', () => {
   });
 
   it('never starts a tail read mid-wrapped-line', () => {
-    // Buffer: ...,[996 false],[997 true],[998 true],[999 false]
-    // A naive tail of 2 would start at 998 (a continuation row) and emit a
-    // fragment; the walk-back must include rows 996+997 so the logical line
-    // is complete.
+    // A naive tail of 2 starts on a continuation row: the walk-back must include 996 and 997.
     const lines: Array<[string, boolean]> = [];
     for (let i = 0; i < 997; i++) lines.push([`line-${i}`, false]);
     lines.push(['wrapped-head ', false]);   // index 997 — logical line start

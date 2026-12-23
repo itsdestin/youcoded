@@ -218,9 +218,8 @@ describe('every entry names the roster state it was made against, and the verifi
     const remEarly = makeRemoveEntry(A, B.deviceId, [addB.id, early.id], 3); // saw `early`, not `late`
     const r = verifyRosterLog([g, addB, early, remEarly, late]);
     const f = (e: SignedEntry) => r.facts.get(hex(e.id))!;
-    expect(f(early).signerRemovedEarlierInLog).toBe(false);
     expect(f(early).signerKnewOwnRemoval).toBe(false);
-    expect(f(late).signerRemovedEarlierInLog).toBe(true);
+    expect(f(late).void).toBe(true);
     expect(f(late).signerKnewOwnRemoval).toBe(false);
     expect(f(late).void).toBe(true);
     expect(f(early).void).toBe(false);
@@ -428,10 +427,10 @@ describe('roster state is a function of the SET of entries (convergence by const
       expect(digest(v), `seed ${seed}`).toBe(ref);
     }
   });
-  it('mutual removal leaves exactly the earlier-admitted device', () => {
+  it('two devices that remove each other are both out: removals only add up', () => {
     const v = verifyRosterLog([g, addB, addC, rBA, rAB]);
     expect(v.removed.has(hex(B.deviceId))).toBe(true);
-    expect(v.removed.has(hex(A.deviceId))).toBe(false);
+    expect(v.removed.has(hex(A.deviceId))).toBe(true);
   });
   it('a ghost admitted by a member at the moment it is removed is not a member', () => {
     const v = verifyRosterLog([g, addB, addC, ghost, rAC]);

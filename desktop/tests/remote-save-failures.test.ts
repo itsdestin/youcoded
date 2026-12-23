@@ -1,5 +1,5 @@
-// Card #134 round 4: a failed save of the Remote access settings must leave the running process on the PREVIOUS values, so the
-// screen ("last saved") and reality agree; and a password that failed to save is not the running password.
+// A failed save of the Remote access settings leaves the running process on the PREVIOUS values, and an
+// unsaved password is not the running password.
 import { describe, it, expect, vi } from 'vitest';
 import { bindRemoteAdmin, remoteAdminChannels } from '../src/main/ipc/remote-admin';
 import { IPC } from '../src/shared/backend-contract';

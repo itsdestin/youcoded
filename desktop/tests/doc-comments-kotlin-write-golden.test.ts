@@ -1,35 +1,7 @@
-// T21's "same in reverse" requirement (docs/active/specs/2026-09-26-doc-
-// comments-build-design.md §9.3, §8 T21: "the same in reverse for a Kotlin-
-// written fixture"). Every OTHER cross-platform golden in this build goes
-// one direction only — desktop writes, Android reads (`write-golden/*`,
-// consumed by `DocxCommentsCrossPlatformParityTest.kt`/`XlsxCommentsCross
-// PlatformParityTest.kt`). This file closes the other direction: the Kotlin
-// writer produced these two fixtures ONCE (`GenerateKotlinWriteGoldenTmp.kt`,
-// a disposable JUnit-test-shaped generator run by hand via `./gradlew
-// :app:testDebugUnitTest --tests ...GenerateKotlinWriteGoldenTmp` with
-// `GENERATE_GOLDEN=1`, then deleted — the same "generator script, run by
-// hand, not part of CI" convention as the TS side's `generate-*-golden.mjs`,
-// adapted to Kotlin having no lightweight script runner), applying an add ->
-// reply -> resolve -> move sequence to `launch-brief.docx` (docx) and
-// `docling-xlsx-comments.xlsx` (xlsx). This test proves desktop's REAL reader
-// (`docx-comments.ts`/`xlsx-comments.ts`) can read what Kotlin wrote and
-// produces the shape Kotlin's own writer/JSON recipe (`shared-fixtures/
-// doc-comments/kotlin-write-golden/*.json`) says it should.
-//
-// A Node process and a JVM process never run inside the same test (§9.3's
-// own framing) — this fixture pair is a snapshot of one JVM run, committed,
-// the same "both sides match a shared, checked-in golden fixture" structure
-// every other T21 guard uses, just with the writer/reader roles swapped.
-//
-// `docx-edit-delete.{docx,json}`/`xlsx-edit-delete.{xlsx,json}` (2026-09-28,
-// design doc §"Edit and delete") extend this same reverse direction to the
-// edit/delete ops, added for this task's own T21 parity extension —
-// previously "not extended in this pass" per that section's own closing
-// note. Same disposable-generator convention, run once via the (also
-// deleted) `GenerateKotlinWriteGoldenEditDeleteTmp.kt`: Kotlin edited one
-// real pre-existing comment's text and deleted a DIFFERENT real pre-existing
-// comment's whole thread (root + reply), in the same fixture, so one golden
-// proves both ops in reverse.
+// The reverse-direction golden (design §9.3): Kotlin wrote these fixtures once and desktop's real readers must
+// read them (every other parity golden is desktop-writes, Android-reads). The recipe is in
+// shared-fixtures/doc-comments/kotlin-write-golden/*.json. To regenerate, write a throwaway JUnit generator
+// that applies the same ops to launch-brief.docx / docling-xlsx-comments.xlsx.
 import { describe, it, expect } from 'vitest';
 import { readFile } from 'fs/promises';
 import { join } from 'path';
@@ -77,11 +49,7 @@ describe('doc-comments — desktop reads a Kotlin-WRITTEN docx (the reverse dire
     }
   });
 
-  // Edit/delete build (2026-09-28, design doc §"Edit and delete") — this
-  // task's own T21 parity extension, previously "not extended in this pass".
-  // Kotlin edited w-0's text and deleted w-1's WHOLE thread (root + its one
-  // reply, w-1-r1) against a fresh copy of the SAME real launch-brief.docx
-  // fixture desktop's own writer uses.
+  // Kotlin edited w-0's text and deleted w-1's WHOLE thread in a fresh copy of launch-brief.docx.
   it('the edit -> delete sequence Kotlin wrote reads back correctly through the real desktop reader', async () => {
     const recipe = JSON.parse(await readFile(join(KOTLIN_GOLDEN_DIR, 'docx-edit-delete.json'), 'utf8'));
     const bytes = await readFile(join(KOTLIN_GOLDEN_DIR, 'docx-edit-delete.docx'));
@@ -143,11 +111,7 @@ describe('doc-comments — desktop reads a Kotlin-WRITTEN xlsx (the reverse dire
     }
   });
 
-  // Edit/delete build (2026-09-28, design doc §"Edit and delete") — this
-  // task's own T21 parity extension, previously "not extended in this pass".
-  // Kotlin edited G12's (root-only) text and deleted F7's WHOLE thread (root
-  // + its one reply) against a fresh copy of the SAME real docling fixture
-  // desktop's own writer uses.
+  // Kotlin edited G12's text and deleted F7's WHOLE thread in a fresh copy of the docling fixture.
   it('the edit -> delete sequence Kotlin wrote reads back correctly through the real desktop reader', async () => {
     const recipe = JSON.parse(await readFile(join(KOTLIN_GOLDEN_DIR, 'xlsx-edit-delete.json'), 'utf8'));
     const bytes = await readFile(join(KOTLIN_GOLDEN_DIR, 'xlsx-edit-delete.xlsx'));

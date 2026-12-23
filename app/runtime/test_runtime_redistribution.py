@@ -221,7 +221,7 @@ class Fixtures(unittest.TestCase):
                          'desktop/node_modules/node-pty/third_party/NOTICE',
                          'desktop/node_modules/node-pty/node_modules/node-addon-api/napi.h'):
             entry(project, relative, 'synthetic local build input')
-        entry(project, 'app/build.gradle.kts', 'versionName = "1.2.3-fixture"')
+        entry(project, 'desktop/package.json', '{"name": "youcoded", "version": "1.2.3-fixture"}')
         cache = self.root / 'cache'
         entry(cache, 'musl-1/COPYRIGHT', 'complete synthetic musl notice')
         entry(cache, 'musl-1.tar.gz', 'original synthetic tarball')

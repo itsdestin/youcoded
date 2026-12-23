@@ -1,24 +1,8 @@
-// ReadingHighlights — Reading mode's entire comments surface (Destin, round
-// 2): "the comment primarily be seen as highlighted text, with the comment
-// displaying on hover… clicking a highlight pins the same card." No margin,
-// no markers — the document stays full width (MarkdownView renders this
-// INSTEAD of CommentsMargin when mode==='reading'). Owns:
-//   - hover/pin/click on existing highlights → HighlightHoverCard
-//   - select text, release it → the SAME right-click menu build-menu.ts
-//     builds for this viewer (Add comment / Ask about this / Copy / Select
-//     all), anchored at the selection's end; "Add comment" → NewCommentPopover
-//     under the new highlight
-// Clicking a highlight or the floating Comments button opens the rich pane
-// (Comments mode). Replying is the one action also offered here, inside the
-// hover card (Destin, 2026-09-24); resolve/edit/delete stay in Comments mode
-// (brief: "kinda be a distinct mode").
-//
-// Round 3 (polish pass): the old separate floating "Comment" button
-// (SelectionCommentButton, now deleted) looked nothing like the right-click
-// menu it duplicated — releasing a selection now opens buildContextMenu's
-// OWN entries in the SAME <ContextMenu>, so the two paths can never drift
-// apart again. This is scoped to the FILE VIEWER only — chat messages keep
-// right-click only (auto-popping a menu while reading chat would be noisy).
+// Reading mode's comment surface (no margin, document at full width):
+//   - hover or click a highlight (HighlightHoverCard / Comments mode)
+//   - release a text selection: buildContextMenu's OWN entries in the same <ContextMenu> as
+//     right-click, so the two never drift. File viewer only; chat keeps right-click only.
+//   - "Add comment": NewCommentPopover under the new highlight
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HighlightHoverCard } from './HighlightHoverCard';
 import { NewCommentPopover } from './NewCommentPopover';
@@ -28,14 +12,9 @@ import { useQuoteMarks, ACTIVE_CLASSES, segmentsRect } from './use-quote-marks';
 import { useDocComments } from '../../state/doc-comments-store';
 import { isSummaryChipRef, type ComposeRef } from '../context-menu/compose-ref';
 
-// Hover-card open delay + a short close delay: a highlight answering on the
-// first pixel of hover would fire constantly while reading/scanning text;
-// the close delay only bridges the gap between the segments of a highlight
-// that wraps across lines, so the card doesn't blink moving along it.
+// Open delay so reading past a highlight doesn't fire it; close delay covers line-wrapped
+// segments and the 8px trip onto the card.
 const HOVER_OPEN_MS = 300;
-// 250ms (was 120): the card is now something you move ONTO to reply
-// (Destin, 2026-09-24), so the close delay must also cover the trip across
-// the 8px gap between the highlight and the card.
 const HOVER_CLOSE_MS = 250;
 // A selection under this length isn't worth popping a menu over (item 1).
 const MIN_SELECTION_CHARS = 2;
@@ -67,27 +46,21 @@ interface Props {
   selectionMenu?: boolean;
   /** Narrow views have no marker rail: a finger tap opens the hover card instead. */
   popoverOnTouch?: boolean;
-  /** T5: forwarded to `useDocComments` for the real docComments:* IPC. */
+  /** Forwarded to `useDocComments`. */
   projectRoot?: string;
 }
 
-// Touch (Destin, questions deck Q-3: phone support now, "tap opens the
-// list"): a phone has no hover, so the hover card never opens from a touch —
-// a tap goes straight to the comment, like a click. Tracked per pointerdown
-// because one device can have both (a touchscreen laptop).
+// Touch has no hover: a tap goes straight to the comment. Tracked per pointerdown because one
+// device can have both (touchscreen laptop).
 let lastPointerWasTouch = false;
 if (typeof document !== 'undefined') {
   document.addEventListener('pointerdown', (e) => { lastPointerWasTouch = e.pointerType === 'touch'; }, true);
 }
-// After a long-press selection settles on a touchscreen there is no mouseup
-// to act on — the menu opens once the selection has stopped changing.
+// A long-press selection gives no mouseup: the menu opens once the selection stops changing.
 const TOUCH_SELECTION_SETTLE_MS = 500;
 
 export function ReadingHighlights({ containerRef, path, onOpenComments, selectionMenu: selectionMenuOn = true, popoverOnTouch = false, projectRoot }: Props) {
-  // WHY no `addComment` here: a new comment now always comes from
-  // buildContextMenu's "Add comment" entry (selection-release menu OR the
-  // real right-click menu), which writes straight to the store itself — see
-  // build-menu.ts's own WHY. This component only reads/positions the result.
+  // No `addComment` here: build-menu.ts's "Add comment" writes to the store itself.
   const {
     comments, focusId, showResolved, setCommentText, addReply, resolveComment, reopenComment, removeComment, clearFocus,
     editComment, editReply, deleteComment, deleteReply,
@@ -98,8 +71,7 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [cardRect, setCardRect] = useState<DOMRect | null>(null);
   const draftComment = visible.find((c) => c.id === focusId) ?? null;
-  // The draft being composed always wins the "active" (marked) look while
-  // its popup is open (item 2: "keep the selected span visibly marked").
+  // The draft being composed stays marked while its popup is open.
   const activeId = draftComment?.id ?? hoveredId;
   const activeComment = !draftComment ? (visible.find((c) => c.id === activeId) ?? null) : null;
 
@@ -107,9 +79,8 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
   const closeTimerRef = useRef<number | null>(null);
   const clearOpenTimer = () => { if (openTimerRef.current) { window.clearTimeout(openTimerRef.current); openTimerRef.current = null; } };
   const clearCloseTimer = () => { if (closeTimerRef.current) { window.clearTimeout(closeTimerRef.current); closeTimerRef.current = null; } };
-  // While a reply is being typed in the hover card, drifting the pointer
-  // away must not throw the half-written reply away — the card then closes
-  // only on Esc or a click outside it (effect below).
+  // While a reply is being typed, pointer drift must not discard it: the card then closes only
+  // on Esc or an outside click.
   const engagedRef = useRef(false);
   const [engaged, setEngaged] = useState(false);
   const [touchOpened, setTouchOpened] = useState(false);
@@ -121,18 +92,14 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
     }, HOVER_CLOSE_MS);
   };
 
-  // Hover/click wiring on marks — mirrors CommentsMargin's own linking so
-  // the SAME highlight behaves identically regardless of which mode last
-  // touched it (a resolved-state class comes from use-quote-marks either way).
+  // Same mark linking as CommentsMargin, so a highlight behaves alike in both modes.
   useEffect(() => {
     const offs: Array<() => void> = [];
-    // A quote spanning several text nodes has several <mark> segments —
-    // every one of them must open the same card (see use-quote-marks.ts).
+    // A quote spanning several text nodes has several <mark>s; each opens the same card.
     for (const [id, segs] of marks) for (const mark of segs) {
       const enter = () => {
-        if (lastPointerWasTouch) return; // no hover card on touch (see above)
-        // Mid-reply, hovering another highlight must not swap the card out
-        // from under the half-written text.
+        if (lastPointerWasTouch) return; // no hover card on touch
+        // Mid-reply, another highlight must not swap the card out.
         if (engagedRef.current) return;
         clearCloseTimer();
         clearOpenTimer();
@@ -146,14 +113,11 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
         clearOpenTimer();
         scheduleClose();
       };
-      // Round 9 (Destin: "clicking the highlighted area should default to
-      // opening the comments pane"): a click goes straight to Comments mode,
-      // focused on this thread; the hover card is dismissed on the way.
+      // A click opens Comments mode on this thread.
       const click = () => {
         clearOpenTimer();
         clearCloseTimer();
-        // WHY: with no slim rail, a phone still needs a way to read/reply to its
-        // highlighted comments. A tap pins the same card a mouse can hover.
+        // A narrow view has no marker rail, so a tap pins the hover card.
         if (popoverOnTouch && lastPointerWasTouch) {
           setHoveredId(id);
           setCardRect(segmentsRect(segs));
@@ -184,8 +148,8 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
   // like every other popover — never on pointer drift.
   useEffect(() => {
     if (!hoveredId || (!engaged && !touchOpened)) return;
-    // WHY separate touch-open state: ReplyField reports its own empty/unfocused state
-    // on mount, but that must not remove outside-tap dismissal from a tapped-open card.
+    // Separate touch-open state: ReplyField reports empty/unfocused on mount, which must not
+    // remove outside-tap dismissal.
     const close = () => { setTouchOpened(false); onEngagedChange(false); setHoveredId(null); };
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
     const onDown = (e: MouseEvent) => {
@@ -205,21 +169,9 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
     }
   }, [marks, activeId]);
 
-  // A sent pill's click ("Ask about this" / a batched comment) jumps back to
-  // its thread — the same as clicking the highlight: Comments mode, focused
-  // on it. A no-op unless this exact file is open (compose-ref.ts's
-  // dispatchJumpToRef: there is no cross-file navigation here).
-  //
-  // F3 (T7 review): the Ask Your Assistant summary chip decodes with no
-  // `commentId` at all (§6.2 — the wire text never carries ids), so it used
-  // to fall straight through this listener and the panel never opened on
-  // click. Recognise that shape and open the panel focused on the first
-  // still-open comment on this path — the same "click a chip → jump to its
-  // thread" behaviour a single-comment chip already has, without needing ids
-  // on the wire. `detail.handled` is set ONLY when this listener actually
-  // opened something, so a summary chip for a file with nothing open (or a
-  // file that isn't this one) still falls through to `jumpToRef`'s
-  // `openFile` path for a genuinely closed file.
+  // A chip's click opens its thread here, only if this file is open. A summary chip carries no
+  // `commentId` (the wire text has no ids): use the first open comment. Set `handled` only when
+  // something opened, so jumpToRef can still open a closed file.
   useEffect(() => {
     const listener = (e: Event) => {
       const detail = (e as CustomEvent<{ ref?: ComposeRef; handled?: boolean }>).detail;
@@ -258,35 +210,26 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
       const rect = lastRectOf(range);
       setSelectionMenu({ x: rect.right, y: rect.bottom + 4, entries, range: range.cloneRange() });
     };
-    // Touch: wait for the long-press selection (and any handle drags) to
-    // settle, then open the same menu.
+    // Touch: wait for the long-press selection and handle drags to settle.
     let settleTimer: number | null = null;
     const onSelectionChange = () => {
       if (!lastPointerWasTouch) return;
       if (settleTimer) window.clearTimeout(settleTimer);
       settleTimer = window.setTimeout(() => {
-        // A long-press can ALSO fire `contextmenu`, which ContextMenuHost
-        // answers with this same menu — never stack a second copy on it.
+        // A long-press can also fire `contextmenu`, which opens this same menu: don't stack.
         if (document.querySelector('[role="menu"]')) return;
         openForSelection();
       }, TOUCH_SELECTION_SETTLE_MS);
     };
     document.addEventListener('selectionchange', onSelectionChange);
-    // Only act on a mouseup that STARTED inside this viewer — never open
-    // over a drag that began elsewhere and happened to end here.
+    // Only a mouseup whose drag STARTED inside this viewer.
     let downInside = false;
-    // Left button only: a right-click's mouseup would otherwise pop this
-    // menu AND the real right-click menu at once (Destin, 2026-09-24:
-    // "we should not allow the right click menu to open a second version of
-    // the same menu").
+    // Left button only: a right-click's mouseup would open this menu beside the real one.
     const onMouseDown = (e: MouseEvent) => { downInside = e.button === 0 && root.contains(e.target as Node); };
     const onMouseUp = (e: MouseEvent) => {
       if (e.button !== 0 || !downInside) return;
       downInside = false;
-      // A microtask, not a synchronous read: mouseup does not guarantee the
-      // engine has finished collapsing/extending the selection yet (a
-      // double-click's word-select in particular) — reading one tick later
-      // is what every native selection UI does before acting on it.
+      // A tick later: the selection (a double-click's word-select) may not be final at mouseup.
       queueMicrotask(openForSelection);
     };
     document.addEventListener('mousedown', onMouseDown);
@@ -299,12 +242,7 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
     };
   }, [containerRef, selectionMenuOn]);
 
-  // Extending/collapsing the selection (shift+arrow, or a plain click that
-  // clears it) answers a selection that no longer exists — close it, same
-  // as ContextMenu's own Esc/click-away/scroll dismissal.
-  // A right-click while the auto menu is up REPLACES it: the right-click
-  // menu (ContextMenuHost) opens at the pointer with the same entries, so the
-  // auto copy closes — only one menu is ever on screen.
+  // A right-click while the auto menu is up replaces it: only one menu at a time.
   useEffect(() => {
     if (!selectionMenu) return;
     const onContextMenu = () => setSelectionMenu(null);
@@ -314,14 +252,8 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
 
   useEffect(() => {
     if (!selectionMenu) return;
-    // On touch the selection keeps changing while handles are dragged; the
-    // settle timer above reopens the menu for the final selection.
-    // WHY compare (2026-11-27): the browser announces a selection change a
-    // moment AFTER it happens, as a separate event. When the words are picked
-    // and released in quick succession on a busy machine, the announcement
-    // for that very selection arrived after the menu had opened and closed
-    // it (measured: menu open, then closed 100-400 ms later, selection
-    // unchanged). Only a selection that is gone or different closes it.
+    // selectionchange fires after the fact, so the one for the very selection that opened the
+    // menu can arrive late. Only a gone or different selection closes it.
     const opened = selectionMenu.range;
     const onSelChange = () => {
       const sel = window.getSelection();
@@ -334,14 +266,8 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
     return () => document.removeEventListener('selectionchange', onSelChange);
   }, [selectionMenu]);
 
-  // The new-comment box anchors to the draft's OWN highlight (its <mark>s, or
-  // its cell for a spreadsheet), read live — never to the text selection.
-  // WHY (comment-box fix, 2026-11-22): drawing that highlight splits the
-  // selected text, and a Word file redraws its text when a comment is added,
-  // so the selection was usually gone by the time the box was placed and it
-  // fell back to the bottom-left corner. The highlight is redrawn after every
-  // such change (use-quote-marks.ts's observer), so it is always there to
-  // point at; segments detached by a redraw are skipped until the next pass.
+  // The new-comment box anchors to the draft's own highlight, read live, never to the text
+  // selection: drawing the highlight (or a Word redraw) destroys the selection.
   const draftSegs = draftComment ? marks.get(draftComment.id) : undefined;
   const getDraftAnchor = useCallback(() => {
     const live = draftSegs?.filter((s) => s.isConnected);
@@ -355,17 +281,9 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
           x={selectionMenu.x}
           y={selectionMenu.y}
           entries={selectionMenu.entries}
-          // WHY an anchor (2026-11-27): without one ContextMenu closes on ANY
-          // scroll on the page, so the chat beside the file auto-scrolling
-          // while a reply streamed closed this menu before it could be used
-          // (the right-click path got the same fix in 20cd0c18a). The anchor is
-          // the selected words themselves, not the whole viewer (review): a
-          // sideways-scrolling table or code block INSIDE the file contains
-          // the words but not the viewer, and scrolling it must still close
-          // the menu. Any scroller holding the words (that one, the file's
-          // own, the page) closes it; the chat never does. The element
-          // holding them, not the text node or a highlight <mark>: a
-          // highlight redraw replaces those, but never the paragraph or cell.
+          // Anchored to the selected words' element: without an anchor any scroll on the page
+          // (the chat streaming beside the file) closes the menu. Not the text node or a
+          // <mark>, which a highlight redraw replaces.
           anchor={anchorElementOf(selectionMenu.range.startContainer)}
           closeIfAnchorGone
           onClose={() => setSelectionMenu(null)}
@@ -380,15 +298,11 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
           onPointerLeave={scheduleClose}
           onEngagedChange={onEngagedChange}
           onReply={(t) => addReply(activeComment.id, 'user', t)}
-          // Resolving hides the comment (unless Show Resolved is on), which
-          // unmounts the card without a blur — so release the "typing a
-          // reply" hold here, or later hovers would stay blocked.
+          // Resolving unmounts the card with no blur, so release the "typing" hold here.
           onResolve={() => { resolveComment(activeComment.id, 'user'); onEngagedChange(false); setHoveredId(null); }}
           onReopen={() => reopenComment(activeComment.id)}
           onEditText={(t) => editComment(activeComment.id, t)}
-          // Deleting unmounts this card the same way resolving does (the
-          // comment is gone from `visible`) — release the "typing a reply"
-          // hold the same way, or a later hover would stay blocked.
+          // Deleting unmounts it too.
           onDeleteComment={() => { deleteComment(activeComment.id); onEngagedChange(false); setHoveredId(null); }}
           onEditReply={(replyId, t) => editReply(activeComment.id, replyId, t)}
           onDeleteReply={(replyId) => deleteReply(activeComment.id, replyId)}
@@ -404,11 +318,6 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
           onCancel={() => removeComment(draftComment.id)}
         />
       )}
-      {/* F7 fix (T5 review): a failed reply/resolve/reopen now shows inline on
-          the card that's actually on screen — NewCommentPopover's own error
-          slot for a failed add (above), HighlightHoverCard's for a failed
-          reply/resolve/reopen from the hover preview — rather than a global
-          toast nothing here points back to. */}
     </>
   );
 }

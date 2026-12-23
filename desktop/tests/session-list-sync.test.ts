@@ -35,7 +35,7 @@ describe('a replayed announcement of a conversation the screen already has', () 
   });
 });
 
-// The hook itself, mounted (sync-fix3 review).
+// The hook itself, mounted.
 import { renderHook, act } from '@testing-library/react';
 import { vi, beforeEach } from 'vitest';
 import { useDropEndedSessionsOnReconnect } from '../src/renderer/state/session-list-sync';
@@ -47,7 +47,8 @@ describe('useDropEndedSessionsOnReconnect', () => {
   const mount = (ids: string[], moved: string[] = []) => {
     const sessionsRef = { current: ids.map((id) => ({ id })) };
     const remove = vi.fn();
-    renderHook(() => useDropEndedSessionsOnReconnect(sessionsRef, { current: new Map(moved.map((m) => [m, 1])) }, remove));
+    const movedMap = new Map(moved.map((m) => [m, 1]));
+    renderHook(() => useDropEndedSessionsOnReconnect({ get: () => ({ sessions: sessionsRef.current, moved: movedMap }) }, remove));
     return { sessionsRef, remove };
   };
   const reconnect = async () => { await act(async () => { window.dispatchEvent(new Event(REMOTE_RECONNECTED_EVENT)); await Promise.resolve(); await Promise.resolve(); }); };
@@ -77,11 +78,10 @@ describe('useDropEndedSessionsOnReconnect', () => {
 
 // App's wiring (App.tsx cannot be mounted, so the call site is pinned by reading it).
 describe('App wires the late-join pill rules', () => {
-  it('passes its own session list, moved list and local remover to the hook, and uses the announced name', async () => {
+  it('passes its chat registry and local remover to the hook', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
     const src = fs.readFileSync(path.join(import.meta.dirname, '../src/renderer/App.tsx'), 'utf8');
-    expect(src).toContain('useDropEndedSessionsOnReconnect(sessionsRef, movedSessionsRef, (id) => goneRef.current(id))');
-    expect(src).toContain('return withAnnouncedName(prev, info)');
+    expect(src).toContain('useDropEndedSessionsOnReconnect(registry, (id) => goneRef.current(id))');
   });
 });

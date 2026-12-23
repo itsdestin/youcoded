@@ -2,10 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
 import { detectFilepaths } from './useInlineFilepathDetector';
 
-// Pins detectFilepaths' output to what the quadratic `out.some(...)` overlap check produced
-// (hash taken from the pre-fix code on these exact seeded inputs), so the linear rewrite is
-// provably the same function. The inputs are built to hit every overlap case: spaced whole-line
-// paths that swallow plain matches, known extensionless names, domains, punctuation endings.
+// Pins detectFilepaths' output by hash on seeded inputs that hit every overlap case: spaced whole-line
+// paths swallowing plain matches, extensionless names, domains, punctuation endings.
 function rng(seed: number) { return () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32; }
 const PIECES = [
   'see ', 'and ', '\n', '\n  ', ' ', '`', '(', ')', ',', '.', '!',

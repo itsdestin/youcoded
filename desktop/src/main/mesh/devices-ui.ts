@@ -6,7 +6,6 @@
 // WHY there is NO device unlock here (owner decision 2026-12-06): the person's tap on this device's own screen is the confirmation. What IS enforced
 // here, in main, is that a yes answers the exact question the person saw (the pairing and its matching number), that a removal names only what
 // the last preview for that device showed, and that every channel refuses a visiting browser (ipc/mesh.ts).
-import fs from 'fs';
 import { toHex } from './crypto/bytes';
 import { deviceIdFor } from './crypto/identity';
 import { INVITE_LIFETIME_MS, type DeviceSummary } from './crypto/pairing';
@@ -15,14 +14,15 @@ import { JoinRefused } from './join-sets';
 import type { SessionProxy } from './watch/proxy';
 import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
-import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 import { meshHost, meshWatcher } from './watch/app-bridge';
-import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshSyncAttention, MeshResetupResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
 import { moveHost } from './move-bridge';
 import { log } from '../logger';
+import { kindOfChatId, providerOfKind, type MeshChatKind, canMove } from '../../shared/mesh-chat-kind';
+import { defaultProjectFolder } from './transcript-place';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A device not heard for this long gets the one-time offer (design 2.4). */
@@ -33,11 +33,8 @@ const fail = (reason: MeshFailure['reason'], detail?: string | number): { ok: fa
 function refusalReason(why: string): MeshFailure['reason'] {
   switch (why) {
     case 'too-many-devices': case 'too-many-keys': case 'too-big': return 'too-many-devices';
-    case 'device-known': return 'device-known';
     case 'same-set': return 'same-set';
     case 'removed-device': return 'removed-device';
-    case 'set-receiving': return 'set-receiving';
-    case 'set-leaving': return 'set-leaving';
     case 'joining-another': return 'joining-another';
     case 'hosting-invite': return 'hosting-invite';
     default: return 'refused-other';
@@ -201,9 +198,14 @@ export class MeshDevicesUi {
     const j = this.#svc.joinStatus();
     if (j.failed) return { stage: 'failed', failure: failureFromJoin(j.failed, j.refusal) };
     if (j.done) return { stage: 'done' };
-    if (j.stage === 'merging') return { stage: 'adding', ...(j.sas ? { number: j.sas } : {}) };
+    if (j.stage === 'merging' || j.stage === 'await-welcome') return { stage: 'adding', ...(j.sas ? { number: j.sas } : {}) };
     const p = this.#svc.joinPrompt();
-    if (p) return { stage: 'combine', ...(p.sas ? { number: p.sas } : {}), combine: this.combineView(p.host, p.mine.counts) };
+    if (p) {
+      // `confirm`: only the number is compared (this device has no others, or neither side holds anything to talk about). `combine`: the lists are shown too.
+      const none = (c: MeshHoldings | null): boolean => !!c && !c.chats && !c.projects;
+      const stage = p.mine.devices.length <= 1 || (none(p.mine.counts) && none(p.host.counts)) ? 'confirm' : 'combine';
+      return { stage, ...(p.sas ? { number: p.sas } : {}), combine: this.combineView(p.host, p.mine.counts) };
+    }
     if (j.sas) return { stage: 'number', number: j.sas };
     return { stage: 'connecting' };
   }
@@ -290,7 +292,7 @@ export class MeshDevicesUi {
     if (!app) return { ok: false, reason: 'not-available' };
     if (!version) return { ok: false, reason: 'copy-not-here-yet' };
     // WHY `cwd` and `provider` ride along: the window's list names the chat's folder and runtime (RemoteChats.show accepts both; the seam's narrower type predates them).
-    const o = { windowId, name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: f.runtime === 'native' ? 'native' as const : 'claude' as const, ...(replacesTab ? { replacesTab } : {}), ...(stillWanted ? { stillWanted } : {}) };
+    const o = { windowId, name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: providerOfKind(f.runtime), ...(replacesTab ? { replacesTab } : {}), ...(stillWanted ? { stillWanted } : {}) };
     const r = await app.show(svc.watchChat(f.device, version), o);
     // WHY: the person opened the chat themselves (the list, or the old tab's button) while its automatic open was still waiting: that one stops, and the old tab gives way to this one
     if (r.ok && !replacesTab) svc.shownHere?.(chatId, r.sessionId);
@@ -307,7 +309,7 @@ export class MeshDevicesUi {
    * The app's own resume (the Resume list, and the window's "Continue here") asks how a chat should START on this device (see MeshService.windowStartPlan): talk-only while its project is not here, the "files are back" note once when it is.
    * Null for every other chat, and when the Mesh is off (then nothing changes from today).
    */
-  async startPlanFor(kind: 'claude-code' | 'native', conversationId: string, projectHere: boolean): Promise<{ chatId: string; talkOnly: boolean; note: string; after?: () => Promise<void> } | { refuse: true } | null> {
+  async startPlanFor(kind: MeshChatKind, conversationId: string, projectHere: boolean): Promise<{ chatId: string; talkOnly: boolean; note: string; after?: () => Promise<void> } | { refuse: true } | null> {
     if (!this.#svc.inSet()) return null;
     const chatId = `${kind}:${conversationId}`;
     const p = await this.#svc.windowStartPlan(chatId, projectHere);
@@ -321,13 +323,13 @@ export class MeshDevicesUi {
    * WHY `knowing: true`: the person pressed the button on a screen that said the other device is off, so the engine does not ask again.
    */
   /** The start gate for every resume a window or phone asks for: the Mesh's id of the chat when another device has it, else null. */
-  async chatElsewhere(kind: 'claude-code' | 'native', conversationId: string): Promise<string | null> {
+  async chatElsewhere(kind: MeshChatKind, conversationId: string): Promise<string | null> {
     if (!this.#svc.inSet()) return null;
     const chat = this.chatKeyFor(kind, conversationId);
     return (await this.#svc.mustContinue(chat)) || (await this.#svc.runsElsewhere(chat)) ? chat : null;
   }
   /** The window's start came up (see MeshService.sessionAppeared). */
-  sessionAppeared(kind: 'claude-code' | 'native', conversationId: string): Promise<void> { return this.#svc.inSet() ? this.#svc.sessionAppeared(this.chatKeyFor(kind, conversationId)) : Promise.resolve(); }
+  sessionAppeared(kind: MeshChatKind, conversationId: string): Promise<void> { return this.#svc.inSet() ? this.#svc.sessionAppeared(this.chatKeyFor(kind, conversationId)) : Promise.resolve(); }
   /** chat -> the device "Continue here" last took it from (only while that device was on). */
   readonly #cameFrom = new Map<string, string>();
   /** The window started the chat it brought here: did it come up? Same give-back as a talk-only start that fails (below). */
@@ -362,6 +364,8 @@ export class MeshDevicesUi {
       chatId = svc.chatOfVersion(version) ?? undefined;
     }
     if (!chatId) return fail('chat-not-found');
+    // WHY refused: an Antigravity chat does not move between devices yet, and no screen offers it. This is the lock behind that.
+    if (!canMove(kindOfChatId(chatId))) return fail('error');
     if (req.startedSession !== undefined) return this.confirmStart(chatId, req.startedSession);
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
     // WHY the project is looked at BEFORE anything moves (talk-only engine): a chat whose project folder is not on this device used to be taken over and then resumed in the home folder without a word.
@@ -429,10 +433,9 @@ export class MeshDevicesUi {
     }
     // WHY the target rides along: the chat view's strip knows only a version, yet the window must resume the chat here (same call the Resume list makes), so the engine says the folder, runtime and last model from the chat's own facts.
     const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
-    const native = f?.runtime === 'native';
     // WHY the local folder: a project that was copied here is resumed at this device's own place for it
     const cwd = f?.cwd ? await svc.localProjectFolder(f.cwd) : null;
-    const resume = f && cwd ? { projectSlug: native ? nativeStoreSlug(cwd) : ccProjectSlug(cwd), projectPath: cwd, provider: native ? 'native' as const : 'claude' as const, model: f.model } : undefined;
+    const resume = f && cwd ? { projectSlug: defaultProjectFolder(f.runtime, cwd)!, projectPath: cwd, provider: providerOfKind(f.runtime), model: f.model } : undefined;
     return { ok: true, sessionId, ...(resume ? { resume } : {}) };
   }
 
@@ -508,6 +511,7 @@ export class MeshDevicesUi {
     if (!chat && req.version && /^[0-9a-f]{2,128}$/.test(req.version)) chat = svc.chatOfVersion(req.version);
     if (!chat && req.sessionId) chat = meshHost()?.chatIdForSession(req.sessionId);
     if (!chat) return { failure: { reason: 'chat-not-found' } };
+    if (!canMove(kindOfChatId(chat))) return { failure: { reason: 'error' } };   // (no screen offers it: see continueHereNow)
     const online = await svc.devicesOnline();
     const target = this.rows(new Set(online)).rows.find((r) => r.id === req.to);
     if (!target || (target.isThis && !allowSelf) || target.pending) return { failure: { reason: 'not-an-active-device' } };
@@ -598,9 +602,8 @@ export class MeshDevicesUi {
     }
   }
   /**
-   * The joining device's answer to "Combine your devices?". WHY bound to `number`: a yes answers the question the person saw; with none pending (nothing to
-   * answer) or a different number it is refused and the engine is never told (review F1, F14). A No is always allowed. A lone device is never asked: it
-   * enters when the other side agrees, exactly as before.
+   * The joining device's answer: the number matches (and, joining two sets, yes to combining). WHY bound to `number`: a yes answers the question the person saw; with
+   * none pending or a different number it is refused and the engine is never told (review F1, F14). A No is always allowed.
    */
   joinDecide(approve: boolean, number?: string): MeshAck {
     const q = this.#svc.joinPrompt();
@@ -655,7 +658,7 @@ export class MeshDevicesUi {
   syncPersonalFiles(folder: string): Promise<boolean> { return this.#svc.syncPersonalFiles(folder); }
   /** Settings and personal records (tags, projects, notes) as the Mesh holds them; see MeshService.setSetting. The app's records bridge (mesh-records-bridge.ts) is the only caller. */
   /** The Mesh's id for the chat a (possibly placed, freshly named) conversation id belongs to. */
-  chatKeyFor(kind: 'claude-code' | 'native', conversationId: string): string { return this.#svc.chatKeyFor(kind, conversationId); }
+  chatKeyFor(kind: MeshChatKind, conversationId: string): string { return this.#svc.chatKeyFor(kind, conversationId); }
   /** The permission mode the chat had when it was taken over here, once (MeshService.carriedModeFor). */
   carriedMode(chat: string, peek?: boolean): ReturnType<MeshService['carriedModeFor']> { return this.#svc.carriedModeFor(chat, peek); }
   settingsOf(key: string): ReturnType<MeshService['settingsOf']> { return this.#svc.settingsOf(key); }

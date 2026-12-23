@@ -84,6 +84,8 @@ describe('pairing through the meeting point', () => {
     await until(() => !!B.joinStatus().sas, 'joiner number');
     expect(prompt.sas).toBe(B.joinStatus().sas);
     await A.hostPairingDecide(prompt.conn, true);
+    await until(() => !!B.joinPrompt(), 'the new device is asked');
+    B.joinDecide(true);
     await until(() => B.joinStatus().done, 'joiner done');
     await until(() => B.status().relay === 'ready', 'B on the relay');
     expect(B.status().inSet).toBe(true);

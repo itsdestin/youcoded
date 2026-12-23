@@ -1,15 +1,12 @@
 // src/main/conversations/tag-registry-core.ts
-// PURE record logic for the tag registry (design §"Tag registry"). No fs/path/os
-// — the IO shell (tag-registry.ts) does disk work. Same pure-core / IO-shell
-// split as store-core.ts. Every editable field carries its own *UpdatedAt so
-// mergeTag resolves each field independently and converges across devices.
+// Pure record logic for the tag registry. Every editable field has its own *UpdatedAt, so mergeTag
+// resolves each independently and converges across devices.
 import { ts, laterOf, earliestOf } from './store-core';
 import { TagColor, DEFAULT_TAG_COLOR, isTagColor } from '../../shared/tags';
 
 export const TAG_SCHEMA_VERSION = 1;
 
-// The on-disk tag shape — a superset of the renderer's TagRecord with per-field
-// timestamps and a delete tombstone.
+// On disk: per-field timestamps and a delete tombstone.
 export interface StoredTag {
   schema: number;
   id: string;
@@ -19,19 +16,17 @@ export interface StoredTag {
   colorUpdatedAt: string;
   archived: boolean;
   archivedUpdatedAt: string;
-  deleted: boolean;          // tombstone — delete must propagate, not resurrect
+  deleted: boolean;          // tombstone, so a delete propagates
   deletedUpdatedAt: string;
   createdAt: string;
 }
 
-// Case-insensitive, trimmed label — the dedup key used by create() so 'Auth'
-// and ' auth ' don't become two tags.
+// Dedup key used by create().
 export function normalizeLabel(label: string): string {
   return label.trim().toLowerCase();
 }
 
-// Parse + validate one tag file. Returns null on anything malformed so a corrupt
-// tag damages exactly itself, never the whole list (same guarantee as parseRecord).
+// Null on anything malformed, so a corrupt tag damages only itself.
 export function parseTag(json: string): StoredTag | null {
   let raw: any;
   try { raw = JSON.parse(json); } catch { return null; }
@@ -57,14 +52,12 @@ export function parseTag(json: string): StoredTag | null {
   };
 }
 
-// Pick the value+timestamp pair with the newer timestamp, JSON-tiebroken on a
-// tie — reuses store-core's laterOf so the tiebreak is identical everywhere.
+// Newer value wins; ties broken as in store-core.
 function pickField<T>(av: T, aAt: string, bv: T, bAt: string): { v: T; at: string } {
   return laterOf({ v: av, at: aAt }, { v: bv, at: bAt }, ts(aAt), ts(bAt));
 }
 
-// Field-level newest-wins merge. Used by BOTH create/update read-modify-write
-// and the conflict-copy fold, so the two can't drift.
+// Field-level merge, shared by writes and the conflict fold.
 export function mergeTag(a: StoredTag, b: StoredTag): StoredTag {
   const label = pickField(a.label, a.labelUpdatedAt, b.label, b.labelUpdatedAt);
   const color = pickField(a.color, a.colorUpdatedAt, b.color, b.colorUpdatedAt);
@@ -81,9 +74,7 @@ export function mergeTag(a: StoredTag, b: StoredTag): StoredTag {
   };
 }
 
-// Fold conflict copies into the canonical tag. Every field pick is per-field
-// max/min over values that pass through merges UNCHANGED (associative +
-// commutative), so a plain reduce is order-independent here.
+// A plain reduce is order-independent: each field pick is associative and commutative.
 export function foldTagConflicts(canonical: StoredTag, copies: StoredTag[]): StoredTag {
   return copies.reduce((acc, c) => mergeTag(acc, c), canonical);
 }

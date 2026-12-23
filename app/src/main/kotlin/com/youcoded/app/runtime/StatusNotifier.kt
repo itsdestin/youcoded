@@ -10,11 +10,8 @@ import com.youcoded.app.MainActivity
 import org.json.JSONObject
 
 /**
- * Shows what the backend says about its sessions (host call "status", desktop/src/main/background-status.ts).
- *
- * WHY (background notifications, owner decision 2026-11-01): the backend works out the counts ("2 working · 1 waiting for you · 3 done")
- * and who needs the person; this only DRAWS them. Two notifications: the always-on foreground-service one (its text updates), and a
- * loud one per session that needs the person, shown only while the app is off screen and removed when answered or when the app opens.
+ * Only draws what desktop/src/main/background-status.ts works out: the service's text, and one loud
+ * notification per session needing the person while the app is off screen.
  */
 class StatusNotifier(private val context: Context, private val ongoing: (String) -> Notification) {
     private val nm = context.getSystemService(NotificationManager::class.java)
@@ -43,9 +40,7 @@ class StatusNotifier(private val context: Context, private val ongoing: (String)
                 .putExtra(EXTRA_SESSION_ID, id)
             // A distinct request code per session, or Android would reuse the first session's intent for all.
             val tap = PendingIntent.getActivity(context, idFor(id), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            // WHY a public version (review, 2026-11-10): the text can be a command the assistant wants to run
-            // ("Wants to run: …"), with a path or address in it. On a LOCKED phone only this plain line is shown;
-            // the full text appears once the phone is unlocked.
+            // A public version: the text can hold a command or path, so a locked phone shows only this line.
             val onLockScreen = Notification.Builder(context, NEEDS_CHANNEL)
                 .setContentTitle("A session needs you")
                 .setSmallIcon(android.R.drawable.stat_notify_chat)

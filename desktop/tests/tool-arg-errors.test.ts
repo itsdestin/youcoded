@@ -1,10 +1,5 @@
-// Guard for ledger D-2 (2026-08-26 native-tools investigation): when a model
-// sends a tool arguments the schema rejects, the text it gets back must NAME
-// the problem in the model's own vocabulary — which parameter is unknown, which
-// is missing, which has the wrong type — and, for an unknown parameter, list
-// the parameters that DO exist so the fix is one retry away. Before this, an
-// unknown key (`Grep {pattern, "-i": true}`) was silently dropped and a missing
-// key produced zod's raw "Invalid input: expected string, received undefined".
+// Rejected tool arguments must be named in the model's vocabulary (unknown, missing, wrong
+// type), listing the real parameters for an unknown one, rather than silently dropped.
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import { formatArgErrors } from '../src/main/harness/tools/arg-errors';

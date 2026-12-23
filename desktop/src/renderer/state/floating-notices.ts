@@ -1,14 +1,10 @@
 // floating-notices.ts — the app's two floating notice slots.
 //
-// WHY two slots (Destin, waiting-notice deck R-queue; independent reviews 1 and 2): there used to be ONE toast spot, so any
-// later toast replaced the last — a "Copied" could wipe out "We turned off a plugin" before it was read, and two "needs you"
-// notices at startup meant only the second survived. Now:
-//   routine slot    — quick, self-closing notices ("Copied", "Couldn't copy the path"). Works exactly as before: a new one
-//                     replaces the old one, and it NEVER waits behind anything.
-//   needs-you list  — notices that stay until closed (K-7). Nothing is ever dropped: the first shows (with "1 more" when others
-//                     wait), and closing it brings up the next. A routine toast shows beside it, never instead of it.
-// WHY a tiny store and not React state in App: callers deep in the tree (announce(), App's own setToast calls) have no prop path
-// to the slot, and only <FloatingNotices> needs to re-render when a notice changes (performance rule 3).
+// Two slots, so a later toast can never wipe an unread notice:
+//   routine     quick self-closing notices; a new one replaces the old.
+//   needs-you   stay until closed; nothing is dropped, one shows at a time.
+// A tiny store, not App state: deep callers have no prop path, and only <FloatingNotices>
+// re-renders.
 import type { ToastAction } from '../components/ui/Toast';
 
 interface RoutineToastObject {
@@ -19,8 +15,7 @@ interface RoutineToastObject {
 export type RoutineToastInput = string | RoutineToastObject | null;
 
 interface RoutineSlot extends RoutineToastObject {
-  /** Counts every show. WHY: used as the toast's key, so the SAME sentence shown again restarts its timer instead of
-   *  running out on the old countdown (review B8). */
+  /** Counts every show: the toast's key, so a repeated sentence restarts its timer. */
   n: number;
 }
 export interface NeedsYouNotice {
@@ -39,21 +34,14 @@ function set(next: FloatingState): void { state = next; for (const l of [...list
 export const subscribeFloatingNotices = (l: () => void): (() => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 export const getFloatingNotices = (): FloatingState => state;
 
-/**
- * The one entry for quick notices. `null` clears ONLY the routine slot — a notice that needs you is never removed by someone
- * else's "clear the toast" (review B3).
- */
+/** `null` clears only the routine slot, never a notice that needs you. */
 export function showRoutineToast(input: RoutineToastInput): void {
   if (input == null) { if (state.routine) set({ ...state, routine: null }); return; }
   const obj: RoutineToastObject = typeof input === 'string' ? { message: input } : input;
   set({ ...state, routine: { ...obj, n: ++shows } });
 }
 
-/**
- * Adds a notice that needs you to the end of the line. Returns its id.
- * An identical sentence already waiting is not added a second time: the same message twice asks for the same thing twice,
- * and "1 more" would only repeat what the first one already says (nothing different is dropped).
- */
+/** Queues a notice that needs you and returns its id. An identical waiting sentence is not added twice. */
 export function showNeedsYou(n: Omit<NeedsYouNotice, 'id'>): number {
   const same = state.needsYou.find((x) => x.message === n.message && x.action?.label === n.action?.label);
   if (same) return same.id;

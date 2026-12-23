@@ -10,44 +10,15 @@ import { ChatAction, ChatState, SessionChatState, ToolCallState, createSessionCh
 import { chatReducer } from './chat-reducer';
 import { toolIdsBeforeLastClear } from './task-state';
 
-// Stable fallback returned by useChatState(id) when the session doesn't exist
-// in the map yet. Must be a singleton — useSyncExternalStore requires snapshot
-// identity stability to avoid infinite re-render loops.
+// Must be one object: useSyncExternalStore loops on a snapshot that changes identity.
 const EMPTY_SESSION_STATE: SessionChatState = Object.freeze(createSessionChatState()) as SessionChatState;
 
-// Perf rationale for this module:
-//
-// The old implementation put the full ChatState Map into React Context. Every
-// reducer dispatch produced a new Map reference, which re-rendered every
-// useContext subscriber — including all mounted ChatViews, their ToolBodies,
-// and the App root. With N sessions streaming simultaneously that meant N ×
-// timeline-length div reconciliations per event.
-//
-// The new implementation is a small custom store with per-session subscribers:
-// - useChatState(id) re-renders only when THAT session's SessionChatState
-//   reference changes. Unaffected sessions skip re-render entirely.
-// - useChatStateMap() still re-renders on any change — for render-path callers
-//   that genuinely need the whole map. After the 2026-07-17 AppInner perf
-//   tranche the only such caller was RemoteSnapshotExporter; since 2026-09-10
-//   it reads the store synchronously inside its export callback instead
-//   (useChatStore().getState() — the snapshot must reflect the flushed
-//   transcript batch, not a render-lagged ref), so no production code calls
-//   this today. Prefer a cached selector over this for anything new.
-// - useChatStore() exposes the raw store (getState + subscribe*) for two kinds
-//   of consumer that must NOT re-render on every dispatch: (a) effect-only
-//   readers — subscriptions/timers that read state without rendering it
-//   (usePromptDetector, useSubmitConfirmation, useRemoteAttentionSync, and
-//   AppInner's watchdog/mirror effects), and (b) cached selectors built on
-//   useSyncExternalStore that re-render their host only when a DERIVED value
-//   changes (useSessionAttention, useActiveSessionModel). Do NOT call
-//   getState() during render for render-path data — it bypasses React's
-//   subscription and can tear; use a selector.
-// - useChatDispatch() is stable (same store object for the ChatProvider's
-//   lifetime).
-//
-// The reducer is unchanged — still a pure function. SessionChatState reference
-// stability is preserved: the reducer returns the same session object when an
-// action doesn't affect that session, so unrelated sessions don't notify.
+// A store with per-session subscribers, so a streaming session re-renders only its own
+// readers. The reducer returns the same session object for actions that don't touch it.
+// - useChatState / cached selectors: render-path data.
+// - useChatStateMap: re-renders on every change; prefer a selector.
+// - useChatStore().getState(): effects and callbacks only. During render it bypasses the
+//   subscription and can tear.
 
 export interface ChatStore {
   getState: () => ChatState;
@@ -55,21 +26,16 @@ export interface ChatStore {
   subscribeSession: (id: string, callback: () => void) => () => void;
   subscribeAll: (callback: () => void) => () => void;
   dispatch: Dispatch<ChatAction>;
-  /** Apply several actions in order and notify subscribers ONCE, for the
-   *  sessions the whole batch changed. See the WHY on the implementation. */
+  /** Apply actions in order, then notify once. */
   dispatchMany: (actions: readonly ChatAction[]) => void;
 }
 
-// Exported for tests that need a store without a React tree around it.
 export function createChatStore(): ChatStore {
   let state: ChatState = new Map();
   const sessionSubs = new Map<string, Set<() => void>>();
   const allSubs = new Set<() => void>();
 
-  // Notify only subscribers for sessions whose state reference changed.
-  // Added sessions count (new reference from undefined), removed sessions
-  // notify their subscribers too so they can read the EMPTY_SESSION_STATE
-  // fallback after deletion.
+  // Removed sessions notify too, so their readers pick up EMPTY_SESSION_STATE.
   const notify = (prev: ChatState, next: ChatState) => {
     for (const [id, session] of next) {
       if (prev.get(id) !== session) {
@@ -94,25 +60,14 @@ export function createChatStore(): ChatStore {
     notify(prev, next);
   };
 
-  // WHY (2026-09-16 smoothness sweep, A4): the transcript batcher already made
-  // ONE React render per animation frame, but it fed the store one action at a
-  // time, and every dispatch ran every subscriber — twelve app-wide
-  // subscribeAll readers (attention colours, usage totals, the submit-retry
-  // tracker that walks every session's timeline, …) plus the per-session
-  // ones. A frame carrying ten streamed words ran all of them ten times. The
-  // reducer still sees the actions one at a time, in order; only the
-  // notification waits for the end of the batch. No subscriber depends on an
-  // intermediate state — each re-reads the whole store when told.
+  // One notification per transcript batch: per-action notifying ran every app-wide
+  // subscriber once per streamed word.
   const dispatchMany = (actions: readonly ChatAction[]) => {
     const prev = state;
     let next = prev;
     for (const action of actions) {
-      // WHY per-action try/catch (review, 2026-09-16): the per-action dispatch
-      // committed each action before the next ran, so a throwing action lost
-      // only itself and the rest of its frame. Applying the frame in one pass
-      // would lose the actions BEFORE the throw too — and, since the reducer's
-      // seen-uuid set is appended in place, their uuids would already count as
-      // applied, so a replay could not bring them back. Commit what succeeded.
+      // A throwing action loses only itself. Losing earlier ones would be permanent: the
+      // seen-uuid set is appended in place, so a replay could not bring them back.
       try {
         next = chatReducer(next, action);
       } catch (err) {
@@ -154,9 +109,6 @@ export function createChatStore(): ChatStore {
 const ChatStoreContext = createContext<ChatStore | null>(null);
 
 export function ChatProvider({ children }: { children: React.ReactNode }) {
-  // Init once; useRef persists across renders. StrictMode remounts reset the
-  // ref, which is safe because the reducer is pure and no dispatches can have
-  // happened across the remount window.
   const storeRef = useRef<ChatStore | null>(null);
   if (!storeRef.current) storeRef.current = createChatStore();
   return React.createElement(
@@ -173,36 +125,21 @@ function useStore(): ChatStore {
 }
 
 export interface UseChatStateOptions {
-  /** True while the reader is off screen. The hook then keeps returning the
-   *  last state it rendered with, catching up at most once a second; see the WHY below. */
+  /** The reader is off screen: keep returning the last rendered state, at most 1s stale. */
   paused?: boolean;
 }
 
-/** How often a paused (hidden) reader may catch up with its live state. */
 export const PAUSED_REFRESH_MS = 1000;
 
 export function useChatState(sessionId: string, options?: UseChatStateOptions): SessionChatState {
   const store = useStore();
   const paused = options?.paused === true;
-  // WHY `paused` (2026-09-23, many-tabs perf): App keeps a ChatView mounted for
-  // every open session and only hides the others. A hidden chat still re-drew
-  // its whole timeline once per streamed word (45 redraws for a 40-word reply)
-  // for a screen nobody could see. While paused the hook hands back the
-  // snapshot it last rendered with (refreshed at most once a second, below), so
-  // a hidden reader stays nearly still. The reducer is untouched — the store keeps applying every event, and
-  // every other reader (tab-strip attention, unread dots, the buddy) keeps its
-  // own subscription. On the render that un-pauses, `getSnapshot` changes
-  // identity, so React reads the LIVE state in that same render: the chat is
-  // current on the very first frame it is shown (no stale frame, no catch-up).
-  // Guard: tests/busy-app-render-budget.test.tsx ("never once per word") and
-  // tests/chat-state-paused.test.tsx.
+  // Hidden chats stay mounted and would otherwise redraw per streamed word. On un-pause
+  // getSnapshot changes identity, so the live state is read in that same render.
+  // Guards: tests/busy-app-render-budget.test.tsx, tests/chat-state-paused.test.tsx.
   const lastRef = useRef<{ id: string; state: SessionChatState } | null>(null);
-  // WHY paused readers still catch up once a second (2026-09-23, measured):
-  // never redrawing while hidden moved ALL of a background reply's drawing into
-  // the click that shows the tab — the rig's switch into a streaming session went
-  // from ~150 to ~360 ms at p95. Letting a hidden reader take the live state at
-  // most once per PAUSED_REFRESH_MS keeps ~98% of the saving (1 redraw a second
-  // instead of one per word) and leaves at most a second's worth to draw on show.
+  // Never redrawing while hidden moved a whole reply's drawing into the tab switch; one
+  // catch-up per PAUSED_REFRESH_MS keeps that cheap.
   const catchUpRef = useRef(false);
   const subscribe = useCallback(
     (cb: () => void) => {
@@ -218,8 +155,7 @@ export function useChatState(sessionId: string, options?: UseChatStateOptions): 
   );
   const getSnapshot = useCallback(() => {
     const last = lastRef.current;
-    // Nothing rendered yet for this session (mounted hidden, or the id
-    // changed): the live state is the only honest answer.
+    // Nothing rendered yet for this session: use the live state.
     if (paused && last && last.id === sessionId && !catchUpRef.current) return last.state;
     return store.getSession(sessionId);
   }, [store, sessionId, paused]);
@@ -229,30 +165,34 @@ export function useChatState(sessionId: string, options?: UseChatStateOptions): 
   return state;
 }
 
-// WHY these two exist (2026-09-16 smoothness sweep, A1): AppInner read the
-// streaming session's WHOLE state three times — for the tasks chip's map, for
-// the trust overlay's flag and for one "is it thinking" boolean — so every
-// streamed word re-rendered the entire shell (header, pills, status bar, input
-// bar, the parked settings drawer, every session's chat and terminal), ~60×/s
-// for the length of a reply. Each selector returns a primitive or a Map whose
-// identity the reducer preserves across text deltas (toolCalls only changes on
-// a tool event), so useSyncExternalStore skips the render unless the value
-// itself moved. Same idiom as useStreamingGate / useSessionAttention.
-export function useSessionToolCalls(sessionId: string): Map<string, ToolCallState> {
-  const store = useStore();
+// Selectors return a primitive or a reducer-owned Map that text deltas leave alone, so the
+// app shell does not re-render per streamed word.
+/** One value of one chat. `select` must be stable and return a primitive or something the
+ *  store owns: a fresh object each call loops React. `fallback` when there is no chat. */
+export function useSessionSelector<T>(sessionId: string | null, select: (s: SessionChatState) => T, fallback: T): T {
+  const store = useContext(ChatStoreContext);
   const subscribe = useCallback(
-    (cb: () => void) => store.subscribeSession(sessionId, cb),
+    (cb: () => void) => (store && sessionId ? store.subscribeSession(sessionId, cb) : () => {}),
     [store, sessionId],
   );
-  const getSnapshot = useCallback(() => store.getSession(sessionId).toolCalls, [store, sessionId]);
+  const getSnapshot = useCallback(() => {
+    const s = sessionId ? store?.getState().get(sessionId) : undefined;
+    return s ? select(s) : fallback;
+  }, [store, sessionId, select, fallback]);
   return useSyncExternalStore(subscribe, getSnapshot);
 }
 
-// The tool calls from before the session's last /clear (task-state.ts toolIdsBeforeLastClear), for
-// Open tasks. WHY cached on the timeline and tool-group refs, and the SAME Set handed back while its
-// contents are unchanged: the store notifies on every streamed word, but the timeline only changes
-// when an entry is added, so the walk runs per entry rather than per word, and the one App-level
-// reader re-renders only when a clear actually moves the cut (performance.md rules 3–4).
+const toolCallsOf = (s: SessionChatState) => s.toolCalls;
+const isThinkingOf = (s: SessionChatState) => s.isThinking;
+const isEmptyOf = (s: SessionChatState) => s.timeline.length === 0;
+
+export function useSessionToolCalls(sessionId: string): Map<string, ToolCallState> {
+  return useSessionSelector(sessionId, toolCallsOf, EMPTY_SESSION_STATE.toolCalls);
+}
+
+// Tool calls from before the session's last /clear, for Open tasks. Cached on the timeline
+// and tool-group refs, returning the same Set while unchanged, so the walk runs per new
+// entry rather than per streamed word.
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 export function useSessionPreClearToolIds(sessionId: string): ReadonlySet<string> {
   const store = useStore();
@@ -276,43 +216,24 @@ export function useSessionPreClearToolIds(sessionId: string): ReadonlySet<string
 }
 
 export function useSessionIsThinking(sessionId: string): boolean {
-  const store = useStore();
-  const subscribe = useCallback(
-    (cb: () => void) => store.subscribeSession(sessionId, cb),
-    [store, sessionId],
-  );
-  const getSnapshot = useCallback(() => store.getSession(sessionId).isThinking, [store, sessionId]);
-  return useSyncExternalStore(subscribe, getSnapshot);
+  return useSessionSelector(sessionId, isThinkingOf, false);
 }
 
-/** Whether a session has nothing in its timeline yet. A boolean, so its reader re-renders only when that flips, never per word
- *  (the phone's connection strip, components/ConnectionStrip.tsx, reads it from the always-mounted input bar). */
+/** A boolean, so its reader never re-renders per word. */
 export function useSessionIsEmpty(sessionId: string): boolean {
-  const store = useStore();
-  const subscribe = useCallback(
-    (cb: () => void) => store.subscribeSession(sessionId, cb),
-    [store, sessionId],
-  );
-  const getSnapshot = useCallback(() => store.getSession(sessionId).timeline.length === 0, [store, sessionId]);
-  return useSyncExternalStore(subscribe, getSnapshot);
+  return useSessionSelector(sessionId, isEmptyOf, true);
 }
 
 export function useChatDispatch(): Dispatch<ChatAction> {
   return useStore().dispatch;
 }
 
-// Public store accessor for effect-only consumers (subscriptions/timers that
-// read state without needing re-renders). Render-path consumers should keep
-// using useChatState/useChatStateMap or a cached selector hook — reading
-// getState() during render bypasses React's subscription and can tear.
-// (The ChatStore type is exported at its declaration above — a second
-// `export type { ChatStore }` here would be a duplicate export, TS2484.)
+// For effect-only consumers; render paths use a selector hook.
 export function useChatStore(): ChatStore {
   return useStore();
 }
 
-/** The store when there is one, else null: for a control that also renders outside a chat tree (the Stop button's own test), where only the phone's
- *  instant-stop path needs the store (one-core R6-2). */
+/** Null outside a chat tree, for controls that also render there. */
 export function useOptionalChatStore(): ChatStore | null {
   return useContext(ChatStoreContext);
 }

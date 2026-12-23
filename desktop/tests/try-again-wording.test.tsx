@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// Every retry button reads exactly "Try again" (Destin, small-fixes-1#SF-1, 2026-10-12: "just
-// "try again". as we just did everywhere else. the entire purpose of this work is consistency").
-// An earlier sweep had made variants — "Try again now", "Try installing again", "Try the download
-// again", "Download failed — Try again" — and each read as a different button. This pins both the
-// words in the source and the shared failed-install box's shape.
+// Every retry button reads exactly "Try again". Pins the words in the source and the shared
+// failed-install box's shape.
 import { describe, it, expect, vi } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'fs';
 import { join } from 'path';

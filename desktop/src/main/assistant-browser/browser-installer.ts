@@ -1,12 +1,6 @@
-// Downloads a Chromium for the Browser when the computer has no Chrome, Edge,
-// Chromium or Brave (spec §1 — the common case on a Safari-only Mac).
-//
-// WHY playwright-core's own installer (its cli.js `install chromium`): it knows
-// the right build for this playwright-core version and platform, verifies the
-// download, and lays it out where browser-discovery.ts looks
-// (PLAYWRIGHT_BROWSERS_PATH = <root>/browsers). It runs as a separate process
-// under the app's own runtime (ELECTRON_RUN_AS_NODE), so nothing is installed
-// system-wide and nothing blocks the worker while ~150 MB arrives.
+// Downloads a Chromium when the computer has none, using playwright-core's own `install chromium` (right
+// build, verified, laid out where discovery looks). Run as a separate process on the app's runtime, so
+// nothing installs system-wide and the worker is not blocked.
 import { spawn, type ChildProcess } from 'child_process';
 import * as path from 'path';
 
@@ -22,9 +16,7 @@ export interface InstallerOptions {
   onChange?: (s: InstallState) => void;
 }
 
-/** cli.js resolved to a real file: inside a packaged app it lives in
- *  app.asar.unpacked (electron-builder.yml asarUnpack), because a child process
- *  can't read files from inside the asar archive. */
+/** cli.js outside app.asar: a child process cannot read inside it (electron-builder.yml asarUnpack). */
 export function playwrightCliPath(): string {
   const p = require.resolve('playwright-core/cli.js');
   return p.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
@@ -79,8 +71,7 @@ export class BrowserInstaller {
     });
     child.on('close', (code) => {
       this.child = null;
-      // WHY: a download the person cancelled ends with a null exit code; that is
-      // not a failure, so go back to idle (also frees anyone waiting on it).
+      // A cancelled download exits with a null code: idle, not failed.
       if (this.cancelled) { this.cancelled = false; this.set({ phase: 'idle' }); return; }
       if (code === 0) this.set({ phase: 'done' });
       else {

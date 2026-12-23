@@ -5,53 +5,34 @@ import type { Rect } from '../shared/buddy-geometry';
 /**
  * Where the buddy is allowed to live on each screen.
  *
- * WHY this module exists at all: on native Wayland, Electron's
- * `display.workArea` is the WHOLE screen. Measured 2026-09-04 (probe Round 6):
- * `workArea` came back {0,0 1707x1067}, byte-identical to `bounds`, while KWin
- * had reserved 52 px for the Plasma panel. There is no Wayland protocol that
- * tells an app about panel struts, so this is not a bug to wait out. Using
- * Electron's number puts the mascot 52 px too low — sitting ON the taskbar,
- * with keep-above guaranteeing he covers the clock and system tray instead of
- * slipping behind them. The real rectangle has to be asked for over DBus.
+ * On native Wayland, Electron's `display.workArea` is the WHOLE screen (no protocol
+ * tells an app about panel struts), so the mascot would sit on the taskbar. The real
+ * rectangle has to be asked for over DBus.
  */
 export type ResolvedArea = {
   rect: Rect;
   /**
-   * True only when this rectangle came back from plasmashell AND passed the
-   * containment check. False means "we gave up and used Electron's number".
-   *
-   * WHY it is carried at all: the fallback is numerically INDISTINGUISHABLE
-   * from a legitimate answer (a screen with no panel, or an auto-hidden one),
-   * so without this flag nothing downstream — and no test — can tell "resolved"
-   * from "gave up" (design §0.4).
+   * True only when this came from plasmashell AND passed the containment check. Needed because
+   * the fallback can look identical to a real answer (a screen with no panel).
    */
   resolved: boolean;
 };
 
-// plasmashell's strut bookkeeping. Not KWin: a KWin-only session has no such
-// service, which is one of the two absence cases handled below.
+// plasmashell keeps the struts, not KWin: a KWin-only session has no such service.
 const PLASMA_SERVICE = 'org.kde.plasmashell';
 const STRUT_PATH = '/StrutManager';
 const STRUT_METHOD = 'org.kde.PlasmaShell.StrutManager.availableScreenRect';
 
-// `qdbus6 --literal … availableScreenRect eDP-1` → "[Argument: (iiii) 0, 0, 1707, 1015]".
-// Verified 2026-09-04. WHY --literal is mandatory: without it qdbus6 cannot
-// render the (iiii) struct, and it says so ON STDOUT while EXITING 0 — see
-// kde-dbus.ts's qdbusStdoutFailure, which is the other half of this trap.
+// `qdbus6 --literal …` → "[Argument: (iiii) 0, 0, 1707, 1015]". --literal is mandatory: without
+// it qdbus6 complains ON STDOUT and EXITS 0 (see qdbusStdoutFailure in kde-dbus.ts).
 const LITERAL_RECT = /^\[Argument: \(iiii\) (-?\d+), (-?\d+), (\d+), (\d+)\]/;
 
-// Electron reports this screen's scale as 1.4997071027755737 where KWin reports
-// 1.5. Both round THIS screen to 1707x1067, which is why they agree here — but
-// whether both round a second screen's ORIGIN identically is untested and
-// untestable without the hardware (design §9). An exact match would fail every
-// non-primary display on a one-pixel disagreement, so match with slack.
+// Electron and KWin report slightly different fractional scales, so rounded bounds may differ
+// by a pixel (untested on a second screen): match with slack.
 const MATCH_TOLERANCE_PX = 2;
 
-// Retry schedule for a resolve that has never succeeded. WHY: org.kde.plasmashell
-// has NO DBus service-activation file — it is a systemd user unit (verified
-// 2026-09-04) — so a crash, a systemd restart or `plasmashell --replace` leaves
-// the bus name unclaimed for seconds, and at login it may be claimed before the
-// panels exist. A single try at startup would hand a whole session the 52 px bug.
+// Retries for a resolve that has never succeeded: plasmashell has no DBus activation file, so its
+// name can be unclaimed for seconds after a restart, or claimed at login before panels exist.
 const RETRY_BACKOFF_MS = [150, 450];
 
 /** Parses the `--literal` reply. Anything else — including qdbus's own
@@ -102,9 +83,7 @@ export function matchScreens(
   displays: ReadonlyArray<{ id: number; bounds: Rect }>,
   kde: ReadonlyArray<KdeScreen>,
 ): Map<number, KdeScreen[]> {
-  // WHY disabled screens are dropped first: KWin prints screens whose
-  // `Enabled:` is 0, and a disabled output with a stale or zeroed Geometry can
-  // otherwise shadow the real primary (design §0.2).
+  // KWin lists disabled screens too; their stale geometry could shadow the real primary.
   const live = kde.filter((s) => s.enabled);
   const out = new Map<number, KdeScreen[]>();
   for (const display of displays) {
@@ -154,17 +133,8 @@ function defaultDeps(): WorkAreaDeps {
   };
 }
 
-/** Reasons that mean "plasmashell is not on the bus", as opposed to "the call
- *  went wrong". Used only to stop retrying on a session that will never have it
- *  (a KWin-only desktop); never shown to a user.
- *
- *  WHY the first phrase leads: it is the one qdbus6 ACTUALLY emits, measured
- *  2026-09-04 — `Service 'org.kde.plasmashell' does not exist.` on stderr at
- *  exit 2. The four freedesktop-worded phrases below it were written from the
- *  DBus spec and match nothing qdbus6 prints; a review found this branch dead
- *  and its test passing only because the test supplied a string qdbus6 never
- *  produces. They are kept because dbus-send and older qdbus do use that
- *  wording, and §0.1 allows either transport. */
+/** Reasons meaning "plasmashell is not on the bus" (only used to stop retrying).
+ *  qdbus6 says "does not exist"; the other phrases are dbus-send / older qdbus wording. */
 function looksLikeServiceMissing(reason: string): boolean {
   const r = reason.toLowerCase();
   return (
@@ -192,32 +162,18 @@ export class WorkAreaResolver {
     this.deps = { ...defaultDeps(), ...deps };
   }
 
-  /** True once a refresh has finished — NOT "we got a real answer". The buddy
-   *  may be constructed at this point; whether the rectangle is real is what
-   *  ResolvedArea.resolved says. */
+  /** True once a refresh has finished, NOT "we got a real answer" (see ResolvedArea.resolved). */
   get ready(): boolean {
     return this.settled;
   }
 
   /**
-   * Awaited once at startup before any buddy window exists (design §0.6), then
-   * re-run on display events and at the start of each drag/dock.
-   *
-   * WHY the await matters: `show()` places the mascot in the BrowserWindow
-   * constructor, synchronously, while resolving is two subprocess calls. Place
-   * the first buddy of a session against an unresolved rectangle and nothing
-   * ever corrects it — the app gets NO readback of a compositor-side move
-   * (measured, Round 6 W3), so it sits on the taskbar for the whole session
-   * unless the user happens to drag it.
+   * Await once before any buddy window exists: the mascot is placed synchronously at creation and
+   * the app gets no readback of a compositor-side move, so a wrong first placement stays.
    */
   refresh(): Promise<void> {
-    // Coalesce: KWin fires display-metrics-changed three times within 200 ms of
-    // a window show, so the callers debounce and this catches the rest.
-    //
-    // WHY the dirty flag: coalescing alone answers a request that arrived DURING
-    // a pass with the inventory that pass snapshotted. A monitor plugged in
-    // mid-resolve would then stay unresolved until some later gesture. One
-    // trailing re-run closes that without turning the burst into three passes.
+    // Coalesce bursts of display events. The dirty flag adds one trailing re-run, so a
+    // monitor plugged in mid-pass is not answered from the old inventory.
     if (this.inFlight) {
       this.dirty = true;
       return this.inFlight;
@@ -238,35 +194,24 @@ export class WorkAreaResolver {
   }
 
   private async run(): Promise<void> {
-    // Retry only while we have never had an answer. Once one screen has
-    // resolved, or once this session has been shown to have no plasmashell, a
-    // refresh is a single cheap attempt — otherwise every drag start would pay
-    // 600 ms of backoff on a desktop that will never answer.
+    // Retry only while we have never had an answer and plasmashell may exist;
+    // otherwise every drag start would pay the backoff.
     const maxRetries = this.everResolved || this.serviceAbsent ? 0 : RETRY_BACKOFF_MS.length;
     let missingOnly = true;
-    // WHY try/finally: `settled` is what gates constructing the first buddy
-    // window. defaultDeps().listDisplays calls screen.getAllDisplays(), which
-    // Electron throws on before app-ready — and §0.6 asks for this to be awaited
-    // at the earliest possible startup step, which is exactly where that risk
-    // lives. Without this, one rejecting dep leaves the resolver permanently
-    // un-ready and the buddy never appears at all, with nothing saying why.
-    // A throw is not a reason to have no answer: the fallback IS the answer.
+    // `settled` gates creating the first buddy, and a dep can throw (getAllDisplays before
+    // app-ready), so it is set in `finally`: the fallback IS an answer.
     try {
       for (let attempt = 0; ; attempt++) {
         const outcome = await this.resolveOnce();
-        // Only failures that got as far as a DBus call can vote on "this
-        // session has no plasmashell". A display KDE reports nothing for is a
-        // MATCH failure, and counting it here would stop the latch from ever
-        // closing on a session that has both.
+        // Only failures that reached a DBus call can vote on "no plasmashell";
+        // a display KDE reports nothing for is a match failure.
         missingOnly = outcome.calledAndFailed > 0 && outcome.failedWithServiceMissing === outcome.calledAndFailed;
         if (outcome.resolved > 0 || attempt >= maxRetries) break;
         await this.deps.wait(RETRY_BACKOFF_MS[attempt]);
       }
       if (!this.everResolved && missingOnly) this.serviceAbsent = true;
     } catch {
-      // Deliberately swallowed: the fallback IS the answer, and areaFor already
-      // reports resolved:false for it. Rethrowing would only turn a wrong
-      // rectangle into no buddy at all.
+      // Swallowed: areaFor already reports resolved:false. Rethrowing would mean no buddy at all.
     } finally {
       this.settled = true;
     }
@@ -287,12 +232,8 @@ export class WorkAreaResolver {
 
     const displays = await this.deps.listDisplays();
 
-    // WHY the cache: supportInformation() is a 6.8 KB subprocess read (measured
-    // 3-6 ms) and the screen inventory only changes on a display event — but a
-    // panel change, which is what the per-drag re-resolve is FOR, fires no event
-    // anywhere (§0.7). So reuse the parsed inventory while it still explains
-    // every display, and re-read the moment it does not. That is self-healing:
-    // a hotplug makes the match fail, which forces the re-read.
+    // Reading the screen inventory is a subprocess, so reuse it while it still explains every
+    // display (a hotplug breaks the match and forces a re-read). Panel changes fire no event.
     let session = this.lastSession;
     let matches = session ? matchScreens(displays, session.screens) : null;
     const explainsAll =
@@ -308,10 +249,8 @@ export class WorkAreaResolver {
     for (const display of displays) {
       const candidates = matches.get(display.id);
       if (!candidates || candidates.length === 0) {
-        // Nothing KDE reports looks like this display. Leave whatever we had;
-        // areaFor re-checks containment before trusting it. NOT counted as a
-        // call failure — no DBus call happened, so it must not influence the
-        // "no plasmashell here" verdict.
+        // No match: keep what we had (areaFor re-checks it). No DBus call happened,
+        // so this is not a call failure.
         failed++;
         continue;
       }
@@ -339,25 +278,15 @@ export class WorkAreaResolver {
         continue;
       }
 
-      // Ambiguous match (mirrored outputs): use the INTERSECTION, which is never
-      // larger than any candidate, so the mascot cannot land on a panel either
-      // one reserves. Requiring every candidate to answer is deliberate — an
-      // intersection missing one unknown member could be too large.
+      // Mirrored outputs: use the INTERSECTION so the mascot cannot land on either one's
+      // panel. Every candidate must answer, or the result could be too large.
       let rect: Rect | null = rects[0];
       for (const other of rects.slice(1)) {
         rect = rect ? intersect(rect, other) : null;
       }
 
-      // THE CONTAINMENT CHECK — the single most important line here.
-      // availableScreenRect returns a rect in the GLOBAL coordinate space, and
-      // on a one-screen desktop at the origin that is indistinguishable from a
-      // screen-local one, so no probe could have caught a mis-match. If display
-      // A resolves to screen B, the app clamps the buddy to ANOTHER MONITOR's
-      // x-range on every drag frame, with no readback to notice — the buddy is
-      // yanked to the other screen and pinned there, which is the exact
-      // "appears but is stuck" symptom this whole feature exists to remove.
-      // Discarding an uncontained rect converts every class of mis-match into
-      // the much smaller "sits 52 px low on the right monitor".
+      // THE CONTAINMENT CHECK: the rect is in GLOBAL coordinates. A mis-matched screen would
+      // pin the buddy to another monitor on every drag, so an uncontained rect is discarded.
       if (!rect || !containedIn(rect, display.bounds)) {
         failed++;
         continue;
@@ -372,22 +301,12 @@ export class WorkAreaResolver {
   }
 
   /**
-   * Never throws, makes no calls — a pure read of what the last refresh
-   * learned, safe to call on every drag frame.
-   *
-   * DEVIATION FROM THE BUILD CONTRACT, deliberately: the contract says the
-   * fallback is `display.bounds`. It is `display.workArea` instead. On KDE
-   * Wayland the two are byte-identical (measured, Round 6 W1) so this changes
-   * nothing there — but if a later task ever consults the resolver on Windows,
-   * macOS or KDE X11, `workArea` is the correct rectangle those platforms
-   * already report and `bounds` would put the buddy under the taskbar on all
-   * three. The safe direction is the one that is never worse.
+   * A pure read of the last refresh, safe on every drag frame. The fallback is `workArea`, not
+   * `bounds`: identical on KDE Wayland, and correct on platforms that report it.
    */
   areaFor(display: Display): ResolvedArea {
     const cached = this.areas.get(display.id);
-    // Re-checked here, not just at resolve time: a display can be moved or
-    // resized between refreshes, and a rectangle that no longer fits inside it
-    // is a stale answer about a screen that has changed shape.
+    // Re-checked: a display can move or resize between refreshes.
     if (cached && containedIn(cached, display.bounds)) {
       return { rect: cached, resolved: true };
     }

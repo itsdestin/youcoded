@@ -133,11 +133,13 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
     let toHost: Buffer[] = [J.joinStart({ room: Buffer.from(room, 'hex'), code })];
     let decided = false;
     for (let i = 0; i < 20 && toHost.length; i++) {
-      const toJoiner = toHost.flatMap((m) => H.hostPairingMessage('c', m));
+      const toJoiner: Buffer[] = [];
+    for (const m of toHost) toJoiner.push(...await H.hostPairingMessage('c', m));
       toHost = [];
       for (const m of toJoiner) toHost.push(...(await J.joinMessage(m)).out);
       const p = H.pairingPrompt();
       if (p && !decided) { decided = true; for (const m of await H.hostPairingDecide(p.conn, true)) toHost.push(...(await J.joinMessage(m)).out); }
+      toHost.push(...J.joinDecide(true)); // the new device's person confirms the number (nothing happens until it is asked)
     }
     if (!J.inSet()) throw new Error('pairing did not finish');
   }

@@ -24,13 +24,8 @@ describe('classifyBuffer', () => {
     expect(result.spinnerGlyph).toBe('✻');
   });
 
-  // CC's spinner cycles through a set of leading glyphs. Each must classify.
-  // Source: youcoded/desktop/test-conpty/spinner-full.log + spinner-bytes.log
-  // captures from 2026-04-26 (CC v2.1.119). Adding a new case here when a
-  // new glyph turns up in the wild is the contract.
-  //
-  // Empirically observed in 2026-04-26 probes: ✻ ✽ ✢ ✳ ✶ * (the others come
-  // from older captures and remain in the regex's character class).
+  // Every CC spinner glyph must classify (sources: test-conpty/spinner-*.log, CC 2.1.119). Add a case for a
+  // new one.
   it.each([
     ['✻', 'Pondering'],
     ['✽', 'Conjuring'],
@@ -41,8 +36,7 @@ describe('classifyBuffer', () => {
     ['⏺', 'Cogitating'],
     ['◉', 'Brewing'],
     ['·', 'Envisioning'],
-    // Empirical gerunds captured in the 2026-04-26 audit, exercised across
-    // multiple glyphs to ensure no glyph + gerund combination is special:
+    // Real gerunds across several glyphs.
     ['✶', 'Recombobulating'],
     ['*', 'Moonwalking'],
     ['✻', 'Forging'],
@@ -139,10 +133,7 @@ describe('classifyBuffer', () => {
     }
   });
 
-  // Regression: the documented separator `·` (U+00B7) appears NOT only as a
-  // spinner glyph but also as a separator in CC's status text (e.g.
-  // "Sonnet 4.6 · Claude Max"). The regex requires a gerund word + ellipsis
-  // after the glyph, so plain separator usage must NOT classify as a spinner.
+  // `·` also separates CC's status text ("Sonnet 4.6 · Claude Max"): a spinner needs a gerund and ellipsis.
   it('middle-dot used as separator (not as spinner) → unknown', () => {
     expect(
       classifyBuffer(ctx(['Sonnet 4.6 · Claude Max', ''])).class,
@@ -158,10 +149,7 @@ describe('classifyBuffer', () => {
     expect(result.spinnerGlyph).toBe('✻');
   });
 
-  // Regression: hook-execution variant captured live by the false-match probe.
-  // CC adds parenthesized info after the gerund + ellipsis during certain
-  // states (e.g., running a SessionEnd hook). Matches because the regex stops
-  // at the ellipsis.
+  // CC adds parenthesized info after the ellipsis (e.g. a running hook).
   it('hook-execution spinner with parenthesized info classifies', () => {
     const result = classifyBuffer(
       ctx(['✶ Channelling… (running stop hook · 3s · ↓ 1 tokens)']),
@@ -179,13 +167,8 @@ describe('classifyBuffer', () => {
   });
 
   it("Claude markdown bullet '* Loading…' at column 0 → still unknown (because we don't trust bullets)", () => {
-    // This is a tradeoff: a bare "* Loading…" at column 0 with no leading
-    // indent IS the same shape as CC's '*' spinner frame. We accept this
-    // collision as the price of using `*` as a real glyph — CC v2.1.119
-    // emits "* Moonwalking…" in its spinner rotation. In practice CC always
-    // adds a "● " prefix to assistant responses, so this collision doesn't
-    // arise from Claude's text. If it does in some future CC version, the
-    // probe will catch it.
+    // A bare "* Loading…" at column 0 has the shape of CC's '*' spinner frame; accepted, since CC prefixes
+    // replies with "● ".
     const result = classifyBuffer(ctx(['* Loading…']));
     expect(result.class).toBe('thinking-active');
   });
@@ -212,11 +195,7 @@ describe('classifyBuffer', () => {
     expect(classifyBuffer(ctx(['  * Compiling…'])).class).toBe('unknown');
   });
 
-  // Multi-word gerund — captured live 2026-04-30 from a real install-and-verify
-  // turn. The pre-2026-04-30 single-word regex `[A-Za-z]+…` couldn't match this
-  // because of the spaces and `+` between glyph and ellipsis, so the classifier
-  // returned 'unknown' on every tick of the turn and the no-spinner-20s safety
-  // net flashed the wrong banner.
+  // Multi-word gerunds must match, or the no-spinner safety net flashes the wrong banner.
   it("multi-word gerund '* Installing + verifying on device…' → active", () => {
     const result = classifyBuffer(
       ctx(['* Installing + verifying on device… (1m 52s · ↓ 3.0k tokens)']),
@@ -272,10 +251,7 @@ describe('classifyBuffer', () => {
     });
 
     it('does NOT match a bare "Ns" outside parens (defends Claude prose)', () => {
-      // Claude prose mentioning timing in body text — like "wait 5s" or
-      // "took 30s" — must not light up the counter signal. Anchored to
-      // paren-wrapped form because that's the only shape CC's progress
-      // counter ever takes.
+      // Prose timing ("took 30s") must not count: only CC's parenthesized counter does.
       const result = classifyBuffer(
         ctx(['That operation took 30s and the next one will take 5s.']),
       );
@@ -283,8 +259,7 @@ describe('classifyBuffer', () => {
     });
   });
 
-  // Counter rescue — the OR with glyph rotation. These are the cases the
-  // 2026-04-30 change explicitly added support for.
+  // A frozen glyph with an advancing counter is still active.
   describe('counter advancement rescues stuck glyph', () => {
     it('glyph frozen 31s but counter advanced from 100→105 → still active', () => {
       const result = classifyBuffer(

@@ -1,12 +1,5 @@
-// git.ts — the git surface channels (git:*), one table entry each (spec docs/archive/specs/2026-07-22-git-surface.md).
-//
-// WHY (2026-09-30 one-core R3-7): these were ipcMain handlers in ipc-handlers.ts. A phone never had any
-// git channel (no `case` in remote-server.ts, so the phone door answered "isn't available over remote access
-// yet"), and that is kept exactly: every entry is `remoteAllowed: false`. A phone cannot read git status or
-// diffs, and above all cannot stage, commit or discard. Opening any of it to a phone is a separate decision.
-//
-// Known-roots gate: a git operation may only target a saved folder or an indexed project root — the same
-// allow-list the read-binary guard builds. That gate runs inside every entry (computer's windows).
+// The git:* channels. Every entry is `remoteAllowed: false`: opening any to a phone is a separate decision.
+// Known-roots gate: every entry may only target a saved folder or an indexed project root.
 import { IPC } from '../../shared/backend-contract';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { readFolders } from '../saved-folders';
@@ -34,9 +27,8 @@ const gitGate = async <T extends object>(projectRoot: unknown, blocked: T, run: 
   return run();
 };
 
-/** Commits and checkouts can create or retarget repos — drop the cache so the next footer query re-resolves,
- *  then tell every window (never a phone: git:changed always went to windows only). ipc-handlers.ts's git
- *  watcher calls this too, with its own window sender. */
+/** Commits and checkouts can create or retarget repos, so drop the root cache, then tell windows
+ *  (never phones). ipc-handlers.ts's git watcher calls this too. */
 export function broadcastGitChanged(sendToWindows: (channel: string, payload: unknown) => void, repoRoot: string): void {
   invalidateRepoRootCache();
   sendToWindows(IPC.GIT_CHANGED, { repoRoot });
@@ -53,7 +45,7 @@ const mutating = async (ctx: MainChannelCtx, projectRoot: string, run: () => Pro
     return result;
   });
 
-// A crashed/closed renderer never sends unwatch — drop its refs on destroy. One listener per webContents.
+// A closed renderer never sends unwatch: drop its refs on destroy, one listener per webContents.
 const gitWatchedSenders = new Set<number>();
 
 export const gitChannels: MainChannelDef[] = [
@@ -95,8 +87,7 @@ export const gitChannels: MainChannelDef[] = [
         return watchGit(repoRoot, sender.id);
       }),
   }),
-  // Gated like every other git channel — unwatch shells rev-parse, and the known-roots gate should be
-  // uniform even for read-only paths.
+  // Gated too: unwatch runs rev-parse.
   defineChannel({
     name: IPC.GIT_UNWATCH, kind: 'handle', remoteAllowed: false,
     handler: ({ projectRoot }, ctx) =>

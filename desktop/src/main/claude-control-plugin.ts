@@ -1,7 +1,7 @@
 /**
  * Standalone ES module, embedded so Electron asar and the Android backend deploy the same bytes.
- * WHY: all functions receiving $ are top-level and use its literal namespaces; the mods compiler
- * statically discovers capabilities and cannot follow namespace aliases or nested $ helpers.
+ * Keep every function taking $ top-level, using its literal namespaces: the mods compiler finds
+ * capabilities statically and cannot follow aliases or nested $ helpers.
  */
 import { CLAUDE_QUEUE_PLUGIN_SOURCE } from './claude-queue-plugin';
 
@@ -99,7 +99,7 @@ async function perform($, op) {
       if (op.request.kind === 'send-text') {
         invoked = true;
         answer = await $.prompt.submit({ text: op.request.text, asUser: true });
-      } else if (op.request.kind === 'command' && ['model', 'clear', 'compact'].includes(op.request.command)) {
+      } else if (op.request.kind === 'command' && ['model', 'clear', 'compact', 'autocompact'].includes(op.request.command)) {
         invoked = true;
         answer = await $.command.run({ command: op.request.command, args: op.request.args || '' });
       } else if (op.request.kind === 'settle-stop') {

@@ -11,6 +11,7 @@
 // devices that moves on its own (a number appears, a question arrives); polling one snapshot keeps every screen honest about
 // what the engine says NOW, with no second copy of the pairing stages in the screens.
 
+import type { MeshChatKind } from './mesh-chat-kind';
 import type { MeshUploadRequest, MeshUploadResult, MeshWatchCallResult } from './mesh-watch-types';
 /** One device of this person's set, as a row shows it. */
 export interface MeshDeviceRow {
@@ -62,7 +63,7 @@ export interface MeshFailure {
     | 'meeting-ended'     // the other device ended the pairing before it finished
     | 'cannot-reach'      // the relay could not be reached to start
     | 'too-many-devices'  // the sets together would exceed the most one set can hold
-    | 'device-known' | 'same-set' | 'set-receiving' | 'set-leaving' | 'refused-other'
+    | 'same-set' | 'refused-other'
     | 'question-changed'  // the yes was for a question that is no longer the current one (another device came, or the number differs)
     | 'not-an-active-device'
     | 'not-in-preview'    // the devices to remove are not the ones the preview listed for that device
@@ -123,8 +124,8 @@ export interface MeshHosting {
 
 /** This device while it joins another set (it typed or scanned a code). */
 export interface MeshJoining {
-  /** `connecting` = reaching the other device; `number` = the matching number is up, waiting for the other device's person; `combine` = both sides hold chats and this person is asked; `adding` = finishing; `done`; `failed`. */
-  stage: 'connecting' | 'number' | 'combine' | 'adding' | 'done' | 'failed';
+  /** `connecting` = reaching the other device; `number` = the matching number is up, waiting for the other device's person; `confirm` = this person compares the number and says it matches; `combine` = the same, with both device lists shown; `adding` = finishing; `done`; `failed`. */
+  stage: 'connecting' | 'number' | 'confirm' | 'combine' | 'adding' | 'done' | 'failed';
   number?: string;
   combine?: { together: Array<{ name: string }>; theirs: MeshHoldings | null; mine: MeshHoldings | null };
   failure?: MeshFailure;
@@ -181,7 +182,7 @@ export type MeshAck = { ok: true } | { ok: false; failure: MeshFailure };
  * reports lines, never bytes, so this one number is an estimate: the bar itself is exact by lines).
  */
 export interface MeshChatFact {
-  /** `claude-code:<id>` or `native:<id>`. */
+  /** `claude-code:<id>`, `native:<id>` or `antigravity:<id>`. */
   chatId: string;
   /** The id the app lists the chat under (the part after the colon). */
   sessionId: string;
@@ -193,7 +194,7 @@ export interface MeshChatFact {
   /** When the newest message was written (its own recorded time), not when it reached this device. Absent until a copy of the chat has one. */
   lastMessageMs?: number | null;
   model: string | null;
-  runtime: 'claude-code' | 'native';
+  runtime: MeshChatKind;
   /** The device the chat runs on (hex id) and its name. */
   device: string;
   deviceName: string;
@@ -235,7 +236,7 @@ export type MeshContinueRequest = { chatId?: string; version?: string;
   /** Asked AFTER the window resumed the chat, with the session id the answer named: did it come up? If it exited at once the chat is given back and the answer is `cannot-start`. Nothing else happens. */
   startedSession?: string };
 /** Where and how the app resumes a chat that is this device's now: the same four things the Resume list's own rows carry. Absent when the chat names no project folder. */
-export interface MeshResumeTarget { projectSlug: string; projectPath: string; provider: 'claude' | 'native'; model: string | null }
+export interface MeshResumeTarget { projectSlug: string; projectPath: string; provider: 'claude' | 'native' | 'antigravity'; model: string | null }
 export type MeshContinueResult = { ok: true; sessionId: string; resume?: MeshResumeTarget; /** The engine already started the chat here (talk-only): the window must NOT resume it again. */ started?: true } | { ok: false; failure: MeshFailure };
 
 /**
@@ -257,7 +258,7 @@ export interface MeshMoveFacts {
   /** A reply is being written for the chat on the device that runs it (that device said so: it is the authority). */
   replyRunning: boolean;
   /** Which kind of chat this is: 'native' (the assistant's own providers) or 'claude-code'. The model picker offered when the other device lacks the chat's model works for Claude Code chats only (see MoveChat.tsx). */
-  runtime: string;
+  runtime: MeshChatKind;
 }
 export type MeshMoveFactsResult = { ok: true; facts: MeshMoveFacts } | { ok: false; failure: MeshFailure };
 export type MeshMoveResult = { ok: true; chatId: string } | { ok: false; failure: MeshFailure };
@@ -276,7 +277,7 @@ export interface MeshFetchFailure { reason: MeshFetchReason; /** the other devic
  * `at` when it was noted. Memory only on the engine side: a restart forgets it and the engine notes it again if it is still true.
  */
 /** `device` (first 8 hex digits of another device's id) is set for entries about a device and is never a file name. */
-export interface MeshSyncAttention { reason: string; path?: string; device?: string; at: number }
+interface MeshSyncAttention { reason: string; path?: string; device?: string; at: number }
 /** `chatIds`: the chats that belong to this project (exact chat ids, as `MeshChatFact.chatId`), so a row from another device can be marked by id and never by name. */
 export interface MeshSyncProblemProject { project: string; name: string; folder: string; items: MeshSyncAttention[]; chatIds: string[] }
 /** `canResetup`: the engine can re-create sync for a project from its files as they are (the "Set up sync again" button shows only then). */

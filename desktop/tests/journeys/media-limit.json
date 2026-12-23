@@ -1,0 +1,35 @@
+{
+  "start": {
+    "scenario": "default",
+    "screen": null,
+    "width": 1440,
+    "height": 900,
+    "theme": "meadow-mist",
+    "latency": 0,
+    "params": "mediaAsk=limit"
+  },
+  "steps": [
+    {
+      "do": "expect",
+      "text": "Spending limit reached"
+    },
+    {
+      "do": "expect",
+      "control": {
+        "role": "button",
+        "label": "Continue"
+      }
+    },
+    {
+      "do": "expect",
+      "control": {
+        "role": "button",
+        "label": "Stop"
+      }
+    },
+    {
+      "do": "expect",
+      "text": "Raise to"
+    }
+  ]
+}

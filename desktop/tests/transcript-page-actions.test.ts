@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { pageEventToActions } from '../src/renderer/state/transcript-page-actions';
+import { eventToAction } from '../src/renderer/state/transcript-event-actions';
 import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf } from '../src/shared/types';
 import { ev as mkEv, malformedEv } from './helpers/transcript-events';
 
@@ -26,8 +27,28 @@ describe('pageEventToActions', () => {
     // A heartbeat replayed from disk would park or spin a turn that ended hours ago.
     expect(pageEventToActions(ev('assistant-thinking', {}))).toEqual([]);
     expect(pageEventToActions(ev('assistant-thinking', { stallWarning: { retryInMs: 1, willRetry: true } }))).toEqual([]);
-    expect(pageEventToActions(ev('session-error', { text: 'boom' }))).toEqual([]);
     expect(pageEventToActions(ev('replay-complete', { sessionIdle: false }))).toEqual([]);
+  });
+
+  it('replays a saved session-error with the same wording, code and kind as live', () => {
+    const data = { text: 'Key rejected', errorCode: 'openrouter-key-rejected', errorKind: 'account' };
+    const fromPage = pageEventToActions(ev('session-error', data));
+    expect(fromPage).toEqual([expect.objectContaining({ type: 'NATIVE_SESSION_ERROR', message: 'Key rejected',
+      errorCode: 'openrouter-key-rejected', errorKind: 'account' })]);
+    expect(fromPage).toEqual(eventToAction(ev('session-error', data), { live: true }));
+  });
+
+  it('does not replay a saved note for a problem that fixes itself (no internet, rate limit, expired sign-in)', () => {
+    expect(pageEventToActions(ev('session-error', { text: 'x', errorKind: 'temporary' }))).toEqual([]);
+    expect(pageEventToActions(ev('session-error', { text: 'x', errorKind: 'temporary', errorCode: 'no-internet' }))).toEqual([]);
+    expect(pageEventToActions(ev('session-error', { text: 'x', errorKind: 'account', errorCode: 'chatgpt-signin-expired' }))).toEqual([]);
+    // Live is never filtered; and what still needs the user's action does replay.
+    expect(eventToAction(ev('session-error', { text: 'x', errorKind: 'temporary' }), { live: true })).toHaveLength(1);
+    for (const [errorKind, errorCode] of [['account', 'openrouter-key-rejected'], ['account', 'out-of-credits'], ['blocked', 'policy'], ['too-long', 'context-too-long'], ['unknown', undefined]] as const) {
+      expect(pageEventToActions(ev('session-error', { text: 'x', errorKind, ...(errorCode ? { errorCode } : {}) }))).toHaveLength(1);
+    }
+    // An older host saved no kind: treated as not transient.
+    expect(pageEventToActions(ev('session-error', { text: 'x' }))).toHaveLength(1);
   });
 
   it('restores a saved summary boundary even without a pending spinner', () => {

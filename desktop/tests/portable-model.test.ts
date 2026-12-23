@@ -1,8 +1,5 @@
-// Pins bindingToPortableModel — the pure core of ipc-handlers.ts's
-// resolvePortableModel helper (Task 4). Split into its own module so this is
-// testable without constructing a NativeSessionHost or a real ProviderRegistry
-// (both need Electron `app` / userData wiring) — see portable-model.ts's WHY
-// comment and ipc-handlers.ts's thin async wrapper around it.
+// bindingToPortableModel, the pure core of ipc-handlers' resolvePortableModel (no NativeSessionHost
+// or Electron needed).
 import { describe, it, expect } from 'vitest';
 import { bindingToPortableModel } from '../src/main/conversations/portable-model';
 import type { ModelBinding, ProviderStatus } from '../src/shared/provider-types';

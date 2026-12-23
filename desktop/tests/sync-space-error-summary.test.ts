@@ -37,10 +37,7 @@ describe('summarizeSpaceSyncError', () => {
   });
 });
 
-// Phase 2 (2026-07-22): coded errors are already plain-language by contract —
-// the summarizer must pass them through, not flatten "reconnect your GitHub
-// account" into the generic "unexpected problem" line. Gated on the code,
-// never on matching prose.
+// Coded errors are already plain language and pass through; gated on the code, not prose.
 describe('summarizeSpaceSyncError github-auth pass-through', () => {
   it("passes a 'github-auth'-coded message through verbatim", () => {
     const msg = 'GitHub sign-in expired — reconnect your GitHub account in the Sync settings';
@@ -54,11 +51,8 @@ describe('summarizeSpaceSyncError github-auth pass-through', () => {
   });
 });
 
-// PR #276 review: the summarizer mapped neither corruption-family code, so both
-// fell to the generic "keep retrying automatically" line — actively WRONG copy,
-// because corruption repair runs exactly ONCE per app launch (engine.ts
-// healedSpaces guard): a surfaced repo-corrupt/repo-repair-failed error will
-// NOT be retried until the app restarts. These pin the accurate copy.
+// Corruption repair runs only once per app launch, so these must not say sync keeps
+// retrying.
 describe('summarizeSpaceSyncError corruption-family codes', () => {
   it("'repo-corrupt' maps to plain-language copy: files safe, restart repairs", () => {
     const raw = 'Sync data for project:x needs repair (git push: fatal: bad object HEAD)';

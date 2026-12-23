@@ -1,12 +1,6 @@
-// Turn an IP address into its bytes, so a guard can test RANGES instead of
-// comparing spellings.
-//
-// WHY (live-socket step 3 review, finding 1): an address has many spellings
-// ("::1", "0:0:0:0:0:0:0:1", "::0001", "::127.0.0.1", "0:0:0:0:0:ffff:7f00:1"
-// are all this computer). A guard that compares text only blocks the spellings
-// its author thought of. Parsing to bytes first makes every spelling the same
-// thing. Only addresses Node's own `isIP` accepts are parsed, so this never
-// has to decide what is "valid" — it only has to read what `isIP` allowed.
+// An IP address as bytes, so a guard tests RANGES instead of spellings: "::1",
+// "::0001" and "0:0:0:0:0:ffff:7f00:1" are all this computer. Only what `isIP`
+// accepts is parsed.
 import { isIP } from 'node:net';
 
 /** 4 bytes for an IPv4 address, 16 for IPv6 (zone id dropped, `::` expanded,

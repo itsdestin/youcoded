@@ -1,22 +1,6 @@
-// Terminal flow control — main-process bookkeeping (2026-10-04, review round).
-//
-// The PTY worker brakes the program when the characters it handed to main stay un-acknowledged
-// (pty-worker.js flow block). This class decides WHEN main passes an acknowledgement back, so the
-// brake is driven only by desktop terminals that will really answer:
-//
-//  * A "consumer" is a desktop window whose terminal for the session has said it is ready. Each
-//    consumer owes the characters sent to it and not yet confirmed (`owed`).
-//  * The worker is kept owing only as much as the SLOWEST live consumer owes. Chunks nobody can
-//    confirm — no consumer yet (output buffered before the terminal mounts), every consumer gone
-//    (window closed/reloaded, session orphaned, app in the tray), a consumer that no longer receives
-//    the session (ownership moved) — are released at once. Phones never count: they are not consumers,
-//    so a slow phone cannot stall the desktop, and a phone-driven session with no desktop terminal runs
-//    exactly as fast as before the brake existed (the remote ring buffer is already capped).
-//  * A non-owner consumer (a second window showing the same session) counts only while it keeps
-//    answering: one that has gone quiet for NON_OWNER_QUIET_MS while owing is dropped, so it can never
-//    hold the owner's terminal hostage, and re-joins on its next ack.
-//  * Everything is recomputed when ownership changes or a window goes, so a brake can never outlive the
-//    terminal it was waiting for.
+// Decides when main returns credit to the PTY worker's brake (pty-worker.js flow block). A "consumer" is a
+// desktop window whose terminal said it is ready; the worker owes only what the slowest live one owes. Output
+// nobody can confirm is released at once. Phones are never consumers. A quiet non-owner is dropped.
 const NON_OWNER_QUIET_MS = 5000;
 
 export interface TerminalFlowDeps {
@@ -53,14 +37,12 @@ export class TerminalFlow {
     const t = this.d.now();
     const live: Array<[number, Consumer]> = [];
     for (const [wid, c] of f.consumers) {
-      // A consumer that is not receiving the session right now owes nothing: what it was owed went elsewhere,
-      // and it must not bring a stale count back if it is routed to again.
+      // Not receiving now: zeroed so a stale count cannot return if routed again.
       if (!targets.has(wid) || !this.d.alive(wid)) { c.owed = 0; continue; }
       live.push([wid, c]);
     }
-    // Who may be ignored for going quiet: a non-owner that owes and has not answered for NON_OWNER_QUIET_MS —
-    // but never the only consumer (a sole target is owner-equivalent: with no owner, or a main-window fallback,
-    // a long task must not take the brake off the very flood it is handling), and at least one is always kept.
+    // Ignore a quiet non-owner, but never the last one: a sole target busy with a flood must
+    // keep its brake.
     const quiet = (wid: number, c: Consumer) => c.owed > 0 && !this.d.isOwner(sid, wid) && t - c.lastAckAt > NON_OWNER_QUIET_MS;
     let keep = live.filter(([w, c]) => !quiet(w, c));
     if (keep.length === 0 && live.length > 0) keep = [live.reduce((a, b) => (b[1].lastAckAt > a[1].lastAckAt ? b : a))];
@@ -92,8 +74,8 @@ export class TerminalFlow {
   /** A terminal for `sid` mounted in `wid`. `backlog` = characters about to be sent to it from the pre-mount buffer. */
   ready(sid: string, wid: number, backlog: number): void {
     const f = this.flow(sid);
-    // Mounting again (reload, remount) forgets what was in flight to the old terminal — for THIS window only.
-    // Other windows already drawing this session receive the same backlog, so they owe it too.
+    // A remount forgets what THIS window had in flight; other windows get the same backlog, so
+    // they owe it too.
     if (backlog > 0) { const t = this.d.targets(sid); for (const [w, c] of f.consumers) if (w !== wid && t.includes(w)) c.owed += backlog; }
     f.consumers.set(wid, { owed: backlog, lastAckAt: this.d.now() });
     if (!this.watched.has(wid)) {
@@ -138,11 +120,7 @@ export class TerminalFlow {
   tracked(): number { return this.flows.size; }
 }
 
-/**
- * Call `gone` once when `wc` is destroyed, its renderer crashes, or its page itself navigates (Ctrl+R) —
- * its terminals are gone and new ones will say "ready" again. NOT a subframe or in-page navigation (an HTML
- * viewer iframe loading must not drop the terminal).
- */
+/** `gone` once on destroy, crash or a page navigation; NOT subframe or in-page navigation. */
 export function watchWebContents(wc: { on(e: string, f: (...a: any[]) => void): unknown; removeListener(e: string, f: (...a: any[]) => void): unknown }, gone: () => void): void {
   const nav = (e: any, _url?: string, inPlace?: boolean, isMain?: boolean) => {
     const main = e?.isMainFrame ?? isMain, same = e?.isSameDocument ?? inPlace;

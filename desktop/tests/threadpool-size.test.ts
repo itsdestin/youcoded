@@ -1,6 +1,5 @@
-// The app's entry point raises libuv's thread pool from 4 to 16 threads, so a stalled disk cannot
-// hold every helper thread and queue all other async file work (2026-10-22 freeze hunt). The size
-// is read only when the pool first starts, so it must be set BEFORE the app's own modules load.
+// The entry point raises libuv's thread pool to 16 so a stalled disk cannot queue all file
+// work; it must be set BEFORE the app's modules load, when the pool first starts.
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';

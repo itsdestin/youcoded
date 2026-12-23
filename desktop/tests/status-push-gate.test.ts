@@ -98,6 +98,18 @@ describe('startStatusPushGate', () => {
     expect(delivered).toHaveLength(2);
   });
 
+  it('a page that has just loaded is handed the payload it missed, and nobody else gets it again', async () => {
+    const handed: Array<[number, unknown]> = [];
+    const { gate } = start({ deliverTo: (id, d) => handed.push([id, d]) });
+    gate.handTo(1); // nothing built yet: built now, for everyone
+    await settle();
+    expect(delivered).toEqual([{ usage: 1 }]);
+    await tick();
+    gate.handTo(1);
+    expect(handed).toEqual([[1, { usage: 1 }]]);
+    expect(delivered).toHaveLength(1);
+  });
+
   it('skips the tick while no main window is visible, then pushes at once on focus', async () => {
     const { mainWindow } = start();
     await tick();

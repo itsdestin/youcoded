@@ -1,6 +1,6 @@
 import { CLAUDE_QUEUE_WIRE_LIMITS, CLAUDE_QUEUE_COMPOSER_DROPPED, CLAUDE_QUEUE_COMPOSER_MAY_DROP, CLAUDE_QUEUE_COMPOSER_SHORTEN } from '../shared/claude-queue-wire-limits';
 
-/** WHY embedded with the existing module: this CLI permits ONE hooks module per plugin. */
+/** Appended to the existing module: the CLI permits one hooks module per plugin. */
 export const CLAUDE_QUEUE_PLUGIN_SOURCE = String.raw`
 let queueEnabled = false;
 let queueFence = null;

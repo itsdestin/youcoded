@@ -1,22 +1,24 @@
 import fs from 'fs';
 import { listPastSessions } from './session-browser';
-import { ccProjectSlug } from './slug-encoding';
+import { ccProjectSlug, nativeStoreSlug } from './slug-encoding';
 import type { PastSession } from '../shared/types';
 
-// WHY: listPastSessions is global. Project View needs just this project's
-// sessions, so filter by the same slug CC uses for the project directory.
-// Cheap enough that the hero can call it on every project switch.
-//
-// Rows used to carry a one-line `preview` (the first prompt, from a head read
-// of every transcript). Destin removed that line from the cards on 2026-09-16
-// ("we don't show it in the resume browser"), so nothing reads the file here.
+/** Every `projectSlug` one project's chats can carry: Claude Code's and the app's own store name
+ *  folders differently. */
+export async function projectChatSlugs(projectPath: string): Promise<Set<string>> {
+  // CC slugs realpath(cwd) and falls back to the raw path; a symlinked project must match the same way.
+  const resolved = await fs.promises.realpath(projectPath).catch(() => projectPath);
+  const slugs = new Set<string>();
+  for (const p of [projectPath, resolved]) {
+    slugs.add(ccProjectSlug(p));
+    slugs.add(nativeStoreSlug(p));
+    // The native slug keeps the drive letter's case, and our saved paths lower it.
+    slugs.add(nativeStoreSlug(p.replace(/^[a-z]:/, (drive) => drive.toUpperCase())));
+  }
+  return slugs;
+}
+
 export async function listProjectConversations(projectPath: string): Promise<PastSession[]> {
-  // CC slugs realpath(cwd) (see slug-encoding.ts fixture "symlink resolves to
-  // realpath"). Resolve the same way, falling back exactly as CC's Px() does,
-  // so a symlinked project folder finds CC's real directory.
-  let resolved: string;
-  try { resolved = fs.realpathSync.native(projectPath); } catch { resolved = projectPath; }
-  const slug = ccProjectSlug(resolved);
-  const all = await listPastSessions();
-  return all.filter((s) => s.projectSlug === slug);
+  const slugs = await projectChatSlugs(projectPath);
+  return (await listPastSessions()).filter((s) => slugs.has(s.projectSlug));
 }

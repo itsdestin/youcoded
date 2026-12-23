@@ -5,7 +5,7 @@ export function interruptedAssistantTurns(session: Pick<SessionChatState, 'assis
   const assistantTurns = new Map(session.assistantTurns);
   const turnId = session.currentTurnId ?? cutOffTurnId(session);
   const turn = turnId ? assistantTurns.get(turnId) : undefined;
-  // WHY: interruption is a lifecycle fact, not replacement assistant content or a fabricated usage reading.
+  // Interruption is a lifecycle fact, not new content or usage.
   if (turnId && turn) {
     assistantTurns.set(turnId, {
       ...turn,
@@ -15,17 +15,9 @@ export function interruptedAssistantTurns(session: Pick<SessionChatState, 'assis
   return assistantTurns;
 }
 
-/**
- * The newest reply when it never finished, for an interrupt that arrives with no turn in flight.
- *
- * WHY (Destin, 2026-11-23: after a PC restart the cut-off reply should say "Interrupted."): a reopened
- * chat's history is loaded as a page, and merging a page never makes its open turn the live
- * `currentTurnId`. Claude Code's resume placeholder (read as an interrupt, transcript-watcher.ts) then
- * arrives live with nothing to mark. A reply that is still the newest entry (only unconfirmed
- * bubbles of the message being sent sit below it) and never got a stop reason was cut off. A reply
- * that ended normally carries its stop reason, and one followed by a confirmed message is not the
- * newest, so an ordinary Stop never marks an older reply.
- */
+/** The newest reply when it never finished, for an interrupt with no turn in flight: after a
+ *  restart, history pages never set `currentTurnId`, yet Claude Code's resume placeholder
+ *  arrives live. Only unconfirmed bubbles may sit below it, and it has no stop reason. */
 function cutOffTurnId(session: Pick<SessionChatState, 'assistantTurns' | 'timeline'>): string | null {
   for (let i = session.timeline.length - 1; i >= 0; i--) {
     const entry = session.timeline[i];

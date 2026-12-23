@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 import { readFile, stat } from 'node:fs/promises';
 
-// WHY: this reader never needs conversation files, and refuses extra fields rather
-// than echoing untrusted/private data from a file that is not our diagnostic schema.
+// Reads only its own diagnostic schema and refuses extra fields, so private data is never echoed.
 const allowed = new Set('version sessionId laneId logicalStepId attemptId resendParentId dispatchSequence baselineAttemptId lastSuccessfulAttemptId timestamp durationMs model purpose outcome inputItems stablePrefixItems firstDifferingItem change changed inputTokens outputTokens cachedInputTokens cacheDetailPresent dropped evicted expired writeFailures'.split(' '));
 const count = n => Number.isSafeInteger(n) && n >= 0;
-// WHY: grouping-field validation alone accepts fabricated partial records. Every
-// persisted field is required and typed, including nested comparison flags.
+// Every field is required and typed, or a fabricated partial record would pass.
 const exact = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === keys.size && Object.keys(value).every(k => keys.has(k));
 const opaque = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);

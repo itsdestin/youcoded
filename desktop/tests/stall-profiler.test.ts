@@ -1,6 +1,4 @@
-// The stall profiler keeps rolling CPU profiles in memory and writes them only when a 2 s+ stall is reported
-// (2026-10-22 freeze hunt). Pins: nothing written without a stall, the file carries the stall's timestamp,
-// the file cap, and the off switch.
+// The stall profiler writes its rolling CPU profiles only when a 2 s+ stall is reported.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import inspector from 'node:inspector';
 import fs from 'node:fs';

@@ -1,12 +1,5 @@
-// The Browser's screen-side state (spec docs/archive/specs/2026-10-13-assistant-browser-design.md):
-// each conversation's BrowserSessionState as pushed by main, and which
-// conversations have their Browser panel open.
-//
-// WHY a tiny external store read through useSyncExternalStore selectors, not a
-// Context (performance rule 3): the header button, the `|||` row, the chat's
-// ask card and App's right-slot all read ONE conversation's slice, and a busy
-// browser pushes state several times a second; a Context would redraw every
-// tab on each push.
+// Each conversation's browser state as pushed by main, and which have the panel open. An external
+// store with selectors, not Context: a busy browser pushes several times a second.
 import { useEffect, useSyncExternalStore } from 'react';
 import type { BrowserSessionState } from '../../shared/browser-types';
 import { getCapabilities } from '../platform';
@@ -33,19 +26,19 @@ export function browserSupported(): boolean {
   return getCapabilities().assistantBrowser && !!bridge();
 }
 
-/** Start listening for pushes once. Safe to call from every reader. */
+/** Safe to call from every reader. */
 export function ensureBrowserStore(): void {
   if (started || !browserSupported()) return;
   started = true;
   bridge().onState((s: BrowserSessionState) => setBrowserState(s));
-  // An ended conversation's browser state is dropped (code review F15).
+  // Drop an ended conversation's state.
   (globalThis as any).window?.claude?.on?.sessionDestroyed?.((id: string) => forgetBrowserSession(id));
 }
 
 export function setBrowserState(s: BrowserSessionState): void {
   const prev = states.get(s.sessionId);
   states.set(s.sessionId, s);
-  // A closed panel gets a dot when the assistant starts asking or working there.
+  // A closed panel gets a dot when the assistant asks or works there.
   if (!paneOpen.has(s.sessionId) && (s.prompt || (s.busy && !prev?.busy))) attention.add(s.sessionId);
   if (!s.prompt && !s.busy && s.tabs.length === 0) attention.delete(s.sessionId);
   emit();
@@ -72,7 +65,7 @@ export function closeBrowserPane(sessionId: string): void {
   emit();
 }
 
-/** Expand: the Browser panel takes the whole chat area, like Session Files' Expand. */
+/** The panel takes the whole chat area. */
 export function toggleBrowserExpanded(sessionId: string): void {
   if (!expanded.delete(sessionId)) expanded.add(sessionId);
   emit();
@@ -110,9 +103,8 @@ export function useBrowserPaneOpen(sessionId: string | null | undefined): boolea
   return useSyncExternalStore(subscribe, () => isBrowserPaneOpen(sessionId), () => false);
 }
 
-/** True while the conversation's browser is showing pages in the background
- *  (running, tabs open, no window) — App opens the panel the first time this
- *  turns true. A boolean slice, so App redraws only when it flips. */
+/** Showing pages in the background: App opens the panel the first time it turns true. A boolean,
+ *  so App redraws only on a flip. */
 export function useBrowserWantsPane(sessionId: string | null | undefined): boolean {
   return useSyncExternalStore(subscribe, () => {
     const s = getBrowserState(sessionId);
@@ -122,11 +114,7 @@ export function useBrowserWantsPane(sessionId: string | null | undefined): boole
 
 const primed = new Set<string>();
 
-/** Ask once for a conversation's current state. WHY: the store only learns from
- *  pushes, so a window that reloads or opens later (a torn-off chat, the app's
- *  renderer restarting) would forget a browser that is still open until the
- *  next change — the header button and panel vanished in the dev app
- *  (2026-10-13). main answers from its cache without starting anything. */
+/** Ask once for current state: a reloaded or later window only learns from pushes. */
 function primeBrowserState(sessionId: string | null | undefined): void {
   if (!sessionId || primed.has(sessionId) || states.has(sessionId) || !browserSupported()) return;
   primed.add(sessionId);
@@ -136,11 +124,9 @@ function primeBrowserState(sessionId: string | null | undefined): void {
   }).catch(() => { primed.delete(sessionId); });
 }
 
-/** The header button shows on every chat of a screen that has the Browser
- *  (Destin, 2026-10-13: the person can open it and browse themselves). */
+/** Shown on every chat of a screen that has the Browser. */
 export function useBrowserButton(sessionId: string | null | undefined): { show: boolean; open: boolean; dot: boolean } {
-  // The header and the ||| menu are mounted for the active conversation, so
-  // priming here catches the panel and the card up too.
+  // Prime here: header and menu are mounted for the active chat.
   useEffect(() => { primeBrowserState(sessionId); }, [sessionId]);
   const show = !!sessionId && browserSupported();
   const open = useBrowserPaneOpen(sessionId);
@@ -148,7 +134,7 @@ export function useBrowserButton(sessionId: string | null | undefined): { show: 
   return { show, open, dot };
 }
 
-/** Test seam. */
+/** Tests only. */
 export function resetBrowserStoreForTests(): void {
   states.clear(); paneOpen.clear(); attention.clear(); expanded.clear(); listeners.clear(); primed.clear(); started = false;
 }

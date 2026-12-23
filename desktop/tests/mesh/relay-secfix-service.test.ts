@@ -49,6 +49,8 @@ describe('relay refuses a device the roster lists', () => {
     await B.joinWithCode(code);
     await until(() => !!A.pairingPrompt(), 'prompt');
     await A.hostPairingDecide(A.pairingPrompt()!.conn, true);
+    await until(() => !!B.joinPrompt(), 'the new device is asked');
+    B.joinDecide(true);
     await until(() => B.joinStatus().done && B.status().relay === 'ready', 'B in');
     await until(() => A.status().rosterCount >= 2 && B.status().rosterCount >= 2, 'both know both');
     await A.removeDevice(B.status().deviceId);
@@ -69,6 +71,8 @@ describe('the service sends only its own roster statements over its own connecti
     await B.joinWithCode(code);
     await until(() => !!A.pairingPrompt(), 'prompt');
     await A.hostPairingDecide(A.pairingPrompt()!.conn, true);
+    await until(() => !!B.joinPrompt(), 'the new device is asked');
+    B.joinDecide(true);
     await until(() => B.joinStatus().done && B.status().relay === 'ready', 'B in');
     await until(() => A.status().rosterCount >= 2 && B.status().rosterCount >= 2, 'both know both');
     await B.renameThisDevice('B2');

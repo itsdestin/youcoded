@@ -1,13 +1,5 @@
-// Pins F3 (implementation review, both docx/xlsx read paths):
-// `decompressBounded`'s own byte-counting decompression-time backstop,
-// underneath the declared-size-only `checkNamedEntriesWithinCeiling` checks
-// pinned by docx-comments.test.ts's/xlsx-comments.test.ts's own
-// "decompression-bomb-shaped archive" describe blocks (both readers now open
-// only NAMED parts — §4.3's 2026-09-27 threaded-comments rewrite retired the
-// old whole-archive `checkTotalWithinCeiling` scan along with exceljs). See
-// zip-size-guard.ts's own header for why the declared-size checks alone are
-// not a sufficient guard: they only ever read central-directory METADATA,
-// which a crafted entry can simply lie about.
+// decompressBounded's byte-counting backstop: the declared-size checks read only zip metadata,
+// which a crafted entry can lie about.
 import { describe, it, expect } from 'vitest';
 import JSZip from 'jszip';
 import { Readable } from 'stream';
@@ -42,13 +34,7 @@ describe('zip-size-guard — decompressBounded', () => {
     expect(result).toEqual({ ok: true, text: 'hello world' });
   });
 
-  // A REAL zip bomb: genuinely `REAL_BYTES` of zero bytes (DEFLATE compresses
-  // this to almost nothing), fed as a stream (`zerosStream`) so building this
-  // fixture never holds the whole thing in memory at once either.
-  // `decompressBounded` is given a MUCH smaller ceiling (64KB) than
-  // production's real 200MB ceiling — this is what keeps the test itself
-  // fast and lightweight while still proving the exact abort mechanism,
-  // without a test having to actually inflate anywhere near 200MB itself.
+  // A real zip bomb, streamed, against a 64KB ceiling so the test stays fast.
   it('aborts a real zip bomb the moment its real decompressed bytes exceed the ceiling — never buffering the full output', async () => {
     const REAL_BYTES = 8 * 1024 * 1024;
     const zip = new JSZip();
@@ -73,16 +59,7 @@ describe('zip-size-guard — decompressBounded', () => {
     expect(elapsedMs).toBeLessThan(2000);
   });
 
-  // Code review 2026-09-27, desktop F2: a genuinely broken/truncated stream
-  // (a corrupted DEFLATE entry — nothing to do with size) used to come out
-  // of the SAME `'archive-too-large'` branch as a real overflow. This
-  // exercises the stream's own 'error' event directly (a fake JSZipObject,
-  // rather than hand-crafting corrupted DEFLATE bytes real zlib would choke
-  // on — the exact shape being pinned is "what code does a stream `error`
-  // event map to", independent of what real-world byte corruption looks
-  // like) — see docx-comments.test.ts's/xlsx-comments.test.ts's own tests
-  // for the format-level mapping this backs (`'invalid-docx'`/`'invalid-
-  // xlsx'`, never `'archive-too-large'`).
+  // A stream 'error' (a corrupted entry) is 'decompress-failed', not 'archive-too-large'.
   it("a genuine stream error reports 'decompress-failed', never 'archive-too-large'", async () => {
     const stream = new EventEmitter() as EventEmitter & { destroy?: () => void };
     stream.destroy = () => {};

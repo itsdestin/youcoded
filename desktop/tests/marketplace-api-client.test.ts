@@ -40,7 +40,7 @@ describe("MarketplaceApiClient", () => {
   it("throws typed error on 403 install-gate", async () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ message: "must install plugin before rating" }), { status: 403 }));
     const client = createMarketplaceApiClient({ host: HOST, getToken: () => "T" });
-    await expect(client.postRating({ plugin_id: "x", stars: 5 })).rejects.toMatchObject({ status: 403 });
+    await expect(client.postComment({ plugin_id: "x", text: "hi" })).rejects.toMatchObject({ status: 403 });
   });
 
   it("starts device-code flow unauthenticated", async () => {
@@ -59,48 +59,7 @@ describe("MarketplaceApiClient", () => {
     expect(out.status).toBe("pending");
   });
 
-  it("listRatings fetches GET /ratings/:plugin_id without auth", async () => {
-    const mockRating = {
-      id: "github:42:my-plugin",
-      user_id: "github:42",
-      user_login: "alice",
-      user_avatar_url: "https://avatars.githubusercontent.com/u/42",
-      stars: 5,
-      review_text: "Great plugin!",
-      created_at: 1712880000,
-    };
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ratings: [mockRating] })));
-    const client = createMarketplaceApiClient({ host: HOST, getToken: () => null });
-    const out = await client.listRatings("my-plugin");
-
-    // Verify URL uses the encoded plugin id
-    expect(fetchMock).toHaveBeenCalledWith(
-      `${HOST}/ratings/my-plugin`,
-      expect.objectContaining({ method: "GET" })
-    );
-    // Verify no Authorization header is set (unauthenticated endpoint)
-    const callArgs = fetchMock.mock.calls[0][1] as RequestInit;
-    expect((callArgs.headers as Record<string, string>)?.Authorization).toBeUndefined();
-    // Verify response shape
-    expect(out.ratings).toHaveLength(1);
-    expect(out.ratings[0]).toMatchObject({ user_login: "alice", stars: 5, review_text: "Great plugin!" });
-  });
-
-  it("listRatings forwards the AbortSignal to fetch", async () => {
-    // Verify that when a signal is passed, it reaches fetch — this is the load-bearing
-    // fix for the fake-abort bug where controller.abort() was called but signal was never wired.
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ratings: [] })));
-    const client = createMarketplaceApiClient({ host: HOST, getToken: () => null });
-    const controller = new AbortController();
-    await client.listRatings("my-plugin", controller.signal);
-
-    const callArgs = fetchMock.mock.calls[0][1] as RequestInit;
-    expect(callArgs.signal).toBe(controller.signal);
-  });
-
-  // Accounts Phase 1: profile/handle/account/logout endpoints on the Worker.
-  // Each verifies the HTTP method, path, JSON body (where applicable), and Bearer auth.
-  // Nested so it shares the outer describe's fetchMock/beforeEach setup.
+  // Profile/handle/account/logout endpoints; nested to share the outer fetchMock setup.
   describe("account endpoints", () => {
     it("updateProfile PATCHes /auth/profile with auth", async () => {
       fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ display_name: "New Name" })));
@@ -195,12 +154,7 @@ describe("MarketplaceApiClient", () => {
   });
 });
 
-// The Worker moved from its workers.dev address to a custom domain on 2026-09-03 so
-// Cloudflare's cache and rate limiter apply. Every desktop caller (renderer client,
-// analytics, presence + sync-hub sockets) hard-codes the host, and ipc-channels.test.ts
-// only checks that Kotlin matches THIS constant — so this is the one place the actual
-// value is pinned. A drift back to the old host would silently still work (it keeps
-// answering) while bypassing the cache, which is why it gets a test and not a comment.
+// Pins the Worker's custom domain: the workers.dev address still answers, so a drift would silently bypass the cache.
 describe("marketplace Worker host", () => {
   it("MARKETPLACE_API_HOST points at the custom domain, not the workers.dev address", () => {
     expect(MARKETPLACE_API_HOST).toBe("https://api.youcoded.ai");

@@ -1,13 +1,6 @@
-// social.ts — friends and presence: social:lookup-handle / send-request / list-requests / accept-request / decline-request /
-// cancel-request / list-friends / unfriend / block / unblock / list-blocks, and social:presence-connect / -disconnect / -send.
-// The computer's own account session only.
-//
-// WHY (2026-10-01 one-core R3-8): fourteen ipcMain handlers in social-handlers.ts, registered with the account's auth store.
-// Every call carries the account bearer token, which lives in main and never crosses to a window or a phone, and none was ever
-// bridged to a phone, so the table refuses all of them for a phone from the entries (`desktopOnly`) with the "not available
-// over remote access" answer the old default gave. They are the account's friends list and the presence socket, so opening
-// them to a phone is a product decision (see the R3-8 report), not part of this move. The operations are built where the token
-// and presence socket are (social-handlers.ts) and reached through getSocialOps().
+// social.ts — friends and presence channels. The computer's own account session only: every call carries the
+// account bearer token, which never crosses to a window or a phone. Opening these to phones is a product decision.
+// The operations live in social-handlers.ts.
 import { IPC } from '../../shared/backend-contract';
 import { getSocialOps, type SocialOps } from '../social-handlers';
 import { defineChannel, type MainChannelDef } from './channel-def';

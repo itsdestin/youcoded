@@ -1,55 +1,30 @@
-// What the transcript says a run did, rendered for the reviews doc.
-//
-// WHY this exists: on 2026-08-10 a model made 14 tool calls — 13 Read, one Glob,
-// one Bash — and wrote a review describing Edit duplicate-string tests,
-// replace_all, and a `sleep 15` timeout with exit 124. It was appended as a
-// genuine review and only caught by hand-reading the transcript. The evidence
-// was already on disk, written thirty lines earlier by the CLI, and nothing
-// consulted it.
-//
-// WHY pure: it takes a finished CaseRun and returns strings, so the check is
-// unit-testable without a session or a paid run.
+// What the transcript says a run did, for the reviews doc, so a review claiming
+// tools it never called is caught. Pure.
 import { CORE_TOOLS } from '../tools';
 import type { CaseRun, CaseMetrics, CaseOutcome } from './run-case';
 
-// Below this, a run did not exercise ten tools across seven areas, whatever its
-// text claims. Round 5's Qwen 3.6 27B stopped after two calls.
+// Below this a run cannot have walked the battery, whatever its text claims.
 export const MIN_TOOL_CALLS = 10;
 
-// WHY derived from CORE_TOOLS rather than a hand-copied name list: the tool
-// roster changes independently of this file, and a hand-copied list would
-// silently drift out of sync with what the harness actually offers.
+// Derived from CORE_TOOLS so it cannot drift.
 const TOOL_NAMES = CORE_TOOLS.map((t) => t.name);
 
 export interface RunFacts {
   metrics: CaseMetrics;
   outcome: CaseOutcome;
-  // Derived, never re-typed: this WAS a hand-copied literal union and it went
-  // stale the moment a fourth trigger ('stopped-early') was added — tsc caught
-  // it, but only because the assignment happened to be checked. Same reasoning
-  // as TOOL_NAMES above.
   wrapUpReason?: CaseRun['wrapUpReason'];
   error?: string;
-  /** Tools the review names that never appear in metrics.toolsUsed. */
+  /** Tools the review names that are not in metrics.toolsUsed. */
   unbackedClaims: string[];
   belowFloor: boolean;
-  // WHY this is stored rather than re-passed at render time: belowFloor above
-  // was computed against THIS number. If a future call site could pass a
-  // different floor into renderRunFacts, the warning text would quote a
-  // number that never touched the verdict — see the WHY block on
-  // renderRunFacts below for the failure this closes off.
+  // Stored so the warning quotes the floor the verdict actually used.
   minToolCalls: number;
 }
 
-/** Tool names mentioned in the review text, as whole words. WHY whole words:
- *  "Reading the file" must not count as the Read tool, or every review would
- *  flag. Sorted and deduplicated so the output is stable.
- *
- *  WHY escape the name before interpolating into a RegExp: every current
- *  CORE_TOOLS name is plain PascalCase with no regex metacharacters, so this
- *  is currently a no-op — but nothing enforces that stays true, and an
- *  unescaped name (e.g. one containing `.` or `+`) would silently change what
- *  "whole word" means instead of throwing. Cheap to harden now. */
+/**
+ * Tool names in the review as whole words ("Reading" is not Read), sorted and
+ * deduplicated. Escaped in case a future name has regex characters.
+ */
 export function claimedTools(reviewText: string): string[] {
   return TOOL_NAMES.filter((name) => {
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -57,9 +32,7 @@ export function claimedTools(reviewText: string): string[] {
   }).sort();
 }
 
-/** WHY a parameter: MIN_TOOL_CALLS is "what it takes to walk the battery" and
- *  is nonsense for a task like "explain this file", where two calls is a
- *  complete answer. The default keeps every existing caller identical. */
+/** MIN_TOOL_CALLS fits the battery only; a short task passes its own floor. */
 export function collectRunFacts(run: CaseRun, minToolCalls: number = MIN_TOOL_CALLS): RunFacts {
   const used = new Set(run.metrics.toolsUsed);
   return {
@@ -73,8 +46,7 @@ export function collectRunFacts(run: CaseRun, minToolCalls: number = MIN_TOOL_CA
   };
 }
 
-/** Four decimals below a cent (a short case on a cheap model bills fractions
- *  of a cent, and "$0.00" would read as free), two above. */
+/** Four decimals below a cent so a small bill never reads as $0.00. */
 function formatBilled(usd: number): string {
   return usd !== 0 && Math.abs(usd) < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`;
 }
@@ -84,22 +56,10 @@ function duration(ms: number): string {
   return `${Math.floor(total / 60)}m${String(total % 60).padStart(2, '0')}s`;
 }
 
-/** A markdown block for the reviews doc: warnings first (if any), then what the
- *  run measurably did. WHY warnings FLAG rather than judge: a review that
- *  honestly says "I never reached Edit" trips the unbacked-claims check too, and
- *  a reader settles that in two seconds. Refusing to append would spend real
- *  money and then discard the result on a heuristic.
- *
- *  WHY no separate floor parameter: the warning text below quotes the floor
- *  the run was judged against. Earlier this took its own `minToolCalls`
- *  argument, independent of the one `collectRunFacts` used to compute
- *  `belowFloor` — nothing stopped a caller from computing the verdict
- *  against one floor and rendering the warning against another, printing a
- *  false "below the 10 it takes..." for a run actually judged against a
- *  per-task floor of 2. The floor now travels on `facts.minToolCalls`,
- *  written once by `collectRunFacts`, so the number in the warning and the
- *  number behind the verdict are the same value by construction — they
- *  cannot disagree. */
+/**
+ * Warnings first, then what the run did. Warnings flag, they do not reject: an
+ * honest "I never reached Edit" trips them too.
+ */
 export function renderRunFacts(facts: RunFacts): string {
   const lines: string[] = [];
 
@@ -127,10 +87,7 @@ export function renderRunFacts(facts: RunFacts): string {
     `**Run facts:** ${ending} · ${m.toolCalls} tool calls · ${m.asks} asks · ` +
     `${m.stepGates} step gates · ${m.thinkingEvents} thinking events · ` +
     `${m.outputTokens.toLocaleString()} output tokens · ${duration(m.wallClockMs)}` +
-    // ROADMAP L161: the provider's own bill for this cell, when it reported
-    // one. Printed here, on the line every report and console summary already
-    // carries, so a round's real spend is read off the run — not off a
-    // hand-copied average. Absent means "the provider told us nothing".
+    // Absent means the provider reported no cost.
     (m.providerCostUsd === undefined ? '' : ` · provider billed ${formatBilled(m.providerCostUsd)}`),
     '',
     `**Tools actually used:** ${m.toolsUsed.length ? m.toolsUsed.join(', ') : 'none'}`,

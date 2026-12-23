@@ -10,6 +10,7 @@ import { credentialedGitInvocation, SAFE_GIT_OVERRIDES } from '../../sync-spaces
 import { cloudSyncAllowed, isBackupBranch } from '../../sync-spaces/backup-lane';
 import { runRestore } from './lane';
 import type { ImportOptions } from './import';
+import { type MeshChatKind } from '../../../shared/mesh-chat-kind';
 
 // WHY the runner (card #377): a restore starts a dozen git programs; none of them should start inside the main process, which draws the window
 const run = execFileViaRunner;
@@ -46,7 +47,7 @@ export async function fetchRestoreTrees(o: { remoteUrl: string; workDir: string;
 }
 
 /** Everything the restore needs from a running Mesh (the same pieces the import uses). */
-export type RestoreParts = Pick<ImportOptions, 'sink' | 'mineByChat' | 'onChatImported' | 'drainFeed' | 'feedView'> & { chatRoots: Array<{ runtime: 'claude-code' | 'native'; dir: string }>; markerDir: string };
+export type RestoreParts = Pick<ImportOptions, 'sink' | 'mineByChat' | 'onChatImported' | 'drainFeed' | 'feedView'> & { chatRoots: Array<{ runtime: MeshChatKind; dir: string }>; markerDir: string };
 
 /** Restore into the running Mesh from the GitHub repository at `remoteUrl`. Add-only and safe to run again. */
 export async function restoreFromGithub(o: { remoteUrl: string; token?: string | null; workDir: string; parts: RestoreParts }) {

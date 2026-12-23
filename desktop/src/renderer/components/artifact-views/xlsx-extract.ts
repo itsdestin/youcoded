@@ -1,15 +1,8 @@
-// The part of opening a spreadsheet that does NOT need the page: reading the file with ExcelJS (unzip + XML
-// parse, ~1.8 s on a 200,000-row sheet) and keeping just the cells the viewer can ever show.
-//
-// WHY this exists (freeze hunt, 2026-10-24): XlsxView used to parse the whole workbook on the page's own
-// thread, which froze the app window for as long as the parse took. The parse now runs in a Web Worker
-// (xlsx-parse.worker.ts) and sends back only what the viewer reads — the viewer draws at most MAX_ROWS x MAX_COLS
-// cells, so a 200,000-row sheet becomes ~2,000 rows of plain data. `PlainSheet` stands in for the ExcelJS
-// worksheet: it answers exactly the questions XlsxView's `buildSheet` asks (rowCount, columnCount, merges,
-// findRow/eachCell, getCell, getColumn), so the sheet is sized and drawn by the SAME code as before.
-// No React / DOM here: it runs in a worker, in jsdom tests, and on the page (the fallback).
+// Reads a spreadsheet with ExcelJS and keeps only the cells the viewer can show, so the parse
+// can run in a worker (xlsx-parse.worker.ts). PlainSheet stands in for the ExcelJS worksheet,
+// answering just what XlsxView's buildSheet asks. No React/DOM here.
 
-/** Keep in step with XlsxView's MAX_ROWS / MAX_COLS (it imports these, so they cannot drift). */
+/** XlsxView's row and column caps. */
 export const MAX_ROWS = 2000;
 export const MAX_COLS = 100;
 
@@ -46,8 +39,7 @@ export interface PlainSheetData {
 
 /** ExcelJS Workbook -> plain, structured-clone-safe data for every sheet the viewer shows. */
 export function extractSheets(wb: any): PlainSheetData[] {
-  // Skip hidden/veryHidden worksheets like real Excel does (openpyxl scratch sheets etc.). If EVERY sheet is hidden,
-  // fall back to showing them all rather than an empty viewer. (Moved here unchanged from XlsxView.)
+  // Skip hidden sheets like Excel; if every sheet is hidden, show them all.
   const visible = wb.worksheets.filter((ws: any) => ws.state !== 'hidden' && ws.state !== 'veryHidden');
   return (visible.length ? visible : wb.worksheets).map((ws: any): PlainSheetData => {
     const rowCount = ws.rowCount || 0;
@@ -55,10 +47,8 @@ export function extractSheets(wb: any): PlainSheetData[] {
     const usedRows = Math.min(rowCount, MAX_ROWS);
     const usedCols = Math.min(columnCount, MAX_COLS);
     const rows: Array<PlainCell[] | undefined> = [];
-    // WHY column and row looks (independent review, 2026-10-24): ExcelJS's getCell() builds a cell the file never
-    // stored by inheriting the row's look, then the column's (Cell constructor -> _mergeStyle). The old in-page viewer
-    // read every position through getCell, so a whole-column fill or number format showed on the gaps too; carrying
-    // these lets PlainSheet hand back the same look for a missing cell.
+    // getCell() gives an unstored cell its row's then column's look; carry both so PlainSheet
+    // does the same.
     const colStyles: Array<PlainStyle | undefined> = [];
     for (let c = 1; c <= usedCols; c++) { const st = pickStyle(ws.getColumn(c)?.style); if (st) colStyles[c] = st; }
     const rowStyles: Array<PlainStyle | undefined> = [];
@@ -72,8 +62,7 @@ export function extractSheets(wb: any): PlainSheetData[] {
         if (c > usedCols) return;
         const ne = cell.type !== 0 /* ValueType.Null */;
         const al = cell.alignment, fo = cell.font, fi = cell.fill, bo = cell.border, nf = cell.numFmt;
-        // A blank cell with no look at all is exactly what getCell() returns for a missing one - but only when neither
-        // its row nor its column has a look to inherit; otherwise keep it, so it stays look-less as in the file.
+        // Drop a look-less blank only when there is no row or column look for it to inherit.
         if (!ne && !al && !fo && !fi && !bo && !nf && !rst && !colStyles[c]) return;
         cells.push({ c, ne, v: ne ? cell.value : null, f: cell.formula || undefined, nf, al, fo, fi, bo });
       });

@@ -434,7 +434,7 @@ class Sim {
       for (const e of d.created) {
         for (const r of remaining) {
           if (!r.roster.has(e.id)) bad.push(`(iv) ${r.name} never received ${d.name}'s entry`);
-          else if (r.roster.voidedIds().has(toHex(e.id)) && !(e.kind === 'remove' && ['overridden-by-senior', 'unknown-target'].includes(r.roster.verified?.facts.get(toHex(e.id))?.why ?? ''))) bad.push(`(iv) ${d.name}'s entry was ignored (void) although ${d.name} was never removed`);
+          else if (r.roster.voidedIds().has(toHex(e.id)) && !(e.kind === 'remove' && r.roster.verified?.facts.get(toHex(e.id))?.why === 'unknown-target')) bad.push(`(iv) ${d.name}'s entry was ignored (void) although ${d.name} was never removed`);
         }
       }
       for (const pe of d.core.parked.values()) for (const anc of pe.entry.seen) if (!d.roster.has(anc) && remaining.some((r) => r !== d && r.roster.has(anc))) bad.push(`(vi) ${d.name} waits for an entry that another remaining member holds`);
@@ -453,33 +453,20 @@ class Sim {
         if (rid.length === 0) bad.push(`(v) ${d.name} is out but no removal entry names it`);
         for (const id of rid) {
           if (this.issuedRemovals.has(id)) continue;
-          // Third review: the hostile member signs removals too. One of its removals of an honest device may stand only in the DOCUMENTED cases:
-          // (1) policy, finding 4: it was made before, and seen by, an honest removal of the hostile member (or the hostile member is still a member);
-          // (2) the mutual-removal rule: it targets the device that removed the hostile member, concurrently with that removal.
+          // The hostile member signs removals too, and removals only add up (2026-12-22): one of its removals of an honest device stands unless it was
+          // written knowing the hostile member had itself been removed.
           const ent = allEntries.get(id);
           const hv = truth.roster.verified;
-          if (ent && this.hostileId && toHex(ent.device) === this.hostileId && hv) {
-            const hostileOut = truth.roster.removedIds().has(this.hostileId);
-            const hRem = truth.roster.removalIdsOf(this.hostileId);
-            const seenByHRemoval = hRem.some((h) => hv.happenedBefore(ent.id, Buffer.from(h, 'hex')));
-            const removersOfH = new Set([...this.issuedRemovals.values()].filter((x) => x.target === this.hostileId).map((x) => x.by));
-            if (!hostileOut || seenByHRemoval || removersOfH.has(d.hex)) continue;
-          }
+          if (ent && this.hostileId && toHex(ent.device) === this.hostileId && hv && !truth.roster.removalIdsOf(this.hostileId).some((h) => hv.happenedBefore(Buffer.from(h, 'hex'), ent.id))) continue;
           bad.push(`(v) a removal of ${d.name} exists that nobody issued`);
         }
       }
     }
-    // (vii) third review: an honest removal of the hostile member by any honest device always takes effect once delivered, under the default rules,
-    // except in the exactly-documented mutual-removal case (the hostile member also removed that device concurrently, and the earlier-admitted device stays)
+    // (vii) third review: an honest removal of the hostile member by any honest device always takes effect once delivered
     if (truth?.roster.verified && this.hostileId) {
       const H = this.hostileId;
-      // WHY only removers that are not themselves removed: a removal made by a member that was removed at the same moment (by an honest or a hostile device, the
-      // model also makes honest devices remove each other at random) is void by the documented rule, so it is not an honest removal "that must take effect"
       const honestRemovals = [...this.issuedRemovals.values()].filter((x) => x.target === H && this.devs.find((q) => q.hex === x.by)?.honest && !truth.roster.removedIds().has(x.by));
-      if (honestRemovals.length && truth.roster.activeDevices().some((x) => toHex(x.deviceId) === H)) {
-        const excused = truth.roster.entries.some((e) => e.kind === 'remove' && toHex(e.device) === H && honestRemovals.some((x) => toHex((e.body as { target: Uint8Array }).target) === x.by));
-        if (!excused) bad.push('(vii) an honest removal of the hostile member did not take effect');
-      }
+      if (honestRemovals.length && truth.roster.activeDevices().some((x) => toHex(x.deviceId) === H)) bad.push('(vii) an honest removal of the hostile member did not take effect');
       // (viii) no honest device permanently ignores another honest device: every entry an honest device created is held by every remaining one ((iv)),
       // and none of them is still "flagged" for rate after the hour has passed and one more entry arrived
     }

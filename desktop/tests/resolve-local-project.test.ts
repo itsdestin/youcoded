@@ -1,11 +1,6 @@
-// Cross-device / cross-OS resume resolution (fix 2026-07-12).
-// resolveLocalProject is the single resolver shared by the materialize sweep and
-// the Resume Browser; if it resolves a synced record to a folder that isn't on
-// THIS device, `claude --resume` launches in the wrong cwd and the session
-// spawns blank and exits. These cases pin the OS-agnostic behavior: a foreign
-// absolute path (the creating device's, e.g. a Linux path on a Windows box) must
-// be ignored in favor of THIS device's copy of the folder, found by managed
-// name or saved-folder basename.
+// resolveLocalProject, shared by the materialize sweep and the Resume Browser: a foreign absolute path
+// (another device or OS) is ignored in favour of this device's copy, by managed name or folder basename,
+// or `claude --resume` launches in the wrong cwd and exits.
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';

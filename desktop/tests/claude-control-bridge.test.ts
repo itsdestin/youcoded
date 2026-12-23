@@ -286,6 +286,34 @@ describe('ClaudeControlBridge', () => {
     expect((await hello()).status).toBe(409)
     expect(await bridge.execute('app-session', send('new'))).toMatchObject({ status: 'unknown' })
   })
+  it('waits for a claimed /compact past the ordinary limit, and only up to the compaction backstop', async () => {
+    await bridge.close()
+    bridge = new ClaudeControlBridge(root, { compactTimeoutMs: 300_000 })
+    env = (await bridge.prepare('app-session'))!.env
+    await hello()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const compact = { kind: 'command' as const, command: 'compact' as const }
+    const slow = bridge.execute('app-session', compact)
+    const op = await take(); await claim(op)
+    let early: unknown
+    void slow.then(r => { early = r })
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(early).toBeUndefined() // a two-minute compaction is still being waited for, not "unsure"
+    await finish(op)
+    expect(await slow).toMatchObject({ status: 'accepted' })
+    const hung = bridge.execute('app-session', compact)
+    const stuck = await take(); await claim(stuck)
+    await vi.advanceTimersByTimeAsync(300_001)
+    expect(await hung).toMatchObject({ status: 'unknown' })
+  })
+  it('keeps the ordinary limit for a /compact Claude Code never picked up', async () => {
+    await hello()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const lost = bridge.execute('app-session', { kind: 'command', command: 'compact' })
+    await take()
+    await vi.advanceTimersByTimeAsync(60001)
+    expect(await lost).toMatchObject({ status: 'unknown' })
+  })
   it('distinguishes timeout before handoff from uncertainty after handoff and accepts late receipts', async () => {
     await hello()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

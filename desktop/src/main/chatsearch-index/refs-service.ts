@@ -1,20 +1,17 @@
-// Binds the two pure readers to THIS device's folders.
-//
-// One place on purpose: the Electron IPC handler and the remote WebSocket case
-// both call these, and if each did its own path assembly they would drift —
-// which on this feature means a conversation that previews over the desktop and
-// refuses over the phone, with nothing to say why.
+// Binds the pure readers to this device's folders. Electron IPC and the remote WebSocket both call these, so
+// desktop and phone cannot drift.
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { chatsearchDir, metaPath } from './index-store';
-import { asMetaFile, readMetaFile, resolveShortIds } from './meta-reader';
+import { asMetaFile, resolveShortIds } from './meta-reader';
 import { readTranscriptSlice, type SliceCacheEntry } from './transcript-reader';
 import type { ChatsearchMetaFile } from './index-format';
 import { buildLocalProjectResolver } from '../conversations/service';
 import { getManagedRoots } from '../sync-spaces/service';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 import { NativeHome } from '../native-home';
+import { AGY_LANE_DIR } from '../agy/store';
 import type {
   ChatsearchProvider, ChatsearchReadRequest, ChatsearchReadResponse, ResolvedConversation,
 } from '../../shared/chatsearch-refs';
@@ -22,31 +19,32 @@ import type {
 const CLAUDE_PROJECTS = () => path.join(os.homedir(), '.claude', 'projects');
 const NATIVE_SESSIONS = () => path.join(new NativeHome().root, 'sessions');
 
-// Lives for the process, not the request: hovering a row and then clicking it,
-// or going back to a conversation read a minute ago, asks for the same slice of
-// an unchanged file. Bounded inside readTranscriptSlice.
+// Process-wide: re-reading an unchanged slice is free. Bounded in readTranscriptSlice.
 const sliceCache = new Map<string, SliceCacheEntry>();
 
-const transcriptPathForSlug = (provider: ChatsearchProvider, slug: string, id: string) =>
-  path.join(provider === 'native' ? NATIVE_SESSIONS() : CLAUDE_PROJECTS(), slug, `${id}.jsonl`);
+const AGY_SESSIONS = () => path.join(new NativeHome().root, AGY_LANE_DIR);
+// Each provider has exactly one root; nothing falls through to Claude's.
+function rootFor(provider: ChatsearchProvider): string {
+  switch (provider) {
+    case 'native': return NATIVE_SESSIONS();
+    case 'antigravity': return AGY_SESSIONS();
+    case 'claude': return CLAUDE_PROJECTS();
+  }
+}
+const transcriptPathForSlug = (provider: ChatsearchProvider, slug: string, id: string) => path.join(rootFor(provider), slug, `${id}.jsonl`);
 
 function localTranscriptPath(provider: ChatsearchProvider, localPath: string, id: string): string {
-  return transcriptPathForSlug(provider, provider === 'native' ? nativeStoreSlug(localPath) : ccProjectSlug(localPath), id);
+  return transcriptPathForSlug(provider, provider === 'claude' ? ccProjectSlug(localPath) : nativeStoreSlug(localPath), id);
 }
 
-// A slug is one folder name. Anything that could step out of the root — a
-// separator, `.`/`..`, a NUL — is not a hint and is ignored rather than refused:
-// the caller asked for a conversation by id, and the lookup can still find it.
+// A slug is one folder name. An unsafe one is ignored: the lookup by id still works.
 const isSafeSlug = (s: unknown): s is string =>
   typeof s === 'string' && s.length > 0 && s.length <= 255 && s !== '.' && s !== '..' && !/[\\/\0]/.test(s);
 
 const exists = (p: string) => fs.promises.access(p).then(() => true, () => false);
 
-// The meta index is a 1.5 MB JSON file (measured 2026-09-11) that every preview
-// used to read and parse TWICE, synchronously, on the main process. One parsed
-// copy per file, reused until its mtime or size changes — the readSidecarShared
-// pattern (artifacts/artifact-store.ts). Stat, not trust: another app instance
-// shares ~/.youcoded and can rewrite the file under this one.
+// The meta index is MBs of JSON: one parsed copy per file until mtime or size changes (another app instance can
+// rewrite it).
 const metaCache = new Map<string, { stamp: string; file: ChatsearchMetaFile | null }>();
 const metaInFlight = new Map<string, Promise<ChatsearchMetaFile | null>>();
 
@@ -60,8 +58,7 @@ async function readMetaCached(dir: string, provider: ChatsearchProvider): Promis
   const key = `${p}|${stamp}`;
   let pending = metaInFlight.get(key);
   if (!pending) {
-    // Cached under the stamp taken BEFORE the read: if the file changes
-    // mid-read, the next call's stat differs and it is read again.
+    // Stamp taken BEFORE the read: a mid-read change is read again next call.
     pending = fs.promises.readFile(p, 'utf8')
       .then((text) => asMetaFile(JSON.parse(text)), () => null)
       .catch(() => null)
@@ -72,20 +69,10 @@ async function readMetaCached(dir: string, provider: ChatsearchProvider): Promis
   return pending;
 }
 
-// An index miss is not "no such conversation". The chatsearch index is built by
-// the bundled search plugin; the Resume browser's list is built from a scan of
-// ~/.claude/projects plus the Conversation Store, so it routinely shows
-// conversations the index has not reached yet — a fresh install has no index at
-// all. Previewing one of those used to answer errNotIndexed, which reads to the
-// user as "this conversation is broken" when the transcript is sitting right
-// there on disk.
-//
-// So on a miss, look for the file itself. Both roots are <root>/<project
-// slug>/<id>.jsonl, and `id` has already been checked against SESSION_UUID_RE by
-// the time this runs (transcript-reader.ts), so it cannot escape the root. The
-// scan is one existence check per project folder and only ever runs on a miss.
+// An index miss is not "no such conversation" (a fresh install has no index), so look for the file itself. `id`
+// has already passed the reader's uuid check, so it cannot escape the root.
 async function findLocalTranscript(provider: ChatsearchProvider, id: string): Promise<string | null> {
-  const root = provider === 'native' ? NATIVE_SESSIONS() : CLAUDE_PROJECTS();
+  const root = rootFor(provider);
   let slugs: string[];
   try { slugs = await fs.promises.readdir(root); } catch { return null; }
   const hits = await Promise.all(slugs.map(async (slug) => {
@@ -96,8 +83,7 @@ async function findLocalTranscript(provider: ChatsearchProvider, id: string): Pr
 }
 
 export async function resolveConversations(shortIds: unknown): Promise<{ ok: true; results: ResolvedConversation[] } | { ok: false; error: string }> {
-  // A card resolves the ids from one search. A hundred is far past anything the
-  // CLI prints, so a larger list is a caller bug, not a big search.
+  // A larger list is a caller bug.
   if (!Array.isArray(shortIds) || shortIds.length > 100) return { ok: false, error: 'Expected up to 100 ids' };
   const resolveLocal = buildLocalProjectResolver();
   return {
@@ -105,37 +91,31 @@ export async function resolveConversations(shortIds: unknown): Promise<{ ok: tru
     results: await resolveShortIds(shortIds.map(String), {
       dir: chatsearchDir(os.homedir()),
       resolveLocal,
-      // WHY async access (2026-10-22 freeze hunt): one blocking stat per resolved card on the main thread.
+      // Async: a blocking stat per card froze main.
       transcriptExistsLocally: (p, local, id) => fs.promises.access(localTranscriptPath(p, local, id)).then(() => true, () => false),
-      slugFor: (p, local) => (p === 'native' ? nativeStoreSlug(local) : ccProjectSlug(local)),
+      slugFor: (p, local) => (p === 'claude' ? ccProjectSlug(local) : nativeStoreSlug(local)),
     }),
   };
 }
 
 export async function readConversation(req: ChatsearchReadRequest): Promise<ChatsearchReadResponse> {
-  if (!req || (req.provider !== 'claude' && req.provider !== 'native') || typeof req.id !== 'string') {
+  if (!req || (req.provider !== 'claude' && req.provider !== 'native' && req.provider !== 'antigravity') || typeof req.id !== 'string') {
     return { ok: false, error: 'Bad request' };
   }
   const dir = chatsearchDir(os.homedir());
-  // The space root is user-configurable, so resolve it NOW rather than at
-  // module load — a root captured at startup would be the wrong one for anyone
-  // who set up sync after launching.
+  // Resolved now: the space root is user-configurable.
   const personalRoot = getManagedRoots()?.personalRoot;
   const roots = [
     CLAUDE_PROJECTS(),
     NATIVE_SESSIONS(),
+    AGY_SESSIONS(),
     ...(personalRoot ? [path.join(personalRoot, 'Conversations')] : []),
   ];
-  // Fast path: a Resume list row already knows its project folder, so the
-  // transcript is at <root>/<slug>/<id>.jsonl and neither the index nor the
-  // project resolver is needed. Containment is still enforced by the reader.
-  // (`id` is only interpolated after the reader's uuid check has passed —
-  // entryFor runs after it.)
+  // Fast path: a Resume row knows its folder. `id` is only used after the reader's uuid check (entryFor runs after).
   const hinted = isSafeSlug(req.projectSlug) ? transcriptPathForSlug(req.provider, req.projectSlug, req.id) : null;
   let hintFound: Promise<boolean> | null = null;
   const hintedFileExists = () => (hinted ? (hintFound ??= exists(hinted)) : Promise.resolve(false));
-  // Built only when the index path is actually taken: it reads the saved
-  // folders file and lists the managed projects.
+  // Built only when the index path is taken: it reads files.
   let resolveLocal: ReturnType<typeof buildLocalProjectResolver> | null = null;
   const entryOf = async (p: ChatsearchProvider, id: string) => (await readMetaCached(dir, p))?.conversations[id];
   return readTranscriptSlice(
@@ -149,9 +129,7 @@ export async function readConversation(req: ChatsearchReadRequest): Promise<Chat
         if (await hintedFileExists()) return { transcriptPath: hinted!, tombstone: false };
         const e = await entryOf(p, id);
         if (e) return { transcriptPath: e.transcriptPath, tombstone: !!e.tombstone };
-        // Not indexed — see findLocalTranscript. No tombstone: a tombstone is a
-        // fact the index records, and its absence here means nobody said so,
-        // not that the conversation was checked and found alive.
+        // Not indexed. No tombstone: only the index records that.
         const local = await findLocalTranscript(p, id);
         return local ? { transcriptPath: local, tombstone: false } : null;
       },

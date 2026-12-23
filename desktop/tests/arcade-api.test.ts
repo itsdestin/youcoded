@@ -6,11 +6,8 @@ import {
 import { gameById } from '../src/renderer/components/game/game-registry';
 import type { GameBoard } from '../src/renderer/state/marketplace-api-client';
 
-// The arcade's data boundary (spec §6.1, §6.5, §6.6). Every function here is
-// pure, which is the point: the two bugs this feature shipped and had to fix
-// were both states that only occur in the real app — no server board, and a
-// board that had never been fetched. A pure mapping can be HANDED those states
-// on purpose instead of waiting to meet them.
+// The arcade's data boundary. All pure, so states that only occur in the real app (no server board, a board
+// never fetched) can be handed in.
 
 const flappy = gameById('flappy')!;
 

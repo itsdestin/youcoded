@@ -1,5 +1,5 @@
-// Pins the phone's "plain connections only to the phone itself or Tailscale" rule (2026-10-30 audit A1).
-// CleartextPolicyTest.kt (app/src/test) holds the same cases for the Kotlin copy.
+// Pins "plain connections only to the phone itself or Tailscale". CleartextPolicyTest.kt (app/src/test) holds
+// the same cases for the Kotlin copy.
 import { describe, it, expect } from 'vitest';
 import { isCleartextAllowedHost, isConnectionAllowed } from '../src/shared/cleartext-hosts';
 

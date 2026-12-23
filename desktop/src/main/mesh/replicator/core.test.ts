@@ -9,7 +9,7 @@ import { ByteBudget, RateLimiter, LIVE_PUSH_PER_SECOND } from './budget';
 import { IdMap, incarnationId, MAX_INCARNATIONS, type Probe } from './idmap';
 import { SignedHeads, RECORD_BYTES, THIN_AT, UNKNOWN_SPAN, type Point } from './signed-heads';
 import { LegacyDirectory } from '../../../../tests/mesh/legacy-directory';
-import { InterimDirectory, type ReplicatorCrypto } from './directory';
+import { type ReplicatorCrypto } from './directory';
 import { introMessage, type IntroBody } from './wire';
 import { FaultFs, InjectedCrash } from '../../../../tests/mesh/support/store/fault-fs';
 import { realFs } from '../store/fsio';

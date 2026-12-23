@@ -37,6 +37,10 @@ export const queueChannels = [defineChannel({ name: IPC.SESSION_QUEUE_ACTION, ki
   }
   return { status: 'unavailable' };
  }
+ // Explicit Claude test: any other non-native session (Antigravity) must not reach Claude Code's durable
+ // queue. An unknown session falls through; the queue itself decides.
+ const provider = ops.sessionManager.getSession(sessionId)?.provider;
+ if (provider !== undefined && provider !== 'claude') return { status: 'unavailable' };
  return ops.queueAction ? await ops.queueAction(sessionId,action as ConversationQueueAction) : { status: 'unavailable' };
  } finally { sendOver?.(); }
 } })];

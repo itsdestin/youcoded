@@ -25,7 +25,7 @@ describe('the copy channels', () => {
     expect(await ch('mesh:note-switched').handler({ chatId: 'secret chat text' } as never, {} as never)).toEqual({ ok: true });
     expect(logged).toEqual([['INFO', 'Mesh', 'project-switched']]);
     const pre = fs.readFileSync('src/main/preload.ts', 'utf8'); const shim = fs.readFileSync('src/renderer/remote-shim.ts', 'utf8'); const contract = fs.readFileSync('src/shared/backend-contract.ts', 'utf8');
-    expect(pre).toContain('noteSwitched:'); expect(shim).toContain('noteSwitched:'); expect(contract).toContain("'mesh:note-switched'"); expect(pre).toContain("'mesh:note-switched'");
+    expect(pre).toContain('noteSwitched:'); expect(shim).toContain('noteSwitched:'); expect(contract).toContain("'mesh:note-switched'"); expect(pre).toContain('IPC.MESH_NOTE_SWITCHED');
   });
   it('pass only strings to the engine layer', async () => {
     const fetchProject = vi.fn(async () => ({ ok: true })); const fetchProjectFacts = vi.fn(async () => ({ ok: true })); const cancelFetchProject = vi.fn(async () => ({ ok: true }));
@@ -43,7 +43,8 @@ describe('the copy channels', () => {
   it('the preload and the remote shim carry the same four members, and the contract names the same four channels', () => {
     const pre = fs.readFileSync('src/main/preload.ts', 'utf8'); const shim = fs.readFileSync('src/renderer/remote-shim.ts', 'utf8'); const contract = fs.readFileSync('src/shared/backend-contract.ts', 'utf8');
     for (const m of ['fetchProjectFacts', 'fetchProject', 'cancelFetchProject', 'onFetchProjectEvent']) { expect(pre).toContain(`${m}:`); expect(shim).toContain(`${m}:`); }
-    for (const c of ['mesh:fetch-project-facts', 'mesh:fetch-project', 'mesh:fetch-project-cancel', 'mesh:fetch-project-event']) { expect(contract).toContain(`'${c}'`); expect(pre).toContain(`'${c}'`); }
+    // the preload names a channel by its IPC constant
+    for (const c of ['mesh:fetch-project-facts', 'mesh:fetch-project', 'mesh:fetch-project-cancel', 'mesh:fetch-project-event']) { expect(contract).toContain(`'${c}'`); expect(pre).toContain(`IPC.${c.toUpperCase().replace(/[:-]/g, '_')}`); }
     expect(shim).toContain("'mesh:fetch-project-event'");
   });
 });

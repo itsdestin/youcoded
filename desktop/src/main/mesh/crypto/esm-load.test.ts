@@ -54,7 +54,7 @@ describe('ESM dependency under the app\'s real CommonJS build', () => {
           const inv = E.openInvite();
           const N = new m.NewDevice(m.generateIdentity(), { room: inv.room, secret: inv.secret }, 'code', { name: 'p', platform: 'x' });
           let msgs = [N.start()];
-          for (let i = 0; i < 8 && msgs.length; i++) { const next = []; for (const x of msgs) for (const r of E.onMessage('c', x)) next.push(...N.onMessage(r)); msgs = next; }
+          for (let i = 0; i < 8 && msgs.length; i++) { const next = []; for (const x of msgs) for (const r of E.onMessage('c', x)) next.push(...N.onMessage(r), ...N.agree(true)); msgs = next; }
           if (!N.result || !N.result.ok) throw new Error('pairing failed: ' + JSON.stringify(N.result && N.result.why));
           const wire = new m.FrameSender({ identity: a, setId }).seal({ secret: S, gen: 1, group: 'g', kind: 'k', body: { ok: 1 } });
           const rx = new m.FrameReceiver({ setId, secretFor: () => S, signKeyFor: () => a.signKey });

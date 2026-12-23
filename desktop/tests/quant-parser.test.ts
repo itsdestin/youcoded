@@ -11,7 +11,7 @@ describe('parseGgufName', () => {
     expect(parseGgufName('model-IQ2_XXS.gguf')?.quant).toBe('IQ2_XXS');
     expect(parseGgufName('model-F16.gguf')?.quant).toBe('F16');
     expect(parseGgufName('model-BF16.gguf')?.quant).toBe('BF16');
-    // MXFP4 / MXFP4_MOE — gpt-oss / MoE native format (Amendment 2026-07-14 E).
+    // MXFP4 / MXFP4_MOE: gpt-oss and MoE native format.
     expect(parseGgufName('gpt-oss-20b-MXFP4.gguf')?.quant).toBe('MXFP4');
     expect(parseGgufName('gemma-4-26B-A4B-it-MXFP4_MOE.gguf')?.quant).toBe('MXFP4_MOE');
   });
@@ -41,12 +41,10 @@ describe('parseGgufName', () => {
     // 'mtp-' basename. Not chat models. Basename check catches both.
     expect(parseGgufName('MTP/mtp-gemma-4-12B-it-Q4_0.gguf')).toBeNull();
     expect(parseGgufName('mtp-gemma-4-12B-it.gguf')).toBeNull();
-    // 2026-09-05: the token does NOT always come first. Two of twelve surveyed
-    // publishers put the model name ahead of it, and a start-anchored denylist
-    // let those projectors onto the pick list as if they were chat quants.
+    // Some publishers put the model name before the mmproj token, so the denylist cannot be start-anchored.
     expect(parseGgufName('gemma-3-12b-it.mmproj-Q8_0.gguf')).toBeNull();
     expect(parseGgufName('google_gemma-3-4b-it-mmproj-f16.gguf')).toBeNull();
-    // Unrecognized / non-gguf → null (drop silently — Amendment 2026-07-14 E).
+    // Unrecognized or non-gguf → null, dropped silently.
     expect(parseGgufName('README.md')).toBeNull();
   });
 });
@@ -89,8 +87,7 @@ describe('groupQuantOptions', () => {
     expect(groupQuantOptions(partial)).toEqual([]);
   });
 
-  // 2026-09-05 §E1: the projector is reported ALONGSIDE the quant list, never
-  // inside it. The denylist above already proves it is not a pickable quant.
+  // The projector is reported ALONGSIDE the quant list, never inside it.
   it('reports the repo projector on EVERY quant, and never inside files', () => {
     const opts = groupQuantOptions(files);
     expect(opts.length).toBeGreaterThan(1);
@@ -107,10 +104,7 @@ describe('groupQuantOptions', () => {
     expect(opts.find((o) => o.quant === 'Q4_K_M')!.totalSizeBytes).toBe(9_000);
   });
 
-  // 2026-09-05: mradermacher/gemma-3-12b-it-GGUF ships exactly this shape, and
-  // before the separator-anchored denylist its 590 MB projector was the ONLY
-  // option the app offered — labelled 'Q8_0 · Highest quality quantization'.
-  // Downloading it produced a file that cannot load.
+  // Without a separator-anchored denylist a projector can be the only "quant" offered, and it cannot load.
   it('never offers an mmproj file as a quant, wherever the token sits in the name', () => {
     const opts = groupQuantOptions([
       { path: 'gemma-3-12b-it.mmproj-Q8_0.gguf', size: 590_179_104, sha256: null },
@@ -147,8 +141,7 @@ describe('groupQuantOptions', () => {
 
 describe('findVisionFile — preference order F16 → BF16 → first mmproj*', () => {
   const f = (path: string, size: number) => ({ path, size, sha256: null });
-  // Real shape: unsloth/gemma-3-12b-it-GGUF ships all three (verified against
-  // the live Hugging Face tree listing on 2026-09-05).
+  // Real shape: unsloth/gemma-3-12b-it-GGUF ships all three.
   const bf16 = f('mmproj-BF16.gguf', 854_200_448);
   const f16 = f('mmproj-F16.gguf', 854_200_448);
   const f32 = f('mmproj-F32.gguf', 1_676_341_376);
@@ -173,10 +166,7 @@ describe('findVisionFile — preference order F16 → BF16 → first mmproj*', (
   });
 
   it('handles the long lowercase naming real repos also use', () => {
-    // ggml-org/Qwen2.5-VL-7B-Instruct-GGUF ships exactly this (verified against
-    // the live tree listing on 2026-09-05) — the model name sits between the
-    // 'mmproj' prefix and the precision, and the precision is lowercase. It must
-    // still rank as the F16 file, not fall through to "first mmproj*".
+    // Real shape: the model name sits between 'mmproj' and a lowercase precision; it must still rank as F16.
     const real = f('mmproj-Qwen2.5-VL-7B-Instruct-f16.gguf', 1_000);
     expect(findVisionFile([f('mmproj-other.gguf', 1), real])?.path)
       .toBe('mmproj-Qwen2.5-VL-7B-Instruct-f16.gguf');
@@ -188,7 +178,7 @@ describe('findVisionFile — preference order F16 → BF16 → first mmproj*', (
   });
 
   it('matches the token after a separator, not only at the start', () => {
-    // mradermacher / Mungert shapes — real, surveyed 2026-09-05.
+    // mradermacher / Mungert shapes (real listings).
     expect(findVisionFile([f('gemma-3-12b-it.mmproj-f16.gguf', 854_200_448)])?.path)
       .toBe('gemma-3-12b-it.mmproj-f16.gguf');
     expect(findVisionFile([f('google_gemma-3-4b-it-mmproj-f16.gguf', 1)])?.path)
@@ -232,10 +222,7 @@ describe('quantDescription', () => {
   });
 });
 
-// Roadmap (local-models, 2026-09-05): whole publishers were invisible in search.
-// Cause 1 — a DOT before the quant. Real listings, verbatim, measured 2026-09-23:
-// TheBloke/Llama-2-7B-Chat-GGUF (12 files, 0 offered) and
-// mradermacher/gemma-3-12b-it-GGUF (13 files, 0 offered — its projectors stay off).
+// A DOT before the quant (real listings from TheBloke and mradermacher).
 describe('dot before the quant (TheBloke, mradermacher)', () => {
   const f = (path: string, size = 1) => ({ path, size, sha256: null });
   it('parses <name>.<QUANT>.gguf', () => {
@@ -262,9 +249,7 @@ describe('dot before the quant (TheBloke, mradermacher)', () => {
   });
 });
 
-// Cause 2 — lowercase quants, including Mungert's "double" quants (f16 output
-// tensors + q8_0 weights). Mungert/gemma-3-4b-it-gguf's real listing, verbatim
-// (2026-09-23): 24 .gguf files, 0 offered before this fix.
+// Lowercase quants, including Mungert's "double" quants (f16 output tensors + q8_0 weights).
 describe('lowercase and double quants (Mungert)', () => {
   const f = (path: string, size = 1) => ({ path, size, sha256: null });
   const mungert = [
@@ -305,8 +290,7 @@ describe('lowercase and double quants (Mungert)', () => {
   });
 });
 
-// Review finding F3 (2026-09-23): with dots accepted before the quant, an MTP
-// draft written with any separator parsed as an offerable quant.
+// With dots accepted before the quant, an MTP draft could parse as an offerable quant.
 describe('MTP drafts are rejected whatever the separator', () => {
   it.each([
     'Model-mtp.Q8_0.gguf', 'Model.mtp.Q8_0.gguf', 'Model_mtp-Q8_0.gguf', 'mtp-Model-Q4_0.gguf',

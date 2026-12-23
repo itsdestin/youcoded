@@ -1,18 +1,16 @@
 // @vitest-environment jsdom
-// The phone's Connect to Desktop screen and Tailscale (Destin, 2026-11-10): the warning used to be always on (it asked
-// the backend, which cannot see the phone's Tailscale) and let a doomed connection be tapped anyway. It now follows the
-// phone app's own answer: off → a firm notice alone (the saved computers and add buttons are hidden), with a way past it; on or unknown → no notice.
-import React from 'react';
+// The phone's Connect to Desktop screen follows the phone app's own Tailscale answer (the backend cannot see
+// it): off → a firm notice alone with a way past it; on or unknown → no notice.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
-import { ConnectToDesktopButton } from '../src/renderer/components/SettingsPanel';
+import ConnectToDesktopButton from '../src/renderer/components/ConnectToDesktop';
 
 // The saved computer's row is not a <button> (it carries its own Remove button), so "can it be tapped" is asked the
 // honest way: tap it and see whether a connection was attempted.
 const connectToHost = vi.fn(async () => {});
 vi.mock('../src/renderer/remote-shim', () => ({ connectToHost: (...a: unknown[]) => connectToHost(...(a as [])), disconnectFromHost: async () => {} }));
 
-const saved = [{ name: 'Desktop', host: '100.111.147.124', port: 9900, password: 'x' }];
+const saved = [{ name: 'Desktop', host: '100.64.0.71', port: 9900, password: 'x' }];
 
 function open(on: boolean | null) {
   const openTailscale = vi.fn(async () => ({ opened: true }));
@@ -27,7 +25,7 @@ function open(on: boolean | null) {
   fireEvent.click(screen.getByText('Connect to Desktop'));
   return { openTailscale };
 }
-const tapSaved = async () => { fireEvent.click(await screen.findByText('100.111.147.124:9900')); };
+const tapSaved = async () => { fireEvent.click(await screen.findByText('100.64.0.71:9900')); };
 
 afterEach(() => { cleanup(); connectToHost.mockClear(); delete (window as any).claude; });
 
@@ -37,7 +35,7 @@ describe('Connect to Desktop: Tailscale off on the phone', () => {
     await screen.findByText('Turn on Tailscale to connect');
     // Settle: the saved computers load on their own promise; give them the chance to (wrongly) appear.
     await new Promise((r) => setTimeout(r, 0));
-    for (const gone of ['100.111.147.124:9900', 'Saved devices', 'Scan QR code', 'Enter manually']) expect(screen.queryByText(gone)).toBeNull();
+    for (const gone of ['100.64.0.71:9900', 'Saved devices', 'Scan QR code', 'Enter manually']) expect(screen.queryByText(gone)).toBeNull();
     fireEvent.click(screen.getByText('Open Tailscale'));
     expect(openTailscale).toHaveBeenCalledTimes(1);
   });
@@ -48,7 +46,7 @@ describe('Connect to Desktop: Tailscale off on the phone', () => {
     expect(screen.queryByText('Turn on Tailscale to connect')).toBeNull();
     expect((screen.getByText('Scan QR code').closest('button') as HTMLButtonElement).disabled).toBe(false);
     await tapSaved();
-    await waitFor(() => expect(connectToHost).toHaveBeenCalledWith('100.111.147.124', 9900, 'x'));
+    await waitFor(() => expect(connectToHost).toHaveBeenCalledWith('100.64.0.71', 9900, 'x'));
   });
 
   it('clears by itself when the person comes back with Tailscale on', async () => {

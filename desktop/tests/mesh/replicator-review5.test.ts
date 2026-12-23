@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { repWorld, wireId, lineSet, line, CHAT, type World } from './replicator-world';
+import { repWorld, wireId, lineSet, CHAT, type World } from './replicator-world';
 import { KIND_INTRO, KIND_LINES, KIND_NAK, KIND_WANT, KIND_HEADS, GROUP_LIVE, headMessage, headsBodyOf, introBodyOf, introMessage, linesBody, nakBodyOf, parseWantBody, wantBodyOf } from '../../src/main/mesh/replicator/wire';
 import { chainStep, unhex } from '../../src/main/mesh/store/chain';
 import { defaultChainSeeds } from '../../src/main/mesh/store';
@@ -32,7 +32,6 @@ export const textOf = async (world: World, n: string, v: Buffer): Promise<string
 const seed0 = (): Buffer => defaultChainSeeds({ chatId: CHAT, version: new Uint8Array(), segment: 0 }).raw;
 
 /** Every line of every version a device lists, as text. */
-const listedLines = async (world: World, n: string): Promise<Set<string>> => { const out = new Set<string>(); for (const v of world.devs[n].rep.versions()) for (const l of await world.readAll(n, v).catch(() => [])) out.add(l.toString()); return out; };
 
 describe('what a hostile device may cost this device in disk', () => {
   it('the allowance of announced versions per device does not start again from nothing when the replicator folder is wiped: the copies it left in the store are held against the allowance', async () => {

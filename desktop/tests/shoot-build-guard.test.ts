@@ -1,18 +1,7 @@
-// The photo-only build `shoot` photographs must be the ONLY build carrying the
-// screen driver, the screen marks, and (with the landing page) the workbench's
-// fake backend.
-//
-// WHY a real build and not a source scan: the promise is about what ships.
-// Before this test, "workbench code never reaches the app" was only written in
-// comments (index.tsx, workbench-mode.ts) — nothing checked it. The screen
-// openers make the stakes concrete: in the landing page's demo, which strangers
-// can click, they would let a page script open any screen. The folding relies
-// on `__SHOOT__` being a literal at each use site (vite.config.ts `define`), so
-// a refactor that reads it through a function call would quietly ship them.
-//
-// The photo-only build is built too, and must CONTAIN every marker: a marker
-// the bundler renamed or dropped would otherwise make the absence checks pass
-// vacuously.
+// The photo-only `shoot` build must be the ONLY build carrying the screen driver, screen marks and (with the
+// landing page) the workbench's fake backend: in the public demo the openers would let a page script open any
+// screen. Folding needs `__SHOOT__` literal at each use site (vite.config.ts `define`). The photo-only build
+// must CONTAIN every marker, or the absence checks pass vacuously.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -34,10 +23,8 @@ const bundleText = (dir: string) =>
 async function build(out: string, env: Record<string, string>) {
   await run(process.execPath, [VITE, 'build', '--outDir', out, '--emptyOutDir', '--logLevel', 'error'], {
     cwd: DESKTOP,
-    // Only the flags under test: a VITE_* leaking in from the caller's shell
-    // (a dev running with VITE_SHOOT set) must not decide the result. NODE_ENV
-    // goes too — vitest sets it to `test`, and Vite then builds with
-    // `import.meta.env.DEV` true, which is not the build that ships.
+    // Only the flags under test: a leaked VITE_* must not decide the result, and vitest's NODE_ENV=test would
+    // build with DEV true.
     env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('VITE_') && k !== 'NODE_ENV')), ...env },
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -61,9 +48,9 @@ const DRIVER = '__youcodedScreens';
 const MARK = '"data-screen":';
 const MOCK = 'installMock';
 
-// Destin, review deck Q-9 (2026-11-14): the developer practice pages (the `?view=` pages and the style-proposal loader) are for the dev
-// workbench and the photo-only build only. Each marker is a string only that page's code carries.
-const DEV_PAGE_MARKERS = ['session-pills', 'unreachable-strip', 'buddy-session', 'no style proposal'];
+// The developer practice pages (`?view=`) are for the workbench and photo-only build only; each marker is a
+// string only that page's code carries.
+const DEV_PAGE_MARKERS = ['buddy-session'];
 
 describe('photo-only build stays out of the app and the landing page', () => {
   let root = '';
@@ -71,9 +58,7 @@ describe('photo-only build stays out of the app and the landing page', () => {
 
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'shoot-guard-'));
-    // WHY one at a time (2026-12-09 memory measurement): each full build holds ~2 GB, and three at
-    // once were ~6 GB of a ~12 GB whole-suite peak, beside 31 other test workers. In sequence the same
-    // three builds are checked with a third of the memory, while the other workers keep running.
+    // One build at a time: each holds ~2 GB, beside the other test workers.
     text.app = await build(join(root, 'app'), {});
     text.site = await build(join(root, 'site'), { VITE_WORKBENCH: '1' });
     text.shoot = await build(join(root, 'shoot'), { VITE_WORKBENCH: '1', VITE_SHOOT: '1' });

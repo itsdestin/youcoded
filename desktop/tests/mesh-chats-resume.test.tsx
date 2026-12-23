@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, beforeAll, afterAll, afterEach } 
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import ResumeBrowser from '../src/renderer/components/ResumeBrowser';
+import { meshPreviewWords } from '../src/renderer/components/MeshChatBits';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import type { MeshChatFact } from '../src/shared/mesh-devices-types';
 
@@ -43,6 +44,14 @@ function mount(rows: any[], mesh: Record<string, any> = {}) {
 }
 const open = async (name: string) => fireEvent.click((await screen.findAllByText(name))[0]);
 const resumeButton = () => screen.findByRole('button', { name: 'Resume session' });
+
+describe('what the preview says for a chat with nothing here to read', () => {
+  it('never tells a person to resume an Antigravity chat whose device is off; the other kinds are unchanged', () => {
+    expect(meshPreviewWords(fact('a', { runtime: 'antigravity', deviceOnline: false }))).toBe('This chat is stored on Phone, which is offline. It will open when Phone is on.');
+    expect(meshPreviewWords(fact('a', { runtime: 'antigravity' }))).toBe('Resume this chat to read it.');   // its device is on: Resume opens it to watch
+    for (const runtime of ['claude-code', 'native'] as const) expect(meshPreviewWords(fact('a', { runtime, deviceOnline: false }))).toBe('Resume this chat to read it.');
+  });
+});
 
 describe('the list', () => {
   it('a chat that arrives while the list is open appears without closing and reopening, and the rows already shown stay', async () => {

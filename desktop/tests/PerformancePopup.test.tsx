@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // The Performance popup's "Restart now": a restart is an ordinary quit now, which an unsaved
 // Office document can hold (Review cancels it), so the button comes back when the call returns.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -18,7 +17,7 @@ describe('PerformancePopup', () => {
     expect(screen.getByRole('button', { name: 'Restart now' })).toBeEnabled();
   });
 
-  // Destin's N1: a failed save is said inside the popup, next to the toggle; it clears when the retry works.
+  // A failed save is said inside the popup by the toggle, and clears when the retry works.
   it('says "Couldn\'t save the power saving setting" with Try again when the save rejects, and clears when the retry succeeds', async () => {
     const set = vi.fn().mockRejectedValueOnce(new Error('config locked')).mockResolvedValue(undefined);
     render(<PerformancePopup onClose={() => {}} saved={false} gpuList={[]} needsRestart={false} setPreferPowerSaving={set} restart={async () => {}} />);

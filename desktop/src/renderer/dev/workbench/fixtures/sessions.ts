@@ -1,16 +1,10 @@
 import type { SessionInfo } from '../../../../shared/types';
 import { FIXTURE_BASE, at } from './clock';
 
-// Two live sessions: one Claude Code, one native. `provider` + `harnessId` are
-// what mark a native session (shared/types.ts:67-87) — the transcript carries
-// no such marker, so it has to be right here.
-//
-// Exported as a factory, not a const: every createStore() call needs its own
-// array, or one store mutating its session list leaks into the next store built
-// in the same page (a reload showing stale data).
-//
-// MOCKUP: extra native sessions with different providers so the model chip
-// restyle (brand colors + icons) is visible across all brands at once.
+// One Claude Code and one native session. `provider` + `harnessId` mark native; the transcript does
+// not. The other native ones show each brand's model chip.
+// 
+// A factory, so one store's mutations cannot leak into the next.
 function anthropicErrorReview(): boolean {
   return typeof location !== 'undefined' && new URLSearchParams(location.search).get('anthropicError') === '1';
 }
@@ -39,12 +33,12 @@ export function sessions(): SessionInfo[] {
       provider: 'native',
       harnessId: 'coder',
       model: 'qwen2.5-coder:14b',
-      // `?anthropicError=1` (error-card review, 2026-10-21): the same session read as
-      // Claude Opus on the user's own Anthropic key, so the sorted error cards name
-      // the provider and offer its billing page as they would for real.
+      // `?anthropicError=1`: the same session on the user's own Anthropic key, for the error cards.
       ...(anthropicErrorReview() ? { model: 'claude-opus-5-5', providerType: 'anthropic' } : {}),
+      // `?agyChat=…`: the same chat as an Antigravity one.
+      ...(typeof location !== 'undefined' && new URLSearchParams(location.search).has('agyChat') ? { provider: 'antigravity' as const, harnessId: undefined, model: undefined } : {}),
     },
-    // --- Mockup: brand-color showcase sessions (native) ---
+    // Brand-colour showcase sessions (native)
     {
       id: 'wb-3',
       name: 'gpt-5.6 debug session',
@@ -55,10 +49,7 @@ export function sessions(): SessionInfo[] {
       createdAt: at(-15000000),
       provider: 'native',
       harnessId: 'coder',
-      // Sign in with ChatGPT (design 2026-09-04): this session is bound to the
-      // ChatGPT plan's catalog (fixtures/providers.ts), so the status bar, the
-      // usage card and the plan-limit card can be reviewed on a real session.
-      // Was 'openai/gpt-5.6-sol' (an OpenRouter id); nothing else keyed on it.
+      // Bound to the ChatGPT plan's catalog, for its status bar, usage card and plan-limit card.
       model: 'gpt-5.6-sol',
     },
     {
@@ -69,6 +60,7 @@ export function sessions(): SessionInfo[] {
       skipPermissions: false,
       status: 'idle',
       createdAt: at(-20000000),
+      lastMessageAt: Date.now() + (-10 * 60_000), // idle pill: 'Idle · …'
       provider: 'native',
       harnessId: 'coder',
       model: 'google/gemini-2.5-flash',
@@ -81,6 +73,7 @@ export function sessions(): SessionInfo[] {
       skipPermissions: false,
       status: 'idle',
       createdAt: at(-25000000),
+      lastMessageAt: Date.now() + (-3 * 3_600_000), // idle pill: 'Idle · …'
       provider: 'native',
       harnessId: 'coder',
       model: 'anthropic/claude-sonnet-4-6',
@@ -93,6 +86,7 @@ export function sessions(): SessionInfo[] {
       skipPermissions: false,
       status: 'idle',
       createdAt: at(-30000000),
+      lastMessageAt: Date.now() + (-2 * 86_400_000), // idle pill: 'Idle · …'
       provider: 'native',
       harnessId: 'coder',
       model: 'x-ai/grok-3',
@@ -105,6 +99,7 @@ export function sessions(): SessionInfo[] {
       skipPermissions: false,
       status: 'idle',
       createdAt: at(-35000000),
+      lastMessageAt: Date.now() + (-45 * 86_400_000), // idle pill: 'Idle · …'
       provider: 'native',
       harnessId: 'coder',
       model: 'moonshot/kimi-k1.5',
@@ -145,8 +140,7 @@ export function sessions(): SessionInfo[] {
       harnessId: 'coder',
       model: 'mistralai/codestral-2501',
     },
-    // Specialists 1c: a native conversation that hired helpers — drives the
-    // Task-card / status-chip design (fixtures/conversations/specialists.jsonl).
+    // A native conversation that hired helpers (conversations/specialists.jsonl).
     {
       id: 'wb-11',
       name: 'specialists demo',
@@ -162,9 +156,7 @@ export function sessions(): SessionInfo[] {
   ];
 }
 
-// Landing-page embed (scenario=site): ONE native session so the first thing a
-// visitor sees is a conversation with a locally running model, not a strip of
-// eleven tabs. Field shape mirrors wb-2 above (provider + harnessId mark it native).
+// Landing-page embed (scenario=site): ONE native session, so a visitor sees a conversation, not tabs.
 export function siteSessions(): SessionInfo[] {
   return [
     {
@@ -182,13 +174,8 @@ export function siteSessions(): SessionInfo[] {
   ];
 }
 
-// Promo (scenario=site&student=1): the ONE site session plus four more in the
-// same student's voice, so the strip has enough pills to drag one along it.
-// Only site-1 has a conversation (seed-chat.ts SESSION_FOR) — it stays FIRST so
-// it is the session the app opens on, and it is the pill the promo drags, so
-// the chat behind the drag never goes blank. The old take filmed the developer
-// strip ("fix chat scroll stick", "gpt-5.6 debug session") and dragged an
-// empty session; a viewer review sent it back on both counts.
+// Promo (student=1): the site session plus four. site-1 stays FIRST: only it has a conversation
+// (seed-chat.ts), the app opens on it, and it is the pill the promo drags.
 export function studentSessions(): SessionInfo[] {
   const [planMyWeek] = siteSessions();
   const student = (id: string, name: string, cwd: string, createdAt: number, model: string): SessionInfo => ({

@@ -1,18 +1,8 @@
-// Whether this app can run Office at all — asked of main once per app run (Task 6).
-//
-// WHY not "does window.claude.office exist": since Task 5 the namespace exists everywhere —
-// desktop, the remote browser and the phone — so its presence says nothing. Only the desktop
-// host answers status().available true (the add-on is installed at the pinned version); the
-// remote client and the phone refuse the call, which reads as false here. Every Office entry
-// point (Edit on an Office file, the header Office icon, the Pages rail's Office row and the
-// Office page) is shown only once this says true, so remote and phone look exactly as they did
-// before Office existed.
-//
-// WHY once: the answer cannot change while the app runs (the add-on ships with it), and
-// the entry points render on every keystroke in places like the file panel header.
-// Consequence, accepted: a single failed check (the status call rejecting for any reason)
-// hides Office for the rest of the run; restarting the app asks again. A local IPC call is not
-// expected to fail transiently, and a retry would put the question back on every render path.
+// Whether this app can run Office — asked of main once per app run.
+// window.claude.office exists on every host, so only status().available says: true on a desktop
+// with the add-on installed; remote and phone refuse the call, which reads as false. Every Office
+// entry point waits for true. Asked once because the answer cannot change while the app runs and
+// entry points render on every keystroke; a single failed check hides Office until restart.
 import { useSyncExternalStore } from 'react';
 
 let available = false;

@@ -1,13 +1,6 @@
-// Guards the three tables `scripts/generate-engine-pin.mjs` produces for
-// engine-pin.ts. The generator is the only thing standing between an engine
-// bump and a hand-transcribed checksum, and two of its three tables are things
-// no reviewer can eyeball: a 289-entry alias map and a 23-entry gfx list.
-//
-// The fixtures below are VERBATIM excerpts of what upstream served (release API
-// JSON and .github/workflows/release.yml for b13146, `llama-server --help` from
-// b10665 — those lines exercise parser shapes, not the pinned table), so
-// the test also pins that what is committed in engine-pin.ts is what the
-// generator actually emits from them — not something edited by hand afterwards.
+// Guards the tables scripts/generate-engine-pin.mjs produces for engine-pin.ts (too large to eyeball).
+// Fixtures are VERBATIM upstream excerpts (release JSON and release.yml for b13146, `llama-server --help`
+// lines from b10665), so this also pins that the committed tables are what the generator emits.
 import { describe, it, expect } from 'vitest';
 // A .mjs tool script, imported the way the test tree already imports
 // test-engine/*.mjs — tsconfig.tests sets allowJs/checkJs:false for exactly this.
@@ -28,11 +21,8 @@ const assetRowsFrom = (release: unknown, tag: string, gfx: Record<string, string
   buildAssetRows(release, tag, gfx) as { rows: GeneratedRow[]; problems: string[] };
 const aliasesFrom = (help: string) => parseArgAliases(help) as Record<string, string>;
 
-// EVERY asset a pinned row is built from, digests verbatim from the b13146
-// release API. All of them, not just the new ROCm/CUDA ones: with a partial
-// fixture the "emits exactly the rows that are committed" test below silently
-// checks only the rows the fixture happens to cover, and a hand-edited Vulkan
-// or Metal checksum would ship green.
+// EVERY asset a pinned row is built from: with a partial fixture the "exactly the committed rows" test would
+// ship a hand-edited checksum green.
 const RELEASE = {
   assets: [
     { name: 'cudart-llama-bin-win-cuda-12.4-x64.zip', digest: 'sha256:8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6' },
@@ -69,11 +59,8 @@ const WORKFLOW = `
             build: 'x64'
 `;
 
-// Verbatim `llama-server --help` lines from b10665, chosen to cover every shape
-// the parser has to survive: a plain short+long, an option with two long forms,
-// a boolean pair whose OFF short does NOT start with "no-", a boolean pair with
-// no positive short at all, a lone "--no-…" that is not a pair, an env name
-// that matches no long form, and a section header.
+// Verbatim b10665 `--help` lines covering every parser shape: short+long, two long forms, boolean pairs
+// (including odd ones), a lone "--no-…", an env name matching no long form, a section header.
 const HELP = [
   '----- common params -----',
   '',
@@ -160,8 +147,7 @@ describe('generate-engine-pin: CLI alias table', () => {
   const table = aliasesFrom(HELP);
 
   it('collapses the short, long and env spellings of one option to one long name', () => {
-    // All three are accepted by the models preset file and resolve to the same
-    // option — probed against b10665 on 2026-09-05.
+    // The models preset file accepts all three.
     expect(table['c']).toBe('ctx-size');
     expect(table['LLAMA_ARG_CTX_SIZE']).toBe('ctx-size');
     expect(table['ctx-size']).toBeUndefined();   // canonical names map to themselves by absence
@@ -198,10 +184,8 @@ describe('generate-engine-pin: CLI alias table', () => {
   });
 
   it('answers an inherited Object member with the key, not with a function', () => {
-    // ARG_ALIASES is prototype-less on purpose. On a plain object literal
-    // `ARG_ALIASES['valueOf'] ?? 'valueOf'` returns a FUNCTION — not nullish,
-    // so the fallback never fires — and that Function goes on to be treated as
-    // a canonical option name by whatever normalises through this table.
+    // ARG_ALIASES is prototype-less: on an object literal `ARG_ALIASES['valueOf']` is a FUNCTION, so the
+    // fallback never fires.
     const canonical = (k: string) => ARG_ALIASES[k] ?? k;
     for (const k of ['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__', 'isPrototypeOf']) {
       expect(canonical(k)).toBe(k);

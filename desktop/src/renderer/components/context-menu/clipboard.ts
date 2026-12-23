@@ -1,9 +1,5 @@
-// Clipboard helpers for the chat context menu.
-//
-// navigator.clipboard requires a secure context (https / localhost). The remote
-// browser access mode serves the UI over plain http to a LAN/Tailscale IP, where
-// the async Clipboard API is unavailable — so writes fall back to a hidden
-// textarea + execCommand('copy'), the same fallback ShareSheet.tsx already uses.
+// Clipboard helpers. The remote browser is served over plain http, where navigator.clipboard is
+// unavailable, so writes fall back to execCommand('copy').
 
 export async function copyText(text: string): Promise<boolean> {
   try {
@@ -36,8 +32,7 @@ function legacyCopy(text: string): boolean {
   }
 }
 
-// Read clipboard text for Paste. Returns null when unavailable (insecure origin,
-// denied permission) — the caller then no-ops rather than inserting garbage.
+// Null when unavailable (insecure origin, denied): the caller no-ops.
 export async function readText(): Promise<string | null> {
   try {
     if (navigator.clipboard?.readText) return await navigator.clipboard.readText();
@@ -47,10 +42,9 @@ export async function readText(): Promise<string | null> {
   return null;
 }
 
-// Card #143 a: copy a picture from the page itself — for a phone or remote browser, whose clipboard is its own (the
-// computer's windows ask the computer instead, shell.pictureAction). A website picture from another origin cannot be read
-// here (no CORS), so this can fail; the caller says so rather than guessing why. Browsers only accept PNG on the clipboard,
-// so another format is redrawn as PNG first.
+// Copy a picture from the page, for a phone or remote browser (the computer's windows use
+// shell.pictureAction). A cross-origin picture can't be read (no CORS), so this can fail.
+// The clipboard only takes PNG.
 export function canCopyImageHere(): boolean {
   return typeof ClipboardItem !== 'undefined' && typeof navigator !== 'undefined' && !!navigator.clipboard?.write;
 }

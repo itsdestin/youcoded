@@ -1,9 +1,4 @@
-// User-initiated /compact for a native session (M3 item 2).
-//
-// The point of this path is that it REPLACES a silent no-op: before it existed,
-// choosing /compact in a native session went to guardedPtySend, returned false,
-// and vanished. So the load-bearing assertions here are as much about honest
-// refusals as about the happy path.
+// User-initiated /compact for a native session: honest refusals matter as much as the happy path (never a silent no-op).
 import { getChatNotice, clearChatNotice } from '../src/renderer/state/chat-notice-store';
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
@@ -25,10 +20,8 @@ import type { TranscriptEvent } from '../src/shared/types';
 import { EMPTY_SKILL_CATALOG } from './helpers/harness-fakes';
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import { SHORT_FAKE_SUMMARY } from './helpers/harness-fakes';
-// WHY: these tests feed the mock model RAW provider stream parts on purpose, with
-// deliberately minimal shapes (usage carries only `total`, finishReason may be
-// partial). The strict LanguageModelV4StreamPart type demands every usage field,
-// so the literal is cast once here rather than padding every fixture.
+import { bridgeSource } from './helpers/bridge-source';
+// Fixtures are minimal raw provider stream parts, cast once here because the strict type demands every usage field.
 const asParts = (chunks: unknown[]): LanguageModelV4StreamPart[] => chunks as unknown as LanguageModelV4StreamPart[];
 
 const OPTS = { skillCatalog: EMPTY_SKILL_CATALOG, sessionId: 's-1', cwd: '/tmp/x', harness: ASSISTANT_PRESET, binding: { providerId: 'openrouter', modelId: 'm' } };
@@ -57,7 +50,7 @@ function seeded(turns: number, model: any) {
     history.push({ role: 'user', content: `question ${i} ${'x'.repeat(400)}` });
     history.push({ role: 'assistant', content: `answer ${i} ${'y'.repeat(400)}` });
   }
-  (s as any).history = history;
+  (s as any).modelHistory.messages = history;
   return s;
 }
 
@@ -329,7 +322,7 @@ describe('HarnessSession.compactNow — user-initiated /compact', () => {
       const before = (session as any).history.slice();
       expect(await session.compactNow()).toEqual({ ok: false, reason: 'summary-failed' });
       expect((session as any).history).toEqual(before);
-      expect((session as any).rearmSummaryWatchdog).toBeNull();
+      expect((session as any).summary.rearmWatchdog).toBeNull();
       expect(vi.getTimerCount()).toBe(0);
     } finally { vi.useRealTimers(); }
   });
@@ -407,7 +400,7 @@ describe('native /compact focus propagation', () => {
       expect(compact.mock.calls).toEqual([['s', 'remember tests'], ['s', undefined]]);
     } finally { (globalThis as any).window = previous; }
     const compactNow = vi.fn(async () => ({ ok: true }));
-    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', { inFlight: false, queue: [], session: { compactNow } }]]), publishAcceptedHistory: vi.fn(), pendingDeliveryParents: new Set(), pendingHostNotices: new Map() };
+    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', { inFlight: false, queue: [], session: { compactNow } }]]), history: { publish: vi.fn() }, deliveries: { hasWaiting: () => false, kickIdle: vi.fn() } };
     await NativeSessionHost.prototype.compact.call(fake as any, 's', 'remember tests');
     await NativeSessionHost.prototype.compact.call(fake as any, 's');
     expect(compactNow.mock.calls).toEqual([['remember tests', undefined], [undefined, undefined]]);
@@ -423,6 +416,25 @@ describe('native /compact focus propagation', () => {
       expect(dispatch).not.toHaveBeenCalled();
       expect(getChatNotice('s')?.text).toContain('still working');
       clearChatNotice('s');
+    } finally { (globalThis as any).window = previous; }
+  });
+
+  it('a connection lost while it compacts is not called a failure: no card, whatever the computer then says comes with its record', async () => {
+    const previous = (globalThis as any).window;
+    const lost = Object.assign(new Error('Lost the connection before the computer answered.'), { outcomeUnknown: true });
+    const compact = vi.fn().mockRejectedValue(lost);
+    (globalThis as any).window = { claude: { capabilities: { sessionRecord: true }, native: { compact } } };
+    try {
+      const dispatch = vi.fn();
+      expect(await runNativeSlashAction({ kind: 'compact' }, { sessionId: 's', dispatch })).toBe(false);
+      expect(dispatch).not.toHaveBeenCalled();
+      (globalThis as any).window.claude.capabilities.sessionRecord = false; // an older computer: the spinner ends with "may have failed"
+      await runNativeSlashAction({ kind: 'compact' }, { sessionId: 's', dispatch });
+      expect(dispatch.mock.calls.map(([a]) => a.type)).toEqual(['COMPACTION_COMPLETE']);
+      (globalThis as any).window.claude.capabilities.sessionRecord = true;
+      compact.mockRejectedValue(new Error('refused')); // any other rejection is still told
+      await runNativeSlashAction({ kind: 'compact' }, { sessionId: 's', dispatch });
+      expect(dispatch).toHaveBeenCalledWith({ type: 'CONTROL_FAILURE_CARD', sessionId: 's', op: 'compact', detail: 'refused' });
     } finally { (globalThis as any).window = previous; }
   });
 
@@ -465,11 +477,30 @@ describe('native /compact focus propagation', () => {
     } finally { (globalThis as any).window = previous; }
   });
 
+  // WHY refused and not held: what a press asked for would otherwise run by itself when the connection returns, so a second Clear could
+  // take out what another device had said in between. A typed /clear is refused the same way.
+  it.each(['compact', 'clear'] as const)('Try again pressed while disconnected asks for nothing: the %s card stays and the app says why', async (op) => {
+    const previous = (globalThis as any).window;
+    const command = vi.fn(async () => ({ ok: true }));
+    const said: string[] = [];
+    (globalThis as any).window = {
+      claude: { capabilities: { sessionRecord: true }, native: { [op]: command }, session: { canSend: () => false } },
+      dispatchEvent: (e: CustomEvent) => { said.push(e.detail.message); return true; },
+    };
+    try {
+      const dispatch = vi.fn();
+      expect(await retryControlFailure('s', op, dispatch)).toBe(false);
+      expect(command).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(said).toEqual(['Not connected — try again when you reconnect.']);
+    } finally { (globalThis as any).window = previous; }
+  });
+
   it('refuses a send while a manual summary is running instead of acknowledging and losing it', async () => {
     let finish!: (result: { ok: true }) => void;
     const compactNow = vi.fn(() => new Promise<{ ok: true }>(resolve => { finish = resolve; }));
     const entry = { inFlight: false, queue: [], session: { compactNow } };
-    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', entry]]), publishAcceptedHistory: vi.fn(), runTurns: vi.fn(async () => {}), pendingDeliveryParents: new Set(), pendingHostNotices: new Map() };
+    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, startTurns: (NativeSessionHost.prototype as any).startTurns, emit: vi.fn(), live: new Map([['s', entry]]), history: { publish: vi.fn() }, runTurns: vi.fn(async () => {}), deliveries: { hasWaiting: () => false, kickIdle: vi.fn() } };
     const pending = NativeSessionHost.prototype.compact.call(fake as any, 's');
     expect(NativeSessionHost.prototype.send.call(fake as any, 's', 'a new message')).toEqual({ status: 'failed', reason: 'compacting' });
     expect(await NativeSessionHost.prototype.compact.call(fake as any, 's')).toEqual({ ok: false, reason: 'turn-in-flight' });
@@ -484,16 +515,16 @@ describe('native /compact focus propagation', () => {
   it('does not let clear, a skill or idle delivery enter a manual summary', async () => {
     let finish!: (result: { ok: true }) => void;
     const entry = { inFlight: false, queue: [], session: { compactNow: vi.fn(() => new Promise<{ ok: true }>(resolve => { finish = resolve; })), clearHistory: vi.fn() } };
-    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', entry]]), publishAcceptedHistory: vi.fn(), pendingDeliveryParents: new Set(['s']), pendingHostNotices: new Map(), kickIdleDeliveryPass: vi.fn() };
+    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', entry]]), history: { publish: vi.fn() }, deliveries: { hasWaiting: () => true, kickIdle: vi.fn() } };
     const pending = NativeSessionHost.prototype.compact.call(fake as any, 's');
     expect(NativeSessionHost.prototype.clear.call(fake as any, 's')).toEqual({ ok: false, reason: 'turn-in-flight' });
     expect(entry.session.clearHistory).not.toHaveBeenCalled();
-    expect(fake.publishAcceptedHistory).not.toHaveBeenCalled();
+    expect(fake.history.publish).not.toHaveBeenCalled();
     expect(await NativeSessionHost.prototype.invokeSkill.call(fake as any, 's', 'some-skill')).toEqual({ ok: false, reason: 'turn-in-flight' });
     expect(NativeSessionHost.prototype.isIdle.call(fake as any, 's')).toBe(false);
     finish({ ok: true });
     await pending;
-    expect(fake.kickIdleDeliveryPass).toHaveBeenCalledWith('s');
+    expect(fake.deliveries.kickIdle).toHaveBeenCalledWith('s');
   });
 
   it('publishes no lifecycle when a real reply is in flight', async () => {
@@ -503,7 +534,7 @@ describe('native /compact focus propagation', () => {
   });
 
   it.each(['interrupted', 'summary-failed'])('ends only the operation it started on %s', async reason => {
-    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', { inFlight: false, queue: [], session: { compactNow: async () => ({ ok: false, reason }) } }]]), pendingDeliveryParents: new Set(), pendingHostNotices: new Map() };
+    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', { inFlight: false, queue: [], session: { compactNow: async () => ({ ok: false, reason }) } }]]), deliveries: { hasWaiting: () => false, kickIdle: vi.fn() } };
     await NativeSessionHost.prototype.compact.call(fake as any, 's');
     const calls = fake.emit.mock.calls.map(([, e]) => e);
     expect(calls).toEqual([
@@ -514,17 +545,17 @@ describe('native /compact focus propagation', () => {
 
   it('does not publish accepted history when manual compaction refuses without a rewrite', async () => {
     const compactNow = vi.fn(async () => ({ ok: false, reason: 'summary-failed' }));
-    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', { inFlight: false, queue: [], session: { compactNow } }]]), publishAcceptedHistory: vi.fn(), pendingDeliveryParents: new Set(), pendingHostNotices: new Map() };
+    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', { inFlight: false, queue: [], session: { compactNow } }]]), history: { publish: vi.fn() }, deliveries: { hasWaiting: () => false, kickIdle: vi.fn() } };
     expect(await NativeSessionHost.prototype.compact.call(fake as any, 's')).toEqual({ ok: false, reason: 'summary-failed' });
-    expect(fake.publishAcceptedHistory).not.toHaveBeenCalled();
+    expect(fake.history.publish).not.toHaveBeenCalled();
   });
 
   it('keeps optional focus on desktop and remote bridges through the same IPC payload', () => {
-    const preload = source('main/preload.ts');
-    const remote = source('renderer/remote-shim.ts');
+    const preload = bridgeSource('preload');
+    const remote = bridgeSource('shim');
     const handler = source('main/ipc/native.ts'); // WHY (2026-09-30 one-core R3-5): one table entry serves both doors
-    expect(preload).toMatch(/compact: \(sessionId: string, focus\?: string\) => ipcRenderer\.invoke\(IPC\.NATIVE_COMPACT, \{ sessionId, focus \}\)/);
-    expect(remote).toMatch(/compact: \(sessionId: string, focus\?: string\) => invoke\('native:compact', \{ sessionId, focus \}\)/);
+    expect(preload).toMatch(/compact: \(sessionId: string, focus\?: string\) => ipcRenderer\.invoke\(IPC\.NATIVE_COMPACT, \{ sessionId, focus \}/);
+    expect(remote).toMatch(/compact: \(sessionId: string, focus\?: string\) => invoke\('native:compact', \{ sessionId, focus \}[,)]/);
     expect(handler).toMatch(/name: IPC\.NATIVE_COMPACT, kind: 'handle',(?: peerAllowed: true,)?(?: scope: 'session',)?\s+handler: async \(\{ sessionId, focus \}, ctx\)/);
   });
 });

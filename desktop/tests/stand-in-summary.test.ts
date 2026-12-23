@@ -1,4 +1,4 @@
-// The note the app writes when the model cannot summarise a full chat (review deck 2 Q-3, 2026-11-12).
+// The note the app writes when the model cannot summarise a full chat.
 import { describe, it, expect } from 'vitest';
 import { standInSummary, summaryOrStandIn, markAppGenerated } from '../src/main/harness/compaction';
 

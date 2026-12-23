@@ -1,17 +1,8 @@
-// Workbench only: one page that shows every piece of the Pages style kit Destin picked on
-// pages-kit-questions (2026-10-16) — the status pill, the notice box with its Details fold, the
-// loading line, the full-screen error, the switch, the search box beside filter chips, the fold
-// row, the inner box, the one-line chip row, the outlined button, the tapered divider, the raised
-// card, the scroll fade, and the dropdown with its "Add another…" foot action (moved here from the
-// removed Week planner sample, 2026-10-16) — so the kit can be photographed in every theme and at phone width.
-//
-// WHY its own page, listed only with `?pagesKit=` (mock-shim.ts): the sample Pages stay exactly as
-// they are (K-5 "leave"), and the Pages list on every other screen keeps its cards.
-//
-// Written the way the page-builder skill tells an author to write a page: kit classes only, its
-// sections as `.yc-section`s so the phone width folds them (the first open). `data.open` (set by
-// `?pagesKit=<section>`) opens another section first, so each one can be photographed at phone
-// width.
+// One page showing every piece of the Pages style kit, for photographing in every theme and at phone
+// width. Listed only with `?pagesKit=` (mock/pages.ts) so other screens keep their cards.
+// 
+// Written as the page-builder skill says: kit classes only, `.yc-section`s that fold at phone width.
+// `?pagesKit=<section>` sets `data.open` to open that section.
 import type { PageDocument } from '../../../../shared/pages-types';
 
 const KIT_PIECES_HTML = `<!doctype html>
@@ -164,20 +155,39 @@ const KIT_PIECES_HTML = `<!doctype html>
     window.addEventListener('load', function () {
       var demoSel = document.getElementById(saved.demoMenu);
       demoSel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-      // WHY keep asking for focus until it lands (2026-10-22, shoot --check "frame never took focus" under heavy
-      // load): the page runs in its own browser process, and the press's single focus() call can arrive before
-      // the browser has finished attaching that process to the app window - then it is silently dropped. The
-      // list still opens, but focus stays on the app, so Escape closes the whole page instead of the list.
-      // Measured with the app's tab slowed down 8x: ~5 in 6 runs ended with the list open and focus lost; a
-      // second focus() a moment later always landed and kept the list open. So repeat it (cheap, workbench
-      // only) until the select really has focus, giving up after 30 s.
+      // WHY the page ASKS the app for the keyboard (2026-12-18, the \`#menu-open\` flake's cause, reproduced): Chrome refuses
+      // focus() inside this sandboxed frame until the app gives the frame the focus, and a focus the app gives BEFORE this
+      // document has replaced the frame's first blank one is lost: the app still sees its frame focused, while in here the
+      // keyboard sits on the body and every focus() is refused, for good. Only this page knows when it can take the keyboard,
+      // so it asks (yc-workbench-frame-wants-keyboard) whenever it does not hold it, and the app gives it then (mock-shim.ts).
+      // It asks only while it lacks it, so the app never pulls the focus away from a list that already has it.
+      // WHY the mark needs the list open too: \`:focus\` and document.hasFocus() depend on which browser window is in front,
+      // activeElement does not, so the screen's readiness check (screens/pages.ts) reads this mark. Workbench only; 30 s.
       var tries = 0;
-      (function ensureFocus() {
-        if (document.activeElement === demoSel && document.hasFocus()) return;
-        if (++tries > 300) return;
-        try { demoSel.focus(); } catch (e) {}
-        setTimeout(ensureFocus, 100);
+      (function toMenu() {
+        if (document.activeElement !== demoSel) demoSel.focus();
+        var has = document.activeElement === demoSel;
+        // A list a lost focus closed (kit dropdown closes on blur) opens again, as a second press would.
+        if (has && !document.querySelector('.yc-menu[role="listbox"]')) demoSel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        has = has && document.activeElement === demoSel && !!document.querySelector('.yc-menu[role="listbox"]');
+        demoSel.toggleAttribute('data-has-keyboard', has);
+        try { parent.postMessage({ type: has ? 'yc-workbench-frame-keyboard' : 'yc-workbench-frame-wants-keyboard' }, '*'); } catch (e) {}
+        // WHY stop once it holds: from here the list is a person's — an Escape that closes it must not see it reopened.
+        if (!has && ++tries < 300) setTimeout(toMenu, 100);
       })();
+      // WHY answer a key (2026-12-21): the screenshot tool cannot see inside this frame, and this page can believe it holds the keyboard when it
+      // does not. So the tool presses F13 until this answers, which proves that its Escape will arrive here and find the list open.
+      // The list opens again if a focus handed over closed it; from the first Escape on it stays as that Escape leaves it.
+      var said = setInterval(function () {
+        if (demoSel.getAttribute('aria-expanded') !== 'true') demoSel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        // For a copy of the tool from before this: it waits for this word instead.
+        else if (document.hasFocus()) parent.postMessage({ demoMenuOpen: true, answersKeys: true }, '*');
+      }, 100);
+      // WHY the key's release: an open kit list keeps every key PRESS to itself.
+      window.addEventListener('keyup', function (e) {
+        if (e.key === 'Escape') clearInterval(said);
+        if (e.key === 'F13' && demoSel.getAttribute('aria-expanded') === 'true' && document.activeElement === demoSel) parent.postMessage({ demoMenuHeard: true }, '*');
+      }, true);
     }, { once: true });
   }
   // The filter chips are the page's own: one meal at a time, as an author would write them.
@@ -189,7 +199,6 @@ const KIT_PIECES_HTML = `<!doctype html>
 </script>
 </body></html>`;
 
-/** The kit showcase, opening `open` first at phone width when given. */
 export function kitPiecesPage(open: string | null): PageDocument {
   return {
     id: 'page-kit-pieces',

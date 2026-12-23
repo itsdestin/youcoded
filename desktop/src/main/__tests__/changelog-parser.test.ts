@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseChangelog, filterEntriesSinceVersion, compareSemver } from '../changelog-parser';
+import { parseChangelog, compareSemver } from '../changelog-parser';
 
 const SAMPLE = `# Changelog
 
@@ -79,25 +79,6 @@ describe('parseChangelog', () => {
     const entries = parseChangelog('## [1.2.3]\nbody\n');
     expect(entries[0].version).toBe('1.2.3');
     expect(entries[0].body).toBe('body');
-  });
-});
-
-describe('filterEntriesSinceVersion', () => {
-  const entries = parseChangelog(SAMPLE);
-
-  it('returns entries strictly newer than current', () => {
-    const filtered = filterEntriesSinceVersion(entries, '1.1.1');
-    expect(filtered.map(e => e.version)).toEqual(['1.1.2']);
-  });
-
-  it('returns [] when current is at or above newest', () => {
-    expect(filterEntriesSinceVersion(entries, '1.1.2')).toEqual([]);
-    expect(filterEntriesSinceVersion(entries, '2.0.0')).toEqual([]);
-  });
-
-  it('returns all entries when current predates them all', () => {
-    expect(filterEntriesSinceVersion(entries, '0.9.0').map(e => e.version))
-      .toEqual(['1.1.2', '1.1.1', '1.0.0']);
   });
 });
 

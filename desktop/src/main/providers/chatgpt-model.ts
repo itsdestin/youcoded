@@ -1,14 +1,5 @@
-// The ChatGPT-plan request shape (backend design §4.2). One `wrapLanguageModel`
-// middleware sits between the harness and `@ai-sdk/openai`'s Responses model so
-// every request to https://chatgpt.com/backend-api/codex/responses carries what
-// that endpoint insists on — and the harness never learns the provider is
-// special. Nothing here talks to the network; the credential lives in
-// `ChatGptAuth.fetch()` (chatgpt-auth.ts), which the registry hands the SDK.
-//
-// Why a middleware and not a custom client: the SDK's Responses path already
-// serialises `store`, `include`, `instructions`, `prompt_cache_key` and
-// `stream: true` from its provider options. All we do is fill those options in
-// and translate the one call shape the endpoint refuses.
+// A middleware giving every ChatGPT-plan request what the Codex endpoint insists on, so the harness never
+// learns the provider is special. No network or credentials here (see ChatGptAuth.fetch()).
 import type { LanguageModelMiddleware } from 'ai';
 import { bindChatGptRequest, type ChatGptRequestDiagnostics, type RequestPurpose } from './chatgpt-request-diagnostics';
 import type {
@@ -25,30 +16,20 @@ import type {
   SharedV4Warning,
 } from '@ai-sdk/provider';
 
-/** What the model is told when the harness sends no system text at all. The
- *  endpoint refuses an EMPTY `instructions`, so a sentence is always sent. */
-export const CHATGPT_DEFAULT_INSTRUCTIONS = "You are YouCoded's assistant.";
+/** Sent when there is no system text: the endpoint refuses empty `instructions`. */
+const CHATGPT_DEFAULT_INSTRUCTIONS = "You are YouCoded's assistant.";
 
-/** Reasoning comes back encrypted from this endpoint; asking for it is what
- *  lets a later step carry it. The SDK adds this itself for `store: false` on
- *  a model it knows is a reasoning model — redundant there, load-bearing on
- *  any id it does not recognise (the plan's manifest names new ones first). */
+/** Lets later steps carry encrypted reasoning. The SDK adds it only for models it knows are reasoning
+ *  models, so it matters for new ids. */
 const ENCRYPTED_REASONING = 'reasoning.encrypted_content';
 
-/** The `providerOptions.openai` fields this middleware owns. Typed loosely on
- *  purpose: the SDK parses them with its own zod schema at call time, and the
- *  keys here are the documented ones (store / include / instructions /
- *  promptCacheKey / systemMessageMode in @ai-sdk/openai's responses options). */
+/** The `providerOptions.openai` fields set here; loose because the SDK validates them itself. */
 type OpenAIResponsesOptions = Record<string, unknown> & { include?: unknown };
 
-/**
- * Builds the middleware. `cacheKey` is the harness session id (§4.2): the
- * endpoint caches the shared prefix of a conversation under it, so every step
- * of one session must send the same key.
- */
+/** `cacheKey` is the harness session id: the endpoint caches a conversation's prefix under it. */
 export function chatGptMiddleware(cacheKey?: string, diagnostics?: ChatGptRequestDiagnostics): LanguageModelMiddleware {
-  // WHY: raw SDK parts preserve missing-vs-zero usage; a demand-driven reader
-  // observes them without teeing the HTTP response or buffering private chunks.
+  // Raw SDK parts keep missing-vs-zero usage; a demand-driven reader observes them without teeing
+  // or buffering.
   const observedStream = async (doStream: () => PromiseLike<LanguageModelV4StreamResult>, signal?: AbortSignal, purpose: RequestPurpose = 'unknown') => {
     if (!diagnostics) return doStream();
     return bindChatGptRequest(diagnostics, cacheKey ?? 'unscoped', async context => {
@@ -67,8 +48,7 @@ export function chatGptMiddleware(cacheKey?: string, diagnostics?: ChatGptReques
               }
             } catch (error) {
               diagnostics.finish(context.attemptId, signal?.aborted ? 'aborted' : 'failed');
-              // WHY: erroring the outer stream does not cancel/release its reader.
-              // An already-errored stream rejects cancel; preserve the original error.
+              // Erroring the outer stream does not release the reader; keep the original error.
               try { await reader.cancel(); } catch { /* cleanup only */ }
               finally { reader.releaseLock(); }
               controller.error(error);
@@ -87,13 +67,7 @@ export function chatGptMiddleware(cacheKey?: string, diagnostics?: ChatGptReques
     specificationVersion: 'v4',
     transformParams: async ({ params }) => ({ ...transformParams(params, cacheKey), ...(diagnostics ? { includeRawChunks: true } : {}) }),
     wrapStream: ({ doStream, params }) => observedStream(doStream, params.abortSignal),
-    // Phase 0 P0-5: a non-streaming call is refused outright (HTTP 400
-    // "Stream must be set to true"). The harness always streams, but the
-    // auto-title feeder calls `generateText`, which does not — without this
-    // every ChatGPT-bound session would stay "New Session" forever, and
-    // silently, because the feeder skips a model it cannot resolve. So a
-    // generate call is served by streaming and folding the parts back into
-    // the one-shot result shape.
+    // The endpoint refuses non-streaming calls, but titling uses `generateText`: stream and fold back.
     wrapGenerate: async ({ doStream, params }) => foldStream(await observedStream(doStream, params.abortSignal, 'title')),
   };
 }
@@ -103,19 +77,13 @@ export function transformParams(
   params: LanguageModelV4CallOptions,
   cacheKey?: string,
 ): LanguageModelV4CallOptions {
-  // The endpoint does not accept a system-role input item; the same text has
-  // to travel in the top-level `instructions` field instead. Gather every
-  // system message (the harness sends one; a caller composing more gets them
-  // joined in order), and fall back to the fixed sentence when there is none.
+  // The endpoint takes no system-role item; system text goes in `instructions`.
   const systemTexts = params.prompt
     .filter((m): m is Extract<LanguageModelV4Prompt[number], { role: 'system' }> => m.role === 'system')
     .map((m) => m.content.trim())
     .filter((t) => t.length > 0);
   const instructions = systemTexts.length > 0 ? systemTexts.join('\n\n') : CHATGPT_DEFAULT_INSTRUCTIONS;
-  // Drop the system messages from the prompt ourselves AND tell the SDK to
-  // remove them: the SDK's `remove` mode is what §4.2 pins, but on its own it
-  // logs a "system messages are removed for this model" warning on every
-  // call. An already-clean prompt keeps the console quiet.
+  // Drop them ourselves too: the SDK's `remove` mode alone warns on every call.
   const prompt = params.prompt.filter((m) => m.role !== 'system');
 
   const existing = (params.providerOptions?.openai ?? {}) as OpenAIResponsesOptions;
@@ -135,33 +103,15 @@ export function transformParams(
   return {
     ...params,
     prompt,
-    // The endpoint refuses `max_output_tokens` outright — HTTP 400
-    // `{"detail":"Unsupported parameter: max_output_tokens"}` — for every
-    // turn, since the harness always sets this from its own token budget.
-    // Explicit `undefined` (not omitted) so it overrides the `...params`
-    // spread above; the SDK's Responses body only emits the key when the
-    // value isn't undefined. Found 2026-09-07 chasing a "Bad Request" the
-    // user hit on the very first message sent through this provider.
+    // The endpoint refuses `max_output_tokens` (HTTP 400). Explicit `undefined` overrides the spread.
     maxOutputTokens: undefined,
-    // WHY: the ChatGPT backend picks which server (and so which cache) serves a
-    // request from the `session-id` header, not the body's prompt_cache_key —
-    // codex-rs client.rs: "ChatGPT derives cache affinity from the Responses
-    // session-id header". Codex, OpenCode, pi and Hermes all send it; without
-    // it our follow-up turns hit the cache 13/20 vs OpenCode's 18/20 (Luna
-    // repeat test, 2026-09-23). x-client-request-id mirrors it, as in Codex.
+    // Cache affinity comes from the `session-id` header, not prompt_cache_key (as Codex does it).
     ...(cacheKey ? { headers: { ...params.headers, 'session-id': cacheKey, 'x-client-request-id': cacheKey } } : {}),
     providerOptions: { ...params.providerOptions, openai: openai as never },
   };
 }
 
-/**
- * Runs a stream to completion and returns what a non-streaming call would
- * have: the ordered content, the finish reason, usage, warnings and response
- * metadata. Text and reasoning parts arrive as start/delta/end triples keyed
- * by id and are joined back into one part each; tool calls and everything
- * else already arrive whole and are kept in order. An `error` part is thrown,
- * which is what a failed one-shot call does too.
- */
+/** Drains a stream into a non-streaming result, joining text/reasoning deltas. An `error` part throws. */
 export async function foldStream(result: {
   stream: ReadableStream<LanguageModelV4StreamPart>;
   request?: { body?: unknown };
@@ -180,11 +130,7 @@ export async function foldStream(result: {
   let response: LanguageModelV4ResponseMetadata | undefined;
 
   const reader = result.stream.getReader();
-  // Set only when the loop reached the end of the stream on its own. If we
-  // leave early (an `error` part throws), the network connection underneath is
-  // still open: just letting go of the reader leaves the socket held until the
-  // garbage collector happens to notice, so a run of failed titles can pile up
-  // dead connections. Cancelling closes it there and then.
+  // If we leave early, cancel: merely releasing the reader holds the socket until GC.
   let drained = false;
   try {
     while (true) {
@@ -249,9 +195,7 @@ export async function foldStream(result: {
       }
     }
   } finally {
-    // cancel() also releases the lock, so it is one or the other. Its own
-    // failure is ignored on purpose: we are already on the way out, and a
-    // complaint from the cancel would replace the real reason we stopped.
+    // cancel() also releases the lock. Its failure is ignored so it cannot replace the real error.
     if (drained) reader.releaseLock();
     else await reader.cancel().catch(() => { /* already gone */ });
   }

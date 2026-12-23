@@ -1,15 +1,6 @@
-// Task 12 (spec §8 OQ, plan Task 12): pin how the mirror-in sweep BUCKETS a
-// materialized transcript when a session already has a conversation record.
-//
-// Investigation verdict (Step 1, DONE): reconciler.ts's resolveProjectName
-// (~lines 63-69) resolves in this order:
-//   1. existing?.projectName        — the session's RECORD wins
-//   2. slugToName.get(slug.toLower) — known-folder exact basename (re-slug match)
-//   3. projectNameFromSlug(slug)    — lossy last-segment fallback
-// RECORD-KEYED, not directory-keyed. A planned data repair (case-C aftermath,
-// spec §6.0) builds on "record wins" — this test is the guard that keeps it
-// true. Fixture style mirrors tests/conversation-reconciler.test.ts (real tmp
-// dirs, real store, no fs mocking).
+// The mirror-in sweep buckets a materialized transcript by the session's RECORD first, then known-folder
+// basename, then the slug's last segment (reconciler.ts resolveProjectName). Data repair relies on "record
+// wins". Real tmp dirs and store.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -54,12 +45,8 @@ let topicsDir: string;
 let store: ConversationStore;
 let mirror: ReturnType<typeof vi.fn<(localJsonlPath: string, projectKey: string, sessionId: string) => void>>;
 
-// Anchor everything to a CONSTRUCTED tree: the slug dir name is
-// ccProjectSlug(knownFolderPath), and the known folder's basename is
-// deliberately DIFFERENT from any slug-derived name ('wronghint'), so tier 2
-// (slugToName) and tier 3 (last-segment truncation) would both disagree with
-// tier 1 (the record). Every expected value below is a literal from this
-// construction, never something read back from the reconciler's own output.
+// The known folder's basename differs from anything slug-derived, so tiers 2 and 3 disagree with tier 1.
+// Expected values are literals.
 const KNOWN_FOLDER = path.join('C:', 'Users', 'someone', 'wronghint');
 const SLUG = ccProjectSlug(KNOWN_FOLDER); // e.g. 'C--Users-someone-wronghint'
 const TRANSCRIPT_TIMESTAMP = '2026-06-20T12:00:00Z';
@@ -80,11 +67,8 @@ afterEach(() => {
 
 describe('reconcile — sweep bucketing keys off the record, not the slug directory', () => {
   it('tier 1: an existing record\'s projectName wins over a competing tier-2 known-folder hint', async () => {
-    // Pre-seed a record for this session with a DIFFERENT project name than
-    // both the known-folder basename ('wronghint') and anything slug-derived,
-    // and an OLDER lastActive than the transcript, so the upsert branch runs
-    // (not the freshness-skip branch) and resolveProjectName is exercised on
-    // the live path, not just the mirror-only skip path.
+    // An older record with a different project name, so the upsert branch (not the freshness skip) runs
+    // resolveProjectName.
     await store.upsert({
       id: SID, provider: 'claude', projectName: 'RealProj',
       device: 'OldDevice', lastActive: '2026-06-01T00:00:00.000Z', title: 'Existing',
@@ -93,10 +77,7 @@ describe('reconcile — sweep bucketing keys off the record, not the slug direct
 
     const n = await reconcile({
       projectsDir, topicsDir, store, device: 'NewDevice', mirror,
-      // A known folder whose ccProjectSlug ALSO equals SLUG but whose basename
-      // is 'wronghint' — stresses the `||` short-circuit: with a genuine
-      // tier-2 candidate present, only real tier-1 preference (existing
-      // record truthy) should stop resolveProjectName from falling through.
+      // A real tier-2 candidate is present, so only preferring the record stops the fall-through.
       knownFolders: [KNOWN_FOLDER],
     });
 
@@ -117,11 +98,7 @@ describe('reconcile — sweep bucketing keys off the record, not the slug direct
   });
 
   it('tier 2: with NO existing record, the same known-folder hint DOES win (proves tier 1 genuinely engaged above)', async () => {
-    // No pre-existing record this time — resolveProjectName's tier 1
-    // (existing?.projectName) is falsy, so it must fall through to tier 2
-    // (slugToName from knownFolders), landing 'wronghint'. If this variant
-    // did NOT bucket under 'wronghint', variant A's 'RealProj' result would be
-    // ambiguous (it could mean tier 1 never even got a chance to compete).
+    // No record: falls through to tier 2 ('wronghint'), which shows the first variant's tier 1 really competed.
     writeTranscript(projectsDir, SLUG, SID, TRANSCRIPT_TIMESTAMP);
 
     const n = await reconcile({

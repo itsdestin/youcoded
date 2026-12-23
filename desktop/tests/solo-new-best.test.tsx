@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -15,7 +14,7 @@ import TwentyFortyEightGame from '../src/renderer/components/game/TwentyFortyEig
 
 afterEach(cleanup);
 
-// Card #134 / Destin's N3: no "New best" when the online best failed to load - it may be higher.
+// No "New best" when the online best failed to load: it may be higher.
 describe('end-of-run "New best"', () => {
   it('shows New best when the run beats a known best', () => {
     render(<TwentyFortyEightGame onEnd={vi.fn()} best={100} />);

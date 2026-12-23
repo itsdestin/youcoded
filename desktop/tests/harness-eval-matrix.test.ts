@@ -1,11 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { expandPlan, validatePlan, cellFilename, type Cell } from '../src/main/harness/eval/matrix';
 
-// Fix pass 1 (2026-08-12 review, IMPORTANT 2): `builds` is now spelled out
-// here. expandPlan used to fall back to `[{ id: 'current', dist: '.' }]` — a
-// RELATIVE path the worker would resolve against whatever cwd it inherited, so
-// "which build am I testing" depended on where the command was typed. There is
-// no default any more; the caller that knows an absolute path must supply one.
+// `builds` must be spelled out: a relative default dist would resolve against the worker's cwd.
 const PLAN = {
   name: 'x',
   cases: ['a', 'b'],
@@ -30,12 +26,7 @@ describe('expandPlan', () => {
     expect(expandPlan(PLAN as any).every((c) => c.buildId === 'current' && c.dist === '/abs/dist')).toBe(true);
   });
 
-  // Fix pass 1 (2026-08-12 review, IMPORTANT 2). This replaces a test called
-  // "defaults to a single current build" — the default it pinned was
-  // `dist: '.'`, and a relative dist reaching a worker means the run silently
-  // tests whichever build the working directory happened to point at, while the
-  // report names the arm. A pure module cannot produce an absolute default, so
-  // the default is gone and its absence is what is pinned now.
+  // No default build: `dist: '.'` would silently test whatever the cwd held while the report names the arm.
   it.each([
     ['absent', {}],
     ['undefined', { builds: undefined }],
@@ -44,15 +35,12 @@ describe('expandPlan', () => {
     const { builds: _drop, ...withoutBuilds } = PLAN;
     expect(() => expandPlan({ ...withoutBuilds, ...override } as any))
       .toThrow(/"builds" is required by expandPlan/);
-    // The message has to say WHY, not just refuse: the reader is the person who
-    // hand-wrote the plan, and "add builds" without the cwd explanation invites
-    // them to write `"dist": "."` and reproduce the exact bug.
+    // The message must say why, or the reader writes `"dist": "."`.
     expect(() => expandPlan({ ...withoutBuilds, ...override } as any))
       .toThrow(/working directory it inherits/);
   });
-  // Fix (Task 8 Step 0, 2026-08-12 integration): a runner holds a Cell, not a
-  // plan, and has to tell the deliberate baseline arm (null) apart from an arm
-  // that names a file nobody has read yet — the second must refuse to run.
+  // A runner holds a Cell, so it must tell the baseline arm (null) from an arm naming an unread file, which
+  // must refuse to run.
   it('copies each instruction arm\'s file onto its cells', () => {
     const byArm = new Map(expandPlan(PLAN as any).map((c) => [c.instructionsId, c.instructionsFile]));
     expect(byArm.get('none')).toBeNull();
@@ -80,10 +68,7 @@ describe('validatePlan', () => {
     )).toThrow(/duplicate/i);
   });
 
-  // Beyond the brief's three cases: validatePlan's input is genuinely
-  // untrusted (hand-edited JSON), so non-object shapes and the numeric edge
-  // cases called out in the task brief (repeats of 0, -1, 1.5) must reject
-  // cleanly rather than producing an empty or infinite matrix downstream.
+  // Plans are hand-edited JSON: non-objects and bad repeats (0, -1, 1.5) must reject cleanly.
   it('rejects a non-object plan', () => {
     expect(() => validatePlan(null, ['a', 'b'], ['M1', 'M2'])).toThrow(/object/i);
     expect(() => validatePlan('x', ['a', 'b'], ['M1', 'M2'])).toThrow(/object/i);
@@ -105,27 +90,17 @@ describe('validatePlan', () => {
       .toThrow(/repeats/i);
   });
 
-  // Both of the next two rules were carried over in Task 8 Step 0 from the
-  // orchestrator's own local validator, which was deleted in that integration.
-  // matrix.ts did not enforce either one, so dropping the local copy would have
-  // dropped review-round-earned coverage silently.
   it('rejects an empty-string instruction arm file, which reads downstream as "baseline"', () => {
-    // `typeof '' === 'string'` used to pass here. An empty file is carried onto
-    // the cell as a FALSY instructionsFile, which every downstream guard treats
-    // as "the baseline arm, nothing to resolve" — so the arm silently collapses
-    // into a second copy of the baseline and gets billed as a comparison.
+    // An empty file is falsy on the cell, so the arm collapses into a second baseline and is billed as a
+    // comparison.
     expect(() => validatePlan(
       { ...PLAN, instructions: [{ id: 'none', file: null }, { id: 'draft', file: '' }] },
       ['a', 'b'], ['M1', 'M2'],
     )).toThrow(/Instruction arm "draft" has an invalid "file": ""/);
   });
 
-  // Fix pass 1 (2026-08-12 review, MINOR 1): a MISSING "file" key gets its own
-  // message rather than the generic invalid-file one, because it is the
-  // format's highest-stakes mistake and the only one whose consequence is
-  // silence: an omitted key is indistinguishable from `null` (the deliberate
-  // baseline) downstream, so it does not fail — it turns the instructions axis
-  // into the same task run once per arm and bills it as a comparison.
+  // A MISSING "file" key gets its own message: downstream it looks like `null` (baseline), silently billing
+  // the same task once per arm.
   it('rejects an instruction arm with no "file" key, and says why that is dangerous', () => {
     expect(() => validatePlan(
       { ...PLAN, instructions: [{ id: 'none', file: null }, { id: 'draft' }] },
@@ -138,9 +113,7 @@ describe('validatePlan', () => {
   });
 
   it('rejects a plan where every arm forgot "file", naming the first', () => {
-    // The scenario the plan format is most likely to meet in the wild: an
-    // author who never learned the key exists, so the whole instructions axis
-    // is one task repeated.
+    // An author who never learned the key exists.
     expect(() => validatePlan(
       { ...PLAN, instructions: [{ id: 'none' }, { id: 'draft' }] },
       ['a', 'b'], ['M1', 'M2'],
@@ -193,9 +166,7 @@ describe('validatePlan', () => {
     expect(result.repeats).toBe(2);
   });
 
-  // Fix 1 (2026-08-12 review): duplicate cases/models validated fine before
-  // and expandPlan then emitted two cells sharing one id -- one run's result
-  // silently overwrote the other's downstream.
+  // Duplicates would emit cells sharing one id, one result overwriting the other.
   it('rejects duplicate case ids and names the duplicated value', () => {
     expect(() => validatePlan({ ...PLAN, cases: ['a', 'a'] }, ['a', 'b'], ['M1', 'M2']))
       .toThrow(/duplicate.*a/is);
@@ -206,8 +177,7 @@ describe('validatePlan', () => {
       .toThrow(/duplicate.*M1/is);
   });
 
-  // Fix 3 (2026-08-12 review): whitespace-only name/judge produced a
-  // blank-looking report title / a judge id that would 400 downstream.
+  // Whitespace-only values give a blank report title or a judge id that 400s.
   it('rejects a whitespace-only name', () => {
     expect(() => validatePlan({ ...PLAN, name: '   ' }, ['a', 'b'], ['M1', 'M2'])).toThrow(/name/i);
   });
@@ -225,8 +195,6 @@ describe('validatePlan', () => {
     expect(result.judge).toBeNull();
   });
 
-  // Fix 3 (2026-08-12 review): the old message dumped the whole build object
-  // without saying which field was wrong.
   it('names the offending field when a build arm has a bad id', () => {
     expect(() => validatePlan(
       { ...PLAN, builds: [{ id: '', dist: 'a' }] },
@@ -275,10 +243,8 @@ describe('cellFilename', () => {
     expect(cellFilename(baseCell)).toBe(cellFilename({ ...baseCell }));
   });
 
-  // The hazard the review called out by name: the slug transform collapses
-  // a literal '-' and a literal '_' (and any other non-alphanumeric run) to
-  // the same single '-', so two DIFFERENT cells can produce an IDENTICAL
-  // readable slug. Proves the two full filenames still differ.
+  // The slug collapses '-', '_' and other non-alphanumerics to one '-', so different cells can share a
+  // readable slug.
   it('stays unique when two distinct caseIds collapse to the same readable slug', () => {
     const cellA: Cell = { ...baseCell, caseId: 'a-b', id: 'a-b|none|M1|current|0' };
     const cellB: Cell = { ...baseCell, caseId: 'a_b', id: 'a_b|none|M1|current|0' };
@@ -297,19 +263,8 @@ describe('cellFilename', () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
-  // Fix pass 2 (2026-08-12 review): the old full-hex suffix was provably
-  // injective but measured ~214 characters on a realistic cell -- combined
-  // with the ~80-character directory prefix the review measured for
-  // docs/active/investigations/harness-eval-runs/<date>/, that blows past
-  // Windows' 260-character whole-path MAX_PATH. The fix bounds every
-  // readable field to MAX_FIELD_CHARS (20) and replaces the full-hex id
-  // with a fixed 16-hex-char SHA-256 digest, so the worst case is
-  // computable regardless of how long the real caseId/instructionsId/
-  // model/buildId/repeat values are:
-  //   5 fields * 20 chars + 4 '_' separators between them
-  //   + 1 '_' before the digest + 16 hex digest chars = 121 chars.
-  // 121 (filename) + 5 ('.json') + 80 (measured directory prefix) = 206,
-  // comfortably under 260 with ~54 characters of headroom to spare.
+  // Fields are capped at 20 chars and the id is a 16-hex SHA-256 digest: worst case 5*20 + 4 + 1 + 16 = 121,
+  // plus '.json' and an ~80-char directory prefix = 206, under Windows' 260 MAX_PATH.
   it('stays within the 121-char worst-case bound even with maximally long fields, leaving headroom under Windows MAX_PATH', () => {
     const WORST_CASE_FILENAME_CHARS = 121;
     const DIRECTORY_PREFIX_CHARS = 80; // measured by the review for docs/active/investigations/harness-eval-runs/<date>/
@@ -335,18 +290,8 @@ describe('cellFilename', () => {
 });
 
 describe('expandPlan filename collision detection', () => {
-  // A genuine SHA-256 collision cannot be constructed through the public
-  // API -- finding two different cell ids whose first 16 hex chars of
-  // SHA-256 match is computationally infeasible (that infeasibility is the
-  // whole reason the hash is trusted). To exercise assertUniqueFilenames's
-  // throw path for real, this test mocks node:crypto so createHash returns
-  // a FIXED digest for every input, then reuses the "a-b" vs "a_b" caseId
-  // pair (which the tests above already prove collide on the READABLE
-  // slug). With both the digest and the readable slug forced equal,
-  // cellFilename produces byte-identical output for two cells with
-  // different ids -- the exact scenario assertUniqueFilenames exists to
-  // catch. Production code is untouched; only this test's module instance
-  // sees the mocked hash.
+  // A real 16-hex collision cannot be constructed, so node:crypto returns a fixed digest here, and "a-b" vs
+  // "a_b" share a readable slug.
   it('throws naming both colliding cells when two cells would produce the same filename', async () => {
     vi.resetModules();
     vi.doMock('node:crypto', () => ({

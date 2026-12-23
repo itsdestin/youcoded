@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/** Pins the paperclip's size limit and seven-day clean-up (2026-11-09 final review, Q-15). */
+/** The size limit and the seven-day clean-up. */
 class AttachmentStoreTest {
     private fun root(): File = Files.createTempDirectory("attachments").toFile()
 
@@ -61,7 +61,7 @@ class AttachmentStoreTest {
     }
 }
 
-/** Pins which characters a picked file's name keeps (Destin, 2026-11-17: keep accented letters). */
+/** Which characters a picked file's name keeps. */
 class SafeNameTest {
     private fun bytes(s: String) = s.toByteArray(Charsets.UTF_8).size
 

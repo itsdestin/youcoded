@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
-// Card #134 round 4: marketplace star ("Couldn't change your favorites.") and background-task Stop
-// ("Couldn't stop this task."). Real components, mocked window.claude. Each has a real-failure test
-// and a no-false-alarm test (success, and an "unsupported here" rejection).
-import React from 'react';
+// Marketplace star and background-task Stop failure notices: real components, a real failure and no false
+// alarm (success, or an "unsupported here" rejection).
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, cleanup, act, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, cleanup, act, screen, fireEvent } from '@testing-library/react';
 import MarketplaceCard from '../src/renderer/components/marketplace/MarketplaceCard';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { MarketplaceProvider } from '../src/renderer/state/marketplace-context';

@@ -1,4 +1,4 @@
-// The cut that sizes a tool result to the room left in the chat (review deck 2 Q-1, 2026-11-12).
+// The cut that sizes a tool result to the room left in the chat.
 import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'fs';
 import { capResultToRoom, capResultAndSave } from '../src/main/harness/tool-result-room';

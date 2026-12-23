@@ -9,6 +9,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// The version lives only in desktop/package.json (release workflows stamp it from the tag).
+// versionCode stays here: it is a counter.
+val appVersionName: String = Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
+    .find(rootProject.file("desktop/package.json").readText())?.groupValues?.get(1)
+    ?: throw GradleException("desktop/package.json has no \"version\"")
+
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) load(FileInputStream(keystorePropertiesFile))
@@ -54,7 +60,7 @@ android {
         minSdk = 28
         targetSdk = 35
         versionCode = 21
-        versionName = "1.3.0"
+        versionName = appVersionName
         // WHY: the bundled programs (app/runtime/build-runtime.sh) are arm64 only, but ML Kit brings
         // native libs for all four ABIs, so the APK would advertise armeabi-v7a, x86 and x86_64 too and
         // install on phones it cannot run on. Filtering makes that honest at install time.
@@ -71,11 +77,7 @@ android {
             keyPassword = keystoreProperties.getProperty("keyPassword", "")
         }
 
-        // Stable debug signing: if app/debug.keystore is committed, use it so
-        // dev APKs share one signature across CI runs (dev→dev upgrades preserve
-        // data). If absent, AGP falls back to the per-machine ~/.android/debug.keystore
-        // and each CI run produces a fresh key — dev builds would then require
-        // uninstall-before-install, but release builds are unaffected.
+        // A committed app/debug.keystore gives CI dev builds one signature, so upgrades keep data.
         getByName("debug") {
             val stableDebugKeystore = file("debug.keystore")
             if (stableDebugKeystore.exists()) {
@@ -88,26 +90,14 @@ android {
     }
 
     buildTypes {
-        // Dev build: installs as a SEPARATE app ("YouCoded Dev") alongside the
-        // released app on the same device. applicationIdSuffix changes the final
-        // package ID; namespace (Kotlin/Java package) stays the same so class
-        // references like `.MainActivity` still resolve.
+        // Dev installs as a separate app beside the release; the namespace stays.
         debug {
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
             resValue("string", "app_name", "YouCoded Dev")
-            // Dev APK uses a different backend bridge port so it can run
-            // side-by-side with the released app (which binds 9901). Both apps
-            // would otherwise collide on 127.0.0.1:9901 and the dev app's
-            // WebView would hang forever on "Connecting...".
+            // A different backend port, or the Dev app collides with the released one and hangs on "Connecting...".
             buildConfigField("int", "BRIDGE_PORT", "9951")
-            // WHY shrunk like the release (Destin, 2026-11-10: "two builds is weird and confusing", he wants "a single
-            // way to test the app"): the Dev copy used to skip R8, so everything tested on a phone ran code the release
-            // never ships, and a separate shrunk test copy that closed the gap was built but rarely installed, so it was
-            // removed. The Dev
-            // copy now goes through the same shrinking and renaming with the same rules, and is the one copy to test.
-            // It stays debuggable, so the page can still be inspected and its files read while diagnosing; R8 therefore
-            // keeps debug information and skips some optimisations the real release applies (not identical, by design).
+            // Shrunk by R8 like the release, so the tested copy runs the code that ships. It stays debuggable.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -128,8 +118,7 @@ android {
         }
     }
 
-    // WHY (2026-10-14, Android clean rebuild): the bundled programs ship as jniLibs so Android unpacks them
-    // into the one folder an app may execute from. They must stay files on disk, not inside the APK.
+    // The bundled programs ship as jniLibs and must stay files on disk: only that folder may execute.
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -158,38 +147,21 @@ android {
     }
 
     testOptions {
-        // JVM unit tests run against a stubbed android.jar whose methods throw
-        // "Method ... not mocked" by default. MarketplaceFetcher.fetchIndex() calls
-        // android.util.Log.w on every fallback, so MarketplaceFetcherCatalogTest could
-        // not run without this. NOTE: this changes what EVERY JVM test in this module
-        // sees from an Android framework call — they now return a default (null / 0 /
-        // false) instead of throwing. It does not affect org.json, which comes from the
-        // real `org.json:json` test dependency below, not from android.jar.
+        // The stubbed android.jar then returns defaults instead of throwing, in EVERY JVM test (Log calls
+        // need it). org.json comes from the real test dependency.
         unitTests.isReturnDefaultValues = true
     }
 }
 
-// Kotlin JVM target. This used to be `android { kotlinOptions { jvmTarget = "17" } }`,
-// which Kotlin 2.4 removed from the Gradle plugin (deprecated since 2.0), so the
-// build script stopped compiling on the dependabot bump. `compilerOptions` is the
-// replacement DSL; it lives at the top level, not inside `android {}`. Keep this
-// in step with compileOptions.sourceCompatibility/targetCompatibility above.
+// Kotlin 2.4 removed `kotlinOptions`. Keep in step with compileOptions above.
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
-// Auto-bundle the React UI into Android assets before APK packaging.
-//
-// Why: app/src/main/assets/web/ is entirely gitignored (since 2026-09-10). scripts/build-web-ui.sh regenerates the whole folder before each APK
-// build. Skipping that step ships an APK with no index.html → the asset
-// loader has no page to serve → blank WebView → black screen. Wiring the script as a preBuild
-// dependency makes it impossible to forget.
-//
-// Cost: Gradle's input/output tracking skips this task entirely when nothing
-// in desktop/src/ has changed since the last successful run. Kotlin-only
-// iteration loops (./gradlew installDebug repeatedly) pay zero overhead.
+// Builds the page into assets/web (gitignored) before every APK: without it the app is a black screen.
+// Gradle skips it while desktop/src is unchanged.
 val bundleWebUi = tasks.register<Exec>("bundleWebUi") {
     description = "Build React UI from desktop/ and copy it into app/src/main/assets/web/"
     group = "build"
@@ -216,10 +188,7 @@ val bundleWebUi = tasks.register<Exec>("bundleWebUi") {
     outputs.dir(outputDir).withPropertyName("webBundle")
 
     if (OperatingSystem.current().isWindows) {
-        // Windows: bash isn't on the system PATH unless invoked from Git Bash
-        // or WSL. Try PATH first (covers Git Bash sessions and most CI runners),
-        // then fall back to the standard Git for Windows install location.
-        // PITFALLS.md "MCP Plugin Authoring" entry documents the same lookup pattern.
+        // On Windows bash may not be on PATH: fall back to Git for Windows.
         val pathBash = (System.getenv("PATH") ?: "")
             .split(File.pathSeparator)
             .asSequence()
@@ -238,25 +207,20 @@ val bundleWebUi = tasks.register<Exec>("bundleWebUi") {
     }
 }
 
-// Hook the bundle task into the Android build pipeline. preBuild is the
-// standard AGP entry point that runs before any source generation or
-// packaging, so registering here covers assembleDebug, assembleRelease,
-// installDebug, bundleRelease — every flavor that produces an APK/AAB.
+// preBuild covers every variant and task that produces an APK or AAB.
 if (!ciPackagingDependencies) {
     tasks.matching { it.name == "preBuild" }.configureEach {
         dependsOn(bundleWebUi)
     }
 }
 
-// The phone's programs and the desktop backend (Android clean rebuild, 2026-10-14). Both are cached by
-// Gradle: they rebuild only when their scripts, pins or the desktop source change.
+// The programs and the backend are cached by Gradle: rebuilt when scripts, pins or desktop source change.
 fun bashCommand(script: File, vararg args: String): List<String> = listOf("bash", script.absolutePath) + args
 
 val buildBackend = tasks.register<Exec>("buildBackend") {
     description = "Pack the desktop backend for the phone (app/runtime/build-backend.sh)"
     group = "build"
-    // The backend compiles with the desktop's own dependencies, which bundleWebUi installs (npm ci). WHY (CI,
-    // 2026-10-15): on a fresh checkout this task ran first and found no node_modules.
+    // The backend compiles with the desktop's dependencies, which bundleWebUi installs, so it runs first.
     dependsOn(bundleWebUi)
     val repoRoot = rootProject.projectDir
     val script = file("runtime/build-backend.sh")
@@ -267,11 +231,11 @@ val buildBackend = tasks.register<Exec>("buildBackend") {
     inputs.dir(File(repoRoot, "desktop/src/main"))
     inputs.dir(File(repoRoot, "desktop/src/shared"))
     inputs.dir(File(repoRoot, "desktop/hook-scripts"))
-    // The backend compiles a few renderer modules and ships the skill registry from there, plus these files
-    // (independent review, 2026-10-15: without them a change there shipped the previous backend).
+    // The backend also takes some renderer modules, the skill registry and these files: all are inputs.
     inputs.dir(File(repoRoot, "desktop/src/renderer"))
     inputs.file(File(repoRoot, "desktop/package.json"))
     inputs.file(File(repoRoot, "desktop/scripts/install-hooks.js"))
+    inputs.file(File(repoRoot, "desktop/scripts/prune-renderer-tsc.mjs"))
     inputs.file(File(repoRoot, "desktop/tsconfig.json"))
     inputs.file(File(repoRoot, "desktop/package-lock.json"))
     outputs.dir(assetsOut)
@@ -301,8 +265,6 @@ for ((variant, appId) in variantAppIds) {
         inputs.dir(rootProject.file("desktop/node_modules/node-pty/third_party"))
         inputs.dir(rootProject.file("desktop/node_modules/node-pty/node_modules/node-addon-api"))
         inputs.property("collectSources", providers.environmentVariable("YOUCODED_COLLECT_SOURCES").orElse("0"))
-        inputs.property("experimentalCommonNative", providers.environmentVariable("YOUCODED_COMMON_NATIVE_CACHE")
-            .map { it.isNotBlank() }.orElse(false))
         inputs.dir(file("src/main/kotlin/com/youcoded/app/runtime"))
         inputs.files(rootProject.file("LICENSE"), rootProject.file("TERMS.md"), file("build.gradle.kts"))
         outputs.dir(out)
@@ -331,12 +293,8 @@ if (ciPackagingDependencies) {
         // to merge, lint and future consumers without guessing task names.
         variant.sources.assets?.addGeneratedSourceDirectory(payload, SpeedPayloadTask::assetDirectory)
         variant.sources.jniLibs?.addGeneratedSourceDirectory(payload, SpeedPayloadTask::nativeDirectory)
-        // AGP 8.7 lint also reads the static source-provider asset roots. Order
-        // its ENTIRE variant lint family after the one modeled source producer,
-        // not a growing list of individual internal model/analyzer task names.
-        // WHY: AndroidTest/UnitTest model readers insert a test kind between
-        // the variant and Lint, so suffix/prefix-only matching missed them.
-        // Resolve longest first (harmless with two variants; keeps a future longer variant name from matching a shorter one).
+        // Lint reads the generated asset roots, so its whole task family runs after the producer. Longest
+        // variant name first, so a longer one is not matched by a shorter prefix.
         tasks.matching { task ->
             task.name.contains("lint", ignoreCase = true) &&
                 variantAppIds.keys.sortedByDescending { it.length }.firstOrNull {
@@ -353,13 +311,12 @@ dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 
-    // Serves the bundled page over https://appassets.androidplatform.net instead of file:// (2026-10-30 security audit A2).
+    // Serves the bundled page over https://appassets.androidplatform.net instead of file://.
     implementation("androidx.webkit:webkit:1.12.1")
 
 
@@ -382,5 +339,4 @@ dependencies {
     // Unit tests
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20260719")
-    testImplementation(kotlin("test"))
 }

@@ -1,11 +1,6 @@
-// The Browser tools' names, input schemas and descriptions — defined ONCE and
-// used unchanged by native sessions (harness/tools/browser.ts) and Claude Code
-// sessions (claude-code-browser-mcp.ts writes them out as JSON Schema). The
-// runners live in browser-tool-runners.ts, inside the Browser's worker process.
-//
-// WHY every description repeats the untrusted-content sentence: Claude Code
-// sessions never see the native prompt's doctrine (design review 1 #2c), and
-// the results of these tools are web pages the model must not take orders from.
+// The Browser tools' names, schemas and descriptions, used by native sessions and (as JSON Schema) by
+// Claude Code's. Every description repeats the untrusted-content sentence because Claude Code never sees
+// the native prompt's doctrine.
 import { z } from 'zod';
 
 export const BROWSER_TOOL_NAMES = [
@@ -117,8 +112,7 @@ export const BROWSER_TOOL_SPECS = {
     description: [
       'Open the needed page with BrowserNavigate first. Minimum call {"message":"Please sign in, then press I’m done."}. Returns their answer and the current outline when available; if they cannot do it, discuss another route in chat. Ask the user to do something in the browser themselves — sign in, solve a "are you human" check, choose something only they should choose — then continue.',
       'The app shows them a card with your message and a button to open the browser in a window; this call returns when they press "I\'m done" or "I can\'t do this", or after about 90 seconds with "still waiting" — then call BrowserAskUser again with the same message to keep waiting (the card stays up; a late answer is consumed once without recreating it). A changed pending message is rejected. While the user works, observe with Snapshot/Screenshot/Wait or list tabs; assistant mutations including tab selection are blocked. Close tabs or Stop can withdraw the handoff. Keep the message short and specific, e.g. "Please sign in to your library account, then press I\'m done."',
-      // WHY: sign-ins persist in the assistant's browser profile across chats;
-      // Destin wants the user told so a still-signed-in site is never a surprise.
+      // Sign-ins persist across chats, so the person is told.
       'When you ask for a sign-in, also tell the user in chat that the sign-in stays saved in the assistant\'s browser for future chats until they sign out of that site or use Settings → Browser → Clear saved sign-ins. (Skip this in My Chrome mode, where the sign-ins are their own Chrome\'s.)',
       UNTRUSTED,
     ].join(' '),

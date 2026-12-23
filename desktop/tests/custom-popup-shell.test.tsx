@@ -17,7 +17,7 @@ describe('approved custom popup shells', () => {
     expect(header).not.toBeNull();
     expect(header.textContent).not.toContain('Plugin name');
     expect(header.querySelector('h2')!.textContent).toBe('sample/SKILL.md');
-    // Semibold since 2026-10-13: the shared popup title (decisions "Popup and side-panel titles").
+    // The shared popup title style.
     expect(header.querySelector('h2')!.className).toContain('text-base font-semibold');
     expect(header.className).not.toContain('border-b');
     const css = readSource(join(components, 'marketplace', 'FileViewerOverlay.css'));
@@ -45,8 +45,7 @@ describe('approved custom popup shells', () => {
     expect(css).not.toMatch(/mask-image/);
   });
 
-  // The Tags & note popup gave up its own shell (pick-menus-15, 2026-10-04): it is the
-  // shared Dialog now, so its header, ✕ and scroll come from there, not a private copy.
+  // The Tags & note popup is the shared Dialog, so header, ✕ and scroll come from there.
   it('draws the Tags & note popup in the shared Dialog, not a custom shell', () => {
     const source = readSource(join(components, 'tags', 'SessionTagsChip.tsx'));
     expect(source).toContain('<Dialog screen="chat/tags"');

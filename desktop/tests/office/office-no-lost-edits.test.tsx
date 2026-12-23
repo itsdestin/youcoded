@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// No Office edit is dropped by an editor going away (C2), and a save that fails is never
-// silently thrown away (I1): the paths that used to unmount an editor mid-autosave, and the
-// save-failed actions the owner chose — Retry, Save a copy…, Close without saving.
+// No Office edit is dropped by an editor going away, and a failed save is never silently thrown
+// away (Retry, Save a copy…, Close without saving).
 import FloatingNotices from '../../src/renderer/components/FloatingNotices';
 import React, { useRef } from 'react';
 import '@testing-library/jest-dom/vitest';
@@ -212,7 +211,7 @@ describe('when an Office save fails', () => {
       invoke,
       saveCopy: vi.fn(async (_t: string, mode: string) => (mode === 'check' ? { ok: true as const, possible: true } : { ok: true as const, folder: 'Documents', path: COPY, unchanged: true })),
     });
-    // The editor answers each save with its bytes, then save_file (fix round 5: a copy needs them).
+    // The editor answers each save with its bytes, then save_file (a copy needs them).
     const iframe = frameOf(container) as HTMLIFrameElement;
     posted.mockImplementation((msg: unknown) => {
       if ((msg as { type?: string }).type !== 'yc:office-save') return;
@@ -270,10 +269,9 @@ describe('the header briefcase ("Open in Office") on an in-place edit', () => {
   });
 });
 
-// Task 8: closing a window no longer waits for Office saves — every edit is in the document's
-// recovery journal (tests/office/office-recovery.test.ts). What stays here: an Office document not
-// saved yet counts in the one quit prompt, saves the moment that prompt shows, and Discard throws
-// its changes (and its journal) away; a reload still saves first; Office never vetoes an unload.
+// Closing a window does not wait for Office saves (edits are in the recovery journal). An unsaved
+// document counts in the one quit prompt and saves as it shows, Discard drops changes and journal,
+// a reload saves first, and Office never vetoes an unload.
 describe('quitting, closing or reloading with an Office document not saved yet', () => {
   function host(open: boolean) {
     return (
@@ -353,10 +351,8 @@ describe('quitting, closing or reloading with an Office document not saved yet',
     await waitFor(() => expect(journalDone).toHaveBeenCalledWith('j1'));
   });
 
-  // Final review fix 2, item 1: closing a window that is not the last one asks nothing, so the
-  // edits made inside the autosave delay must not stay only in the journal — the editor starts
-  // its normal save as the close begins, and main hears "done" only once that save's commands
-  // have gone to main (main then lets the save finish after the window is gone).
+  // Closing a non-last window asks nothing, so the editor starts its save as the close begins and main
+  // hears "done" only once that save's commands have reached main.
   it('a closing window starts the save of unsaved edits, and answers main once the save is with main', async () => {
     let request!: (id: string) => void;
     const journalDone = vi.fn();
@@ -537,7 +533,7 @@ describe('Save a copy while the editor could still change', () => {
       if (r.container.querySelector('[aria-busy="true"]')) overlaySeen = true;
       const n = ++asked;
       queueMicrotask(() => act(() => {
-        // An editor that skips the hand-over sends only save_file (fix round 5).
+        // An editor that skips the hand-over sends only save_file.
         if (opts.handsOver?.(n) ?? true) from({ yc: 'rpc', id: Math.random(), cmd: 'write_editor_bin', args: { data: 'x' } });
         from({ yc: 'rpc', id: Math.random(), cmd: 'save_file', args: { data: '' } });
       }));
@@ -571,8 +567,7 @@ describe('Save a copy while the editor could still change', () => {
     expect(officeDocFor(COPY)).toBeNull();
     expect(officeDocFor(FILE.path)).not.toBeNull();
   });
-  // Fix round 5: the copy is made only from bytes the editor handed over for THIS request —
-  // not from an older Editor.bin when no hand-over came.
+  // The copy is made only from bytes handed over for THIS request, never an older Editor.bin.
   it('does not copy or switch when the editor hands nothing over before the copy', async () => {
     const { saveCopy } = await failedWith({ handsOver: () => false });
     fireEvent.click(await screen.findByRole('button', { name: 'Save a copy…' }));

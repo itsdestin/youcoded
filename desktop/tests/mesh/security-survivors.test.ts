@@ -42,7 +42,7 @@ describe('pairing: the welcome and the new device\'s proof of possession (review
     const toE = [N.start()];
     while (toE.length) {
       const m = toE.shift()!;
-      for (const o of E.onMessage('c', m)) toE.push(...N.onMessage(o));
+      for (const o of E.onMessage('c', m)) toE.push(...N.onMessage(o), ...N.agree(true));
       if (toE.length > 0) expect(E.decide('c', true)).toEqual([]); // more of the exchange is still to come: an early "yes" must do nothing
     }
     expect(E.decide('c', true).length).toBeGreaterThan(0); // after the whole exchange the same "yes" releases the welcome
@@ -59,7 +59,7 @@ describe('pairing: the welcome and the new device\'s proof of possession (review
     const toE = [N.start()];
     for (let i = 0; i < 20 && toE.length; i++) {
       const m = toE.shift()!;
-      try { for (const o of E.onMessage('c', m)) toE.push(...N.onMessage(o)); } catch { /* benign in this test: a refusal may surface as a throw; what is asserted is that no prompt was raised */ }
+      try { for (const o of E.onMessage('c', m)) toE.push(...N.onMessage(o), ...N.agree(true)); } catch { /* benign in this test: a refusal may surface as a throw; what is asserted is that no prompt was raised */ }
     }
         expect(prompts.length).toBe(0);
     expect(N.result && N.result.ok).not.toBe(true);

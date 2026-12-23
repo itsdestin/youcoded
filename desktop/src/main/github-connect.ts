@@ -1,32 +1,8 @@
 /**
- * Connect-GitHub orchestrator (main process).
+ * The one in-flight "Connect GitHub" flow over github-auth.ts's steps: start() returns the code to show,
+ * then polls and calls emitDone exactly once.
  *
- * WHY THIS MODULE EXISTS
- * ----------------------
- * `github-auth.ts` is a set of pure-ish step functions (start the device flow,
- * poll for a token, hand it to `gh`). This module is the tiny STATEFUL glue that
- * sequences them into the single in-flight "connect" flow the UI drives, and
- * keeps that state out of ipc-handlers.ts so it stays thin AND unit-testable.
- *
- * At most ONE flow runs at a time (a single modal). `start()` returns the public
- * device-flow fields the modal renders (code + URL + expiry) and, in the
- * background, drives poll → login → detect, calling `emitDone` exactly once with
- * a public payload. `cancel()` aborts the in-flight poll.
- *
- * TOKEN HYGIENE (load-bearing)
- * ----------------------------
- * The token returned by `pollForToken` flows ONLY into `storeToken` (the app's
- * github-client keychain custody) and `completeLogin` (gh bootstrap). It is
- * NEVER placed into an `emitDone` payload, never logged, never returned. The
- * done payload carries only `login` (a public handle) and a typed `error`
- * reason string. A unit test asserts the token never appears in any emitDone.
- *
- * PHASE 2 (2026-07-22 sync-setup overhaul): the app's own token store is the
- * PRIMARY destination — a machine with no `gh` completes the connect fully
- * in-app. Piping the token into `gh auth login --with-token` is now the
- * BEST-EFFORT half of the two-way bootstrap (when gh exists, the terminal and
- * Claude Code sessions inside YouCoded get an authed gh for free). The flow
- * fails only if BOTH destinations fail.
+ * The token goes ONLY to the app's store and `gh`: never into a payload, log or return value.
  */
 
 import { returnToApp } from './headless/host-bridge';
@@ -87,13 +63,10 @@ export function createGithubConnect(
   const pollForToken = deps.pollForToken ?? realPollForToken;
   const completeLogin = deps.completeLogin ?? realCompleteLogin;
   const detectGh = deps.detectGh ?? realDetectGh;
-  // WHY (Destin, final review Q-12): after the person approves on github.com the phone's browser is left on
-  // GitHub's page; bring YouCoded back. returnToApp does nothing unless the Android app started this backend.
-  // Success only: a denial or an expiry happens with nobody watching, and must not pull the app forward.
+  // Brings YouCoded back from GitHub's page on a phone (no-op elsewhere). Success only: a denial or expiry
+  // must not pull the app forward.
   const onConnected = deps.onConnected ?? returnToApp;
-  // Default resolves the client PER CALL (not at create time): ipc-handlers
-  // constructs this orchestrator during registration, and the client singleton
-  // is registered from main.ts — capture-at-create would race that ordering.
+  // Resolve the client per call: main.ts may register it after this orchestrator is created.
   const storeToken = deps.storeToken ?? (async (token: string, login?: string) => {
     const client = getGithubClient();
     if (!client) throw new Error('github-client not initialized');
@@ -103,26 +76,18 @@ export function createGithubConnect(
 
   // The single in-flight flow's abort handle. Non-null only while a flow runs.
   let controller: AbortController | null = null;
-  // Monotonic id identifying the CURRENT flow. Each start() bumps it, which both
-  // supersedes any prior flow (its finish becomes a no-op) and, once a flow
-  // finishes, blocks that same flow from settling twice. This is per-flow rather
-  // than a single shared `settled` bool because the orchestrator is a singleton
-  // shared by desktop AND remote clients: two connect-starts without an
-  // intervening cancel (double-click, or desktop+remote racing) must not let an
-  // aborted old flow emit a spurious 'cancelled' that also blocks the new flow.
+  // Id of the current flow. Per flow, not a shared `settled` flag: with two starts (double-click, or desktop
+  // and remote) the aborted old flow must not emit 'cancelled' or block the new one.
   let activeFlowId = 0;
 
   async function start(): Promise<ConnectStartResult> {
-    // A new flow supersedes any prior one — abort it AND bump the id so its
-    // detached chain's finish() becomes a no-op (only an explicit user cancel of
-    // the CURRENT flow should emit). (start() is the modal opening; at most one.)
+    // Supersede any prior flow: abort it and bump the id so its finish() is a no-op.
     controller?.abort();
     const myId = ++activeFlowId;
     const myController = new AbortController();
     controller = myController;
 
-    // Settles THIS flow exactly once. A superseded flow (myId !== activeFlowId)
-    // is silenced; a completed flow bumps the id so it can't re-settle.
+    // Settles this flow exactly once; a superseded flow is silent.
     const finish = (p: ConnectDonePayload) => {
       if (myId !== activeFlowId) return;
       activeFlowId++;
@@ -130,8 +95,7 @@ export function createGithubConnect(
       emitDone(p);
     };
 
-    // startDeviceFlow throws Error('network') — let it reject start() so the
-    // modal shows the network-error state immediately (no flow to run).
+    // A network failure here rejects start(), so the modal shows it at once.
     let flow: DeviceFlow;
     try {
       flow = await startDeviceFlow();
@@ -142,9 +106,7 @@ export function createGithubConnect(
 
     const signal = myController.signal;
 
-    // Detached background chain: poll → login → detect → emitDone. We do NOT
-    // await this; start() returns the render fields immediately. Any throw maps
-    // to a typed done payload. The token lives only inside this closure.
+    // Not awaited: start() returns at once. The token lives only inside this closure.
     void (async () => {
       let token: string;
       try {
@@ -155,15 +117,11 @@ export function createGithubConnect(
         });
         token = result.token;
       } catch (err) {
-        // pollForToken rejects Error('expired'|'denied'|'network'|'cancelled') —
-        // map the reason straight through.
         finish({ ok: false, error: reasonOf(err) });
         return;
       }
 
-      // Login handle first (REST — works with zero gh): it labels the success
-      // payload AND gets recorded next to the stored token so github:status
-      // can show "Connected as X" without a network call. Best-effort.
+      // Login first (REST, works without gh): stored beside the token so status needs no network call.
       let login: string | undefined;
       try {
         login = await fetchLogin(token);
@@ -171,12 +129,8 @@ export function createGithubConnect(
         /* offline blip — leave undefined, detectGh below may still fill it */
       }
 
-      // Two destinations, in priority order. The APP STORE is primary: it is
-      // what sync/publishing read from now. The gh login is the best-effort
-      // half of the two-way bootstrap — when gh exists, the user's terminal
-      // (and Claude Code sessions inside YouCoded) get an authed gh from the
-      // same single sign-in; when gh is absent this fails quietly and that's
-      // fine. Only BOTH failing is a failed connect.
+      // The app store is primary (sync and publishing read it). The gh login is best-effort, so terminals
+      // and Claude Code sessions are signed in too. Only both failing is a failed connect.
       let stored = false;
       try {
         await storeToken(token, login);
@@ -196,8 +150,7 @@ export function createGithubConnect(
         return;
       }
 
-      // Fallback login source when REST didn't answer: gh's own view. A
-      // failure here must NOT downgrade the success — we just omit `login`.
+      // Fallback login source. A failure here must not downgrade the success.
       if (!login) {
         try {
           const status: GhStatus = await detectGh();
@@ -220,25 +173,15 @@ export function createGithubConnect(
   }
 
   function cancel(): void {
-    // Aborting makes the in-flight poll reject Error('cancelled'), which routes
-    // through finish({ok:false, error:'cancelled'}). If no flow is running this
-    // is a harmless no-op.
+    // The poll then rejects 'cancelled', which finishes the flow.
     controller?.abort();
   }
 
   return { start, cancel };
 }
 
-// ---------------------------------------------------------------------------
-// Module singleton
-// ---------------------------------------------------------------------------
-//
-// ipc-handlers.ts creates the ONE orchestrator (its emitDone fans the done
-// event out to both Electron windows and remote clients) and registers it here.
-// remote-server.ts reads it so a remote browser's connect-start/cancel drives
-// the SAME in-flight flow — matching how the syncspaces:* rows share a single
-// service singleton. Without this, a remote-started flow and a desktop-started
-// flow would be two independent orchestrators and cancel would miss.
+// ipc-handlers.ts registers the ONE orchestrator here so a remote browser's start/cancel drives the same
+// flow as the desktop's; with two, cancel would miss.
 
 let singleton: GithubConnect | null = null;
 
@@ -247,24 +190,14 @@ export function setGithubConnect(gc: GithubConnect): void {
   singleton = gc;
 }
 
-/** Read the process-wide orchestrator (remote-server uses this). */
+/** Read the process-wide orchestrator. */
 export function getGithubConnect(): GithubConnect | null {
   return singleton;
 }
 
-// ---------------------------------------------------------------------------
-// Disconnect (Settings → GitHub → Disconnect)
-// ---------------------------------------------------------------------------
-
 /**
- * Delete the app's stored GitHub token. Deliberately does NOT touch a gh CLI
- * login — the app doesn't own that credential, and the client's acquisition
- * order will keep borrowing it (which the Connected-accounts UI states).
- *
- * If sync is enabled, kick an immediate sync so the panel reflects the
- * consequence NOW — on a device with no gh fallback the next pull/push fails
- * with the coded 'github-auth' error, landing sync in the honest
- * red-with-Reconnect state instead of waiting for the 120s poll to reveal it.
+ * Delete the app's stored token, not a gh CLI login (not ours; the client may still borrow it).
+ * Syncs at once so the panel shows any 'github-auth' failure without waiting for the poll.
  */
 export async function disconnectGithub(): Promise<{ ok: true }> {
   getGithubClient()?.clearToken();

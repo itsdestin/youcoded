@@ -12,9 +12,8 @@ const HOME = os.homedir();
 const canonHome = canonicalize(HOME, CWD);
 const canon = (rel: string) => canonicalize(path.join(HOME, rel), CWD);
 
-// Pure-credential files the AI's file tools must never read (2026-09-10 review).
-// These are NOT in editable-path-policy's SENSITIVE_* set, so the file viewer is
-// unaffected; the deny lives only in the harness guard.
+// Pure-credential files the AI's file tools must never read. Not in editable-path-policy's SENSITIVE_* set, so
+// the file viewer is unaffected.
 describe('isCredentialPath — pure-credential files, home-anchored', () => {
   it.each([
     '.git-credentials',
@@ -75,8 +74,7 @@ describe('checkPathGuard blocks the credential files (cannot be overridden)', ()
     expect(v.kind).toBe('deny');
   });
 
-  // Changed 2026-10-30 (security hardening, deliberate): .npmrc / .pypirc routinely hold registry
-  // tokens, so a prompt-injected assistant must not read them. They join the hard-deny list.
+  // .npmrc and .pypirc routinely hold registry tokens.
   it('~/.npmrc and ~/.pypirc are now hard denies', () => {
     expect(checkPathGuard(path.join(HOME, '.npmrc'), CWD).kind).toBe('deny');
     expect(checkPathGuard(path.join(HOME, '.pypirc'), CWD).kind).toBe('deny');
@@ -91,10 +89,7 @@ describe('Grep does not descend into credential directories (--hidden gap)', () 
     expect(CREDENTIAL_EXCLUDE_GLOBS).toContain('!**/.config/gcloud/**');
   });
 
-  // A REAL ripgrep run (F2 review): the source-ordering check alone would not
-  // catch a ripgrep whose glob precedence changed. Build a workspace holding a
-  // secret under .aws/, then search WITH a caller include-glob that tries to pull
-  // it back in, and confirm the secret never appears.
+  // A REAL ripgrep run: a source-order check would miss a change in ripgrep's glob precedence.
   it('never returns a hit from a credential dir, even when a caller glob targets it', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'grep-cred-'));
     try {

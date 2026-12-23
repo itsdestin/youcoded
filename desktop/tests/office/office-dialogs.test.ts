@@ -65,9 +65,7 @@ describe('the file dialog the editor asks for (Insert → Picture)', () => {
   });
 });
 
-// Save As / Download as / Export to PDF (finish plan Task 2).
-// WHY path.join in the expectations: the dialog's default path is joined with the OS's own
-// separator, so on Windows it reads \home\you\work\plan.pdf (CI runs this suite there too).
+// Expected paths use path.join: the dialog's default path has the OS separator, and CI runs Windows.
 describe('the save dialog the editor asks for', () => {
   const lastOpts = () => vi.mocked(dialog.showSaveDialog).mock.calls.at(-1)!.at(-1) as { properties: string[]; filters: { name: string; extensions: string[] }[]; defaultPath: string };
   const pdf = [{ name: 'PDF', extensions: ['pdf'] }];

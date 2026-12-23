@@ -1,39 +1,27 @@
-/* Phone-width chat density (card #213).
-
-   WHY (Destin, 2026-11-01 phone retest): "reduce space between lines, space between bubbles,
-   left/right margins, etc to get more text on each page, kinda like what we've done for the buddy
-   floater but better." Measured on a 390px-wide phone before this: an assistant bubble was 270px
-   wide with 230px of text — 59% of the screen — because the computer's row gutters (16px), width
-   caps (85% / 80%) and bubble padding (20px a side) all applied unchanged.
-
-   These are the buddy floater's rules (buddy.css → "Side gutters", "Bubbles use nearly the full
-   row") brought to the phone, with a little more room than the buddy's 320px window needs.
-
-   Scope: only below the app's one narrow breakpoint (639.98px — use-narrow-viewport.ts and
-   Tailwind's max-sm, the same number), and never in the buddy's own windows, which are narrower
-   still and keep their own rules. Unlayered on purpose: it must beat the row's Tailwind classes. */
+/* Phone-width chat density (the buddy.css rules, a bit roomier). Only under 639.98px and never in buddy windows.
+   Unlayered so it beats the Tailwind classes. */
 
 @media (max-width: 639.98px) {
-  /* 1. Side gutters 16px → 8px on every chat row. */
+  /* 1. Side gutters 16px to 8px. */
   html:not([data-mode^="buddy"]) .timeline-entry > .px-4,
   html:not([data-mode^="buddy"]) .chat-scroll .in-view.px-4 {
     padding-left: 8px;
     padding-right: 8px;
   }
-  /* 2. The space above and below your own messages 8px → 4px, matching Claude's. */
+  /* 2. Your own messages' spacing 8px to 4px. */
   html:not([data-mode^="buddy"]) .timeline-entry > .py-2 {
     padding-top: 4px;
     padding-bottom: 4px;
   }
-  /* 3. Bubbles use nearly the whole row: the computer's caps left a dead column on the right. */
+  /* 3. Bubbles use nearly the whole row. */
   html:not([data-mode^="buddy"]) .assistant-bubble { max-width: 96%; }
   html:not([data-mode^="buddy"]) .user-bubble { max-width: 88%; }
-  /* 4. Padding inside a bubble 20px → 14px a side, 12-16px → 10px top and bottom. */
+  /* 4. Bubble padding 14px sides, 10px top and bottom. */
   html:not([data-mode^="buddy"]) .assistant-bubble,
   html:not([data-mode^="buddy"]) .user-bubble {
     padding: 10px 14px;
   }
-  /* 5. Line spacing 1.625 → 1.5 and the gap between paragraphs 12px → 8px. */
+  /* 5. Tighter line and paragraph spacing. */
   html:not([data-mode^="buddy"]) .assistant-bubble p,
   html:not([data-mode^="buddy"]) .assistant-bubble li {
     line-height: 1.5;
@@ -43,22 +31,15 @@
   }
 }
 
-/* 6. Message times (density-review D-5, Destin: "a smarter/smoother way to hide times on old messages while allowing
-   users to see them when needed"): only the newest message and the first after a 30-minute break keep their time
-   (state/message-time-marks.ts → data-time-mark); a tap on any other message shows its time (ChatTimelineRow →
-   data-time-shown). Only ChatView marks rows, and only on a phone, so previews and the computer keep every time. */
+/* 6. Only the newest message and the first after a 30-minute break keep their time (state/message-time-marks.ts); a tap
+   shows others. */
 @media (max-width: 639.98px) {
   html:not([data-mode^="buddy"]) .timeline-entry[data-time-mark="tap"]:not([data-time-shown]) .bubble-timestamp {
     display: none;
   }
 }
 
-/* 7. No scrollbar in the chat on a phone (Destin, 2026-11-02: the scrollbar "popping in/out of the chat window when it
-   shrinks makes all of the text and such on screen shift"; then, of a reserved 4px lane: "it looks odd and messages
-   and such look off center"). A phone scrolls by touch, the way phone chat apps do with no bar; the jump-to-newest
-   button still shows when you have scrolled up.
-   WHY touch only (Destin, final review: a narrow COMPUTER window gets the phone's "spacing yes, rest no"): this used
-   to key on width alone, so a mouse user who snapped the window to half a screen lost the chat's scroll bar. */
+/* 7. No chat scrollbar on a phone (it shifts text as it appears). Touch only: a narrow computer window keeps its bar. */
 @media (max-width: 639.98px) and (pointer: coarse), (max-width: 639.98px) and (hover: none) {
   html:not([data-mode^="buddy"]) .chat-scroll {
     scrollbar-width: none;
@@ -67,29 +48,32 @@
     display: none;
   }
 }
-/* The phone app itself, whatever its WebView reports about its pointer. */
+/* The phone app, whatever its WebView reports. */
 @media (max-width: 639.98px) {
   html[data-platform="android"]:not([data-mode^="buddy"]) .chat-scroll { scrollbar-width: none; }
   html[data-platform="android"]:not([data-mode^="buddy"]) .chat-scroll::-webkit-scrollbar { display: none; }
 }
 
-/* WHY nearer the edge without a frame (Destin, 2026-11-03: "in floating themes the terminal should go to the left/right
-   edge of the phone because there is no frame"): the 12px left space (globals.css, "2026-11-01 phone test") only clears the frame's outline. Floating styles have
-   none, so the text starts where the chat's messages do. */
+/* Floating styles have no frame to clear: the terminal starts where messages do. */
 @media (max-width: 639.98px) {
   body:is([data-chrome-style="floating"], [data-chrome-style="float"], [data-input-style="floating"]) .terminal-overlay-scroll .xterm {
     padding-left: 6px;
   }
 }
 
-/* The phone menu's floating search box (phone-screen-menu.tsx, class phone-menu-frost).
-   WHY (Destin on the deck, 2026-12-07, N-4: "it's not see through. its supposed to have the glassmorphism
-   effect we use everywhere else applied"): the chat cards scroll behind it, and the menu's see-through
-   wallpaper fill let their text show through the box. Here: an opaque panel fill, which is what Reduced
-   effects keeps. The frost itself (a translucent fill plus the popups' blur) is added by the theme engine's
-   glass sheet (theme-engine.ts), so Reduced effects can take it away. The doubled class outranks the
-   float style's own `.session-menu .bg-inset` rule. */
-/* 2026-12-09: the box is now the shared search pill (filters docked inside), whose filled box is its .bg-inset child. */
+/* The phone menu's search box: an opaque panel fill (kept under Reduced effects); theme-engine.ts adds the frost.
+   Doubled class outranks the float style's `.session-menu .bg-inset`. */
+/* The box is now the shared search pill; its fill is the .bg-inset child. */
 .session-menu .phone-menu-frost.phone-menu-frost > .bg-inset {
   background-color: var(--panel) !important;
+}
+
+/* While typing in the menu's search, hide the tab bar. */
+.session-menu:has([data-menu-searching]) .phone-tab-bar {
+  display: none;
+}
+
+/* iPhone bounces only a list that can scroll, so content is one pixel taller than its window. */
+html[data-phone-os="ios"]:not([data-mode^="buddy"]) .chat-scroll > :first-child {
+  min-height: calc(100% + 1px);
 }

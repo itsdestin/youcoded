@@ -1,6 +1,6 @@
-// Per-session delivery (one-core R5-3): a phone is sent the conversations it WATCHES and the small per-session summary of all of them;
-// a second phone and the computer's own windows are unaffected by one phone's watches. A scripted host: the real registry, the real
-// session records, the real publish and the real RemoteServer.broadcast, with fake sockets that count the bytes they are sent.
+// Per-session delivery: a phone gets the conversations it WATCHES plus a small summary of all; one
+// phone's watches affect neither a second phone nor the computer's windows. Real registry, records,
+// publish and broadcast; fake sockets count bytes.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
 import { WindowRegistry } from '../src/main/window-registry';
@@ -218,7 +218,7 @@ describe('the summary reaches every phone, whatever it watches, and promptly', (
     const [a, b] = h.phones;
     h.watch(a, 's0');
     const push = startSessionSummaryPush({
-      records: h.records, hasAudience: () => true, hasPhone: () => true,
+      records: h.records, hasAudience: () => true,
       deliver: (payload) => h.server.broadcast({ type: 'session:summary', payload }),
     });
     h.records.onSummaryChange(() => push.notify());
@@ -239,7 +239,7 @@ describe('the summary reaches every phone, whatever it watches, and promptly', (
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     const h = await scriptedHost({ phones: 1 });
     const deliver = vi.fn();
-    const push = startSessionSummaryPush({ records: h.records, hasAudience: () => true, hasPhone: () => true, deliver });
+    const push = startSessionSummaryPush({ records: h.records, hasAudience: () => true, deliver });
     h.records.onSummaryChange(() => push.notify());
     deliver.mockClear();
     h.turn('s1', 'a'); // assistant text: hasHistory flips
@@ -256,16 +256,34 @@ describe('the summary reaches every phone, whatever it watches, and promptly', (
     push.stop(); h.stop();
   });
 
-  it('nothing is built when no phone is connected (the windows get the 10 second push as before)', async () => {
+  it('a change reaches the windows within milliseconds with no phone connected, minimised or not; the timer alone sends nothing then', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     const h = await scriptedHost({ phones: 0 });
     const deliver = vi.fn();
-    const push = startSessionSummaryPush({ records: h.records, hasAudience: () => true, hasPhone: () => false, deliver });
+    const push = startSessionSummaryPush({ records: h.records, hasAudience: () => false, deliver });
     h.records.onSummaryChange(() => push.notify());
     h.turn('s1', 'a');
     await vi.advanceTimersByTimeAsync(60);
-    expect(deliver).not.toHaveBeenCalled();
+    expect(deliver).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(deliver).toHaveBeenCalledTimes(1);
     push.stop(); h.stop();
+  });
+
+  it('the last message moving on does not by itself send anything while a reply runs, and a returning window is told again', () => {
+    const deliver = vi.fn();
+    const one = { working: true, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, lastMessageAt: 60_000 };
+    const push = startSessionSummaryPush({ records: { summaries: () => ({ a: { ...one } }) }, hasAudience: () => true, deliver });
+    push.push();
+    one.lastMessageAt = 600_000;
+    push.push();
+    expect(deliver).toHaveBeenCalledTimes(1);
+    push.resend();
+    expect(deliver).toHaveBeenCalledTimes(2);
+    one.working = false; push.push();        // quiet: the minute counts
+    one.lastMessageAt = 610_000; push.push(); // same minute
+    expect(deliver).toHaveBeenCalledTimes(3);
+    push.stop();
   });
 });
 
@@ -276,7 +294,7 @@ describe('bytes to a phone with ten busy conversations', () => {
     const [a] = h.phones;
     for (const sid of watched) h.watch(a, sid);
     const push = startSessionSummaryPush({
-      records: h.records, hasAudience: () => true, hasPhone: () => true,
+      records: h.records, hasAudience: () => true,
       deliver: (payload) => h.server.broadcast({ type: 'session:summary', payload }),
     });
     h.records.onSummaryChange(() => push.notify());

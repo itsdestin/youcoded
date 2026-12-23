@@ -1,9 +1,5 @@
-// Context pill display modes — the percentage vs "used / window" toggle.
-//
-// The load-bearing property here is that BOTH modes are colored by the same
-// percentage, so switching the display never changes what green/amber/red mean.
-// These tests pin the formatting decisions; the color band itself is applied by
-// the caller from the same `pct` in both branches (StatusBar.tsx).
+// Context pill: percentage vs "used / window". BOTH modes are colored by the same percentage (the caller
+// applies the band in StatusBar.tsx).
 import { describe, it, expect } from 'vitest';
 import { formatContextPill, derivedUsedTokens } from '../src/renderer/components/StatusBar';
 import { parseContextDisplay } from '../src/renderer/state/theme-context';

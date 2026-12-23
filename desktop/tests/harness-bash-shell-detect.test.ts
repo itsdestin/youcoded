@@ -1,7 +1,4 @@
-// detectShell() had ZERO test coverage until 2026-07-19, which is how the
-// Windows branch shipped probing only two hardcoded Program Files paths.
-// These tests drive it as a pure function via mocked fs/which, so they run
-// identically on every CI platform (the win32 cases never touch a real disk).
+// detectShell() as a pure function over mocked fs/which, so the win32 cases run on every CI platform.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const existsMock = vi.fn<(p: string) => boolean>();

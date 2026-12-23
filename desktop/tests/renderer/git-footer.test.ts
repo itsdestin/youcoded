@@ -21,9 +21,7 @@ describe('gitFooterState', () => {
   it('zero-zero counts (binary/oversize) still count as changed', () => {
     expect(gitFooterState({ ...base, counts: { added: 0, removed: 0 } }).show).toBe(true);
   });
-  // 2026-07-22 bug: unmerged entries vanished from the footer entirely — a
-  // conflicted file must always show, and the flag must pass through so the
-  // footer can render its Conflict label.
+  // A conflicted file always shows, with its flag, or unmerged entries vanish from the footer.
   it('a conflicted file always shows and carries the conflicted flag', () => {
     const r = gitFooterState({ ...base, conflicted: true });
     expect(r).toEqual({ show: true, counts: null, conflicted: true });

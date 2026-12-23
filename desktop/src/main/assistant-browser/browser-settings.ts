@@ -1,15 +1,8 @@
-// The Browser's saved choices: userData/assistant-browser/preferences.json.
-//
-// WHY per install (userData), not ~/.youcoded/config.json: design review 1 #24 —
-// config.json is shared by the dev instance and the installed app (and synced
-// across devices), so a dev run flipping "show window" would change the
-// installed app's behaviour, and the always-allowed site list is a fact about
-// this computer's browser storage, not about the person everywhere.
-//
-// WHY async with an in-memory copy: the panel and every tool call read these,
-// and performance rule 1 bans blocking fs on those paths. One process (the
-// main process) owns the file, so a write is temp-file + rename, no lock.
-import * as fs from 'fs';
+// The Browser's saved choices, in userData/assistant-browser/preferences.json: per install, because the
+// dev and installed apps share config.json and the allowed sites belong to this browser's storage.
+// Cached in memory; one process owns the file.
+import { atomicWrite } from '../atomic-write';
+import { readStoreFileAsync } from '../store-file';
 import * as path from 'path';
 import { BROWSER_KINDS, type BrowserKind } from './browser-discovery';
 
@@ -84,13 +77,20 @@ export class BrowserSettings {
     this.file = path.join(rootDir, 'preferences.json');
   }
 
+  /** Defaults when the file cannot be read right now; not cached, so the next read tries again. */
   async read(): Promise<BrowserPreferences> {
+    try { return await this.load(); } catch (e) {
+      console.warn('[browser-settings] could not read the saved choices:', e);
+      return { ...DEFAULT_BROWSER_PREFERENCES };
+    }
+  }
+
+  // Every change starts here, not from read(): saving on top of stand-in defaults would erase the real file.
+  private async load(): Promise<BrowserPreferences> {
     if (this.cache) return this.cache;
     if (!this.loading) {
       this.loading = (async () => {
-        let parsed: unknown = null;
-        try { parsed = JSON.parse(await fs.promises.readFile(this.file, 'utf8')); } catch { /* missing or torn → defaults */ }
-        this.cache = sanitizeBrowserPreferences(parsed);
+        this.cache = sanitizeBrowserPreferences(await readStoreFileAsync(this.file));
         return this.cache;
       })().finally(() => { this.loading = null; });
     }
@@ -99,25 +99,25 @@ export class BrowserSettings {
 
   async update(patch: unknown): Promise<BrowserPreferences> {
     const valid = validatePatch(patch);
-    return this.write({ ...(await this.read()), ...valid });
+    return this.write({ ...(await this.load()), ...valid });
   }
 
   async allowSite(host: string): Promise<BrowserPreferences> {
-    const cur = await this.read();
+    const cur = await this.load();
     const h = host.toLowerCase();
     if (cur.alwaysAllowedSites.includes(h)) return cur;
     return this.write({ ...cur, alwaysAllowedSites: [...cur.alwaysAllowedSites, h] });
   }
 
   async allowFormSite(host: string): Promise<BrowserPreferences> {
-    const cur = await this.read();
+    const cur = await this.load();
     const h = foldHost(host);
     if (cur.alwaysAllowedFormSites.includes(h)) return cur;
     return this.write({ ...cur, alwaysAllowedFormSites: [...cur.alwaysAllowedFormSites, h] });
   }
 
   async removeSite(host: string, form = false): Promise<BrowserPreferences> {
-    const cur = await this.read();
+    const cur = await this.load();
     if (form) {
       const f = foldHost(String(host));
       return this.write({ ...cur, alwaysAllowedFormSites: cur.alwaysAllowedFormSites.filter((s) => s !== f) });
@@ -131,10 +131,7 @@ export class BrowserSettings {
     this.cache = clean;
     // Serialize writes so a slow earlier write can never land after a later one.
     this.writing = this.writing.catch(() => undefined).then(async () => {
-      await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.${Date.now()}.tmp`;
-      await fs.promises.writeFile(tmp, JSON.stringify(clean, null, 2), 'utf8');
-      await fs.promises.rename(tmp, this.file);
+      await atomicWrite(this.file, JSON.stringify(clean, null, 2));
     });
     await this.writing;
     return clean;

@@ -72,7 +72,9 @@ describe.each(['personal', 'project'] as const)('links and nested repositories (
     expect(read(ra, 'cloned/inside.txt')).toBe('inside\n');
     // and it is written down for a screen to say
     const left = (await x.A.svc.sharedProject(ra)!.status()).leftOut.map((l) => `${l.why} ${l.path}`).sort();
-    expect(left).toEqual(['link docs/deep-link', 'link shortcut', 'link was-dir', 'link was-file.txt', 'repository cloned', 'repository docs/empty-repo']);
+    expect(left.filter((l) => !l.startsWith('blocked '))).toEqual(['link docs/deep-link', 'link shortcut', 'link was-dir', 'link was-file.txt', 'repository cloned', 'repository docs/empty-repo']);
+    // what the other device sent for those names is in the same list, as waiting
+    expect(left).toContain('blocked was-dir/new-on-b.txt');
     // the shortcut goes away: what was held back for it arrives, and is not taken for deleted
     fs.rmSync(path.join(ra, 'was-dir'));
     await settle(x, () => read(ra, 'was-dir/new-on-b.txt') === 'n\n');

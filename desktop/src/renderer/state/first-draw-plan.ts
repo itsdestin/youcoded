@@ -1,23 +1,15 @@
-// Which timeline entries a conversation draws on its FIRST mount, and a guess at the height of
-// the rest (freeze hunt 2026-10-22, item 3).
+// Which entries a conversation draws on first mount, and estimated heights for the rest, which
+// start folded (use-entry-folding.ts): drawing a full page for every open session takes seconds.
 //
-// WHY: a conversation opened with a full page (30 turns) used to draw every entry in the first
-// commit, for every open session including ones nobody has looked at (hundreds of ms to seconds each,
-// back to back at startup). Only the entries near the bottom can be seen. The rest start FOLDED
-// (use-entry-folding.ts): a blank spacer of an estimated height, drawn when the reader scrolls near.
-//
-// WHY THIS CANNOT JUMP, in one place so a reviewer can check it:
-//  - the bottom is pinned: ChatView re-pins to the bottom whenever the content height changes while
-//    stuck (its ResizeObserver), before the next paint, so the newest message never moves;
-//  - while the reader is scrolled up, use-entry-folding.ts puts the entry they are looking at back in
-//    place when a spacer above is replaced by its real body (the browser's own scroll anchoring usually
-//    does it first; the explicit correction covers browsers without it);
-//  - entries are drawn ~1,500 px BEFORE they can be seen (FOLD_ROOT_MARGIN), so a wrong estimate is
-//    corrected off screen. Guarded in real layout by the first-draw-stability journey (desktop/tests/journeys/, run by verify.sh; numbers via desktop/scripts/first-draw-scroll-probe.mjs).
+// Why this cannot jump:
+//  - ChatView re-pins the bottom whenever content height changes while stuck;
+//  - scrolled up, use-entry-folding.ts keeps the entry being read in place when a spacer is replaced;
+//  - entries are drawn ~1,500px before they show (FOLD_ROOT_MARGIN), so a bad estimate is corrected
+//    off screen. Guarded by the first-draw-stability journey (desktop/tests/journeys/).
 import type { AssistantTurn, TimelineEntry } from './chat-types';
 import { HISTORY_EXPAND_PROMPT_ID, shouldRenderAssistantTurn } from './chat-types';
 
-/** Below this many entries a conversation is drawn whole, as before: it is cheap, and not worth guessing. */
+/** Below this many entries a conversation is drawn whole. */
 export const FIRST_DRAW_MIN_ENTRIES = 16;
 /** Draw at least this many pixels of newest entries (a tall window plus the 1,500 px fold margin)... */
 export const FIRST_DRAW_PX = 3000;
@@ -43,7 +35,7 @@ export function timelineEntryKey(entry: TimelineEntry): string | null {
 
 const lines = (text: string, perLine = 85) => text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
 
-/** A rough height in px. Wrong by tens of percent is fine (see the header); never below a plain row. */
+/** A rough height in px; wrong by tens of percent is fine. */
 export function estimateEntryHeight(entry: TimelineEntry, turn: AssistantTurn | undefined): number {
   switch (entry.kind) {
     case 'user': return 40 + 22 * lines(entry.message.content ?? '', 70) + (entry.message.attachments?.length ? 110 : 0);
@@ -69,9 +61,8 @@ function mayStartFolded(entry: TimelineEntry): boolean {
 }
 
 /**
- * The entries to start folded, as [key, estimated height] pairs, or undefined to draw everything.
- * Walks from the newest entry back until enough have been kept to fill a window plus the fold margin.
- * `liveTurnId` (the turn being written now) is always kept, as is anything that is not finished history.
+ * The entries to start folded as [key, estimated height], or undefined to draw everything.
+ * `liveTurnId` and anything unfinished is always kept.
  */
 export function planFirstDraw(
   timeline: readonly TimelineEntry[],

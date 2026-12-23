@@ -1,7 +1,5 @@
-// The shape of artifacts:list-folder — one folder of a project, one page at a
-// time. The desktop answers it from disk (main/artifacts/folder-listing.ts);
-// the workbench and the renderer tests answer it from a flat list of records
-// with folderPageFromRecords below, so all three agree on order and paging.
+// The shape of artifacts:list-folder: one folder of a project, one page at a time. main/artifacts/folder-listing.ts
+// answers it from disk; the workbench and renderer tests use folderPageFromRecords below. All must agree on order and paging.
 import type { ArtifactRecord } from './types';
 
 export type FolderSort = 'name' | 'recent';
@@ -52,10 +50,9 @@ export const FOLDER_SAMPLE_FILES = 3;
 const nameOf = (r: ArtifactRecord) => r.path.split('/').pop() ?? r.path;
 
 /**
- * Answer a list-folder request from a flat list of project-relative records —
- * for the workbench and tests, which have no disk. Mirrors folder-listing.ts:
- * files first (by name, or newest first), then subfolders by name, each
- * counting its DIRECT entries; a folder with nothing under it is not-found.
+ * list-folder answered from a flat list of project-relative records, for the workbench and tests. Mirrors
+ * folder-listing.ts: files first (by name, or newest), then subfolders by name counting DIRECT entries;
+ * a folder with nothing under it is not-found.
  */
 export function folderPageFromRecords(
   records: readonly ArtifactRecord[],

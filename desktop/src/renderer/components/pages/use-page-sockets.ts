@@ -3,12 +3,10 @@ import type { PagesBridge } from '../../../shared/pages-types';
 import { createPageSocketHub } from './page-socket-host';
 import { createPageVideoHub, type VideoHostDeps } from './page-video-host';
 
-/** Listens for a page's live-socket messages while its frame is running.
- *  `docKey` is the document the frame was built from: a new document (or the
- *  frame going away — `active` false) ends this effect, and ending it
- *  disposes the hub, which closes every socket that frame opened. WHY the
- *  `e.source` check: every sandboxed frame in the app has origin 'null', so
- *  only the window that IS this page's frame may speak for it. */
+/**
+ * A running page frame's live sockets. A new document or a gone frame disposes the hub, closing
+ * its sockets. `e.source` check: every sandboxed frame has origin 'null'.
+ */
 export function usePageSockets(
   frameRef: RefObject<HTMLIFrameElement | null>,
   pageId: string | null,
@@ -22,15 +20,12 @@ export function usePageSockets(
       pageId, bridge,
       post: (message) => { try { frameRef.current?.contentWindow?.postMessage(message, '*'); } catch { /* the frame went away */ } },
     });
-    // Camera video for the same frame instance (page-video-host.ts): it ends with
-    // the hub, so a frame going away stops its videos exactly as it closes its sockets.
+    // Video for the same frame ends with the hub.
     const video = createPageVideoHub({
       pageId, frame: hub.frame, bridge,
-      // The workbench's fake backend may bring a pretend peer and frame source (no real camera there);
-      // the real bridges never set this.
+      // Test stand-ins only.
       deps: bridge()?.videoPlayback as Partial<VideoHostDeps> | undefined,
-      // WHY a boolean: postMessage to a frame that is gone does nothing and does not throw; the video
-      // hub needs to know, to close the picture it was about to hand over.
+      // The video hub needs to know the frame is gone, to close what it was about to hand over.
       post: (message, transfer) => {
         const w = frameRef.current?.contentWindow;
         if (!w) return false;

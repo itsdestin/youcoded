@@ -1,7 +1,4 @@
-// Pins the enforcement half of the D5 boundary against a REAL filesystem —
-// especially the symlink cases, which no string-level check can cover: a link
-// inside the project root pointing at ~/.ssh/config (or .git/) must be caught
-// by resolving FIRST and policy-checking the resolution.
+// The write boundary on a real filesystem, especially symlinks: resolve FIRST, then policy-check.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -128,27 +125,15 @@ describe('authorizeArtifactRead', () => {
     expect(res).toMatchObject({ ok: false, error: 'protected-path' });
   });
 
-  // A relative absolutePath is a corrupt sidecar record (pre-2026-08-12
-  // resolveTrackedPath wrote them). realpath()/fs.access()/File() resolve it
-  // against the PROCESS cwd, not the project root, so it can silently address a
-  // file outside the project. Refuse before resolution rather than guessing.
+  // A relative absolutePath is a corrupt record that resolves against the process cwd: refuse it.
 
-  // NOTE the deliberate choice of 'package.json': it EXISTS relative to the
-  // vitest cwd (youcoded/desktop). Before the guard, realpath resolves it and
-  // the call returns ok:true pointing at a file outside the notional project —
-  // exactly the wrong-file read this guard closes. A non-existent relative path
-  // would return orphan both before and after, so the test could never fail
-  // first and would prove nothing.
+  // 'package.json' on purpose: it exists under the vitest cwd, so without the guard this returns ok:true.
   it('read: refuses a relative path instead of resolving it against process cwd', async () => {
     const res = await authorizeArtifactRead('/some/project', 'package.json', false);
     expect(res).toEqual({ ok: false, orphan: true });
   });
 
-  // Behavior PIN, not a fix: a Windows-drive record already orphans on POSIX
-  // (realpath ENOENT) and is already accepted on Windows (path.isAbsolute is
-  // true there). Same expectation on both platforms, before and after. It exists
-  // so a future "simplification" of isAbsoluteRecorded to a hand-rolled
-  // startsWith('/') cannot silently break cross-device records on Windows.
+  // Keeps isAbsoluteRecorded from becoming startsWith('/'), which would break Windows drive records.
   it('read: a Windows-drive path orphans on POSIX and is accepted on Windows', async () => {
     const res = await authorizeArtifactRead('/some/project', 'C:/Users/desti/notes.md', false);
     expect(res).toEqual({ ok: false, orphan: true });
@@ -162,10 +147,8 @@ describe('authorizeArtifactRead', () => {
   });
 });
 
-// Records the agent wrote through `../` hold a RELATIVE absolutePath. They are
-// trusted only inside a project folder strictly below home and outside the
-// deny lists — the sidecar lives in the project, so a copied folder can carry a
-// planted record.
+// `../` records are trusted only inside a project folder strictly below home, outside the deny lists: a
+// copied folder can carry a planted record.
 describe('judgeRelativeRecord', () => {
   let home: string;      // a stand-in home folder
   let proj: string;      // a project below it
@@ -196,12 +179,9 @@ describe('judgeRelativeRecord', () => {
     expect(await judgeRelativeRecord(proj, rel(target), [notes], home)).toEqual({ ok: false, reason: 'outside-projects' });
   });
 
-  // THE reviewer's scenario (2026-09-23, F1): the home folder itself is a saved
-  // folder, as it is on Destin's machine. It must vouch for nothing — and every
-  // credential below stays refused even so.
+  // The home folder saved as a project must vouch for nothing.
   it('a saved home folder, an ancestor of home, or a filesystem root vouches for nothing — and says so truthfully', async () => {
-    // Refused by design, but the file IS inside a saved folder, so "outside
-    // your project folders" would be false (re-review C1).
+    // Refused by design, but it is inside a saved folder, so the reason must not say "outside".
     const plain = await put(path.join(home, 'Documents', 'todo.md'));
     for (const saved of [home, path.dirname(home), path.parse(home).root]) {
       expect(await judgeRelativeRecord(proj, rel(plain), [saved], home), saved).toEqual({ ok: false, reason: 'not-in-home-project' });

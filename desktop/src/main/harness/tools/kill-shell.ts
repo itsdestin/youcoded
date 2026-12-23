@@ -1,6 +1,5 @@
-// KillShell (G-1, spec §4.3): stop a background command and everything it
-// launched. Its result IS the notice — the host sends no finished notice for
-// a run the model stopped itself (see NativeSessionHost.onShellExit).
+// KillShell: stop a background command and everything it launched. Its result IS
+// the notice; the host sends no finished notice (NativeSessionHost.onShellExit).
 import { z } from 'zod';
 import { defineTool } from './registry';
 import { formatElapsed, stateText, restoredStateText } from '../shell-registry';
@@ -11,26 +10,25 @@ export const KillShellTool = defineTool({
   shortDescription: 'Stop a background command by shell id.',
   inputSchema: z.object({
     shell_id: z.string().describe('The shell id from Bash (sh-…).'),
-  }).strict(), // .strict(): an unknown parameter is an error the model can fix (ledger D-2)
+  }).strict(), // .strict(): an unknown parameter is an error the model can fix
   moreHint: 'the full output is in the log file named in the result — Read it',
   permissionSubject: () => undefined,
   async execute(args, ctx) {
     const reg = ctx.shells;
-    // WHY (card #220): right after a chat reopens the saved list may still be loading; wait for it.
+    // Right after a chat reopens the saved list may still be loading.
     await reg?.restoreReady;
     const run = reg?.get(args.shell_id);
-    // WHY (card #220): a command from before an app restart is not in `get()` but is a
-    // real command — say its true state, and stop it if it is verifiably still alive.
+    // A command from before a restart is not in get(): report its true state and
+    // stop it if verifiably alive.
     const old = !run ? reg?.getRestored(args.shell_id) : undefined;
     if (reg && old) {
-      // WHY its own wording (card #220): a command we only know may still be alive must not read
-      // "is not running" — the model would take that as "done". It is never signalled either.
+      // "May be running" must not read "is not running" (model takes that as done).
+      // It is never signalled.
       if (old.maybeStillRunning) return { text: `${old.shellId} cannot be stopped from here — ${restoredStateText(old)}.`, isError: true };
       if (old.status !== 'running') return { text: `${old.shellId} is not running — ${restoredStateText(old)}.`, isError: true };
       const res = await reg.kill(old.shellId, 'assistant');
       const after = reg.getRestored(old.shellId);
-      // WHY check the result: the registry refuses (ok: false) when it cannot prove the process
-      // is still the same one; saying "Stopped" then would be a lie, so report the true state.
+      // The registry refuses when it cannot prove it is the same process: report that.
       if (!res.ok) return { text: `${old.shellId} ${after && after.status !== 'running' ? 'is not running' : 'could not be stopped'} — ${restoredStateText(after ?? old)}.`, isError: true };
       const head = after && after.status !== 'running'
         ? `Stopped ${old.shellId} (was: ${old.command}).`
@@ -50,9 +48,7 @@ export const KillShellTool = defineTool({
     await reg.kill(run.shellId, 'assistant');
     const elapsed = formatElapsed((run.endedAt ?? Date.now()) - run.startedAt);
     const tail = reg.tailText(run, 20).trim() || '(no output)';
-    // Never open with "Stopped" for a process that is demonstrably still
-    // alive — an earlier draft said "Stopped X" and then, one sentence later,
-    // that it had not stopped. Two headline verbs, one true in each case.
+    // Never open with "Stopped" for a process that is still alive.
     const head = run.status === 'running'
       ? `Sent the stop signal to ${run.shellId} (was: ${run.command}), but it had not exited after 5 s — it should be gone shortly.`
       : `Stopped ${run.shellId} after ${elapsed} (was: ${run.command}).`;

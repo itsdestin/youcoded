@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { checkShareable, cannotShareWhy, outsideHomeRefusal } from '../../../src/main/mesh/files/share-guard';
 import { CANNOT_SHARE_WHY, headBody, infoBody, parseHeadBody, parseInfoBody } from '../../../src/main/mesh/files/fetch-wire';
 import { encode, decode } from '../../../src/main/mesh/crypto/cbor';
-import { hasMeshMarker, hasOriginRemote, isOlderSyncHistory, overlapsMeshRoot, setMeshRoot, writeMeshMarker } from '../../../src/main/mesh/files/mesh-roots';
+import { hasMeshMarker, hasOriginRemote, overlapsMeshRoot, setMeshRoot, writeMeshMarker } from '../../../src/main/mesh/files/mesh-roots';
 import { ManagedRoots } from '../../../src/main/sync-spaces/managed-roots';
 import { surveyFolder } from '../../../src/main/mesh/files/survey';
 import { ensureYoucodedExcluded } from '../../../src/main/mesh/files/git-exclude';
@@ -101,10 +101,10 @@ describe('mesh\'s own hidden history is told from the older sync\'s by a positiv
     const root = fs.realpathSync(tmp('mk-'));
     expect(await hasMeshMarker(root)).toBe(false); await writeMeshMarker(root); expect(await hasMeshMarker(root)).toBe(true);
     expect(fs.readdirSync(path.join(root, '.youcoded'))).toEqual(['mesh-files']);                      // only mesh's own part of the hidden folder
-    expect(await isOlderSyncHistory(root)).toBe(false);
+    expect(await hasOriginRemote(root)).toBe(false);
     fs.mkdirSync(path.join(root, '.youcoded', 'sync.git'), { recursive: true });
     fs.writeFileSync(path.join(root, '.youcoded', 'sync.git', 'config'), '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://example.invalid/x.git\n');
-    expect(await hasOriginRemote(root)).toBe(true); expect(await isOlderSyncHistory(root)).toBe(true);
+    expect(await hasOriginRemote(root)).toBe(true);
     const a = path.join(root, 'a'); setMeshRoot(a, true);
     try { expect([a, path.join(a, 'in'), root, path.join(root, 'b')].map(overlapsMeshRoot)).toEqual([true, true, true, false]); } finally { setMeshRoot(a, false); }
     expect(overlapsMeshRoot(a)).toBe(false);

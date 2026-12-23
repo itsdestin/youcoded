@@ -1,6 +1,4 @@
-// Pins the split-GGUF id rules. A split set is ONE model addressed through part
-// 00001; the 2026-08-27 bug was the picker offering parts 2..4 as their own
-// models, each of which 500'd on selection.
+// Split-GGUF ids: a split set is ONE model addressed through part 00001; parts 2+ fail if offered as models.
 import { describe, it, expect } from 'vitest';
 import { isFollowerPart, stripSplitSuffix } from '../src/shared/gguf-split';
 

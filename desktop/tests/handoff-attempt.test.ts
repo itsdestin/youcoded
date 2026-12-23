@@ -171,13 +171,15 @@ describe('handoff attempt admission', () => {
   it('keeps saved-copy distinct from confirmed and refuses missing create parameters', async () => {
     const s = setup();
     s.confirm.mockResolvedValue({ status: 'incomplete', reason: 'receipt absent' } as never);
-    const a = s.attempts.begin(owner, 'conversation', 'native');
-    expect((await s.attempts.wait(owner, a.id)).status).toBe('incomplete');
+    const bare = s.attempts.begin(owner, 'conversation', 'native');
+    await s.attempts.wait(owner, bare.id);
+    expect(await s.attempts.savedCopy(owner, bare.id, true)).toMatchObject({ status: 'incomplete', cause: 'create parameters missing' });
     expect(s.start).not.toHaveBeenCalled();
-    s.attempts.setCreateParams(owner, a.id, { model: 'later' });
-    expect(() => s.attempts.setCreateParams(owner, a.id, { model: 'overwrite' })).toThrow();
+    s.attempts.cancel(owner, bare.id);
+    const a = s.attempts.begin(owner, 'conversation', 'native', { model: 'chosen' });
+    expect((await s.attempts.wait(owner, a.id)).status).toBe('incomplete');
     expect(await s.attempts.savedCopy(owner, a.id, true)).toMatchObject({ status: 'admitted', source: 'saved-copy' });
-    expect(s.start.mock.calls[0]?.[4]).toEqual({ model: 'later' });
+    expect(s.start.mock.calls[0]?.[4]).toEqual({ model: 'chosen' });
   });
   it('removes an optimistic hold when strict acquire has no hub response', async () => {
     const s = setup(); s.acquire.mockResolvedValueOnce(null as never);

@@ -1,8 +1,6 @@
-// Terminal flow control, renderer half (terminal-feeder.ts).
-// What must hold: every character written is acknowledged exactly once after xterm parses it; a visible
-// terminal is written through with no delay and no reordering; a hidden terminal passes a burst, then
-// only HIDDEN_RATE per second, and loses nothing; becoming visible writes the backlog at once; dispose
-// releases whatever is still owed; where there is no upstream brake nothing is held back.
+// Terminal flow control, renderer half: every character acked exactly once after parsing;
+// visible terminals written through; hidden ones pass a burst then HIDDEN_RATE per second
+// and lose nothing; no upstream brake means nothing is held.
 import { describe, it, expect } from 'vitest';
 import { createTerminalFeeder, HIDDEN_BURST, HIDDEN_RATE, HIDDEN_QUEUE_MAX, DOC_HIDDEN_CAP } from '../src/renderer/hooks/terminal-feeder';
 

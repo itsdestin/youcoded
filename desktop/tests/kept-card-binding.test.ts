@@ -1,7 +1,5 @@
-// A kept permission card may answer the menu on screen only if that menu's own
-// prompt shows THIS call. Real layouts come from Claude Code 2.1.281 captures
-// (tests/fixtures/plan-menu/cc-2.1.281-prompt-*.json, app-screen-*); the cases
-// marked ASSUMED rest on layouts that could not be triggered on 2.1.281.
+// A kept permission card may answer the on-screen menu only if that menu shows THIS call. Layouts come from Claude
+// Code 2.1.281 captures; cases marked ASSUMED could not be triggered there.
 import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';

@@ -3,23 +3,16 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
-// Card #15(a). yc-early.js is the first script in every Office editor page. It reaches into
-// classes the editor publishes (sdkjs) and swaps a few methods. Nothing pinned that the swaps
-// became what they are meant to be, or that every OTHER editor feature stayed exactly as sdkjs
-// made it. It is loaded here, as the page would, against stand-ins for the editor's classes.
-// WHY skipped when absent: office-addon/ is the checksum-pinned bundle scripts/fetch-office.mjs
-// downloads (gitignored, never committed), the same way the x2t tests skip without it. CI fetches
-// it with --required (desktop-test-build.yml), so the checks run there.
+// yc-early.js runs first in every Office editor page and swaps methods on sdkjs classes: pins that
+// the swaps happen and every other feature stays as sdkjs made it, against stand-in classes.
+// Skipped without office-addon/ (gitignored; scripts/fetch-office.mjs downloads it, CI with --required).
 const SCRIPT = path.join(__dirname, '../../office-addon/editors/yc-early.js');
 const HAS_ADDON = fs.existsSync(SCRIPT);
 const SOURCE = HAS_ADDON ? fs.readFileSync(SCRIPT, 'utf8') : '';
 const describeAddon = describe.skipIf(!HAS_ADDON);
 
-// WHY a guard besides the skip: a skipped file reports green, so if a CI job's fetch step ever
-// stopped working, these checks would vanish without a red mark. The two jobs that fetch the
-// bundle with --required (desktop-test-build.yml, desktop-release.yml) set YC_OFFICE_ADDON_REQUIRED=1
-// on their test step, which turns "bundle missing" into a failure. Left unset everywhere else
-// (a dev machine, the PR job that does not fetch it) so those still skip cleanly.
+// A skip reports green, so jobs that fetch the bundle set YC_OFFICE_ADDON_REQUIRED=1, turning a
+// missing bundle into a failure.
 describe('yc-early.js: the add-on bundle is present where the job fetched it', () => {
   it('has the bundle when the job says it must', () => {
     if (process.env.YC_OFFICE_ADDON_REQUIRED === '1') expect(HAS_ADDON).toBe(true);

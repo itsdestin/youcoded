@@ -1,16 +1,7 @@
-// The ONE place that decides what a failed local-model load MEANS and whether trying again can help
-// (card #333, round 3).
-//
-// WHY this exists: when the engine could not read a model (Qwen4's "unknown pre-tokenizer type"), the router
-// answered every request with HTTP 500 "model name=X failed to load" - and three layers each retried it as if it
-// were a passing server hiccup (the AI SDK's own retries, then the harness's step ladder, each retry restarting
-// the loading bar). A file the engine cannot read does not become readable by asking again.
-//
-// The router's 500 carries no reason; the reason is in the engine's own output (one line, written just before the
-// router answers). So there are two inputs: that line (`engineLoadReason`) and the router's message. Rules match
-// the engine's real sentences, captured from the pinned build (b10665) - see tests/load-failure.test.ts, which
-// carries them verbatim. Anything unrecognised is 'unknown': shown in the engine's own words, never retried
-// automatically, and never given an invented cause (docs/error-message-standards.md).
+// The ONE place that decides what a failed local-model load MEANS and whether retrying can help. The router's
+// HTTP 500 "failed to load" carries no reason; it is in the engine's output (`engineLoadReason`). Rules match
+// the engine's real sentences (tests/load-failure.test.ts). Unrecognised is 'unknown': shown verbatim, never
+// retried automatically, never given an invented cause.
 
 type LoadFailureKind =
   /** The file or engine can never do this as it is: unreadable, wrong, damaged, missing, unsupported. Never retried. */
@@ -83,10 +74,8 @@ const GENERIC = [
   /operator\(\)/i,
 ];
 
-/** The engine's own sentence about why `modelId` failed to load, from its recent output, or '' when it said none.
- *  The reason is an error line written just before the router's "instance name=<id> exited" line; the first
- *  line there that is not a generic "failed to load" wrapper is the reason (it is the most specific: the
- *  gguf / vocabulary / tensor / allocation step that actually failed). */
+/** Why `modelId` failed to load, or ''. The reason is the first non-generic error line before the
+ *  router's "instance name=<id> exited" (the most specific one). */
 export function engineLoadReason(output: string, modelId: string): string {
   const lines = output.split(/\r?\n/);
   let end = -1;

@@ -3,15 +3,8 @@ import { unavailableReason, type AvailabilityData } from '../src/renderer/compon
 import type { ModelChoice } from '../src/renderer/components/model/ModelPicker';
 import type { ClaudeAccountStatus } from '../src/shared/claude-account-types';
 
-// THE BUG, pinned (2026-09-09). Destin: "it says my claude code models are
-// unavailable in the model switcher because I'm not signed in, but I definitely
-// am signed in and I can still use Opus fine when it's the pre-filled default."
-//
-// Cause: this file's Claude branch read the SETUP WIZARD's saved notes, and on
-// every launch after the first main answers that call with a bare
-// `{currentStep:'COMPLETE'}` — no auth fields at all. The menu read the blank as
-// "signed out". It now reads Claude Code's own live answer, and these tests pin
-// the part that must never regress: only a DEFINITE no greys anything out.
+// Claude models grey out only on a DEFINITE "not signed in" from Claude Code's live answer. The setup wizard's saved
+// state answers a bare {currentStep:'COMPLETE'} after first launch and must not be read as signed out.
 
 const OPUS: ModelChoice = { runtime: 'claude', alias: 'opus[1m]' };
 
@@ -60,5 +53,23 @@ describe('the model menu and Claude Code', () => {
       claudeStatus: { state: 'signed-out' },
     };
     expect(unavailableReason(other, d)).toBeNull();
+  });
+});
+
+describe('Antigravity rows', () => {
+  const rows = (ids: string[], status = 'ready') => ids.map((id) => ({ id, providerId: 'antigravity', label: id, agy: { status } }));
+  const d = (catalog: AvailabilityData['catalog']): AvailabilityData => ({ providers: [], catalog, claudeStatus: null });
+  it('a model agy no longer lists is "No longer available", like a retired Claude alias', () => {
+    expect(unavailableReason({ runtime: 'antigravity', modelId: 'gone' }, d(rows(['a', 'b'])))).toBe('No longer available');
+  });
+  it('a listed model, the default (no id), and an unknown list (stand-in row) stay pickable', () => {
+    expect(unavailableReason({ runtime: 'antigravity', modelId: 'a' }, d(rows(['a', 'b'])))).toBeNull();
+    expect(unavailableReason({ runtime: 'antigravity' }, d(rows(['a'])))).toBeNull();
+    const stand = [{ id: '', providerId: 'antigravity', label: 'Antigravity', agy: { status: 'unknown', placeholder: true } }];
+    expect(unavailableReason({ runtime: 'antigravity', modelId: 'a' }, d(stand))).toBeNull();
+    expect(unavailableReason({ runtime: 'antigravity', modelId: 'a' }, d([]))).toBeNull();
+  });
+  it('a signed-out status is reported first', () => {
+    expect(unavailableReason({ runtime: 'antigravity', modelId: 'gone' }, d(rows(['a'], 'signed-out')))).toBe('Sign in to use');
   });
 });

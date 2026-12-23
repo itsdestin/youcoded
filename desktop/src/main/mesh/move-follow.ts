@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { ensureDir, readFileIfExists, writeFileDurable } from './fs-durable';
 import type { MoveHostApp, UnsentMessage } from './move-bridge';
+import { type MeshChatKind } from '../../shared/mesh-chat-kind';
 
 export interface HandOverDeps {
   /** `<mesh dir>/handover` */
@@ -206,7 +207,7 @@ export class HandOver {
 export interface StartDeps {
   app: () => MoveHostApp | null;
   /** What the chat names: project folder, kind, last model (from the chat's own facts). null = the chat is not known. */
-  factsOf(chat: string): Promise<{ cwd: string | null; runtime: string; model: string | null; provider: string | null } | null>;
+  factsOf(chat: string): Promise<{ cwd: string | null; runtime: MeshChatKind; model: string | null; provider: string | null } | null>;
   /** The id the transcript was placed under (a fresh one when it was placed beside an older file). */
   sessionIdOf(chat: string): string;
   /** Does the control log STILL name this device as running the chat? Read fresh. False when it cannot be read. */
@@ -222,7 +223,7 @@ export interface StartDeps {
    * home folder, never a fresh empty chat). `talkOnly`: start without the project. `note`: text for the assistant's instructions for this start. `after`: the control entry to write once the session is up.
    * Absent = every start is ordinary (the old behaviour).
    */
-  talk?(chat: string, f: { cwd: string | null; runtime: string }): Promise<{ refuse: true } | { talkOnly: boolean; note?: string; after?: () => Promise<void> }>;
+  talk?(chat: string, f: { cwd: string | null; runtime: MeshChatKind }): Promise<{ refuse: true } | { talkOnly: boolean; note?: string; after?: () => Promise<void> }>;
 }
 const START_LIMIT_MS = 60_000;
 /** WHY the entry is the REAL start (not a time-limited copy): a start that outlives its limit is still running, and a second open must join it, never begin another (two sessions writing one chat). Each caller applies its own limit. */

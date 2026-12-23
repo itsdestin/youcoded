@@ -1,18 +1,7 @@
-// Marketplace fixture for the UI Workbench — a SAMPLE of the real registries, not
-// the catalogue. Regenerate with the script in the header of
+// A SAMPLE of the real registries (featured ids, two plugins per category, one deprecated and one
+// integration-only entry for the filter path, seven themes), in the shapes main returns over IPC
+// (`theme.marketplace.list` adds `installed`). Regenerate with the script in
 // scripts/ui-review/README.md (youcoded-dev) when card shapes change.
-//
-// WHY: Marketplace, Library, the plugin detail overlay and the skills drawer all
-// rendered EMPTY in the workbench (the mock answered every registry channel with
-// []), so none of them could be reviewed in the six themes — the 2026-08-25 UI
-// audit had to fall back to a real Electron instance for one theme. Source:
-// wecoded-marketplace/index.json + featured.json, wecoded-themes/registry/
-// theme-registry.json, sampled 2026-08-25: every featured hero/rail id, two
-// plugins per category, one deprecated and one integration-only entry (so the
-// context's filter path runs), all seven themes (three marked installed).
-//
-// Shapes mirror what main returns over IPC today (index entries pass through
-// `skills.listMarketplace` unchanged; `theme.marketplace.list` adds `installed`).
 /* eslint-disable */
 export const MARKETPLACE_PLUGINS = [
   {
@@ -1180,8 +1169,7 @@ export const INSTALLED_SKILLS = [
     "installedAt": "2026-08-01T12:00:00Z"
   },
   {
-    // Plugin off-switch: installed, then listed as unsafe by the marketplace server. Not bundled
-    // (bundled plugins cannot be removed), not in MARKETPLACE_PLUGINS (a blocked plugin is not listed in the store).
+    // Installed, then listed as unsafe by the server. Not bundled, and not in MARKETPLACE_PLUGINS.
     "id": "tab-tidy",
     "displayName": "Tab Tidy",
     "description": "Closes the browser tabs you are done with and keeps a short list of what you had open.",
@@ -1405,7 +1393,7 @@ export const FEATURED = {
   ],
   "rails": [
     {
-      "title": "Destin's picks",
+      "title": "Editor's Choice",
       "description": "What I'm using this week.",
       "slugs": [
         "civic-report",

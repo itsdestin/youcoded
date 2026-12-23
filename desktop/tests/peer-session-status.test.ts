@@ -1,17 +1,6 @@
-// ---------------------------------------------------------------------------
-// INVARIANT: the "sessions in other windows" rows are coloured from main's
-// cross-window attention SUMMARY (which carries the derived dot colour itself,
-// green included) and fall back to status:data's attentionMap (which carries
-// "needs attention" states only, so it can never say green) — never the other
-// way round, and never over a session THIS window owns.
-//
-// Why this is a test and not a comment: before the summary was wired in, a peer
-// window's working session was indistinguishable from an idle one, and the
-// obvious patch ("fill in ids we have no colour for") silently does nothing —
-// App dispatches ATTENTION_STATE_CHANGED for every attentionMap entry, peer
-// sessions included, so those ids ALREADY have a (staler, red/amber-only)
-// colour by the time the peer pass runs.
-// ---------------------------------------------------------------------------
+// Other windows' session rows are coloured from main's attention SUMMARY (includes green), falling
+// back to attentionMap (needs-attention only), and never for a session THIS window owns. Peer ids
+// already hold an attentionMap colour, so "fill only the uncoloured ids" would do nothing.
 import { describe, it, expect } from 'vitest';
 import { mergePeerSessionStatuses } from '../src/renderer/hooks/useSessionAttention';
 import type { SessionStatusColor } from '../src/renderer/components/StatusDot';

@@ -27,16 +27,12 @@ describe('detectSnapEdge', () => {
 });
 
 describe('dockReducer', () => {
-  // Destin 2026-07-17: dropping him on an edge IS putting him away. Peek used
-  // to be reachable only by docking and then waiting out an 8s idle timer,
-  // which made it something that happened TO you rather than something you did.
+  // Dropping him on an edge IS putting him away: no idle timer.
   it('drag-release on an edge peeks immediately — no idle timer', () => {
     expect(dockReducer(FREE_DOCK, { type: 'drag-release', snapEdge: 'bottom' }))
       .toEqual({ mode: 'peeking', edge: 'bottom' });
   });
-  // Destin 2026-07-17: peek now engages LIVE, mid-drag — dragging against an
-  // edge snaps him into peek while you're still holding him (moveMascot fires
-  // drag-peek), and sliding along the edge just re-affirms the same edge.
+  // Peek engages mid-drag, and sliding along the edge re-affirms it.
   it('drag-peek engages peek while the drag is still in progress', () => {
     expect(dockReducer(FREE_DOCK, { type: 'drag-peek', edge: 'right' }))
       .toEqual({ mode: 'peeking', edge: 'right' });

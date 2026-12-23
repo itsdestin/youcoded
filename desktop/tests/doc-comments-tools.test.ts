@@ -1,17 +1,7 @@
-// Pins T8 of the doc-comments build (docs/active/specs/2026-09-26-doc-
-// comments-build-design.md §5, §5.2a): the six native harness tools
-// (ReadFileComments/ReplyToComment/ResolveComment/ReopenComment/AddComment/
-// MoveComment) — that they dispatch correctly to the plain-text sidecar
-// store vs. the Word/Excel native readers/writers by file extension (the
-// SAME nativeFormatFor decision doc-comments-dispatch.ts's own header says
-// every caller must share); that every mutation's `path` is containment-
-// checked identically to the IPC surface (review 3, F1's own mandate — "T8...
-// each add the same shape of test at their own surface"), including a
-// symlink-inside-the-project escape; that the chosen §5.2a permissionSubject
-// (option 1, Destin "fine w A") actually changes how decidePermission()
-// routes a call; and that a comment never previously `list()`-ed in THIS
-// process is still reachable by `{path, commentId, ...}` alone (no warm
-// per-process cache the way the mock renderer store had one).
+// The six native harness comment tools (design §5, §5.2a): dispatch to sidecar or Word/Excel by extension
+// (the shared nativeFormatFor decision), every mutating `path` containment-checked like the IPC surface
+// (symlink escape included), permissionSubject changing how decidePermission() routes, and a comment never
+// list()-ed in this process still reachable by `{path, commentId}`.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -121,9 +111,7 @@ describe('dispatch by extension — Word/Excel targets route through the native 
     const cellSelector: CommentSelector = { kind: 'cell', selector: { type: 'CellSelector', cell: 'A1', sheet: 'Q3' } as CellSelector };
     const added = await AddCommentTool.execute({ path: 'reports/q3.xlsx', selector: cellSelector, text: 'assistant note' }, ctx);
     expect(added.isError).toBeFalsy();
-    // §4.2's GUID-embedding id scheme (design review 1, F1): `xt-{sheetId}-
-    // {cell}-{GUID}`, not the retired legacy-Notes positional `x-{sheetId}-
-    // {cell}` shape.
+    // The id scheme embeds a GUID: `xt-{sheetId}-{cell}-{GUID}`.
     expect(added.text).toMatch(/id: xt-/);
 
     const listed = await ReadFileCommentsTool.execute({ path: 'reports/q3.xlsx' }, ctx);
@@ -131,12 +119,8 @@ describe('dispatch by extension — Word/Excel targets route through the native 
     expect(listed.text).toContain('assistant note');
   });
 
-  // Code review 2026-09-27, desktop F1: MoveCommentTool used to always echo
-  // back `args.commentId` — the OLD id — even for an xlsx move, whose fresh
-  // id it never read off `moveNativeXlsxComment`'s own return value. A
-  // follow-up ReplyToComment/ResolveComment reusing that stale id then always
-  // paid for the full-workbook fallback scan the fresh-id fix exists to
-  // avoid. This pins that the tool's success text now states the NEW id.
+  // MoveComment on xlsx mints a fresh id; echoing the old one would make follow-up calls pay for a
+  // full-workbook fallback scan.
   it('MoveComment on a .xlsx target states the fresh id in its success text (F1 fix)', async () => {
     await fs.promises.mkdir(path.join(root, 'reports'), { recursive: true });
     await fs.promises.copyFile(path.join(FIXTURES_DIR, 'q3-sales-by-rep.xlsx'), path.join(root, 'reports', 'q3-move.xlsx'));
@@ -146,10 +130,7 @@ describe('dispatch by extension — Word/Excel targets route through the native 
     expect(added.isError).toBeFalsy();
     const oldId = added.text.match(/id: (xt-[^)]+)\)/)![1];
 
-    // D10: deliberately NOT one of this fixture's own genuine legacy Notes
-    // (xl/comments1.xml's B2/B18/B19/B20 on this sheet) — a move onto a Note
-    // cell correctly refuses `cell-has-note`, which isn't what this test is
-    // pinning.
+    // D10, not one of the fixture's legacy Notes (B2/B18/B19/B20): a move onto a Note cell refuses.
     const newSelector: CommentSelector = { kind: 'cell', selector: { type: 'CellSelector', cell: 'D10', sheet: 'Q3' } as CellSelector };
     const moved = await MoveCommentTool.execute({ path: 'reports/q3-move.xlsx', commentId: oldId, newSelector }, ctx);
     expect(moved.isError).toBeFalsy();
@@ -161,10 +142,7 @@ describe('dispatch by extension — Word/Excel targets route through the native 
     expect(newId).not.toBe(oldId);
     expect(moved.text).toBe(`Comment ${oldId} on reports/q3-move.xlsx repointed (new id: ${newId}).`);
 
-    // A follow-up call by the FRESH id resolves without re-scanning the
-    // whole workbook (correctness check, not a perf assertion) — the old id
-    // still also works via the documented fallback scan, but the fix's whole
-    // point is that a caller doesn't have to rely on that path.
+    // The fresh id resolves directly; the old one still works by the fallback scan.
     const resolved = await ResolveCommentTool.execute({ path: 'reports/q3-move.xlsx', commentId: newId }, ctx);
     expect(resolved).toEqual({ text: `Comment ${newId} on reports/q3-move.xlsx marked resolved.` });
   });
@@ -198,10 +176,8 @@ describe('path containment refusal at the tool-argument surface', () => {
     expect(r).toEqual({ text: 'ReadFileComments failed: path-outside-project', isError: true });
   });
 
-  // The session asks the person before an outside call reaches execute()
-  // (harness-session.ts, outsideCommentsVerdict); once it does, the comments
-  // live in the per-machine store keyed by the file's real location — never
-  // misfiled under this project.
+  // harness-session.ts asks before an outside path reaches execute(); its comments then live in the
+  // per-machine store keyed by real location.
   it('an absolute path outside the project keeps its comments in the loose-file store, not the project', async () => {
     const outside = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-doc-comments-tools-outside-'));
     try {
@@ -294,21 +270,13 @@ describe('permission gate: a Word/Excel-targeted mutation is subject-matched by 
     const docxSubject = ReplyToCommentTool.permissionSubject({ path: docxPath, commentId: 'w-1', text: 'x' } as any);
     expect(decidePermission('ReplyToComment', docxSubject, layers)).toEqual({ action: 'deny', denyListed: false });
 
-    // The SAME rule (keyed on the docx path) must not reach a plain-text
-    // target's subject — its subject is undefined (tool-name-only matching),
-    // and decidePermission's own safe default when nothing matches is 'ask',
-    // never a silent allow OR an accidental match on an unrelated file's rule.
+    // The docx-path rule must not reach a plain-text target: its subject is undefined and the default is 'ask'.
     const mdSubject = ReplyToCommentTool.permissionSubject({ path: mdPath, commentId: 'c-1', text: 'x' } as any);
     expect(mdSubject).toBeUndefined();
     expect(decidePermission('ReplyToComment', mdSubject, layers)).toEqual({ action: 'ask', denyListed: false });
   });
 
-  // T8 review F4: permissionSubject and execute() both dispatch through the
-  // SAME nativeFormatFor(args.path) call, so fixing its trailing-dot/space
-  // handling once (doc-comments-dispatch.ts) fixes both sides at once — this
-  // pins that the ask decision specifically still sees the trailing-dot path
-  // as a Word file on win32, matching doc-comments-dispatch.test.ts's own
-  // dispatch-side pin for the identical input.
+  // permissionSubject and execute() share nativeFormatFor, so the trailing-dot path is still a Word file.
   describe('a trailing dot/space (Windows filename normalization) is still gated as Word/Excel', () => {
     const realPlatform = process.platform;
     afterEach(() => { Object.defineProperty(process, 'platform', { value: realPlatform }); });
@@ -321,14 +289,7 @@ describe('permission gate: a Word/Excel-targeted mutation is subject-matched by 
     });
   });
 
-  // Review finding #5 (docs/active/reviews/2026-09-27-doc-comments-t9ab-
-  // review.md): permissionSubject and execute() both used to decide format
-  // from the caller's OWN path string, so a `.txt`-named symlink pointing at
-  // a real `.docx` was consistently (both sides agreed) treated as plain
-  // text — never a bypass, but a silently mis-routed comment. Fixed for an
-  // ABSOLUTE path (the only case permissionSubject's cwd-less, synchronous
-  // signature — types.ts's own doc comment — can resolve at all): both sides
-  // now follow the symlink before deciding.
+  // Both sides follow a symlink before deciding format, for ABSOLUTE paths only: permissionSubject has no cwd.
   describe('a .txt symlink pointing at a real .docx (absolute path)', () => {
     it('permissionSubject returns the REAL resolved path, and execute() writes into the real document, not the sidecar', async () => {
       await fs.promises.mkdir(path.join(root, 'docs'), { recursive: true });
@@ -366,10 +327,7 @@ describe('permission gate: a Word/Excel-targeted mutation is subject-matched by 
       expect(listed.text).toContain('via disguised symlink');
     });
 
-    // Not a passing behavior to celebrate — a documented, pre-existing
-    // limitation this fix does NOT close: permissionSubject(args) takes no
-    // ctx/cwd (types.ts), so a WORKSPACE-RELATIVE path can't be resolved
-    // here at all and is judged on its own string, exactly as before.
+    // permissionSubject(args) takes no ctx/cwd (types.ts), so it has only the string to go on.
     it('a workspace-relative path is judged on its own string — permissionSubject has no cwd to resolve it against', () => {
       expect(AddCommentTool.permissionSubject({ path: 'docs/notes.txt', selector: CELL_SELECTOR, text: 'x' } as any)).toBeUndefined();
     });

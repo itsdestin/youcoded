@@ -1,10 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { parseFrontmatter } from '../src/main/harness/specialists/frontmatter';
 
-// Frontmatter is hand-rolled (no YAML dependency exists in this codebase — every
-// config reader here is hand-rolled) and deliberately tolerant: unknown shapes
-// become strings rather than throwing, since a specialist file with a typo in
-// its frontmatter should still load with a warning, not crash the catalog read.
+// Frontmatter parsing is hand-rolled and tolerant: an unknown shape becomes a string
+// rather than throwing, so a typo warns instead of crashing the catalog read.
 describe('parseFrontmatter', () => {
   it('parses an inline list', () => {
     const result = parseFrontmatter('---\ntools: [Read, Write, Edit]\n---\nBody text.');

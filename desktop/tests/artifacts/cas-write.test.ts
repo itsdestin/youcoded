@@ -58,11 +58,8 @@ describe('casWrite', () => {
   });
 
   it('unlinks its temp file when the rename fails (no permanent orphan)', async () => {
-    // A pid+time temp name is never overwritten by the next write, so a strand
-    // from a failed rename (e.g. Windows AV EPERM) would linger forever unless
-    // the error path unlinks it. The hold never lets go (mockRejectedValue, not
-    // …Once): on Windows renameReplacing retries a brief EPERM, so a one-shot
-    // hold would succeed there and never reach the error path this pins.
+    // A failed rename must unlink the temp file (its pid+time name is never reused). mockRejectedValue, not
+    // ...Once: Windows retries a brief EPERM.
     const renameSpy = vi
       .spyOn(fsp, 'rename')
       .mockRejectedValue(Object.assign(new Error('EPERM: simulated AV hold'), { code: 'EPERM' }));
@@ -116,10 +113,8 @@ describe('casWrite', () => {
   });
 });
 
-// 2026-08-27 OOM fix: the CAS comparand is ONE timestamp, but the check used
-// to hand the extractor the WHOLE file — 6.4 MB of artifacts.json parsed to
-// read 24 bytes, on every write. casWrite now offers the extractor a bounded
-// head first and falls back to the whole file only when the head has no answer.
+// The CAS comparand is one timestamp: casWrite offers the extractor a bounded head first, the whole file
+// only if the head has no answer.
 describe('casWrite — head probe before whole-file read', () => {
   let dir: string;
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'cas-head-')); });

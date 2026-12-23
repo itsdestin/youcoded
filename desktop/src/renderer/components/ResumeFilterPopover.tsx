@@ -1,23 +1,7 @@
-// src/renderer/components/ResumeFilterPopover.tsx
-//
-// Phone-width home for the Resume browser's filters. At desktop width the three
-// chips (Projects ▾ · Tags ▾ · Most recent) sit under the search box; below 640px
-// they did not fit, and Destin asked (deck round 1, S-7) for "the expandable
-// filter menu button thing used in the project view and session file view" —
-// the sliders button docked in SearchFilterPill, opening this popover.
-//
-// What sits inside is the SAME three chips as the desktop row, wrapped onto as
-// many lines as they need: round 2 drew chip rows for Project and Tags and a
-// two-way switch for the order, and that came back as "most recent/oldest first
-// should not be a switch like that, it's weird. project/tags should be
-// dropdowns" (S-9). So the popover is a shell — header, Clear, ESC — and the
-// parent hands it the row it already renders on desktop; the Projects and Tags
-// menus open from those chips exactly as they do at full width.
-//
-// Same shell as FileFilterPopover (a .layer-surface popover, ESC via the shared
-// stack, click-outside owned by the parent). Portaled and fixed-positioned by
-// the parent (it passes `anchor`) for the same reason the menus are: the Resume
-// panel clips its overflow, and with one row left it is shorter than this.
+// Phone-width home for the Resume browser's filters: the desktop's own chips,
+// handed in by the parent, in a popover. Portaled and positioned by the parent
+// (`anchor`) because the Resume panel clips overflow; the parent owns
+// click-outside.
 import React from 'react';
 import { useEscClose } from '../hooks/use-esc-close';
 

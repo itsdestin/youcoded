@@ -1,13 +1,6 @@
 name: Online services watch
 
-# Are the online services the app depends on still there?
-#
-# WHY (Destin, 2026-11-01): the games server's address disappeared and nobody
-# knew until a hands-on phone test. desktop/test-engine/services-watch.mjs lists
-# each service, the address the app uses, and what users lose without it.
-#
-# Needs NO secrets. A red run is the alarm (GitHub emails a failed scheduled run);
-# the run's summary is a table saying which service is down.
+# Are the online services the app depends on still up? (test-engine/services-watch.mjs). No secrets.
 on:
   schedule:
     # 09:41 UTC daily, off the hour on purpose (GitHub delays :00 cron under load).

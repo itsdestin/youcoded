@@ -1,15 +1,19 @@
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { scanProjectSkills, scanSkills } from './skill-scanner';
 import { buildClaudeCodeContext } from './claude-code-context';
+import { scanAgyDisk } from './agy/agy-context';
 import type { DiscoveryJob, DiscoveryReply } from './session-discovery';
 
 // WHY reuse the existing scanner: project precedence, plugin namespaces and
 // frontmatter must remain identical while the blocking reads leave main.
-export function runDiscoveryJob(job: DiscoveryJob): DiscoveryReply {
+// WHY async: the Antigravity scan reads with fs.promises (agy/agy-context.ts); the others stay synchronous inside it.
+export async function runDiscoveryJob(job: DiscoveryJob): Promise<DiscoveryReply> {
   try {
   let value: DiscoveryReply & { ok: true };
   if (job.kind === 'claude-context') {
     value = { ok: true, value: buildClaudeCodeContext(job.cwd, job.modelLabel) };
+  } else if (job.kind === 'agy-context') {
+    value = { ok: true, value: await scanAgyDisk(job.cwd, job.home, job.plugins) };
   } else {
     const seen = new Set<string>();
     const skills = [...scanProjectSkills(job.cwd), ...scanSkills()].filter((entry) => {
@@ -25,4 +29,4 @@ export function runDiscoveryJob(job: DiscoveryJob): DiscoveryReply {
   }
 }
 
-if (!isMainThread) parentPort?.postMessage(runDiscoveryJob(workerData as DiscoveryJob));
+if (!isMainThread) void runDiscoveryJob(workerData as DiscoveryJob).then((reply) => parentPort?.postMessage(reply));

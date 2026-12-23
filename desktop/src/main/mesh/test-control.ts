@@ -30,10 +30,11 @@ async function route(svc: MeshService, path: string, q: Json): Promise<Json> {
     // Through the relay's meeting point (the product path); the direct routes below stay as the hostile-pipe test carrier.
     case '/pair/open-relay': return { ...(await svc.openPairingViaRelay()) };
     case '/pair/join-relay': await svc.joinWithCode(String(q.code)); return { ok: true };
+    case '/pair/join-decide': return { out: svc.joinDecide(q.approve === true).map(b64) };
     case '/pair/join-status': return { ...svc.joinStatus() };
     case '/pair/state': return { ...svc.pairingState() };
     case '/pair/prompt': return { prompt: svc.pairingPrompt() };
-    case '/pair/msg': return { out: svc.hostPairingMessage(String(q.conn), unb64(q.b64)).map(b64) };
+    case '/pair/msg': return { out: (await svc.hostPairingMessage(String(q.conn), unb64(q.b64))).map(b64) };
     case '/pair/decide': return { out: (await svc.hostPairingDecide(String(q.conn), q.approve === true)).map(b64) };
     case '/pair/join': return { first: b64(svc.joinStart({ room: Buffer.from(String(q.room), 'hex'), code: String(q.code) })) };
     case '/pair/join-msg': { const r = await svc.joinMessage(unb64(q.b64)); return { out: r.out.map(b64), stage: r.stage, sas: r.sas, done: r.done, failed: r.failed }; }

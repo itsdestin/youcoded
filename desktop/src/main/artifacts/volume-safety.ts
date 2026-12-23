@@ -1,13 +1,6 @@
-// volume-safety.ts — "is this file on a disk we can trust to tell us the truth about missing files?"
-// Used by sidecar-cleanup.ts. The cleanup archives history for files it judges gone; a file that is "missing"
-// only because a USB drive is unplugged, a network share is offline or a cloud folder is not synced is NOT
-// gone. Owner decision (2026-11-17): "The cleanup never touches projects on drives that are missing or
-// removable". So the rule is CONSERVATIVE: only a path positively shown to be on a fixed, local, internal
-// disk passes. Anything we cannot tell (a command fails, an odd filesystem, a missing drive) is "not safe".
-//
-// Cheap on purpose: reads /proc and /sys on Linux; one small `diskutil`/`df` on macOS and one PowerShell query
-// on Windows, each at most once per volume per process (cached). It only ever runs inside the daily background
-// cleanup pass, never on a hot path, and uses async child processes so the main thread never blocks.
+// Is this file on a disk that tells the truth about missing files? Used by sidecar-cleanup.ts. Conservative: only a
+// fixed, local, internal disk passes; anything unknown is unsafe. Slow queries (diskutil, PowerShell) are cached per
+// volume and run only in the background pass.
 import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
@@ -16,9 +9,7 @@ export type Verdict = { safe: true } | { safe: false; reason: string };
 const no = (reason: string): Verdict => ({ safe: false, reason });
 const yes: Verdict = { safe: true };
 
-// ---------------------------------------------------------------------------
-// 1. Cloud-sync folders (any platform): files there can be online-only or not yet synced.
-// ---------------------------------------------------------------------------
+// Cloud-sync folders: files can be online-only.
 const CLOUD_PREFIXES = ['onedrive', 'dropbox', 'icloud'];
 const CLOUD_EXACT = new Set([
   'mobile documents',   // macOS iCloud Drive's real folder
@@ -27,7 +18,6 @@ const CLOUD_EXACT = new Set([
   'box', 'box sync', 'pcloud', 'pcloud drive', 'nextcloud', 'mega', 'megasync', 'sync.com',
 ]);
 
-/** True when any folder name along the path is a known cloud-sync folder. Pure. */
 export function isCloudSyncPath(p: string): boolean {
   return p.split(/[\\/]+/).some((seg) => {
     const s = seg.toLowerCase();
@@ -35,31 +25,27 @@ export function isCloudSyncPath(p: string): boolean {
   });
 }
 
-// ---------------------------------------------------------------------------
-// 2. Per-platform decisions. Each is pure (facts in, verdict out) so tests can feed it mocked facts.
-// ---------------------------------------------------------------------------
+// Per-platform verdicts are pure, so tests feed them mocked facts.
 
-/** Linux: what the kernel says about the mount holding the path. */
 export interface LinuxMountFacts {
   mountPoint: string;
   fsType: string;
-  /** The mount's source, e.g. /dev/nvme0n1p2, //server/share, pool/dataset. */
+  /** e.g. /dev/nvme0n1p2, //server/share. */
   source: string;
-  /** Facts about the block device under it, when the source is a /dev node we could follow; null = could not tell. */
+  /** null = could not tell. */
   device: LinuxDeviceFacts | null;
 }
 export interface LinuxDeviceFacts {
-  /** The device's realpath under /sys (reveals the bus: .../usb2/..., .../mmc_host/..., .../virtual/...). */
+  /** The /sys realpath, which reveals the bus. */
   sysPath: string;
-  /** Contents of the whole disk's `removable` file ("0" / "1"), or null when unreadable. */
+  /** The disk's removable file, or null. */
   removable: string | null;
-  /** For device-mapper / RAID: the devices underneath (each judged the same way). */
+  /** device-mapper / RAID members. */
   slaves: LinuxDeviceFacts[];
 }
 
 const LINUX_FIXED_FS = new Set(['ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'f2fs', 'jfs', 'reiserfs', 'ntfs3', 'ntfs', 'vfat', 'exfat']);
-/** Mount parents where removable media / network shares land: a path under one that is NOT its own mount is an
- *  unplugged drive's empty stub folder. */
+/** A path under one of these that is not its own mount is an unplugged drive's empty stub. */
 const LINUX_MEDIA_PARENTS = [/^\/media\/[^/]+/, /^\/run\/media\/[^/]+\/[^/]+/, /^\/mnt\/[^/]+/, /^\/net\/[^/]+/, /^\/misc\/[^/]+/];
 
 function deviceVerdict(d: LinuxDeviceFacts | null, depth = 0): Verdict {
@@ -79,8 +65,7 @@ function deviceVerdict(d: LinuxDeviceFacts | null, depth = 0): Verdict {
   return yes;
 }
 
-/** Decide for a Linux mount. `pathUnderMountParent` = the path sits in /media, /mnt ... but its mount is "/" or
- *  some other mount that is not that folder (an unplugged drive's leftover folder). */
+/** pathUnderMountParent: under /media, /mnt ... but not itself that mount. */
 export function judgeLinuxMount(facts: LinuxMountFacts | null, targetPath: string): Verdict {
   if (!facts) return no('could not read the mount table');
   for (const re of LINUX_MEDIA_PARENTS) {
@@ -94,16 +79,14 @@ export function judgeLinuxMount(facts: LinuxMountFacts | null, targetPath: strin
   return deviceVerdict(facts.device);
 }
 
-/** macOS: the parts of `diskutil info -plist <mountpoint>` we trust, plus the mount point `df` gave. */
 export interface MacVolumeFacts {
   mountPoint: string;
-  /** null = diskutil failed (network share, unmounted, odd volume): not safe. */
+  /** null = diskutil failed: unsafe. */
   info: { internal: boolean; removableMedia: boolean; ejectable: boolean; network: boolean } | null;
 }
 export function judgeMacVolume(facts: MacVolumeFacts | null, targetPath: string): Verdict {
   if (!facts) return no('could not identify the volume');
-  // An unplugged drive leaves /Volumes/<name> missing, so the nearest folder that exists is /Volumes itself,
-  // which lives on the startup disk and would look perfectly fine.
+  // An unplugged drive's nearest existing folder is /Volumes, on the startup disk, which would look fine.
   const vol = /^\/Volumes\/[^/]+/.exec(targetPath);
   if (vol && !(facts.mountPoint === vol[0] || facts.mountPoint.startsWith(vol[0] + '/'))) return no('in a drive folder that is not mounted right now');
   const i = facts.info;
@@ -114,16 +97,14 @@ export function judgeMacVolume(facts: MacVolumeFacts | null, targetPath: string)
   return yes;
 }
 
-/** Windows: what the drive reports. */
 export interface WindowsDriveFacts {
   letter: string;
-  /** Win32_LogicalDisk.DriveType: 2 removable, 3 fixed, 4 network, 5 optical, 6 RAM disk. null = query failed / drive absent. */
+  /** Win32_LogicalDisk.DriveType (3 = fixed); null = query failed. */
   driveType: number | null;
-  /** Get-Disk BusType name (SATA, NVMe, USB, ...); '' when unknown. */
+  /** Get-Disk BusType, '' when unknown. */
   busType: string;
 }
-// WHY a bus allow-list: a USB hard drive reports "fixed" (3) to Windows, so the type alone cannot tell it from
-// the internal disk. Only buses that are inside the machine pass.
+// A USB hard drive also reports "fixed", so the bus must be an internal one.
 const WINDOWS_INTERNAL_BUSES = new Set(['sata', 'ata', 'nvme', 'sas', 'scsi', 'raid']);
 export function judgeWindowsDrive(facts: WindowsDriveFacts | null, targetPath: string): Verdict {
   if (/^[\\/]{2}/.test(targetPath)) return no('a network (UNC) path');
@@ -133,9 +114,6 @@ export function judgeWindowsDrive(facts: WindowsDriveFacts | null, targetPath: s
   return yes;
 }
 
-// ---------------------------------------------------------------------------
-// 3. Gathering the facts (injectable so tests never touch the real machine)
-// ---------------------------------------------------------------------------
 export interface VolumeDeps {
   platform: NodeJS.Platform;
   realpath(p: string): Promise<string>;
@@ -143,7 +121,6 @@ export interface VolumeDeps {
   readText(p: string): Promise<string | null>;
   readDir(p: string): Promise<string[]>;
   run(cmd: string, args: string[]): Promise<string | null>;
-  /** Per-pass memo for the slow queries (diskutil per mount, PowerShell per drive letter). */
   memo?: Map<string, Promise<unknown>>;
 }
 const memoized = <T>(deps: VolumeDeps, key: string, make: () => Promise<T>): Promise<T> => {
@@ -166,7 +143,7 @@ const realDeps = (): VolumeDeps => ({
   }),
 });
 
-/** The nearest folder that exists at or above `p` (realpath'd), or null when none does (a drive that is gone). */
+/** null when nothing exists (drive gone). */
 async function nearestExisting(p: string, deps: VolumeDeps): Promise<string | null> {
   let cur = p;
   for (let i = 0; i < 256; i++) {
@@ -184,7 +161,7 @@ async function sysDeviceFacts(deps: VolumeDeps, sysClassName: string, depth = 0)
   if (depth > 4) return null;
   let sysPath: string;
   try { sysPath = await deps.realpath(`/sys/class/block/${sysClassName}`); } catch { return null; }
-  // A partition's `removable` lives on its parent disk.
+  // A partition's removable flag is on its parent disk.
   const isPartition = (await deps.readText(`${sysPath}/partition`)) !== null;
   const diskPath = isPartition ? path.posix.dirname(sysPath) : sysPath;
   const removable = ((await deps.readText(`${diskPath}/removable`)) ?? '').trim() || null;
@@ -203,14 +180,14 @@ async function linuxFacts(existing: string, deps: VolumeDeps): Promise<LinuxMoun
   if (!text) return null;
   let best: { mountPoint: string; fsType: string; source: string } | null = null;
   for (const line of text.split('\n')) {
-    // id parent maj:min root mountpoint opts [optional fields] - fstype source superopts
+    // mountinfo: id parent maj:min root mountpoint opts [optional] - fstype source superopts
     const parts = line.split(' ');
     const dash = parts.indexOf('-');
     if (dash < 6 || parts.length < dash + 3) continue;
     const mountPoint = unescapeMountField(parts[4]);
     const under = mountPoint === '/' || existing === mountPoint || existing.startsWith(mountPoint + '/');
     if (!under) continue;
-    // The longest mount point wins; of equal ones the later line (what is on top).
+    // Longest mount point wins; ties go to the later line.
     if (!best || mountPoint.length >= best.mountPoint.length) best = { mountPoint, fsType: parts[dash + 1], source: unescapeMountField(parts[dash + 2]) };
   }
   if (!best) return null;
@@ -238,13 +215,13 @@ async function macFacts(existing: string, deps: VolumeDeps): Promise<MacVolumeFa
   const internal = parsePlistBool(xml, 'Internal');
   const removableMedia = parsePlistBool(xml, 'RemovableMediaOrExternalDevice');
   const ejectable = parsePlistBool(xml, 'Ejectable');
-  // A fact diskutil did not state is a fact we do not have: treat the volume as unknown.
+  // An unstated fact makes the volume unknown.
   if (internal === null) return { mountPoint, info: null };
   return { mountPoint, info: { internal, removableMedia: removableMedia ?? true, ejectable: ejectable ?? false, network: /<key>NetworkVolume<\/key>\s*<true/.test(xml) } };
 }
 
 async function windowsFacts(letter: string, deps: VolumeDeps): Promise<WindowsDriveFacts> {
-  // `letter` is one validated A-Z character, so nothing is injected into the script.
+  // letter is one validated A-Z character: no injection.
   const script = `$d=Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='${letter}:'"; $b=''; try{$b=(Get-Partition -DriveLetter ${letter} -ErrorAction Stop|Get-Disk -ErrorAction Stop).BusType}catch{}; "$($d.DriveType)|$b"`;
   const out = await deps.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
   const m = out ? /^(\d*)\|(.*)$/m.exec(out.trim()) : null;
@@ -252,7 +229,7 @@ async function windowsFacts(letter: string, deps: VolumeDeps): Promise<WindowsDr
   return { letter, driveType: Number(m[1]), busType: m[2].trim() };
 }
 
-/** Full verdict for one path. Never throws; anything unexpected is "not safe". */
+/** Never throws; unexpected = unsafe. */
 export async function judgePathVolume(target: string, deps: VolumeDeps = realDeps()): Promise<Verdict> {
   try {
     if (isCloudSyncPath(target)) return no('inside a cloud-sync folder');
@@ -264,7 +241,7 @@ export async function judgePathVolume(target: string, deps: VolumeDeps = realDep
     }
     const existing = await nearestExisting(target, deps);
     if (!existing) return no('the drive is missing');
-    // A symlink may lead onto another disk: judge where the files really live (and re-check for cloud folders).
+    // A symlink may lead onto another disk.
     if (isCloudSyncPath(existing)) return no('inside a cloud-sync folder');
     if (deps.platform === 'linux') return judgeLinuxMount(await linuxFacts(existing, deps), target);
     if (deps.platform === 'darwin') return judgeMacVolume(await macFacts(existing, deps), target);
@@ -274,15 +251,11 @@ export async function judgePathVolume(target: string, deps: VolumeDeps = realDep
   }
 }
 
-// ---------------------------------------------------------------------------
-// 4. Cached front door for the cleanup pass
-// ---------------------------------------------------------------------------
-/** Memoises per run: callers pass a fresh cache each pass so an unplugged-then-replugged drive is looked at again. */
+/** Memoized per pass, so a replugged drive is looked at again. */
 export function makeVolumeChecker(baseDeps?: VolumeDeps): (target: string) => Promise<Verdict> {
   const deps: VolumeDeps = { ...(baseDeps ?? realDeps()), memo: new Map() };
   const cache = new Map<string, Promise<Verdict>>();
   return (target) => {
-    // One lookup per containing folder: thousands of records share a handful of folders.
     const key = path.dirname(target);
     let hit = cache.get(key);
     if (!hit) { hit = judgePathVolume(key, deps); cache.set(key, hit); }

@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { execFileSync } from 'child_process';
 import {
-  EngineAcquisition, EngineInstallDeferred, parseDeviceList, isGpuDeviceName, firstGpuDevice,
+  EngineAcquisition, EngineInstallDeferred, parseDeviceList, isGpuDeviceName,
 } from '../src/main/engine/engine-acquisition';
 import { ENGINE_VERSION } from '../src/main/engine/engine-pin';
 import type { EngineAsset } from '../src/main/engine/engine-pin';
@@ -17,26 +17,15 @@ let engineRoot: string;
 let archivePath: string;
 let asset: EngineAsset;
 
-// Same reasoning as production's systemTar(): on Windows a bare `tar` on PATH
-// resolves to Git's GNU tar, which reads the colon in `C:\...` as an rsh
-// host:path and can't create/read archives at Windows paths. System32 bsdtar
-// (libarchive) handles them. Use it for the fixture builder too.
+// As production's systemTar(): on Windows a bare `tar` is Git's GNU tar, which reads `C:` as a remote host.
 const TAR_BIN = process.platform === 'win32'
   ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
   : 'tar';
 
-// ASSERT THE EXACT MESSAGE, not a substring, wherever a failure has more than
-// one route to it. Measured here on 2026-09-05: the unkillable-probe test used
-// `toMatch(/did not answer/)` and stayed GREEN when killSignal was reverted to
-// SIGTERM — the mutation this test exists to catch — because the outer deadline
-// produced a DIFFERENT sentence that the loose matcher also accepted. The test
-// looked protective and was not. Only `toBe('…did not answer within 0.25s')`
-// went red. Same reasoning applies to devicesError generally: "no device list"
-// and "the probe could not run" must never be allowed to satisfy one assertion.
+// ASSERT THE EXACT MESSAGE wherever a failure has more than one route to it: a loose match also accepts the
+// outer deadline's sentence, so "the child was not really killed" would stay green.
 
-// The `--list-devices` block EXACTLY as the pinned b10665 binary prints it on
-// this machine (captured 2026-09-05 by running it read-only), so the parser is
-// written against reality rather than a guess at the format.
+// The `--list-devices` block EXACTLY as the pinned b10665 binary prints it.
 const REAL_ONE_GPU = [
   'Available devices:',
   '  Vulkan0: AMD Radeon 8060S Graphics (RADV STRIX_HALO) (86016 MiB, 83660 MiB free)',
@@ -63,9 +52,7 @@ const REAL_NO_DEVICES = ['Available devices:', '  (none)', ''].join('\n');
 
 const posix = process.platform !== 'win32';
 
-/** A stand-in llama-server: prints `stdout` for any argument. `sideEffect` is
- *  extra shell run first — used to COUNT invocations and to observe whether the
- *  install directory already exists when the probe runs. POSIX only. */
+/** A stand-in llama-server printing `stdout`; `sideEffect` runs first (to count invocations). POSIX only. */
 function fakeBinary(stdout: string, sideEffect = ''): string {
   return `#!/bin/sh\n${sideEffect}\ncat <<'YCEOF'\n${stdout}YCEOF\n`;
 }
@@ -273,9 +260,8 @@ describe('EngineAcquisition', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The device list (design §A2). These are what later tells the user how much
-// graphics memory a model has to fit into, so every failure shape has to come
-// back honest rather than as a confident zero.
+// The device list: it tells the user how much graphics memory a model must fit in, so every failure shape
+// must be honest rather than a confident zero.
 // ---------------------------------------------------------------------------
 
 describe('parseDeviceList — against the real b10665 output', () => {
@@ -292,8 +278,6 @@ describe('parseDeviceList — against the real b10665 output', () => {
     expect(devices).toHaveLength(1);
     expect(devices[0].name).toContain('llvmpipe');
     expect(devices[0].isGpu).toBe(false);
-    // …and nothing downstream may take it for the graphics pool.
-    expect(firstGpuDevice(devices)).toBeNull();
   });
 
   it('classifies SwiftShader as CPU too', () => {
@@ -301,11 +285,10 @@ describe('parseDeviceList — against the real b10665 output', () => {
     expect(isGpuDeviceName('AMD Radeon 8060S Graphics (RADV STRIX_HALO)')).toBe(true);
   });
 
-  it('keeps several devices in order and picks the first REAL gpu', () => {
+  it('keeps several devices in order and marks only the REAL gpu', () => {
     const devices = parseDeviceList(REAL_TWO_DEVICES)!;
     expect(devices.map((d) => d.backend)).toEqual(['Vulkan0', 'Vulkan1']);
     expect(devices.map((d) => d.isGpu)).toEqual([true, false]);
-    expect(firstGpuDevice(devices)!.totalMiB).toBe(86016);
   });
 
   it('"(none)" is an EMPTY list, and unreadable output is NULL — never the same answer', () => {
@@ -500,12 +483,8 @@ describe.skipIf(!posix)('EngineAcquisition — devices in the marker', () => {
     expect(acq.installed()?.dir).toBe(installed.dir);
   });
 
-  // The SECOND mechanism, on its own. Before the seam existed this was
-  // untestable: a child that survives SIGKILL needs an uninterruptible kernel
-  // call, which no fixture can stage. With the caps injectable it is trivial —
-  // push the child timeout out of reach and the outer deadline becomes the ONLY
-  // thing that can end the wait, so if the race is ever deleted this test hangs
-  // until vitest kills it.
+  // The outer deadline on its own: a child surviving SIGKILL cannot be staged, so the child timeout is put out
+  // of reach. Without the race this test hangs.
   const UNREACHABLE = { timeoutMs: 60_000, deadlineMs: 300 };
 
   it('the outer deadline alone ends the wait when the child cap cannot', async () => {
@@ -531,18 +510,9 @@ describe.skipIf(!posix)('EngineAcquisition — devices in the marker', () => {
 });
 
 describe.skipIf(!posix)('EngineAcquisition — a probe that will not stop', () => {
-  // The cap exists for a binary wedged in a driver call. That is precisely the
-  // case where a catchable signal does nothing, so a SIGTERM-only cap would
-  // leave install() unsettled forever behind a frozen progress bar. This binary
-  // ignores SIGTERM the way a wedged one effectively does.
-  //
-  // Driven through the production seam at 1/60th of the real numbers: what is
-  // under test is the MECHANISM (an untrappable kill, plus an outer deadline in
-  // case even that cannot reap it), not the wall-clock size of the cap. At the
-  // real 15s this test cost 15s of every `vitest related` run on a subsystem
-  // still being changed daily — and a slow suite is how a suite stops being run.
-  // 250ms is ~1000x the time `sh` needs to install its trap, so the child is
-  // always wedged before the cap fires.
+  // The cap is for a binary wedged in a driver call, where a catchable signal does nothing. This one ignores
+  // SIGTERM. Run through the production seam with short timings; 250ms is far more than `sh` needs to set its
+  // trap.
   const PROBE = { timeoutMs: 250, deadlineMs: 750 };
 
   it('gives up on an unkillable --list-devices and installs anyway, saying why', async () => {
@@ -556,10 +526,7 @@ describe.skipIf(!posix)('EngineAcquisition — a probe that will not stop', () =
 
     const marker = JSON.parse(fs.readFileSync(path.join(installed.dir, '.complete'), 'utf8'));
     expect(marker.devices).toEqual([]);
-    // EXACT string — see the note at the top of this file. The two escape
-    // hatches say different things and only one of them means the child was
-    // really killed: this is the child-timeout message, while the outer deadline
-    // says "…and would not stop".
+    // EXACT string: this is the child-timeout message; the outer deadline says "…and would not stop".
     expect(marker.devicesError).toBe(`llama-server --list-devices did not answer within ${PROBE.timeoutMs / 1000}s`);
     // It returned on its own rather than hanging, and the install still stands.
     // Generous: the assertion is "it stopped", not "it stopped in exactly Xms".
@@ -627,11 +594,8 @@ describe.skipIf(!posix)('EngineAcquisition — the lazy backfill', () => {
   });
 
   it('a one-off probe failure does not pin a permanent refusal on the install', async () => {
-    // The device check (design §A4) REFUSES a GPU build whose marker carries a
-    // devicesError, quoting it. Nothing re-probes a directory that already has
-    // a `devices` key, so without this a single fifteen-second timeout — a busy
-    // driver, a loaded machine — would make that refusal unclearable for the
-    // life of the install, in words that stopped being true minutes later.
+    // The device check REFUSES a GPU build whose marker has a devicesError, and nothing re-probes a directory
+    // with a `devices` key, so one transient timeout must not pin the refusal for good.
     const dir = path.join(engineRoot, `${ENGINE_VERSION}-cpu`);
     const bin = path.join(dir, 'build', 'bin', 'llama-server');
     fs.mkdirSync(path.dirname(bin), { recursive: true });
@@ -654,10 +618,8 @@ describe.skipIf(!posix)('EngineAcquisition — the lazy backfill', () => {
   });
 
   it('install() JOINS a backfill status() already started, instead of returning before it finished', async () => {
-    // The shipping order: status() runs on every engine event, so by the time
-    // the user presses Install the background backfill is nearly always already
-    // in flight. A single-flight guard that only records "claimed" would let
-    // this await return instantly and hand back devices: undefined.
+    // status() usually has the backfill in flight already; a claim-only single-flight would let install()
+    // return with devices undefined.
     const dir = plantOldInstall();
     const acq = new EngineAcquisition(engineRoot, fetchServing(archivePath));
     acq.installed();                       // starts the backfill

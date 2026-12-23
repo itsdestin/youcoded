@@ -33,8 +33,7 @@ export interface BrowserSessionState {
   windowShown: boolean;
   myChrome: boolean;
   browserLabel: string | null;
-  /** The browser is running without its extra protection (Linux computers that don't allow it). Optional so older
-   *  senders and fixtures still fit. */
+  /** The browser runs without its extra protection (some Linux computers don't allow it). */
   sandboxOff?: boolean;
   tabs: BrowserTabInfo[];
   prompt: BrowserPrompt | null;

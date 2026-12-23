@@ -1,19 +1,11 @@
 // @vitest-environment jsdom
 /**
- * The Always-allow WIDTH choice on a native Bash ask (M5 2c).
- *
- * Shape settled in compare round 1 (candidate B): the card keeps exactly one
- * "Always allow" button and never changes shape; the choice — and the sentence
- * saying what the grant will not cover — live in the confirm behind it. Copy
- * settled in round 2 (candidate C).
- *
- * The card sends a SELECTOR, never a pattern: the session re-derives the rule,
- * because remembered rules outrank the destructive deny-list and a renderer that
- * could name its own pattern could grant itself anything.
+ * The Always-allow WIDTH choice on a native Bash ask: one button, the choice in the confirm
+ * behind it. The card sends a SELECTOR, never a pattern: remembered rules outrank the
+ * destructive deny-list, so a renderer naming its own pattern could grant itself anything.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
-import React from 'react';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { ToolCallState } from '../src/shared/types';
@@ -159,6 +151,20 @@ describe('grant width — surfaces that must not change', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
     await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
     expect(respondToPermission.mock.calls[0][1]).not.toHaveProperty('grantScope');
+  });
+
+  // Claude Code keeps its own rules, so its card is unchanged though native chats stop
+  // honouring a saved bare shell.
+  it.each(['bash', 'sudo bash', 'python3'])('a CC-path ask for %s keeps Claude Code\'s own Always allow, with no note', async (command) => {
+    render(
+      <ChatProvider>
+        <ToolCard tool={{ toolUseId: 't', toolName: 'Bash', input: { command }, status: 'awaiting-approval', requestId: 'hook-1', permissionSuggestions: [`Bash(${command})`] } as ToolCallState} sessionId="s1" />
+      </ChatProvider>,
+    );
+    expect(screen.queryByText(/Nothing to remember here/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
+    expect(respondToPermission.mock.calls[0][1]).toEqual({ decision: { behavior: 'allow' }, updatedPermissions: [`Bash(${command})`] });
   });
 
   it('a native NON-Bash ask is untouched — no options, no note, button intact', () => {

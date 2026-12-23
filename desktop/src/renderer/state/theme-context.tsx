@@ -1,3 +1,4 @@
+import { workbenchReducedEffects } from '../workbench-mode';
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 
 import { validateTheme } from '../themes/theme-validator';
@@ -10,7 +11,6 @@ import { applyLookOverrides, parseLookOverrides, PAGES_SOLID_ATTR, type LookOver
 import { clampDrawerWidth, applyDrawerWidthVar, DRAWER_WIDTH_KEY, DEFAULT_DRAWER_WIDTH,
          applyGameWidthVar, GAME_WIDTH_KEY, DEFAULT_GAME_WIDTH, gameWidthForOpen } from './drawer-width';
 
-// Built-in themes imported as JSON (Vite handles JSON imports natively)
 import lightJson from '../themes/builtin/light.json';
 import darkJson from '../themes/builtin/dark.json';
 import midnightJson from '../themes/builtin/midnight.json';
@@ -33,33 +33,24 @@ import ycnWelcome from '../themes/builtin/assets/youcoded-night-mascot-welcome.s
 import ycnCurious from '../themes/builtin/assets/youcoded-night-mascot-inquisitive.svg?raw';
 import ycnShocked from '../themes/builtin/assets/youcoded-night-mascot-shocked.svg?raw';
 
-// WHY data: URLs for the buddy, not file URLs: MascotRig fetch()es the rig, and a bundled
-// file:// URL is not fetchable in every build (the packaged app, Android); a data: URL is,
-// everywhere. Each drawing is ~20-27KB (its blurred glass is an embedded PNG).
+// data: URLs because MascotRig fetch()es the rig, and a bundled file:// URL is not
+// fetchable in the packaged app or on Android.
 const svgData = (raw: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(raw)}`;
 
-/** A built-in theme with a picture and the glass buddy: the asset resolver leaves
- *  built-ins alone (it only rewrites community `assets/...` paths), so the bundled files'
- *  URLs go in here. */
+/** Built-in art goes in here: the asset resolver only rewrites community `assets/` paths. */
 function withWallpaper(json: unknown, value: string, terminal: string, buddy: [string, string, string, string, string]): LoadedTheme {
   const t = json as ThemeDefinition;
   return {
     ...t,
     background: { ...t.background!, value, 'terminal-value': terminal },
-    // The glass buddy (theme questions deck T-4): drawn by scripts/brand/glass-buddy.py in
-    // the workspace from the default rig's skeleton, so every pose still works.
+    // Drawn by the workspace's scripts/brand/glass-buddy.py from the default rig's skeleton.
     mascot: lazyMascot(buddy),
     source: 'youcoded-core',
   };
 }
 
-/** The five poses as data: URLs, each built the first time something reads it.
- *  WHY lazy (final review F47, Destin picked it on final-review#Q-6): encoding all ten
- *  drawings (~250KB) ran at import in every window — the buddy window too — whether or not
- *  a YouCoded theme was ever shown. A getter encodes a pose only when the active theme (or a
- *  preview of it) reads it, then keeps the result, so each read after that is the same
- *  string (no re-render churn) and every reader (`theme.mascot.rig`, a spread, JSON) still
- *  sees a plain string property. */
+/** The five poses as data: URLs, built on first read: encoding them all at import cost every
+ *  window. Cached, so later reads return the same plain string. */
 function lazyMascot(buddy: [string, string, string, string, string]): NonNullable<LoadedTheme['mascot']> {
   const out = {} as Record<string, string>;
   (['rig', 'idle', 'welcome', 'inquisitive', 'shocked'] as const).forEach((pose, i) => {
@@ -76,9 +67,7 @@ const BUILTIN_THEMES: LoadedTheme[] = [
   { ...(darkJson as unknown as ThemeDefinition), source: 'youcoded-core' },
   { ...(midnightJson as unknown as ThemeDefinition), source: 'youcoded-core' },
   { ...(cremeJson as unknown as ThemeDefinition), source: 'youcoded-core' },
-  // The YouCoded pair (theme questions deck, Destin 2026-10-04): brand purple, the
-  // glow-and-silk picture (deck yc-walls-2, "Richer"), Outfit for text. Drawn by
-  // the workspace's scripts/brand/theme-walls.html (?w=gs2), so the app owns them.
+  // The YouCoded pair's walls come from the workspace's scripts/brand/theme-walls.html.
   withWallpaper(youcodedJson, youcodedWall, youcodedWallTerminal, [ycRig, ycIdle, ycWelcome, ycCurious, ycShocked]),
   withWallpaper(youcodedNightJson, youcodedNightWall, youcodedNightWallTerminal, [ycnRig, ycnIdle, ycnWelcome, ycnCurious, ycnShocked]),
 ];
@@ -88,51 +77,36 @@ const DEFAULT_FONT_FAMILY = "'Cascadia Mono', 'Cascadia Code', 'Fira Code', mono
 const STORAGE_KEY = 'youcoded-theme';
 const CYCLE_KEY = 'youcoded-theme-cycle';
 const REDUCED_EFFECTS_KEY = 'youcoded-reduced-effects';
-// "Show theme background behind pages" — stored as '0' only when OFF; absent = ON (the default).
+// Stored as '0' only when off; absent = on.
 const PAGES_SEE_THROUGH_KEY = 'youcoded-pages-see-through';
 const SHOW_TIMESTAMPS_KEY = 'youcoded-show-timestamps';
 const SHOW_TURN_METADATA_KEY = 'youcoded-show-turn-metadata';
-// Artifact viewer: filter Session Drawer / Project View to "Documents and
-// Mockups" by default. Stored as '0' / '1' (default '1' — code & configs
-// hidden) so non-technical users see only the readable outputs first.
-// Artifact viewer: include "deleted" artifacts in the list. Default OFF —
-// deleted artifacts (explicit deletes + files missing from disk) are hidden.
+// Show deleted artifacts (explicit deletes and files missing from disk). Default off.
 const SHOW_DELETED_ARTIFACTS_KEY = 'youcoded-show-deleted-artifacts';
-// StatusBar context pill: render the remaining window as a PERCENTAGE ('percent',
-// the long-standing default) or as an absolute "used / window" token count
-// ('tokens'). Purely presentational — the color band is driven by the same
-// percentage in BOTH modes, so green/amber/red never changes meaning.
+// Context pill: 'percent' (default) or "used / window" tokens; same colour bands.
 const CONTEXT_DISPLAY_KEY = 'youcoded-context-display';
-// WHY a new key and not the old 'youcoded-glass-overrides': per-theme glass tweaks were
-// retired (Destin, 2026-09-24 — one global override instead), and dropped rather than
-// migrated. The old key and the old `glassOverrides` field in youcoded-appearance.json are
-// simply never read again.
+// Global look overrides.
 const LOOK_OVERRIDES_KEY = 'youcoded-look-overrides';
-// WHY the YouCoded pair, chosen by the computer's own light/dark setting (theme questions
-// deck T-1/T-5, Destin 2026-10-04): setup is brand lavender, and opening a new install in
-// near-black Midnight was the sharpest jump of the first run. NEW installs only (final review
-// F1): an install already in use before this release stays on Midnight and the old cycle —
-// see shared/theme-default.ts for how the host tells the two apart.
+// New installs get the YouCoded pair by the computer's light/dark setting; older installs
+// stay on Midnight (shared/theme-default.ts).
 function prefersDark(): boolean {
   return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-color-scheme: dark)').matches;
 }
 function safeStorage(): Storage | null {
   try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
 }
-/** Only the no-provider context default; the provider works out the install's own default. */
+/** Context default only; the provider works out the install's own. */
 const DEFAULT_THEME = defaultThemeFor('youcoded', prefersDark());
 const DEFAULT_CYCLE = defaultCycleFor('youcoded');
 
-/** How the StatusBar context pill renders the window: '45% Remaining' vs
- *  '35.2k / 64k'. Both are colored by the same percentage. */
+/** '45% Remaining' or '35.2k / 64k'. */
 export type ContextDisplay = 'percent' | 'tokens';
-/** Anything not exactly 'tokens' reads back as 'percent' — a corrupt or
- *  hand-edited localStorage value must not produce a third, undefined mode. */
+/** Anything but 'tokens' reads as 'percent'. */
 export function parseContextDisplay(raw: string | null | undefined): ContextDisplay {
   return raw === 'tokens' ? 'tokens' : 'percent';
 }
 
-/** Reserved slug for live-preview during /theme-builder — auto-switches on write, reverts on delete. */
+/** Live preview slug for /theme-builder: switches on write, reverts on delete. */
 const PREVIEW_SLUG = '_preview';
 
 interface ThemeContextValue {
@@ -144,12 +118,10 @@ interface ThemeContextValue {
   font: string;
   reducedEffects: boolean;
   setReducedEffects: (v: boolean) => void;
-  /** Settings → Appearance → "Show theme background behind pages". One global switch (default ON): pages and Office let the
-   *  theme's wallpaper show through their frosted pane. Only has a visible effect on wallpaper themes in a floating style. */
+  /** Theme wallpaper shows through pages and Office (default on; floating styles only). */
   pagesSeeThrough: boolean;
   setPagesSeeThrough: (v: boolean) => void;
-  /** Bumped one render after the theme (or Reduced Effects) has been written
-   *  to the DOM. Key on THIS to read the theme back out of the DOM. */
+  /** Bumped one render after the DOM has the theme: key on this to read it back from there. */
   themeApplied: number;
   showTimestamps: boolean;
   setShowTimestamps: (v: boolean) => void;
@@ -157,42 +129,29 @@ interface ThemeContextValue {
   setShowTurnMetadata: (v: boolean) => void;
   showDeletedArtifacts: boolean;
   setShowDeletedArtifacts: (v: boolean) => void;
-  /** StatusBar context pill: '%' remaining vs an absolute "used / window" count.
-   *  Presentation only — the color band uses the percentage in both modes. */
   contextDisplay: ContextDisplay;
   setContextDisplay: (v: ContextDisplay) => void;
-  /** Artifact drawer width in px (youcoded#105). Committed value — the live
-   *  drag previews via the <html> CSS var and commits here on pointer-up. */
+  /** Committed value; a live drag previews via the <html> CSS var. */
   drawerWidth: number;
   setDrawerWidth: (px: number) => void;
-  /** Double-click-the-handle reset: back to 480 and forget the stored pref. */
+  /** Back to the default and forget the stored pref. */
   resetDrawerWidth: () => void;
-  /** Games-pane width in px (spec §4.3). SEPARATE from drawerWidth on purpose —
-   *  resizing the chess board must not move the user's document drawer. */
+  /** Separate from drawerWidth: resizing a board must not move the drawer. */
   gamePaneWidth: number;
   setGamePaneWidth: (px: number) => void;
-  /** Double-click-the-handle reset: forget the stored pref, which also hands
-   *  control back to the per-game defaults. */
+  /** Also hands control back to per-game defaults. */
   resetGamePaneWidth: () => void;
-  /** Open a game at ITS default width — but only while the user has never
-   *  resized the pane. Once they have, their width wins forever. Does not
-   *  persist: a default the user didn't choose must not masquerade as one.
-   *  Call site (arcade shell, when a game opens):
-   *    useEffect(() => { if (openGame) applyGameDefaultWidth(openGame.defaultPaneWidth); }, [openGame]); */
+  /** A game's default width, only while the user has never resized; not persisted. */
   applyGameDefaultWidth: (px: number) => void;
   allThemes: LoadedTheme[];
   activeTheme: LoadedTheme;
   bgStyle: Record<string, string> | null;
   patternStyle: Record<string, string> | null;
-  /** The user's global look choices, laid over every theme (look-overrides.ts).
-   *  An absent field means "Theme's choice". */
+  /** Laid over every theme; an absent field is "Theme's choice". */
   lookOverrides: LookOverrides;
-  /** Replace the whole set — callers spread the current value to change one field,
-   *  and delete a field to hand it back to the theme. */
+  /** Replaces the whole set; delete a field to hand it back to the theme. */
   setLookOverrides: (next: LookOverrides) => void;
-  /** Re-read user themes from disk. Call after install/uninstall so the
-   *  context's userThemes list stays in sync (the active-theme fallback
-   *  effect then auto-resets to the default if the active slug vanished). */
+  /** Re-read user themes from disk after install/uninstall. */
   reloadUserThemes: () => Promise<void>;
 }
 
@@ -222,9 +181,7 @@ function getStoredJSON<T>(key: string, fallback: T): T {
   try { const s = localStorage.getItem(key); return s ? JSON.parse(s) : fallback; } catch { return fallback; }
 }
 
-/** Fire-and-forget write of appearance prefs to disk via IPC, plus a peer-
- *  window broadcast so ThemeProvider in other windows applies the change
- *  live (no reload). The broadcast is a no-op on single-window hosts. */
+/** Fire-and-forget write of appearance prefs, plus a broadcast to peer windows. */
 function persistAppearance(prefs: Record<string, any>) {
   writeAppearance(prefs);
   broadcastAppearance(prefs);
@@ -236,7 +193,7 @@ function broadcastAppearance(prefs: Record<string, any>) {
   try { (window as any).claude?.appearance?.broadcast?.(prefs); } catch {}
 }
 
-/** How often, at most, a Look-slider drag is written to disk (trailing). */
+/** At most how often a Look-slider drag is written to disk (trailing). */
 export const LOOK_PERSIST_MS = 300;
 
 function applyFont(font: string) {
@@ -244,11 +201,7 @@ function applyFont(font: string) {
   document.documentElement.style.setProperty('--font-mono', font);
 }
 
-// WHY dynamic imports (2026-09-16 audit W25): both highlight.js stylesheets
-// used to be static `?inline` imports, so the entry bundle carried the one the
-// active theme never uses. Each is now its own chunk, fetched the first time a
-// theme of that polarity is applied and kept for the rest of the run. A theme
-// change is a user action; the sheet lands within the same tick on desktop.
+// highlight.js sheets load on demand, so the entry bundle carries neither.
 const hljsCss: { dark?: string; light?: string } = {};
 async function loadHighlightCss(dark: boolean): Promise<string> {
   const key = dark ? 'dark' : 'light';
@@ -263,10 +216,8 @@ async function loadHighlightCss(dark: boolean): Promise<string> {
   return hljsCss[key]!;
 }
 
-// Once the active sheet is in, fetch the other polarity when the browser is
-// idle (setTimeout where requestIdleCallback is missing — jsdom, old WebViews)
-// so the first theme switch — over remote access, where a chunk is a network
-// round-trip — does not briefly show the wrong code colours.
+// Then fetch the other polarity when idle, so the first switch over remote access doesn't
+// show the wrong code colours.
 const PRELOAD_FALLBACK_MS = 1500;
 let preloadScheduled = false;
 function preloadOtherHighlightCss(dark: boolean) {
@@ -278,8 +229,7 @@ function preloadOtherHighlightCss(dark: boolean) {
   else setTimeout(run, PRELOAD_FALLBACK_MS);
 }
 
-// The polarity last asked for. A slower load for an earlier request must not
-// land over a later one (light → dark → light before the dark sheet arrived).
+// A slower earlier load must not land over a later one.
 let highlightWanted: boolean | null = null;
 function applyHighlightTheme(dark: boolean) {
   highlightWanted = dark;
@@ -294,8 +244,7 @@ function applyHighlightTheme(dark: boolean) {
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  // Which default this install is on (new install → YouCoded pair, existing → Midnight). Starts as the
-  // renderer's guess and is replaced by the host's recorded answer in loadAppearance below.
+  // Starts as a guess; the host's recorded answer replaces it in loadAppearance.
   const [defaultKind, setDefaultKind] = useState<ThemeDefaultKind>(() => guessThemeDefault(safeStorage()));
   const installDefault = defaultThemeFor(defaultKind, prefersDark());
   const installDefaultRef = useRef(installDefault);
@@ -303,23 +252,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [activeSlug, setActiveSlug] = useState(() => getStored(STORAGE_KEY, installDefault));
   const [cycleList, setCycleListState] = useState<string[]>(() => getStoredJSON(CYCLE_KEY, defaultCycleFor(defaultKind)));
   const [font, setFontState] = useState(DEFAULT_FONT_FAMILY);
-  const [reducedEffects, setReducedEffectsState] = useState(() => getStored(REDUCED_EFFECTS_KEY, '') === '1');
+  // workbenchReducedEffects: `?reduced=1`, workbench only.
+  const [reducedEffects, setReducedEffectsState] = useState(() => getStored(REDUCED_EFFECTS_KEY, '') === '1' || workbenchReducedEffects());
   const [pagesSeeThrough, setPagesSeeThroughState] = useState(() => getStored(PAGES_SEE_THROUGH_KEY, '1') !== '0');
-  // See the interface: a counter for consumers that read the theme back out of the DOM.
   const [themeApplied, setThemeApplied] = useState(0);
   const [showTimestamps, setShowTimestampsState] = useState(() => getStored(SHOW_TIMESTAMPS_KEY, '1') !== '0');
-  // Task 5.1: opt-in per-turn metadata strip (model, tokens, cache hit %).
-  // Defaults to false — advanced diagnostic signal, mirrors the "default hidden"
-  // treatment of StatusBar's derived-metric widgets (commit da18ee7).
+  // Per-turn metadata strip, off by default.
   const [showTurnMetadata, setShowTurnMetadataState] = useState(() => getStored(SHOW_TURN_METADATA_KEY, '') === '1');
-  // Artifact viewer "Hide code & configs" toggle. Default ON for non-technical
-  // users — they only see Documents & mockups in the drawer / Project View.
-  // Artifact viewer "Show deleted" toggle. Default OFF — hide both explicit
-  // delete versions AND artifacts whose underlying file has gone missing.
   const [showDeletedArtifacts, setShowDeletedArtifactsState] = useState(() => getStored(SHOW_DELETED_ARTIFACTS_KEY, '') === '1');
   const [contextDisplay, setContextDisplayState] = useState<ContextDisplay>(() => parseContextDisplay(getStored(CONTEXT_DISPLAY_KEY, 'percent')));
-  // Artifact drawer width (youcoded#105). Clamped at load so a pref saved on
-  // a big monitor can't overflow a smaller window on next launch.
+  // Clamped at load: a width saved on a big monitor must not overflow a smaller window.
   const [drawerWidth, setDrawerWidthState] = useState(() =>
     clampDrawerWidth(parseInt(getStored(DRAWER_WIDTH_KEY, String(DEFAULT_DRAWER_WIDTH)), 10), window.innerWidth));
 
@@ -331,58 +273,39 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const resetDrawerWidth = () => {
     setDrawerWidthState(DEFAULT_DRAWER_WIDTH);
-    // Remove (don't write 480) so a future default change reaches users who reset.
+    // Remove rather than write 480, so a new default reaches users who reset.
     try { localStorage.removeItem(DRAWER_WIDTH_KEY); } catch {}
   };
 
-  // Games-pane width (spec §4.3). Deliberately a SECOND, independent width on
-  // the same clamp — sharing the drawer's would make resizing a game board
-  // silently resize the artifact drawer too. Same load/clamp/persist shape as
-  // above; the ONLY difference is what "no stored value" means (see below).
+  // Games-pane width: same clamp, separate value.
   const [gamePaneWidth, setGamePaneWidthState] = useState(() =>
     clampDrawerWidth(parseInt(getStored(GAME_WIDTH_KEY, String(DEFAULT_GAME_WIDTH)), 10), window.innerWidth));
 
   const setGamePaneWidth = (px: number) => {
     const clamped = clampDrawerWidth(px, window.innerWidth);
     setGamePaneWidthState(clamped);
-    // Writing the key is ALSO how "the user has resized this pane" is recorded —
-    // from here on, per-game defaults stop overriding their choice.
+    // The key's presence also records "user has resized": per-game defaults stop applying.
     try { localStorage.setItem(GAME_WIDTH_KEY, String(clamped)); } catch {}
   };
 
   const resetGamePaneWidth = () => {
     setGamePaneWidthState(DEFAULT_GAME_WIDTH);
-    // Removing the key restores per-game defaults, not just the 420 fallback.
+    // Removing the key restores per-game defaults.
     try { localStorage.removeItem(GAME_WIDTH_KEY); } catch {}
   };
 
-  // Per-game default (spec §4.3). Call this when a game opens, with that game's
-  // registry `defaultPaneWidth`. gameWidthForOpen is the whole rule: it hands
-  // back the user's own width the moment they have resized the pane even once,
-  // and the game's default until then. Deliberately does NOT persist and does
-  // NOT write the key — a width the user never chose must not start
-  // masquerading as one, and the NEXT game's default has to still apply.
-  //
-  // useCallback WITH AN EMPTY DEP LIST IS LOAD-BEARING, not a micro-optimization.
-  // The arcade shell runs this in an effect keyed on the game that is open, so
-  // this function's identity is part of that effect's trigger. Recreated per
-  // render, it changed every time gamePaneWidth changed — i.e. every time the
-  // user finished dragging the pane — which re-fired the effect and tore down
-  // the run in progress: drag the pane wider mid-Flappy and the game vanished.
-  // It closes over nothing that can go stale (the setter is stable, the width
-  // arrives through the functional update, and the clamp reads window at call
-  // time), so an empty dep list is also correct on its own terms.
+  // Per-game default on open (gameWidthForOpen), never persisted.
+  // The empty dep list is load-bearing: the arcade shell's effect depends on this identity,
+  // and a new one after a drag tore down the running game.
   const applyGameDefaultWidth = useCallback((px: number) => {
     setGamePaneWidthState((current) =>
       clampDrawerWidth(gameWidthForOpen(px, current), window.innerWidth));
   }, []);
 
-  // Keep the <html> var in sync with the committed value…
   useEffect(() => { applyDrawerWidthVar(drawerWidth); }, [drawerWidth]);
   useEffect(() => { applyGameWidthVar(gamePaneWidth); }, [gamePaneWidth]);
 
-  // …and re-clamp when the window shrinks (debounced via rAF; resize storms
-  // are cheap no-ops when the clamp doesn't change the value).
+  // Re-clamp when the window shrinks.
   useEffect(() => {
     let raf = 0;
     const onResize = () => {
@@ -398,15 +321,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const [userThemes, setUserThemes] = useState<LoadedTheme[]>([]);
   const [userThemesLoaded, setUserThemesLoaded] = useState(false);
-  // The user's global look overrides. Seeded from the localStorage mirror so the
-  // first paint already wears them (the disk copy lands a tick later, below).
+  // Seeded from the localStorage mirror so first paint already wears them.
   const [lookOverrides, setLookOverridesState] = useState<LookOverrides>(
     () => parseLookOverrides(getStoredJSON(LOOK_OVERRIDES_KEY, {})),
   );
 
-  // All themes including _preview (for engine lookup) — memoized to stabilize references
+  // Includes _preview, for engine lookup.
   const allThemesInternal = useMemo(() => [...BUILTIN_THEMES, ...userThemes], [userThemes]);
-  // Public list excludes _preview (UI pickers shouldn't show it)
+  // _preview is hidden from pickers.
   const allThemes = useMemo(() => allThemesInternal.filter(t => t.slug !== PREVIEW_SLUG), [allThemesInternal]);
   const activeThemeRaw = useMemo(() => allThemesInternal.find(t => t.slug === activeSlug) ?? BUILTIN_THEMES[0], [allThemesInternal, activeSlug]);
 
@@ -414,10 +336,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const themesRef = useRef(allThemesInternal);
   themesRef.current = allThemesInternal;
 
-  // WHY: appearance sync can beat the install notification in another window.
-  // Never expose an unknown slug to the uninstall fallback: load it first,
-  // then publish the definition and selection together. A failed peer read is
-  // not authority to overwrite global appearance, nor is a late read a choice.
+  // A peer window's sync can beat the install notification: load an unknown theme before
+  // selecting it, or the uninstall fallback would overwrite the global choice.
   const applyIncomingTheme = useCallback(async (slug: string) => {
     const generation = ++selectionGeneration.current;
     try {
@@ -441,42 +361,29 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
   useEffect(() => () => { selectionGeneration.current++; }, []);
-  // True while a reconnect refresh is in flight (and a moment after): nothing it does may be written back as the user's choice.
+  // While a reconnect refresh runs, nothing it does is saved as the user's choice.
   const reconnectRefreshing = useRef(false);
 
-  // The theme as the user sees it: its own choices, with any global override on top.
-  // WHY every source (user themes too): the override is the user's, not the theme's —
-  // a theme they built still follows it. Anything that WRITES a theme file must read the
-  // raw theme from allThemes, never this, or it would bake the override into the file.
+  // The theme with global overrides on top. Anything that WRITES a theme file must use the raw
+  // one from allThemes, or it bakes the override in.
   const activeTheme = useMemo(
     () => applyLookOverrides(activeThemeRaw, lookOverrides),
     [activeThemeRaw, lookOverrides],
   );
 
-  // Fallback if active theme was uninstalled (slug no longer in allThemes).
-  // Guard: skip until user themes have loaded, otherwise a valid community/user
-  // theme would be falsely detected as "uninstalled" before its theme file loads.
+  // Fall back if the active theme was uninstalled, only after user themes have loaded.
   useEffect(() => {
     if (!userThemesLoaded) return;
-    // Check allThemesInternal (includes _preview) not allThemes (filters it out) —
-    // otherwise the fallback would treat _preview as "uninstalled" and reset to
-    // DEFAULT, silently undoing every theme-builder preview activation.
+    // allThemesInternal, or a _preview activation would count as uninstalled.
     if (!allThemesInternal.find(t => t.slug === activeSlug)) {
-      // The install's own default (final review F1): an existing install falls back to Midnight, as it always did.
+      // An existing install falls back to Midnight.
       setActiveSlug(installDefault);
       try { localStorage.setItem(STORAGE_KEY, installDefault); } catch {}
-      // A refresh after a reconnect is never a choice: it must not overwrite the saved theme for every screen (sync-fix3 review).
       if (!reconnectRefreshing.current) persistAppearance({ theme: installDefault });
     }
   }, [allThemesInternal, activeSlug, userThemesLoaded, installDefault]);
 
-  // Re-read all user themes from disk. Exposed so install/uninstall flows
-  // can refresh the list; the active-theme fallback effect (above) uses the
-  // refreshed list to reset to the default if the user just uninstalled the
-  // theme they had applied.
-  // WHY (2026-10-01, one-core R5-2): the theme list is read asynchronously; when the provider is
-  // gone before the read finishes, setting state afterwards ran against a torn-down window and
-  // surfaced as an unhandled error in a full-suite run (app-welcome-back-gating.test.tsx).
+  // The provider can be gone before the async theme read finishes.
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const reloadUserThemes = useCallback(async (opts?: { keepOnFailure?: boolean }) => {
@@ -498,23 +405,21 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         }
       }
       if (!alive.current) return;
-      // WHY (sync-fix3 review): a reconnect is exactly when a file read is likely to fail, and replacing the list without the active theme
-      // would send it to the "uninstalled" fallback. On a refresh, a theme whose read failed keeps its old definition, and a builder preview stays.
+      // On a reconnect refresh, a theme whose read failed keeps its old definition (and a builder
+      // preview stays), or the uninstall fallback would fire.
       if (opts?.keepOnFailure) {
         setUserThemes((prev) => [...loaded, ...prev.filter((t) => failed.includes(t.slug) || t.slug === '_preview')]);
       } else setUserThemes(loaded);
       setUserThemesLoaded(true);
     } catch {
-      if (alive.current) setUserThemesLoaded(true); // Mark loaded even on error so fallback can run
+      if (alive.current) setUserThemesLoaded(true); // so the fallback can run
     }
   }, []);
 
-  // Initial load on mount
   useEffect(() => { reloadUserThemes(); }, [reloadUserThemes]);
 
-  // Load appearance preferences from disk (source of truth) on mount, and again after a remote reconnect.
-  // WHY a callback that reads the generation when it RUNS (sync-fix3): the same body now serves the mount and a reconnect, and a choice the
-  // user makes while the read is in flight must still win over what the read brings back.
+  // Disk is the source of truth; read on mount and after a remote reconnect. The generation is
+  // checked when it runs, so a choice made while reading wins.
   const loadAppearance = useCallback(async (startedAt?: number) => {
     const generation = startedAt ?? selectionGeneration.current;
     {
@@ -522,11 +427,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         const claude = (window as any).claude;
         if (!claude?.appearance?.get) return;
         const prefs = await claude.appearance.get();
-        if (!prefs) return; // First launch — no file yet, keep localStorage/defaults
+        if (!prefs) return; // first launch: keep localStorage/defaults
 
-        // WHY (final review F1): the host's record of which default this install is on. With no theme
-        // ever chosen (none in the file, none in this screen's storage), the install's default is shown —
-        // without saving it as a choice, so a later default change could still reach a new install.
+        // With no theme ever chosen, show the install's default without saving it as a choice.
         const kind = parseThemeDefault(prefs.defaultTheme);
         if (kind) {
           setDefaultKind(kind);
@@ -572,8 +475,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           setContextDisplayState(mode);
           try { localStorage.setItem(CONTEXT_DISPLAY_KEY, mode); } catch {}
         }
-        // Global look overrides (same pattern as theme/cycle). `in`, not truthiness:
-        // an empty object is a real answer — "everything back to Theme's choice".
+        // `in`, not truthiness: an empty object means "all back to Theme's choice".
         if ('lookOverrides' in prefs) {
           const look = parseLookOverrides(prefs.lookOverrides);
           setLookOverridesState(look);
@@ -584,19 +486,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [applyIncomingTheme]);
   useEffect(() => { void loadAppearance(); }, [loadAppearance]);
 
-  // WHY (sync-fix3): `appearance:sync` and `theme:reload` are one-shot pushes, so a phone that was asleep when another screen changed the theme (or
-  // when a theme was installed on the computer) kept the old look until a full page reload. After a reconnect: re-read the installed themes
-  // first (a newly installed one must exist before the chosen slug is looked up), then the saved appearance.
+  // theme:reload and appearance:sync are one-shot pushes a sleeping phone misses. Themes are
+  // re-read first so a newly installed one exists before the saved slug is looked up.
   useOnRemoteReconnect(() => {
-    // The generation is taken BEFORE the theme reload, so a theme picked while it runs wins over the saved one read afterwards.
+    // Taken before the reload, so a theme picked meanwhile wins.
     const startedAt = selectionGeneration.current;
     reconnectRefreshing.current = true;
     void reloadUserThemes({ keepOnFailure: true }).then(() => loadAppearance(startedAt)).finally(() => { setTimeout(() => { reconnectRefreshing.current = false; }, 100); });
   });
 
-  // Listen for cross-window appearance broadcasts from peer windows. The
-  // source window already persisted to disk, so we only update in-memory
-  // state + localStorage here. No re-broadcast — that would bounce forever.
+  // Peer windows already persisted: update memory and localStorage only, never re-broadcast.
   useEffect(() => {
     const onSync = (window as any).claude?.appearance?.onSync;
     if (typeof onSync !== 'function') return;
@@ -635,9 +534,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         try { localStorage.setItem(CONTEXT_DISPLAY_KEY, mode); } catch {}
       }
       if ('lookOverrides' in prefs) {
-        // WHY: a peer's edit is newer than our throttled, not-yet-written one
-        // (the peer persists the whole object itself), so writing ours later
-        // would put an older value on disk.
+        // The peer's edit is newer and already persisted; drop our pending write.
         pendingLookWrite.current = null;
         const look = parseLookOverrides(prefs.lookOverrides);
         setLookOverridesState(look);
@@ -647,26 +544,20 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return () => { try { unsub?.(); } catch {} };
   }, [applyIncomingTheme]);
 
-  // Track the slug the user had before preview auto-switch
   const [prePreviewSlug, setPrePreviewSlug] = useState<string | null>(null);
 
-  // Initial-load auto-switch to _preview.
-  // Without this, a _preview folder that exists BEFORE the app starts (e.g. user
-  // restarted mid-theme-build, or chokidar's `ignoreInitial: true` skipped the
-  // add event because files settled before the watcher mounted) loads into
-  // userThemes but never activates — theme-builder appears to "silently fail."
-  // Runs once after initial theme load completes. Does NOT persist to
-  // localStorage/appearance — preview is ephemeral; deleting the folder reverts.
+  // A _preview folder that existed before launch gets no add event, so switch to it once.
+  // Never persisted.
   useEffect(() => {
     if (!userThemesLoaded) return;
-    if (activeSlug === PREVIEW_SLUG) return; // localStorage shouldn't hold this, but guard anyway
+    if (activeSlug === PREVIEW_SLUG) return; // shouldn't be stored, but guard
     if (!userThemes.some(t => t.slug === PREVIEW_SLUG)) return;
     setPrePreviewSlug(p => p ?? activeSlug);
     setActiveSlug(PREVIEW_SLUG);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userThemesLoaded]);
 
-  // Listen for hot-reload signal from main process
+  // Hot reload from the main process.
   useEffect(() => {
     const claude = (window as any).claude;
     if (!claude?.theme?.onReload) return;
@@ -676,10 +567,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           const theme = validateTheme(JSON.parse(raw));
           const source = (theme as any).source === 'community' ? 'community' as const : 'user' as const;
           const loaded: LoadedTheme = resolveAllAssetPaths({ ...theme, source });
-          // Dir name and manifest.slug must match — renderer keys activeSlug on dir
-          // name but resolves the active theme by .slug. A mismatch silently falls
-          // back to the built-in default theme. Warn loudly to catch theme-builder
-          // footguns during authoring.
+          // Dir name and manifest slug must match, or the default theme shows silently.
           if (theme.slug !== slug) {
             console.warn(
               `[ThemeProvider] Slug mismatch for theme dir "${slug}": manifest.slug is "${theme.slug}". ` +
@@ -695,11 +583,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           if (slug === PREVIEW_SLUG) {
             // Auto-switch to preview theme, remembering previous
             setActiveSlug(prev => {
-              setPrePreviewSlug(p => p ?? prev); // only save if not already previewing
+              setPrePreviewSlug(p => p ?? prev); // only if not already previewing
               return slug;
             });
           } else {
-            // Only switch to the reloaded theme if the user is already viewing it
+            // Only if the user is viewing it.
             setActiveSlug(prev => {
               if (prev !== slug) return prev;
               try { localStorage.setItem(STORAGE_KEY, slug); } catch {}
@@ -710,9 +598,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           console.warn(`[ThemeProvider] Hot-reload failed for "${slug}":`, e);
         }
       }).catch(() => {
-        // readFile failed — theme was likely deleted
+        // Read failed: the theme was likely deleted.
         if (slug === PREVIEW_SLUG) {
-          // Preview theme removed — revert to pre-preview theme
+          // Preview removed: revert.
           setUserThemes(prev => prev.filter(t => t.slug !== PREVIEW_SLUG));
           setActiveSlug(prev => {
             if (prev !== PREVIEW_SLUG) return prev;
@@ -728,56 +616,35 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return cleanup;
   }, [prePreviewSlug]);
 
-  // Apply theme to DOM whenever active theme or reduced-effects changes
+  // Apply the theme to the DOM.
   useEffect(() => {
-    // WHY a remote client gets the COLOURS and not the background: a theme's wallpaper and
-    // pattern are files on the computer that owns the theme, so their paths mean nothing in
-    // a phone browser — it would ask its own origin for them and get nothing. Dropping
-    // `background` also turns the glass knobs off (blur defaults to 0, opacity to 1), which
-    // is what Destin asked for: "not full backgrounds or glass effects yet, but basic
-    // theme/color tokens" (2026-09-10). Tokens and shape still apply, so a phone paired to
-    // this computer looks like this computer.
+    // A remote client gets colours and shape but no background: the files live on the
+    // computer that owns the theme. Dropping `background` also turns glass off.
     applyThemeToDom(
       !getCapabilities().themePictures ? { ...activeTheme, background: undefined } : activeTheme,
       reducedEffects,
     );
     applyHighlightTheme(activeTheme.dark);
 
-    // Hot-swap the Electron window + dock icon. Guarded via optional chaining —
-    // the Android WebView shim deliberately omits window.* (launcher icons can't
-    // be swapped at runtime), so this is a no-op there.
-    // A theme that declares its own appIcon sends its whole icon bundle (app icon, Windows .ico,
-    // Mac glass version, tray icons — shared/theme-icons.ts); every other theme sends null, which
-    // main resets to the app's own icons.
-    // WHY no theme tint (2026-09-10): the tint redrew the retired "YC" terminal
-    // square, so once the mascot icon shipped the taskbar would swap from the new
-    // icon back to the old one the moment the app opened. Theme-matched icons drawn
-    // from the mascot are a parked item in the workspace's themes roadmap.
+    // Window and dock icon (no-op on Android, which omits window.*). Only a theme's declared
+    // appIcon; others send null to restore the app's own. No tinting.
     const anyWin = window as unknown as { claude?: { window?: { setIcon?: (set: ThemeIconSet | null) => Promise<void> } } };
     const setIconFn = anyWin.claude?.window?.setIcon;
     if (setIconFn) {
       setIconFn(themeIconSet(activeTheme)).catch(() => {});
     }
 
-    // Sync font state: use theme's declared font, or fall back to default.
-    // WHY: `applyThemeFont` was imported but never called — the half-finished
-    // part of the theme-fonts feature. It handles Google Fonts <link> injection
-    // AND sets --font-sans/--font-mono, so a theme with a `font` block now
-    // actually loads its typeface instead of only updating React state.
+    // applyThemeFont injects the Google Fonts link and sets --font-sans/--font-mono.
     if (activeTheme.font?.family) {
       setFontState(activeTheme.font.family);
       applyThemeFont(activeTheme.font);
     } else {
       setFontState(DEFAULT_FONT_FAMILY);
-      applyThemeFont(undefined); // clears any previously injected Google Font link
+      applyThemeFont(undefined); // clears an injected font link
       applyFont(DEFAULT_FONT_FAMILY);
     }
-    // WHY (2026-09-16 A2 review): a consumer that reads the theme back OUT of the
-    // DOM (getComputedStyle — the session strip's pill font and reveal window)
-    // cannot key on `theme`: its layout effect runs in the same commit, BEFORE
-    // this passive effect has written the theme, so it would read the outgoing
-    // theme. This counter moves one render after the DOM is current, so an
-    // effect keyed on it reads the theme that is actually applied.
+    // Layout effects in this commit run before this passive effect, so DOM readers key on
+    // this counter, not on `theme`.
     setThemeApplied((n) => n + 1);
   }, [activeTheme, reducedEffects]);
 
@@ -789,7 +656,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setCycleList = useCallback((list: string[]) => {
-    // An emptied list falls back to this install's own default cycle (final review F1).
+    // An emptied list falls back to the install's default cycle.
     const safe = list.length > 0 ? list : defaultCycleFor(defaultKind);
     setCycleListState(safe);
     try { localStorage.setItem(CYCLE_KEY, JSON.stringify(safe)); } catch {}
@@ -802,8 +669,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     persistAppearance({ reducedEffects: v });
   }, []);
 
-  // WHY an <html> attribute (present = OFF): pages, the page pane and Office all already watch <html>'s attributes, so the
-  // switch reaches every open page live with no new prop, IPC or per-page storage (page-theme.ts → paneIsGlass).
+  // An <html> attribute (present = off): pages and Office already watch those attributes.
   useEffect(() => {
     document.documentElement.toggleAttribute(PAGES_SOLID_ATTR, !pagesSeeThrough);
   }, [pagesSeeThrough]);
@@ -820,42 +686,27 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     persistAppearance({ showTimestamps: v });
   }, []);
 
-  // Task 5.1: setter for per-turn metadata strip. Mirrors setShowTimestamps —
-  // localStorage + disk persistence; empty deps array because persistAppearance
-  // is module-scope and setShowTurnMetadataState is a stable React setter.
   const setShowTurnMetadata = useCallback((v: boolean) => {
     setShowTurnMetadataState(v);
     try { localStorage.setItem(SHOW_TURN_METADATA_KEY, v ? '1' : '0'); } catch {}
     persistAppearance({ showTurnMetadata: v });
   }, []);
 
-  // Toggle for "Show deleted" in artifact surfaces. Persists across reloads
-  // and syncs to peer windows (same pattern as the other appearance prefs).
   const setShowDeletedArtifacts = useCallback((v: boolean) => {
     setShowDeletedArtifactsState(v);
     try { localStorage.setItem(SHOW_DELETED_ARTIFACTS_KEY, v ? '1' : '0'); } catch {}
     persistAppearance({ showDeletedArtifacts: v });
   }, []);
 
-  // StatusBar context pill: percentage vs absolute token counts. Persists across
-  // reloads and syncs to peer windows (same pattern as the prefs above).
   const setContextDisplay = useCallback((v: ContextDisplay) => {
     setContextDisplayState(v);
     try { localStorage.setItem(CONTEXT_DISPLAY_KEY, v); } catch {}
     persistAppearance({ contextDisplay: v });
   }, []);
 
-  // One global set, persisted whole (disk merges top-level keys, so a partial
-  // object would leave a cleared field behind).
-  //
-  // WHY the disk write is throttled (perf B11, 2026-09-24, carried over from the
-  // per-theme glass sliders this replaced): a Look slider calls this on EVERY tick
-  // of a drag, and `appearance:set` does a blocking read-merge-write of
-  // appearance.json on the main process — which freezes every window for each
-  // tick. The on-screen change (state, localStorage and the live broadcast to
-  // other windows) stays per-tick and instant; only the disk write waits, at most
-  // once per LOOK_PERSIST_MS, always carrying the LATEST value, and is flushed at
-  // once on unmount / window close so the final position is never lost.
+  // Persisted whole: disk merges top-level keys, so a partial object would keep cleared
+  // fields. Sliders call this every tick and `appearance:set` blocks the main process, so only
+  // the disk write is throttled, and flushed on unmount/close.
   const pendingLookWrite = useRef<LookOverrides | null>(null);
   const lookWriteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushLookWrite = useCallback(() => {
@@ -870,14 +721,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     try { localStorage.setItem(LOOK_OVERRIDES_KEY, JSON.stringify(clean)); } catch {}
     broadcastAppearance({ lookOverrides: clean });
     pendingLookWrite.current = clean;
-    // Trailing throttle: the first tick arms the timer, later ticks only
-    // replace the pending value, so a long drag writes every ~300 ms.
+    // Trailing throttle.
     if (lookWriteTimer.current === null) {
       lookWriteTimer.current = setTimeout(flushLookWrite, LOOK_PERSIST_MS);
     }
   }, [flushLookWrite]);
-  // WHY: a window closed (or the provider unmounted) mid-throttle must still
-  // write the last value. pagehide covers closes where beforeunload is skipped.
+  // pagehide covers closes where beforeunload is skipped.
   useEffect(() => {
     window.addEventListener('beforeunload', flushLookWrite);
     window.addEventListener('pagehide', flushLookWrite);
@@ -889,10 +738,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [flushLookWrite]);
 
   const cycleTheme = useCallback(() => {
-    // WHY: cycling (including leaving preview) is a newer choice than an in-flight peer read.
+    // Cycling is a newer choice than an in-flight peer read.
     selectionGeneration.current++;
     setActiveSlug(prev => {
-      // If currently previewing, exit preview and cycle from the pre-preview theme
+      // From preview, cycle from the pre-preview theme.
       if (prev === PREVIEW_SLUG && prePreviewSlug) {
         setPrePreviewSlug(null);
         try { localStorage.setItem(STORAGE_KEY, prePreviewSlug); } catch {}
@@ -935,9 +784,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
        showTurnMetadata, setShowTurnMetadata,
        showDeletedArtifacts, setShowDeletedArtifacts,
        contextDisplay, setContextDisplay,
-       // drawerWidth/gamePaneWidth are the only width deps — the setters are recreated per
-       // render but close over nothing stale (clamp reads window at call time),
-       // so listing them would defeat the memo for no correctness gain.
+       // Width setters are left out on purpose: nothing stale in them.
        drawerWidth, gamePaneWidth,
        allThemes, activeTheme, bgStyle, patternStyle, lookOverrides, setLookOverrides, reloadUserThemes]);
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// WHY (card #134 round 4, Q-1): the chips' saved values must only count once really read.
+// The chips' saved values only count once really read.
 import { describe, it, expect, afterEach } from 'vitest';
 import { renderHook, waitFor, cleanup } from '@testing-library/react';
 import { useModelModes } from '../src/renderer/hooks/useModelModes';

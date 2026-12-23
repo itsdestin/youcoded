@@ -1,11 +1,5 @@
-// Live prefill progress from llama.cpp (Destin, 2026-07-26).
-//
-// The payloads below are REAL — captured from llama.cpp b9992 on
-// /v1/chat/completions with `return_progress: true`, a 5,519-token prompt on a
-// 2B model. Six updates, roughly one per 2,048-token batch. Using the genuine
-// shape (rather than one invented to match the parser) is the point: this is the
-// contract with an external server, and a fixture that only agrees with our own
-// assumptions would prove nothing.
+// Live prefill progress from llama.cpp. The payloads are REAL captures (b9992,
+// `return_progress: true`): this is a contract with an external server.
 import { describe, it, expect, vi } from 'vitest';
 import {
   parseProgressChunk,
@@ -159,11 +153,8 @@ describe('toReport — the projection', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Request-body contract. The hook must appear ONLY when something needs it —
-// provider-registry.test.ts pins that an unconstrained local model keeps the
-// SDK's default body byte-for-byte, and adding progress must not break that.
-// ---------------------------------------------------------------------------
+// ── Request body: the hook appears only when needed; an unconstrained local model keeps the SDK's
+// default body byte for byte ──
 describe('return_progress request flag', () => {
   /** Mirrors the spread logic in provider-registry.ts's local-engine branch. */
   const buildHook = (opts: { serialToolCalls?: boolean; onPrefillProgress?: unknown }) =>
@@ -195,11 +186,8 @@ describe('return_progress request flag', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Progress is PROOF OF LIFE. Before this, a slow-but-healthy prefill outran the
-// stall watchdog, got killed and retried from scratch — which is what made the
-// percentage appear to reset itself mid-read (Destin, 2026-07-26).
-// ---------------------------------------------------------------------------
+// ── Progress is PROOF OF LIFE: a slow but healthy prefill must not be killed by the stall watchdog
+// and restarted ──
 import { HarnessSession } from '../src/main/harness/harness-session';
 import { ASSISTANT_PRESET } from '../src/shared/harness-manifest';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -231,15 +219,8 @@ describe('prefill progress re-arms the stall watchdog', () => {
       { skillCatalog: EMPTY_SKILL_CATALOG,
         sessionId: 's-1', cwd: '/tmp/x', harness: ASSISTANT_PRESET,
         binding: { providerId: 'local', modelId: 'Qwen3.5-122B' },
-        // Deliberately shorter than the total first-token wait above (1,800ms),
-        // so the watchdog WOULD fire without progress — that is what the test
-        // asserts. But the ratio that decides whether this test is stable is the
-        // OTHER one: budget vs. the progress cadence below. It was 120ms against
-        // a 60ms tick — a 2x margin, so one scheduler hiccup past 120ms tripped
-        // the watchdog and the test failed as though progress did not re-arm it
-        // (six concurrent full suites, 2026-08-28). 600ms against a 40ms tick is
-        // a 15x margin, while 1,800ms vs 600ms keeps "would have expired without
-        // progress" true three times over.
+        // Shorter than the total first-token wait (1,800ms), so without progress the watchdog would fire. The
+        // budget also needs a wide margin over the 40ms progress tick, or one scheduler hiccup trips it.
         prefillWarningMs: 600, stallCountdownMs: 600, retryDelays: [],
       } as any,
       async (_b, opts: any) => {
@@ -262,12 +243,8 @@ describe('prefill progress re-arms the stall watchdog', () => {
     expect(events.some((e) => e.type === 'turn-complete')).toBe(true);
   });
 
-  // The re-arm above must keep working with NO profile (the CLOUD default),
-  // because proof-of-life is not a UI concern — see harness-session.ts's
-  // emitPrefillProgress, where the announcePrefill gate sits deliberately BELOW
-  // the re-arm. This case pins the other half: a LOCAL session still puts the
-  // reading on screen. Nothing else covers the live-progress emit end to end, so
-  // without it the local-only gate could silently kill the feature it protects.
+  // The re-arm works with no profile (the cloud default); a LOCAL session must also show the reading.
+  // This is the only end-to-end cover of the live-progress emit.
   it('a LOCAL session forwards the live reading to the UI', async () => {
     const model = new MockLanguageModelV4({
       doStream: async () => ({
@@ -310,19 +287,8 @@ describe('prefill progress re-arms the stall watchdog', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Progress is about THIS STEP'S work, not the whole prompt.
-//
-// Destin, 2026-07-28: "it seems to use the cumulative total for the entire
-// session, where it should only show the percent processed of the total count
-// being additionally processed in that turn."
-//
-// llama.cpp's `total` is the WHOLE prompt and `cache` is the prefix it reused
-// for free. On turn 2+ the cache is most of the prompt, so a percentage against
-// `total` reads as "almost done" before any real work has happened — and the
-// denominator also jumps the moment the first live report replaces our own
-// new-tokens estimate, which is what made the number fall.
-// ---------------------------------------------------------------------------
+// ── Progress is about THIS STEP'S work: llama.cpp's `total` is the whole prompt and `cache` the reused
+// prefix, so the percentage is over the new part only ──
 describe('toReport — measures the work actually being done', () => {
   it('a cold prompt is unchanged: no cache, so new work IS the whole prompt', () => {
     const r = toReport({ total: 5519, cache: 0, processed: 2048, timeMs: 5838 });
@@ -401,13 +367,7 @@ describe('toReport — measures the work actually being done', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 100% means DONE. Found by the 2026-07-28 audit using this file's own captured
-// llama.cpp trace: REAL_SEQUENCE contains a NON-final reading of 5,515/5,519 —
-// 99.93%, which Math.round turns into 100%. The label therefore read "100% of
-// 5,519 tokens" while prefill was still running, and the monotonic clamp in the
-// indicator then pinned it there until the real final reading arrived.
-// ---------------------------------------------------------------------------
+// ── 100% means DONE: a non-final reading (5,515/5,519) rounds to 100% and must not say so ──
 import { prefillLabel } from '../src/renderer/components/ThinkingIndicator';
 import { EMPTY_SKILL_CATALOG } from './helpers/harness-fakes';
 
@@ -435,20 +395,9 @@ describe('prefillLabel — 100% is reserved for actually finished', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// T19 — the reply-speed reading behind the engine card's fact line.
-//
-// The two payloads below are REAL, captured 2026-09-05 from the PINNED b10665
-// build (`llama-server --models-dir … -c 4096 -ngl 0`, Qwen3.5-2B-Q8_0, one
-// streamed /v1/chat/completions). They are pasted verbatim, not reconstructed:
-// the `timings` block is a contract with an external server, and a fixture
-// invented to agree with the parser would prove nothing about b10665.
-//
-// Both request shapes were captured because the block MOVES between them:
-//   - with `stream_options: {include_usage: true}` (what provider-registry
-//     always sends) it rides a separate `"choices":[]` usage frame;
-//   - without it, it rides the last content frame, the one with finish_reason.
-// ---------------------------------------------------------------------------
+// ── Reply speed. REAL final frames from llama.cpp b10665, verbatim. The `timings` block moves: with
+// `stream_options.include_usage` (what we send) it rides a `"choices":[]` usage frame, otherwise the
+// last content frame ──
 
 /** Verbatim final frame, b10665, WITH include_usage (our production shape). */
 const REAL_FINAL_FRAME_WITH_USAGE = {
@@ -503,10 +452,7 @@ const REAL_CONTENT_FRAME = {
 
 describe('parseTimingsChunk — reads b10665\'s real final frame', () => {
   it('reads the exact rates off the include_usage frame', () => {
-    // EXACT values, not a range and not a substring: the two fields sit next to
-    // three other per-second-ish numbers (prompt_per_token_ms, predicted_ms,
-    // predicted_per_token_ms), and reading the wrong one is the mistake this
-    // pins. 84.057… is prompt_per_second; 37.821… is predicted_per_second.
+    // EXACT values: the two fields sit beside other per-second-ish numbers that must not be read instead.
     expect(parseTimingsChunk(REAL_FINAL_FRAME_WITH_USAGE)).toEqual({
       promptPerSecond: 84.05715886803026,
       generatePerSecond: 37.821109441135555,
@@ -526,10 +472,7 @@ describe('parseTimingsChunk — reads b10665\'s real final frame', () => {
   });
 
   it('KEEPS the rate it has when the other one is missing or degenerate', () => {
-    // A prompt served entirely from the prefix cache has no reading work to
-    // time, so the engine can report a zero prompt rate for a reply whose write
-    // rate is perfectly good. Dropping the pair would blank the card's speed
-    // line for a reply that really did run — keep the half we measured.
+    // A prompt served wholly from cache can report no prompt rate while the write rate is good: keep that.
     const { prompt_per_second, ...noPrompt } = REAL_FINAL_FRAME_WITH_USAGE.timings;
     expect(parseTimingsChunk({ timings: noPrompt })).toEqual({ generatePerSecond: 37.821109441135555 });
     const { predicted_per_second, ...noPredicted } = REAL_FINAL_FRAME_WITH_USAGE.timings;
@@ -587,19 +530,9 @@ describe('scanPrefillProgress — the reply reading, once per completion', () =>
   });
 
   it('says nothing when the stream ABORTS mid-reply', async () => {
-    // The user pressed stop. An interrupted reply has no honest speed, and the
-    // last one we did measure beats blanking the line.
-    //
-    // THE FIXTURE HAS TO LET THE FRAME THROUGH FIRST. The obvious version of
-    // this test — enqueue then `c.error()` synchronously inside start() — is
-    // VACUOUS: per the streams spec `error()` RESETS the queue, so the frame is
-    // thrown away, the first read() rejects, and the scan never even learns
-    // this was a completion stream. It then passes whether or not the code
-    // under test reports on the abort path, which is the one thing it exists to
-    // check. Yielding a real tick between the enqueue and the error is what
-    // makes the assertion reach the branch it is about. ("The assertion is
-    // right" and "the assertion runs" are different claims — this was the ninth
-    // hollow guard found in this feature.)
+    // The user pressed stop: the last measured speed beats a blank line.
+    // The frame must get through first: per the streams spec `error()` RESETS the queue, so erroring
+    // synchronously inside start() discards it and the test passes vacuously. Yield a tick in between.
     const enc = new TextEncoder();
     let ctrl!: ReadableStreamDefaultController<Uint8Array>;
     const body = new ReadableStream<Uint8Array>({

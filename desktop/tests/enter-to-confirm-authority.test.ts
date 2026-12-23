@@ -1,15 +1,7 @@
-// desktop/tests/enter-to-confirm-authority.test.ts
-//
-// Enter confirms a popup through ONE path: `<Dialog onEnter>` (hooks/use-enter-to-confirm.ts).
-// A window/document `keydown` listener that reacts to Enter anywhere else is refused unless
-// listed below with its reason.
-//
-// WHY (close-session-friction proposal 2, approved 2026-10-12): the close prompt's hand-made
-// window listener closed the session from a focused tag, fired twice from its own button,
-// skipped "Don't show again" and answered under a stacked popup — four bugs a shared rule now
-// prevents. WHY a source scan and not an ast-grep rule: the listener is usually a named
-// function defined lines away from the addEventListener call; finding its body needs the
-// name resolved, which a pattern rule cannot do.
+// Enter confirms a popup through ONE path, `<Dialog onEnter>` (hooks/use-enter-to-confirm.ts); other
+// window/document Enter listeners are refused unless listed below with a reason (a hand-made one acts on a
+// focused control, fires twice and answers under a stacked popup).
+// A source scan, not ast-grep: the listener is usually a named function defined away from addEventListener.
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
@@ -19,8 +11,9 @@ const ROOT = path.resolve(__dirname, '../src/renderer');
 /** Files allowed their own window-level Enter, and why. A ratchet: an entry that no longer
  *  matches must be removed. */
 const ALLOWED: Record<string, string> = {
-  'components/ToolCard.tsx': 'chat cards (permission, question): Enter presses the card\'s highlighted button; outside the guide ("Not covered yet") and gated to the chat on screen (card-keys-context)',
-  'components/PromptCard.tsx': 'Claude Code prompt cards: same roving-button rule as ToolCard',
+  'components/tool-card/PermissionButtons.tsx': 'the chat card approval row: Enter presses the highlighted button; outside the guide ("Not covered yet") and gated to the chat on screen (card-keys-context)',
+  'components/tool-card/AskUserQuestionCard.tsx': 'the chat card question: Enter picks the focused option, same gate as the approval row',
+  'components/PromptCard.tsx': 'Claude Code prompt cards: same roving-button rule as the approval row',
   'components/InputBar.tsx': 'the message box: Enter sends a message, not a popup confirm',
 };
 

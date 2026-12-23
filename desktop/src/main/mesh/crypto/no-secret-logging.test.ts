@@ -95,7 +95,7 @@ describe('error text never carries secrets, codes or bodies', () => {
     let msgs: Buffer[] = [N.start()];
     for (let i = 0; i < 6 && msgs.length; i++) {
       const next: Buffer[] = [];
-      for (const m of msgs) for (const r of E.onMessage('c', m)) { out.push(r); next.push(...N.onMessage(r)); }
+      for (const m of msgs) for (const r of E.onMessage('c', m)) { out.push(r); next.push(...N.onMessage(r), ...N.agree(true)); }
       msgs = next;
     }
     const all = Buffer.concat(out).toString('latin1') + JSON.stringify(N.result) + E.events.join(',');
@@ -165,7 +165,7 @@ describe('secret-bearing objects print nothing secret', () => {
     let msgs: Buffer[] = [N.start()];
     for (let i = 0; i < 12 && msgs.length; i++) {
       const next: Buffer[] = [];
-      for (const m of msgs) for (const r of E.onMessage('c', m)) next.push(...N.onMessage(r));
+      for (const m of msgs) for (const r of E.onMessage('c', m)) next.push(...N.onMessage(r), ...N.agree(true));
       msgs = next;
     }
     const res = N.result as PairingSuccess;

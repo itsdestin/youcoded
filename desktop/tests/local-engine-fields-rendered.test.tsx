@@ -1,14 +1,6 @@
 // @vitest-environment jsdom
-// local-engine-fields-rendered.test.tsx — the engine card's share of the text
-// main computes and the screens did not draw. (The Local Models row's share
-// lives in LocalModelsSection.test.tsx.)
-//
-// WHY THIS FILE EXISTS. Every field below was already being produced by the
-// backend and thrown away by the renderer, which is invisible in every other
-// kind of test: types pass, main's own tests pass, and the user simply never
-// finds out. Each guard therefore comes in a PAIR — the text appears when the
-// field is set, and it is ABSENT when the field is not there at all.
-import React from 'react';
+// Fields main computes that the engine card must draw; dropping one is invisible to types and main's tests. Each guard
+// is a PAIR: shown when set, ABSENT when the field is missing.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import EngineCard from '../src/renderer/components/EngineCard';
@@ -61,8 +53,7 @@ describe('the engine card', () => {
     // permanent. Deleting either one left every other assertion true.
     expect(screen.getByText(/Every model is running on the engine’s own settings\./)).toBeTruthy();
     expect(screen.getByText(/It tries again the next time the engine starts\./)).toBeTruthy();
-    // The OS's own words. `engine-supervisor.ts` used to throw this away in a
-    // bare catch, which left the card able to say only "something went wrong".
+    // The OS's own words, not just "something went wrong".
     const cause = screen.getByText(OS_ERROR);
     expect(cause).toBeTruthy();
     expect(cause.className).toContain('break-words');
@@ -90,9 +81,7 @@ describe('the engine card', () => {
     render(<EngineCard showDetails />);
     await waitFor(() => expect(screen.getByText('Diagnose with the assistant')).toBeTruthy());
     await act(async () => { fireEvent.click(screen.getByText('Diagnose with the assistant')); });
-    // The app's one bug-report surface opens — its own dialog title, which
-    // nothing else on this card renders. Renamed 2026-09-10 when the approved
-    // screen replaced the legacy one for every user: one heading, both kinds.
+    // The bug-report dialog's title, which nothing else on this card renders.
     await waitFor(() => expect(screen.getByText('Submit a ticket')).toBeTruthy());
   });
 
@@ -124,11 +113,8 @@ describe('the engine card', () => {
   });
 
   it('T7: says nothing when the engine IS running but the field is absent', async () => {
-    // The hazard the three-state field was designed around, and the one case
-    // the first version of these tests missed: written as `state === 'running'
-    // && !modelSettingsInForce`, everything else here still passed. A remote or
-    // Android client on an older desktop is exactly this — running, no answer —
-    // and every one of those users would be told their settings are ignored.
+    // A remote client of an older desktop is running with no answer: it must not be told its settings are ignored
+    // (`state === 'running' && !modelSettingsInForce` would).
     const { modelSettingsInForce, ...noAnswer } = { ...RUNNING, modelSettingsInForce: true };
     mountEngine(noAnswer);
     render(<EngineCard showDetails />);
@@ -168,10 +154,7 @@ describe('the engine card', () => {
   });
 
   it('draws the speed switches from the status, and NOT from a copy of the defaults', async () => {
-    // The card used to fall back to a hardcoded { speculative: true,
-    // compressCache: true } — a third copy of a default written down twice in
-    // main. It is gone: a status with no `speed` now shows no switches rather
-    // than two switches asserting an ON state nobody reported.
+    // No `speed` in the status means no switches, not defaults asserting an ON state nobody reported.
     await renderAdvanced({ ...RUNNING, speed: { speculative: false, compressCache: true } });
     expect(screen.getByLabelText('Speculative decoding').getAttribute('aria-checked')).toBe('false');
     expect(screen.getByLabelText('Compress context memory').getAttribute('aria-checked')).toBe('true');
@@ -184,17 +167,8 @@ describe('the engine card', () => {
   });
 });
 
-// T25 (2026-09-06). ROCm shipped as "Switch to ROCm (faster on AMD)", pushed at
-// every AMD machine from the card body. Measuring it (engine b10665, AMD Strix
-// Halo / Radeon 8060S, Qwen3.5-9B Q8 + Qwen3.8-27B Q8, 200 forced tokens,
-// non-repeating prompt, speculation off) found it read prompts ~20% faster and
-// WROTE replies 24–46% slower than the Vulkan build it replaces — so most of
-// the people it was sold to would have got a slower assistant. Destin's call:
-// keep it, hide it as a power-user option, do not recommend it as CUDA is.
-//
-// These are a PAIR on purpose. Demoting the row without rewriting its words
-// would still promise a speed-up in a quieter place; rewording it without
-// moving it would still push it at everyone.
+// ROCm reads prompts faster but WRITES replies 24–46% slower than Vulkan on the measured AMD chip, so it is offered as
+// a power-user option, not recommended like CUDA. Both tests matter: demoted AND reworded.
 describe('T25: which engine builds the card pushes, and which it merely offers', () => {
   afterEach(() => { cleanup(); });
 

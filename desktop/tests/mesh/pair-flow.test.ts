@@ -31,12 +31,12 @@ async function run(h: Awaited<ReturnType<typeof hostSetup>>, j: PairingJoiner, a
   let stages = 0;
   while (toHost.length && stages++ < 50) {
     const toJoiner: Buffer[] = [];
-    for (const m of toHost) toJoiner.push(...h.host.onMessage('c1', m));
+    for (const m of toHost) toJoiner.push(...(await h.host.onMessageAsync('c1', m)).out);
     toHost = [];
-    for (const m of toJoiner) toHost.push(...j.onMessage(m));
+    for (const m of toJoiner) toHost.push(...j.onMessage(m), ...j.agree(true));
     if (h.host.prompt && answer !== null) {
       const sentToJoiner = await h.host.decide(h.host.prompt.conn, answer);
-      for (const m of sentToJoiner) toHost.push(...j.onMessage(m));
+      for (const m of sentToJoiner) toHost.push(...j.onMessage(m), ...j.agree(true));
     }
   }
 }

@@ -1,7 +1,5 @@
-// Pure-core rules for session name ownership. Every case here is one of the
-// promises the approved contract makes to the user, expressed as a fact about
-// the record: a name you typed is never replaced, a clear is a real event,
-// and the review schedule survives replayed and missed completions.
+// Session name ownership: a typed name is never replaced, a clear is a real event, and the review schedule survives
+// replayed and missed completions.
 import { describe, it, expect } from 'vitest';
 import {
   NAMING_SCHEMA_VERSION, emptyNamingRecord, parseNamingRecord, mergeNamingRecords,

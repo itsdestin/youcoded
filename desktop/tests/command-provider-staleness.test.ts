@@ -1,8 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { CommandProvider } from '../src/main/command-provider';
 
-// WHY: the list used to be cached for the whole app run, so a chat opened in
-// another project never got that project's commands.
+// WHY: a list cached for the whole app run would give a chat in another project the wrong commands.
 describe('CommandProvider cache', () => {
   it('rebuilds when the project folder changes', async () => {
     let cwd: string | null = null;

@@ -1,20 +1,15 @@
-// Mirrors RuntimeBinding.tsx's local ProviderRow / CatalogRow. Those are the
-// shapes the runtime selector actually reads; `providers.list()` and
-// `.catalog()` are typed `Promise<any[]>` in useIpc.ts, so the compiler cannot
-// check this pair — keep them in step with RuntimeBinding.tsx by hand.
+// Mirrors RuntimeBinding.tsx's ProviderRow / CatalogRow by hand: `providers.list()` / `.catalog()` are
+// typed `any[]`, so the compiler cannot check them.
 export interface ProviderRow { id: string; type: string; label: string; ready: boolean; baseUrl?: string }
 export interface CatalogRow { id: string; providerId: string; label: string }
 
 export function providers(): ProviderRow[] {
   return [
     { id: 'pv-openrouter', type: 'openrouter', label: 'OpenRouter', ready: true },
-    // Sign in with ChatGPT (2026-09-04): a keyless provider whose `ready` is
-    // "signed in". The mock shim flips it with the sign-in state (`?chatgpt=`).
-    // Labelled "ChatGPT Plan" in the picker and the chip (review 2026-09-05, P-10).
+    // A keyless provider whose `ready` means signed in (follows `?chatgpt=`).
     { id: 'chatgpt', type: 'chatgpt', label: 'ChatGPT Plan', ready: true },
     { id: 'local', type: 'local-engine', label: 'Local Models', ready: true },
-    // Deliberately not ready: the runtime selector has a distinct disabled row
-    // treatment, and a fixture where everything is ready never shows it.
+    // Deliberately not ready, to show the disabled row.
     { id: 'pv-ollama', type: 'openai-compatible', label: 'Ollama', ready: false, baseUrl: 'http://localhost:11434/v1' },
   ];
 }
@@ -22,9 +17,7 @@ export function providers(): ProviderRow[] {
 export function catalog(): CatalogRow[] {
   return [
     { id: 'anthropic/claude-sonnet-4-6', providerId: 'pv-openrouter', label: 'Claude Sonnet 4.6' },
-    // The ChatGPT plan's own catalog — what OpenAI lists for a signed-in Plus
-    // account (names as OpenAI publishes them; the real list comes from the
-    // account at sign-in, so nothing here is hand-maintained in the app).
+    // The catalog a signed-in Plus account lists.
     { id: 'gpt-5.6-sol', providerId: 'chatgpt', label: 'GPT-5.6 Sol' },
     { id: 'gpt-5.6-terra', providerId: 'chatgpt', label: 'GPT-5.6 Terra' },
     { id: 'gpt-5.6-luna', providerId: 'chatgpt', label: 'GPT-5.6 Luna' },
@@ -32,9 +25,7 @@ export function catalog(): CatalogRow[] {
     { id: 'gpt-5.5', providerId: 'chatgpt', label: 'GPT-5.5' },
     { id: 'openai/gpt-5', providerId: 'pv-openrouter', label: 'GPT-5' },
     { id: 'x-ai/grok-4', providerId: 'pv-openrouter', label: 'Grok 4' },  // site row-1 skit switches to it
-    // The recommended OpenRouter set (src/shared/recommended-models.ts) — the
-    // ids the picker bands into the default view. Labels are OpenRouter's own
-    // published names for the alias rows; the `~` prefix is part of the id.
+    // The recommended OpenRouter set (shared/recommended-models.ts); the `~` prefix is part of an alias id.
     { id: '~deepseek/deepseek-pro-latest', providerId: 'pv-openrouter', label: 'DeepSeek: DeepSeek Pro Latest' },
     { id: '~deepseek/deepseek-flash-latest', providerId: 'pv-openrouter', label: 'DeepSeek: DeepSeek Flash Latest' },
     { id: '~z-ai/glm-flash-latest', providerId: 'pv-openrouter', label: 'Z.ai: GLM Flash Latest' },
@@ -47,9 +38,7 @@ export function catalog(): CatalogRow[] {
     { id: '~x-ai/grok-latest', providerId: 'pv-openrouter', label: 'xAI: Grok Latest' },
     { id: '~google/gemini-flash-latest', providerId: 'pv-openrouter', label: 'Google: Gemini Flash Latest' },
     { id: '~google/gemini-pro-latest', providerId: 'pv-openrouter', label: 'Google: Gemini Pro Latest' },
-    // Promo (model beat): two DeepSeek rows so the favourites list opens with
-    // four different companies' models. Names + provider only — no prices,
-    // costs or "free" tags anywhere in the picker (Destin: nothing faked there).
+    // Four companies for the promo's favourites list. Never add prices or "free" tags to the picker.
     { id: 'deepseek/deepseek-v3.2', providerId: 'pv-openrouter', label: 'DeepSeek V3.2' },
     { id: 'deepseek/deepseek-r1', providerId: 'pv-openrouter', label: 'DeepSeek R1' },
     { id: 'qwen2.5-coder:14b', providerId: 'local', label: 'Qwen2.5 Coder 14B' },

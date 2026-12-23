@@ -1,10 +1,6 @@
-// Clipboard key handling for the terminal view (Ctrl/Cmd+C copy,
-// Ctrl/Cmd+V paste). Extracted from TerminalView's mount effect so the
-// double-paste regression (2026-07-16) stays pinned by
-// tests/terminal-key-handler.test.ts.
+// Clipboard keys for the terminal view. tests/terminal-key-handler.test.ts.
 
-// The slice of xterm's Terminal this handler needs — kept minimal so tests can
-// fake it without constructing a real terminal.
+// The slice of xterm's Terminal used here, so tests can fake it.
 export interface ClipboardTerminal {
   hasSelection(): boolean;
   getSelection(): string;
@@ -12,13 +8,8 @@ export interface ClipboardTerminal {
 }
 
 /**
- * Build the handler passed to terminal.attachCustomKeyEventHandler().
- *
- * Ctrl+C copies the selection (if any) instead of sending SIGINT; Ctrl+C with
- * no selection falls through to xterm's default so users can still interrupt
- * a runaway process. Ctrl+V reads the system clipboard and pastes into the
- * PTY. Matches VS Code / Windows Terminal conventions. Shift+Ctrl variants
- * are left alone.
+  * Ctrl+C copies a selection, else falls through so it can interrupt. Ctrl+V
+  * pastes into the PTY. Shift+Ctrl variants are left alone.
  */
 export function createTerminalKeyHandler(terminal: ClipboardTerminal): (e: KeyboardEvent) => boolean {
   return (e: KeyboardEvent): boolean => {
@@ -31,14 +22,9 @@ export function createTerminalKeyHandler(terminal: ClipboardTerminal): (e: Keybo
       return false;
     }
     if (key === 'v') {
-      // preventDefault is load-bearing: returning false only skips xterm's
-      // OWN key processing — it does NOT stop the browser's native paste.
-      // Without it, Chromium still fires a 'paste' event into xterm's hidden
-      // textarea and xterm's paste listener writes the clipboard to the PTY a
-      // second time, so every Ctrl+V pasted twice (2026-07-16). This custom
-      // path must stay (macOS has no working paste shortcut without an Edit
-      // menu role in Electron), so it becomes the ONLY path by suppressing
-      // the native one.
+      // preventDefault is load-bearing: returning false doesn't stop the native
+      // paste, so every Ctrl+V would paste twice. This path must stay (macOS has
+      // no paste shortcut without an Edit menu).
       e.preventDefault();
       navigator.clipboard.readText().then((text) => {
         if (text) terminal.paste(text);
