@@ -1498,6 +1498,31 @@ describe('Welcome back tracking hooks', () => {
     } finally { onSpy.mockRestore(); }
   });
 
+  // A page reload or a window move rebuilds the box from the chat's info: text already sent must not be in it.
+  it("a chat's opening text is dropped once it has had a message", async () => {
+    const { TranscriptWatcher } = await import('../src/main/transcript-watcher');
+    const listeners: Array<(...args: any[]) => void> = [];
+    const onSpy = vi.spyOn(TranscriptWatcher.prototype, 'on').mockImplementation(function (this: any, event: string | symbol, cb: any) {
+      if (event === 'transcript-event') listeners.push(cb);
+      return this;
+    } as any);
+    try {
+      const info: any = { id: 'p1', provider: 'claude', cwd: '/tmp', status: 'active', initialInput: '/page-builder ' };
+      const manager: any = {
+        createSession: vi.fn(() => info), getSession: vi.fn(() => info), listSessions: vi.fn(() => [info]),
+        destroySession: vi.fn(() => true), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
+      };
+      registerWithRuntime(registerIpcHandlers, { handle: vi.fn(), on: vi.fn() } as any, manager, mainWindow(), skillProvider(),
+        undefined as any, { on: vi.fn(), start: vi.fn() } as any, undefined, undefined, undefined, undefined, undefined, makeFakeStore() as any);
+      const say = (data: object, type = 'user-message') => listeners[0]({ type, sessionId: 'p1', uuid: 'u', timestamp: 1, data });
+      say({ text: 'hello' }, 'assistant-text');
+      say({ text: 'a helper finished', injected: 'specialist-report' });
+      expect(info.initialInput).toBe('/page-builder ');
+      say({ text: '/page-builder a tracker', slashCommand: true });
+      expect(info.initialInput).toBeUndefined();
+    } finally { onSpy.mockRestore(); }
+  });
+
   it('a hook that arrives after its chat closed is not mapped or watched again', () => {
     const hookRelay = { on: vi.fn(), start: vi.fn() };
     const manager: any = {

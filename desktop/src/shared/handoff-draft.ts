@@ -11,3 +11,9 @@ export function validateHandoffDraft(value: unknown): DetachedHandoffDraft | nul
         path.length <= 4096 && !path.includes('\0'))) return null;
   return { text: candidate.text, attachments: [...candidate.attachments] };
 }
+
+/** A chat's opening text is spent once it has had a message. Left on its info, a reloaded or moved chat put
+ *  the sent text back in the box, one Enter from being sent twice. */
+export function spendPrefill(info: { initialInput?: string } | undefined, event: { type: string; data?: { injected?: unknown } }): void {
+  if (info && event.type === 'user-message' && !event.data?.injected) delete info.initialInput;
+}
