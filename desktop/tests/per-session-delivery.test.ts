@@ -117,7 +117,7 @@ describe('a tag or note change made through the channel table reaches phones tha
     const calls: Array<{ id: string; type: string; options: any }> = [];
     bindSessionOps({
       publish: (id: string, type: string, _payload: unknown, options: any) => { calls.push({ id, type, options }); },
-      sessionIdMap: new Map([['desktop-1', 'claude-1']]),
+      storeIdOf: () => 'claude-1',
       nativeHost: { isNativeSessionId: () => false },
       canWriteStoreRecord: () => false,   // the store write is skipped; only the announcement is under test
     } as any);

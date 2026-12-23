@@ -4,13 +4,18 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- `which` ships no types
 const which = require('which') as (command: string, options: { nothrow: true }) => Promise<string | null>;
-import { getShell } from '../harness/tools/bash';
+import { detectShell } from '../harness/tools/bash';
 
 /** Git Bash on Windows, or null. WHY the harness's finder: a bare "bash" there is often WSL's, a Linux inside
- *  Windows where none of the page's paths exist. */
+ *  Windows where none of the page's paths exist. WHY not `getShell()`: it keeps its first answer for the whole
+ *  session, and the page list is read at start, when first-run setup may still be installing Git. */
+let gitBash: string | null = null;
 function gitBashPath(): string | null {
-  const shell = getShell();
-  return shell.label === 'bash (Git Bash)' ? shell.cmd : null;
+  if (!gitBash) {
+    const shell = detectShell();
+    if (shell.label === 'bash (Git Bash)') gitBash = shell.cmd;
+  }
+  return gitBash;
 }
 
 /** null = this computer has nothing to start the file with. Node scripts run on the app's own bundled Node
@@ -32,7 +37,7 @@ export function interpreterFor(
 /** Why `file` cannot be started at all, whatever computer this is. */
 export function unrunnableReason(file: string): string {
   const ext = path.extname(file).toLowerCase();
-  if (ext === '.sh') return 'Git for Windows is not installed on this computer, so this program cannot run.';
+  if (ext === '.sh') return 'Git for Windows was not found on this computer, so this program cannot run.';
   return `A ${ext || 'file without a type'} file cannot be run. Programs can be .mjs, .js, .cjs, .py or .sh files.`;
 }
 
@@ -61,7 +66,7 @@ const realHost: InterpreterHost = {
   gitBash: gitBashPath,
 };
 
-const NO_PYTHON = 'Python is not installed on this computer, so this program cannot run.';
+const NO_PYTHON = 'Python was not found on this computer, so this program cannot run.';
 
 /** Null when this computer can run the file; otherwise the sentence the approval card shows. */
 export async function programProblem(file: string, host: InterpreterHost = realHost): Promise<string | null> {

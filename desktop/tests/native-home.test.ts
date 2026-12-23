@@ -88,6 +88,51 @@ describe('NativeHome', () => {
     });
   });
 
+  // Resume needs only line 1; reading a 16 MB chat for it blocked the main thread for 60 ms.
+  describe('readSessionFirstLineAsync', () => {
+    it('reads the opening of the file, not the whole chat', async () => {
+      await home.appendSessionLine('slug', 's1', { v: 1 });
+      for (let i = 0; i < 40; i++) await home.appendSessionLine('slug', 's1', { text: 'x'.repeat(10_000) });
+      const realOpen = fs.promises.open;
+      let asked = 0;
+      const open = vi.spyOn(fs.promises, 'open').mockImplementation((async (...args: any[]) => {
+        const fh = await (realOpen as any)(...args);
+        const read = fh.read.bind(fh);
+        fh.read = (buf: Buffer, ...rest: any[]) => { asked += buf.length; return read(buf, ...rest); };
+        return fh;
+      }) as any);
+      const whole = vi.spyOn(fs.promises, 'readFile');
+      try {
+        expect(await home.readSessionFirstLineAsync('slug', 's1')).toEqual({ v: 1 });
+        expect(whole).not.toHaveBeenCalled();
+        expect(asked).toBeLessThanOrEqual(64 * 1024);
+      } finally { open.mockRestore(); whole.mockRestore(); }
+    });
+
+    it('finds a first line longer than the first window, and matches the whole read past damaged lines', async () => {
+      const long = { v: 1, assistant: 'é'.repeat(200_000) };
+      await home.appendSessionLine('slug', 'long', long);
+      await home.appendSessionLine('slug', 'long', { type: 'user-message' });
+      expect(await home.readSessionFirstLineAsync('slug', 'long')).toEqual(long);
+      fs.writeFileSync(home.sessionFilePath('slug', 'torn'), '\n{"cut\n{"v":2}');
+      expect(await home.readSessionFirstLineAsync('slug', 'torn')).toEqual({ v: 2 });
+      fs.writeFileSync(home.sessionFilePath('slug', 'empty'), '');
+      expect(await home.readSessionFirstLineAsync('slug', 'empty')).toBeUndefined();
+      expect(await home.readSessionFirstLineAsync('slug', 'nope')).toBeUndefined();
+    });
+
+    it('rides out a brief lock, and throws once it outlasts the retries', async () => {
+      await home.appendSessionLine('slug', 's1', { a: 1 });
+      const busy = Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      const spy = vi.spyOn(fs.promises, 'open').mockRejectedValueOnce(busy);
+      try { expect(await home.readSessionFirstLineAsync('slug', 's1')).toEqual({ a: 1 }); }
+      finally { spy.mockRestore(); }
+      const locked = vi.spyOn(fs.promises, 'open').mockRejectedValue(busy);
+      try { await expect(home.readSessionFirstLineAsync('slug', 's1')).rejects.toThrow(/EBUSY/); }
+      finally { locked.mockRestore(); }
+    });
+  });
+
   it('appendSessionLine + readSessionLines round-trip under sessions/<slug>/<id>.jsonl', async () => {
     await home.appendSessionLine('my-slug', 'abc', { v: 1, sessionId: 'abc' });
     await home.appendSessionLine('my-slug', 'abc', { type: 'user-message' });

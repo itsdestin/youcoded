@@ -121,7 +121,7 @@ export function PermissionsField({ tools, unlisted, onChange, onUnlisted, menuOp
             )}
             {(step === 'site' || step === 'command' || step === 'describe') && (
               <InputGroup size="sm">
-                <InputGroup.Field autoFocus className={step === 'command' ? 'font-mono' : ''} aria-label={TITLE[step]}
+                <InputGroup.Field autoFocus mono={step === 'command'} aria-label={TITLE[step]}
                   value={step === 'describe' ? draft.label : draft.exact}
                   placeholder={step === 'site' ? 'bestbuy.com' : step === 'command' ? 'whisper ~/Recordings/*' : 'Turn my voice memos into text'}
                   onChange={(e) => setDraft(step === 'describe' ? { ...draft, label: e.target.value } : { ...draft, exact: e.target.value })}

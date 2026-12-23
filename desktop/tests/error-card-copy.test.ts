@@ -9,6 +9,8 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
     expect(c.details).toBe('Overloaded (provider error 529)');
     expect(c.actions).toEqual(['switch-model', 'try-again']);
     expect(errorCardCopy('temporary', 'network', 'Cannot connect to API: getaddrinfo EAI_AGAIN', 'openai')!.line).toContain("Couldn't reach OpenAI");
+    // The app has just checked the connection: the card may not send the person to check it.
+    expect(errorCardCopy('temporary', 'network', '', 'openai')!.line).not.toMatch(/internet/i);
   });
 
   it('a reply cut off before it finished says so, without claiming a minute of retries', () => {
@@ -125,5 +127,13 @@ describe('the card for a local model that could not load (card #333 round 3)', (
   });
   it('a passing engine condition keeps Try again and says the app already tried', () => {
     expect(errorCardCopy('temporary', 'load-busy', 'x', 'local-engine')!.line).toMatch(/wasn't ready\. The app tried again/);
+  });
+});
+
+describe('after the model is switched', () => {
+  it('an account or blocked card also offers Try again', () => {
+    expect(errorCardCopy('account', 'out-of-credits', 'no funds', 'openai')!.actions).not.toContain('try-again');
+    expect(errorCardCopy('account', 'out-of-credits', 'no funds', 'openai', true)!.actions.at(-1)).toBe('try-again');
+    expect(errorCardCopy('blocked', 'refused', 'no', 'openai', true)!.actions).toContain('try-again');
   });
 });

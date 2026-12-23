@@ -119,6 +119,14 @@ describe('browser runner receipts and continuation', () => {
     await f.dispose();
   });
 
+  it('a link straight to a file is a download, not a failed navigation', async () => {
+    const f = fixture(); f.page.goto.mockRejectedValue(new Error('page.goto: Download is starting'));
+    const r = await runBrowserTool(f.env, 'BrowserNavigate', { url: 'https://example.com/report.pdf' }, f.ctx);
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toContain('the address is a file, so it is downloading');
+    await f.dispose();
+  });
+
   it.each([['net::ERR_BLOCKED_BY_CLIENT', 'blocked'], ['Timeout exceeded', 'loading']])('distinguishes navigation %s with the actual navigation budget and address', async (error, outcome) => {
     const f = fixture();
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -649,6 +657,22 @@ describe('the main process\'s handle on the Browser worker', () => {
     expect(await pending).toEqual({ text: 'The browser stopped unexpectedly during this step. Try again.', isError: true });
     void c.callTool('s', 'BrowserSnapshot', {}, { vision: true });
     expect(fork).toHaveBeenCalledTimes(2);
+  });
+
+  it('a worker that dies with pages open says so, and keeps their addresses for Try again', async () => {
+    const tab = { index: 0, title: 'Catalog', url: 'https://library.example.org/', active: true, loading: false, canGoBack: false, canGoForward: false };
+    const base = { run: 'running' as const, windowShown: false, myChrome: false, browserLabel: 'Chrome', prompt: null, error: null, used: true, busy: false, downloadPercent: null, zoom: null };
+    let w!: ReturnType<typeof fakeWorker>;
+    const c = new BrowserClient({ fork: () => (w = fakeWorker((m, reply) => {
+      if (m.t !== 'call') return;
+      reply({ t: 'state', state: { ...base, sessionId: 'open', tabs: [tab] } });
+      reply({ t: 'state', state: { ...base, sessionId: 'none', tabs: [] } });
+      reply({ t: 'reply', id: m.id, ok: true, value: { text: 'ok' } });
+    })) });
+    await c.callTool('open', 'BrowserSnapshot', {}, { vision: true });
+    w.die();
+    expect(c.cachedState('open')).toMatchObject({ run: 'error', error: 'The browser stopped unexpectedly.', tabs: [tab] });
+    expect(c.cachedState('none')).toMatchObject({ run: 'stopped', error: null });
   });
 
   it('stops forking after three crashes in five minutes', async () => {

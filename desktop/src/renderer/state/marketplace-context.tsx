@@ -80,6 +80,8 @@ interface MarketplaceActions {
   publishSkill: (id: string) => Promise<{ prUrl: string }>;
   /** Start the first fetch if none has run, for data wanted before a consumer mounts. */
   ensureLoaded: () => void;
+  /** For the Library, which may open after skills were installed with no one telling the window. */
+  rereadInstalled: () => void;
 }
 
 type MarketplaceContextValue = MarketplaceState & MarketplaceActions;
@@ -193,6 +195,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     favorites,
     setFavorite: setSkillFavorite,
     refreshInstalled: refreshDrawerSkills,
+    rereadInstalled,
     loading: skillsLoading,
     loadError: skillsLoadError,
     retryLoad: retrySkillsLoad,
@@ -578,12 +581,13 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     refresh,
     publishSkill,
     ensureLoaded,
+    rereadInstalled,
   }), [
     visibleSkillEntries, themeEntriesWithBuiltins, featured, packages, updateAvailable, installedSkills,
     favorites, themeFavorites, themesListed, installingIds, installOps, installError, dismissInstallError, loading, skillsLoading,
     error, skillsLoadError, themesError, packagesError,
     installSkill, uninstallSkill, installTheme, uninstallTheme, update,
-    setFavorite, favoriteTheme, refresh, publishSkill, ensureLoaded,
+    setFavorite, favoriteTheme, refresh, publishSkill, ensureLoaded, rereadInstalled,
   ]);
 
   return (

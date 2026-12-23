@@ -91,6 +91,11 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Depends on:** JSONL entries in `~/.claude/projects/<hash>/*.jsonl` with fields `type`, `message.role`, `message.content[]` (including `text`, `tool_use`, `tool_result`, `thinking` block shapes), `message.usage`, `requestId`, `stop_reason`, and per-turn heartbeats for extended-thinking models
 - **Break symptom:** Transcript events stop dispatching; chat UI goes silent while CC still runs. Per-turn metadata (model, usage, requestId, stopReason) disappears from turn bubbles and attention banners.
 
+### Usage totals read from Claude Code's records
+- **Files:** `desktop/src/main/usage-claude-scan.ts`
+- **Depends on:** `~/.claude/projects/**/*.jsonl` (helpers under `<chat>/subagents/`) holding `type: "assistant"` lines with `timestamp`, `requestId`, `message.id`, `message.model` and `message.usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`); one request written as several lines repeats its usage.
+- **Break symptom:** the Usage window's Claude Code tab shows nothing new, or counts each reply several times.
+
 ### Queued messages, slash-command lines and image placeholders
 - **Files:** `desktop/src/main/transcript-watcher.ts` (`queuedPromptText`, `slashCommandText`), `desktop/src/renderer/state/reducer/turns.ts` (`sameUserMessage`, `slashCommand` on `TRANSCRIPT_USER_MESSAGE`)
 - **Depends on:** (1) a message typed while a turn is running is written ONLY as `{type:"attachment", attachment:{type:"queued_command", prompt, commandMode:"prompt", origin:{kind:"human"}}}`. Measured 2026-09-11 on the 400 newest local transcripts: 84 such lines (82 `origin.kind:"human"`, 2 `"peer"` sent by another Claude Code session), 1,218 `commandMode:"task-notification"`, and no ordinary user line repeating a queued message within three lines. (2) a slash command is a `type:"user"` line with `promptId` whose content is `<command-name>/name</command-name><command-message>…</command-message><command-args>…</command-args>`. (3) a pasted image is recorded as `[Image #N]` in the user line's text.
@@ -317,6 +322,7 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 ### `--append-system-prompt` (the page's assistant, pages-finish step 3, 2026-11-05)
 - **Files:** `desktop/src/main/session-manager.ts` (the flag), `desktop/src/main/ipc-handlers.ts` (`startSession` builds the note from `pageId`), `desktop/src/main/pages/page-assistant-note.ts` (the text)
 - **Depends on:** `claude --append-system-prompt <text>` adding instructions to an INTERACTIVE session (not only `-p`), on a fresh start and on `--resume`, without replacing Claude Code's own system prompt. The note can be long (up to ~21,000 characters with a page's `page.md`), passed as one argument.
+- **Only ONE occurrence counts:** a repeated `--append-system-prompt` REPLACES the earlier one. Measured 2026-12-22 on 2.1.356 (`claude -p` against a local stand-in server, twice the flag: only the second text was in the request). So the page note and NotifyUser's sentence are joined into one argument; a second occurrence anywhere silently drops the first.
 - **Break symptom:** a renamed or removed flag makes every page chat fail to start (an unknown option is fatal) while other chats work; a flag that stops applying in interactive mode is silent: the page's assistant no longer knows which page it is about and asks.
 - **Verified 2026-11-05** only against `claude --help` (the option is listed for every mode). Not yet seen in a running page chat.
 

@@ -28,7 +28,10 @@ export function pageNamed(pages: readonly PageSummary[], key: unknown): Automati
   if (typeof key !== 'string' || !key.trim()) return undefined;
   const k = key.trim();
   const slug = k.replace(/^project:/, '');
-  const p = pages.find((x) => x.id === k) ?? pages.find((x) => x.id.endsWith(`:${slug}`)) ?? pages.find((x) => x.name === k);
+  // WHY not the app's own pages: they have no folder or information for an automation to work on, and
+  // "builtin:automations" would otherwise win over the person's own page called "automations".
+  const own = pages.filter((x) => x.home.kind !== 'builtin');
+  const p = own.find((x) => x.id === k) ?? own.find((x) => x.id.endsWith(`:${slug}`)) ?? own.find((x) => x.name === k);
   return p ? { kind: 'page', id: p.id, name: p.name, ...(p.icon ? { icon: p.icon } : {}) } : undefined;
 }
 

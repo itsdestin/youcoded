@@ -50,6 +50,22 @@ function parseSessionLines(raw: string): unknown[] {
 const TRANSIENT_READ_ERRORS = new Set(['EBUSY', 'EPERM', 'EACCES', 'EMFILE', 'ENFILE', 'EAGAIN']);
 const SESSION_READ_RETRIES = 2;
 const SESSION_READ_RETRY_MS = 150;
+/** How much of a session file one backwards step reads. */
+const SESSION_BACK_BLOCK = 256 * 1024;
+
+/** Undefined for a missing file. Transient errors (antivirus or backup lock) get two quick retries; others throw
+ *  at once. */
+async function retryingRead<T>(read: () => Promise<T>): Promise<T | undefined> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await read();
+    } catch (e: any) {
+      if (e?.code === 'ENOENT') return undefined;
+      if (attempt >= SESSION_READ_RETRIES || !TRANSIENT_READ_ERRORS.has(e?.code)) throw e;
+      await new Promise((r) => setTimeout(r, SESSION_READ_RETRY_MS));
+    }
+  }
+}
 
 export class NativeHome {
   private readonly dir: string;
@@ -147,18 +163,82 @@ export class NativeHome {
   /** readSessionLines off the main thread (a sync read freezes every window). Same skip rules. */
   async readSessionLinesAsync(slug: string, sessionId: string): Promise<unknown[]> {
     const p = this.sessionFilePath(slug, sessionId);
-    let raw: string | undefined;
-    // Transient errors (antivirus or backup lock) get two quick retries; others throw at once.
-    for (let attempt = 0; raw === undefined; attempt++) {
+    const raw = await retryingRead(() => fs.promises.readFile(p, 'utf8'));
+    return raw === undefined ? [] : parseSessionLines(raw);
+  }
+
+  /** readSessionLinesAsync(...)[0] (a session's header) without reading the rest of the chat; same retries and
+   *  errors. The window grows because a header can hold an assistant's whole instructions. */
+  async readSessionFirstLineAsync(slug: string, sessionId: string): Promise<unknown> {
+    const p = this.sessionFilePath(slug, sessionId);
+    return retryingRead(async () => {
+      const fh = await fs.promises.open(p, 'r');
       try {
-        raw = await fs.promises.readFile(p, 'utf8');
+        const fileSize = (await fh.stat()).size;
+        for (let window = 64 * 1024; ; window *= 4) {
+          const buf = Buffer.alloc(Math.min(window, fileSize));
+          const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+          const [first] = parseHead(buf, bytesRead, fileSize);
+          if (first !== undefined || window >= fileSize) return first;
+        }
+      } finally {
+        await fh.close();
+      }
+    });
+  }
+
+  /**
+   * A session file's lines from byte `end` (null = the end of the file) backwards, newest first, a block at a
+   * time, so one page of a long chat costs the page and not the chat. `offset` is where the line starts. Same
+   * skip rules as readSessionLines; a missing file, or an `end` past the file, yields nothing.
+   */
+  async *readSessionLinesBackwards(slug: string, sessionId: string, end: number | null): AsyncGenerator<{ offset: number; value: unknown }> {
+    const p = this.sessionFilePath(slug, sessionId);
+    let fh: fs.promises.FileHandle | undefined;
+    for (let attempt = 0; fh === undefined; attempt++) {
+      try {
+        fh = await fs.promises.open(p, 'r');
       } catch (e: any) {
-        if (e?.code === 'ENOENT') return [];
+        if (e?.code === 'ENOENT') return;
         if (attempt >= SESSION_READ_RETRIES || !TRANSIENT_READ_ERRORS.has(e?.code)) throw e;
         await new Promise((r) => setTimeout(r, SESSION_READ_RETRY_MS));
       }
     }
-    return parseSessionLines(raw);
+    try {
+      const size = (await fh.stat()).size;
+      if (end != null && end > size) return;
+      let pos = end ?? size;
+      // The pieces, in file order, of the line a block edge cut.
+      let cut: Buffer[] = [];
+      const parse = (offset: number, head: Buffer): { offset: number; value: unknown } | null => {
+        const line = (cut.length ? Buffer.concat([head, ...cut]) : head).toString('utf8');
+        cut = [];
+        if (!line.trim()) return null;
+        try { return { offset, value: JSON.parse(line) }; } catch { return null; /* skipped, as above */ }
+      };
+      while (pos > 0) {
+        const from = Math.max(0, pos - SESSION_BACK_BLOCK);
+        const buf = Buffer.alloc(pos - from);
+        // Reads can return short.
+        for (let filled = 0; filled < buf.length;) {
+          const { bytesRead } = await fh.read(buf, filled, buf.length - filled, from + filled);
+          if (bytesRead === 0) throw new Error('session file shrank while being read');
+          filled += bytesRead;
+        }
+        pos = from;
+        let stop = buf.length;
+        for (let nl = buf.lastIndexOf(0x0a); nl !== -1; nl = stop > 0 ? buf.lastIndexOf(0x0a, stop - 1) : -1) {
+          const hit = parse(from + nl + 1, buf.subarray(nl + 1, stop));
+          if (hit) yield hit;
+          stop = nl;
+        }
+        if (stop > 0) cut.unshift(buf.subarray(0, stop));
+      }
+      const first = cut.length ? parse(0, Buffer.alloc(0)) : null;
+      if (first) yield first;
+    } finally {
+      await fh.close();
+    }
   }
 
   /**
