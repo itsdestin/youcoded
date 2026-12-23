@@ -485,6 +485,25 @@ describe('catalog pricing', () => {
   });
 });
 
+describe('models.dev rows that cannot hold a chat', () => {
+  it('are left out of the menu: embedding, speech, picture, music and live models', () => {
+    const row = (input: string[], output: string[]) => ({ modalities: { input, output } });
+    const rows = (ModelCatalog as any).prototype.modelsdevModels.call({}, { openai: { models: {
+      'gpt-5.6': row(['text', 'image', 'pdf'], ['text']),
+      'no-modalities-listed': {},
+      'text-embedding-3-small': row(['text'], ['text']),
+      'tts-pro': row(['text'], ['audio']),
+      'gpt-image-2': row(['text', 'image'], ['image']),
+      'nano-banana': row(['text', 'image'], ['text', 'image']),
+      'lyria-3': row(['text'], ['audio', 'text']),
+      'veo-4': row(['text'], ['video']),
+      'whisper-9': row(['audio'], ['text']),
+      'old-model': { status: 'deprecated', ...row(['text'], ['text']) },
+    } } }, 'openai', 'openai');
+    expect(rows.map((r: any) => r.id)).toEqual(['gpt-5.6', 'no-modalities-listed', 'old-model']);
+  });
+});
+
 describe('custom endpoints matched to models.dev by address', () => {
   let dir: string;
   const MD = {
