@@ -20,7 +20,7 @@ import type {
   PageConnection, PageConnectionStatus, PageDocument, PageHome, PageIcon,
   PageEdit, PageLoadFailure, PageRefreshState, PageSaveResult, PageSummary,
 } from '../../shared/pages-types';
-import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, MAX_PINNED_PAGES, OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY } from '../../shared/pages-types';
+import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, MAX_PINNED_PAGES, OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY, AUTOMATIONS_PAGE_SUMMARY } from '../../shared/pages-types';
 
 /** A folder as the card shows it: `~/Pictures/Family` under home, else as stored. */
 function homeRelative(folder: string): string {
@@ -112,6 +112,8 @@ export class PagesStore {
     const builtins: PageSummary[] = (await this.deps.officeListed?.().catch(() => false))
       ? [{ ...OFFICE_PAGE_SUMMARY, pinned: pinned.has(OFFICE_PAGE_ID) }]
       : [];
+    // This list is the only way into the Automations screen: listed wherever the app runs automations (their dep is wired).
+    if (this.deps.automationsForDeletedPage) builtins.push({ ...AUTOMATIONS_PAGE_SUMMARY, pinned: pinned.has(AUTOMATIONS_PAGE_SUMMARY.id) });
     // An unreadable file reads as "nothing approved".
     let saved: ConnectionsSnapshot = { pages: {}, keys: {}, openSites: {}, folders: {}, remembered: {} };
     try { saved = (await this.deps.connections?.read()) ?? saved; } catch { saved = { pages: {}, keys: {}, openSites: {}, folders: {}, remembered: {} }; }
@@ -451,8 +453,9 @@ export class PagesStore {
   }
 
   async setPinned(id: string, pinned: boolean): Promise<PageSummary[]> {
-    // The built-in Office page has no folder, but pins like any page when it is listed.
+    // The built-in pages have no folder, but pin like any page when they are listed.
     const pinnable = (await this.locate(id)) !== null
+      || (id === AUTOMATIONS_PAGE_SUMMARY.id && !!this.deps.automationsForDeletedPage)
       || (id === OFFICE_PAGE_ID && !!(await this.deps.officeListed?.().catch(() => false)));
     if (pinnable) {
       const target = this.pinsPath();

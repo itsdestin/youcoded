@@ -521,13 +521,13 @@ describe('a page that uses a folder of files', () => {
     const before = await service.listAndWatch();
     const id = before.find((p) => p.name === 'weather')!.id;
     const after = await service.deletePage(id, ['job-1']);
-    expect(after.map((p) => p.name)).toEqual(['notes']);
+    expect(after.map((p) => p.name)).toEqual(['Automations', 'notes']);
     await expect(fs.stat(path.join(personal, 'Pages', 'weather'))).rejects.toThrow();
     await fs.stat(path.join(personal, 'Pages', 'notes'));
     expect(told).toEqual([[id, ['job-1']]]);
-    expect(broadcasts.at(-1)!.map((p) => p.name)).toEqual(['notes']);
+    expect(broadcasts.at(-1)!.map((p) => p.name)).toEqual(['Automations', 'notes']);
     // Deleting it again (a second window) changes nothing and does not throw.
-    expect((await service.deletePage(id, [])).map((p) => p.name)).toEqual(['notes']);
+    expect((await service.deletePage(id, [])).map((p) => p.name)).toEqual(['Automations', 'notes']);
   });
 
   it('deleting a page also removes its received-copy and its keep-my-changes folders, so a new page on the same id starts clean', async () => {
