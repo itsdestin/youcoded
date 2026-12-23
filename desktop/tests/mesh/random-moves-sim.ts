@@ -18,7 +18,7 @@
 //   runs-an-old-copy             nor where the HISTORY HANDED TO THE ASSISTANT lacks turns of the main chat (it began before the chat went elsewhere and came back, or its record was not found)
 //   moved-with-a-message-waiting a chat is not moved away from under a message waiting to be sent
 //   continue-beaten              a person's "Continue here" is not undone by a hand-over made by a device that did not know of it
-//   tab-lost                     a computer that had the chat open still shows it (running, or watched in its tab) once quiet, unless its person closed it
+//   tab-lost                     a tab never leaves the screen by itself: where the chat runs, every computer that had it open ends up showing it (running or watched); its old tab stays meanwhile
 //   dishonest                    "moved" means it runs there; a refusal starts nothing there
 //   refused-but-owner-changed    and leaves the owner as it was
 //   never-settles / refused-for-ever / hung
@@ -293,8 +293,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       moveChat: async () => ({ ok: true as const, chatId: CHAT }), oldSessionId: old, gapMs: 1, tries: 3,
       openChat: async (c) => { const r = await new MeshDevicesUi(dev[by].svc).openChat(c); if (r.ok) opened = r.sessionId; return r; },
       destroyOld: () => { if (opened === old) app[by].tab = null; }, shown: () => false, onMoveFailed: () => undefined,
-      // NOT PROMISED (open, reported): the other computer could not be reached; the app says so and the chat opens from the list
-      onOpenFailed: () => { app[by].wants = false; }, onDone: () => undefined,
+      onOpenFailed: () => undefined, onDone: () => undefined,
     }, { chatId: CHAT }));
   };
   const boot = async (d: string): Promise<void> => {
@@ -479,8 +478,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (muted) dev[muted].carrier.passFilter = null;
       const ok = !(r instanceof Error) && (r as { ok?: boolean }).ok === true;
       if (ok) await moved(by, owner);
-      // NOT PROMISED (open, reported): after "couldn't start it there" the computer that ran it keeps no tab
-      else if (owner && !app[owner].tab) app[owner].wants = false;
+      // (where the start failed, the tab is the red box with Try again / Send back, which this stand-in does not draw)
+      if (!(r instanceof Error) && (r as { reason?: string }).reason === 'cannot-start' && !app[to].open) app[to].wants = false;
       // (a holder that is switched off cannot be asked: its chat may be moved, and its waiting message is kept there as "not sent": move-follow.test.ts)
       if (ok && holder && holder !== to && online(holder) && waited && app[holder].waiting) breaksNow('moved-with-a-message-waiting', `${to} took the chat while a message was still waiting on ${holder}`);
       // a hand-over made by a device that knew of the last "Continue here" replaces it
@@ -589,7 +588,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
           if (!r || r instanceof Error || dead.size) return;
           // (a device whose program will not end gives nothing away: "Continue here" elsewhere is refused until it does)
           const stuck = r.failure?.reason === 'error' && live().some((x) => app[x].fault === 'old-stuck');
-          if (!r.ok) { if (!stuck && !WAITS.includes(r.failure?.reason ?? '')) breaksNow('way-fails', `"Continue here" on ${d}: ${JSON.stringify(r)}`); if (was) app[d].open = true; return; }
+          if (!r.ok) { if (!stuck && !WAITS.includes(r.failure?.reason ?? '')) breaksNow('way-fails', `"Continue here" on ${d}: ${JSON.stringify(r)}`); if (was) { app[d].open = true; told = null; /* it had it open before the press: nothing was promised about that */ } return; }
           await W.elapse(3_000, 1_000);
           if (online(d) && (!app[d].open || held(d))) breaksNow('way-fails', `"Continue here" on ${d} said it worked, but it takes no message`);
         }
