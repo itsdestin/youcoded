@@ -102,6 +102,23 @@ describe('the Office page', () => {
     expect(getByText('In garden')).toBeTruthy();
   });
 
+  it('says when the project list is not all of it, and asks again while the folder is still being read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const budget: OfficeFile = { ...FILE, path: '/g/budget.xlsx', name: 'budget.xlsx', kind: 'spreadsheet', folder: 'garden' };
+    let asked = 0;
+    withOffice({ status: async (root) => (root === null ? READY : {
+      ...READY, project: asked++ === 0 ? { name: 'garden', files: [], partial: 'reading' as const } : { name: 'garden', files: [budget] },
+    }) });
+    const { findByText, queryByText } = render(<OfficeView projectRoot="/g" />);
+    expect(await findByText('Still looking for more files…')).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
+    expect(await findByText('budget.xlsx')).toBeTruthy();
+    expect(queryByText('Still looking for more files…')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(asked).toBe(2);
+    vi.useRealTimers();
+  });
+
   it('ignores an older answer that arrives after a newer one', async () => {
     const answers = new Map<string, (s: OfficeStatus) => void>();
     let call = 0;

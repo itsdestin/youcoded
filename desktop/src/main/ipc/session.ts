@@ -31,6 +31,7 @@ import type { WelcomeBackStore } from '../welcome-back-store';
 import { loadPeerTitles } from '../peer-sessions';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
+import { detectTerminalPrograms } from '../terminal-programs';
 
 /** What registerIpcHandlers hands over: the shared maps and objects, and the few bodies that lean on
  *  its private state. A phone and the computer's windows reach the same ones. */
@@ -187,7 +188,8 @@ const sessionEntries: MainChannelDef[] = [
       // The folder list orders by last use: only a new session the person starts counts (not a resume),
       // and only once it exists, so a failed start moves no folder.
       const started = boundOps.createSession(ctx.sender ?? null, opts);
-      void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteMilestone('setup_ready'); }, () => {});
+      // A plain terminal has no assistant, so it does not show setup worked.
+      void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id && info.provider !== 'shell') noteMilestone('setup_ready'); }, () => {});
       if (typeof opts?.cwd === 'string' && opts.cwd && !opts.resumeSessionId) {
         const cwd = opts.cwd;
         void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteFolderUsed(cwd); }, () => {});
@@ -540,6 +542,12 @@ const sessionEntries: MainChannelDef[] = [
     },
   }),
   defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', handler: ({ sessionId, title }) => ops().naming.rename(String(sessionId ?? ''), String(title ?? '')) as any }),
+
+  // Which assistant programs the new-chat form's Terminal can offer. Only this computer's windows offer a terminal.
+  defineChannel({
+    name: IPC.SESSION_TERMINAL_PROGRAMS, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: [] },
+    handler: () => detectTerminalPrograms(),
+  }),
 
   // ── Welcome back (the computer's own screen) ─────────────────────────────────
   defineChannel({

@@ -29,6 +29,7 @@ interface UntypedSessionWrites {
   setTag: (sessionId: string, tagId: string, value: boolean) => Promise<{ ok: boolean }>;
   setNote: (sessionId: string, note: string) => Promise<{ ok: boolean }>;
   getMeta: (sessionId: string) => Promise<{ tags: string[]; note: string; supported: boolean; flags: Record<string, boolean> }>;
+  terminalPrograms: () => Promise<Array<{ id: string; name: string }>>;
   // Welcome back.
   reopenList: () => Promise<Array<{ id: string; skipPermissions: boolean }>>;
   forgetReopen: (ids: string[]) => Promise<{ ok: boolean }>;
@@ -139,6 +140,8 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
     play: () => {},
     onRefill: () => () => {},
     browse: async () => store.getState().past,
+    // Two installed programs, so the Terminal's "Start with" list has something to offer.
+    terminalPrograms: async () => delay([{ id: 'opencode', name: 'OpenCode' }, { id: 'codex', name: 'Codex' }]),
     // Welcome back's per-install list.
     reopenList: async () => delay(store.getState().reopen.map((id) => ({ id, skipPermissions: false }))),
     forgetReopen: async (ids: string[]) => {
@@ -186,6 +189,7 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
         status: 'active',
         createdAt: FIXTURE_BASE,
         provider: opts.provider ?? 'claude',
+        ...(opts.provider === 'shell' ? { shellName: 'fish' } : {}),
         harnessId: (opts as any).harnessId,
         model: opts.model,
         ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {}),
