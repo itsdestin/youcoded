@@ -73,8 +73,8 @@ describe.skipIf(process.platform === 'win32')('connection keys for Claude Code',
     const script = written.prog.args[0] as string;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-keys-bad-'));
     fs.copyFileSync(script, path.join(dir, 'helper.cjs'));
-    const real = JSON.parse(fs.readFileSync(path.join(path.dirname(script), 'handout.json'), 'utf8'));
-    fs.writeFileSync(path.join(dir, 'handout.json'), JSON.stringify({ ...real, token: 'x'.repeat(real.token.length) }));
+    const real = JSON.parse(fs.readFileSync(path.join(path.dirname(script), 'youcoded-key-handout.json'), 'utf8'));
+    fs.writeFileSync(path.join(dir, 'youcoded-key-handout.json'), JSON.stringify({ ...real, token: 'x'.repeat(real.token.length) }));
     const done = await run(process.execPath, [path.join(dir, 'helper.cjs'), 'headers'], { CLAUDE_CODE_MCP_SERVER_NAME: 'web' });
     expect(done.code).not.toBe(0);
     expect(done.out).toBe('');
@@ -82,7 +82,7 @@ describe.skipIf(process.platform === 'win32')('connection keys for Claude Code',
   });
 
   it('keeps the token and socket address private to this user', () => {
-    const file = path.join(path.dirname(written.prog.args[0]), 'handout.json');
+    const file = path.join(path.dirname(written.prog.args[0]), 'youcoded-key-handout.json');
     expect(fs.statSync(file).mode & 0o077).toBe(0);
   });
 });
