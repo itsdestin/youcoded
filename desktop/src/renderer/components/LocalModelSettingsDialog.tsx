@@ -142,7 +142,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
             size="sm"
             min={1024}
             step={1024}
-            placeholder="Same as engine"
+            placeholder="Default"
             value={ctxDraft}
             onChange={(e) => { setCtxDraft(e.target.value); setCtxTooSmall(false); }}
             onBlur={commitContext}

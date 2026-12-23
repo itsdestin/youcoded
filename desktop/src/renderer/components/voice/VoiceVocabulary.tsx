@@ -101,7 +101,7 @@ export default function VocabularyPanel({ bridge, onClose, layer }: { bridge: Vo
           <label className="block text-xs font-medium text-fg-2" htmlFor="voice-vocabulary">Add a word</label>
           <InputGroup size="sm">
             <InputGroup.Field id="voice-vocabulary" value={draft} disabled={saving}
-              placeholder="Type a word or phrase, then press Enter" spellCheck={false} aria-describedby="voice-vocabulary-hint"
+              placeholder="Type a word, then press Enter" spellCheck={false} aria-describedby="voice-vocabulary-hint"
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); add(); } }} />
           </InputGroup>

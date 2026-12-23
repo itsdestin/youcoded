@@ -129,8 +129,8 @@ export default function LinkedAgentsSection() {
             )}
             {adding ? (
               <form className="space-y-2 px-1" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-                <TextInput aria-label="Name" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-                <TextInput aria-label="Command" placeholder="Command that starts it, e.g. my-agent acp" value={command} onChange={(e) => setCommand(e.target.value)} />
+                <TextInput aria-label="Name" className="w-full" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+                <TextInput aria-label="Command" className="w-full" placeholder="Command, e.g. my-agent acp" value={command} onChange={(e) => setCommand(e.target.value)} />
                 <p className="text-3xs text-fg-muted">For any agent that supports the Agent Client Protocol (ACP). It is added switched off.</p>
                 <div className="flex justify-end gap-1">
                   <Button size="sm" variant="ghost" type="button" onClick={() => { setAdding(false); setWriteError(null); }}>Cancel</Button>

@@ -66,7 +66,7 @@ export function EveryProjectFile({ path, unreadable, canCreate, check, onAdd, op
   return (
     <SettingRow
       variant="item"
-      title="No every-project rules"
+      title="No rules yet"
       accessory={canCreate && disk.state === 'none'
         ? <Button variant="secondary" size="sm" onClick={onAdd}>Add your instructions</Button>
         : undefined}
