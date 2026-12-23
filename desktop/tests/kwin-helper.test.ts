@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import {
-  KwinHelper, type KwinHelperIo,
+  isKdeDesktop, KwinHelper, type KwinHelperIo,
 } from '../src/main/kwin-helper';
 import type { KdeSession } from '../src/main/kde-dbus';
 
@@ -249,6 +249,8 @@ function makeRig(overrides: Partial<KwinHelperIo> = {}) {
       return Promise.resolve(replies.reconfigure);
     },
     readKdeSession: () => Promise.resolve(KWIN_6_WAYLAND),
+    kdeDesktop: true,
+    qdbusPath: () => Promise.resolve('qdbus6'),
     runBinary: (bin, args) => {
       calls.push({ kind: 'bin', args: [bin, ...args], dirsPresent: present() });
       if (replies.kwriteconfigError) return Promise.reject(new Error(replies.kwriteconfigError));
@@ -397,6 +399,21 @@ describe('helperStatus', () => {
     const r = rig({ kdeCall: () => Promise.resolve({ ok: false as const, reason: 'timed out' }) });
     expect(await r.helper.status()).toMatchObject({ installed: false, unanswered: true });
     expect((await rig().helper.status()).unanswered).toBeUndefined();
+  });
+
+  it('a desktop with no KWin at all is unsupported, not unanswered, though it has qdbus', async () => {
+    const status = await rig({ readKdeSession: () => Promise.resolve(null), kdeDesktop: false }).helper.status();
+    expect(status).toMatchObject({ needed: true, supported: false, installed: false });
+    expect(status.unanswered).toBeUndefined();
+  });
+
+  it('knows a KDE desktop from its environment, even after Electron renames it', () => {
+    expect(isKdeDesktop({ XDG_CURRENT_DESKTOP: 'KDE' })).toBe(true);
+    expect(isKdeDesktop({ KDE_FULL_SESSION: 'true' })).toBe(true);
+    expect(isKdeDesktop({ XDG_CURRENT_DESKTOP: 'Unity', ORIGINAL_XDG_CURRENT_DESKTOP: 'KDE' })).toBe(true);
+    expect(isKdeDesktop({ XDG_CURRENT_DESKTOP: 'ubuntu:GNOME' })).toBe(false);
+    expect(isKdeDesktop({ XDG_CURRENT_DESKTOP: 'sway' })).toBe(false);
+    expect(isKdeDesktop({})).toBe(false);
   });
 
   it('reads `installed` from isScriptLoaded, NOT from files plus config', async () => {

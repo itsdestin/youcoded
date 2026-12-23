@@ -60,6 +60,10 @@ export type KwinHelperIo = {
   kdeVoidCall: (args: string[]) => Promise<HelperResult>;
   /** org.kde.KWin.supportInformation(), parsed. null = KWin not reachable. */
   readKdeSession: () => Promise<KdeSession | null>;
+  /** The environment says this desktop is KDE (isKdeDesktop). */
+  kdeDesktop: boolean;
+  /** qdbus6 or qdbus on PATH; null = neither. */
+  qdbusPath: () => Promise<string | null>;
   /** Runs a plain binary (kwriteconfig6). Rejects on failure. */
   runBinary: (bin: string, args: string[]) => Promise<string>;
   /** Waits. Injected so the load wait below runs instantly in tests. */
@@ -100,6 +104,12 @@ const scriptingCall = (method: string, id: string): string[] => [
 ];
 
 type HelperSettings = { token?: string; helperLoadedVersion?: string };
+
+/** Electron can rewrite XDG_CURRENT_DESKTOP (for tray icons) and keeps the real one in ORIGINAL_*. */
+export function isKdeDesktop(env: NodeJS.ProcessEnv): boolean {
+  return !!env.KDE_FULL_SESSION
+    || /kde/i.test(`${env.XDG_CURRENT_DESKTOP ?? ''}:${env.ORIGINAL_XDG_CURRENT_DESKTOP ?? ''}`);
+}
 
 /** Turns a rejected exec into a reason that reports what actually happened.
  *  Never substitutes a guessed cause for the real one. */
@@ -212,12 +222,13 @@ export class KwinHelper {
     const session = await this.io.readKdeSession();
     if (!session) {
       // Missing tool and unanswered KDE are different failures.
-      const bin = await qdbusPath();
+      const bin = await this.io.qdbusPath();
       return {
         supported: false,
         kdeAnswered: false,
-        // No qdbus at all is a definite "can't"; a silent KDE is not.
-        ...(bin ? { unanswered: true } : {}),
+        // No qdbus, or a desktop that is not KDE (GNOME has qdbus too and no KWin to ask), is a definite
+        // "can't". Only a KDE that stayed silent is unknown.
+        ...(bin && this.io.kdeDesktop ? { unanswered: true } : {}),
         reason: bin
           ? "KDE didn't answer, so this desktop couldn't be checked. Restarting YouCoded usually clears it."
           : "A KDE command-line tool the helper needs (qdbus) isn't installed on this system.",
@@ -501,6 +512,8 @@ function helper(): KwinHelper {
     kdeCall,
     kdeVoidCall,
     readKdeSession,
+    kdeDesktop: isKdeDesktop(process.env),
+    qdbusPath,
     runBinary: (bin, args) => execQdbus(bin, args, { timeoutMs: CALL_TIMEOUT_MS }),
     sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     now: () => Date.now(),
