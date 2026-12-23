@@ -2123,7 +2123,7 @@ function AppInner() {
   const sidePaneOpen = browserPaneOpen || gameState.panelOpen;
   const activeSidePane = browserPaneOpen && sessionId ? (
     <ErrorBoundary name="Browser">
-      <BrowserPanel sessionId={sessionId} canAsk={!isShellSession} />
+      <BrowserPanel sessionId={sessionId} canAsk={!isShellSession} chatHidden={currentViewMode === 'terminal'} />
     </ErrorBoundary>
   ) : activeGamePane;
 
