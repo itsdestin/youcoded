@@ -368,7 +368,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // The compact boxes (a page's chat pane) sit beside the main one and do not speak for the window.
   const draftOfRef = useRef(draftOf);
   draftOfRef.current = draftOf;
-  useEffect(() => (compact ? undefined : offerMovingDraft((id) => draftOfRef.current(id))), [compact]);
+  useEffect(() => (compact ? undefined : offerMovingDraft((id) => draftOfRef.current(id), (id, words, files) => returnToDraftRef.current(id, words, files))), [compact]);
   // Through a ref: a send that fails later must write by where the person is NOW, not where they were at Send.
   const returnToDraftRef = useRef<InputBarHandle['returnToDraft']>(() => {});
   returnToDraftRef.current = (id, words, files) => putDraft(id, joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftOf(id)));

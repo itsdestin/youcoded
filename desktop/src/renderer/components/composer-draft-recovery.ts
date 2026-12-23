@@ -28,6 +28,8 @@ export function writeComposerDraft(key: string, draft: { text: string; attachmen
 
 /** For a chat with no message box on screen: put text ahead of its saved draft. */
 export function addToStoredDraft(id: string, first: { text: string; attachments: string[] }): void {
+  // The main box, when there is one, holds its own newer copy of other chats' drafts and would write over storage.
+  if (boxAdd) { boxAdd(id, first.text, first.attachments); return; }
   const saved = readComposerDraft(`composer:${id}`);
   writeComposerDraft(`composer:${id}`, joinDrafts(first, { text: saved?.text ?? '', attachments: saved?.attachments ?? [] }));
 }
@@ -43,9 +45,11 @@ export function moveStoredDraft(from: string, to: string): void {
 // (main/ipc/detach.ts). The main message box offers its own, which is newer than the stored copy.
 type Draft = { text: string; attachments: string[] };
 let box: ((sessionId: string) => Draft) | null = null;
-export function offerMovingDraft(read: (sessionId: string) => Draft): () => void {
+let boxAdd: ((sessionId: string, text: string, attachments: string[]) => void) | null = null;
+export function offerMovingDraft(read: (sessionId: string) => Draft, add?: NonNullable<typeof boxAdd>): () => void {
   box = read;
-  return () => { if (box === read) box = null; };
+  boxAdd = add ?? null;
+  return () => { if (box === read) { box = null; boxAdd = null; } };
 }
 function movingDraft(sessionId: string): Draft {
   const saved = box ? box(sessionId) : readComposerDraft(`composer:${sessionId}`);
