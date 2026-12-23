@@ -108,7 +108,11 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
 
   return (
     <div className="px-2 sm:px-3 pb-1.5">
-      <StatusStrip tone="busy" detail={left}>
+      <StatusStrip
+        tone="busy"
+        detail={left}
+        action={status.downloadId && <Button variant="secondary" size="sm" onClick={() => void window.claude.models.downloadCancel(status.downloadId!)}>Pause</Button>}
+      >
         <span className="flex items-center gap-3">
           <span className="shrink-0">Downloading {status.modelLabel}</span>
           <ProgressBar percent={status.percent} showLabel className="flex-1 min-w-0" aria-label={`Downloading ${status.modelLabel}`} />

@@ -223,7 +223,8 @@ export function LocalModelRow({
           <Callout
             tone={problem === 'damaged' ? 'danger' : 'warning'}
             className="mt-2"
-            title={problem === 'damaged' ? 'Damaged download' : 'Download interrupted'}
+            // The person's own Pause is not something that went wrong.
+            title={problem === 'damaged' ? 'Damaged download' : model.paused || progress?.state === 'cancelled' ? 'Paused' : 'Download interrupted'}
             actions={(
               <>
                 <Button variant="danger-outline" size="sm" onClick={askDelete} disabled={busy}>

@@ -127,6 +127,8 @@ export interface InstalledLocalModel {
   partsPresent: number;       // published .gguf files found for this set
   // From the manifest. Null totalSizeBytes (untraceable) means show NO percentage rather than a made-up one.
   totalSizeBytes: number | null;
+  /** Stopped because the person paused it, not because something went wrong. */
+  paused?: boolean;
   repo: string | null;        // e.g. 'unsloth/Qwen3.8-Flash-Next-GGUF'
   /** 'ready' = projector beside the model and image input reported; 'available' = the repo has one this download lacks;
    *  'none' = text only (also an older main). */
@@ -198,6 +200,7 @@ export interface DownloadManifest {
   sha256ByFile: Record<string, string | null>;
   startedAt: number;                            // epoch ms
   completedAt?: number;                         // epoch ms; absent = still unfinished
+  pausedAt?: number;                            // epoch ms the person paused it; gone once it resumes
   visionFile?: ManifestVisionFile;              // absent = this repo has no projector
   // When the repo backfill last failed (only beside `repo: null`). A search can succeed and be wrong (incident, new repo),
   // so it is retried rather than costing the model its vision for good.

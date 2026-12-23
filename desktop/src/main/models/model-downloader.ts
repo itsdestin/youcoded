@@ -9,7 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ulid } from 'ulid';
 import { hfResolveUrl } from './hf-client';
-import { writeManifestAsync, readManifestAsync, markManifestCompleteAsync, isManifestComplete, downloadDirFor } from './download-manifest';
+import { writeManifestAsync, readManifestAsync, markManifestCompleteAsync, markManifestPausedAsync, isManifestComplete, downloadDirFor } from './download-manifest';
 import type { DownloadProgress, QuantOption } from '../../shared/model-manager-types';
 import { fetchToFile, DOWNLOAD_RETRY_DELAYS_MS, DOWNLOAD_STALL_MS, type OpenWrite } from '../download-stream';
 import { sha256Hex } from '../file-digest';
@@ -200,6 +200,9 @@ export class ModelDownloader {
       onProgress({ ...base, state: 'done', receivedBytes: doneBytes, currentPart: parts });
     } catch (e: any) {
       if (entry.cancelled) {
+        // Before the event, so a screen that rereads on it already sees "paused".
+        await markManifestPausedAsync(dir, path.basename(quant.files[0]), Date.now())
+          .catch(() => { /* benign: the row then reads as interrupted after a restart, and resumes the same */ });
         onProgress({ ...base, state: 'cancelled', receivedBytes: doneBytes, currentPart: parts });
         throw new Error('Download cancelled.');
       }

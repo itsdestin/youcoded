@@ -54,7 +54,7 @@ describe('computeSetupDownloadStatus', () => {
       record, otherUsable: false, installed: [], now: 60_000,
       live: { latest: progress({ receivedBytes: 5 * GiB }), first: { at: 0, bytes: 4 * GiB } },
     });
-    expect(s).toEqual({ state: 'downloading', modelLabel: 'Qwen3.5 9B', percent: 50, minutesLeft: 5 });
+    expect(s).toEqual({ state: 'downloading', modelLabel: 'Qwen3.5 9B', percent: 50, minutesLeft: 5, downloadId: 'd1' });
   });
 
   it('promises no time in the first five seconds', () => {
@@ -90,6 +90,11 @@ describe('computeSetupDownloadStatus', () => {
       runner: ok, record, otherUsable: false, installed: [row({})], now: 0,
       live: { latest: progress({ state: 'cancelled' }), first: { at: 0, bytes: 0 } },
     });
+    expect(s).toMatchObject({ state: 'stopped', problem: 'The download is paused.' });
+  });
+
+  it('still says paused after a restart, from what the pause saved', () => {
+    const s = computeSetupDownloadStatus({ runner: ok, record, otherUsable: false, live: null, installed: [row({ paused: true })], now: 0 });
     expect(s).toMatchObject({ state: 'stopped', problem: 'The download is paused.' });
   });
 
