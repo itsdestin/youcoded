@@ -31,6 +31,17 @@ describe("MarketplaceApiClient", () => {
     );
   });
 
+  it("words a request that never arrived in plain words, and leaves a cancel alone", async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
+    const client = createMarketplaceApiClient({ host: HOST, getToken: () => "T" });
+    await expect(client.postInstall("foo")).rejects.toMatchObject({ status: 0, message: "Couldn't reach YouCoded's server." });
+
+    const stop = new AbortController();
+    stop.abort();
+    fetchMock.mockRejectedValueOnce(Object.assign(new Error("aborted"), { name: "AbortError" }));
+    await expect(client.listComments("foo", stop.signal)).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   it("throws typed error on 401", async () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ message: "invalid token" }), { status: 401 }));
     const client = createMarketplaceApiClient({ host: HOST, getToken: () => "BAD" });
