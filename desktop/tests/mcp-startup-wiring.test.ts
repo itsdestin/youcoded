@@ -229,12 +229,14 @@ describe('visionSupportFor: which bindings consult the catalog (Fix 2, T18)', ()
       makeMockSkillProvider() as any, undefined as any,
     );
     expect(capturedCtorArgs).toBeDefined();
-    return capturedCtorArgs![4] as (binding: { providerId: string; modelId: string }) => Promise<boolean | null>;
+    const lookup = capturedCtorArgs![4] as (binding: { providerId: string; modelId: string }) => Promise<{ vision?: boolean } | null>;
+    // The lookup also answers about tools; these tests are about pictures.
+    return async (binding: { providerId: string; modelId: string }) => (await lookup(binding))?.vision ?? null;
   }
 
   const LOCAL_PROVIDER = { id: 'local', type: 'local-engine', label: 'Local models (llama.cpp)', enabled: true };
 
-  it('never calls modelCatalog.get() for an anthropic binding', async () => {
+  it('asks an anthropic binding only of what is already loaded, and learns nothing about pictures', async () => {
     // Written directly, so there is no race with ProviderRegistry's unawaited seeding.
     fs.mkdirSync(path.join(testHome, '.youcoded'), { recursive: true });
     fs.writeFileSync(
@@ -255,8 +257,9 @@ describe('visionSupportFor: which bindings consult the catalog (Fix 2, T18)', ()
     const visionSupportFor = capturedCtorArgs![4] as (binding: { providerId: string; modelId: string }) => Promise<boolean | null>;
 
     const result = await visionSupportFor({ providerId: 'anthropic-test', modelId: 'claude-opus-5' });
-    expect(result).toBeNull();
-    expect(modelCatalogGetSpy).not.toHaveBeenCalled();
+    expect((result as any)?.vision).toBeUndefined();
+    // Whether it takes tools is read the same way; cacheOnly is what keeps a local start from waiting on the network.
+    for (const call of modelCatalogGetSpy.mock.calls) expect((call as unknown[])[1]).toEqual({ cacheOnly: true });
   });
 
   // A local vision model is read from the same catalog field as an OpenRouter one.
