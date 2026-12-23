@@ -25,15 +25,18 @@ export const UPLOAD_FOLDER_FULL_SENTENCE = 'The computer’s space for attachmen
  *  earlier attachment can still be waiting in an unsent message. False when that is not enough. */
 export async function makeUploadRoom(incoming: number, dir = uploadDir(), keepMs = 3600_000, now = Date.now()): Promise<boolean> {
   const files: Array<{ full: string; size: number; mtimeMs: number }> = [];
+  // benign: a folder that cannot be listed holds nothing to remove; the write that follows reports the real error
   for (const name of await fs.promises.readdir(dir).catch(() => [] as string[])) {
     const full = path.join(dir, name);
+    // benign: a file that vanished takes no room
     const st = await fs.promises.lstat(full).catch(() => null);
     if (st?.isFile()) files.push({ full, size: st.size, mtimeMs: st.mtimeMs });
   }
   let total = files.reduce((n, f) => n + f.size, 0);
   for (const file of files.sort((a, b) => a.mtimeMs - b.mtimeMs)) {
     if (total + incoming <= MAX_UPLOAD_FOLDER_BYTES || now - file.mtimeMs <= keepMs) break;
-    try { await fs.promises.unlink(file.full); total -= file.size; } catch { /* already gone, or not ours to remove */ }
+    // benign: a file that cannot be removed still counts, so the upload is refused rather than over the cap
+    try { await fs.promises.unlink(file.full); total -= file.size; } catch { /* kept */ }
   }
   return total + incoming <= MAX_UPLOAD_FOLDER_BYTES;
 }

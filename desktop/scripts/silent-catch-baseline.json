@@ -1122,7 +1122,6 @@
     "removeStaleGoFiles": 2
   },
   "main/upload-store.ts": {
-    "uploadFolderBytes": 1,
     "sweepOldUploads": 1
   },
   "main/voice/voice-assets.ts": {
