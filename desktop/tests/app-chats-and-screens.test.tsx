@@ -313,7 +313,7 @@ describe('App: each chat keeps its own values', () => {
     await act(async () => {
       window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: { claudeSessionId: 'saved-1', projectSlug: 'p', projectPath: '/home/destin/p' } }));
     });
-    await app.wait(3000);
+    await app.wait(5000); // past the two automatic tries
     expect(document.body.textContent).toContain('Couldn\'t load this conversation\'s messages.');
     const asks = opens;
     await click(button('Try again'), 'Try again');
@@ -534,6 +534,39 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     expect(await openIds()).not.toContain(a);
     await go(c);
     expect({ ...values(), draft: '' }).toEqual({ ...want[c], draft: '' });
+  });
+
+  // Only a new window opens the chat it is handed. Dropped into an open one, the words must not wait on the chat's
+  // record for someone to open it: a second move reads the message box and saved draft, never the record.
+  it('a chat dropped into an open window keeps its unsent message before anyone opens it', async () => {
+    await mount();
+    const [a] = app.sessionIds;
+    const ask = () => (window as any).__youcodedMovingDraft('moved-in') as { text: string; attachments: string[] };
+    const info = { id: 'moved-in', name: 'dragged over', cwd: '/w', provider: 'claude', permissionMode: 'normal', model: 'claude-opus-4-6' };
+    const arrive = async (text: string) => {
+      await act(async () => {
+        windows.acquired!({ sessionId: 'moved-in', freshWindow: false, sessionInfo: { ...info, initialInput: text, initialAttachments: ['/w/photo.png'] } });
+      });
+      await app.wait(500);
+    };
+    await arrive('half typed');
+    expect(active()).toBe(a);
+    expect(composer().value).toBe('');
+    expect(ask()).toEqual({ text: 'half typed', attachments: ['/w/photo.png'] });
+
+    // Moved on again, still unopened, then back.
+    await act(async () => { windows.lost!({ sessionId: 'moved-in', draftMoved: true }); });
+    await app.wait(500);
+    expect(ask()).toEqual({ text: '', attachments: [] });
+    await arrive('half typed');
+    await go('moved-in');
+    expect(composer().value).toBe('half typed');
+    expect(ask()).toEqual({ text: 'half typed', attachments: ['/w/photo.png'] });
+    // Deleted here: the words it arrived with do not come back.
+    await app.type('');
+    await go(a);
+    await go('moved-in');
+    expect(composer().value).toBe('');
   });
 
   it('a transcript line still waiting for its frame cannot undo the ended state', async () => {

@@ -875,7 +875,8 @@ describe('two editors on one document when a restore lands', () => {
     await waitFor(() => { from({ yc: 'rpc', id: 1, cmd: 'set_document_modified', args: { modified: true } }); expect(saveStateFor(FILE.path).phase).toBe('unsaved'); });
     act(() => push!({ path: FILE.path, token: 't1' }));
     expect(saveStateFor(FILE.path)).toMatchObject({ keptAfterRestore: true });
-    act(() => ref.current!.discard());
+    // Braces: discard() returns a promise, and handing it to act() leaves React unable to render in every later test.
+    act(() => { void ref.current!.discard(); });
     expect(saveCopy).toHaveBeenCalledWith('t1', 'release');
     const invoke = vi.mocked(office.invoke);
     invoke.mockClear();
@@ -896,5 +897,12 @@ describe('the "Saved a copy" note', () => {
     expect(saveStateFor(FILE.path).copiedTo).toBe('Documents');
     vi.advanceTimersByTime(5_000);
     expect(saveStateFor(FILE.path).copiedTo).toBeUndefined();
+  });
+});
+
+describe('after the restore tests', () => {
+  it('React still renders', () => {
+    const r = render(<div data-testid="after">x</div>);
+    expect(r.queryByTestId('after')).not.toBeNull();
   });
 });

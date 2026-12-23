@@ -62,9 +62,13 @@ export function useChipChoice(
     const chip = pending?.chip;
     setPending(null);
     if (!chip || how === 'close') { inputRef.current?.focus(); return; }
-    const cur = textRef.current;
-    fill(how === 'replace' || !cur.trim() ? chip.prompt : `${cur}${/\s$/.test(cur) ? '' : ' '}${chip.prompt}`);
-  }, [pending, textRef, inputRef, fill]);
+    const write = () => {
+      const cur = textRef.current;
+      fill(how === 'replace' || !cur.trim() ? chip.prompt : `${cur}${/\s$/.test(cur) ? '' : ' '}${chip.prompt}`);
+    };
+    // Dictation may have started since the question opened: end it first, or its next words overwrite the answer.
+    if (beforeFill) beforeFill(write); else write();
+  }, [pending, textRef, inputRef, fill, beforeFill]);
   useScreenOpen('chat/chip-choice', () => { setText('Draft a reply to Maya about Thursday'); setPending({ chip: { label: 'Inbox', prompt: 'Check my inbox' }, touch: false }); });
   const strip = pending ? <ChipChoiceStrip onReplace={() => answer('replace')} onAdd={() => answer('add')} onClose={() => answer('close')} focusAdd={!pending.touch} /> : null;
   return { onChip, strip };

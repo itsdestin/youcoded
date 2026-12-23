@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { ToolCallState } from '../../shared/types';
 import { useChatDispatch, useChatStore } from '../state/chat-context';
 import { answerPermission } from '../state/phone-actions';
@@ -12,7 +12,7 @@ import { Pill, Tooltip } from './ui';
 import { CheckIcon, FailIcon, QuestionIcon, ChevronIcon, NoteIcon, StoppedIcon, EndedIcon, ChatIcon } from './Icons';
 import BrailleSpinner from './BrailleSpinner';
 import ToolBody from './tool-views/ToolBody';
-import { useExpandAllToggle, getInitialExpanded } from '../hooks/useExpandAllToggle';
+import { useCardOpen } from '../hooks/useExpandAllToggle';
 import { asString } from '../utils/tool-input';
 import { managementTargetId, useBackgroundTarget } from '../hooks/useBackgroundTarget';
 import { usePeerMessage } from '../hooks/usePeerMessage';
@@ -106,8 +106,8 @@ interface Props {
 }
 
 export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, ask }: Props) {
-  // Seeded from the module-level mode so a card mounting AFTER Ctrl+O starts in the right state. Chatsearch
-  // cards start collapsed like any other. A helper's ask force-opens (its buttons are useless collapsed), and so
+  // Starts as Ctrl+O or the person last left it (useCardOpen), else collapsed, chatsearch cards like any other. A
+  // helper's ask force-opens (its buttons are useless collapsed), and so
   // does a workflow awaiting OK: its steps are what the user is agreeing to.
   const workflowAsk = tool.toolName === 'Workflow' && tool.status === 'awaiting-approval';
   // WHY every Antigravity ask too, except a command or a question: the header gives at most one argument, and what the person is agreeing to is all of
@@ -115,11 +115,10 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // and a question is its own buttons: opened, the card would list the same question again.
   const argumentsAsk = isAgyAsk(tool) && tool.toolName !== 'Bash' && !(tool.toolName === 'AskUserQuestion' && isValidQuestions(tool.input));
   const opensForAsk = workflowAsk || argumentsAsk;
-  const [expanded, setExpanded] = useState(() => getInitialExpanded() || hasNestedAsk(tool) || opensForAsk);
+  const [expanded, toggleExpanded, setExpanded] = useCardOpen(`tool:${sessionId}:${tool.toolUseId}`, hasNestedAsk(tool) || opensForAsk);
   // Opens once per ask; the user can still collapse it afterwards.
   const nestedAsk = hasNestedAsk(tool);
-  useEffect(() => { if (nestedAsk || opensForAsk) setExpanded(true); }, [nestedAsk, opensForAsk]);
-  useExpandAllToggle(() => setExpanded(true), () => setExpanded(false));
+  useEffect(() => { if (nestedAsk || opensForAsk) setExpanded(true); }, [nestedAsk, opensForAsk, setExpanded]);
   const [confirmingAlways, setConfirmingAlways] = useState(false);
   const dispatch = useChatDispatch();
   const chatStore = useChatStore();
@@ -257,7 +256,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
       {staticHeader ? (
         <div className={isCompactSkill ? headerClass : 'w-full flex items-center gap-1.5 px-3 py-1.5 text-left select-none'}>{headerContent}</div>
       ) : (
-        <button onClick={() => setExpanded(!expanded)} className={headerClass}>
+        <button onClick={toggleExpanded} className={headerClass}>
           {headerContent}
         </button>
       )}

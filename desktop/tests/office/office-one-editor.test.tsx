@@ -92,7 +92,8 @@ describe('one editor per file, whatever the path is spelled like', () => {
     await waitFor(() => expect(inBox(r.container, 'office')).toHaveLength(1));
     expect(ended).toHaveBeenCalledTimes(1);
     expect(editors(r.container)).toHaveLength(1);
-    expect(office.close).toHaveBeenCalledTimes(1);
+    // The closing editor lets its last work land before it tells main, so this can follow the new frame.
+    await waitFor(() => expect(office.close).toHaveBeenCalledTimes(1));
   });
 
   it('a panel editor that cannot save stays, and the tab gives way to it', async () => {

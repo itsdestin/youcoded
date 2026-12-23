@@ -161,4 +161,18 @@ describe('office comments router', () => {
     ipc.emit(OFFICE_COMMENTS_CHANGED, { sender: { id: 5 } }, 't1');
     expect(changed).toEqual([FILE]);
   });
+
+  it('keeps every waiting change, however many there are', async () => {
+    const { router, sent, setReply } = setup();
+    setReply(() => ({ ok: false, error: 'editor-not-ready' }));
+    for (let n = 0; n < 60; n++) await router.run(FILE, (ask) => ask({ kind: 'resolve', id: `c${n}` }), async () => null, { queueable: true });
+    expect(router.pending(FILE)).toBe(60);
+    setReply(() => ({ ok: true }));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(router.pending(FILE)).toBe(0);
+    // Each was made once, in order (the first also had the refused try).
+    const made = sent.slice(1).map((s) => (s.op as { id: string }).id);
+    expect(made).toEqual(Array.from({ length: 60 }, (_, n) => `c${n}`));
+  });
 });
+

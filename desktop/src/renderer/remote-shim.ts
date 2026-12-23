@@ -2065,8 +2065,9 @@ export function installShim(): void {
         invoke('artifacts:list-projects-index', opts ?? {}),
       // Over the phone's preview ceiling the host answers too-large. `opts.raw`: a host that said `binaryFrames`
       // returns bytes; others are not asked and return base64.
-      readBinary: (absolutePath: string, opts?: { raw?: boolean }) =>
-        invoke('artifacts:read-binary', opts?.raw === true && hostBinaryFrames ? { absolutePath, raw: true } : { absolutePath }),
+      readBinary: (absolutePath: string, opts?: { raw?: boolean; attachment?: boolean }) =>
+        invoke('artifacts:read-binary', opts?.attachment === true ? { absolutePath, raw: opts.raw === true && hostBinaryFrames, attachment: true }
+          : opts?.raw === true && hostBinaryFrames ? { absolutePath, raw: true } : { absolutePath }),
       // The host mints a link bound to this socket; <a download> saves it without displaying. A refusal is data,
       // so not in REJECT_ON_NOT_OK.
       download: async (absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }) => {
