@@ -26,6 +26,7 @@ vi.mock('../src/renderer/state/marketplace-context', () => ({
 }));
 
 import CommandDrawer from '../src/renderer/components/CommandDrawer';
+import { ChatStoreContext } from '../src/renderer/state/chat-context';
 
 // jsdom has no ResizeObserver; useScrollFade needs one to mount.
 beforeAll(() => {
@@ -228,5 +229,26 @@ describe('CommandDrawer — a built-in (YouCoded-runtime) chat', () => {
       expect(onSelect).not.toHaveBeenCalled();
       unmount();
     }
+  });
+});
+
+describe('CommandDrawer — this project\'s own skills', () => {
+  it('lists a skill from the chat\'s .claude/skills, marked "This project"', () => {
+    ctx.drawerCommands = [];
+    ctx.drawerSkills = [skill('alpha')];
+    const context = { skills: [{ id: 'rent-tracker', label: 'rent-tracker', description: 'Track the rent', scope: 'project' }, { id: 'alpha', label: 'alpha', scope: 'global' }] };
+    const session = { sessionContext: context };
+    const store = { subscribeSession: () => () => {}, getState: () => new Map([['s1', session]]) } as never;
+    const onSelect = vi.fn();
+    render(
+      <ChatStoreContext.Provider value={store}>
+        <CommandDrawer open searchMode filterStore={filterWith('rent')} sessionId="s1" onSelect={onSelect} onSelectCommand={() => {}}
+          onClose={() => {}} onOpenManager={() => {}} onOpenMarketplace={() => {}} />
+      </ChatStoreContext.Provider>,
+    );
+    const card = screen.getByText('Rent Tracker').closest('[role="button"]') as HTMLElement;
+    expect(card.textContent).toContain('This project');
+    fireEvent.click(card);
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ prompt: '/rent-tracker' }));
   });
 });
