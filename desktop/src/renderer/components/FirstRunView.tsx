@@ -302,9 +302,11 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
     rememberSetupChoice(ended);
   }, [state?.currentStep, state?.authMode, state?.setupProvider]);
 
-  // Disable retry while anything installs: two installers would collide on one download.
+  // Disable retry while anything installs: two installers would collide on one download. Not for a
+  // cancelled sign-in's install still finishing on the sign-in step: retry there only repeats a sign-in.
+  const leftover = (name: string) => state?.currentStep === 'AUTHENTICATE' && state.authMode === 'none' && (name === 'claude' || name === 'node');
   const busy = !!state?.prerequisites.some(
-    (p) => p.status === 'installing' || p.status === 'checking',
+    (p) => (p.status === 'installing' || p.status === 'checking') && !leftover(p.name),
   );
 
   const handleRetry = useCallback(() => {

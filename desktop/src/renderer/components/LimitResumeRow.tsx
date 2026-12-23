@@ -48,7 +48,8 @@ export function LimitResumeRow({ sessionId, visible, underLimitCard = false }: {
     if (!visible || phase !== 'waiting') return;
     const onType = (e: Event) => {
       const el = e.target as HTMLTextAreaElement | null;
-      if (el?.classList?.contains('input-bar-textarea') && el.value.trim()) act('cancel');
+      // This chat's box only: a page's chat beside it has a box of its own.
+      if (el?.classList?.contains('input-bar-textarea') && el.dataset.chat === sessionId && el.value.trim()) act('cancel');
     };
     document.addEventListener('input', onType, true);
     return () => document.removeEventListener('input', onType, true);

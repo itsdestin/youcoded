@@ -462,6 +462,9 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
   const already = all.filter((c) => c.approved);
   // A re-ask also shows what was already allowed.
   const isChange = already.length > 0;
+  // A program allowed before whose file has changed since (only these, or among new things).
+  const changedPrograms = asking.flatMap((c) => (c.kind === 'program' && c.changed ? [c.file] : []));
+  const onlyChanged = changedPrograms.length > 0 && changedPrograms.length === asking.length;
   // `?pagesStep=keys` opens the key step directly (a `shoot` screen).
   const [step, setStep] = useState<'what' | 'keys'>(() =>
     isWorkbenchMode() && new URLSearchParams(location.search).get('pagesStep') === 'keys' ? 'keys' : 'what');
@@ -516,7 +519,9 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
     return a?.kind === 'device' ? a.address : undefined;
   };
   const savedHere = (c: KeyedLine) => !!c.savedKey && (c.kind !== 'device' || c.address === suggested(c.id));
-  const toType = keyLines.filter((c) => !savedHere(c) || differentKey[c.id]);
+  // A key that was just turned away is not the answer: ask for a new one unless the person says otherwise.
+  const askNew = (c: KeyedLine) => differentKey[c.id] ?? (here && !!c.keyRefused);
+  const toType = keyLines.filter((c) => !savedHere(c) || askNew(c));
   const missingKey = toType.some((c) => !(keys[c.id] ?? '').trim());
   const waitingPrograms = asking.filter((c) => c.kind === 'program');
   const needsTick = !!page.foreign && waitingPrograms.length > 0;
@@ -629,13 +634,14 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
   return shell(<>
     {/* "connect" only when something on the list is out on the network; a page that
         asks for files or app abilities alone "wants access" (pages-finish step 2). */}
-    {heading(isChange ? 'This page changed' : 'Before this page opens', isChange ? `${page.name} wants additional permissions` : asking.some((c) => c.kind !== 'files' && c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'program') ? `${page.name} wants to connect` : `${page.name} wants access`)}
+    {heading(isChange || changedPrograms.length > 0 ? 'This page changed' : 'Before this page opens', isChange && !onlyChanged ? `${page.name} wants additional permissions` : asking.some((c) => c.kind !== 'files' && c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'program') ? `${page.name} wants to connect` : `${page.name} wants access`)}
 
     <div className="flex flex-col gap-2">
+      {changedPrograms.map((file) => <div key={file} className="text-sm text-fg" data-program-changed>{file} changed since you allowed it.</div>)}
       <div className="text-xs text-fg-dim">This page would be able to:</div>
       {/* On a re-ask: new permissions, then already allowed. A plain div, not SectionLabel, so "New"
           can be text-fg. */}
-      {isChange && <div className="text-xs font-medium text-fg" data-new-label>New</div>}
+      {isChange && <div className="text-xs font-medium text-fg" data-new-label>{onlyChanged ? 'Changed' : 'New'}</div>}
       <div className="rounded-lg border border-edge bg-inset/40 p-3 flex flex-col gap-3">
         {shown.map((c) => (
           <ConnectionLine key={c.id} c={c}>
@@ -665,10 +671,10 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
               const k = keyLines.find((x) => x.id === c.id);
               return k && savedHere(k) ? (
                 <div className="flex items-center gap-2 text-xs text-fg-muted" data-saved-key-offer>
-                  <span>{differentKey[c.id] ? `You'll paste a different ${k.service} key next.` : `Uses your saved ${k.service} key.`}</span>
+                  <span>{!askNew(k) ? `Uses your saved ${k.service} key.` : k.keyRefused ? `${k.service} refused your saved key. You'll paste a new one next.` : `You'll paste a different ${k.service} key next.`}</span>
                   {here && (
-                    <Button variant="secondary" size="sm" onClick={() => setDifferentKey((m) => ({ ...m, [c.id]: !m[c.id] }))}>
-                      {differentKey[c.id] ? 'Use the saved key' : 'Use a different key'}
+                    <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={() => setDifferentKey((m) => ({ ...m, [c.id]: !askNew(k) }))}>
+                      {askNew(k) ? 'Use the saved key' : 'Use a different key'}
                     </Button>
                   )}
                 </div>

@@ -694,7 +694,9 @@ export function registerIpcHandlers(
       // Only this path means "the person closed it": exit and quit also destroy, and must keep it for Welcome back.
       untrackWelcomeBack(sessionId);
     } else if (crashedChats.delete(sessionId)) {
-      // Closing a chat that already crashed: the person is done with it.
+      // Closing a chat that already crashed: the person is done with it, on every screen still showing it.
+      sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, 0]);
+      remoteServer?.announceClosed?.(sessionId);
       untrackWelcomeBack(sessionId);
     }
     return result;
@@ -769,6 +771,7 @@ export function registerIpcHandlers(
     if (exitCode !== 0) crashedChats.add(sessionId);
     const resume = exitCode !== 0 && conversation && projectPath ? [{ claudeSessionId: conversation, projectSlug: ccProjectSlug(projectPath), projectPath }] : [];
     sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode, ...resume]);
+    if (resume[0]) remoteServer?.noteCrashResume?.(sessionId, resume[0]);
     limitResume.forget(sessionId); // a closed chat cancels its wait
     // Before the record goes, so withdrawing the media card publishes its clear.
     mediaSupport.asks.clearChat(sessionId, 'exit');

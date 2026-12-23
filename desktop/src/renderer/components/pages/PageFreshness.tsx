@@ -45,17 +45,19 @@ export function PageFreshness({ page, onRefresh }: { page: PageSummary; onRefres
     : r.at ? age(r.at, now) : 'Not updated yet';
 
   return (
-    <span className="flex items-center gap-1 shrink-0 text-xs font-normal text-fg-muted" data-page-freshness={r.failed ? 'failed' : 'ok'} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-      <span aria-hidden="true" className="text-fg-faint">·</span>
-      <span>{words}</span>
-      {r.failed && r.at && !busy && <span className="max-sm:hidden text-fg-faint">· {age(r.at, now)}</span>}
+    // In a narrow header the words are cut short; Try again never is.
+    <span className="flex items-center gap-1 min-w-11 overflow-hidden text-xs font-normal text-fg-muted" data-page-freshness={r.failed ? 'failed' : 'ok'} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+      <span aria-hidden="true" className="shrink-0 text-fg-faint">·</span>
+      <span className="min-w-0 truncate">{words}</span>
+      {/* A half-width window has no room for the age too. A phone wraps instead. */}
+      {r.failed && r.at && !busy && <span className="shrink-0 text-fg-faint in-data-[page-band-notes]:max-md:hidden">· {age(r.at, now)}</span>}
       <Tooltip text={r.failed ? 'Try again' : 'Update now'} placement="bottom">
         <Button
           size="icon-sm"
           variant="ghost"
           onClick={() => { void refresh(); }}
           aria-label={r.failed ? `Try updating ${page.name} again` : `Update ${page.name} now`}
-          className="w-6 h-6"
+          className="w-6 h-6 shrink-0"
         >
           <svg className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />

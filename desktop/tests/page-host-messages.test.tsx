@@ -57,6 +57,23 @@ async function mount() {
   return { view, frame, say };
 }
 
+describe('data that cannot be saved', () => {
+  it('Discard draws the saved data again in the open page', async () => {
+    setData.mockResolvedValue({ ok: false, message: 'Too big.', final: true });
+    const { view, frame, say } = await mount();
+    say({ type: 'youcoded:data:set', data: { discardMe: true } });
+    const discard = await waitFor(() => view.getByRole('button', { name: 'Discard' }), { timeout: 2000 });
+    act(() => { discard.click(); });
+    await waitFor(() => {
+      const now = document.querySelector('iframe');
+      expect(now).toBeTruthy();
+      expect(now).not.toBe(frame);
+    });
+    expect(view.queryByRole('button', { name: 'Discard' })).toBeNull();
+    view.unmount();
+  });
+});
+
 describe('what a page tells the app', () => {
   it('saves what this page\'s frame sends, once per pause, and nothing sent from anywhere else', async () => {
     const { view, say } = await mount();
@@ -100,6 +117,21 @@ describe('what a page tells the app', () => {
 
 // The sandbox drops pop-ups and downloads without a word, so the page reports them and the person is told.
 describe('PageHost: a pop-up or download the frame cannot do', () => {
+  // jsdom measures nothing: the notice is given a height when the test says so.
+  let resize = () => {};
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private cb: () => void) {}
+      observe(el: HTMLElement) {
+        if (!el.hasAttribute('data-page-blocked')) return;
+        resize = () => { Object.defineProperty(el, 'offsetHeight', { value: 60, configurable: true }); this.cb(); };
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
   it('says what was dropped, only for this page’s own frame, and can be dismissed', async () => {
     const { view, say } = await mount();
     const said = () => document.querySelector('[data-page-blocked]')?.textContent ?? '';
@@ -110,8 +142,12 @@ describe('PageHost: a pop-up or download the frame cannot do', () => {
     expect(said()).toContain('“No”');
     say({ type: 'youcoded:blocked', kind: 'download', text: 'songs.csv' });
     expect(said()).toContain('nothing was saved');
+    // The page starts below the notice, so its own top buttons stay reachable.
+    act(() => resize());
+    expect(document.querySelector('iframe')!.style.top).toBe('60px');
     fireEvent.click(document.querySelector('[data-page-blocked] button') as HTMLButtonElement);
     expect(said()).toBe('');
+    expect(document.querySelector('iframe')!.style.top).toBe('');
     view.unmount();
   });
 });

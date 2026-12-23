@@ -5,7 +5,7 @@ import InputBar from '../InputBar';
 import ChatView from '../ChatView';
 import SessionStrip from '../SessionStrip';
 import { CloseChatPrompt } from '../CloseChatPrompt';
-import { CLOSE_PROMPT_SUPPRESS_KEY } from '../CloseSessionPrompt';
+import { CLOSE_PROMPT_SUPPRESS_KEY, closeStops } from '../CloseSessionPrompt';
 import { ArtifactProvider, createArtifactStore } from '../../state/ArtifactContext';
 import { useAttentionSummary } from '../../hooks/useAttentionSummary';
 import { useSessionDefaults } from '../../hooks/useSessionDefaults';
@@ -145,10 +145,11 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   const destroySession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
   const chatStore = useChatStore();
   const closeSession = useCallback((id: string) => {
-    // Waiting messages are lost with the chat, so it asks even with "Don't show again" on.
-    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !chatStore.getState().get(id)?.queuedMessages.length) destroySession(id);
+    // Waiting messages are lost with the chat, and work is cut off, so it asks even with "Don't show again" on.
+    const chat = chatStore.getState().get(id);
+    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !chat?.queuedMessages.length && !closeStops(statuses.get(id), chat?.isThinking)) destroySession(id);
     else setClosePromptFor(id);
-  }, [destroySession, chatStore]);
+  }, [destroySession, chatStore, statuses]);
   // These screens exist only in the main window, so the buddy brings it up with that screen open.
   const openResume = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'resume' }); }, []);
   const openModelPicker = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'model' }); }, []);
@@ -246,6 +247,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         <CloseChatPrompt
           chatId={closePromptFor}
           name={sessions.find((s) => s.id === closePromptFor)?.name}
+          stops={closePromptFor ? closeStops(statuses.get(closePromptFor), chatStore.getState().get(closePromptFor)?.isThinking) : undefined}
           waitingMessages={closePromptFor ? chatStore.getState().get(closePromptFor)?.queuedMessages.length : 0}
           onDismiss={() => setClosePromptFor(null)}
           onClose={destroySession}
