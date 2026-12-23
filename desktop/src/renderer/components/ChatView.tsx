@@ -55,6 +55,15 @@ const JUMP_FADE_MS = 180;
 /** Keys the browser scrolls the chat with by itself (ChatView only listens to note them). */
 const NATIVE_SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', ' ']);
 
+/** Is a question waiting where the person can see it? Its card moves its highlight with Up and Down. */
+function askCardInView(container: HTMLElement): boolean {
+  const view = container.getBoundingClientRect();
+  return Array.from(container.querySelectorAll('[data-ask-card]')).some((card) => {
+    if (!card.querySelector('[data-ask-option]:not(:disabled)')) return false;
+    const r = card.getBoundingClientRect();
+    return r.top < view.bottom && r.bottom > view.top;
+  });
+}
 import { useSessionPreviewListener } from '../hooks/useSessionPreviewListener';
 import { helperAsksOf } from '../utils/specialist-cards';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
@@ -521,6 +530,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       // A list or menu keeps the arrows aimed at it. Not every control: a button keeps focus after a click.
       if ((e.target as Element | null)?.closest?.('select, [role="listbox"], [role="menu"]')) return;
       const container = scrollContainerRef.current;
+      // This listener runs first (capture), so it has to stand aside or a question card never hears the arrows.
+      if (container && askCardInView(container)) return;
 
       e.preventDefault();
       if (!container) return;

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Up and Down scroll the chat, except when they belong to something else: a popup or screen laid over the chat, or a
-// list or menu they were aimed at.
+// Up and Down scroll the chat, except when they belong to something else: a question card waiting in view, a popup or
+// screen laid over the chat, or a list or menu they were aimed at.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent, cleanup, act } from '@testing-library/react';
 
@@ -32,20 +32,55 @@ const quiet = () => ({
   stallWarning: null, lastActivityAt: 0, lastOutputAt: 0, modelState: 'idle', modelInfo: null, modelLoadedBytes: 0,
   modelEverResident: false,
 });
+const asking = () => ({
+  ...quiet(),
+  timeline: [{ kind: 'assistant-turn', turnId: 't' }],
+  assistantTurns: new Map([['t', { id: 't', segments: [{ type: 'tool-group', groupId: 'g' }], timestamp: 1, stopReason: null, model: null, usage: null, anthropicRequestId: null }]]),
+  toolGroups: new Map([['g', { id: 'g', toolIds: ['q'] }]]),
+  toolCalls: new Map([['q', { toolUseId: 'q', toolName: 'AskUserQuestion', status: 'awaiting-approval', requestId: 'r1',
+    input: { questions: [{ question: 'Pick one?', options: [{ label: 'Alpha' }, { label: 'Beta' }] }] } }]]),
+  activeTurnToolIds: new Set(['q']),
+});
+
 let scrollBy: ReturnType<typeof vi.fn>;
+let cardTop = 100;
 beforeEach(() => {
-  mocks.state = quiet();
+  mocks.state = quiet(); cardTop = 100;
   scrollBy = vi.fn();
   HTMLElement.prototype.scrollBy = scrollBy as any;
+  // jsdom has no layout: the chat is 0-500 tall, a question card 100px wherever the test puts it.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const card = this.hasAttribute('data-ask-card');
+    const top = card ? cardTop : 0;
+    return { top, bottom: top + (card ? 100 : 500), left: 0, right: 0, width: 0, height: card ? 100 : 500, x: 0, y: top } as DOMRect;
+  });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (HTMLElement.prototype as any).scrollBy; });
 
 const down = (target: Element = document.body) => act(async () => { fireEvent.keyDown(target, { key: 'ArrowDown' }); });
 const chat = (extra?: React.ReactNode) => <EscCloseProvider><ChatView sessionId="s1" visible sessionActive />{extra}</EscCloseProvider>;
+const focused = () => document.querySelector('[data-ask-option].ring-1')?.getAttribute('data-ask-option');
 
 describe('arrow keys on the chat screen', () => {
   it('scroll an ordinary chat', async () => {
     render(chat());
+    await down();
+    expect(scrollBy).toHaveBeenCalledTimes(1);
+  });
+
+  it('move a waiting question card\'s highlight while it is in view', async () => {
+    mocks.state = asking();
+    render(chat());
+    expect(focused()).toBe('0');
+    await down();
+    expect(focused()).toBe('1');
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  it('scroll again once the card has been scrolled out of view', async () => {
+    mocks.state = asking();
+    render(chat());
+    cardTop = 900;
     await down();
     expect(scrollBy).toHaveBeenCalledTimes(1);
   });
