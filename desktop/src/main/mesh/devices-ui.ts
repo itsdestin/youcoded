@@ -48,7 +48,12 @@ export function failureFromJoin(failed: string, refusal?: { have: number; joinin
   if (failed === 'closed') return { reason: 'code-closed' };
   if (failed === 'busy') return { reason: 'busy' };
   if (failed === 'meeting-ended') return { reason: 'meeting-ended' };
-  if (failed.startsWith('refused:')) { const reason = refusalReason(failed.slice(8)); return reason === 'too-many-devices' && refusal ? { reason, detail: refusal.have + refusal.joining } : { reason }; }
+  if (failed.startsWith('refused:')) {
+    const why = failed.slice(8); const reason = refusalReason(why);
+    // WHY `forGood`: the same words ("remove some first") are untrue for the lifetime limit, where removing frees nothing; the screen needs to tell the two apart
+    if (why === 'too-many-keys') return { reason, forGood: true };
+    return reason === 'too-many-devices' && refusal ? { reason, detail: refusal.have + refusal.joining } : { reason };
+  }
   if (failed.startsWith('join-refused:')) return { reason: refusalReason(failed.slice(13)) };
   return { reason: 'error' };
 }

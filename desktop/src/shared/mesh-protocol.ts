@@ -117,7 +117,7 @@ export const MEET_LIFETIME_MS = 5 * 60_000;
  *  that exists only to introduce two devices. The guest is unauthenticated until the exchange completes, so this stays small. */
 export const MEET_MAX_MESSAGE_BYTES = 16 * 1024;
 /** One relayed pairing message FROM THE HOST (review finding 11). WHY 1 MiB: the welcome carries the signed roster log, which is
- *  about 230-450 bytes per entry; 16 KiB broke pairing at about 70 entries (measured). A log is capped at 8192 entries and a
+ *  about 230-450 bytes per entry; 16 KiB broke pairing at about 70 entries (measured). A log is capped at 16384 entries and a
  *  device may sign at most 512, so 1 MiB covers every log the app will build while staying far below the room frame limit. Only
  *  the host direction is widened: the host is an authenticated member holding the single-use ticket, a guest is a stranger. */
 export const MEET_MAX_HOST_MESSAGE_BYTES = 1 << 20;
@@ -140,13 +140,13 @@ export const MEET_OPENS_PER_ROOM_HOUR = 48;
 
 // ---- Roster statement flood limits (review finding 4). Per signing device, enforced by the relay; the app enforces its own. ----
 /** Statements a device may ever have recorded (add, remove and rename together).
- *  WHY 256 (third review, finding 6): with at most MAX_KNOWN_KEYS signing keys the whole log can never exceed 24 x 256 = 6,144 entries, below
- *  the 8,128 line where adds and renames stop, so no set of hostile signers can fill the log. */
+ *  WHY 256 (third review, finding 6): with at most MAX_KNOWN_KEYS signing keys the whole log can never exceed 60 x 256 = 15,360 entries, below
+ *  the 16,320 line where adds and renames stop, so no set of hostile signers can fill the log. */
 export const ROSTER_MAX_PER_SIGNER = 256;
 // The set-size limit is MAX_DEVICES above (one exported name; a second alias here failed the duplicate-export check). The app voids an `add`
 // beyond it and the relay refuses it ("too-many-devices"). It must stay well under the 64-device cap of a generation statement.
 /** Distinct device keys a set may ever name (members, removed devices and ghosts together). Caps how many signers can exist at all. */
-export const MAX_KNOWN_KEYS = 24;
+export const MAX_KNOWN_KEYS = 60;
 /** Roster entries one device may sign within any rolling hour, by the relay's clock. */
 export const ROSTER_MAX_PER_SIGNER_HOUR = 30;
 /** Largest `seen` list in a statement (the app's MAX_SEEN). */
