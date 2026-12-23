@@ -290,10 +290,9 @@ export class ProviderRegistry {
    *  chat has just refused (OpenRouter does the same in openRouterTurnFetch). */
   private keyVerdictFetch(ref: string | undefined, key: string, google = false): typeof fetch {
     // A chat keeps the key it started with: once that key is replaced, its answers say nothing about the new one.
-    const generation = ref ? this.health?.keyGeneration(ref) : undefined;
     return (async (input: any, init?: any) => {
       const res = await fetch(input, init);
-      if (ref && this.health?.keyGeneration(ref) !== generation) return res;
+      if (ref && this.health?.isReplaced(ref, key)) return res;
       // Google answers a mistyped key with 400, not 401.
       const refused = res.status === 401 || (google && res.status === 400
         // benign: a body that is not JSON is not Google's bad-key shape
