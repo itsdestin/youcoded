@@ -19,6 +19,7 @@ export interface ReplicatorLink {
   follow(group: string): void;
   unfollow(group: string): Promise<void>;
   sync(group: string): Promise<void>;
+  syncLater(group: string): void;
   retryPending(): void;
   /** The connection's shared send budget (review 8). */
   readonly budget: SendBudget;
