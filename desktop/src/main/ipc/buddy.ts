@@ -168,6 +168,11 @@ export const buddyChannels: MainChannelDef[] = [
         win.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_RESUME', sessionId: request.resume });
         return;
       }
+      // A setup link in one of the buddy's model lists.
+      if (request?.providers === true) {
+        win.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_OPEN_PROVIDERS' });
+        return;
+      }
       const sid = manager().getViewedSession();
       if (sid) win.webContents.send(IPC.SESSION_FOCUS_REQUEST, sid);
     },

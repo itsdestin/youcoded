@@ -144,3 +144,13 @@ describe('message times in the buddy (contract R25)', () => {
     expect(css).toMatch(/\.buddy-chat-pre \{ opacity: 0; \}/);
   });
 });
+
+describe('a setup link in one of the buddy window\'s model lists', () => {
+  it('opens Cloud providers in the main window, where Settings lives', () => {
+    const openMain = vi.fn(async () => {});
+    (window as any).claude.buddy.openMain = openMain;
+    render(<BuddyChatApp />);
+    act(() => { window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); });
+    expect(openMain).toHaveBeenCalledWith({ providers: true });
+  });
+});

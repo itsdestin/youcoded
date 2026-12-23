@@ -932,7 +932,7 @@ contextBridge.exposeInMainWorld('claude', {
     },
     dragEnded: () => ipcRenderer.send(IPC.BUDDY_DRAG_ENDED),
     mascotHit: (over: boolean) => ipcRenderer.send(IPC.BUDDY_MASCOT_HIT, { over }),
-    openMain: (request?: { resume: string }): Promise<void> => ipcRenderer.invoke(IPC.BUDDY_OPEN_MAIN, request),
+    openMain: (request?: { resume?: string; providers?: boolean }): Promise<void> => ipcRenderer.invoke(IPC.BUDDY_OPEN_MAIN, request),
     dismiss: (): Promise<void> => ipcRenderer.invoke(IPC.BUDDY_DISMISS),
     getStatus: (): Promise<{ dismissed: boolean; visible: boolean }> =>
       ipcRenderer.invoke(IPC.BUDDY_GET_STATUS),

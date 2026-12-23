@@ -798,6 +798,10 @@ function AppInner() {
         }).catch(() => setResumeRequested(true));
         return;
       }
+      if (action.type === '_BUDDY_OPEN_PROVIDERS') {
+        window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
+        return;
+      }
       // Handle session initialization sync (not a chat reducer action)
       if (action.type === '_SESSION_INITIALIZED' && action.sessionId) {
         registry.dispatch({ type: 'started', ids: [action.sessionId] });

@@ -1032,7 +1032,7 @@ export interface BuddyApi {
    *  through to whatever is behind (Windows/macOS). */
   mascotHit(over: boolean): void;
   /** Restore + focus main; a buddy resume is re-resolved through main's admission flow. */
-  openMain(request?: { resume: string }): Promise<void>;
+  openMain(request?: { resume?: string; providers?: boolean }): Promise<void>;
   /** Hide the buddy for this app run only (preference stays enabled). */
   dismiss(): Promise<void>;
   getStatus(): Promise<{ dismissed: boolean; visible: boolean }>;
