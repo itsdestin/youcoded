@@ -3,7 +3,11 @@ import react from '@vitejs/plugin-react';
 import pkg from './package.json';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { buildAppCsp } from './src/shared/app-csp';
+
+// WHY also here: a hardlinked worktree never runs postinstall, so a build would ship the slow libraries.
+createRequire(import.meta.url)('./scripts/patch-markdown-speed.js').applyMarkdownSpeedPatch();
 
 // Keep Vite's port in sync with the main process via YOUCODED_PORT_OFFSET.
 // Duplicated (not imported from src/shared/ports.ts) because vite.config runs
