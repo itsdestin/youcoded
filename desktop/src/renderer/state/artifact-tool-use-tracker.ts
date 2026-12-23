@@ -18,6 +18,7 @@ interface TrackerAppendArgs {
   type: 'create' | 'edit' | 'read' | 'delivered';
   author: 'agent';
   toolUseId?: string;
+  comment?: true;
 }
 
 export interface ArtifactToolUseTrackerDeps {
@@ -48,14 +49,14 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
   let disposed = false;
 
   type Held = 'delivered' | 'create' | 'edit' | 'read';
-  const pendingCalls = new Map<string, { sessionId: string; files: string[]; type: Held }>();
+  const pendingCalls = new Map<string, { sessionId: string; files: string[]; type: Held; comment?: true }>();
 
-  const holdCall = (sessionId: string, toolUseId: string | undefined, raw: unknown[], type: Held) => {
+  const holdCall = (sessionId: string, toolUseId: string | undefined, raw: unknown[], type: Held, comment?: true) => {
     if (!toolUseId) return;
     const files = raw.filter((f): f is string => typeof f === 'string' && f.length > 0);
     if (!files.length) return;
     if (pendingCalls.size >= PENDING_CALLS_CAP) pendingCalls.delete(pendingCalls.keys().next().value as string);
-    pendingCalls.set(toolUseId, { sessionId, files, type });
+    pendingCalls.set(toolUseId, { sessionId, files, type, comment });
   };
 
   const settleCall = (toolUseId: string | undefined, isError: boolean) => {
@@ -72,7 +73,7 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
       const resolved = resolveTrackedPath(file, projectRoot);
       const args: TrackerAppendArgs = {
         path: resolved.path, kind: resolved.kind, absolutePath: resolved.absolutePath,
-        type: pending.type, author: 'agent', toolUseId,
+        type: pending.type, author: 'agent', toolUseId, ...(pending.comment ? { comment: true } : {}),
       };
       return Promise.resolve(deps.appendVersion(projectRoot, pending.sessionId, args))
         .catch((e) => log('[artifact-tracker] appendVersion (on result) failed', e));
@@ -111,7 +112,8 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
     // A commented file belongs in Session files. A Word or Excel file holds its comments, so it was changed.
     const comment = appToolOf(toolName);
     if (comment?.kind === 'comments') {
-      if (comment.bare !== 'ReadFileComments') holdCall(event.sessionId, event.data?.toolUseId, [input.path], /\.(docx|xlsx)$/i.test(String(input.path)) ? 'edit' : 'read');
+      const inside = /\.(docx|xlsx)$/i.test(String(input.path));
+      if (comment.bare !== 'ReadFileComments') holdCall(event.sessionId, event.data?.toolUseId, [input.path], inside ? 'edit' : 'read', inside || undefined);
       return;
     }
     if (!TRACKED_TOOLS.includes(toolName)) return;

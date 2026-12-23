@@ -293,7 +293,7 @@ function decodeRefPayload(payload: string): ComposeRef | null {
       ? `${sheet ? `${sheet} · ` : ''}${cell} · ${fileName}`
       : lineRange
         ? `${lineRange[0] === lineRange[1] ? `line ${lineRange[0]}` : `lines ${lineRange[0]}-${lineRange[1]}`} · ${fileName}`
-        : `“${truncateQuote(parsed.quote)}”`;
+        : parsed.quote ? `“${truncateQuote(parsed.quote)}”` : fileName;
     return { id: genRefId(), kind: 'doc', path, fileName, quote: parsed.quote, lineRange, cell, sheet, label };
   }
 
