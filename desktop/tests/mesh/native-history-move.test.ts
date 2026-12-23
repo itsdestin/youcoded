@@ -11,11 +11,13 @@ import type { TranscriptEvent } from '../../src/shared/types';
 import { serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
-afterEach(async () => { bindMoveHost(null); await W?.stopAll(); });
+afterEach(async () => { bindMoveHost(null); HOME = PAIRS['two home folders']; await W?.stopAll(); });
 
 const SID = '7b2e4c10-9d3a-4f6b-8a21-5c0d9e8f1a33';
 const CHAT = `native:${SID}`;
-const HOME = { A: '/home/anna/project', B: '/home/ben/work/project' } as const;
+// (a different user name and place on each; the second pair is a Windows computer, whose folder names are written with backslashes)
+const PAIRS = { 'two home folders': { A: '/home/anna/project', B: '/home/ben/work/project' }, 'a Windows computer and a Linux one': { A: 'C:\\Users\\Anna Smith\\Documents\\project', B: '/home/ben/work/project' } };
+let HOME = PAIRS['two home folders'];
 type Name = keyof typeof HOME;
 type Dev = Awaited<ReturnType<ReturnType<typeof serviceWorld>['boot']>>;
 
@@ -56,7 +58,8 @@ async function move(from: Dev, to: Dev, words: string[]): Promise<void> {
 }
 
 describe('a built-in chat moved between two computers with different folders', () => {
-  it('gives the assistant the whole conversation after each of three moves', async () => {
+  it.each(Object.keys(PAIRS) as Array<keyof typeof PAIRS>)('%s: the assistant is given the whole conversation after each of three moves', async (pair) => {
+    HOME = PAIRS[pair];
     const d = await two();
     await storeOf(d.A).create({ v: 1, sessionId: SID, cwd: HOME.A, createdAt: 1, harnessId: 'assistant', binding: { providerId: 'p', modelId: 'm-1' } } as never);
     await say(d.A, 'A', 'W1');
@@ -90,5 +93,16 @@ describe('a built-in chat moved between two computers with different folders', (
     has.add('p/m-9');
     await d.B.svc.chooseModel(CHAT, { providerId: 'p', modelId: 'm-9' });
     expect(await d.B.svc.bindingHere(CHAT)).toEqual({ state: 'ok', binding: { providerId: 'p', modelId: 'm-9' } });
+  }, 600_000);
+
+  it('a chat whose record switched model without naming the provider is asked about, never started on the first one', async () => {
+    const d = await two();
+    await storeOf(d.A).create({ v: 1, sessionId: SID, cwd: HOME.A, createdAt: 1, harnessId: 'assistant', binding: { providerId: 'p', modelId: 'm-0' } } as never);
+    await storeOf(d.A).append(HOME.A, event('model-switch', { model: 'm-1' }));
+    await d.A.svc.chatFeedPoke();
+    await W.until(async () => (await d.B.svc.chats()).some((r) => r.chatId === CHAT && r.lines === 2), 'B holds the chat', 30_000);
+    // this device has the new model on the chat's FIRST provider, which may bill a different account: still asked
+    bindMoveHost({ nativeBinding: async (model: string, provider: string) => ({ providerId: provider, modelId: model }) } as unknown as MoveHostApp);
+    expect(await d.B.svc.bindingHere(CHAT)).toEqual({ state: 'missing' });
   }, 600_000);
 });

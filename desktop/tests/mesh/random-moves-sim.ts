@@ -15,7 +15,7 @@
 //   final-line-not-handed        the new program starts from a file holding every line the old one had written when it exited
 //   runs-what-it-does-not-own    once quiet, no program runs where the chat's log names another device
 //   stuck-session-takes-messages a session that will not end takes no new messages
-//   runs-an-old-copy             nor where its file lacks turns of the main chat (it began before the chat went elsewhere and came back)
+//   runs-an-old-copy             nor where the HISTORY HANDED TO THE ASSISTANT lacks turns of the main chat (it began before the chat went elsewhere and came back, or its record was not found)
 //   moved-with-a-message-waiting a chat is not moved away from under a message waiting to be sent
 //   continue-beaten              a person's "Continue here" is not undone by a hand-over made by a device that did not know of it
 //   dishonest                    "moved" means it runs there; a refusal starts nothing there
@@ -26,9 +26,11 @@
 //   out-but-gated                a device removed from the Mesh, or that left it, uses its own chat as if it had none, also after a restart
 //   clock:<name>                 (the test file) wrong clocks change nothing: the same steps pass with right clocks
 //
+// WHAT DIFFERS BETWEEN THE DEVICES, as for real people: each has its own home folder and keeps the project in its own place. Odd seeds are built-in chats (the assistant's real session store and
+// history rebuild), even ones Claude Code chats. A program finds its record only under this device's own folder for the project, as the real ones do.
+//
 // WHAT IS STOOD IN: file operations answer at once (sim-fs.ts) and signatures are a cheap stand-in (the test file); both are exercised by their own tests and neither decides anything about a move.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
@@ -38,11 +40,17 @@ import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { bindMeshHost, notifyTranscriptStart } from '../../src/main/mesh/watch/app-bridge';
 import { MemoryCarrier } from '../../src/main/mesh/carrier-memory';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
+import { NativeHome } from '../../src/main/native-home';
+import { SessionStore } from '../../src/main/harness/session-store';
+import { rebuildHistory } from '../../src/main/harness/history-rebuild';
+import { ccProjectSlug, nativeStoreSlug } from '../../src/main/slug-encoding';
+import type { TranscriptEvent } from '../../src/shared/types';
 import { serviceWorld, Virtual, type SDev } from './service-world';
 import { hooks } from './sim-fs';
 
 const SESSION = 'a41c7d02-93be-4f15-8c6a-0d2e5b7f9a13';
-const CHAT = `claude-code:${SESSION}`;
+/** One line of a chat: Claude Code's raw line, or the built-in assistant's event (written through its real session store). */
+type Line = Buffer | TranscriptEvent;
 const NAMES = ['A', 'B', 'C', 'D'];
 
 // Faults of a move. 'refuse': the new device cannot take it. 'start': it fails to start there (after the move). 'old-drops' / 'new-drops': that device loses the network as its session is ended / started.
@@ -63,7 +71,7 @@ export type Step =
   | { k: 'wait'; d: number; settle: boolean };
 /** `skew`: how wrong each device's clock is, in ms (all 0: right clocks). */
 /** `both`: B already had the chat before pairing (the same lines, fewer or more). */
-export interface Sequence { seed: number; devices: number; steps: Step[]; skew?: number[]; both?: 'same' | 'less' | 'more'; /** with `both`: the devices whose copy is closed when they pair */ shut?: string[] }
+export interface Sequence { /** left out: by the seed */ kind?: 'claude' | 'native'; seed: number; devices: number; steps: Step[]; skew?: number[]; both?: 'same' | 'less' | 'more'; /** with `both`: the devices whose copy is closed when they pair */ shut?: string[] }
 const SKEWS = [0, 0, 90_000, -90_000, 3 * 3_600_000, -3 * 3_600_000, 2 * 86_400_000, -2 * 86_400_000];
 
 // mulberry32: the same numbers from the same seed on every machine
@@ -124,6 +132,8 @@ const order = (m: string): number => Number(m.slice(2, -1)) * 2 + (m[1] === 'r' 
 /** Returns the names of the expected failures the sequence ran into. */
 export async function run(seq: Sequence, trace?: (line: string) => void): Promise<Set<string>> {
   const names = NAMES.slice(0, seq.devices);
+  const native = (seq.kind ?? (seq.seed % 2 ? 'native' : 'claude')) === 'native';
+  const CHAT = `${native ? 'native' : 'claude-code'}:${SESSION}`;
   const W = serviceWorld(names, { countFs: false });
   const dev: Record<string, SDev> = {}; const app: Record<string, App> = {};
   const removed = new Set<string>(); const written: Mark[] = []; const unclosed = new Set<string>(); const exempt = new Set<string>(); const inMain = new Set<string>();
@@ -167,35 +177,65 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const hostOf = async (d: string): Promise<string | null> => (await view(d)).host;
   const mainOf = async (d: string): Promise<string> => (await view(d)).copies.find((c) => c.main)?.marks.join('') ?? '';
 
-  const chatFiles = (d: string): string[] => fs.readdirSync(dev[d].claudeDir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(dev[d].claudeDir, f));
+  /** This device's own folder for the one project. */
+  const folder: Record<string, string> = {};
+  const recordDir = (d: string): string => path.join(native ? dev[d].nativeDir : dev[d].claudeDir, (native ? nativeStoreSlug : ccProjectSlug)(folder[d]));
+  /** The records a program on `d` can find: under its own folder for the project, nowhere else. */
+  const chatFiles = (d: string): string[] => (fs.existsSync(recordDir(d)) ? fs.readdirSync(recordDir(d)).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(recordDir(d), f)) : []);
+  const store = (d: string): SessionStore => new SessionStore(new NativeHome(dev[d].home));
+  /** The turns the assistant is GIVEN as history by a program on `d` writing `file`. */
+  const given = (d: string, file: string): string[] => {
+    if (!fs.existsSync(file)) return [];
+    return marksOf(native ? JSON.stringify(rebuildHistory(store(d).readEvents(SESSION, folder[d]))) : fs.readFileSync(file, 'utf8'));
+  };
+  const write = async (d: string, lines: Line[]): Promise<void> => {
+    if (!native) { fs.appendFileSync(app[d].file!, Buffer.concat(lines as Buffer[])); return; }
+    for (const e of lines as TranscriptEvent[]) await store(d).append(folder[d], e);
+  };
+  const event = (type: string, data: object): TranscriptEvent => ({ type, sessionId: SESSION, uuid: randomUUID(), timestamp: W.clock.now(), data }) as unknown as TranscriptEvent;
   /** What the app does on "resume": a fresh file under a fresh id that starts as a copy of the resumed one, and says which file the session writes. */
   const resume = async (d: string, from: string): Promise<void> => {
     // (a copy left open from pairing asks before it takes anything: it is not the chat's program)
     const other = live().find((x) => x !== d && online(x) && app[x].open && !(extra.has(x) && held(x)));
     if (other && online(d)) breaks('started-before-old-exited', `${d} starts the chat while ${other} still runs it`);
-    if (exited && exited.d !== d) { const has = new Set(marksOf(fs.readFileSync(from, 'utf8'))); const miss = exited.marks.filter((m) => !has.has(m)); if (miss.length && !cut) breaks('final-line-not-handed', `${d} starts without ${miss.join('')} that ${exited.d} had written`); }
-    const fresh = path.join(path.dirname(from), `${randomUUID()}.jsonl`); const sid = path.basename(fresh, '.jsonl');
-    fs.writeFileSync(fresh, Buffer.concat([fs.readFileSync(from), cc.title(), ...['mode', 'permission-mode'].map((t) => nl({ type: t, sessionId: sid }))]));
+    if (exited && exited.d !== d) { const has = new Set(given(d, from)); const miss = exited.marks.filter((m) => !has.has(m)); if (miss.length && !cut) breaks('final-line-not-handed', `${d} starts without ${miss.join('')} that ${exited.d} had written`); }
+    // Claude Code writes a fresh file that starts as a copy of the resumed one; the built-in assistant goes on writing the one it read
+    const fresh = native ? from : path.join(path.dirname(from), `${randomUUID()}.jsonl`); const sid = path.basename(fresh, '.jsonl');
+    if (!native) fs.writeFileSync(fresh, Buffer.concat([fs.readFileSync(from), cc.title(), ...['mode', 'permission-mode'].map((t) => nl({ type: t, sessionId: sid }))]));
     Object.assign(app[d], { file: fresh, open: true, replying: false }); extra.delete(d);
-    trace?.(`    ${d} resumes ${path.basename(from).slice(0, 6)} [${marksOf(fs.readFileSync(from, 'utf8')).join('')}] into ${path.basename(fresh).slice(0, 6)}; files: ${chatFiles(d).map((f) => `${path.basename(f).slice(0, 6)}=${marksOf(fs.readFileSync(f, 'utf8')).join('')}`).join(' ')}`);
+    trace?.(`    ${d} resumes ${path.basename(from).slice(0, 6)} [${given(d, from).join('')}] into ${path.basename(fresh).slice(0, 6)}; files: ${chatFiles(d).map((f) => `${path.basename(f).slice(0, 6)}=${marksOf(fs.readFileSync(f, 'utf8')).join('')}`).join(' ')}`);
     W.clock.jump(1_000);   // (starting the program takes a moment: without it the file's takeover and its session start share one instant on this clock)
     // said AS that device, as its own app says it: the mesh only follows the new file for a chat open on the device it is told on
-    as(d, () => notifyTranscriptStart({ desktopId: `app-${d}`, claudeId: sid, file: fresh, startedOn: from }));
+    if (native) await as(d, () => dev[d].svc.sessionAppeared(CHAT));
+    else as(d, () => notifyTranscriptStart({ desktopId: `app-${d}`, claudeId: sid, file: fresh, startedOn: from }));
     await as(d, () => dev[d].svc.chatFeedPoke());
   };
   const drop = (d: string): void => { app[d].fault = null; dev[d].carrier.setOnline(false); cut = true; };
   const vsleep = (ms: number): Promise<void> => new Promise((r) => { W.clock.setTimeout(r, ms); });
   /** A line the program writes on its way out: a last finished reply. */
-  const lastWords = (d: string, file: string): void => { const num = ++n; const r = note(d, 'r', num); lateMarks.add(r); note(d, 'p', num); lateMarks.add(`«p${num}»`);
-    const sid = path.basename(file, '.jsonl'); fs.appendFileSync(file, Buffer.concat([cc.user(`«p${num}» please`, { sessionId: sid, cwd: os.tmpdir() }), nl({ type: 'assistant', uuid: randomUUID(), sessionId: sid, message: { id: `m-r${num}`, role: 'assistant', model: 'synthetic-model-1', stop_reason: 'end_turn', content: [{ type: 'text', text: r }] } }), cc.turnDuration()])); };
+  const lastWords = async (d: string, file: string): Promise<void> => {
+    const num = ++n; const r = note(d, 'r', num); lateMarks.add(r); note(d, 'p', num); lateMarks.add(`«p${num}»`);
+    const sid = path.basename(file, '.jsonl');
+    if (native) { for (const e of [event('user-message', { text: `«p${num}» please` }), event('assistant-text', { text: r }), event('turn-complete', { model: 'synthetic-model-1' })]) await store(d).append(folder[d], e); return; }
+    fs.appendFileSync(file, Buffer.concat([cc.user(`«p${num}» please`, { sessionId: sid, cwd: folder[d] }), nl({ type: 'assistant', uuid: randomUUID(), sessionId: sid, message: { id: `m-r${num}`, role: 'assistant', model: 'synthetic-model-1', stop_reason: 'end_turn', content: [{ type: 'text', text: r }] } }), cc.turnDuration()]));
+  };
   /** The window's copy on `d` is closed: it is no longer the one left open from pairing. */
   const shut = (d: string): void => { Object.assign(app[d], { open: false, replying: false }); extra.delete(d); };
   const end = (): void => { const d = who.getStore(); if (d && app[d]) shut(d); };
+  /** The record a program on `d` resumes. A built-in chat with none under this folder is started EMPTY under the same id, as the app does, and the history promise then says what it cost. */
+  const record = async (d: string, id: string): Promise<string | undefined> => {
+    const found = chatFiles(d).find((x) => path.basename(x) === `${id}.jsonl`);
+    if (found || !native) return found;
+    await store(d).create(header(d));
+    return path.join(recordDir(d), `${id}.jsonl`);
+  };
+  const header = (d: string) => ({ v: 1 as const, sessionId: SESSION, cwd: folder[d], createdAt: 1, harnessId: 'assistant', binding: { providerId: 'p', modelId: 'synthetic-model-1' } });
   bindMoveHost({
-    hasSession: (chat) => chat === CHAT && !!here()?.open, replyRunning: () => !!here()?.replying, messageWaiting: () => !!here()?.waiting, providerOf: () => null,
+    hasSession: (chat) => chat === CHAT && !!here()?.open, replyRunning: () => !!here()?.replying, messageWaiting: () => !!here()?.waiting, providerOf: () => (native ? 'p' : null),
+    nativeBinding: async (model: string, provider: string) => ({ providerId: provider, modelId: model }),
     canStart: async () => {
       const h = names.find((x) => app[x].fault === 'answers-first' && app[x].open);
-      if (h) { app[h].fault = null; lastWords(h, app[h].file!); await as(h, () => dev[h].svc.chatFeedPoke()); }
+      if (h) { app[h].fault = null; await lastWords(h, app[h].file!); await as(h, () => dev[h].svc.chatFeedPoke()); }
       return here()?.fault === 'refuse' ? 'project-missing' : null;
     },
     endSession: async () => {
@@ -204,17 +244,17 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (a?.fault === 'old-wont-end') { a.fault = null; throw new Error('the session would not end'); }
       if (a?.fault === 'old-stuck') throw new Error('the session would not end');
       const fault = a?.fault;
-      if (fault === 'slow-exit') { a.fault = null; a.closing = true; await vsleep(20_000 + 50_000 * (n % 2)); if (a.open && file) { lastWords(d, file); await dev[d].svc.chatFeedPoke(); } a.closing = false; }
+      if (fault === 'slow-exit') { a.fault = null; a.closing = true; await vsleep(20_000 + 50_000 * (n % 2)); if (a.open && file) { await lastWords(d, file); await dev[d].svc.chatFeedPoke(); } a.closing = false; }
       end();
-      if (file) exited = { d, marks: marksOf(fs.readFileSync(file, 'utf8')) };
-      if (fault === 'late-write' && file) { a.fault = null; W.clock.setTimeout(() => { const from = written.length; lastWords(d, file); for (const m of written.slice(from)) afterExit.add(m.id); void dev[d].svc.chatFeedPoke(); }, 3_000); }
+      if (file) exited = { d, marks: given(d, file) };
+      if (fault === 'late-write' && file) { a.fault = null; W.clock.setTimeout(() => { const from = written.length; void lastWords(d, file).then(() => dev[d].svc.chatFeedPoke()); for (const m of written.slice(from)) afterExit.add(m.id); }, 3_000); }
       if (fault === 'old-drops') drop(d);
       return { windowId: 1 };
     },
     startSession: async (a) => {
       const d = who.getStore()!; if (app[d].fault === 'start') return false;
       if (app[d].fault === 'new-drops') drop(d);
-      const f = chatFiles(d).find((x) => path.basename(x) === `${a.sessionId}.jsonl`); if (!f) return false;
+      const f = await record(d, a.sessionId); if (!f) return false;
       await resume(d, f); return true;
     },
   });
@@ -224,6 +264,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const boot = async (d: string): Promise<void> => {
     const clock = { now: () => W.clock.now() + skew(d), setTimeout: (fn: () => void, ms: number) => W.clock.setTimeout(fn, ms) };
     dev[d] = await as(d, () => W.boot(d, seq.skew ? { clock } : {}));
+    folder[d] = path.join(W.dirs[d], 'home', `work-${d}`, 'project'); fs.mkdirSync(folder[d], { recursive: true });
+    // what the app's project registry does: any device's folder for the project means this device's own
+    vi.spyOn(dev[d].svc, 'localProjectFolder').mockImplementation(async (r) => (r && Object.values(folder).includes(r) ? folder[d] : r));
     (dev[d].svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => live().filter((x) => x !== d && online(x)).map(idOf);
   };
   const pair = async (host: string, joiner: string): Promise<void> => {
@@ -254,7 +297,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   };
   /** What the app asks before it sends: is this chat held there (being moved away)? A held message is refused and stays in the box, so it was never sent. */
   const held = (d: string): boolean => as(d, () => dev[d].svc.sendHeld(CHAT)) !== null;   // '' is a refusal too
-  const append = async (d: string, lines: Buffer[]): Promise<void> => { fs.appendFileSync(app[d].file!, Buffer.concat(lines)); await as(d, () => dev[d].svc.chatFeedPoke()); };
+  const append = async (d: string, lines: Line[]): Promise<void> => { await write(d, lines); await as(d, () => dev[d].svc.chatFeedPoke()); };
   const lagged = new Set<string>();
   /** Devices whose copy stayed open from before pairing, though the chat ended up on another. */
   const extra = new Set<string>();
@@ -266,8 +309,17 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     c.passFilter = (g, to, frame) => { if (through) return 'deliver'; W.clock.setTimeout(() => { through = true; try { c.pass(g, to, frame); } finally { through = false; } }, (ms * (1 + (k++ % 3))) / 3); return 'drop'; };
   };
   const sidOf = (d: string): string => path.basename(app[d].file!, '.jsonl');
-  const prompt = (d: string, id: string): Buffer => cc.user(`${id} please`, { sessionId: sidOf(d), cwd: os.tmpdir() });
-  const answer = (d: string, id: string, stop: string | null, extra: object[] = []): Buffer => nl({ type: 'assistant', uuid: randomUUID(), sessionId: sidOf(d), message: { id: `m-${id.replace(/[«»]/g, '')}`, role: 'assistant', model: 'synthetic-model-1', stop_reason: stop, content: [{ type: 'text', text: id }, ...extra] } });
+  const prompt = (d: string, id: string): Line => (native ? event('user-message', { text: `${id} please` }) : cc.user(`${id} please`, { sessionId: sidOf(d), cwd: folder[d] }));
+  const ccAnswer = (d: string, id: string, stop: string | null, extra: object[] = []): Buffer => nl({ type: 'assistant', uuid: randomUUID(), sessionId: sidOf(d), message: { id: `m-${id.replace(/[«»]/g, '')}`, role: 'assistant', model: 'synthetic-model-1', stop_reason: stop, content: [{ type: 'text', text: id }, ...extra] } });
+  /** A reply: finished ('end_turn'), still being written (null), or asking for a tool. A built-in chat's finished turn also writes its end. */
+  const answer = (d: string, id: string, stop: string | null, extra: object[] = []): Line[] => {
+    if (!native) return [ccAnswer(d, id, stop, extra), ...(stop === 'end_turn' ? [cc.turnDuration()] : [])];
+    const calls = (extra as Array<{ id: string; name: string }>).map((t) => event('tool-use', { toolUseId: t.id, toolName: t.name, toolInput: {} }));
+    return [event('assistant-text', { text: id }), ...calls, ...(stop === 'end_turn' ? [event('turn-complete', { model: 'synthetic-model-1' })] : [])];
+  };
+  const stopped = (): Line => (native ? event('user-interrupt', {}) : cc.interrupt());
+  const toolResult = (d: string, num: number): Line => (native ? event('tool-result', { toolUseId: `tool${num}`, toolName: 'Bash', toolResult: 'ok' })
+    : nl({ type: 'user', uuid: randomUUID(), sessionId: sidOf(d), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `tool${num}`, content: 'ok' }] } }));
   const pending: Record<string, number> = {};   // device -> the number of the reply being written there
 
   let wasOff = false;   // a device that was off waits longer between tries to reconnect, so the next quiet pause is longer
@@ -305,7 +357,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       for (const m of inMain) if (!main.has(m) && !((cut || everCut) && unclosed.has(m))) breaksNow('left-main', `${m} was in the main chat and is no longer: ${shown}`);
       if (!cut) for (const m of written.slice(judgedFrom)) if (!main.has(m.id) && !afterExit.has(m.id)) breaksNow(lateMarks.has(m.id) ? 'closing-lines-left-behind' : 'not-in-main', `${m.id}, nothing was ever cut off, yet: ${shown}`);
       // (a program started before the chat went elsewhere and came back does not know the turns written there)
-      if (app[d].open && host === d && app[d].file && !(extra.has(d) && held(d))) { const has = new Set(marksOf(fs.readFileSync(app[d].file!, 'utf8'))); const miss = [...main].filter((m) => !has.has(m)); if (miss.length) breaksNow('runs-an-old-copy', `${d} runs the chat from a file without ${miss.join('')}: ${shown}`); }
+      if (app[d].open && host === d && app[d].file && !(extra.has(d) && held(d))) { const has = new Set(given(d, app[d].file!)); const miss = [...main].filter((m) => !has.has(m)); if (miss.length) breaksNow('runs-an-old-copy', `${d} runs the chat from a file without ${miss.join('')}: ${shown}`); }
       // (a session that WILL not end cannot be helped: what is promised then is that nothing is taken and it takes no new messages)
       if (app[d].open && host && host !== d && app[d].fault === 'old-stuck' && !held(d)) breaksNow('stuck-session-takes-messages', `${d} cannot end its old session and still lets messages into it`);
       if (app[d].open && host && host !== d && app[d].fault !== 'old-stuck' && !(extra.has(d) && held(d))) breaksNow('runs-what-it-does-not-own', `${d} runs the chat, its list says ${host} owns it`);
@@ -403,13 +455,13 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         if (!writer || app[writer].replying || held(writer)) return;
         app[writer].waiting = false;
         const num = ++n; const p = note(writer, 'p', num);
-        if (s.k === 'say') { const r = note(writer, 'r', num); if (num % 3 === 0) unclosed.add(r).add(p); return append(writer, [prompt(writer, p), answer(writer, r, 'end_turn'), ...(num % 3 === 0 ? [] : [cc.turnDuration()])]); }
+        if (s.k === 'say') { const r = note(writer, 'r', num); if (num % 3 === 0) unclosed.add(r).add(p); const reply = answer(writer, r, 'end_turn'); return append(writer, [prompt(writer, p), ...(num % 3 === 0 && !native ? reply.slice(0, 1) : num % 3 === 0 ? reply.slice(0, -1) : reply)]); }
         if (s.k === 'unanswered') return append(writer, [prompt(writer, p)]);
-        if (s.k === 'stopped') return append(writer, [prompt(writer, p), answer(writer, `half${num}`, null), cc.interrupt()]);
+        if (s.k === 'stopped') return append(writer, [prompt(writer, p), ...answer(writer, `half${num}`, null), stopped()]);
         app[writer].replying = true; pending[writer] = num;
-        if (s.k === 'begin') return append(writer, [prompt(writer, p), answer(writer, `half${num}`, null)]);
+        if (s.k === 'begin') return append(writer, [prompt(writer, p), ...answer(writer, `half${num}`, null)]);
         const tool = { type: 'tool_use', id: `tool${num}`, name: 'Bash', input: {} };
-        return append(writer, [prompt(writer, p), answer(writer, `looking${num}`, 'tool_use', [tool])]);
+        return append(writer, [prompt(writer, p), ...answer(writer, `looking${num}`, 'tool_use', [tool])]);
       }
       case 'queue': if (writer) app[writer].waiting = true; return;
       case 'finish': {
@@ -417,18 +469,18 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         if (!x) return;
         const num = pending[x]; app[x].replying = false;
         const tail = fs.readFileSync(app[x].file!, 'utf8');
-        const open = tail.includes(`"tool${num}"`) ? [nl({ type: 'user', uuid: randomUUID(), sessionId: sidOf(x), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `tool${num}`, content: 'ok' }] } })] : [];
+        const open = tail.includes(`"tool${num}"`) ? [toolResult(x, num)] : [];
         const r = note(x, 'r', num);
         // (a program the chat was taken from while it was cut off finishes its reply on a line that is no longer the chat: kept and shown, not the main one)
         if ((await hostOf(x)) !== x) afterExit.add(r);
-        return append(x, [...open, answer(x, r, 'end_turn'), cc.turnDuration()]);
+        return append(x, [...open, ...answer(x, r, 'end_turn')]);
       }
       case 'close': if (app[d].open) { shut(d); await as(d, () => dev[d].svc.chatFeedPoke()); } return;
       case 'open': {
         if (app[d].open || (await hostOf(d)) !== d) return;
         // TIED TO TODAY (placedSessionOf: the file the mesh says it follows).
         // the two ways the real app does it: the Resume list (the file the mesh says it follows, else the chat's own), or the mesh starting it (another device opening it)
-        const listed = chatFiles(d).find((f) => path.basename(f) === `${dev[d].svc.placedSessionOf?.(CHAT) ?? SESSION}.jsonl`);
+        const listed = chatFiles(d).find((f) => path.basename(f) === `${(native ? null : dev[d].svc.placedSessionOf?.(CHAT)) ?? SESSION}.jsonl`);
         if (s.settle && listed) return resume(d, listed);
         await drive(d, `open on ${d}`, () => dev[d].svc.startChatHere(CHAT)); return;
       }
@@ -442,7 +494,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         const r = await drive(d, `Continue here on ${d}`, async () => {
           const res = await new MeshDevicesUi(dev[d].svc).continueHere({ chatId: CHAT });
           // the window then resumes the chat where the answer says (a copy left open from pairing is replaced)
-          if (res.ok && !res.started && (!app[d].open || extra.has(d) || held(d))) { const f = chatFiles(d).find((x) => path.basename(x) === `${res.sessionId}.jsonl`); if (f) await resume(d, f); }
+          if (res.ok && !res.started && (!app[d].open || extra.has(d) || held(d))) { const f = await record(d, res.sessionId); if (f) await resume(d, f); }
           return res;
         });
         trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r).slice(0, 120)}`);
@@ -527,14 +579,17 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       return true;
     };
     for (const d of names) { app[d] = { open: false, replying: false, file: null, fault: null }; await boot(d); }
-    const fileOn = (d: string): string => { const dir = path.join(dev[d].claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true }); return path.join(dir, `${SESSION}.jsonl`); };
+    const fileOn = (d: string): string => { fs.mkdirSync(recordDir(d), { recursive: true }); return path.join(recordDir(d), `${SESSION}.jsonl`); };
     const seed = (d: string): void => { app[d] = { open: true, replying: false, file: fileOn(d), fault: null }; };
-    const turn = (num: number): Buffer => Buffer.concat([prompt('A', note('A', 'p', num)), answer('A', note('A', 'r', num), 'end_turn'), cc.turnDuration()]);
+    const turn = (num: number): Line[] => [prompt('A', note('A', 'p', num)), ...answer('A', note('A', 'r', num), 'end_turn')];
+    /** The record's bytes as a sync before the Mesh would have left them on both computers: identical. */
+    const bytes = (lines: Line[]): Buffer => Buffer.concat(lines.map((l) => (Buffer.isBuffer(l) ? l : nl(l as unknown as object))));
+    const begin = (): Line[] => (native ? [header('A') as unknown as TranscriptEvent] : []);
     if (seq.both) {
       // the chat was on both computers before the Mesh: each has its own file and has it open
       seed('A'); seed('B');
       // (B's extra turn when it holds MORE is not one of the chat's promised lines: today it stays a second version beside A's shorter copy)
-      const one = turn(1); const two = seq.both === 'same' ? Buffer.alloc(0) : turn(2); n = 2;
+      const one = bytes([...begin(), ...turn(1)]); const two = seq.both === 'same' ? Buffer.alloc(0) : bytes(turn(2)); n = 2;
       // B holds more AND is the only one with it open: its longer copy is the chat
       const bOpen = seq.shut?.join() === 'A';
       if (seq.both === 'more' && !bOpen) written.splice(-2);
@@ -546,7 +601,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     const notMuted = (): void => { if (seq.both && held('A') && held('B')) throw new Broken('muted-at-pairing', 'neither device takes a message while the two copies are first compared'); };
     for (const d of names.slice(1)) { await pair('A', d); notMuted(); }
     await W.until(() => { notMuted(); return names.every((d) => dev[d].svc.status().rosterCount >= names.length + 1); }, 'all know all', 90_000, 250);
-    if (!seq.both) { seed('A'); fs.writeFileSync(app.A.file!, Buffer.alloc(0)); n = 1; await append('A', [turn(1)]); }
+    if (!seq.both) { seed('A'); fs.writeFileSync(app.A.file!, bytes(begin())); n = 1; await append('A', turn(1)); }
     else for (const d of ['A', 'B']) await as(d, () => dev[d].svc.chatFeedPoke());
     const start = seq.both === 'less' || (seq.both === 'more' && seq.shut?.join() === 'A') ? '«p1»«r1»«p2»«r2»' : '«p1»«r1»';
     await W.until(async () => { notMuted(); for (const d of names) if ((await mainOf(d)) !== start) return false; return true; }, 'everyone holds the chat', 90_000, 250);
