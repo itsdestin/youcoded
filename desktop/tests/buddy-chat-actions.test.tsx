@@ -8,7 +8,7 @@ vi.mock('../src/renderer/components/InputBar', () => ({ default: () => <div data
 let chatDispatch: (action: any) => void;
 vi.mock('../src/renderer/components/ChatView', async () => {
   const { useChatDispatch } = await import('../src/renderer/state/chat-context');
-  return { default: ({ sessionId }: { sessionId: string }) => { chatDispatch = useChatDispatch(); return <div data-testid="chatview">{sessionId}</div>; } };
+  return { default: function ChatViewStandIn({ sessionId }: { sessionId: string }) { chatDispatch = useChatDispatch(); return <div data-testid="chatview">{sessionId}</div>; } };
 });
 // The strip is the menu: its action is pressed through a plain button.
 vi.mock('../src/renderer/components/SessionStrip', () => ({
