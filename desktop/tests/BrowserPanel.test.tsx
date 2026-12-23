@@ -705,3 +705,31 @@ describe('tool cards say what the browser did', () => {
     expect(browserToolDisplay('BrowserAct', { action: 'type', element: 'Search', text: 'cats' }, false).detail).toBe('· cats');
   });
 });
+
+describe('a drop-down pressed on the page', () => {
+  const picker = { id: 7, x: 20, y: 50, options: [
+    { index: 0, label: 'Alabama', selected: true }, { index: -1, label: 'More', disabled: true }, { index: 1, label: 'Arizona' },
+  ] };
+
+  it('is listed in the app\'s own menu, and the chosen row is sent back', async () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ picker }));
+    render(<BrowserPanel sessionId="s1" />);
+    const rows = screen.getAllByRole('menuitem');
+    expect(rows.map((r) => r.textContent)).toEqual(['Alabama', 'More', 'Arizona']);
+    expect(rows[1]).toBeDisabled();
+    fireEvent.click(rows[2]);
+    await waitFor(() => expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', pick: { id: 7, index: 1 } }));
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('closes on Escape or a scroll of the page behind it, but not on its own scrolling', () => {
+    installBrowserBridge();
+    setBrowserState(browserState({ picker: { ...picker, id: 8 } }));
+    render(<BrowserPanel sessionId="s1" />);
+    fireEvent.scroll(screen.getByRole('menu'));
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.scroll(window.document);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+});

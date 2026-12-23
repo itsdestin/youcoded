@@ -225,11 +225,14 @@ export const browserChannels: MainChannelDef[] = [
     // The person browsing from the panel: this one MAY start the browser — they asked.
     handler: (raw) => {
       wire();
-      const payload = raw as { sessionId?: unknown; nav?: unknown; address?: unknown; tab?: unknown; index?: unknown; dialog?: { id?: unknown; ok?: unknown } } | undefined;
+      const payload = raw as { sessionId?: unknown; nav?: unknown; address?: unknown; tab?: unknown; index?: unknown; dialog?: { id?: unknown; ok?: unknown }; pick?: { id?: unknown; index?: unknown } } | undefined;
       const sessionId = str(payload?.sessionId, 'sessionId');
       if (payload && 'dialog' in payload) {
         if (typeof payload.dialog?.ok !== 'boolean') throw new TypeError('ok must be true or false');
         return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, dialog: { id: num(payload.dialog.id, 'id'), ok: payload.dialog.ok } });
+      }
+      if (payload && 'pick' in payload) {
+        return getBrowserClient().command<{ ok: boolean; error?: string }>({ cmd: 'open', sessionId, pick: { id: num(payload.pick?.id, 'id'), index: num(payload.pick?.index, 'index') } });
       }
       if (payload && 'zoom' in payload) {
         // The panel's − / + / %: a percent, or 'auto' for the default.

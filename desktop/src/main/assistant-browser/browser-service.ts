@@ -10,6 +10,7 @@ import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { Browser, BrowserContext, CDPSession, Page, chromium as ChromiumType } from 'playwright-core';
+import { pickerAt, type PagePicker } from './browser-select';
 import type { FoundBrowser } from '../../shared/browser-types';
 import { normalUserAgent, readBrowserVersion } from './browser-version';
 
@@ -127,6 +128,10 @@ interface SessionEntry {
   download: BrowserDownload | null;
   /** A website's question left for the person: in the panel, or in the box a shown window draws itself. */
   dialog: PageQuestion | null;
+  /** A drop-down the person pressed, waiting for their choice from the panel. */
+  picker: PagePicker | null;
+  /** The press opened the drop-down list, so its release is not the page's. */
+  swallowUp: boolean;
   prompt: BrowserPrompt | null;
   promptResolve: ((answer: PromptAnswer | 'cancelled' | 'timeout') => void) | null;
   completedHandoff?: { message: string; answer: 'done' | 'cant' };
@@ -154,6 +159,7 @@ interface SessionEntry {
 let promptSeq = 0;
 let downloadSeq = Date.now(); // not 0: the panel remembers dismissed ids across a restart of this process
 let dialogSeq = 0;
+let pickerSeq = 0;
 interface PageQuestion { id: number; message: string; inPanel: boolean; page: Page; settle(ok: boolean): void }
 
 /** The text Chromium prints when it cannot build its sandbox on this computer. */
@@ -220,7 +226,7 @@ export class BrowserService extends EventEmitter {
   private entry(sessionId: string): SessionEntry {
     let e = this.sessions.get(sessionId);
     if (!e) {
-      e = { pages: [], active: null, used: false, busy: 0, lastBy: 'assistant', download: null, dialog: null, prompt: null, promptResolve: null, notes: [], lastUrls: [], queue: Promise.resolve(), idleTimer: null, viewSize: null, zoom: null, inputChain: Promise.resolve(), wheelPending: null, movePending: null, justClosed: [] };
+      e = { pages: [], active: null, used: false, busy: 0, lastBy: 'assistant', download: null, dialog: null, picker: null, swallowUp: false, prompt: null, promptResolve: null, notes: [], lastUrls: [], queue: Promise.resolve(), idleTimer: null, viewSize: null, zoom: null, inputChain: Promise.resolve(), wheelPending: null, movePending: null, justClosed: [] };
       this.sessions.set(sessionId, e);
     }
     return e;
@@ -249,6 +255,7 @@ export class BrowserService extends EventEmitter {
       errorCode: this.run === 'error' && this.noBrowser ? 'no-browser' : null,
       download: e?.download ?? null,
       dialog: e?.dialog?.inPanel ? { id: e.dialog.id, message: e.dialog.message } : null,
+      picker: e?.picker ? { id: e.picker.id, x: e.picker.x, y: e.picker.y, options: e.picker.options } : null,
       zoom: this.canZoom() ? { percent: Math.round((e ? this.zoomOf(e) : 1) * 100), auto: (e?.zoom ?? null) === null } : null,
     };
   }
@@ -316,6 +323,7 @@ export class BrowserService extends EventEmitter {
         e.busy++;
         e.lastBy = 'assistant';
         e.dialog?.settle(false); // a question still open would freeze the assistant's step
+        e.picker = null; // the assistant may change the page under it
         e.used = true;
         this.lastActor = { sessionId, at: Date.now() };
         this.clearSessionIdle(e);
@@ -536,6 +544,7 @@ export class BrowserService extends EventEmitter {
       e.justClosed = [];
       e.pages = [];
       e.active = null;
+      e.picker = null;
       this.clearSessionIdle(e);
       if (personClosedWindow) continue; // pages and cards carry on, hidden (reopenHidden)
       if (!wasPurpose && e.lastUrls.length) {
@@ -716,6 +725,8 @@ export class BrowserService extends EventEmitter {
     // The panel's address, title and buttons follow the page, whoever moved it.
     page.on('framenavigated', (f) => {
       if (f !== page.mainFrame()) return;
+      const e2 = this.sessions.get(sessionId);
+      if (e2?.picker?.page === page) e2.picker = null;
       setNav(page, { loading: true });
       this.emitState(sessionId);
       // An in-page address change fires with no load after it.
@@ -912,7 +923,41 @@ export class BrowserService extends EventEmitter {
     // A click or key keeps its place: later scroll or drag steps queue after it.
     e.wheelPending = null;
     e.movePending = null;
-    e.inputChain = e.inputChain.then(() => runPersonInput(page, ev)).catch(() => undefined);
+    e.inputChain = e.inputChain.then(async () => {
+      if (ev.type === 'mouse' && ev.action === 'up' && e.swallowUp) { e.swallowUp = false; return; }
+      if ((ev.type === 'click' && ev.button === 'left') || (ev.type === 'mouse' && ev.action === 'down')) {
+        if (await this.openPicker(sessionId, page, ev.x, ev.y)) { e.swallowUp = ev.type === 'mouse'; return; }
+      }
+      await runPersonInput(page, ev);
+    }).catch(() => undefined);
+  }
+
+  /** A hidden browser draws a drop-down's list nowhere (no popup window, nothing in the picture), so a
+   *  press on one is kept from the page and its options go to the panel instead. */
+  private async openPicker(sessionId: string, page: Page, x: number, y: number): Promise<boolean> {
+    const e = this.entry(sessionId);
+    const had = e.picker;
+    e.picker = null;
+    // A page stuck in its own script must not hold the person's click back for good.
+    const found = await within(PICKER_MS, pickerAt(page, x, y)).catch(() => null);
+    if (found) e.picker = { id: ++pickerSeq, page, ...found };
+    if (found || had) this.emitState(sessionId);
+    return !!found;
+  }
+
+  /** The row the person chose from the panel's list. */
+  async pickOption(sessionId: string, id: number, index: number): Promise<void> {
+    const e = this.sessions.get(sessionId);
+    const picker = e?.picker;
+    if (!e || !picker || picker.id !== id) return;
+    e.picker = null;
+    this.byPerson(sessionId);
+    this.lastActor = { sessionId, at: Date.now() };
+    this.emitState(sessionId);
+    e.inputChain = e.inputChain
+      .then(async () => { await picker.select.selectOption({ index }, { timeout: PICKER_MS }); })
+      .catch((err) => this.log('WARN', 'Browser: a drop-down choice did not reach the page', { error: firstLine(err) }));
+    await e.inputChain;
   }
 
   /** The text the person highlighted on the current tab, for Copy. Waits for
@@ -978,6 +1023,7 @@ export class BrowserService extends EventEmitter {
     const e = this.sessions.get(sessionId);
     if (!e) return;
     if (e.dialog?.page === page) e.dialog.settle(false);
+    if (e.picker?.page === page) e.picker = null;
     if (!this.closingOnPurpose && !this.closingPages.has(page) && isReopenable(page.url())) {
       e.justClosed = [...e.justClosed.slice(-9), { url: page.url(), at: Date.now() }];
     }
@@ -994,6 +1040,7 @@ export class BrowserService extends EventEmitter {
     const e = this.sessions.get(sessionId);
     if (!e) return;
     e.dialog?.page === page && e.dialog.settle(false);
+    if (e.picker?.page === page) e.picker = null;
     const before = reopenedAfterCrash.get(page);
     // Same address, or again within a minute: a page that redirects somewhere new on each load would loop.
     if (before && (before.url === page.url() || Date.now() - before.at < 60_000)) {
@@ -1045,6 +1092,7 @@ export class BrowserService extends EventEmitter {
     const p = e.pages[index];
     if (!p) throw new BrowserUnavailableError(`There is no tab ${index}. This conversation has ${e.pages.length} tab(s).`);
     e.active = p;
+    e.picker = null;
     void p.bringToFront().catch(() => undefined);
     this.emitState(sessionId);
     this.retargetWatcher(sessionId);
@@ -1414,6 +1462,7 @@ class LiveView {
 // ── helpers ────────────────────────────────────────────────────────────────
 
 const CAPTURE_MS = 8_000;
+const PICKER_MS = 3_000;
 
 /** A page stuck in its own script must not leave the button waiting for good. */
 function within<T>(ms: number, work: Promise<T>): Promise<T> {

@@ -56,11 +56,21 @@ export interface BrowserSessionState {
   errorCode?: 'no-browser' | null;
   /** A website's "are you sure?" raised by the person's own use of a hidden page. */
   dialog?: { id: number; message: string } | null;
+  /** A drop-down the person pressed on a hidden page, whose list the panel draws. */
+  picker?: BrowserPicker | null;
   download?: BrowserDownload | null;
   /** The page zoom the panel's − / + shows (the person and the assistant share
    *  it); `auto` = the default, which follows the panel's width. null when the
    *  pages can't be zoomed (a shown window or My Chrome). */
   zoom: { percent: number; auto: boolean } | null;
+}
+
+export interface BrowserPicker {
+  id: number;
+  /** Where the list drops from (page CSS px): the box's bottom-left corner. */
+  x: number; y: number;
+  /** `index` is the option's place in the drop-down; a group's heading has -1. */
+  options: Array<{ index: number; label: string; selected?: boolean; disabled?: boolean }>;
 }
 
 /** One live picture of a conversation's current tab (base64 JPEG). */
@@ -125,7 +135,9 @@ type BrowserOpenRequest =
   /** The panel's − / + (a percent), or its % button ('auto' = the default). */
   | { sessionId: string; zoom: number | 'auto' }
   /** OK or Cancel to the website's question (BrowserSessionState.dialog). */
-  | { sessionId: string; dialog: { id: number; ok: boolean } };
+  | { sessionId: string; dialog: { id: number; ok: boolean } }
+  /** The row chosen from the drop-down (BrowserSessionState.picker). */
+  | { sessionId: string; pick: { id: number; index: number } };
 
 /** The person using the page through the panel's picture. Coordinates are page
  *  (CSS) pixels of the live picture's frame. */

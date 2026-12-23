@@ -64,6 +64,12 @@ export function ContextMenu({
     if (!fieldOwnsFocus) menuElRef.current?.focus();
   }, [fieldOwnsFocus]);
 
+  // A long list opens at its chosen row.
+  useEffect(() => {
+    const at = entries.findIndex((e) => e.type === 'item' && e.current);
+    if (at >= 0) itemRefs.current[at]?.scrollIntoView?.({ block: 'center' });
+  }, [entries]);
+
   useEscClose(true, onClose);
 
   // Listeners attach after paint, so the opening right-click can't close the menu.
@@ -74,6 +80,8 @@ export function ContextMenu({
     // Only scrolls that move what was right-clicked: the chat auto-scrolling beside a file must
     // not close it (a page scroll contains everything and still does).
     const onScroll = (e: Event) => {
+      // Scrolling a long menu's own rows is not the page moving.
+      if (e.target instanceof Node && panelRef.current?.contains(e.target)) return;
       if (!anchor || (closeIfAnchorGone && !anchor.isConnected) || !(e.target instanceof Node) || e.target.contains(anchor)) onClose();
     };
     // Over a text box, typing means the person moved on: close before Paste acts on stale state.
@@ -140,7 +148,7 @@ export function ContextMenu({
       {screen && <ScreenMark name={screen} />}
       {/* Keys on this inner div: OverlayPanel's props don't include onKeyDown. Over a text box,
           preventDefault on mousedown so pressing an item doesn't blur the box. */}
-      <div ref={menuElRef} role="menu" tabIndex={-1} className="p-1 outline-none" onKeyDown={onKeyDown} onMouseDown={fieldOwnsFocus ? (e) => e.preventDefault() : undefined}>
+      <div ref={menuElRef} role="menu" tabIndex={-1} className="p-1 outline-none overflow-y-auto" style={{ maxHeight: '60vh' }} onKeyDown={onKeyDown} onMouseDown={fieldOwnsFocus ? (e) => e.preventDefault() : undefined}>
       {entries.map((entry, i) => {
         if (entry.type === 'sep') {
           return <div key={`sep-${i}`} className="h-px my-1 mx-1.5" style={{ background: 'var(--edge-dim)' }} role="separator" />;

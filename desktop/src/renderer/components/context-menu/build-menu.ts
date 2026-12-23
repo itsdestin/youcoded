@@ -31,6 +31,8 @@ export type MenuEntry =
       kbd?: string;
       primary?: boolean;
       disabled?: boolean;
+      /** The row a list opens at (a web page's drop-down). */
+      current?: boolean;
       run: () => void | Promise<void>;
     }
   | { type: 'sep' };

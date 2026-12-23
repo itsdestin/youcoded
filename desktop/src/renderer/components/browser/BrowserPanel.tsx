@@ -6,7 +6,7 @@
 // only while the app window is shown, and writes each straight to the <img> (no React state per frame),
 // then acknowledges it.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { BrowserInfo, BrowserInputEvent, BrowserSessionState } from '../../../shared/browser-types';
+import type { BrowserInfo, BrowserInputEvent, BrowserPicker, BrowserSessionState } from '../../../shared/browser-types';
 import { closeBrowserPane, toggleBrowserExpanded, useBrowserExpanded, useBrowserState } from '../../state/browser-store';
 import { Button, Callout, Dialog, DocumentTabs, EmptyState, ErrorState, FieldError, LoadingState, TextInput, ZoomPill } from '../ui';
 import { PanelIconButton } from '../panel-icon-button';
@@ -165,9 +165,29 @@ function zoomStepIn(percent: number): number | null {
   return ZOOM_STEPS.find((z) => z > percent) ?? null;
 }
 
+const dismissedPickers = new Set<number>();
+
+/** The list of a drop-down pressed on the page: a hidden browser draws none of its own. */
+function PagePickerMenu({ sessionId, picker, at, onClose }: { sessionId: string; picker: BrowserPicker; at: { x: number; y: number }; onClose: () => void }) {
+  // Kept for one picker: every state push sends the same rows again, and a new array would scroll the list back.
+  const entries = useMemo(() => picker.options.map((o, i) => ({
+    type: 'item' as const,
+    id: `option-${i}`,
+    label: o.label || '\u00a0',
+    icon: o.selected ? 'check' as const : 'none' as const,
+    current: o.selected,
+    disabled: o.disabled,
+    run: () => void bridge().open({ sessionId, pick: { id: picker.id, index: o.index } })
+      .catch(() => undefined), // benign: the picture shows whether the choice landed
+  })), [picker.id, sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <ContextMenu x={at.x} y={at.y} entries={entries} onClose={onClose} />;
+}
+
 /** The live picture of the chat's current tab — also the person's way to use it. */
-const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zoom, onZoom, onAsk }: {
+const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPanelKey, zoom, onZoom, onAsk }: {
   sessionId: string; title: string; onPanelKey: (k: PanelKey) => void;
+  /** A drop-down pressed on the page, whose list is drawn here. */
+  picker: BrowserPicker | null;
   /** "Ask about this"; absent on an empty tab, where there is nothing to ask about. */
   onAsk?: () => void;
   /** The page zoom to show in the pill; null hides it (pages can't be zoomed). */
@@ -305,6 +325,17 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
   const paste = useCallback(() => {
     void navigator.clipboard?.readText().then((text) => { if (text) send({ type: 'text', text: text.slice(0, 10_000) }); }).catch(() => {});
   }, [send]);
+
+  // Closing the list only hides it: the browser forgets it on the person's next click or a new page.
+  const [, redraw] = useState(0);
+  const openPicker = picker && !dismissedPickers.has(picker.id) ? picker : null;
+  /** Where a page point (CSS px) is on the screen: pagePoint backwards. */
+  const screenPoint = (p: { x: number; y: number }) => {
+    const r = img.current?.getBoundingClientRect();
+    if (!r) return { x: 0, y: 0 };
+    const scale = Math.min(r.width / frame.current.w, r.height / frame.current.h) || 1;
+    return { x: r.left + (r.width - frame.current.w * scale) / 2 + p.x * scale, y: r.top + p.y * scale };
+  };
 
   // Right-click opens the app's own small menu: a hidden browser shows no menu
   // of its own, and Copy/Paste are what a right-click is for on a page.
@@ -492,6 +523,10 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
     </div>
       {/* Outside the picture's box: React passes a portal's keys up its parents,
           and the box would send the menu's arrow keys on to the page. */}
+      {openPicker && (
+        <PagePickerMenu key={openPicker.id} sessionId={sessionId} picker={openPicker} at={screenPoint(openPicker)}
+          onClose={() => { dismissedPickers.add(openPicker.id); redraw((n) => n + 1); focusPage(); }} />
+      )}
       {menu && (
         <ContextMenu
           x={menu.x}
@@ -735,7 +770,7 @@ export default function BrowserPanel({ sessionId, chatHidden, canAsk = true }: {
         <div className="relative flex-1 min-h-0 flex flex-col rounded-lg border border-edge bg-panel overflow-hidden shadow-sm">
           {active?.crashed
             ? <ErrorState className="m-3" message="This page crashed." onRetry={() => { void go({ nav: 'reload' }); }} />
-            : <LivePicture sessionId={sessionId} title={active?.title ?? ''} onPanelKey={onPanelKey} zoom={zoom} onZoom={onZoom} onAsk={blank || !canAsk ? undefined : ask} />}
+            : <LivePicture sessionId={sessionId} title={active?.title ?? ''} picker={state?.picker ?? null} onPanelKey={onPanelKey} zoom={zoom} onZoom={onZoom} onAsk={blank || !canAsk ? undefined : ask} />}
           {blank && !active?.loading && (
             <div className="absolute inset-0 flex items-center justify-center bg-panel pointer-events-none">
               <EmptyState message="Type an address or a search above." />

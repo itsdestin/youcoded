@@ -43,6 +43,13 @@ const PAGES: Record<string, string> = {
     <input id="card" autocomplete="cc-number" value="4111111111111111"><input id="mask" style="-webkit-text-security:disc" value="s3cret"><input id="name" value="Sam Reader">`,
   '/tabs': `<!doctype html><title>Tabs</title><a id="n" href="/results" target="_blank" rel="noopener" style="position:absolute;left:20px;top:20px">Open results in a new tab</a>
     <a id="s" href="/person" style="position:absolute;left:20px;top:80px">Go to person</a>`,
+  '/person-select': `<!doctype html><title>Pick</title><body style="margin:0">
+    <select id="s" aria-label="State" style="position:absolute;left:20px;top:20px;width:200px;height:30px"
+      onchange="document.title='chose ' + this.value">
+      <option value="AL">Alabama</option><option value="AZ">Arizona</option><optgroup label="More"><option value="TX">Texas</option><option disabled value="XX">Gone</option></optgroup></select>
+    <select id="m" multiple size="3" style="position:absolute;left:20px;top:80px;width:200px"><option>one</option><option>two</option></select>
+    <iframe src="/frame-select" style="position:absolute;left:300px;top:100px;width:300px;height:200px;border:5px solid;padding:10px"></iframe></body>`,
+  '/frame-select': `<!doctype html><body style="margin:0"><select id="f" style="position:absolute;left:10px;top:10px;width:150px;height:30px"><option>red</option><option>blue</option></select></body>`,
   '/slow': `<!doctype html><title>Slow</title><p id="x">waiting</p><script>setTimeout(()=>{document.getElementById('x').textContent='READY NOW'},800)</script>`,
 };
 
@@ -537,6 +544,34 @@ describe('Browser, live', () => {
       expect(r.isError).toBe(true);
       expect(r.text).toMatch(/No tab is open/);
     } finally { await idle.dispose(); }
+  }, 60_000);
+
+  live()('a drop-down the person presses is listed for the panel to show, and the pick reaches the page', async () => {
+    // A hidden browser draws a <select>'s list nowhere, so without this the press did nothing at all.
+    await openForPerson(env, 's-pick', `${base}/person-select`);
+    const page = (await service.activePage('s-pick', false))!;
+    await page.waitForLoadState('load');
+    service.personInput('s-pick', { type: 'mouse', action: 'down', x: 60, y: 35, clickCount: 1 });
+    service.personInput('s-pick', { type: 'mouse', action: 'up', x: 60, y: 35, clickCount: 1 });
+    const picker = await vi.waitFor(() => { const p = service.state('s-pick').picker; expect(p).toBeTruthy(); return p!; });
+    expect(picker.options.map((o) => [o.label, o.index, !!o.selected, !!o.disabled])).toEqual([
+      ['Alabama', 0, true, false], ['Arizona', 1, false, false], ['More', -1, false, true], ['Texas', 2, false, false], ['Gone', 3, false, true],
+    ]);
+    expect([picker.x, picker.y]).toEqual([20, 50]);
+    await service.pickOption('s-pick', picker.id, 2);
+    expect(await page.evaluate(() => (document.getElementById('s') as HTMLSelectElement).value)).toBe('TX');
+    expect(await page.title()).toBe('chose TX');
+    expect(service.state('s-pick').picker).toBeNull();
+    // Inside a frame too, with the frame's border and padding counted.
+    service.personInput('s-pick', { type: 'click', x: 300 + 15 + 40, y: 100 + 15 + 25, clickCount: 1, button: 'left' });
+    const framed = await vi.waitFor(() => { const p = service.state('s-pick').picker; expect(p).toBeTruthy(); return p!; });
+    expect(framed.options.map((o) => o.label)).toEqual(['red', 'blue']);
+    await service.pickOption('s-pick', framed.id, 1);
+    expect(await page.frames()[1].evaluate(() => (document.getElementById('f') as HTMLSelectElement).value)).toBe('blue');
+    // A list the page draws itself (more than one row) is pressed as before.
+    service.personInput('s-pick', { type: 'click', x: 40, y: 90, clickCount: 1, button: 'left' });
+    await vi.waitFor(async () => expect(await page.evaluate(() => (document.getElementById('m') as HTMLSelectElement).selectedIndex)).toBe(0));
+    expect(service.state('s-pick').picker).toBeNull();
   }, 60_000);
 
   live()('invalid input is a clear error, never a crash', async () => {
