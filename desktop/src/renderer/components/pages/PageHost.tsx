@@ -293,7 +293,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const [railCollapsed, setRailCollapsed] = useState(false);
   // The page's assistant (pages-finish step 3 design): closed until its round button opens it; the
   // workbench can open it on load for a picture (workbenchPageChat).
-  const [chatOpen, setChatOpen] = useState(() => workbenchPageChat().openOnLoad);
+  // WHY the page's id, not a yes/no: one shared switch stayed on while another page was picked, which started a
+  // new chat for a page nobody asked about. '*' is the workbench's open-on-load.
+  const [chatFor, setChatFor] = useState<string | null>(() => (workbenchPageChat().openOnLoad ? '*' : null));
+  const chatOpen = chatFor === '*' || (chatFor !== null && chatFor === pageId);
+  const setChatOpen = (openIt: boolean) => setChatFor(openIt ? pageId : null);
   // Only a confirmed first run (not loading or error) replaces the list. Office does not count.
   const emptyPages = pageId === null && load.state === 'idle' && loaded && !failed && ownPages.length === 0;
   const asideShown = open && !pageFocus && (!emptyPages || pages.some((p) => p.home.kind === 'builtin'));
@@ -630,7 +634,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const chatInfo = chatSession ?? assistant.chats.find((c) => c.sessionId === chatSessionId);
   // Edit in chat (Page settings, the library): the page opens with its assistant open.
   const pageChatAsk = useArtifactSelector((s) => s.pageChatAsk);
-  useEffect(() => { if (pageChatAsk > 0) setChatOpen(true); }, [pageChatAsk]);
+  useEffect(() => { if (pageChatAsk > 0) setChatOpen(true); }, [pageChatAsk]); // eslint-disable-line react-hooks/exhaustive-deps -- the page on screen at the ask
   const { forget: forgetAssistant } = assistant;
   // Keep my changes (pages sharing slice 5): "Update and keep my changes" opens this page's chat with the assistant's opening message
   // WAITING in the message box (never sent for the person), and Keep this version / Put back wait above the box.
@@ -643,7 +647,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const pageNotes = usePageNotes(open && chatOpen && summary ? summary.id : null, summary);
   const [keepMessage, setKeepMessage] = useState<{ pageId: string; text: string } | null>(null);
   const [draftTick, setDraftTick] = useState(0);
-  const onKeepChanges = (text: string) => { if (!summary) return; setKeepMessage({ pageId: summary.id, text }); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
+  const onKeepChanges = (text: string) => { if (!summary) return; setKeepMessage({ pageId: summary.id, text }); setKeepPending(true); setKeepBump((n) => n + 1); setChatFor(summary.id); };
   useEffect(() => {
     // Only into that page's own chat: the update can finish after another page is shown.
     if (!keepMessage || !chatSessionId || keepMessage.pageId !== pageId) return;
@@ -662,12 +666,13 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   useEffect(() => { if (chatOpen && assistantPageId && !isWorkbenchMode()) void openAssistantRef.current(); }, [chatOpen, assistantPageId]);
   // The chat was closed in the main window (its tab) or ended: let it go, so the next open finds the page's
   // chats again. WHY "seen, then gone": a new chat reaches this list a moment after it starts.
-  const seenChat = useRef<string | null>(null);
+  // Every chat seen, not only the last: one page's chat can be closed while another page is on screen.
+  const seenChats = useRef(new Set<string>());
   useEffect(() => {
     const id = assistant.sessionId;
     if (!id || !sessions) return;
-    if (sessions.some((s) => s.id === id)) { seenChat.current = id; return; }
-    if (seenChat.current === id) { seenChat.current = null; forgetAssistant(id); setChatOpen(false); }
+    if (sessions.some((s) => s.id === id)) { seenChats.current.add(id); return; }
+    if (seenChats.current.delete(id)) { forgetAssistant(id); setChatFor(null); }
   }, [sessions, assistant.sessionId, forgetAssistant]);
   // Closing a page stops its approved program.
   const runsPrograms = open && load.state === 'ready' && !awaitingApproval && !!loadedPage?.connections?.some((c) => c.kind === 'program' && c.approved);

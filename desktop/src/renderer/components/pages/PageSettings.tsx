@@ -46,6 +46,9 @@ export function PageSettingsDialog({ page, onClose, onConnect, onEdit }: { page:
   const { view: sv, retry } = usePageShare(page?.id ?? null);
   const [view, setView] = React.useState<'main' | 'sharing'>('main');
   const [flow, setFlow] = React.useState(false);
+  // WHY: this window stays mounted while closed, so the Sharing page of one page must not open for the next.
+  const [shownId, setShownId] = React.useState(page?.id ?? null);
+  if (shownId !== (page?.id ?? null)) { setShownId(page?.id ?? null); setView('main'); setFlow(false); }
   const onSharing = view === 'sharing' && (sv.kind === 'link' || sv.kind === 'public');
   return (
     <Dialog screen="pages/library/settings" open={page !== null} onClose={onClose} layer={3} size="document" title={onSharing ? 'Sharing' : 'Page settings'}
