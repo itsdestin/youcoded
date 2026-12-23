@@ -64,6 +64,8 @@ export async function isSettingsFolder(dir: string): Promise<boolean> {
   return [dir, real].some((d) => {
     const c = canonicalize(path.resolve(d), null);
     if (c.split('/').some((seg) => seg.startsWith('.') && seg.length > 1)) return true;
-    return hs.some((h) => /^(?:library|appdata)(?:\/|$)/i.test(c.startsWith(`${h}/`) ? c.slice(h.length + 1) : ''));
+    // Judged from the nearest home: a stand-in home may itself sit in the real one's AppData.
+    const nearest = hs.filter((h) => c.startsWith(`${h}/`)).sort((a, b) => b.length - a.length)[0];
+    return nearest !== undefined && /^(?:library|appdata)(?:\/|$)/i.test(c.slice(nearest.length + 1));
   });
 }
