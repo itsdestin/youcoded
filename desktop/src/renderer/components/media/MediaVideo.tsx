@@ -16,7 +16,7 @@ import { LoadFailed } from './MediaFileBox';
 import { SERVICE_NAMES } from './media-result';
 import { formatUsd } from './media-copy';
 import { shortMakerName } from '../../../shared/media-names';
-import { canOpenMedia, saveMadePicture, stopVideo } from './media-actions';
+import { canOpenMedia, canSaveMadeCopy, saveMadePicture, stopVideo } from './media-actions';
 import { useOpenButtons } from './MediaOpenButtons';
 import { PanelIconButton } from '../panel-icon-button';
 import { MaybeChargedLine } from './MaybeChargedLine';
@@ -47,26 +47,29 @@ function Making({ sessionId, mediaId, job }: { sessionId: string; mediaId: strin
   const narrow = useNarrowViewport();
   const [stopping, setStopping] = useState(false);
   const left = timeLeft(job?.etaSec);
-  const detail = `${left ? `${left}. ` : ''}You can keep chatting.`;
+  // Made and billed, only the file is still to come: nothing left to stop.
+  const saving = !!job?.saving;
+  const title = saving ? 'Saving your video' : 'Making your video';
+  const detail = `${saving ? 'It is made. ' : left ? `${left}. ` : ''}You can keep chatting.`;
   return (
-    <div className={BOX} role="status" aria-label="Making your video">
+    <div className={BOX} role="status" aria-label={title}>
       <div className="flex items-center gap-2 px-3 py-1.5 select-none">
         <span className="shrink-0 inline-flex text-fg-dim"><VideoGlyph /></span>
         <span aria-hidden className="w-px h-3.5 bg-edge shrink-0" />
         {narrow ? (
           <span className="flex-1 min-w-0 flex flex-col">
-            <span className="text-xs font-medium text-fg-2 truncate">Making your video</span>
+            <span className="text-xs font-medium text-fg-2 truncate">{title}</span>
             {/* Wraps: on a phone the time left is the useful part. */}
             <span className="text-2xs text-fg-muted">{detail}</span>
           </span>
         ) : (
           <>
-            <span className="text-xs font-medium text-fg-2 shrink-0">Making your video</span>
+            <span className="text-xs font-medium text-fg-2 shrink-0">{title}</span>
             <span className="text-xs text-fg-muted truncate flex-1 min-w-0">· {detail}</span>
           </>
         )}
         {/* Stop only stops the app watching, so a phone may press it too. */}
-        <Button variant="secondary" size="sm" disabled={stopping} onClick={() => { setStopping(true); void stopVideo(sessionId, mediaId).then((ok) => { if (!ok) setStopping(false); }); }}>Stop</Button>
+        {!saving && <Button variant="secondary" size="sm" disabled={stopping} onClick={() => { setStopping(true); void stopVideo(sessionId, mediaId).then((ok) => { if (!ok) setStopping(false); }); }}>Stop</Button>}
       </div>
       {/* No bar until the service reports progress: a wandering bar is a made-up promise. */}
       {job?.progress !== undefined && <div className="px-3 pb-2"><ProgressBar percent={job.progress * 100} aria-label="Video progress" /></div>}
@@ -104,7 +107,7 @@ function Finished({ sessionId, mediaId }: { sessionId: string; mediaId: string }
   const meta = [info.durationSec !== undefined ? clock(info.durationSec) : undefined, info.maker ? shortMakerName(info.maker) : undefined,
     info.costUsd === undefined ? 'price unknown' : formatUsd(info.costUsd)].filter(Boolean).join(' · ');
   if (!load.media.src && load.media.missing !== 'too-large') return <div className={`${BOX} px-3 py-2 text-xs text-fg-muted`}>This video isn’t on this computer</div>;
-  // A browser connected to the computer can neither open the file nor play it here, so it saves a copy.
+  // A browser connected to the computer can neither open the file nor play it here, so it saves a copy (the phone app cannot).
   const elsewhere = !canOpenMedia();
   const tooLarge = elsewhere ? 'too large to send here, watch it on the computer' : 'too large to show here';
   return (
@@ -120,7 +123,7 @@ function Finished({ sessionId, mediaId }: { sessionId: string; mediaId: string }
         </div>
         <span className="flex items-center gap-1 shrink-0">
           {open.buttons}
-          {elsewhere && src && <PanelIconButton name="download" title="Save" onClick={() => { void saveMadePicture(sessionId, mediaId, src, info.name); }} />}
+          {elsewhere && src && canSaveMadeCopy() && <PanelIconButton name="download" title="Save" onClick={() => { void saveMadePicture(sessionId, mediaId, src, info.name); }} />}
         </span>
       </div>
       {open.note && <div className="px-3 pb-2">{open.note}</div>}

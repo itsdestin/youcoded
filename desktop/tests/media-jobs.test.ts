@@ -271,6 +271,22 @@ describe('completed: download, label, record, settle', () => {
 });
 
 describe('Stop', () => {
+  it('cannot throw away a video the service has finished: the card is told it is being saved', async () => {
+    downloadFn.mockRejectedValue(new Error('network'));
+    pollFn.mockResolvedValue({ state: 'completed', costUsd: 0.4, costComputed: false });
+    await jobs.start(row());
+    await advance(6_000);
+    expect(last()).toMatchObject({ state: 'making', saving: true });
+    expect(await jobs.stop(CHAT, 'm_0123456789abcdef')).toBe(false);
+    expect(charges.get('ch_1')!.state).toBe('sent');
+    expect([...jobsInLedger.keys()]).toEqual(['m_0123456789abcdef']);
+    // A restart still knows it is finished.
+    orphans.push({ ...jobsInLedger.get('m_0123456789abcdef'), owner: { instanceId: 'dead', pid: 1, startedAt: 0 } });
+    jobs.dispose();
+    jobs = new MediaJobs(makeDeps());
+    await jobs.adopt();
+    expect(last()).toMatchObject({ state: 'making', saving: true });
+  });
   it('stops watching: the charge becomes "may have been charged", the job is removed, nothing is settled', async () => {
     await jobs.start(row());
     expect(await jobs.stop(CHAT, 'm_0123456789abcdef')).toBe(true);

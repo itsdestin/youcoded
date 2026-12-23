@@ -75,6 +75,8 @@ interface Live {
   since: number;
   abort: AbortController; stopped: boolean; busy: boolean;
   saved?: Saved;
+  /** Finished, and fetching it has already failed (or an earlier run left it unfetched): the card says so and Stop is gone. */
+  saving: boolean;
   fact: MediaJobFact;
 }
 
@@ -126,9 +128,10 @@ export class MediaJobs {
   }
 
   private register(row: VideoJobRow): void {
-    const fact: MediaJobFact = { mediaId: row.id, state: 'making' };
+    const fact: MediaJobFact = { mediaId: row.id, state: 'making', ...(row.done ? { saving: true } : {}) };
+    const saving = !!row.done;
     // since = now: an adopted job may be hours old yet finished.
-    this.jobs.set(row.id, { row, nextAt: this.now() + this.base, misses: 0, lateMisses: 0, downloadTries: 0, since: this.now(), abort: new AbortController(), stopped: false, busy: false, fact });
+    this.jobs.set(row.id, { row, nextAt: this.now() + this.base, misses: 0, lateMisses: 0, downloadTries: 0, since: this.now(), abort: new AbortController(), stopped: false, busy: false, saving, fact });
     this.setFact(row.chatKey, fact);
     this.schedule();
   }
@@ -322,6 +325,8 @@ export class MediaJobs {
 
   private async retryDownload(j: Live, why?: string): Promise<void> {
     j.downloadTries++;
+    j.saving = true;
+    this.setFact(j.row.chatKey, { mediaId: j.row.id, state: 'making', saving: true });
     this.log('WARN', 'media: video download failed', { id: j.row.id, tries: j.downloadTries, error: why });
     if (j.downloadTries >= MAX_DOWNLOAD_TRIES) return await this.unsaved(j);
     j.nextAt = this.now() + Math.min(this.max, this.base * 2 ** j.downloadTries);
@@ -382,8 +387,9 @@ export class MediaJobs {
   /** Stops watching only; the service cannot recall the job, so it "may have been charged". Only this app's job, from its own chat. */
   async stop(chatKey: string, mediaId: string): Promise<boolean> {
     const j = this.jobs.get(mediaId);
-    // Once saved there is nothing to stop.
-    if (!j || j.row.chatKey !== chatKey || j.stopped || j.saved) return false;
+    // Once saved there is nothing to stop. While a finished video is being re-fetched for hours, Stop would only
+    // throw away a billed video.
+    if (!j || j.row.chatKey !== chatKey || j.stopped || j.saving || j.saved) return false;
     j.stopped = true; j.abort.abort();
     await this.finish(j, 'stopped');
     return true;
