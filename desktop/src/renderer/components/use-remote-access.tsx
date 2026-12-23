@@ -146,8 +146,7 @@ export function useRemoteAccess(open: boolean) {
 
   /** `tailscale up` hands back a link at once; the person signs in later. Ask until it reads connected, so the panel
    *  never says "not signed in" while they are doing just that. False: stop here (cancelled, or gave up waiting). */
-  const waitForSignIn = async (): Promise<boolean> => {
-    const mine = ++signInWait.current;
+  const waitForSignIn = async (mine: number): Promise<boolean> => {
     const until = Date.now() + SIGN_IN_WAIT_MS;
     while (Date.now() < until) {
       await new Promise((r) => setTimeout(r, SIGN_IN_POLL_MS));
@@ -160,6 +159,16 @@ export function useRemoteAccess(open: boolean) {
     }
     setSetupStatus('idle');
     return false;
+  };
+
+  /** Signs in and waits for it. False: stop here (failed and said so, cancelled, or gave up). */
+  const signIn = async (fail: (error: string, details?: string) => void): Promise<boolean> => {
+    // Taken before asking: the link alone can take minutes (a password box), and Cancel must count then too.
+    const mine = ++signInWait.current;
+    const auth = await (window as any).claude.remote.authTailscale();
+    if (mine !== signInWait.current) return false;
+    if (auth?.error) { fail(String(auth.error), auth.details); return false; }
+    return !auth?.url || waitForSignIn(mine);
   };
 
   const handleRunSetup = useCallback(() => {
@@ -226,9 +235,7 @@ export function useRemoteAccess(open: boolean) {
         // Already installed: skip to auth. Sign in and Turn on use this path, so no install confirm.
         setSetupStatus('authenticating');
         setTailscale(check);
-        const auth = await (window as any).claude.remote.authTailscale();
-        if (auth?.error) return fail(String(auth.error), auth.details);
-        if (auth?.url && !(await waitForSignIn())) return;
+        if (!(await signIn(fail))) return;
         await runSetupCheck();
         return;
       }
@@ -243,9 +250,7 @@ export function useRemoteAccess(open: boolean) {
       const result = await (window as any).claude.remote.installTailscale();
       if (result?.success) {
         setSetupStatus('authenticating');
-        const auth = await (window as any).claude.remote.authTailscale();
-        if (auth?.error) return fail(String(auth.error), auth.details);
-        if (auth?.url && !(await waitForSignIn())) return;
+        if (!(await signIn(fail))) return;
         await runSetupCheck();
       } else {
         // No fallback reason: empty shows the general error with Report bug / Diagnose.

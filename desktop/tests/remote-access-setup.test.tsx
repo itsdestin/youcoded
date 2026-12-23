@@ -174,6 +174,20 @@ describe('setup checks this computer at the end', () => {
     expect(fake.remote.detectTailscale.mock.calls.length).toBe(asked);
   });
 
+  it('Cancel while the sign-in link is still being fetched is obeyed', async () => {
+    let answer: (v: unknown) => void = () => {};
+    const fake = claude({ authTailscale: vi.fn(() => new Promise((r) => { answer = r; })) });
+    await openRemote();
+    await click('Sign in');
+    await tick(10);
+    await click('Cancel');
+    const asked = fake.remote.detectTailscale.mock.calls.length;
+    await act(async () => { answer({ url: 'https://login.tailscale.com/a/abc' }); });
+    await tick(10_000);
+    expect(fake.remote.detectTailscale.mock.calls.length).toBe(asked);
+    expect(screen.queryByText('Waiting for Tailscale sign-in…')).toBeNull();
+  });
+
   it('reads Tailscale again when the popup is reopened, so a finished sign-in shows', async () => {
     let done = false;
     claude({ detectTailscale: vi.fn(async () => (done ? running : signedOut)) });
