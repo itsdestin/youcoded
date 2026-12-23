@@ -4,6 +4,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, act, cleanup } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { useBuddyShow } from '../src/renderer/hooks/useBuddyShow';
+import { takeAssistantEditRequest } from '../src/renderer/components/open-assistants';
 import { takeOpenRouterKeyRequest } from '../src/renderer/openrouter-key-request';
 import { buddyChannels, bindBuddy } from '../src/main/ipc/buddy';
 
@@ -52,6 +53,12 @@ describe('buddy:open-main', () => {
     channel.handler({ show: 'resume' });
     expect(main.mock.calls[1]).toEqual(['ui:action:received', { type: '_BUDDY_SHOW', show: 'resume', keyBox: false, sessionId: 's2' }]);
     bindBuddy({ ownerWindow: () => null });
+  });
+
+  it('passes on which assistant was to be edited', () => {
+    const send = mainWindow();
+    channel.handler({ show: 'assistants', assistant: 'Tutor' });
+    expect(send.mock.calls[1]).toEqual(['ui:action:received', { type: '_BUDDY_SHOW', show: 'assistants', keyBox: false, sessionId: 's2', assistant: 'Tutor' }]);
   });
 
   it('ignores a screen it does not know', () => {
@@ -106,6 +113,13 @@ describe('the app opening what the buddy asked for', () => {
     expect(open.terminal).not.toHaveBeenCalled();
     act(() => { view.result.current.setSessionId('s2'); });
     expect(open.terminal).toHaveBeenCalledWith('s2');
+    off();
+  });
+
+  it('opens the assistant that was to be edited', () => {
+    const { view, off } = app();
+    act(() => { view.result.current.ask({ type: '_BUDDY_SHOW', show: 'assistants', assistant: 'Tutor', sessionId: 's1' }); });
+    expect(takeAssistantEditRequest()).toBe('Tutor');
     off();
   });
 
