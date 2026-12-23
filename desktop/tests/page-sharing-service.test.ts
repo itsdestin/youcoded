@@ -19,7 +19,7 @@ const phone: Caller = { owner: 'client:abc', remote: true };
 
 let root: string; let pagesDir: string; let userData: string;
 let gists: Map<string, { files: Record<string, string>; rev: number }>; let calls: string[]; let prs: string[];
-let opts: { authDead?: boolean; noToken?: boolean; offline?: boolean; merged?: boolean; liveContentId?: string };
+let opts: { authDead?: boolean; noToken?: boolean; offline?: boolean; merged?: boolean; liveContentId?: string; closed?: boolean };
 let dialogs: { opened: number; saved: number; savePath: string | null; openPath: string | null };
 let clock = 0; let pushed: unknown[][]; let svc: PageSharingService; let pageDirs: Map<string, string>;
 
@@ -38,7 +38,7 @@ function fakeClient() {
         gists.set(id, g);
         return { status: 201, json: { id, owner: { login: 'sam' } } };
       }
-      if (method === 'GET' && /\/pulls\/9$/.test(p)) return { status: 200, json: { merged: !!opts.merged, state: opts.merged ? 'closed' : 'open' } };
+      if (method === 'GET' && /\/pulls\/9$/.test(p)) return { status: 200, json: { merged: !!opts.merged, state: opts.merged || opts.closed ? 'closed' : 'open' } };
       const m = /^\/gists\/([0-9a-f]+)$/.exec(p); const g = m ? gists.get(m[1]) : undefined;
       if (method === 'PATCH') { if (!g) return { status: 404, json: {} }; for (const [k, f] of Object.entries<any>(body.files)) { if (f === null) delete g.files[k]; else g.files[k] = f.content; } g.rev++; return { status: 200, json: {} }; }
       if (method === 'DELETE') { if (!g) return { status: 404, json: {} }; gists.delete(m![1]); return { status: 204, json: null }; }
@@ -410,6 +410,19 @@ describe('publishing again', () => {
     expect(await share('everyone')).toMatchObject({ ok: true, status: 'submitted', unchanged: true });
     expect(prs).toHaveLength(1);
   });
+  it('a lost connection while looking at a waiting request says "submitted", not that something went wrong', async () => {
+    await makePage('budget');
+    await share('everyone');
+    opts.offline = true;
+    expect(await share('everyone')).toMatchObject({ ok: true, status: 'submitted', unchanged: true });
+  });
+  it('a rejected request is sent again', async () => {
+    await makePage('budget');
+    await share('everyone');
+    opts.closed = true;
+    await share('everyone');
+    expect(prs).toHaveLength(2);
+  });
   it('once a waiting request is accepted, pressing Everyone again says "live" and ends the private link', async () => {
     const dir = await makePage('budget');
     await share('private'); await share('everyone');
@@ -479,6 +492,10 @@ describe('updates through the service', () => {
     await fromMarketplace({ read: async () => ({ ok: false }), lookup: async () => null, installs: async () => null });
     expect(svc.updates()).toEqual([]);
   });
+  it('adding while the marketplace cannot be reached says that, not that the page is not listed', async () => {
+    svc.stop(); svc = make({ catalog: { read: async () => ({ ok: false }), lookup: async () => null, installs: async () => null } as any });
+    expect(await svc.inspect(win1, { listingId: 'budget-aaaaaa' })).toMatchObject({ ok: false, code: 'LINK_OFFLINE', message: 'The marketplace could not be reached.' });
+  });
   it('after "Keep mine" the offer is gone as soon as the press returns', async () => {
     await fromMarketplace(listed('budget-aaaaaa', 'sha256:' + '2'.repeat(64)));
     await svc.updateApply(win1, { pageId: 'personal:budget', choice: 'keep-mine', contentId: 'sha256:' + '2'.repeat(64) });
@@ -503,6 +520,7 @@ describe('updates through the service', () => {
     expect((await svc.keepChanges(phone, { pageId: added.pageId, action: 'check' }) as any).checks.ok).toBe(true);
     expect(await svc.keepChanges(phone, { pageId: added.pageId, action: 'put-back' })).toEqual({ ok: true });
     expect(await fs.readFile(path.join(pagesDir, added.slug, 'page.html'), 'utf8')).toBe('<h1>mine</h1>');
+    expect(svc.updates()).toHaveLength(1); // put back: the newer version is on offer again
     expect(await svc.updateApply(phone, { pageId: added.pageId, choice: 'replace' })).toMatchObject({ ok: true, displayVersion: 2 });
     expect(await fs.readFile(path.join(pagesDir, added.slug, 'page.html'), 'utf8')).toBe('<h1>Budget v2</h1>');
   });
