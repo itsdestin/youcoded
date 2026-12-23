@@ -56,7 +56,7 @@ See what each thing does, sort, and keep your own lists; install one part of a p
 - **Files and Office:** open documents refresh when something else changes them; comments and saves no longer disappear silently.
 - **Browser:** downloads go to your Downloads folder, typing in other languages works, and pages that crash recover.
 - **Backup and sync:** Google sign-in, backup warnings and Back up now are more reliable.
-- **Safety:** on Windows, the assistant now asks before more commands that would reach your keys or delete an important folder.
+- **Safety:** the assistant's permission checks on Windows are stricter.
 - **Phone and browser access:** clearer messages when your computer is away, and copy buttons work in a phone browser.
 
 ### Known issues

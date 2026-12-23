@@ -354,8 +354,19 @@ describe('ProviderRegistry', () => {
       // The raw router error is `model 'X' not found (provider error 400)`, which
       // reads as "your 29 GB download is corrupt" and invites a needless
       // re-download. Name the model, name the real cause, name the remedy.
-      await expect(reg.languageModel({ providerId: 'local', modelId: 'gone-Q4_K_M' }))
-        .rejects.toThrow(/could not find the model file for 'gone-Q4_K_M'.*re-download/s);
+      const err = await reg.languageModel({ providerId: 'local', modelId: 'gone-Q4_K_M' }).then(() => null, (e: Error) => e);
+      expect(err?.message).toMatch(/could not find the model file for 'gone-Q4_K_M'.*re-download/s);
+      // Try again can never work: the card offers Switch model and Open settings.
+      expect(classifyFailure(err, 'local-engine')).toEqual({ kind: 'account', code: 'not-set-up' });
+    });
+
+    // "It may have been deleted" sent people to re-download gigabytes that only needed plugging in.
+    it('languageModel(local): a model on an unplugged drive says to plug it in', async () => {
+      const reg = new ProviderRegistry(new NativeHome(root), secrets, makeHook({ ensureServable: async () => false, awayDrive: async () => 'USB stick' }));
+      await reg.init();
+      const err = await reg.languageModel({ providerId: 'local', modelId: 'far-Q4_K_M' }).then(() => null, (e: Error) => e);
+      expect(err?.message).toBe("USB stick isn't connected. Plug it in to load this model.");
+      expect(classifyFailure(err, 'local-engine')).toEqual({ kind: 'model-load', code: 'drive-away' });
     });
 
     it('languageModel(local): with NO hook, keeps Plan A behavior (not-available error)', async () => {

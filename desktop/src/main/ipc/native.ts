@@ -8,6 +8,7 @@ import { isContextMode } from '../../shared/context-preferences';
 import { findProjectInstructionsPath, locateContextFile, readWholeContextFile } from '../claude-code-context';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { noteModelUsed } from '../conversations/service';
+import { pluginsRoot } from '../plugin-home';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { promptBlocks } from '../agy/attachments';
 import { noteMilestone } from '../analytics-service';
@@ -66,7 +67,8 @@ function locateSkillCached(sessions: Parameters<typeof locateContextFile>[0], se
 /** True when a skill file's REAL path is inside a folder skills live in; a phone is refused otherwise. */
 async function insideSkillsRoot(realFile: string, cwd: string | undefined): Promise<boolean> {
   const home = os.homedir();
-  const roots = [path.join(home, '.claude', 'skills'), path.join(home, '.claude', 'plugins'), ...(cwd ? [path.join(cwd, '.claude', 'skills')] : [])];
+  // pluginsRoot(): our plugins live in the app's folder, so a skill's real path is there (plugin-home.ts).
+  const roots = [path.join(home, '.claude', 'skills'), path.join(home, '.claude', 'plugins'), pluginsRoot(), ...(cwd ? [path.join(cwd, '.claude', 'skills')] : [])];
   for (const r of roots) {
     const rr = await fs.promises.realpath(r).catch(() => null);
     if (rr && (realFile === rr || realFile.startsWith(rr + path.sep))) return true;

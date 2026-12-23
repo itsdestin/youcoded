@@ -888,7 +888,7 @@ export function fenceChunks(frozen: string): string[] {
 
 /** A finished chunk of a list or table closes at this many items or characters, whichever comes first. */
 export const OPEN_LIST_CHUNK_ITEMS = 20;
-const OPEN_CHUNK_CHARS = 1500;
+export const OPEN_CHUNK_CHARS = 1500;
 /** A chunk of a spaced-out list needs two items: one alone would be drawn tight. */
 const MIN_CHUNK_ITEMS = 2;
 

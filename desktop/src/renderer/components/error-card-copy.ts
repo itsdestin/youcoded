@@ -107,6 +107,7 @@ function cardFor(kind: string | null | undefined, code: string | null | undefine
       return plain(`${who} refused this request because of your account.`, ['switch-model', 'open-settings']);
     }
     case 'model-load': {
+      if (code === 'engine-outdated') return plain('The local engine is out of date. Update it in Assistant settings → Local models.', ['switch-model', 'open-settings']);
       // Say only what the engine's words establish; no Try again where it can't help.
       const line = code === 'newer-engine' ? "This model needs a newer version of the local engine than YouCoded has."
         : code === 'drive-away' ? "This model is on a drive that isn't connected."

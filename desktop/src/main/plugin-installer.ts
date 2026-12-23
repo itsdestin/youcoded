@@ -16,7 +16,7 @@ import { isBundledPlugin } from '../shared/bundled-plugins';
 import { getBundledPin, PIN_MARKER_FILE } from './bundled-plugin-sync';
 import { folderHash, keepCopy } from './plugin-files';
 import { keepOnlyParts } from './plugin-parts';
-import { legacyMarketplaceRoot, pluginsRoot, unlinkOldAddress } from './plugin-home';
+import { legacyMarketplaceRoot, pluginsRoot } from './plugin-home';
 
 /**
  * Installs Claude Code plugins under the app's marketplace folder (plugin-home.ts). Claude Code v2.1+ does
@@ -806,8 +806,7 @@ export async function uninstallPlugin(id: string): Promise<UninstallOutcome> {
       path.join(os.homedir(), '.claude', 'plugins', id),
       path.join(os.homedir(), '.claude', 'marketplaces', 'youcoded', 'plugins', id),
     ];
-    // After the move the old marketplace folder holds only a link; take it with the plugin.
-    unlinkOldAddress(id);
+    // After the move this is the same folder through the link. A real folder left there would bring it back.
     const oldHome = path.join(legacyMarketplaceRoot(), 'plugins', id);
     if (oldHome !== targetDir && fs.existsSync(oldHome)) await tryRemove(oldHome);
     for (const legacyDir of legacyDirs) {

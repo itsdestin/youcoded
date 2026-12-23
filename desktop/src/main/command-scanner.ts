@@ -12,7 +12,7 @@ async function foldersIn(dir: string): Promise<string[]> {
 }
 
 /** Every plugin whose commands are offered. WHY pluginsRoot() as well as Claude Code's marketplaces: our own plugins
- *  live there, and their old addresses are only links, which a real-folders walk skips. */
+ *  live there, and their old address is only a link, which a real-folders walk skips. */
 export async function commandPluginDirs(claudeDir: string): Promise<Array<{ slug: string; root: string }>> {
   const marketplaces = path.join(claudeDir, 'plugins', 'marketplaces');
   const parents = [pluginsRoot(), ...(await foldersIn(marketplaces)).map((m) => path.join(marketplaces, m, 'plugins'))];

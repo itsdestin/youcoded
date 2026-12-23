@@ -117,6 +117,7 @@ describe('a custom provider reads naturally mid-sentence', () => {
 describe('the card for a local model that could not load (card #333 round 3)', () => {
   it.each([
     ['newer-engine', 'This model needs a newer version of the local engine than YouCoded has.', ['switch-model']],
+    ['engine-outdated', 'The local engine is out of date. Update it in Assistant settings → Local models.', ['switch-model', 'open-settings']],
     ['file-missing', "The model file couldn't be opened.", ['switch-model']],
     ['drive-away', "This model is on a drive that isn't connected.", ['switch-model', 'try-again']],
     ['damaged', 'This model file looks damaged or incomplete.', ['switch-model']],

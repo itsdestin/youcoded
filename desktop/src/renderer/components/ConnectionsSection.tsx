@@ -13,11 +13,11 @@ const api = () => window.claude.mcp;
 
 export const CONNECTIONS_INFO = {
   label: 'What is a connection?',
-  body: 'A connection gives the assistant tools from another service or program (sometimes called an MCP server). The service sees whatever the assistant sends it. Claude Code chats get these too, and ask for their own sign-in. A saved key or value is kept encrypted on this computer, so Claude Code outside YouCoded can use it only while YouCoded is open.',
+  body: 'A connection gives the assistant tools from another service or program (sometimes called an MCP server). The service sees whatever the assistant sends it. Claude Code chats get these too, and ask for their own sign-in. A saved key or value is kept encrypted on your computer, so Claude Code outside YouCoded can use it only while YouCoded is open.',
 };
 
 /** Said where a key or value is typed, not only behind the info button. */
-const KEY_COPY = 'Saved encrypted on this computer.';
+const KEY_COPY = 'Saved encrypted on your computer.';
 
 export default function ConnectionsSection() {
   // The phone's own backend: there is nothing to manage here.
