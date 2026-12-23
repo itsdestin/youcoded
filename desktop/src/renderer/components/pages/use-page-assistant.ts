@@ -48,6 +48,10 @@ export function usePageAssistant(page: PageSummary | null) {
     setChats([]);
   }
   useEffect(() => { epoch.current += 1; }, [pageId]);
+  const pageRef = useRef(pageId);
+  pageRef.current = pageId;
+  /** The request whose chat list is on its way, so a second press does not start a second chat. */
+  const listing = useRef(-1);
 
   const show = useCallback((id: string) => {
     if (pageId) shownChat.set(pageId, id);
@@ -61,7 +65,7 @@ export function usePageAssistant(page: PageSummary | null) {
   const refreshChats = useCallback(async (): Promise<PageAssistantChat[]> => {
     if (!pageId) return [];
     const list = (await bridge()?.assistantChats?.(pageId).catch(() => [])) ?? []; // benign: no chat list shows the empty state
-    setChats(list);
+    if (pageRef.current === pageId) setChats(list);
     return list;
   }, [pageId]);
 
@@ -134,7 +138,9 @@ export function usePageAssistant(page: PageSummary | null) {
     if (chat.live && chat.sessionId) { epoch.current += 1; show(chat.sessionId); return; }
     // AGY-SILENT-DEFAULT: only the built-in assistant needs a model asked for before reopening.
     if (chat.provider !== 'native') { await resume(chat); return; }
+    const mine = epoch.current;
     const rows = await window.claude.session.browse().catch(() => []) as Array<{ sessionId: string; projectSlug?: string; projectPath?: string; provider?: string }>; // benign: no conversation list means nothing to match; a new chat is started instead
+    if (mine !== epoch.current) return;
     const row = rows.find((r) => r.sessionId === chat.conversationId);
     if (row?.projectSlug && row.projectPath) {
       window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: {
@@ -148,7 +154,13 @@ export function usePageAssistant(page: PageSummary | null) {
     // Read from the page's own record, not this render's state: just after a page switch that is still the last page's.
     if (!pageId || shownChat.has(pageId)) return;
     if (status === 'starting' && starting.current?.page === pageId && starting.current.epoch === epoch.current) return;
+    const mine = epoch.current;
+    if (listing.current === mine) return;
+    listing.current = mine;
     const list = await refreshChats();
+    // The page was left (or another chat asked for) while the list was on its way.
+    if (mine !== epoch.current) return;
+    listing.current = -1;
     const live = list.find((c) => c.live && c.sessionId);
     if (live?.sessionId) { show(live.sessionId); return; }
     const last = list[0];
