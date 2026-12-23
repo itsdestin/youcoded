@@ -76,6 +76,11 @@ export interface ToolServices {
   media?: {
     run(req: { sessionId: string; tool: 'make_picture' | 'make_sound' | 'make_video'; args: Record<string, unknown>; cwd: string; chatRowId?: string | null; signal?: AbortSignal }): Promise<{ text: string; isError?: boolean; mediaId?: string }>;
   };
+  /** The page tools (ListPages, ReadPageData, UpdatePageData) for a chat in `cwd`; null where Pages are not offered.
+   *  Its presence attaches them (session-tools.ts build()). */
+  pages?: {
+    server(cwd: string): import('../mcp/mcp-manager').ReadyServer | null;
+  };
   /** Prints a page to PDF bytes. Computer only; its presence attaches MakeDocument (tools/make-document.ts). */
   documents?: {
     htmlToPdf(html: string, signal?: AbortSignal): Promise<Uint8Array>;

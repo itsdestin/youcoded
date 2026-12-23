@@ -12,23 +12,10 @@ export const PAGES_MCP_READ_TOOLS = [`mcp__${PAGES_MCP_SERVER_ID}__ListPages`, `
 export const PAGES_ROOTS_ENV = 'YOUCODED_PAGES_ROOTS';
 const ROOTS_ENV = PAGES_ROOTS_ENV;
 
-const PAGES_SERVER_RAW = String.raw`// YouCoded's page-data MCP server (claude-code-pages-mcp.ts). Dependency-free:
-// a plain node process Claude Code spawns, with nothing beside it.
-'use strict';
-var fs = require('fs');
-var fsp = fs.promises;
-var path = require('path');
-
-var PROTOCOL_FALLBACK = '2025-06-18';
-var MAX_BYTES = 5000000;           // pages-types.ts MAX_PAGE_DATA_BYTES
-var LONG_TEXT = 600;               // longer strings are summarised when read (logos, pictures)
-var LOCK_RETRY_MS = 10, LOCK_MAX_WAIT_MS = 3000, LOCK_STALE_MS = 30000; // cas-write.ts
-var ROOTS = [];
-try { ROOTS = JSON.parse(process.env.YOUCODED_PAGES_ROOTS || '[]').filter(function (r) { return typeof r === 'string' && r; }); } catch (e) { ROOTS = []; }
-
-var PATH_HELP = 'A path is a list of steps into the data: a field name ("accounts"), a position in a list (0), or {"field": value} to pick the item in a list whose field has that value ({"id": "m1"}).';
-var TOOLS = [
-  /*PROPOSE_AUTOMATION_TOOL*/
+const PATH_HELP = 'A path is a list of steps into the data: a field name ("accounts"), a position in a list (0), or {"field": value} to pick the item in a list whose field has that value ({"id": "m1"}).';
+/** The page tools' names, words and input shapes. Typed once here: the program below lists them for Claude Code,
+ *  and a chat on the app's own models offers them without starting the program (pages/page-tools-native.ts). */
+export const PAGE_DATA_TOOLS = [
   {
     name: 'ListPages',
     description: 'List the user\'s YouCoded Pages (small apps inside YouCoded: a money dashboard, a grocery list, a workout log...). Returns each page\'s name, its id for the other page tools, what it is for, and the top-level fields of its saved data. Use it to find which page the user means.',
@@ -73,6 +60,22 @@ var TOOLS = [
     },
   },
 ];
+
+const PAGES_SERVER_RAW = String.raw`// YouCoded's page-data MCP server (claude-code-pages-mcp.ts). Dependency-free:
+// a plain node process Claude Code spawns, with nothing beside it.
+'use strict';
+var fs = require('fs');
+var fsp = fs.promises;
+var path = require('path');
+
+var PROTOCOL_FALLBACK = '2025-06-18';
+var MAX_BYTES = 5000000;           // pages-types.ts MAX_PAGE_DATA_BYTES
+var LONG_TEXT = 600;               // longer strings are summarised when read (logos, pictures)
+var LOCK_RETRY_MS = 10, LOCK_MAX_WAIT_MS = 3000, LOCK_STALE_MS = 30000; // cas-write.ts
+var ROOTS = [];
+try { ROOTS = JSON.parse(process.env.YOUCODED_PAGES_ROOTS || '[]').filter(function (r) { return typeof r === 'string' && r; }); } catch (e) { ROOTS = []; }
+
+var TOOLS = [/*PAGE_TOOLS*/];
 
 function messageOf(err) { return err && err.message ? err.message : String(err); }
 function send(obj) { process.stdout.write(JSON.stringify(obj) + '\n'); }
@@ -321,10 +324,12 @@ process.stdin.on('end', function () { process.exit(0); });
 process.stdout.on('error', function () { process.exit(0); });
 `;
 
-// WHY spliced in rather than typed twice: the tool's words and input shape live once, in
-// shared/propose-automation.ts, for both kinds of chat.
-const PAGES_SERVER_JS = PAGES_SERVER_RAW.replace('/*PROPOSE_AUTOMATION_TOOL*/',
-  `${JSON.stringify({ name: PROPOSE_AUTOMATION_TOOL, description: PROPOSE_AUTOMATION_DESCRIPTION, inputSchema: PROPOSE_AUTOMATION_INPUT_SCHEMA })},`);
+// WHY spliced in rather than typed twice: each tool's words and input shape live once (ProposeAutomation's in
+// shared/propose-automation.ts), for both kinds of chat.
+const PAGES_SERVER_JS = PAGES_SERVER_RAW.replace('/*PAGE_TOOLS*/', () => JSON.stringify([
+  { name: PROPOSE_AUTOMATION_TOOL, description: PROPOSE_AUTOMATION_DESCRIPTION, inputSchema: PROPOSE_AUTOMATION_INPUT_SCHEMA },
+  ...PAGE_DATA_TOOLS,
+]).slice(1, -1));
 
 const PAGES_MCP_DIR = 'claude-code-pages-mcp';
 

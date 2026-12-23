@@ -100,6 +100,13 @@ export class SessionTools {
     }
   }
 
+  // The app's own, like the Browser's: outside the person's MCP servers and their budget. A helper has none, and
+  // an automation's run (also a child) is given its own, limited to the pages it is linked to.
+  private syncPageTools(on: boolean): void {
+    const server = on ? this.opts.toolServices?.pages?.server(this.opts.cwd) : null;
+    for (const t of server ? mcpToolsFor(server) : []) this.byName.set(t.name, t);
+  }
+
   // No `execute`: we own the loop.
   build(): Record<string, any> {
     // A tool-less model emits broken calls if given schemas.
@@ -113,6 +120,7 @@ export class SessionTools {
     // An assistant that may not write files may not make documents either.
     syncDocumentTool(this.byName, !!this.opts.toolServices?.documents && fullSession && this.byName.has('Write'));
     this.syncMcpTools();
+    this.syncPageTools(!this.opts.isSpecialistChild && (this.profile().maxToolPresentation !== 'simplified' || !!this.opts.pageChat));
     // Small models get shorter wording.
     const simplified = this.profile().maxToolPresentation === 'simplified';
     const out: Record<string, any> = {};

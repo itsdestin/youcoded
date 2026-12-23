@@ -64,6 +64,7 @@ import { setBrowserModeLookup } from './assistant-browser/browser-client';
 import { AudienceFills } from './audience-fill';
 import { mediaServiceFor } from './media/service';
 import { hostOs } from './headless/host-bridge';
+import { pageToolsService } from './pages/page-tools-native';
 import { ReplyAttention, type ScreenDoor } from './reply-attention';
 import { createDebouncedJsonWriter } from './debounced-json-writer';
 import { AgyManager } from './agy/manager';
@@ -323,6 +324,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       search: searchService,
       // Its presence attaches the Browser tools (syncBrowserTools).
       ...(deps.browser ? { browser: deps.browser } : {}),
+      // The page tools a Claude Code chat has, for chats on the app's own models. No Pages on an iPhone.
+      ...(hostOs() === 'ios' ? {} : { pages: pageToolsService(path.join(userDataDir, 'native-page-tools')) }),
       // Its presence attaches MakeDocument (syncDocumentTool).
       ...(deps.documents ? { documents: deps.documents } : {}),
       // Its presence attaches make_picture (syncMediaTools); registerIpcHandlers installs the real runner

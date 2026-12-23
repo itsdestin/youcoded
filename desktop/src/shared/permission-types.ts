@@ -126,6 +126,9 @@ export function rulesForMode(mode: NativePermissionMode): PermissionRule[] {
     // ProposeAutomation (2026-11-14, pages-finish step 4) saves and runs nothing: it shows the person a
     // popup with the automation to check, and only their Turn on there saves it. Nothing to ask about.
     { tool: 'ProposeAutomation', action: 'allow' },
+    // Reading the person's own pages, pre-approved as for Claude Code. UpdatePageData is left to ask.
+    { tool: 'mcp__youcoded-pages__ListPages', action: 'allow' },
+    { tool: 'mcp__youcoded-pages__ReadPageData', action: 'allow' },
     // The Browser (2026-10-13): never asked HERE in any mode — the Browser asks
     // the person with its own card (site permission, final steps, home-network
     // addresses), the SAME rules for native and Claude Code sessions. Gating it

@@ -734,6 +734,7 @@ export class NativeSessionHost extends EventEmitter {
     return {
       // Root chats only: buildSpecialistSession does not use this.
       spendPause: () => this.readSpendPause(),
+      ...(this.pageNotes.has(sessionId) ? { pageChat: true } : {}),
       shells: this.shells.registryFor(sessionId, cwd),
       runningCalls: this.runningCalls,
       // Spread so the key is absent, not undefined, when nothing is attached.
