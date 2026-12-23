@@ -176,9 +176,12 @@ export async function prepareProjectInstructions(cwd: string, budgetTokens: numb
   const overhead = (i: number) => wrapper(sources[i]) + notices[i].length;
   // The files the chat's folders name must all be announceable; imports join while there is room.
   let needed = chain.reduce((n, s) => n + overhead(sources.indexOf(s)), -2);
+  // Held back for the words of those files, so the notices of many imports never crowd them out. At most half the
+  // budget: a huge file is shortened either way, and its imports should still be named.
+  const theirWords = Math.min(budget / 2, chain.reduce((n, s) => n + Math.max(0, s.full.length - notices[sources.indexOf(s)].length), 0));
   const kept = order.filter((i) => {
     if (!sources[i].importedBy) return true;
-    if (needed + overhead(i) > budget) return false;
+    if (needed + theirWords + overhead(i) > budget) return false;
     needed += overhead(i);
     return true;
   });
