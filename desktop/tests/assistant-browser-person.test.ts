@@ -401,11 +401,74 @@ describe('the browser itself crashing', () => {
     expect(service.state('s').tabs.map((t) => t.url)).toEqual(['https://shop.example/']);
   });
 
+  it('keeps the lost tabs for Try again after another chat starts the browser', async () => {
+    const { service, svc } = running();
+    svc.onContextClosed(svc.context);
+    await vi.waitFor(() => expect(service.pages('s')).toHaveLength(1));
+    (service.pages('s')[0] as any).url = () => 'https://shop.example/';
+    svc.onContextClosed(svc.context);
+    await service.personTab('other', 'new');
+    svc.run = 'running';
+    expect(service.state('s')).toMatchObject({ run: 'error', error: 'The browser stopped unexpectedly.' });
+    expect(service.state('s').tabs.map((t) => t.url)).toEqual(['https://shop.example/']);
+    expect(service.state('other').run).toBe('running');
+    await service.personTab('s', 'new');
+    expect(service.state('s').run).toBe('running');
+  });
+
+  it('brings back only what was open, not what an earlier stop remembered', async () => {
+    const { service, svc } = running();
+    (service as any).entry('old').lastUrls = ['https://old.example/'];
+    svc.onContextClosed(svc.context);
+    await vi.waitFor(() => expect(service.pages('s')).toHaveLength(1));
+    expect(service.pages('old')).toHaveLength(0);
+    expect(service.lastUrls('old')).toEqual(['https://old.example/']);
+  });
+
+  it('does not start again when stopped while pages are reopening', async () => {
+    const { service, svc, contexts } = running();
+    (service as any).adopt('s', fakePage('https://two.example/'));
+    svc.ensureContext = async () => {
+      if (!svc.context) {
+        const ctx = { newPage: async () => { const p = fakePage('about:blank'); p.goto.mockImplementation(async () => { await service.stop(); return null; }); return p; }, close: async () => {} };
+        contexts.push(ctx);
+        svc.context = ctx; svc.run = 'running';
+      }
+      return svc.context;
+    };
+    svc.onContextClosed(svc.context);
+    await vi.waitFor(() => expect(svc.run).toBe('stopped'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(contexts).toHaveLength(2);
+  });
+
   it('is not reopened after a stop on purpose', async () => {
     const { service, svc, contexts } = running();
     await service.stop();
     expect(contexts).toHaveLength(1);
     expect(svc.run).toBe('stopped');
+  });
+});
+
+describe('a typed address that goes nowhere', () => {
+  it('ends the spinner', async () => {
+    const { service, page } = setup();
+    page.goto.mockRejectedValueOnce(new Error('page.goto: net::ERR_ABORTED'));
+    await expect(service.personOpen('s', 'https://shop.example/a')).rejects.toThrow('ERR_ABORTED');
+    expect(service.state('s').tabs[0].loading).toBe(false);
+  });
+});
+
+describe('Cancel on a download that had just finished', () => {
+  it('still says where the file is', async () => {
+    const { service, page, downloads } = setup();
+    await service.personOpen('s', 'https://shop.example/');
+    let finish!: () => void;
+    page.handlers.download({ suggestedFilename: () => 'a.pdf', cancel: async () => {}, saveAs: (to: string) => new Promise<void>((r) => { finish = () => { fs.writeFileSync(to, 'x'); r(); }; }) });
+    await vi.waitFor(() => expect(finish).toBeTruthy());
+    await service.cancelDownload('s', service.state('s').download!.id);
+    finish();
+    await vi.waitFor(() => expect(service.state('s').download).toMatchObject({ status: 'done', path: path.join(downloads, 'a.pdf') }));
   });
 });
 

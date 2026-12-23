@@ -1,5 +1,5 @@
 // Finding the drop-down under the person's press, for the Browser panel (browser-service.ts openPicker).
-import type { ElementHandle, Frame, Page } from 'playwright-core';
+import type { ElementHandle, Frame, JSHandle, Page } from 'playwright-core';
 import type { BrowserPicker } from '../../shared/browser-types';
 
 /** The pressed drop-down, held until the person picks. */
@@ -7,6 +7,12 @@ export type PagePicker = BrowserPicker & { page: Page; select: ElementHandle<HTM
 
 /** Far more rows than any real list; keeps a runaway page out of the state messages. */
 const MAX_OPTIONS = 2000;
+
+/** Let go of a page element that is not kept, so it can be freed before the next navigation. */
+async function drop(handle: JSHandle): Promise<null> {
+  await handle.dispose().catch(() => undefined); // benign: its page has moved on
+  return null;
+}
 
 /** The single-choice <select> at a point of the page (CSS px), looking inside frames and shadow roots.
  *  null when the press is on anything else: a `multiple` or several-row list is drawn by the page itself. */
@@ -24,10 +30,10 @@ export async function pickerAt(page: Page, x: number, y: number): Promise<Omit<P
       return el;
     }, at);
     const el = hit.asElement() as ElementHandle<Element> | null;
-    if (!el) return null;
+    if (!el) return drop(hit);
     // boundingBox is measured from the top page, whichever frame the element is in.
     const box = await el.boundingBox();
-    if (!box) return null;
+    if (!box) return drop(el);
     const inner = await el.contentFrame();
     if (inner) {
       // A frame's own page starts inside its border and padding.
@@ -37,6 +43,7 @@ export async function pickerAt(page: Page, x: number, y: number): Promise<Omit<P
       });
       frame = inner;
       at = { x: x - box.x - edge.x, y: y - box.y - edge.y };
+      void drop(el);
       continue;
     }
     const options = await el.evaluate((n, max) => {
@@ -52,7 +59,7 @@ export async function pickerAt(page: Page, x: number, y: number): Promise<Omit<P
       }
       return rows;
     }, MAX_OPTIONS);
-    if (!options) return null;
+    if (!options) return drop(el);
     return { x: Math.round(box.x), y: Math.round(box.y + box.height), options, select: el as ElementHandle<HTMLSelectElement> };
   }
   return null;

@@ -813,6 +813,16 @@ describe('a link the browser would not follow', () => {
   });
 });
 
+describe('a page that keeps asking', () => {
+  it('offers to close its tab from the box', () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ dialog: { id: 9, kind: 'alert', message: 'again', repeated: true } }));
+    render(<BrowserPanel sessionId="s1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Close tab' }));
+    expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', dialog: { id: 9, ok: false, closeTab: true } });
+  });
+});
+
 describe('leaving a page with unsaved changes', () => {
   it('asks with Cancel and Leave', () => {
     const b = installBrowserBridge();

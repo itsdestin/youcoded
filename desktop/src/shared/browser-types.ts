@@ -58,7 +58,9 @@ export interface BrowserSessionState {
   errorCode?: 'no-browser' | null;
   /** A website's pop-up (message, "are you sure?" or a text question) raised by the person's own use of
    *  a hidden page. `value` is a text question's suggested answer. */
-  dialog?: { id: number; message: string; kind?: 'alert' | 'confirm' | 'prompt' | 'beforeunload'; value?: string } | null;
+  dialog?: { id: number; message: string; kind?: 'alert' | 'confirm' | 'prompt' | 'beforeunload'; value?: string;
+    /** The page keeps asking: the box offers to close its tab. */
+    repeated?: boolean } | null;
   /** A drop-down the person pressed on a hidden page, whose list the panel draws. */
   picker?: BrowserPicker | null;
   download?: BrowserDownload | null;
@@ -138,7 +140,7 @@ type BrowserOpenRequest =
   /** The panel's − / + (a percent), or its % button ('auto' = the default). */
   | { sessionId: string; zoom: number | 'auto' }
   /** OK or Cancel to the website's question (BrowserSessionState.dialog), with a text question's answer. */
-  | { sessionId: string; dialog: { id: number; ok: boolean; text?: string } }
+  | { sessionId: string; dialog: { id: number; ok: boolean; text?: string; closeTab?: boolean } }
   /** Cancel on the panel's "Downloading …" line. */
   | { sessionId: string; cancelDownload: number }
   /** The row chosen from the drop-down (BrowserSessionState.picker). */

@@ -55,6 +55,10 @@ function PageQuestion({ sessionId, question }: { sessionId: string; question: No
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); answer(true); } }} />
       )}
       <div className="flex justify-end gap-2 mt-4">
+        {question.repeated && (
+          <Button variant="secondary" className="mr-auto" onClick={() => void bridge().open({ sessionId, dialog: { id: question.id, ok: false, closeTab: true } })
+            .catch((err) => announceFailed('close the tab', err))}>Close tab</Button>
+        )}
         {!message && <Button variant="secondary" onClick={() => answer(false)}>Cancel</Button>}
         <Button variant="primary" onClick={() => answer(true)}>{leaving ? 'Leave' : 'OK'}</Button>
       </div>
