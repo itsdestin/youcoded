@@ -46,7 +46,7 @@ import { RunStatusLine } from '../specialists/RunStatusLine';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
 import { shellEndKind, shellFacts, specialistFacts } from '../../state/native-run-facts';
 import { whenEditsSaved } from '../artifact-views/dirty-editor-guard';
-import { copyText } from '../context-menu/clipboard';
+import { CopyButton } from '../CopyButton';
 import { writeOutcome } from '../../utils/tool-group-summary';
 
 // Parsed views for expanded tool cards: one dispatcher and inline view functions.
@@ -246,25 +246,6 @@ function Chip({ children, tone = 'neutral' }: { children: React.ReactNode; tone?
     <span className={`px-1.5 py-px text-3xs uppercase tracking-wider rounded-sm border font-medium ${toneClass}`}>
       {children}
     </span>
-  );
-}
-
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  const handle = async () => {
-    if (!(await copyText(text))) { announceFailed('copy'); return; }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
-  return (
-    <Tooltip text="Copy">
-    <button
-      onClick={handle}
-      className="text-3xs text-fg-muted tracking-wider uppercase hover:text-fg-2 px-1 rounded-sm"
-    >
-      {copied ? 'Copied' : 'Copy'}
-    </button>
-    </Tooltip>
   );
 }
 

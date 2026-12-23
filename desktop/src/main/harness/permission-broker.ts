@@ -1,6 +1,7 @@
 // PermissionBroker: owns pending native asks. Emits 'hook-event' in hook-relay's shape (CC's
 // snake_case fields) so ToolCard renders it unchanged. Ids are 'native-' prefixed so
 // permission:respond routes by id; interrupt cancels a session's asks (PermissionExpired).
+import { cleanNote, declinedResult } from '../../shared/declined-result';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import type { GrantScope } from '../../shared/bash-grant-shapes';
@@ -269,6 +270,7 @@ export class PermissionBroker extends EventEmitter {
       ? (inner.updatedInput as Record<string, unknown>) : undefined;
     // Persisted, so fail narrow on anything but the two literals; the session re-derives it too.
     const grantScope: GrantScope = decision.grantScope === 'wide' || decision.grantScope === 'folder' ? decision.grantScope : 'exact';
+    const note = behavior === 'deny' ? cleanNote(inner.note) : undefined;
     // Mark a human "no" (see AskDecision.dismissed).
     const resolved: AskDecision = {
       behavior, always, grantScope,
@@ -280,7 +282,7 @@ export class PermissionBroker extends EventEmitter {
         ? { allowEditsForChat: true } : {}),
       ...(behavior === 'allow' && entry.canGrantOutsideComments && decision.allowOutsideCommentsForSession === true
         ? { allowOutsideCommentsForSession: true } : {}),
-      ...(behavior === 'deny' ? { dismissed: true } : {}), ...(updatedInput ? { updatedInput } : {}),
+      ...(behavior === 'deny' ? { dismissed: true } : {}), ...(note ? { message: declinedResult(note) } : {}), ...(updatedInput ? { updatedInput } : {}),
     };
 
     this.removeEntry(requestId, entry);

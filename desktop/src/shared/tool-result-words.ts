@@ -16,7 +16,7 @@ export type NotRun = 'stopped' | 'refused';
 const STOPPED = new RegExp(`^(?:Canceled: the user (?:interrupted|stopped)\\b|Turn interrupted$|\\[Request interrupted by user|The [^\\n]+? specialist failed(?: to resume)?: ${SPECIALIST_STOPPED_TEXT})`);
 // No: our engine's sentence, Claude Code's two (its own menu, and a card answered in YouCoded, which sends no
 // message), Antigravity's and an automation's.
-const REFUSED = [DECLINED_RESULT.split('.')[0] + '.', "The user doesn't want to proceed with this tool use.", 'Permission denied by PermissionRequest hook', AGY_SAID_NO, 'The person said no.'];
+const REFUSED = [DECLINED_RESULT.split('.')[0] + '.', 'The user declined comments on this file', "The user doesn't want to proceed with this tool use.", 'Permission denied by PermissionRequest hook', AGY_SAID_NO, 'The person said no.'];
 
 /** Why a failed result is not a failure, or null when it really failed. */
 export function notRunKind(error: string | undefined): NotRun | null {
