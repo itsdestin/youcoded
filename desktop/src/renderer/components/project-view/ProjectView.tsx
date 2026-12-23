@@ -147,6 +147,8 @@ export function describeImportFailure(r: { error: string; detail?: string }, sou
   if (r.error === 'MOVE_SOURCE_NOT_REMOVED') {
     return `${who} was copied into the project, but the original could not be removed${r.detail ? ` (${r.detail})` : ''} — both copies exist now.`;
   }
+  // A folder can be dragged in; the file picker cannot choose one.
+  if (r.error === 'ENOTFILE') return `${who} wasn’t added. Only files can be added here, not folders.`;
   const code = r.detail ? `${r.error}: ${r.detail}` : r.error;
   return source ? `${who} — ${code}` : code;
 }

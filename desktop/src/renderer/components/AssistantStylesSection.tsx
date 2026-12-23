@@ -5,7 +5,7 @@ import {
   ALL_TOOL_GROUPS, ASSISTANT_LIMITS, TOOL_GROUPS,
   type AssistantDraft, type AssistantView, type AssistantsList, type ToolGroupId,
 } from '../../shared/assistant-types';
-import { takeAssistantEditRequest } from './open-assistants';
+import { OPEN_ASSISTANTS_EVENT, takeAssistantEditRequest } from './open-assistants';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
 import {
   Button, Callout, Dialog, EmptyState, ErrorState, FieldError, LoadingState, RadioGroup, SectionLabel, SettingRow,
@@ -61,9 +61,16 @@ export default function AssistantStylesSection() {
   useOnRemoteReconnect(() => void load());
   useEffect(() => {
     if (!list || !canManage) return;
-    const name = takeAssistantEditRequest();
-    const wanted = list.assistants.find((a) => !a.builtin && a.name === name);
-    if (wanted) setEditing({ ...wanted });
+    const openWanted = () => {
+      const name = takeAssistantEditRequest();
+      const wanted = list.assistants.find((a) => !a.builtin && a.name === name);
+      // A form already open keeps what is typed in it.
+      if (wanted) setEditing((current) => current ?? { ...wanted });
+    };
+    openWanted();
+    // Asked while this page is already showing (from the buddy window), nothing remounts it.
+    window.addEventListener(OPEN_ASSISTANTS_EVENT, openWanted);
+    return () => window.removeEventListener(OPEN_ASSISTANTS_EVENT, openWanted);
   }, [list, canManage]);
   useScreenOpen('settings/assistant/assistants/edit', () => setEditing({ ...BLANK }));
   const first = list?.assistants.find((a) => !a.builtin);

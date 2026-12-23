@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // What the assistant screens say must match what the assistant is actually given and allowed to do.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 vi.mock('../src/renderer/hooks/useOpenFilepath', () => ({ useOpenFilepath: () => vi.fn() }));
@@ -10,6 +10,7 @@ import SessionContextPopup from '../src/renderer/components/SessionContextPopup'
 import AssistantStylesSection from '../src/renderer/components/AssistantStylesSection';
 import SpecialistsSection from '../src/renderer/components/SpecialistsSection';
 import { AUTOMATIC_SPECIALIST_MODEL_COPY } from '../src/renderer/components/SpecialistModelUnavailable';
+import { OPEN_ASSISTANTS_EVENT, requestAssistantEdit, takeAssistantEditRequest } from '../src/renderer/components/open-assistants';
 import { PAGES } from '../src/renderer/components/assistant-settings/pages';
 import { TOOL_GROUPS } from '../src/shared/assistant-types';
 import { NATIVE_TOOL_NAMES, CONDITIONAL_TOOL_NAMES } from '../src/shared/harness-manifest';
@@ -84,6 +85,20 @@ describe('your assistants', () => {
     render(<AssistantStylesSection />);
     const dialog = await screen.findByRole('dialog', { name: 'Edit assistant' });
     expect(within(dialog).getByLabelText('Name')).toHaveValue('Study helper');
+  });
+
+  // The buddy window can ask while this page is already on screen in the main window.
+  it('opens it when the page is already showing, and holds no request for later', async () => {
+    (window as any).claude.assistants = { list: async () => ({ assistants: [own], skipped: [] }) };
+    render(<AssistantStylesSection />);
+    await screen.findByText('Study helper');
+    const ask = () => act(() => { requestAssistantEdit('Study helper'); window.dispatchEvent(new CustomEvent(OPEN_ASSISTANTS_EVENT)); });
+    ask();
+    const dialog = screen.getByRole('dialog', { name: 'Edit assistant' });
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Typed' } });
+    ask();
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Typed');
+    expect(takeAssistantEditRequest()).toBeNull();
   });
 
   it('brings the field with the error into view and focuses it', async () => {

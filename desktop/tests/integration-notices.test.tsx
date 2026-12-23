@@ -131,6 +131,15 @@ describe('finishing an integration\'s setup', () => {
     for (const gone of ['Open new setup session', 'Connect', 'Copy', 'Dismiss']) expect(screen.queryByRole('button', { name: gone })).toBeNull();
     expect(create).not.toHaveBeenCalled();
   });
+  it('says once that setup finishes in a chat: in the Setup list before, beside the button after', async () => {
+    const list = claude({ setup: chatSetup, state: { installed: false, connected: false }, install: vi.fn().mockResolvedValue(chatSetup) });
+    await openGmail();
+    expect(screen.getByText('Your assistant finishes setup in a chat')).toBeInTheDocument();
+    list.mockResolvedValue([gmail({ installed: true, connected: false }, chatSetup)]);
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }));
+    expect(await screen.findByText(/Finish setup opens a chat/)).toBeInTheDocument();
+    expect(screen.queryByText('Your assistant finishes setup in a chat')).toBeNull();
+  });
   // The new-chat box can be closed without using it.
   it('the button stays after the chat was asked for', async () => {
     claude({ setup: chatSetup, connect: vi.fn().mockResolvedValue(chatSetup) });

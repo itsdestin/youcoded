@@ -24,6 +24,7 @@ import AssistantStylesSection from '../AssistantStylesSection';
 import FolderSwitcher from '../FolderSwitcher';
 import { featureWorks } from '../../feature-gate';
 import ReadAloudVoice from './ReadAloudVoice';
+import VoiceVocabularyRow from './VoiceVocabularyRow';
 import SessionNaming from './SessionNaming';
 import SavedContextSettings from './SavedContextSettings';
 import SpendPauseRow from './SpendPauseRow';
@@ -247,6 +248,7 @@ function GeneralPage(ctx: PageContext) {
         {window.claude.native.supported === true && <SavedContextSettings />}
         <SessionNaming />
         <ReadAloudVoice />
+        <VoiceVocabularyRow />
         {window.claude.native.supported === true && <StepGuardRow />}
         {window.claude.native.supported === true && <SpendPauseRow choice={shown ?? startChoice(defaults)} avail={avail} />}
         <SettingRow

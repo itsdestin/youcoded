@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { buildOutgoingMessage } from '../src/renderer/components/outgoing-message';
 
-// The optimistic bubble is confirmed by EXACT content match with the transcript, and the PTY send
-// replaces newlines with spaces, so both must come from the same sanitized string. Otherwise it stays
+// The optimistic bubble is confirmed by content match with the transcript, and Claude Code's send
+// replaces newlines with spaces, so both must come from the same string. Otherwise it stays
 // pending and a stray recovery `\r` can auto-answer a permission menu.
 
 describe('buildOutgoingMessage', () => {

@@ -78,7 +78,6 @@ export default function LinkedAgentsSection() {
   if (!here) return null;
   const missing = KNOWN_LINKED_AGENTS.filter((k) => !agents?.some((a) => a.id === k.id));
   const notInstalled = missing.map((k) => k.name);
-  const connectors = missing.filter((k) => k.command.endsWith('-acp'));
 
   return (
     <section ref={ref} data-testid="linked-agents">
@@ -126,8 +125,6 @@ export default function LinkedAgentsSection() {
             {agents.length > 0 && notInstalled.length > 0 && (
               <p className="px-1 text-2xs text-fg-muted">
                 Also works with {notInstalled.join(', ')} once installed.
-                {/* These two are not found by their own program, so having Codex or Pi alone lists nothing. */}
-                {connectors.length > 0 && ` ${connectors.map((c) => c.name).join(' and ')} also need${connectors.length === 1 ? 's' : ''} ${connectors.map((c) => c.command).join(' and ')}.`}
               </p>
             )}
             {adding ? (

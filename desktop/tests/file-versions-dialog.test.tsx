@@ -17,6 +17,11 @@ function mount(restoreVersion: ReturnType<typeof vi.fn>, list: object = { ok: tr
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('Earlier versions dialog', () => {
+  it('names the chat as a chat, so the line cannot read as an instruction', async () => {
+    mount(vi.fn());
+    expect(await screen.findByText('Before the chat “Tidy the notes” changed it')).toBeTruthy();
+  });
+
   it('restores on one tap, then closes and refreshes the file', async () => {
     const restore = vi.fn(async () => ({ ok: true }));
     const { onClose, onRestored } = mount(restore);
