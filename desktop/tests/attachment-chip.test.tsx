@@ -2,7 +2,7 @@
 // The composer's attachment card: name strip and glyph, a RENDERED markdown preview, image-load fallback,
 // an always-present labelled ✕, and a capped, cached head read.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { render, screen, within, cleanup, fireEvent, act } from '@testing-library/react';
+import { render, screen, within, cleanup, fireEvent, act, waitFor } from '@testing-library/react';
 import { AttachmentChip, clearFileHeadCache } from '../src/renderer/components/AttachmentChip';
 import { READ_HEAD_DEFAULT_BYTES } from '../src/shared/read-head';
 
@@ -99,8 +99,9 @@ describe('AttachmentChip', () => {
     const img = container.querySelector('img') as HTMLImageElement;
     expect(img).toBeTruthy();
     expect(img.getAttribute('src')).toBe('file:///home/destin/Pictures/screenshot.png');
+    // The chip first asks the computer for the picture's bytes; with no answer it shows the glyph.
     fireEvent.error(img);
-    expect(container.querySelector('img')).toBeNull();
+    await waitFor(() => expect(container.querySelector('img')).toBeNull());
     const glyph = within(container).getByTestId('glyph-preview');
     expect(glyph.textContent).toBe('png');
     expect(readHead).not.toHaveBeenCalled();
