@@ -70,11 +70,10 @@ export class RootErrorBoundary extends React.Component<
           <div style={{ fontSize: 12, color: '#888', marginTop: 8, maxWidth: 400 }}>
             Something went wrong and the screen couldn’t be drawn.
           </div>
-          {/* The program's own words: needed to fix it, too technical to lead with. */}
-          <details style={{ fontSize: 12, color: '#888', marginTop: 8, maxWidth: 400, wordBreak: 'break-word' }}>
-            <summary style={{ cursor: 'pointer' }}>Details</summary>
+          {/* The program's own words: needed to fix it, so smaller and below the plain line. */}
+          <div style={{ fontSize: 11, color: '#777', marginTop: 8, maxWidth: 400, wordBreak: 'break-word' }}>
             {this.state.error.message}
-          </details>
+          </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 16 }}>
             <button style={BUTTON} onClick={() => this.setState({ error: null })}>Try again</button>
             <button style={BUTTON} onClick={() => location.reload()}>Reload</button>

@@ -2140,8 +2140,8 @@ export function installShim(): void {
     // bridge. No `sendAudio` / `micAccess` on purpose: Android owns the microphone and its permission, so callers
     // check `typeof bridge.sendAudio` (.claude/rules/ipc-bridge.md).
     voiceVocabulary: {
-      get: (): Promise<string[]> => Promise.reject(new Error('Your own voice words are only available on the computer.')),
-      save: (_phrases: string[]): Promise<void> => Promise.reject(new Error('Your own voice words are only available on the computer.')),
+      get: (): Promise<string[]> => Promise.reject(new Error('Custom voice vocabulary is only available on the desktop.')),
+      save: (_phrases: string[]): Promise<void> => Promise.reject(new Error('Custom voice vocabulary is only available on the desktop.')),
     },
     voice: {
       // Listening is refused once pointed at a desktop (pairing mid-session only sets `targetUrl`). Turning the mic
