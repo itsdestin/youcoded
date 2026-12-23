@@ -557,7 +557,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                 <SettingRow
                   variant="item"
                   title="Context window"
-                  description={trimmed ? 'How much it can hold at once — small' : 'How much it can hold at once'}
+                  description={trimmed && context.contextWindowTokens ? 'How much it can hold at once — small' : 'How much it can hold at once'}
                   // Never a number we cannot check: Claude Code's window depends on plan and model.
                   value={context.contextWindowTokens ? `${windowLabel(context.contextWindowTokens)} tokens` : otherEngine ? `Set by ${engine}` : 'Unknown'}
                 />
