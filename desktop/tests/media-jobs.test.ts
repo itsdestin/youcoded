@@ -321,12 +321,25 @@ describe('a slow or hung service never blocks the others or the deadline', () =>
     expect(pollFn.mock.calls.filter((c: any[]) => c[0].jobId === 'vid_1').length).toBeGreaterThan(1); // the hung ask was cut off, so it asks again
     expect(charges.get('ch_1')!.state).toBe('sent'); // and it is still waiting, not written off
   });
-  it('the deadline still fires when every poll hangs', async () => {
+  it('past the deadline, a job whose polls all hang ends only after many more unanswered asks', async () => {
+    jobs.dispose();
+    jobs = new MediaJobs(makeDeps({ deadlineMs: 60_000 })); // a short deadline: the rest is counted in asks, not minutes
     pollFn.mockImplementation(() => new Promise(() => {}));
     await jobs.start(row());
-    await advanceParked(35 * 60_000);
+    await advanceParked(20 * 60_000);
+    expect(charges.get('ch_1')!.state).toBe('sent');
+    await advanceParked(30 * 60_000);
     expect(charges.get('ch_1')!.state).toBe('unconfirmed');
     expect(files['m_0123456789abcdef']).toMatchObject({ jobReason: 'timed-out' });
+  });
+  it('a computer that slept past the deadline and wakes without a network keeps the video', async () => {
+    polls = [{ state: 'running' }, { state: 'unknown', error: 'network' }, { state: 'completed', costUsd: 0.4, costComputed: false }];
+    await jobs.start(row());
+    await advance(5_000);
+    vi.setSystemTime(Date.now() + 40 * 60_000); // the lid was closed
+    await advance(60_000);
+    expect(files['m_0123456789abcdef']).toMatchObject({ kind: 'video', name: '2026-12-13 ocean loop.mp4' });
+    expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
   });
   it('a job past its deadline is asked once more, and a finished video is still downloaded and settled', async () => {
     await jobs.start(row({ startedAt: t - 40 * 60_000 }));

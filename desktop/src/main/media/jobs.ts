@@ -1,6 +1,7 @@
 // The video poller: the tool returns once the service accepts the job, and this watches it.
 //   - ONE timer for all jobs, none when there are none; polls are free, the paid request is never repeated;
-//   - an 'unknown' poll is never a verdict: transient ones back off; permanent ones and the deadline end as unconfirmed;
+//   - an 'unknown' poll is never a verdict: transient ones back off; permanent ones end as unconfirmed, and so does the
+//     deadline once the service answers "still working" (or stays unanswered for many asks after it);
 //   - failed/cancelled/expired still count as "may have been charged": nothing says no money was billed;
 //   - completed: download -> AI label -> files index -> settle; a dead app's jobs are adopted by the next.
 // Every ending is written to the files index so a restart can still draw the card.
@@ -44,6 +45,8 @@ const BASE_DELAY_MS = 5_000;
 const MAX_DELAY_MS = 60_000;
 const DEADLINE_MS = 30 * 60_000;
 const MAX_DOWNLOAD_TRIES = 3;
+// Past the deadline, this many asks in a row with no answer end the job: about 30 awake minutes at the slowest pace.
+const LATE_UNANSWERED_ASKS = 30;
 // A service that never answers would otherwise hold its job past the deadline.
 const POLL_TIMEOUT_MS = 30_000;
 // No new byte this long = stuck.
@@ -61,6 +64,8 @@ interface Saved { file: string; name: string; cost: number; costComputed: boolea
 interface Live {
   row: VideoJobRow;
   nextAt: number; misses: number; downloadTries: number;
+  /** Unanswered asks in a row since the deadline passed. */
+  lateMisses: number;
   /** Deadline clock: job start, or adoption. */
   since: number;
   abort: AbortController; stopped: boolean; busy: boolean;
@@ -118,7 +123,7 @@ export class MediaJobs {
   private register(row: VideoJobRow): void {
     const fact: MediaJobFact = { mediaId: row.id, state: 'making' };
     // since = now: an adopted job may be hours old yet finished.
-    this.jobs.set(row.id, { row, nextAt: this.now() + this.base, misses: 0, downloadTries: 0, since: this.now(), abort: new AbortController(), stopped: false, busy: false, fact });
+    this.jobs.set(row.id, { row, nextAt: this.now() + this.base, misses: 0, lateMisses: 0, downloadTries: 0, since: this.now(), abort: new AbortController(), stopped: false, busy: false, fact });
     this.setFact(row.chatKey, fact);
     this.schedule();
   }
@@ -228,17 +233,22 @@ export class MediaJobs {
         case 'failed': case 'cancelled': case 'expired': return await this.finish(j, r.state, r.error);
       }
       // Deadline checked only after asking: a video finished while the app was closed must still download.
-      if (this.now() - j.since > this.deadline) return await this.finish(j, 'timed-out');
-      if (r.state === 'queued' || r.state === 'running') return this.progress(j, r);
+      const late = this.now() - j.since > this.deadline;
+      if (r.state === 'queued' || r.state === 'running') {
+        if (late) return await this.finish(j, 'timed-out');
+        return this.progress(j, r);
+      }
       // unknown says nothing about the money: transient = ask slower; permanent (401/404) = "may have been charged".
       if (r.permanent) return await this.finish(j, 'lost', r.error);
+      // WHY counted in asks, not clock time: sleep passes the deadline, and the first ask after waking finds no network.
+      if (late && ++j.lateMisses > LATE_UNANSWERED_ASKS) return await this.finish(j, 'timed-out');
       j.misses++; j.nextAt = this.now() + Math.min(this.max, this.base * 2 ** j.misses);
       this.log('INFO', 'media: video poll could not be answered', { id: row.id, error: r.error });
     } finally { j.busy = false; }
   }
 
   private progress(j: Live, r: VideoPollResult): void {
-    j.misses = 0; j.nextAt = this.now() + this.base;
+    j.misses = 0; j.lateMisses = 0; j.nextAt = this.now() + this.base;
     // Scale is undocumented; above 1 means percent.
     const p = typeof r.progress === 'number' && Number.isFinite(r.progress) ? clamp01(r.progress > 1 ? r.progress / 100 : r.progress) : undefined;
     const fact: MediaJobFact = { mediaId: j.row.id, state: 'making' };
