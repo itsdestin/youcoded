@@ -8,7 +8,7 @@ import { ArtifactProvider } from '../../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../../src/renderer/state/artifact-tracker';
 import { OfficeView } from '../../src/renderer/components/office/OfficeView';
 import { OfficeInlineEditor } from '../../src/renderer/components/office/OfficeInlineEditor';
-import { officeTabsNow, openDoc, resetOfficeStoreForTests } from '../../src/renderer/components/office/office-store';
+import { officeTabsNow, openDoc, resetOfficeStoreForTests, saveStateFor } from '../../src/renderer/components/office/office-store';
 import { resetOfficeAvailabilityForTests } from '../../src/renderer/components/office/office-availability';
 import type { OfficeBridge, OfficeFile, OfficeStatus } from '../../src/shared/office-types';
 
@@ -52,6 +52,10 @@ const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)
 const rpc = (frame: HTMLIFrameElement, cmd: string, args: object = {}) =>
   act(() => { window.dispatchEvent(new MessageEvent('message', { data: { yc: 'rpc', id: Math.random(), cmd, args }, origin: 'office://t1', source: frame.contentWindow })); });
 
+// WHY resend until it registers: the frame's message listener is attached in an effect after the render that set
+// the src, and jsdom can swap the frame's window then; under load one early message is lost.
+const typed = (frame: HTMLIFrameElement) => waitFor(() => { rpc(frame, 'set_document_modified', { modified: true }); expect(saveStateFor(PANEL_PATH).phase).toBe('unsaved'); });
+
 beforeEach(() => { Element.prototype.scrollIntoView = vi.fn(); resetOfficeStoreForTests(); resetOfficeAvailabilityForTests(); dispatch.mockClear(); ended.mockClear(); });
 afterEach(() => { cleanup(); delete (window as unknown as { claude?: unknown }).claude; });
 
@@ -75,7 +79,7 @@ describe('one editor per file, whatever the path is spelled like', () => {
     await waitFor(() => expect(inBox(r.container, 'panel')).toHaveLength(1));
     const panel = inBox(r.container, 'panel')[0];
     // Typing in the panel that autosave has not written yet.
-    rpc(panel, 'set_document_modified', { modified: true });
+    await typed(panel);
     const posted = vi.spyOn(panel.contentWindow!, 'postMessage').mockImplementation(() => {});
     act(() => openDoc(TAB));
     r.rerender(<Both tab panel />);
@@ -97,7 +101,7 @@ describe('one editor per file, whatever the path is spelled like', () => {
     const r = render(<Both tab={false} panel />);
     await waitFor(() => expect(inBox(r.container, 'panel')).toHaveLength(1));
     const panel = inBox(r.container, 'panel')[0];
-    rpc(panel, 'set_document_modified', { modified: true });
+    await typed(panel);
     vi.spyOn(panel.contentWindow!, 'postMessage').mockImplementation(((m: { type?: string }) => {
       if (m.type === 'yc:office-save') queueMicrotask(() => rpc(panel, 'save_file'));
     }) as never);
