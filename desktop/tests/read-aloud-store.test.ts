@@ -232,6 +232,23 @@ describe('the read-aloud store', () => {
     expect(t.store.get().phase).toBe('idle');
   });
 
+  it('a next cloud part that fails waits for the one playing to be heard before saying so', async () => {
+    const answers: TtsSpeakResult[] = [
+      { ok: true, via: 'cloud', audio: { mime: 'audio/wav', base64: 'AAAA' }, from: 0, to: 0, done: false, voiceLabel: 'Kore' },
+      { ok: false, error: 'Google is busy.', kind: 'failed' },
+    ];
+    const t = setup(status({ cloud: { ready: true, makerLabel: 'x', service: 'Google', voice: 'Kore' } }), async () => answers.shift()!, { prefs: { mode: 'cloud' } });
+    await t.store.start('m1', 'One. Two.', 's1');
+    await vi.waitFor(() => expect(t.played).toHaveLength(1));
+    t.played[0].onNearEnd!();
+    await vi.waitFor(() => expect(t.bridge.speak).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.store.get().phase).toBe('reading');
+    t.played[0].onEnd();
+    await vi.waitFor(() => expect(t.store.get().phase).toBe('failed'));
+    expect(t.store.get().error).toBe('Google is busy.');
+  });
+
   it('a cloud voice that is not connected says so instead of reading', async () => {
     const t = setup(status(), undefined, { prefs: { mode: 'cloud' } });
     await t.store.start('m1', 'One.');

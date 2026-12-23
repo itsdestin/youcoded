@@ -144,20 +144,28 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
   async function runCloud(id: string, list: string[], sessionId: string | undefined) {
     let from = 0;
     let gate: Promise<void> = Promise.resolve();
+    let playing: Promise<void> = Promise.resolve(); // the part now being heard
     for (;;) {
       await gate;
       if (readId !== id) return;
       const r = await ask({ readId: id, sessionId, sentences: list, from, tier: 'cloud', speed }); // WHY tier on every part: each part is paid, and says so
       if (readId !== id) return;
-      if (!r.ok) { if ('error' in r && r.kind === 'stopped') return; fail('error' in r ? r.error : 'The voice could not start.'); return; }
+      if (!r.ok) {
+        if ('error' in r && r.kind === 'stopped') return;
+        await playing; // already paid for: hear it out before the notice stops the sound
+        if (readId === id) fail('error' in r ? r.error : 'The voice could not start.');
+        return;
+      }
       if (r.via !== 'cloud') { fail('The voice could not start.'); return; }
       scheduled++;
       let open!: () => void;
       gate = new Promise<void>((res) => { open = res; });
-      waiters.push(open); // a Stop opens it too, so nothing waits forever
+      let heard!: () => void;
+      playing = new Promise<void>((res) => { heard = res; });
+      waiters.push(open, heard); // a Stop opens them too, so nothing waits forever
       void player.schedule({ encoded: r.audio }, () => {
         if (readId !== id) return;
-        ended++; open(); finishIfDone();
+        ended++; open(); heard(); finishIfDone();
       }, open).catch((e: Error) => { if (readId === id) fail(`The sound could not be played: ${e.message}`); });
       if (r.done) { genDone = true; return; }
       from = r.to + 1;
