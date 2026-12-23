@@ -186,6 +186,8 @@ describe('a saved server that needs no key', () => {
     render(<ProvidersSection embedded="local" />);
     await screen.findByText(/Ollama/);
     expect(screen.queryByText('Connected')).not.toBeInTheDocument();
+    // The row is drawn before the check is asked for; answering too early found nothing to answer.
+    await waitFor(() => expect(bridge().test).toHaveBeenCalled());
     done(answer);
   };
 
