@@ -253,12 +253,10 @@ export const CHAT: readonly ScreenEntry[] = [
   ]),
   { ...chat('chat#questions-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-questions-native' } },
   // Proposed chat cards (mockups/CardLooks.tsx), removed once the design is built.
-  ...[['ask-foot', 'ask'], ['ask-rows', 'ask'], ['ask-dock', 'ask'], ['steps-line', 'steps'], ['steps-rail', 'steps'], ['steps-results', 'steps'], ['question-rows', 'question'], ['question-sheet', 'question'], ['question-dock', 'question'], ['startup', 'startup']].map(([cards, seed]) => ({
-    ...chat(`chat#look-${cards}`, 'view'), session: 'wb-2', viewport: { width: 860, height: 860 }, params: { seed: `bubbles-look-${seed}`, cards },
-  })),
-  ...[['ask-foot', 'ask'], ['ask-rows', 'ask'], ['ask-dock', 'ask'], ['question-dock', 'question']].map(([cards, seed]) => ({
-    ...chat(`chat#look-${cards}-phone`, 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: `bubbles-look-${seed}`, cards, platform: 'android' },
-  })),
+  ...['ask-solid', 'ask-soft', 'ask-mixed', 'ask-menu', 'ask-no', 'steps-chips', 'steps-strip', 'steps-receipt', 'steps-sentence', 'question-list', 'question-tabs', 'question-chips', 'question-detail', 'startup-colors', 'startup-trust', 'startup-signin'].flatMap((cards) => [false, true].map((phone) => ({
+    ...chat(`chat#look-${cards}${phone ? '-phone' : ''}`, 'view'), session: 'wb-2', viewport: phone ? { width: 390, height: 844 } : { width: 680, height: 560 },
+    params: { seed: `bubbles-look-${cards.split('-')[0]}`, cards, ...(phone ? { platform: 'android' } : {}) } as Record<string, string>,
+  }))),
   { ...chat('chat#trust-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-trust-cc' } },
   { ...chat('chat#theme-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-theme-cc' } },
   { ...chat('chat#questions-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-questions-cc' } },
