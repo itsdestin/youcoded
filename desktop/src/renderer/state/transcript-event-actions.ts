@@ -134,6 +134,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
           toolName: ev.data.toolPreparing.toolName,
           chars: ev.data.toolPreparing.chars,
           cleared: ev.data.toolPreparing.cleared,
+          timestamp,
         } as ChatAction);
       }
       // ORDER MATTERS: erase before the heartbeat, never after a retry's new text.
