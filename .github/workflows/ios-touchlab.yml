@@ -1,0 +1,59 @@
+name: iPhone touch bench
+
+# Press-and-hold text selection on a simulated iPhone, in Safari and an app-style web view (ios/touchlab).
+on:
+  push:
+    branches: ['session/112-office-on-phone']
+    paths: ['ios/touchlab/**', '.github/workflows/ios-touchlab.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-touchlab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: Hold and drag on a simulated iPhone
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      YOUCODED_PORT_OFFSET: '170'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install
+        run: |
+          (cd desktop && npm ci --ignore-scripts --no-audit --no-fund) & a=$!
+          brew install xcodegen & b=$!
+          wait $a; wait $b
+      - name: Start the page
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          (cd desktop && nohup npm run dev:renderer -- --port 5343 --host 127.0.0.1 > "$RUNNER_TEMP/shots/page.log" 2>&1 &)
+          nohup node ios/touchlab/server.mjs > "$RUNNER_TEMP/shots/server.log" 2>&1 &
+          for i in $(seq 60); do curl -sf "http://127.0.0.1:5400/?mode=workbench" > /dev/null && break; sleep 1; done
+          curl -sf "http://127.0.0.1:5400/?mode=workbench" | head -c 300
+      - name: Hold and drag
+        run: |
+          X="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"; [ -z "$X" ] || sudo xcode-select -s "$X"
+          xcodebuild -version
+          cd ios/touchlab && xcodegen generate
+          NAME="$(xcrun simctl list devices available | grep -oE 'iPhone [0-9]+ Pro Max' | sort -V | tail -1)"; echo "on $NAME"
+          set -o pipefail
+          TEST_RUNNER_SHOTS="$RUNNER_TEMP/shots" xcodebuild test -project TouchLab.xcodeproj -scheme TouchLab \
+            -destination "platform=iOS Simulator,name=$NAME" -derivedDataPath "$RUNNER_TEMP/dd" -parallel-testing-enabled NO \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= 2>&1 | tee "$RUNNER_TEMP/shots/xcodebuild.log" | grep -E "LAB|error:|Test Case|\*\* " 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        if: always()
+        with:
+          name: touchlab
+          path: ${{ runner.temp }}/shots
+          retention-days: 7

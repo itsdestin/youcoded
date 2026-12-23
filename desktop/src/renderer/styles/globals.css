@@ -436,6 +436,20 @@ html[data-phone-os="ios"] :is(.assistant-bubble, .user-bubble, [data-artifact-vi
   user-select: text;
 }
 
+/* The app selects words itself here (touch-press.ts ownsSelection), so the phone must see none. */
+html[data-own-selection] :is(.chat-scroll, [data-conversation-id], [data-artifact-viewer], .assistant-bubble, .user-bubble, .yc-code-block, .select-text):not(input, textarea, [contenteditable]) {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none;
+}
+html[data-own-selection] :is(input, textarea, [contenteditable]:not([contenteditable="false"])) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+::highlight(touch-selection) {
+  background-color: rgb(110 175 240 / 0.6);
+}
+
 /* iOS Safari auto-zooms inputs under 16px. */
 @media screen and (max-width: 768px) {
   textarea, input[type="text"], input {

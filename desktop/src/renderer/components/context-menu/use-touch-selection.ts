@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildContextMenu, type MenuEntry } from './build-menu';
 import { caretAt, edgeSpot, surfaceOf, wordRange } from './touch-selection';
 import { visibleArea, type KeepClear } from './place-menu';
+import { ownsSelection } from '../../touch-press';
+import { paint } from '../comments/use-ref-source-highlight';
 
 type OpenMenu = { x: number; y: number; entries: MenuEntry[]; clear?: KeepClear };
 
@@ -140,6 +142,18 @@ export function useTouchSelection(setMenu: (menu: OpenMenu | null) => void) {
       document.removeEventListener('selectionchange', onSelection);
     };
   }, [range, open, clear, setMenu]);
+
+  // Words the phone may not select, it does not paint as selected either.
+  useEffect(() => {
+    if (!range || !ownsSelection()) return;
+    const draw = () => {
+      const sel = window.getSelection();
+      paint('touch-selection', sel?.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null);
+    };
+    draw();
+    document.addEventListener('selectionchange', draw);
+    return () => { document.removeEventListener('selectionchange', draw); paint('touch-selection', null); };
+  }, [range]);
 
   const dragStart = useCallback(() => { dragging.current = true; setMenu(null); }, [setMenu]);
   const dragEnd = useCallback(() => { dragging.current = false; open(); }, [open]);
