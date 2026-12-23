@@ -843,7 +843,10 @@ export class FirstRunManager extends EventEmitter {
       this.updateState({ authMode: 'none', lastError: undefined });
       return;
     }
-    if (mode !== 'oauth' && mode !== 'chatgpt' && mode !== 'openrouter' && mode !== 'antigravity') return;
+    if (mode !== 'oauth' && mode !== 'chatgpt' && mode !== 'openrouter' && mode !== 'antigravity') {
+      this.forgetFailedSignIn();
+      return;
+    }
     this.authRound++;
     const signIn = this.activeSignIn;
     this.activeSignIn = null;
@@ -858,6 +861,15 @@ export class FirstRunManager extends EventEmitter {
     if (signIn) await signIn.cancelSignIn().catch(() => false);
   }
 
+
+  /** Leaving for another way in ("All options"): the last way's failure notice goes with it. */
+  private forgetFailedSignIn(): void {
+    if (this.state.currentStep !== 'AUTHENTICATE') return;
+    const failed = this.state.prerequisites.filter((p) => p.status === 'failed');
+    if (!this.state.lastError && failed.length === 0) return;
+    this.updateState({ lastError: undefined });
+    for (const p of failed) this.updatePrereq(p.name, { status: 'waiting', error: undefined });
+  }
 
   /** Clear errors, reset failed prerequisites to 'waiting', and re-run. */
   async retry(): Promise<void> {

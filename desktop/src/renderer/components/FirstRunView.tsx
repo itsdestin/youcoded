@@ -184,12 +184,13 @@ function AuthScreen({
       else if (antigravity === 'not-installed') void agyInstall.install().then((ok) => { if (ok) { offer.look(); gateAgyNotice(onAntigravity); } });
       else gateAgyNotice(onAntigravity);
     }
-    else if (w === 'local') setLocalOpen(true);
-    else setKeyOpen(true);
+    // Neither opens a sign-in, so an earlier one's failure notice is cleared here.
+    else if (w === 'local') { onCancel(); setLocalOpen(true); }
+    else { onCancel(); setKeyOpen(true); }
   };
   return (
     <div className="w-full flex flex-col gap-3">
-      <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} antigravityInstallHere={offer.installHere} onPick={pick} offline={offline} lastWay={lastWay} />
+      <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} antigravityInstallHere={offer.installHere} onPick={pick} offline={offline} lastWay={lastWay} onBack={() => { setLastWay(null); onCancel(); }} />
       {agyInstall.error !== null && <FieldError as="p" size="2xs" className="text-center">{`${AGY_INSTALL_FAILED} ${agyInstall.error}`.trim()}</FieldError>}
       <p className="text-sm text-fg-muted text-center">You can change this at any time.</p>
     </div>
@@ -199,7 +200,7 @@ function AuthScreen({
 
 /** A failed step: a plain sentence and Retry; the raw message (URLs, tool names) is folded
  *  under "Show details", never the headline. */
-function SetupStopped({ sentence, detail, busy, onRetry, onWithoutGit }: { sentence: string; detail: string; busy: boolean; onRetry: () => void; onWithoutGit?: () => void }) {
+function SetupStopped({ sentence, detail, plain, busy, onRetry, onWithoutGit }: { sentence: string; detail: string; /** `detail` is a sentence written for the person: shown, not folded. */ plain?: boolean; busy: boolean; onRetry: () => void; onWithoutGit?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <section className="brand-card w-full p-6 flex flex-col gap-5" role="alert">
@@ -210,16 +211,17 @@ function SetupStopped({ sentence, detail, busy, onRetry, onWithoutGit }: { sente
         <div className="min-w-0">
           <h2 className="brand-heading text-xl text-fg">Setup stopped</h2>
           <p className="text-sm text-fg-dim">{sentence}</p>
+          {plain && <p className="text-sm text-fg select-text break-words">{detail}</p>}
         </div>
       </div>
       <Button variant="primary" size="lg" className="brand-primary w-full" onClick={onRetry} disabled={busy}>
         {busy ? 'Trying again…' : 'Try again'}
       </Button>
       {onWithoutGit && <Button variant="secondary" size="lg" className="w-full -mt-2" onClick={onWithoutGit} disabled={busy}>Continue without Git</Button>}
-      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="self-center text-sm text-fg-muted hover:text-fg transition-colors">
+      {!plain && <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="self-center text-sm text-fg-muted hover:text-fg transition-colors">
         {open ? 'Hide details' : 'Show details'}
-      </button>
-      {open && <p className="w-full text-left text-xs text-fg-dim leading-relaxed select-text break-words bg-well rounded-lg p-3">{detail}</p>}
+      </button>}
+      {!plain && open && <p className="w-full text-left text-xs text-fg-dim leading-relaxed select-text break-words bg-well rounded-lg p-3">{detail}</p>}
     </section>
   );
 }
@@ -364,6 +366,25 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
             {/* No bar while setup is stopped, so nothing looks busy. */}
             {state && installing && !stopped && <ProgressBar percent={state.overallProgress} />}
 
+            {/* Above the sign-in choices, or the reason lands below the fold. Retry only when re-running the install
+                can help (canRetry), not for a refused key. */}
+            {stopped && state?.lastError && <SetupStopped
+              sentence={stoppedSentence(state)}
+              detail={state.lastError}
+              // ChatGPT is the one way that marks its own row failed, and its errors are whole sentences.
+              plain={state.prerequisites.some((p) => p.name === 'auth' && p.status === 'failed')}
+              busy={busy}
+              onRetry={handleRetry}
+              onWithoutGit={state.prerequisites.some((p) => p.name === 'git' && p.status === 'failed')
+                ? () => { void window.claude.firstRun.continueWithoutGit(); } : undefined}
+            />}
+            {/* An offline sign-in shows its notice in SignInChoices instead. */}
+            {state?.lastError && !stopped && !state.lastErrorOffline && (
+              <FieldError as="p" size="2xs" className="text-center max-w-md">
+                {state.lastError}
+              </FieldError>
+            )}
+
             {state?.currentStep === 'AUTHENTICATE' && (
               <AuthScreen
                 authMode={state.authMode}
@@ -377,22 +398,6 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
                 claudeInstalling={state.prerequisites.some((p) => p.name === 'claude' && p.status === 'installing')}
                 claudeInstall={state.claudeInstall}
               />
-            )}
-
-            {/* Retry only when re-running the install can help (canRetry), not for a refused key. */}
-            {stopped && state?.lastError && <SetupStopped
-              sentence={stoppedSentence(state)}
-              detail={state.lastError}
-              busy={busy}
-              onRetry={handleRetry}
-              onWithoutGit={state.prerequisites.some((p) => p.name === 'git' && p.status === 'failed')
-                ? () => { void window.claude.firstRun.continueWithoutGit(); } : undefined}
-            />}
-            {/* An offline sign-in shows its notice in SignInChoices instead. */}
-            {state?.lastError && !stopped && !state.lastErrorOffline && (
-              <FieldError as="p" size="2xs" className="text-center max-w-md">
-                {state.lastError}
-              </FieldError>
             )}
           </div>
         )}

@@ -100,3 +100,16 @@ describe('the next sign-in after a failed one', () => {
     expect(fr.getState().prerequisites.filter((p) => p.status === 'failed' && !(way === 'ChatGPT' && p.name === 'auth'))).toEqual([]);
   });
 });
+
+describe('leaving a failed sign-in for another way in', () => {
+  it('drops its notice and its failed row', async () => {
+    const fr = signInScreen();
+    (fr as any).updateState({ authMode: 'none', lastError: 'Sign-in timed out. Try again?' });
+    (fr as any).updatePrereq('auth', { status: 'failed', error: 'Timed out' });
+
+    await fr.cancelAuth();
+
+    expect(fr.getState().lastError).toBeUndefined();
+    expect(row(fr, 'auth').status).toBe('waiting');
+  });
+});
