@@ -7,6 +7,7 @@ import { render, screen, cleanup, fireEvent, act } from '@testing-library/react'
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { SkillProvider } from '../src/renderer/state/skill-context';
 import InputBar from '../src/renderer/components/InputBar';
+import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
 import { flushRecoveryDrafts } from '../src/renderer/state/draft-recovery';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
@@ -50,6 +51,21 @@ describe('dropping on the message box', () => {
     expect(fireEvent.dragOver(screen.getByText('conversation'), drag)).toBe(false);
     await act(async () => { fireEvent.drop(screen.getByText('conversation'), drag); });
     expect(screen.getByText('notes.md')).toBeInTheDocument();
+  });
+
+  // Some drag sources hand over a file that is not on disk; the computer app has no upload to fall back on.
+  it('on the computer says which dropped items could not be attached, and attaches the rest', async () => {
+    const said = vi.fn();
+    window.addEventListener(APP_NOTICE_EVENT, said);
+    dialog.pathForFile = (f: File) => (f.name === 'notes.md' ? '/home/u/notes.md' : '');
+    render(composer('drop-pathless'));
+    await act(async () => { fireEvent.drop(box(), fileDrag([new File(['x'], 'notes.md'), new File(['x'], 'picture.png')])); });
+    expect(screen.getByText('notes.md')).toBeInTheDocument();
+    expect(said.mock.calls.map((c) => (c[0] as CustomEvent).detail.message)).toEqual(["Couldn't attach picture.png."]);
+    said.mockClear();
+    await act(async () => { fireEvent.drop(box(), fileDrag([new File(['x'], 'a.png'), new File(['x'], 'b.png')])); });
+    expect(said.mock.calls.map((c) => (c[0] as CustomEvent).detail.message)).toEqual(["Couldn't attach 2 of the dropped items."]);
+    window.removeEventListener(APP_NOTICE_EVENT, said);
   });
 
   it('leaves dragged text to the text box', () => {
