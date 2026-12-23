@@ -34,6 +34,7 @@ import { currentSeal, type SealInfo } from './seal';
 const KIND_CTL_ENTRIES = 'ctl.entries';
 const KIND_CTL_SUM = 'ctl.sum';
 const KIND_CTL_HAVE = 'ctl.have';
+const URGENT_ENTRIES: ReadonlySet<string> = new Set(['takeover', 'released', 'seal', 'relation', 'talk-only', 'deleted', 'restored']);
 export const CONTROL_KINDS: ReadonlySet<string> = new Set([KIND_CTL_ENTRIES, KIND_CTL_SUM, KIND_CTL_HAVE]);
 /** The group every control frame travels in. Hashed so the relay, which sees group names, learns nothing about the set. */
 const controlGroup = (setId: Buffer, scope?: string): string => 'ctl.' + createHash('sha256').update('youcoded-mesh/v1/control-group\0').update(setId).update(scope ? `\0${scope}` : '').digest('hex').slice(0, 32);
@@ -55,8 +56,8 @@ export interface ControlStoreLike {
 /** The part of the link this service uses (the replicator's `ReplicatorLink` is the same shape). */
 interface ControlLink {
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; yields?: boolean; keep?: string }): boolean;
-  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer }): Promise<{ counter: number }>;
-  follow(group: string): void;
+  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; lane?: 'live' }): Promise<{ counter: number }>;
+  follow(group: string, news?: boolean): void;
 }
 export interface ControlFrame { group: string; header: { kind: string; from: Buffer }; body: unknown }
 export interface ControlLogOptions {
@@ -104,7 +105,7 @@ export class ControlLog {
   }
 
   /** Follow the control group and tell the peers what this device holds. Call once after the link is up. */
-  async start(): Promise<void> { this.#o.link.follow(this.#group); await this.announce(); }
+  async start(): Promise<void> { this.#o.link.follow(this.#group, !this.#o.scope?.name); await this.announce(); }
 
   // ---------------------------------------------------------------- making entries (the API the service and the host code call)
   claim(chat: string, a: { head: { segment: number; lines: number; hash: string }; ranHere?: boolean; combine?: { rule: number; lines: number; hash: string } }): Promise<SignedEntry> {
@@ -163,7 +164,8 @@ export class ControlLog {
       const seenAt = (await this.load(chat)).parsed.reduce((m, p) => (plausibleAt(p.entry.at, nowMs) ? Math.max(m, p.entry.at) : m), 0);
       const e = makeEntry(this.#o.identity, chat, n, heads, clampAt(keepAt && atHint !== undefined ? atHint : Math.max(atHint ?? nowMs, seenAt + 1), nowMs));
       await this.take(e);                                   // durable first
-      this.send(KIND_CTL_ENTRIES, { entries: [encodeEntry(e)] });   // then the others (a lost send is healed by the next sum exchange)
+      // WHY some go with what a person is waiting for: they are written when a chat changes hands or is removed by hand, and behind a first copy's thousands of names they would take minutes
+      this.send(KIND_CTL_ENTRIES, { entries: [encodeEntry(e)] }, undefined, undefined, URGENT_ENTRIES.has(n.kind) ? 'live' : undefined);   // then the others (a lost send is healed by the next sum exchange)
       return e;
     });
   }
@@ -221,8 +223,8 @@ export class ControlLog {
   }
 
   // ---------------------------------------------------------------- frames
-  private send(kind: string, body: CborValue, to?: Buffer, settled?: () => void): void {
-    this.#o.link.sendDurable({ group: this.#group, kind, body, ...(to ? { to } : {}) }).catch((e) => {
+  private send(kind: string, body: CborValue, to?: Buffer, settled?: () => void, lane?: 'live'): void {
+    this.#o.link.sendDurable({ group: this.#group, kind, body, ...(to ? { to } : {}), ...(lane ? { lane } : {}) }).catch((e) => {
       this.#o.log?.('control-send-failed', { kind, reason: e instanceof Error ? e.message.slice(0, 60) : 'error' });
     }).finally(() => settled?.());
   }

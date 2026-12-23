@@ -58,6 +58,7 @@ class World {
 class Dev {
   /** This device's wall clock; a test sets it far ahead or behind to stand for a wrong clock. */
   clock = 1_700_000_000_000;
+  lanes: Array<string | undefined> = [];
   store!: ChatStore; log!: ControlLog; offline = false; refusals: string[] = []; changed: string[] = [];
   readonly id: DeviceIdentity = generateIdentity();
   #group = '';
@@ -72,7 +73,7 @@ class Dev {
       link: {
         follow: (g) => { this.#group = g; },
         sendLive: (a) => { this.#group = a.group; this.w.queue.push({ from: this, to: a.to?.toString('hex'), kind: a.kind, body: a.body }); return true; },
-        sendDurable: async (a) => { this.#group = a.group; this.w.durable.push(a.kind); if (this.w.stuck) await new Promise(() => { /* never leaves */ }); this.w.queue.push({ from: this, to: a.to?.toString('hex'), kind: a.kind, body: a.body }); return { counter: 1 }; },
+        sendDurable: async (a) => { this.#group = a.group; this.w.durable.push(a.kind); this.lanes.push(a.lane); if (this.w.stuck) await new Promise(() => { /* never leaves */ }); this.w.queue.push({ from: this, to: a.to?.toString('hex'), kind: a.kind, body: a.body }); return { counter: 1 }; },
       },
     });
     await this.log.start();
@@ -82,6 +83,17 @@ class Dev {
 }
 
 describe('a change made on one device shows on another', () => {
+  it('an entry made when a chat changes hands leaves ahead of a first copy; a name or a summary waits its turn', async () => {
+    const w = new World(); const a = await w.add('A');
+    const claimed = await a.log.claim(CHAT, { head: HEAD }); await a.log.summary(CHAT, { lastLineAt: 5, lines: 4 }); await a.log.rename(CHAT, 'n');
+    a.lanes.length = 0;
+    await a.log.takeover(CHAT, { parent: [claimed.id.toString('hex')], segment: 0, atLines: HEAD.lines, atHash: HEAD.hash, reason: 'chip' });
+    expect(a.lanes).toEqual(['live']);
+    a.lanes.length = 0;
+    await a.log.rename(CHAT, 'm');
+    expect(a.lanes).toEqual([undefined]);
+  });
+
   it('rename and flag made on A show on B, and the fold fields are the same', async () => {
     const w = new World(); const a = await w.add('A'); const b = await w.add('B');
     await a.log.claim(CHAT, { head: HEAD, ranHere: true });

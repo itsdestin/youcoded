@@ -12,6 +12,8 @@ import type { AdvertisedState, WantBody } from './wire';
 /** The part of Link the replicator uses (a real Link satisfies it; so does a fake in a test). */
 import { reportFailure } from '../../report-failure';
 export interface ReplicatorLink {
+  /** Is this device reached directly (home network)? What goes to it then costs nothing of the relay's allowance, so it is not paced. */
+  directTo?(deviceHex: string): boolean;
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean;
   sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean }): Promise<{ counter: number }>;
   follow(group: string): void;

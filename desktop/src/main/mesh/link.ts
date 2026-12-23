@@ -277,7 +277,10 @@ export class Link {
     this.#outbox = [];
     await this.#persistChain;
   }
-  follow(group: string): void {
+  readonly #news = new Set<string>();
+  /** `news`: its fetches do not wait behind other traffic (SendBudget.tryNews). */
+  follow(group: string, news = false): void {
+    if (news) this.#news.add(group);
     if (!this.#cursors.has(group)) this.#cursors.set(group, 0);
   }
   /** Stop reading `group`: its read position, session position, waiting frames and half-handled frames are forgotten and the change is saved.
@@ -426,9 +429,10 @@ export class Link {
   }
   private pause(ms: number): Promise<void> { return new Promise((resolve) => this.later(resolve, ms)); }
   /** Wait until one more message fits under this device's share (bulk reads wait; nothing is dropped). */
-  private roomForMessage(): Promise<void> | undefined {
-    if (this.budget.tryMessage()) return undefined;                                         // (room now: no extra turn of the event loop)
-    return (async () => { do { if (this.#stopped) return; await this.pause(this.budget.retryInMs()); } while (!this.budget.tryMessage()); })();
+  private roomForMessage(group?: string): Promise<void> | undefined {
+    const room = (): boolean => (group !== undefined && this.#news.has(group) ? this.budget.tryNews() : this.budget.tryMessage());
+    if (room()) return undefined;                                         // (room now: no extra turn of the event loop)
+    return (async () => { do { if (this.#stopped) return; await this.pause(this.budget.retryInMs()); } while (!room()); })();
   }
   /** Send the outbox. ONE QUEUE PER DESTINATION AND GROUP (review F2): frames of one key go in order; a key the relay refuses (its holding switch is off and nobody else can take the frame)
    *  waits with a growing pause and does NOT hold up any other key. Any other trouble (the carrier is offline, no usable secret yet) still stops the whole pass, as before, and resumes on reconnect or kick(). */
@@ -444,6 +448,13 @@ export class Link {
         for (let k = 0; !head && k < TURNS.length; k++) { const lane = TURNS[(this.#turn + k) % TURNS.length]; head = this.#outbox.find((o) => o.lane === lane && free(o)); taken = k + 1; }
         if (!head) break;
         this.#turn = (this.#turn + taken) % TURNS.length;
+        // WHY paced (review 8, finding 1): the relay closes a connection over 300 messages in 10 s and refuses holds past 100; a hold waits for room under this device's share. Asked BEFORE sealing: a sealed
+        // frame goes first on every later pass, so a copy's frame sealed and then refused room would hold up a line just typed.
+        const metered = this.#o.carrier.metered?.() !== false;
+        if (metered && !this.budget.tryHold(head.lane === 'live')) {
+          if (head.lane !== 'live' && this.budget.hasUrgentRoom() && this.#outbox.some((o) => o.lane === 'live' && free(o))) { this.#turn = 0; continue; }
+          this.later(() => { void this.flush(); }, this.budget.retryInMs(true)); return;
+        }
         const done = (): void => { const i = this.#outbox.indexOf(head); if (i >= 0) this.#outbox.splice(i, 1); };
         try {
           if (!head.sealed) {
@@ -452,9 +463,6 @@ export class Link {
             const wire = this.#sender.seal({ secret, gen, group: head.group, kind: head.kind, body: head.body, to: head.to ?? null });
             head.sealed = { wire, counter: this.#sender.framesSealed - 1 };
           }
-          // WHY paced (review 8, finding 1): the relay closes a connection over 300 messages in 10 s and refuses holds past 100; a hold waits for room under this device's share
-          const metered = this.#o.carrier.metered?.() !== false;
-          if (metered && !this.budget.tryHold()) { this.later(() => { void this.flush(); }, this.budget.retryInMs(true)); return; }
           const r = await this.#o.carrier.hold(head.group, this.sessionHex, (head.holdN ??= ++this.#holdCounter), head.sealed.wire, head.line === true);
           if (r === 'stored') { if (metered) this.budget.spend(); this.#o.carrier.ring(head.group); }
           this.#retryTries = 0;
@@ -602,7 +610,7 @@ export class Link {
     await this.drainWaiting(group); // needs no connection: the frames are already here
     if (!this.#o.carrier.connected) return;
     for (;;) {
-      { const w = this.roomForMessage(); if (w) await w; }                                    // (a fetch is a message to the relay like any other; a reconnect with a thousand followed chats must not be a burst; waited for BEFORE the position is read)
+      { const w = this.roomForMessage(group); if (w) await w; }                               // (a fetch is a message to the relay like any other; a reconnect with a thousand followed chats must not be a burst; waited for BEFORE the position is read)
       if (this.#stopped) return;                                                              // (a link that was stopped while it waited for room fetches nothing: the next one owns the connection)
       const cursor = this.position(group);
       const res = await this.#o.carrier.fetchAfter(group, cursor);

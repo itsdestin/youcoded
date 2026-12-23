@@ -1,7 +1,7 @@
 // The send budget of one relay connection: bulk pieces stop strictly below the line chat work waits for, so chat always has room however long a copy runs.
 import { describe, expect, it } from 'vitest';
 import { SendBudget } from '../../src/main/mesh/send-budget';
-import { RELAY_ACK_MAX, RELAY_BULK_FLOOR, RELAY_BULK_MAX, RELAY_HOLD_FLOOR, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS } from '../../src/main/mesh/relay-limits';
+import { RELAY_ACK_MAX, RELAY_BULK_FLOOR, RELAY_BULK_MAX, RELAY_HOLD_FLOOR, RELAY_MAX_MESSAGES, RELAY_NEWS_FLOOR, RELAY_RATE_WINDOW_MS } from '../../src/main/mesh/relay-limits';
 
 describe('the bulk cap', () => {
   it('is exactly 120 messages per window, below the chat line (150) and well below the relay\'s 300', () => {
@@ -9,6 +9,13 @@ describe('the bulk cap', () => {
     expect(RELAY_BULK_MAX).toBe(120); expect(b.maxMessages).toBe(150); expect(RELAY_MAX_MESSAGES).toBe(300);
     let taken = 0; for (let i = 0; i < 1000; i++) if (b.tryBulk()) taken++;
     expect(taken).toBe(120); expect(b.hasBulkRoom()).toBe(false);
+  });
+  it('news of who has a chat still goes when the share is used up, a few per window, and the total stays under the relay\'s 300', () => {
+    let t = 0; const b = new SendBudget(() => t);
+    while (b.tryMessage());
+    let news = 0; for (let i = 0; i < 1000; i++) if (b.tryNews()) news++;
+    expect(news).toBe(RELAY_NEWS_FLOOR); expect(150 + RELAY_ACK_MAX + RELAY_NEWS_FLOOR).toBeLessThan(RELAY_MAX_MESSAGES);
+    t = RELAY_RATE_WINDOW_MS; expect(b.tryNews()).toBe(true);
   });
   it('with bulk at its cap, chat still gets exactly the room between the cap and the chat line; never-refused traffic still goes and the total stays under the relay\'s 300', () => {
     let t = 0; const b = new SendBudget(() => t);

@@ -294,3 +294,18 @@ describe('a damaged answer from a copy that is no longer the current one', () =>
     expect(world.devs.B.rep.counters()['retire-skipped-stale-copy'] ?? 0).toBeGreaterThanOrEqual(1);
   }, 300_000);
 });
+
+describe('a device reached directly on the home network', () => {
+  it('is sent many chats without the pacing that protects the relay allowance', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
+    for (const n of ['A', 'B']) world.devs[n].link.directTo = () => true;
+    await down(world, 'B');
+    for (let i = 0; i < 60; i++) { const V = wireId(`d${i}`); await world.create('A', V, { chatId: `synthetic:d-${i}` }); await world.append('A', V, lineSet(3, `d${i}-`)); }
+    await world.restart('B'); world.devs.B.link.directTo = () => true;
+    await world.elapse(60_000, 5_000, true);
+    for (const c of [world.devs.A.rep.counters(), world.devs.B.rep.counters()]) {
+      for (const k of ['want-paced', 'serve-asker-paced', 'answer-delayed']) expect(c[k], k).toBeUndefined();
+    }
+    for (let i = 0; i < 60; i += 7) expect((await world.readAll('B', wireId(`d${i}`))).length, `chat ${i}`).toBe(3);
+  }, 600_000);
+});
