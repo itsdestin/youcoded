@@ -645,7 +645,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   }, [dirty]);
 
   // Tells the host header so it can swap pencil and save/cancel.
-  // Text files only: a picture or PDF never has a copy. Office files have their own history, and during
+  // Text files only. A PDF the assistant remade has a copy, offered only once the file is gone. Office files have their own history, and during
   // an edit a restore would fight the draft.
   const textFile = !office && !rendersFromBytesOnly(artifact.path) && !contentInfo?.binary;
   useEffect(() => {

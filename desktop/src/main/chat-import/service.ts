@@ -53,8 +53,8 @@ export async function startImport(
     if (running !== job) return;
     running = null;
     if (result.ok === false) log('WARN', 'ChatImport', 'import failed', { error: result.error, detail: result.detail });
-    // Listed as soon as anything is in it, even if the person stopped part way.
-    else if (!dryRun && (result.imported > 0 || !result.cancelled)) {
+    // Listed as soon as anything is in it, even if the person stopped part way or a later part failed.
+    if (!dryRun && ((result.ok && !result.cancelled) || (result.imported ?? 0) > 0)) {
       try { (options.register ?? ((f) => { addFolder(f, IMPORTED_CHATS_FOLDER); }))(folder); }
       catch (e) { log('WARN', 'ChatImport', 'could not list the folder', { error: String(e) }); }
     }
