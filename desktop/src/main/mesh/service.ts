@@ -1839,7 +1839,15 @@ export class MeshService {
     const at = this.#files?.projectAt(folder);
     if (!at) return null;
     await this.#files!.large.refresh(at.o.projectId);
-    return this.#files!.large.rows(at.o.projectId);
+    const rows = this.#files!.large.rows(at.o.projectId);
+    const from = this.#onlyOtherDeviceOff();
+    return from ? rows.map((r) => (r.state === 'cant-now' ? { ...r, from } : r)) : rows;
+  }
+  /** WHY only with exactly one other device: nothing says which of several holds a file, and a screen must not name the wrong one. */
+  #onlyOtherDeviceOff(): string | null {
+    const others = this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId));
+    const on = (this.#pathCarrier ?? this.#base)?.peersOn?.();
+    return others.length === 1 && on && !on.includes(toHex(others[0]!.deviceId)) ? others[0]!.name : null;
   }
   /** The synced project that holds `file`, with its files that are not here and, for a file inside it, that file's path in the project. */
   async missingAt(file: string): Promise<{ folder: string; rel: string | null; rows: LargeRow[] } | null> {

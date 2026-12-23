@@ -12,6 +12,7 @@ import { findBestMatch, buildArtifactifyArgs } from '../components/filepath-matc
 import { describeReadError } from '../components/artifact-views/read-error-copy';
 import { isWatchedChat } from '../state/watch-state';
 import { getCapabilities } from '../platform';
+import { hasProjectFiles, inFolder, lookUpProjectFile } from '../components/mesh/project-files';
 import { originalFileName } from '../../shared/upload-name';
 import { plainMessage } from '../utils/ipc-error';
 import { attachedFile, showAttachedFile, type AttachedFile } from '../state/attached-file-store';
@@ -284,6 +285,15 @@ export async function openFilepath(
           : again.kind === 'failed' && again.detail ? `Couldn’t open ${name}: ${again.detail}` : `Couldn’t open ${name}.`);
       }
     };
+
+    // A large file of this project that is not on this device yet: its screen offers the download.
+    const away = hasProjectFiles() ? await lookUpProjectFile(folder, path) : undefined;
+    if (!isCurrent()) return;
+    if (away && !away.hasOld) {
+      const rel = inFolder(folder, path)!;
+      show({ id: rel, path: rel, kind: 'internal', absolutePath: null, lastModified: '', status: 'active', versions: [], comments: [], tags: [], discovered: true } as ArtifactRecord);
+      return;
+    }
 
     try {
       // 2. Ask the host about THIS path, rather than downloading the whole project list (large over

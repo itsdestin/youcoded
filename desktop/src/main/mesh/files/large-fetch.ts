@@ -14,10 +14,10 @@ import { reportFailure } from '../../report-failure';
 
 /** What a file that is not here shows. `not-here` can be asked for; `cant-now` (no device that has it is on, or it stopped part-way) continues by itself. */
 type LargeState = 'not-here' | 'downloading' | 'cant-now' | 'no-room';
-export interface LargeRow { path: string; size: number; state: LargeState; /** bytes here so far */ done: number; /** an older version of the file is here and still opens */ hasOld: boolean; /** with `no-room`: bytes still needed */ need?: number }
+export interface LargeRow { path: string; size: number; state: LargeState; /** bytes here so far */ done: number; /** an older version of the file is here and still opens */ hasOld: boolean; /** with `no-room`: bytes still needed */ need?: number; /** with `no-room`: free bytes on the disk */ free?: number }
 
 /** `stopped`: a person said stop; it stays so until asked for, on computers too. `again`: a failed one is due another try (what it shows changes only when it gets somewhere). */
-interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; stopped: boolean; state: LargeState; done: number; need?: number; blocked: boolean; again?: boolean }
+interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; stopped: boolean; state: LargeState; done: number; need?: number; free?: number; blocked: boolean; again?: boolean }
 interface Active { item: Item; peer: string; asked: Map<number, number>; got: Map<number, Buffer>; wake: () => void; gone: boolean }
 
 export interface LargeOptions {
@@ -118,7 +118,7 @@ export class LargeTransfers {
     for (const it of this.items.values()) {
       if (it.project !== projectId) continue;
       const state: LargeState = it.state === 'not-here' && !it.stopped && (this.o.auto || it.tapped) ? 'downloading' : it.state;
-      for (const p of it.paths) rows.push({ path: p, size: it.size, state, done: it.done, hasOld: it.hasOld, ...(it.need !== undefined ? { need: it.need } : {}) });
+      for (const p of it.paths) rows.push({ path: p, size: it.size, state, done: it.done, hasOld: it.hasOld, ...(it.need !== undefined ? { need: it.need, free: it.free } : {}) });
     }
     return rows.sort((a, b) => (a.path < b.path ? -1 : 1));
   }
@@ -175,10 +175,10 @@ export class LargeTransfers {
       if (await p.largeCopyHere(it.sha, part)) have = it.size;
       else {
         const free = await (this.o.freeBytes ?? freeBytesNear)(p.largeDir);
-        if (free < it.size - have + SPARE_BYTES) { it.state = 'no-room'; it.need = it.size - have + SPARE_BYTES - free; return; }
+        if (free < it.size - have + SPARE_BYTES) { it.state = 'no-room'; it.need = it.size - have + SPARE_BYTES - free; it.free = free; return; }
         // room was found: a row that said otherwise is downloading again
         if (it.state === 'no-room') it.state = 'downloading';
-        delete it.need;
+        delete it.need; delete it.free;
         await (await fs.promises.open(part, 'a')).close();
         await fs.promises.truncate(part, have); it.done = have;
         for (const peer of this.o.peers()) { have = await this.pull(it, peer, part, have); if (have === it.size || this.stopped) break; }

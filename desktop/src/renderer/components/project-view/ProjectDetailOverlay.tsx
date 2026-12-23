@@ -43,7 +43,8 @@ export function ProjectDetailOverlay({ title, onClose, tools, meta, children }: 
           <span className="text-base font-semibold text-fg truncate min-w-0 flex-1">{title}</span>
           {/* order: ✕ stays on the title line when narrow; sm+ reads title · tools · close. */}
           <CloseButton className="order-1 sm:order-3 ml-1 shrink-0" onClick={onClose} title="Close" />
-          <div className="order-2 flex flex-wrap items-center justify-end gap-1.5">
+          {/* On a phone the tools take their own line, so ✕ is always at the far right. */}
+          <div className="order-2 flex flex-wrap items-center justify-end gap-1.5 max-sm:basis-full max-sm:empty:hidden">
             {tools}
           </div>
         </header>

@@ -355,7 +355,13 @@ export interface MeshRemovePreview {
 export type MeshRemoveResult = { ok: true; removed: string[]; pending: string[] } | { ok: false; failure: MeshFailure; removed: string[]; pending: string[]; notRemoved: string[] };
 
 /** A large file that is not (wholly) on this device. `not-here` can be asked for; `downloading` (waiting its turn is the same, at the `done` it has); `cant-now` (no device that has it is on, or it stopped part-way: it continues by itself); `no-room` (`need` bytes more). With `hasOld` an older version is here and still opens. */
-interface MeshProjectFile { path: string; size: number; state: 'not-here' | 'downloading' | 'cant-now' | 'no-room'; done: number; hasOld: boolean; need?: number }
+export interface MeshProjectFile {
+  path: string; size: number; state: 'not-here' | 'downloading' | 'cant-now' | 'no-room'; done: number; hasOld: boolean; need?: number;
+  /** With `cant-now`: the one other device, when it is off. Absent when the reason is not known to be that. */
+  from?: string;
+  /** With `no-room`: free space on this device. */
+  free?: number;
+}
 export type MeshProjectFilesResult = { ok: true; files: MeshProjectFile[] } | { ok: false; failure: { reason: 'off' | 'not-synced' | 'error' } };
 
 export interface MeshChannelTypes {

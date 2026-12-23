@@ -1,5 +1,7 @@
 // One row of the drawer's file list, and how a file's name, size and history read.
 import React from 'react';
+import { bigLine, BigEnd } from '../mesh/BigFile';
+import { useProjectFile } from '../mesh/project-files';
 import type { ArtifactRecord, VersionEvent } from '../../../shared/artifacts/types';
 import { formatRelativeTime } from '../../utils/format-time';
 import { CloseButton, Tooltip } from '../ui';
@@ -31,6 +33,7 @@ function ArtifactListItemImpl({ artifact, projectRoot, isActive, isDeleted, sess
   // `onRemove={discovered ? undefined : …}` made) rather than as a separate
   // prop, so every prop this component takes stays either data or the one
   // shared stable handler — exactly what the memo below needs.
+  const meshFile = useProjectFile(projectRoot, artifact.kind === 'internal' ? artifact.path : null);
   const canRemove = !(artifact as any).discovered;
 
   return (
@@ -53,8 +56,9 @@ function ArtifactListItemImpl({ artifact, projectRoot, isActive, isDeleted, sess
           <ArtifactThumbnail artifact={artifact} projectPath={projectRoot} className="shrink-0 rounded border border-edge-dim w-21 h-12" bgClass="bg-canvas" />
           <div className="min-w-0 flex-1 flex flex-col justify-center gap-1">
             <span className={`font-medium text-xs truncate ${isDeleted ? 'line-through' : ''}`}>{fileName}</span>
-            <div className="text-3xs text-fg-muted">{statusWord} · {relTime}</div>
+            <div className="text-3xs text-fg-muted">{(meshFile && !meshFile.hasOld && bigLine(meshFile)) || <>{statusWord} · {relTime}</>}</div>
           </div>
+          {meshFile && <BigEnd file={meshFile} folder={projectRoot} />}
         </div>
       </button>
       </Tooltip>

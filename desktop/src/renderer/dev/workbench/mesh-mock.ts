@@ -7,7 +7,7 @@ import { setChatStuck } from '../../state/chat-stuck';
 import { meshChatsContinue, meshChatsFacts, meshChatsVariant } from './mesh-chats';
 import { applyWatchState } from '../../state/watch-state';
 import { noteNotSent } from '../../state/watch-not-sent';
-import type { MeshFetchEvent, MeshFetchFacts, MeshFetchFailure, MeshAck, MeshBridge, MeshMoveFacts, MeshContinueResult, MeshDeviceRow, MeshHosting, MeshJoining, MeshNotice, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
+import type { MeshProjectFile, MeshFetchEvent, MeshFetchFacts, MeshFetchFailure, MeshAck, MeshBridge, MeshMoveFacts, MeshContinueResult, MeshDeviceRow, MeshHosting, MeshJoining, MeshNotice, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 
 const NOW = Date.now();
 const H = 3_600_000;
@@ -179,9 +179,17 @@ export function createMeshMock(variant: string | null): MeshBridge {
   const set = (m: Partial<MeshState>): void => { s = { ...s, ...m }; };
   const all = (): MeshDeviceRow[] => s.devices ?? [];
   const previews = new Map<string, Set<string>>();
+  // `?bigfile=get|coming|waiting|full` = one large file of the project that is not on this device yet
+  const big = new URLSearchParams(search).get('bigfile');
+  const bigRow = (state: MeshProjectFile['state'], done = 0): MeshProjectFile => ({ path: new URLSearchParams(search).get('bigpath') ?? 'survey-scans.pdf', size: 48_000_000, state, done, hasOld: false, ...(state === 'cant-now' ? { from: 'Desktop' } : {}), ...(state === 'no-room' ? { need: 28_000_000, free: 20_000_000 } : {}) });
+  let bigNow = big ? bigRow(({ get: 'not-here', coming: 'downloading', waiting: 'cant-now', full: 'no-room' } as const)[big as 'get'] ?? 'not-here', big === 'coming' ? 30_000_000 : 0) : null;
   let pending = noticesFor(variant);
   return {
     state: async () => s,
+    projectFiles: async () => ({ ok: true as const, files: bigNow ? [bigNow] : [] }),
+    // WHY a fixed picture for `get`: a screen that opens the file must still show the arrow
+    getProjectFile: async () => { if (bigNow && big !== 'get') bigNow = bigRow('downloading', bigNow.done); return { ok: !!bigNow }; },
+    stopProjectFile: async () => { if (bigNow) bigNow = bigRow('not-here', bigNow.done); return { ok: !!bigNow }; },
     addOpen: async () => {
       if (flow) {
         set({ hosting: hosting('waiting') });
