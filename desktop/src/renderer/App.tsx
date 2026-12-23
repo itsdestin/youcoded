@@ -2505,7 +2505,7 @@ function AppInner() {
                           setWelcomeFormOpen(true);
                         });
                       }, gateAgyNotice)}
-                      disabled={welcomeForm.nb.nativeCreateBlocked}
+                      disabled={welcomeForm.createBlocked}
                       variant={welcomeForm.willSkip ? 'danger' : 'primary'}
                       size="lg"
                       className="flex-1 py-1.5"
