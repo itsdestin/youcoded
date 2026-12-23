@@ -618,8 +618,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   // Apply the theme to the DOM.
   useEffect(() => {
-    // A remote client gets colours and shape but no background: the files live on the
-    // computer that owns the theme. Dropping `background` also turns glass off.
+    // A screen that cannot load the theme's pictures (an older computer) gets colours and
+    // shape but no background. Dropping `background` also turns glass off.
     applyThemeToDom(
       !getCapabilities().themePictures ? { ...activeTheme, background: undefined } : activeTheme,
       reducedEffects,

@@ -179,11 +179,11 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['dialog:', 'clipboard:save-image'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone app picks files its own way (file:upload). The phone-app cell is a guess.' },
   { id: 'theme-pictures', name: 'Wallpapers and pictures that belong to a theme', group: 'Windows and desktop extras',
-    channels: [], apis: [], capability: 'themePictures', doors: { computer: 'works', phoneApp: 'works', remote: 'not-yet' }, whenNotWorking: 'gone', verified: true,
-    note: 'A browser cannot load a theme\'s picture files from the computer yet.' },
+    channels: [], apis: [], capability: 'themePictures', doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: true,
+    note: 'A paired screen loads them from the computer over its own link (remote-theme-files.ts).' },
   { id: 'animated-mascots', name: 'Animated theme mascots', group: 'Windows and desktop extras',
-    channels: [], apis: [], capability: 'themeRigs', doors: { computer: 'works', phoneApp: 'not-yet', remote: 'not-yet' }, whenNotWorking: 'gone', verified: true,
-    note: 'They load their pieces while drawing, which neither a browser nor the phone app can do yet.' },
+    channels: [], apis: [], capability: 'themeRigs', doors: { computer: 'works', phoneApp: 'not-yet', remote: 'works' }, whenNotWorking: 'gone', verified: true,
+    note: 'A browser draws them; the phone app, on its own or paired, shows the flat picture.' },
 
   // ── Setup and settings ────────────────────────────────────────────────────────────────────────────────────────────
   { id: 'remote-access-setup', name: 'Set up remote access (password, devices, Tailscale)', group: 'Setup and settings',

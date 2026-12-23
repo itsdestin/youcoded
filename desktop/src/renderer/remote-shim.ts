@@ -30,6 +30,7 @@ import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has run (remote-timings.ts)
 import { announce } from './utils/announce';
 import { openTab } from './utils/open-tab';
+import { setThemeFilesBase } from './themes/theme-file-address';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
@@ -1102,8 +1103,11 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           const bridge = window.claude;
           if (bridge) {
             bridge.capabilities = normalizeCapabilities(msg.capabilities);
+            // The Android app's page is on another address than the computer, where a mascot's drawing cannot be fetched.
+            if (targetUrl) bridge.capabilities.themeRigs = false;
             bridge.protocolVersion = normalizeProtocolVersion(msg.protocolVersion);
           }
+          setThemeFilesBase(typeof msg.themeFiles === 'string' && msg.themeFiles.startsWith('/theme-files/') ? absoluteHostUrl(msg.themeFiles) : null);
           // Read by App through `remote.focus`.
           hostFocusSessionId = typeof msg.focus?.sessionId === 'string' ? msg.focus.sessionId : null;
           reconnectDelay = 1000;

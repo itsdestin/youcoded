@@ -371,13 +371,12 @@ const VARIANT_POSE: Record<MascotVariant, PoseName> = {
 export function ThemeMascot({ variant, fallback: Fallback, className = 'w-6 h-6', scene = false, small = true }: ThemeMascotProps) {
   const { theme, activeTheme, reducedEffects } = useTheme();
   const overrideSrc = useThemeMascot(variant);
-  // Rigs fetch theme-asset:// URLs, so only the computer's own window can draw
-  // them (`themeRigs`); elsewhere the flat image is used.
+  // Where a rig's drawing cannot be fetched (`themeRigs`), the flat image is used.
   const desktop = getCapabilities().themeRigs;
   const rigSrc = desktop ? activeTheme?.mascot?.rig ?? null : null;
   const companions = scene && desktop ? activeTheme?.companions ?? [] : [];
   // A picture this page can't load shows the default mascot, not a broken image.
-  // A remote browser can't load theme-asset://; Android can. Keyed on the address.
+  // A browser paired to an older computer gets theme-asset:// addresses, which it can't load. Keyed on the address.
   const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
   const unreachable = !!overrideSrc && overrideSrc.startsWith('theme-asset://') && isRemoteMode() && !isAndroid();
   const pictureCanLoad = !unreachable && failedSrc !== overrideSrc;

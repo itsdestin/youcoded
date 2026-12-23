@@ -163,6 +163,18 @@ export class RemoteDeviceStore {
     return { ok: true, device };
   }
 
+  /** What a device's theme-picture links carry. Made from its stored key, so it survives a restart and a new key ends it. */
+  themeToken(deviceId: string): string | null {
+    const device = this.devices.get(deviceId);
+    if (!device || device.revokedAt !== null) return null;
+    return crypto.createHmac('sha256', device.secretHash).update('theme-files').digest('base64url');
+  }
+
+  isThemeToken(token: string): boolean {
+    for (const id of this.devices.keys()) if (this.themeToken(id) === token) return true;
+    return false;
+  }
+
   /** Unpair. The record is KEPT so revocation survives a restart and the device is told why. */
   revoke(deviceId: string, now = Date.now()): boolean {
     const device = this.devices.get(deviceId);

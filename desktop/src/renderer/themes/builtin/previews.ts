@@ -6,6 +6,7 @@ import light from './previews/light.png';
 import creme from './previews/creme.png';
 import youcoded from './previews/youcoded.png';
 import youcodedNight from './previews/youcoded-night.png';
+import { loadableThemeAddress } from '../theme-file-address';
 import type { LoadedTheme } from '../theme-types';
 
 const BUILTIN_PREVIEWS: Record<string, string> = { midnight, dark, light, creme, youcoded, 'youcoded-night': youcodedNight };
@@ -14,5 +15,5 @@ const BUILTIN_PREVIEWS: Record<string, string> = { midnight, dark, light, creme,
 export function themePreviewSrc(theme: Pick<LoadedTheme, 'slug' | 'source'>): string | null {
   if (theme.source === 'youcoded-core') return BUILTIN_PREVIEWS[theme.slug] ?? null;
   // Community and user themes keep preview.png beside the manifest; a 404 falls back to the gradient.
-  return `theme-asset://${theme.slug}/preview.png`;
+  return loadableThemeAddress(`theme-asset://${theme.slug}/preview.png`);
 }
