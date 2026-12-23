@@ -1664,9 +1664,8 @@ async function pickAndUploadFiles(onUploading?: () => void): Promise<string[]> {
       resolve(input.files);
       document.body.removeChild(input);
     });
-    // WHY the browser's own 'cancel' event (2026-12-22): the old code guessed "cancelled" 300 ms after the page got focus
-    // back, but a browser may report the chosen file later than that (a big photo, a slow system picker), and the file was
-    // then dropped without a word.
+    // WHY the browser's own 'cancel' event and not a focus timer: a browser may report the chosen file well after the
+    // page has focus again (a big photo, a slow system picker), and a guess drops it without a word.
     input.addEventListener('cancel', () => {
       resolve(null);
       input.remove();
@@ -1956,8 +1955,8 @@ export function installShim(): void {
       },
     },
     dialog: {
-      // WHY `|| !isAndroidAppPage()` (2026-12-22): a browser opened straight on the computer's address never has a targetUrl,
-      // so Attach asked the COMPUTER to open its own picker, was refused, and the button did nothing.
+      // WHY `|| !isAndroidAppPage()`: a browser opened straight on the computer's address never has a targetUrl,
+      // and must not ask the computer to open its own picker (refused).
       openFile: (onUploading?: () => void) => (targetUrl || !isAndroidAppPage())
         ? pickAndUploadFiles(onUploading)                   // Remote — pick on device, upload to desktop
         // The phone's backend has no screen (its dialog always cancels); the app owns the system picker.
