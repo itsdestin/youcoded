@@ -66,12 +66,12 @@ const contextOf = (s: SessionChatState) => s.sessionContext;
 
 /** Installed skills plus this chat's `.claude/skills`, which run as /name. */
 function withProjectSkills(installed: SkillEntry[], inChat: SessionContextSkill[] | null | undefined): SkillEntry[] {
-  const known = new Set(installed.map((s) => s.id));
-  const own = (inChat ?? []).filter((s) => s.scope === 'project' && !known.has(s.id)).map((s): SkillEntry => ({
+  const own = (inChat ?? []).filter((s) => s.scope === 'project').map((s): SkillEntry => ({
     id: s.id, displayName: s.label.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' '), description: s.description ?? '',
     category: 'other', prompt: `/${s.id}`, source: 'project', type: 'plugin', visibility: 'private',
   }));
-  return own.length ? [...own, ...installed] : installed;
+  // A project skill replaces an installed one of the same name: it is what /name runs here.
+  return own.length ? [...own, ...installed.filter((s) => !own.some((o) => o.id === s.id))] : installed;
 }
 
 function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectCommand, provider, sessionId, onClose, onOpenManager, onOpenMarketplace, onOpenLibrary, onOpenMarketplaceDetail }: Props) {
