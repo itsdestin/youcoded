@@ -33,6 +33,8 @@ const STOP_AGAIN = 'If Claude is still working, press Stop again.';
 /** Every unconfirmed Stop. */
 export const STOP_UNSURE = cantTell('Stop went through', STOP_AGAIN);
 export const STOP_REFUSED = didntGoThrough('Stop', 'Press it again.');
+/** A press that must not wait for the connection to come back. */
+export const NOT_CONNECTED = 'Not connected — try again when you reconnect.';
 /** Offline changes what you do: reconnect first. */
 export const STOP_OFFLINE = "Stop wasn't sent: you're offline. Press it again once you reconnect.";
 
@@ -47,6 +49,7 @@ export const modelSwitchFailedAgain = (model: string): string => `Couldn't switc
 export const commandNotInNativeChat = (command: string): string => `${command} isn't available in YouCoded-runtime sessions yet.`;
 export const commandNeedsEmptyBox = (command: string): string => `Send or clear your message first, then choose ${command}.`;
 export const SKILL_CANT_START_NATIVE = "That skill can't be started from here in a YouCoded-runtime session yet.";
+export const SKILL_CANT_START = "That skill can't be started from here in this chat yet.";
 const WAIT_OR_STOP = 'Stop the current turn (or wait for it to finish) and try again.';
 /** `doing` is "compact", "clear" or "start a skill". */
 export const busyWith = (doing: string): string => `Can't ${doing} while your assistant is still working. ${WAIT_OR_STOP}`;
@@ -125,3 +128,5 @@ export const HANDOFF_TAKEOVER_FAILED = "Couldn't take over from your other compu
 export const attachmentsLeftOut = (command: string): string => `Attachments were left out of ${command}.`;
 /** /copy with nothing to copy. */
 export const NO_REPLY_TO_COPY = "There's no reply to copy yet.";
+/** YouCoded's engine: the chat's model takes no tools. */
+export const NO_TOOLS_NOTICE = "This model can chat, but it can't work with files or run things.";

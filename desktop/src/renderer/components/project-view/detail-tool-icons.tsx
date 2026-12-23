@@ -74,6 +74,16 @@ export const ExternalLinkIcon = ({ size }: { size?: number }) => (
   </Svg>
 );
 
+// "Share": the phone app's way out for its own files.
+export const ShareFileIcon = ({ size }: { size?: number }) => (
+  <Svg size={size}>
+    <circle cx="18" cy="5" r="3" />
+    <circle cx="6" cy="12" r="3" />
+    <circle cx="18" cy="19" r="3" />
+    <path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4" />
+  </Svg>
+);
+
 // "Download": a phone cannot open or reveal a file on another computer.
 export const DownloadIcon = ({ size }: { size?: number }) => (
   <Svg size={size}>

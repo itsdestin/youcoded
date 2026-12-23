@@ -1,6 +1,6 @@
 // Restart to update: the order of steps (design §4 "Restart to update", rev 4 F1/F6/F7).
 import { describe, expect, it, vi } from 'vitest';
-import { createRestartToUpdate, type RestartDeps } from '../src/main/update-restart';
+import { createRestartToUpdate, createRestartNow, type RestartDeps } from '../src/main/update-restart';
 
 type Plan = Awaited<ReturnType<ReturnType<RestartDeps['service']>['planRestart']>>;
 
@@ -35,7 +35,13 @@ describe('Restart to update', () => {
   it('counts the chats of every window and asks once', async () => {
     const t = setup({ sessions: ['a', 'b', 'c'] });
     await t.restart();
-    expect(t.deps.ask).toHaveBeenCalledWith(3);
+    expect(t.deps.ask).toHaveBeenCalledWith(3, undefined);
+  });
+
+  it('asks in the window whose button was pressed', async () => {
+    const t = setup({ sessions: ['a'] });
+    await t.restart(7);
+    expect(t.deps.ask).toHaveBeenCalledWith(1, 7);
   });
 
   it('Cancel on the prompt: nothing quits and the popup is told {restarting:false}', async () => {
@@ -89,6 +95,16 @@ describe('Restart to update', () => {
     expect(t.deps.quitForUpdate).toHaveBeenCalledWith([], false);
   });
 
+  // Unsaved files can hold the quit after the package is in: installing again would answer "already running".
+  it('Linux package already installed: a second press only restarts', async () => {
+    const t = setup({ plan: { kind: 'linux-package' } });
+    await t.restart();
+    expect(await t.restart()).toEqual({ restarting: true });
+    expect(t.svc.launchInteractive).toHaveBeenCalledTimes(1);
+    expect(t.deps.quitForUpdate).toHaveBeenLastCalledWith([], false);
+    expect(t.deps.quitForUpdate).toHaveBeenCalledTimes(2);
+  });
+
   it('a cancelled administrator prompt keeps the app running with the installer\'s own error', async () => {
     const t = setup({ plan: { kind: 'linux-package' }, launch: { success: false, error: 'install-cancelled' } });
     await expect(t.restart()).rejects.toMatchObject({ code: 'install-cancelled' });
@@ -128,5 +144,47 @@ describe('Restart to update', () => {
     const t = setup(); t.state.shutdown = true;
     expect(await t.restart()).toEqual({ restarting: false });
     expect(t.svc.planRestart).not.toHaveBeenCalled();
+  });
+});
+
+// "Restart now" after a setting that needs one: it ends every chat, so it asks like the other two ways out.
+describe('Restart now', () => {
+  const run = (o: { sessions?: string[]; answer?: { close: boolean; reopen?: boolean } } = {}) => {
+    const deps = {
+      allSessionIds: () => o.sessions ?? [],
+      ask: vi.fn(async (_n: number) => o.answer ?? { close: true, reopen: true }),
+      shuttingDown: () => false,
+      restart: vi.fn(),
+    };
+    return { deps, restartNow: createRestartNow(deps) };
+  };
+
+  it('restarts straight away when no chat is open', async () => {
+    const t = run();
+    await t.restartNow();
+    expect(t.deps.ask).not.toHaveBeenCalled();
+    expect(t.deps.restart).toHaveBeenCalledWith([]);
+  });
+
+  it('asks while chats are open, and Cancel restarts nothing', async () => {
+    const t = run({ sessions: ['a', 'b'], answer: { close: false } });
+    await t.restartNow();
+    expect(t.deps.ask).toHaveBeenCalledWith(2, undefined);
+    expect(t.deps.restart).not.toHaveBeenCalled();
+  });
+
+  it('asks in the window that pressed it', async () => {
+    const t = run({ sessions: ['a'] });
+    await t.restartNow(7);
+    expect(t.deps.ask).toHaveBeenCalledWith(1, 7);
+  });
+
+  it('honours the answer about resuming them next launch', async () => {
+    const no = run({ sessions: ['a'], answer: { close: true, reopen: false } });
+    await no.restartNow();
+    expect(no.deps.restart).toHaveBeenCalledWith(['a']);
+    const yes = run({ sessions: ['a'], answer: { close: true, reopen: true } });
+    await yes.restartNow();
+    expect(yes.deps.restart).toHaveBeenCalledWith([]);
   });
 });

@@ -24,7 +24,8 @@ it('adding once shows the provider below, without a second click or a reopen', a
     capabilities: {},
     native: { supported: true },
     providers: { list: vi.fn(async () => [...rows]), upsert, test: vi.fn(async () => ({ ok: true, message: 'Connected.' })) },
-    models: { detectEndpoints: vi.fn(async () => [{ kind: 'ollama', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', modelCount: 2, alreadyAdded: false }]) },
+    // As main answers: added when a saved provider has this address.
+    models: { detectEndpoints: vi.fn(async () => [{ kind: 'ollama', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', modelCount: 2, alreadyAdded: rows.length > 0 }]) },
   };
   render(<LocalModelsBlock />);
   fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
@@ -37,4 +38,28 @@ it('adding once shows the provider below, without a second click or a reopen', a
   expect(await screen.findByText('Added — manage it below.')).toBeInTheDocument();
   expect(await screen.findByRole('button', { name: 'Remove' })).toBeInTheDocument();
   expect(invalidate).toHaveBeenCalled();
+  // Removed below: detecting again offers it again.
+  rows.length = 0;
+  fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
+  expect(await screen.findByRole('button', { name: 'Add as endpoint' })).toBeEnabled();
+  expect(screen.queryByText('Added — manage it below.')).toBeNull();
+});
+
+it('a failed re-check after adding keeps the row, marked added', async () => {
+  const detectEndpoints = vi.fn()
+    .mockResolvedValueOnce([{ kind: 'ollama', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', modelCount: 2, alreadyAdded: false }])
+    .mockRejectedValue(new Error('gone'));
+  (window as any).claude = {
+    capabilities: {},
+    native: { supported: true },
+    providers: { list: vi.fn(async () => []), upsert: vi.fn(async () => 'o'), test: vi.fn() },
+    models: { detectEndpoints },
+  };
+  render(<LocalModelsBlock />);
+  fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add as endpoint' }));
+  expect(await screen.findByText('Added — manage it below.')).toBeInTheDocument();
+  await vi.waitFor(() => expect(detectEndpoints).toHaveBeenCalledTimes(2));
+  expect(screen.queryByText('No other local model apps found running.')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Add as endpoint' })).toBeNull();
 });

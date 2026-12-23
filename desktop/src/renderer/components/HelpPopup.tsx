@@ -113,7 +113,7 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
             <SettingRow
               icon={<ClipboardListIcon />}
               title="Roadmap"
-              description="See what's planned on GitHub"
+              description="See what's planned"
               // Stays open behind the browser.
               onClick={() => { openUrl(ROADMAP_URL); }}
             />

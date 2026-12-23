@@ -447,3 +447,34 @@ describe('stale go files at startup (code review F10)', () => {
     expect(fs.existsSync(path.join(tmp, 'youcoded-update-2.0.0', 'YouCoded.app'))).toBe(true);
   });
 });
+
+// The same AppleScript on a real Mac, with the administrator words taken out: no password box can appear.
+describe.skipIf(process.platform !== 'darwin')('the Mac password case, run by the real osascript without asking', () => {
+  it('hands the shell every argument unchanged, with none of this account\'s environment', async () => {
+    const out = path.join(root, 'args'), envOut = path.join(root, 'env');
+    const oldBundle = "/Applications/It's \"Your\" $(app) `here`.app";
+    const args = macRootStartArgs({ pid: 7, oldBundle, staged: '/var/tmp/youcoded-update-2.0.0/YouCoded.app', mode: 'root', requirement: 'identifier "x" and anchor apple', uid: 501 });
+    const probe = `/usr/bin/env > '${envOut}'; printf '%s\\n' "$@" > '${out}.part'; mv '${out}.part' '${out}'`;
+    const safe = args.map((a) => (a === MAC_HELPER_SCRIPT ? probe : a.replace(' with administrator privileges', '')));
+    expect(safe.join('\n')).not.toContain('administrator privileges'); // checked before anything runs
+    const run = spawnSync('/usr/bin/osascript', safe, { env: { ...process.env, YC_PLANTED: '1' }, timeout: 30_000 });
+    expect(String(run.stderr)).toBe('');
+    await vi.waitFor(() => expect(fs.existsSync(out)).toBe(true), { timeout: 10_000 });
+    expect(fs.readFileSync(out, 'utf8').trim().split('\n')).toEqual(safe.slice(safe.indexOf(probe) + 1)); // "sh" is written into the command itself
+    expect(fs.readFileSync(out, 'utf8')).toContain(oldBundle);
+    const env = fs.readFileSync(envOut, 'utf8');
+    expect(env).toContain('PATH=/usr/bin:/bin:/usr/sbin:/sbin\n');
+    expect(env).not.toContain('YC_PLANTED');
+  });
+
+  it('every program the root helper names is in the folders it searches', () => {
+    for (const name of ['kill', 'head', 'rm', 'ls', 'awk', 'mktemp', 'chmod', 'ditto', 'chown', 'codesign', 'mv', 'sleep', 'launchctl', 'sudo', 'open']) {
+      expect(['/usr/bin', '/bin', '/usr/sbin', '/sbin'].some((d) => fs.existsSync(path.join(d, name))), name).toBe(true);
+    }
+  });
+
+  it('reads the signing rule from what the real codesign prints', () => {
+    const r = spawnSync('/usr/bin/codesign', ['-d', '-r-', '/bin/ls']);
+    expect(parseDesignatedRequirement(`${r.stdout}\n${r.stderr}`)).toContain('com.apple.ls');
+  });
+});

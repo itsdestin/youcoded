@@ -307,3 +307,36 @@ describe('what only one door does', () => {
     expect(answer.content).toBeUndefined();
   });
 });
+
+describe('a phone attachment the computer has trouble saving', () => {
+  const uploads = () => path.join(process.env.HOME!, '.cache', 'youcoded', 'uploads');
+  const send = (name = 'photo.jpg') => overRemote('file:upload', { name, data: Buffer.from('x'.repeat(1000)).toString('base64') });
+
+  it('makes only the room it needs, oldest first, keeping what is under an hour old', async () => {
+    fs.rmSync(uploads(), { recursive: true, force: true });
+    fs.mkdirSync(uploads(), { recursive: true });
+    const put = (name: string, mb: number, hoursOld: number) => {
+      const file = path.join(uploads(), name);
+      fs.writeFileSync(file, '');
+      fs.truncateSync(file, mb * 1024 * 1024); // sparse: counts toward the folder, takes no disk
+      const at = new Date(Date.now() - hoursOld * 3600_000);
+      fs.utimesSync(file, at, at);
+    };
+    put('oldest', 60, 72); put('older', 60, 48); put('today', 60, 3); put('just-now', 20, 0.1);
+    expect((await send()).path).toBeTruthy();
+    expect(fs.readdirSync(uploads()).filter((n) => !n.endsWith('photo.jpg')).sort()).toEqual(['just-now', 'older', 'today']);
+    fs.rmSync(uploads(), { recursive: true, force: true });
+  });
+
+  it('names the file, and says when the computer is out of space', async () => {
+    const write = vi.spyOn(fs.promises, 'writeFile');
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      write.mockRejectedValueOnce(Object.assign(new Error('full'), { code: 'ENOSPC' }));
+      expect(await send()).toEqual({ error: 'Couldn’t attach photo.jpg. The computer is out of space.' });
+      write.mockRejectedValueOnce(Object.assign(new Error('no'), { code: 'EACCES' }));
+      expect(await send()).toEqual({ error: 'Couldn’t attach photo.jpg.' });
+      expect(quiet).toHaveBeenCalled();
+    } finally { write.mockRestore(); quiet.mockRestore(); }
+  });
+});

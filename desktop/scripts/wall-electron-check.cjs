@@ -4,7 +4,7 @@
 //   cd youcoded/desktop && node scripts/wall-electron-check.cjs        (it re-launches itself under xvfb-run if there is no DISPLAY)
 // It compiles the few main-process files it needs from src/ with tsc into a temp folder, so it always tests the code in
 // the tree, never a stale build, and it never touches a real profile (a throwaway userData folder).
-// Modelled on spikes/wall/run-spike.cjs (throwaway, not imported). Exit code 0 = every check passed.
+// Exit code 0 = every check passed.
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');

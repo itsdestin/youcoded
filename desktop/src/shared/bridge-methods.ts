@@ -60,6 +60,8 @@ export function bridgeMethods(wire: BridgeWire) {
       terminalPrograms: (): Promise<Array<{ id: string; name: string }>> => call('session:terminal-programs'),
       reopenList: (): Promise<ReopenEntry[]> => call('session:reopen-list'),
       forgetReopen: (ids: string[]): Promise<{ ok: boolean }> => call('session:forget-reopen', { ids }),
+      // Longer than the usual 30s for a phone or browser: a long chat takes a while to read and send.
+      exportDocument: (request: Req<'session:export-document'>) => call('session:export-document', request, { timeoutMs: 120_000 }),
     },
     tags: {
       list: () => call('tags:list'),

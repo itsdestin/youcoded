@@ -149,8 +149,8 @@ export default function BuddyButton() {
         return;
       }
     } catch { /* falls through to the same message */ }
-    // Clear first so "Add helper" can be pressed again.
-    setInstalling(false);
+    // Success included: removing the helper brings this button back, and it must be pressable.
+    finally { setInstalling(false); }
     // Cause unknown, so don't guess.
     setInstallError("Couldn't add the helper to your KDE settings.");
   }, [applyEnabled]);

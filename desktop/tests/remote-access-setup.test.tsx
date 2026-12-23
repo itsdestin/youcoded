@@ -40,6 +40,7 @@ function claude(remote: Record<string, any> = {}, defaults?: Record<string, any>
     providers: { list: async () => [], catalog: async () => [] },
     models: { installed: async () => [], curated: async () => [], onDownloadProgress: () => () => {} },
     folders: { list: async () => [] },
+    tts: { onEvent: () => () => {}, status: async () => undefined },
     search: { list: async () => [] },
     engine: { onStatus: () => () => {} },
   };
@@ -202,5 +203,21 @@ describe('the phone app honours "take me to" requests', () => {
     // The open page is the one its list marks as current; the label comes from the page list, so rewording is free.
     const list = screen.getByRole('navigation');
     expect(within(list).getByRole('button', { current: 'page' }).textContent).toBe(PAGES.find((p) => p.id === page)!.label);
+  });
+});
+
+describe('when the settings cannot be read', () => {
+  // A weak link from a phone browser must not make the panel claim remote access is off.
+  it('says so with Try again, and never says Disabled', async () => {
+    const getConfig = vi.fn()
+      .mockRejectedValueOnce(new Error('timed out'))
+      .mockResolvedValue({ enabled: true, port: 9900, hasPassword: true, clientCount: 0, keepAwakeHours: 0 });
+    claude({ getConfig, detectTailscale: vi.fn(async () => running) });
+    await openRemote();
+    expect(screen.queryByText('Disabled')).toBeNull();
+    expect(screen.getByText('Couldn’t read the remote access settings.')).toBeTruthy();
+    await click('Try again');
+    expect(screen.queryByText('Couldn’t read the remote access settings.')).toBeNull();
+    expect(screen.getByRole('switch', { name: 'Remote access server enabled' }).getAttribute('aria-checked')).toBe('true');
   });
 });

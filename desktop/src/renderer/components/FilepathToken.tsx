@@ -70,6 +70,7 @@ export function FilepathToken({ path, sessionId, variant = 'pill', label }: Prop
         className="underline decoration-dotted underline-offset-2 decoration-fg-muted hover:decoration-fg transition-colors select-text"
         onClick={onClick}
         data-file-path={menuPath || undefined}
+        data-prose-file
       >
         {label ?? name}
       </button>
@@ -86,6 +87,8 @@ export function FilepathToken({ path, sessionId, variant = 'pill', label }: Prop
       onClick={onClick}
       // For the right-click menu.
       data-file-path={menuPath || undefined}
+      // Read aloud says its name (speakable.ts).
+      data-prose-file
       // Copying over this chip gives the full path (chip-copy.ts).
       data-copy-path={menuPath || undefined}
     >

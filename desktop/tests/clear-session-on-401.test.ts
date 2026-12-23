@@ -113,6 +113,14 @@ describe('the "signed out by itself" notice', () => {
     expect(lost).not.toHaveBeenCalled();
   });
 
+  // An unreadable sign-in file reads as no token, so the call went out bare: its 401 says nothing about the saved session.
+  it('writes nothing over the saved sign-in when there was no token to lose', () => {
+    const store = fakeStore(null);
+    const signOut = vi.spyOn(store, 'signOut');
+    makeClearSessionOn401(asStore(store), 'social')({ ok: false, status: 401, message: 'x' });
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
   // The account handlers clear the session through this.
   const asDeps = (store: ReturnType<typeof fakeStore>, client: Record<string, unknown>) =>
     bindAccountDeps({ store: store as unknown as MarketplaceAuthStore, client: client as never, installedSkillSource: null });

@@ -43,3 +43,11 @@ describe('touch terminal bottom chrome', () => {
     expect(z).toBeGreaterThan(glassZ);
   });
 });
+
+// The computer's terminal view publishes no 0px for its inert bar (useChromeMeasurements), so these two must take it
+// from the style sheet, or the side pane and the guide's bubble would stand a message box's height off the bottom.
+describe('computer terminal bottom chrome', () => {
+  it('the side pane and the guide bubble take a zero bar height', () => {
+    expect(css).toMatch(/html\[data-term-layout="computer"\] \.terminal-panel-shell,\s*html\[data-term-layout="computer"\]\[data-view-mode="terminal"\] \[data-guide-bubble\]\s*\{\s*--bottom-chrome-height:\s*0px;/);
+  });
+});

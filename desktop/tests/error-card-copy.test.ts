@@ -9,6 +9,8 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
     expect(c.details).toBe('Overloaded (provider error 529)');
     expect(c.actions).toEqual(['switch-model', 'try-again']);
     expect(errorCardCopy('temporary', 'network', 'Cannot connect to API: getaddrinfo EAI_AGAIN', 'openai')!.line).toContain("Couldn't reach OpenAI");
+    // The app has just checked the connection: the card may not send the person to check it.
+    expect(errorCardCopy('temporary', 'network', '', 'openai')!.line).not.toMatch(/internet/i);
   });
 
   it('a reply cut off before it finished says so, without claiming a minute of retries', () => {
@@ -95,6 +97,13 @@ describe('retryWaitLine — the thinking line names why it is waiting (Q-5)', ()
   });
 });
 
+describe('the keychain', () => {
+  it('shows its own sentence with a way to Settings, never Report bug', () => {
+    const line = 'Secure key storage is currently unavailable. Unlock your system keychain if it is locked, then try again.';
+    expect(errorCardCopy('account', 'keychain', line, 'anthropic')).toEqual({ line, details: null, actions: ['open-settings', 'try-again'] });
+  });
+});
+
 describe('a custom provider reads naturally mid-sentence', () => {
   it('never says "Your The provider" or "reach The provider"', () => {
     expect(errorCardCopy('account', 'no-access', '', 'openai-compatible')?.line).toBe("Your provider key doesn't have access to this model.");
@@ -108,6 +117,7 @@ describe('a custom provider reads naturally mid-sentence', () => {
 describe('the card for a local model that could not load (card #333 round 3)', () => {
   it.each([
     ['newer-engine', 'This model needs a newer version of the local engine than YouCoded has.', ['switch-model']],
+    ['engine-outdated', 'The local engine is out of date. Update it in Assistant settings → Local models.', ['switch-model', 'open-settings']],
     ['file-missing', "The model file couldn't be opened.", ['switch-model']],
     ['drive-away', "This model is on a drive that isn't connected.", ['switch-model', 'try-again']],
     ['damaged', 'This model file looks damaged or incomplete.', ['switch-model']],
@@ -125,5 +135,20 @@ describe('the card for a local model that could not load (card #333 round 3)', (
   });
   it('a passing engine condition keeps Try again and says the app already tried', () => {
     expect(errorCardCopy('temporary', 'load-busy', 'x', 'local-engine')!.line).toMatch(/wasn't ready\. The app tried again/);
+  });
+});
+
+describe('after the model is switched', () => {
+  it('an account or blocked card also offers Try again', () => {
+    expect(errorCardCopy('account', 'out-of-credits', 'no funds', 'openai')!.actions).not.toContain('try-again');
+    expect(errorCardCopy('account', 'out-of-credits', 'no funds', 'openai', true)!.actions.at(-1)).toBe('try-again');
+    expect(errorCardCopy('blocked', 'refused', 'no', 'openai', true)!.actions).toContain('try-again');
+  });
+});
+
+describe('credit held by running requests', () => {
+  it('says so, while waiting and when the retries run out', () => {
+    expect(errorCardCopy('temporary', 'credit-held', 'x', 'openrouter')?.line).toBe('OpenRouter credit is still held by requests that are running. The app tried again for about a minute.');
+    expect(retryWaitLine('credit-held', 'openrouter', 0)).toBe('OpenRouter credit is held by running requests — trying again…');
   });
 });

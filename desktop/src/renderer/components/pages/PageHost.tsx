@@ -19,7 +19,7 @@ import { usePageAssistant } from './use-page-assistant';
 import { Button, Callout, LoadingState, ErrorState, SectionLabel, Tooltip } from '../ui';
 import { ON_INSET_CONTROL } from '../header/control-states';
 import { ScreenBand } from '../ScreenBand';
-import type { PageDocument, PageFetchRequest, PageFetchResult, PageFileEncoding, PageFilesRequest, PageFilesResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PagesBridge, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
+import type { PageDocument, PageFetchRequest, PageFetchResult, PageFileEncoding, PageFilesRequest, PageFilesResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
 import { MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, MAX_PINNED_PAGES, OFFICE_PAGE_ID, PAGE_CHATS_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
 import { OfficeView } from '../office/OfficeView';
 import { AutomationsView, openAutomationsAt, type AutomationsPhoto } from '../automations/AutomationsView';
@@ -35,6 +35,7 @@ import { copyText } from '../context-menu/clipboard';
 import { PagesEmptyCard } from './PagesEmptyCard';
 import type { PageStartSessionRequest } from './PageCreateDialog';
 import { usePages, setPagePinned, refreshPages, publishPages } from './use-pages';
+import { pageChangeNotices } from './page-change-notices';
 import { discardPageSave, flushPageSave, queuePageSave, retryPageSave, savePageNow, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
 import { decidePageOpen, PAGE_FRAME_NAME } from '../../../shared/page-open-rule';
 import { getCapabilities, isAndroid } from '../../platform';
@@ -65,10 +66,7 @@ import {
   PAGE_OPEN_MESSAGE, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
 } from './page-theme';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
-
-function pagesBridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
+import { pagesBridge } from './pages-bridge';
 
 /** A page's script wrote these: forward only a flat object of strings. */
 function isSocketPlan(v: unknown): v is NonNullable<PageFetchRequest['socket']> {
@@ -112,6 +110,8 @@ interface PageHostProps {
   onCreatePage: () => void;
   /** Current project folder, for Office's "In <project>" list and new files. */
   projectRoot?: string | null;
+  /** The chat behind has a message box, so Office can offer "Ask about this". */
+  canAskAboutFiles?: boolean;
   /** App opens the new-session window; false = already open. Absent = refused. */
   onStartSession?: (req: PageStartSessionRequest) => boolean;
   /** Page settings' Edit in chat, the same as the library's (step 1 review). */
@@ -140,7 +140,7 @@ const PAGE_CHAT_FLOAT_WIDTH = 340;
 /** How long a page's further "Open this website?" asks are ignored after a Cancel. */
 const OPEN_QUIET_MS = 30_000;
 
-export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onCreatePage, projectRoot = null, onStartSession, onEditPage, sessions, chatPermission }: PageHostProps) {
+export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onCreatePage, projectRoot = null, onStartSession, onEditPage, sessions, chatPermission, canAskAboutFiles = false }: PageHostProps) {
   const dispatch = useArtifactDispatch();
   const open = useArtifactSelector((s) => s.pageViewOpen);
   const pageId = useArtifactSelector((s) => s.openPageId);
@@ -292,14 +292,16 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const emptyPages = pageId === null && load.state === 'idle' && loaded && !failed && ownPages.length === 0;
   const asideShown = open && !pageFocus && (!emptyPages || pages.some((p) => p.home.kind === 'builtin'));
   // Both panes are full width and slide together; absolute positioning would ignore the padding.
-  const listOnTop = phoneLayout && asideShown && !emptyPages && (pageId === null || phoneListOpen);
+  // WHY automations count: a phone shows either the list or the welcome card, and the list is the only way to
+  // Automations, so someone with automations but no pages of their own gets the list.
+  const automationJobs = useAutomations().jobs;
+  const listOnTop = phoneLayout && asideShown && (!emptyPages || automationJobs.length > 0) && (pageId === null || phoneListOpen);
   const phoneSlide = listOnTop || !asideShown ? 'translateX(0)' : 'translateX(calc(-100% - var(--frame-edge, 10px)))';
   const frameRef = useRef<HTMLIFrameElement>(null);
   // What the frame holds, to tell an outside change from the echo of its own save.
   const frameDataRef = useRef<string>('null');
   // WHY a ref beside the value: the message handler below must read the newest list without being rebuilt
   // (rebuilding it flushes the page's waiting save).
-  const automationJobs = useAutomations().jobs;
   const automationJobsRef = useRef(automationJobs);
   automationJobsRef.current = automationJobs;
   // Put back, as one step:
@@ -334,6 +336,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // Office gets the same frost, so no !isOffice.
   const seeThrough = glass;
 
+  const supersededSaves = usePageSaveSuperseded();
+  // The read the loaded document came from, so the effect below does not read the same page again at once.
+  const freshReadRef = useRef<{ page: PageDocument; notices: number; superseded: number } | null>(null);
   // The document is built once per open or rewrite; later theme changes go by postMessage.
   useEffect(() => {
     if (!open) return;
@@ -346,9 +351,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       setLoad({ state: 'failed', failure: { kind: 'unreadable', message: 'Pages are not available in this window.' } });
       return;
     }
+    const notices = pageChangeNotices();
     bridge.get(pageId).then((r) => {
       if (cancelled) return;
       if (r.ok) {
+        freshReadRef.current = { page: r.page, notices, superseded: supersededSaves };
         const unsaved = unsavedPageData(pageId);
         const data = unsaved ? unsaved.data : r.page.data;
         try { frameDataRef.current = JSON.stringify(data ?? null); } catch { frameDataRef.current = 'null'; }
@@ -552,17 +559,24 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     return () => { window.removeEventListener('message', onMessage); flushPageSave(pageId); };
   }, [load.state, pageId, dismissTop]);
 
-  const supersededSaves = usePageSaveSuperseded();
   // The data can change under the page (another window, sync). Post it in ONLY when it differs
   // from what the frame holds, so the page's own save never loops.
   useEffect(() => {
     if (load.state !== 'ready' || pageId === null) return;
+    // The first run after a load would re-read what was just read. It still does if a change was announced (or a save
+    // was replaced) since that read was asked for.
+    const fresh = freshReadRef.current;
+    if (fresh?.page === load.page) {
+      freshReadRef.current = null;
+      if (fresh.notices === pageChangeNotices() && fresh.superseded === supersededSaves) return;
+    }
     // An unsaved edit means disk is older than the frame: posting it would undo the screen.
     if (unsavedPageData(pageId)) return;
     const bridge = pagesBridge();
     if (!bridge) return;
     let cancelled = false;
-    bridge.get(pageId).then((r) => {
+    // WHY dataOnly: this runs on every list change, and a large page was read and sent again each time.
+    bridge.get(pageId, { dataOnly: true }).then((r) => {
       if (cancelled || !r.ok || unsavedPageData(pageId)) return;
       let json = '';
       try { json = JSON.stringify(r.page.data ?? null); } catch { return; }
@@ -731,7 +745,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           </div>
         ) : undefined}
         icon={summary ? <PageGlyph icon={summary.icon} customIcon={summary.customIcon} className="w-4 h-4" /> : <PagesIcon className="w-4 h-4" />}
-        title={<>
+        // One row of its own: the phone's top bar puts this inside a heading, where each part would start a new line.
+        title={<span className="flex items-center gap-2 min-w-0">
           <span className="truncate">{title || 'Pages'}</span>
           {/* Freshness is the app's, not the page's: the app made the request. */}
           {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
@@ -748,7 +763,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               </Button>
             </Tooltip>
           )}
-        </>}
+        </span>}
       />}
 
       {/* paddingTop: overflow-hidden would clip the panes' top outline on a phone. Inline because
@@ -815,7 +830,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           <div className="p-3 flex flex-col gap-2">
             {/* The welcome card owns the primary action when the library is empty (G-4). */}
             {/* WHY "Add a page" (approved): the same words and the same popup as the library's button. */}
-            {ownPages.length > 0 && <AddPageButton onCreate={onCreatePage}
+            {(ownPages.length > 0 || listOnTop) && <AddPageButton onCreate={onCreatePage}
               render={(open) => <Button variant="primary" onClick={open} className="w-full justify-center rounded-full"><PlusGlyph />Add a page</Button>} />}
             <Button variant="secondary" onClick={managePages} className="w-full justify-center rounded-full">
               <PagesIcon className="w-3.5 h-3.5" />
@@ -832,7 +847,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {/* First, so its place in the tree never changes (see officeKept). */}
           {(isOffice || officeKept) && (
             <div className={`absolute inset-0 ${open && isOffice ? '' : 'invisible pointer-events-none'}`} aria-hidden={open && isOffice ? undefined : true} inert={!(open && isOffice)}>
-              <OfficeView projectRoot={projectRoot} visible={open && isOffice} />
+              <OfficeView projectRoot={projectRoot} visible={open && isOffice} onAsked={canAskAboutFiles ? backToChat : undefined} />
             </div>
           )}
           {open && isAutomations && (
@@ -852,7 +867,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {load.state === 'idle' && loaded && !failed && !isBuiltinBody && ownPages.length > 0 && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 select-none">
               <div className="text-sm font-medium text-fg-2">No page selected</div>
-              <div className="text-xs text-fg-muted">Pick one from the list, or create a page.</div>
+              <div className="text-xs text-fg-muted">Pick one from the list, or add a page.</div>
             </div>
           )}
           {load.state === 'loading' && <LoadingState what={title} verb="Opening" />}
@@ -1010,7 +1025,7 @@ function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; curren
     >
       <PageGlyph icon={page.icon} customIcon={page.customIcon} className="w-4 h-4 shrink-0" />
       <span className="flex-1 min-w-0 truncate">{page.name}</span>
-      {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-500" role="img" aria-label="Waiting for you" data-rail-waiting />}
+      {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-700" role="img" aria-label="Waiting for you" data-rail-waiting />}
       {/* WHY: an update for this page is seen without opening it (stays after "Later"). */}
       <RailUpdateDot pageId={page.id} />
       <Tooltip text={cannotPin ? `Up to ${MAX_PINNED_PAGES} pinned pages` : page.pinned ? 'Unpin from the top bar' : 'Pin to the top bar'} placement="bottom">
