@@ -48,7 +48,7 @@ function superHostVariant(v: string): MeshState | null {
 }
 
 const CODE = 'K7M2-X9QD-4TPA-W6RB-3HN'; // 19 letters and digits in groups of four, as the engine shows it
-const base = (devices: MeshDeviceRow[], more: Partial<MeshState> = {}): MeshState => ({ on: true, inSet: true, relay: 'ready', cloudCaching: true, keepOldChats: false, devices, hosting: null, joining: null, stale: null, ...more });
+const base = (devices: MeshDeviceRow[], more: Partial<MeshState> = {}): MeshState => ({ on: true, inSet: true, relay: 'ready', cloudCaching: true, keepOldChats: false, keepOldChatsBytes: 2_400_000_000, devices, hosting: null, joining: null, stale: null, ...more });
 const hosting = (stage: MeshHosting['stage'], more: Partial<MeshHosting> = {}): MeshHosting => ({ stage, code: CODE, expiresAtMs: NOW + 4 * 60_000, ...more });
 // everyone who ends up together when the practice Phone joins
 const NETWORK = ['Desktop', 'Home server', 'Laptop', 'Phone'];

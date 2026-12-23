@@ -566,19 +566,20 @@ export const switchWords = {
   cacheTitle: 'Enable cloud caching?',
   cacheBody: 'Temporarily hold your encrypted messages on YouCoded’s server if any of your devices are offline, so they can catch up later. All content is deleted immediately upon confirmation of delivery to all devices.',
   oldTitle: 'Save old chats in full',
-  oldBody: 'Lets you open what sub-agents did in old chats while your other devices are off. Uses about 10 GB.',
+  oldBody: (figure?: string) => `Lets you open what sub-agents did in old chats while your other devices are off.${figure ? ` Uses about ${figure}.` : ''}`,
 };
 /** A chat's second version, on its Resume card. */
 export const versionWords = {
   title: 'Second version',
   popup: 'A copy of this conversation was continued differently on another device. You may read the outdated copy here.',
+  titleSeveral: 'Other versions',
+  popupSeveral: 'Copies of this conversation were continued differently on other devices. You may read the outdated copies here.',
   read: 'Read it',
   resume: 'Resume conversation',
   remove: 'Delete',
   cancel: 'Cancel',
-  // NOT WRITTEN YET: Destin writes the confirm window's words. A test refuses these brackets once the app can really delete.
-  confirmTitle: '[Title for Destin to write]',
-  confirmBody: '[Sentence for Destin to write]',
+  confirmTitle: 'Delete this version?',
+  confirmBody: 'It will be deleted from all of your devices. This can’t be undone. The original conversation isn’t affected.',
   subtitle: (device?: string, day?: string) => `Read only.${device && day ? ` ${device}, last updated ${day}.` : ''}`,
 };
 /** The strip above the message box for a chat that moved here and cannot run yet. */

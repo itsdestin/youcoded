@@ -56,6 +56,7 @@ import { FrameReject, FrameWait, Link, RelayOff, type Carrier, type LinkFrame } 
 import { SendBudget } from './send-budget';
 import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
 import { listChats, readChatLines, type ChatRow } from './chat-read';
+import { oldChatsBytes } from './old-chats-size';
 import { ChatMover, GROUP_MOVE, isMoveKind, type MoveHold, type MoveOutcome, type MoveRefusal } from './move-chat';
 import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
@@ -2506,6 +2507,10 @@ export class MeshService {
     // WHY with a super-host the automation decides when to turn it back ON (holding-policy.ts): the relay stays off while the keeper is reachable
     if (on && this.keepers().some((h) => h !== toHex(this.id.deviceId))) { this.reviewHolding(); return; }
     if (relay) await relay.setHolding(on); else await base?.setHolding?.(on);
+  }
+  /** What this computer stores now for chats that only "Save old chats in full" keeps. Reads many files: never wait for it on a screen. */
+  async oldChatsBytes(): Promise<number> {
+    return oldChatsBytes(path.join(this.dir, 'side'), (await this.chats()).map((r) => ({ chat: r.chatId, lastMs: r.lastMessageMs ?? null })), this.#clock.now());
   }
   /** "Save old chats in full" (this computer only; DECISIONS round 2 Q-11): the saved choice, else on for the super-host and off elsewhere. */
   async keepsOldChatsInFull(): Promise<boolean> {

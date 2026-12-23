@@ -63,6 +63,8 @@ const OFFER_GRACE_MS = 10 * 60_000;
 const OFFER_LONG_GRACE_MS = 24 * 3600_000;
 export interface MeshDevicesUiOptions {
   now?: () => number; graceMs?: number; longGraceMs?: number;
+  /** Pokes the open windows to read the state again. */
+  changed?: () => void;
 }
 
 export class MeshDevicesUi {
@@ -74,13 +76,31 @@ export class MeshDevicesUi {
   /** For each device a preview was made for: the devices it added, which are the only others a removal may name (review F5). */
   readonly #previews = new Map<string, Set<string>>();
   readonly #grace: { ms: number; longMs: number };
+  readonly #changed: (() => void) | undefined;
+  #oldSize: { at: number; bytes: number } = { at: -Infinity, bytes: 0 };
+  #measuring = false;
   constructor(svc: MeshService, o: MeshDevicesUiOptions = {}) {
     this.#svc = svc;
     this.#now = o.now ?? Date.now;
+    this.#changed = o.changed;
     this.#grace = { ms: o.graceMs ?? OFFER_GRACE_MS, longMs: o.longGraceMs ?? OFFER_LONG_GRACE_MS };
   }
 
   // ---------------------------------------------------------------- reading
+  /** The size last measured (absent: nothing stored, or not measured yet). Measures again in the background at most once a minute, so a screen never waits for it. */
+  private oldSize(): Pick<MeshState, 'keepOldChatsBytes'> {
+    if (!this.#measuring && this.#now() - this.#oldSize.at >= 60_000) {
+      this.#measuring = true;
+      void this.#svc.oldChatsBytes().then((bytes) => {
+        const differs = bytes !== this.#oldSize.bytes;
+        this.#oldSize = { at: this.#now(), bytes };
+        if (differs) this.#changed?.();
+      }).catch((cause) => { log('WARN', 'Mesh', 'old chats could not be measured', { why: String(cause).slice(0, 120) }); })
+        .finally(() => { this.#measuring = false; });
+    }
+    return this.#oldSize.bytes > 0 ? { keepOldChatsBytes: this.#oldSize.bytes } : {};
+  }
+
   /** Who added whom, from the signed roster (same reading as MeshService.deviceNotices). */
   private lineage(): Map<string, { by: string; at: number }> {
     const out = new Map<string, { by: string; at: number }>();
@@ -183,7 +203,7 @@ export class MeshDevicesUi {
       ...(inSet && svc.disconnectedTooLong() && this.offerGateOpen() ? { pairAgain: 'away' as const } : {}),
       ...(inSet ? { cloudCaching: await svc.cloudCaching() } : {}),
       // WHY absent on a phone: the switch is for computers only
-      ...(inSet && !rows.some((r) => r.isThis && r.platform === 'android') ? { keepOldChats: await svc.keepsOldChatsInFull() } : {}),
+      ...(inSet && !rows.some((r) => r.isThis && r.platform === 'android') ? { keepOldChats: await svc.keepsOldChatsInFull(), ...this.oldSize() } : {}),
       hosting: this.hostingView(),
       joining: this.joiningView(),
       stale: inSet ? this.staleOffer(rows) : null,

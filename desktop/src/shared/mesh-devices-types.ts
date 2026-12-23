@@ -165,6 +165,8 @@ export interface MeshState {
   cloudCaching?: boolean;
   /** "Save old chats in full": this computer's own choice. Absent on a phone. */
   keepOldChats?: boolean;
+  /** Stored here for chats that only that switch keeps. Absent: nothing stored, or not measured yet. */
+  keepOldChatsBytes?: number;
   /** This device is in a set (a set of one counts once the Mesh has made it). */
   inSet?: boolean;
   /** 'ready' when the relay is connected; anything else is the engine's own word ('none', 'connecting', ...). */

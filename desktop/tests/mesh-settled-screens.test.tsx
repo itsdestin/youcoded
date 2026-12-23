@@ -14,7 +14,6 @@ import DeviceNotices from '../src/renderer/components/mesh/DeviceNotices';
 import { StuckStrip } from '../src/renderer/components/mesh/StuckStrip';
 import { SecondVersion } from '../src/renderer/components/mesh/SecondVersion';
 import { versionWords } from '../src/renderer/components/mesh/mesh-words';
-import fs from 'node:fs';
 import { syncDotFor } from '../src/renderer/components/sync-dot-state';
 import type { MeshBridge, MeshDeviceRow, MeshNotice, MeshState } from '../src/shared/mesh-devices-types';
 
@@ -57,6 +56,15 @@ describe('the two switches on Devices', () => {
     await waitFor(() => expect(screen.getByRole('switch', { name: /cloud caching/i })).toHaveAttribute('aria-checked', 'false'));
     fireEvent.click(screen.getByRole('switch', { name: /old chats/i }));
     await waitFor(() => expect(calls).toContainEqual(['old', true]));
+  });
+  it('the old-chats line gives the stored size, and no size at all with nothing stored', async () => {
+    current = state({ keepOldChats: true });
+    await openDevices();
+    expect(screen.queryByText(/Uses about/)).toBeNull();
+    cleanup();
+    current = state({ keepOldChats: true, keepOldChatsBytes: 240_000_000 });
+    await openDevices();
+    expect(screen.getByText(/Uses about 240 MB\./)).toBeInTheDocument();
   });
   it('a phone never gets the old-chats switch', async () => {
     (window as unknown as { __PLATFORM__?: string }).__PLATFORM__ = 'android';
@@ -135,6 +143,12 @@ describe('the other versions of a chat', () => {
   });
   beforeEach(() => { (window as unknown as { claude: unknown }).claude = { mesh: { ...bridge } }; });
 
+  it('words the popup for one version or for several', () => {
+    draw(1); open();
+    expect(screen.getByRole('dialog', { name: versionWords.title })).toHaveTextContent(versionWords.popup);
+    cleanup(); draw(2); open();
+    expect(screen.getByRole('dialog', { name: versionWords.titleSeveral })).toHaveTextContent(versionWords.popupSeveral);
+  });
   it('offers only reading when the host can neither resume nor delete', () => {
     draw(1); open();
     expect(screen.queryByRole('button', { name: versionWords.resume })).toBeNull();
@@ -157,9 +171,5 @@ describe('the other versions of a chat', () => {
     fireEvent.click(screen.getByRole('button', { name: versionWords.resume }));
     await waitFor(() => expect(calls).toEqual([['resume', 'claude-code:x', 'bb']]));
     await waitFor(() => expect(screen.queryByRole('button', { name: /of t$/ })).toBeNull());
-  });
-  it('the confirm window has its real words before the app can really delete', () => {
-    if (!fs.readFileSync('src/shared/bridge-methods.ts', 'utf8').includes('deleteSecondVersion')) return;
-    expect(`${versionWords.confirmTitle}${versionWords.confirmBody}`).not.toContain('[');
   });
 });

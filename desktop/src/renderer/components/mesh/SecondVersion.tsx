@@ -69,12 +69,12 @@ export function SecondVersion({ versions, chatId, provider, id, title, name }: P
         </button>
       </Tooltip>
       {open && !reading && (
-        <Dialog open onClose={close} size="prompt" title={V.title} screen="chat/resume/second-version">
+        <Dialog open onClose={close} size="prompt" title={left.length > 1 ? V.titleSeveral : V.title} screen="chat/resume/second-version">
           {left.length === 1 ? (
             <OneJobCard actions={buttons(left[0], 'md')}><OneJobText><p>{V.popup}</p></OneJobText></OneJobCard>
           ) : (
             <div className="space-y-3">
-              <OneJobText><p>{V.popup}</p></OneJobText>
+              <OneJobText><p>{V.popupSeveral}</p></OneJobText>
               {left.map((v) => (
                 <div key={v.version} role="group" aria-label={labelOf(v)} className="rounded-lg border border-edge p-2 space-y-2">
                   <div className="text-xs text-fg">{labelOf(v)}</div>
