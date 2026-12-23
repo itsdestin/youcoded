@@ -46,3 +46,30 @@ describe('trouble that ends by itself', () => {
     expect(p.attentionNow()).toHaveLength(6);
   }, 600_000);
 });
+
+describe('an update that has not arrived', () => {
+  it('is not asked of a device that is off, and goes on being asked (slowly) after the first tries', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all();
+    w.write('A', 'seed.txt', 's'); await w.quiesce();
+    const B = w.devs.get('B')!.project;
+    let wants = 0;
+    const run = async (rounds: number): Promise<void> => {
+      for (let i = 0; i < rounds; i++) {
+        w.queue = w.queue.filter((m) => m.kind !== 'files.bundle-chunk');   // no piece ever gets through
+        await w.step();
+        wants += w.queue.filter((m) => m.kind === 'files.want').length; w.queue = w.queue.filter((m) => m.kind !== 'files.want');
+      }
+    };
+    w.write('A', 'new.txt', 'n'); await w.devs.get('A')!.project.pump(); await w.devs.get('A')!.project.hello();
+    w.tick += 3; w.queue = w.queue.filter((m) => m.kind !== 'files.bundle-chunk'); await w.deliver();   // B is told of it, and only told
+    w.offline.add('A'); await run(100);
+    expect(wants).toBe(0);
+    w.offline.delete('A'); await run(120);
+    expect(wants).toBe(5);
+    w.tick += 400; await run(2);   // more than ten minutes later
+    expect(wants).toBe(6);
+    await w.quiesce();
+    expect(w.read('B', 'new.txt')).toBe('n');
+    expect((await B.status()).attention).toEqual([]);
+  }, 600_000);
+});

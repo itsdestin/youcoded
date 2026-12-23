@@ -152,9 +152,10 @@ type Why = 'blocked' | 'unwritable' | 'unreadable';
 type Held = Record<string, { base: string; why: Why }>;
 const emptyState = (): State => ({ peerHeads: {}, refused: {}, diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
-/** F6 repair timing: how long a tip may be unheld before we ask, how many times we ask, and the least gap between two re-sends to one peer. */
+/** F6 repair timing: how long a tip may be unheld before we ask, how many times we ask in quick succession (then only every WANT_SLOW_MS), and the least gap between two re-sends to one peer. */
 const WANT_AFTER_MS = 30_000;
 const WANT_TRIES = 5;
+const WANT_SLOW_MS = 10 * 60_000;
 const RESEND_EVERY_MS = 20_000;
 /** A transfer that has heard nothing for this long is offered again from what the receiver last said it holds (a piece or an answer was lost, or the other device went away and came back). */
 const IDLE_RESEND_MS = 20_000;
@@ -210,7 +211,7 @@ export class MeshProject {
   private readonly stopReported = new Set<string>();
   private readonly owe = new Set<string>();
   /** Tips peers told us about that we did not hold when told: key `${sender}:${tip}` -> when first seen and how many times we asked. Memory only (a restart simply starts waiting again). */
-  private readonly unheldTips = new Map<string, { sender: string; tip: string; since: number; asked: number; lastAsk: number }>();
+  private readonly unheldTips = new Map<string, { sender: string; tip: string; since: number; asked: number; lastAsk: number; told?: boolean }>();
   /** When each peer last asked us to send again (rate limit for onWant). */
   private readonly lastResend = new Map<string, number>();
   private readonly warnedOutgoing = new Set<string>();
@@ -930,7 +931,7 @@ export class MeshProject {
     this.log(`asked to send again by ${sender.slice(0, 8)}`);
   }
 
-  /** Ask for every tip we were told about, do not hold, and have waited long enough for (its bundle may simply be late). At most WANT_TRIES asks per tip, spaced out. */
+  /** Ask for every tip we were told about, do not hold, and have waited long enough for (its bundle may simply be late). WANT_TRIES asks spaced out, then one now and then until it arrives or the device has a newer one. */
   private async askForMissing(): Promise<void> {
     // WHY it clears here: `update-never-arrived` ends when that device's latest announced head is in our history (the update came another way, or a later one did)
     for (const a of [...this.attention.values()]) if (a.reason === 'update-never-arrived' && a.device) {
@@ -939,18 +940,22 @@ export class MeshProject {
       if (!tip || /^0+$/.test(tip) || (head && (await this.hist.has(tip)) && (await this.hist.isAnc(tip, head)))) this.clearAttention('update-never-arrived', a.device);
     }
     for (const [key, u] of [...this.unheldTips]) {
+      const cur = this.state.peerHeads[u.sender];
+      if (cur && cur !== u.tip) { this.unheldTips.delete(key); continue; }   // superseded: the newer one is waited for on its own
+      // WHY: nothing can arrive from a device that is off, so asking it would only use up the tries
+      if (this.o.online && !this.o.online(u.sender)) continue;
       if (this.now() - u.since < WANT_AFTER_MS || this.now() - u.lastAsk < WANT_AFTER_MS) continue;
       const held = (await this.hist.has(u.tip))
         || (await this.mgit.run(['rev-parse', '--verify', '--quiet', `refs/mesh/${u.sender}/${u.tip}`], { ok: true })).out.trim() !== ''
         || !!this.state.refused[u.tip] || this.state.diverged[u.sender] === u.tip;
       if (held) { this.unheldTips.delete(key); continue; }
-      if (u.asked >= WANT_TRIES) {
-        // WHY loud (review of the live content change): a device told of an update it never received asks a bounded number of times; when that has not helped it must say so, not drop the matter silently
-        this.unheldTips.delete(key);
+      if (u.asked >= WANT_TRIES && !u.told) {
+        // WHY loud (review of the live content change): when the quick asks have not helped this device must say so, not drop the matter silently
+        u.told = true;
         this.noteAttention('update-never-arrived', undefined, u.sender.slice(0, 8));
         reportFailure({ what: `get an update another device announced (it never arrived after ${WANT_TRIES} requests): update-never-arrived ${u.sender.slice(0, 8)}`, where: 'mesh.files', scope: this.o.projectId });
-        continue;
       }
+      if (u.asked >= WANT_TRIES && this.now() - u.lastAsk < WANT_SLOW_MS) continue;
       u.asked++; u.lastAsk = this.now();
       this.o.link.sendLive({ group: this.o.group, kind: KIND_WANT, body: wantBody({ project: this.o.projectId, tip: u.tip }), to: Buffer.from(u.sender, 'hex') });
     }
