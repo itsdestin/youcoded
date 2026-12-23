@@ -25,6 +25,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { scanChain } from './switchover/chainscan';
 import { pointToKeep } from './real-prompt';
 import { defaultProjectFolder, findChatFile, isWritable, placeTranscript, PlacementRefused, splitChatId, type ChatRootLike } from './transcript-place';
+import { type MeshChatKind } from '../../shared/mesh-chat-kind';
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const BATCH = 2000;
@@ -158,7 +159,7 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
       const parentTokens = new Set(parentEntries.map((e) => `${e.body?.kind === 'claim' ? (e.body as { host: string }).host : (e.body as TakeoverBody).to}:${e.idHex}`));
       const donor = copies.filter((c) => oldHosts.has(c.writer) && c.lines > 0).sort((x, y) => Number(parentTokens.has(y.token ?? '')) - Number(parentTokens.has(x.token ?? '')) || y.lines - x.lines)[0];
       if (donor) {
-        const n = await pointToKeep(d.store, donor.local, parts.runtime as 'claude-code' | 'native', { sealed: null, handed: null });
+        const n = await pointToKeep(d.store, donor.local, parts.runtime as MeshChatKind, { sealed: null, handed: null });
         const h = n > 0 ? await d.store.hashAt(donor.local, 0, n) : null;
         if (n > 0 && h) {
           await mkdirDurable(d.fs, d.aliasDir);

@@ -7,6 +7,8 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Button, Menu, MenuRadioItem, StatusStrip } from '../ui';
 import { useWatchState, type WatchState } from '../../state/watch-state';
+import { useChatStuck } from '../../state/chat-stuck';
+import { StuckStrip } from './StuckStrip';
 import { isGone, subscribeEnded } from '../../state/chat-draft';
 import { useNotSent, clearNotSent } from '../../state/watch-not-sent';
 import type { MeshContinueResult, MeshDeviceRow } from '../../../shared/mesh-devices-types';
@@ -110,6 +112,9 @@ function useDelayed(on: boolean, ms: number): boolean {
 /** The band above the message box for a watched chat. Draws nothing when everything is normal (live, or not a watched chat). */
 export function WatchStrip({ sessionId }: { sessionId: string | null }) {
   const watch = useWatchState(sessionId);
+  const stuck = useChatStuck(sessionId);
+  // a chat that moved here and cannot run speaks first: it is this device's own chat now
+  if (stuck && sessionId) return <StuckStrip sessionId={sessionId} stuck={stuck} />;
   // WHY split: a chat this device runs itself must cost nothing here, so the part that asks for the device list only exists for a watched chat.
   return watch && sessionId ? <WatchStripBody sessionId={sessionId} watch={watch} /> : null;
 }
@@ -144,7 +149,8 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   useScreenOpen('chat/talk-offer', () => { setAtConfirm(false); if (version) setOffer({ version }); });
   useScreenOpen('chat/project-copy', () => { setAtConfirm(true); if (version) setOffer({ version }); });
   const wrap = (node: React.ReactNode) => <>{signInStop && <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />}<div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div><TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} sessionId={sessionId} />{moving && thisDevice && rows && <MoveDialog sessionId={sessionId} watch={watch} devices={rows} target={thisDevice} onClose={() => setMoving(false)} />}</>;
-  const button = <Button variant="primary" size="sm" className="shrink-0" disabled={!thisDevice} onClick={() => setMoving(true)}>{T.continueHere}</Button>;
+  // no button at all for a chat that cannot move yet: the strip then only says what happened
+  const button = watch.stays ? undefined : <Button variant="primary" size="sm" className="shrink-0" disabled={!thisDevice} onClick={() => setMoving(true)}>{T.continueHere}</Button>;
 
   const s = watch.state;
   // A message that did not go because the device dropped is the most specific thing to say, so it speaks before the general "is offline".

@@ -117,7 +117,9 @@ export function extractNativeUserTurns(
   chunk: string,
   conversationId: string,
   startTurn: number,
-  isStartOfFile: boolean
+  isStartOfFile: boolean,
+  /** Messages a later line of the file withdraws (Antigravity, lane-file.ts). */
+  ignored?: ReadonlySet<string>
 ): ExtractResult {
   const { lines, consumedBytes } = completeLines(chunk);
   const turns: IndexTurn[] = [];
@@ -132,6 +134,7 @@ export function extractNativeUserTurns(
     if (!parsed || typeof parsed !== 'object') continue;
     const ev = parsed as Record<string, unknown>;
     if (ev.type !== 'user-message') continue;
+    if (typeof ev.uuid === 'string' && ignored?.has(ev.uuid)) continue;
     const data = ev.data as Record<string, unknown> | undefined;
     const text = typeof data?.text === 'string' ? data.text : '';
     if (!isIndexableText(text)) continue;

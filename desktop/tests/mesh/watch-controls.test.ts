@@ -13,7 +13,7 @@ const V1 = 'chat-1'; const V2 = 'chat-2'; const HOST_SESSION = 'host-session-1';
 const UUID_A = '11111111-2222-4333-8444-555555555555'; const UUID_B = '66666666-7777-4888-9999-aaaaaaaaaaaa';
 afterEach(() => bindRemoteChats(null));
 
-async function world(opts: { provider?: 'claude' | 'native'; reply?: (channel: string, payload: any) => unknown; logs?: string[]; liveStaysOld?: boolean } = {}) {
+async function world(opts: { provider?: 'claude' | 'native' | 'antigravity'; reply?: (channel: string, payload: any) => unknown; logs?: string[]; liveStaysOld?: boolean } = {}) {
   const w = await watchWorld(['host', 'watcher']);
   const host = w.devs.host; const watcher = w.devs.watcher;
   host.chat.hosted.set(V1, 'claim-1');
@@ -104,6 +104,19 @@ describe('switching the model of a chat another device runs', () => {
 });
 
 describe('the mode of a chat another device runs', () => {
+  it('an Antigravity chat refuses the assistant\'s permission modes; its own mode goes through the model call, even with no models listed', async () => {
+    const x = await world({ provider: 'antigravity' });
+    x.models.native = [];
+    expect(await x.rc.hostCall(HOST_SESSION, 'native:set-permission-mode', { mode: 'full-auto' })).toMatchObject({ ok: false, reason: 'bad-request' });
+    expect(x.calls.filter((c) => c.channel === 'native:set-permission-mode')).toEqual([]);
+    expect((await x.rc.hostCall(HOST_SESSION, 'native:switch-model', { binding: { providerId: 'antigravity', modelId: '', mode: 'plan' } })).ok).toBe(true);
+    expect((await x.rc.hostCall(HOST_SESSION, 'native:switch-model', { binding: { providerId: 'antigravity', modelId: 'gemini-x' } }))).toEqual({ ok: false, reason: 'model-not-available' });
+  });
+  it('an empty model is refused for a chat that is not Antigravity\'s', async () => {
+    const x = await world({ provider: 'native' });
+    expect(await x.rc.hostCall(HOST_SESSION, 'native:switch-model', { binding: { providerId: 'antigravity', modelId: '', mode: 'plan' } })).toEqual({ ok: false, reason: 'model-not-available' });
+    expect(x.calls.filter((c) => c.channel === 'native:switch-model')).toEqual([]);
+  });
   it('the assistant\'s own three modes are set by the running device; anything else never gets that far', async () => {
     const x = await world({ provider: 'native', reply: (ch, p) => (ch === 'native:set-permission-mode' ? p.mode : undefined) });
     expect(await x.rc.hostCall(HOST_SESSION, 'native:set-permission-mode', { mode: 'full-auto' })).toEqual({ ok: true, result: 'full-auto' });

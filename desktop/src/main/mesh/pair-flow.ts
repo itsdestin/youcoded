@@ -155,6 +155,9 @@ export class PairingJoiner {
   get sas(): string | undefined {
     return this.#nd.sas;
   }
+  get hostName(): string | undefined {
+    return this.#nd.peerName;
+  }
   get stage(): string {
     return this.#nd.stageName;
   }

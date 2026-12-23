@@ -8,9 +8,11 @@
 // finalised by another workstream (decide rules). The store never builds a seed itself; it calls
 // `ChainSeedFn` once per version and keeps the result. Swapping the rule means replacing this one
 // function (passed to the store/adapter as an option), nothing else.
+import type { MeshChatKind } from '../../../shared/mesh-chat-kind';
 import { createHash } from 'node:crypto';
 
-export type RuntimeKind = 'claude-code' | 'native';
+/** Antigravity's saved files are native-shaped, so wherever lines are read, "not Claude Code" means the native rules. */
+export type RuntimeKind = MeshChatKind;
 
 interface SeedContext {
   chatId: string;

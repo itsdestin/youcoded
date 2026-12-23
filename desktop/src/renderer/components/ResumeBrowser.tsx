@@ -13,6 +13,7 @@ import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { useChunkedReveal } from '../hooks/use-chunked-reveal';
 import { onePaneLayout } from '../device';
 import SessionPreviewPane from './SessionPreviewPane';
+import { SecondVersion } from './mesh/SecondVersion';
 import { previewLaneFor, type ChatsearchProvider } from '../../shared/chatsearch-refs';
 import { ResumeFilterPopover } from './ResumeFilterPopover';
 import {
@@ -44,7 +45,7 @@ import { reportContinueFailure } from './mesh/continue-failure';
 import { ProjectName } from './ProjectName';
 import { SignInHere } from './mesh/MoveChat';
 import { onWanted, takeWanted } from './mesh/resume-elsewhere';
-import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, type MeshPrompt } from './MeshChatBits';
+import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, meshPreviewWords, type MeshPrompt } from './MeshChatBits';
 import { reportFailure } from '../utils/report-failure';
 import { confirmStarted } from './mesh/confirm-started';
 import { usePreviewPanes } from './resume-browser/use-preview-panes';
@@ -212,9 +213,9 @@ interface PastSession {
   mesh?: import('../../shared/mesh-devices-types').MeshChatFact;
 }
 
-/** A chat with nothing to read in the list's preview: its contents are not here yet, or only the mesh holds it (no transcript file on this device). */
-const meshNoPreview = (s: { mesh?: { contents: string; transcriptHere?: boolean } } | null | undefined): boolean =>
-  !!s?.mesh && (s.mesh.contents !== 'here' || s.mesh.transcriptHere === false);
+/** A chat with nothing to read in the list's preview: its contents are not all here yet. */
+const meshNoPreview = (s: { mesh?: { contents: string } } | null | undefined): boolean =>
+  !!s?.mesh && s.mesh.contents !== 'here';
 
 interface Props {
   open: boolean;
@@ -1154,7 +1155,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     // a Mesh chat whose project is not on this device: the offer, never a start in the home folder
     // WHY only the 'normal' route (Y1, live run 17): a chat that RUNS ON AN ONLINE DEVICE opens to watch and type like any other (approved design "looks and works like any other"); the offer used to come first and hid that.
     // The offline / away routes reach the same offer through handleMeshContinue when Continue here answers project-missing.
-    if (s.mesh && s.missingProject && resumeRoute(s.mesh) === 'normal') { setOffer({ target: { chatId: s.mesh.chatId }, rowId: s.sessionId }); return; }
+    if (s.mesh && s.mesh.runtime !== 'antigravity' && s.missingProject && resumeRoute(s.mesh) === 'normal') { setOffer({ target: { chatId: s.mesh.chatId }, rowId: s.sessionId }); return; }
     if (s.mesh && await handleMeshResume(s)) return;
     // Close ONLY when it actually launched; a create that never acked returns false, so keep the browser open to
     // retry. Welcome back stays up for the rest of the list; the resumed row leaves it.
@@ -1348,6 +1349,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         <Tooltip text="Pinned to top">
           <span className="px-1 py-2 flex items-center"><PinIcon className="w-3 h-3 text-fg-2" /></span>
         </Tooltip>
+      )}
+      {!!s.mesh?.secondVersions?.length && previewLaneFor(s.provider) && (
+        <SecondVersion versions={s.mesh.secondVersions} chatId={s.mesh.chatId} provider={previewLaneFor(s.provider)!} id={s.sessionId} title={s.name} name={s.name} />
       )}
       {/* Tags and note. Always visible rather than hover-revealed — a
           hover-only affordance is invisible on touch and undiscoverable on
@@ -1842,13 +1846,13 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               }`}>
                 {s && (
                   <>
-                    {/* Mesh (chats-3 D-1/D-2): nothing to read on this device yet, said with the app's own empty state, no loose text. The sentences for "arriving" and "not here" are the ones in the drawings he answered; the third (the chat is held by the mesh with no transcript file here) is awaiting his confirmation. */}
+                    {/* Mesh (chats-3 D-1/D-2): a chat that is not all here yet, said with the app's own empty state (the sentences in the drawings he answered). Every other chat is read, from the Mesh when there is no file here. */}
                     {meshNoPreview(s) && s.mesh && (
                       // WHY pointer-events-none: this message box fills the whole sheet and sat ON TOP of the action card below the conversation (Model, Skip permissions, "Resume session"), so a click on
                       // "Resume session" for a chat held by another device hit the message and did nothing. The message is only words; clicks must reach the button under it.
                       <div className="absolute inset-0 flex items-center justify-center px-8 pointer-events-none">
                         <ScreenMark name="chat/resume/preview" />
-                        <EmptyState message={s.mesh.contents === 'arriving' ? 'You can read this chat once it arrives.' : s.mesh.contents === 'away' ? "This chat isn't on this device yet." : 'Resume this chat to read it.'} />
+                        <EmptyState message={meshPreviewWords(s.mesh)} />
                       </div>
                     )}
                     {/* The header is the list's card drawn again, floating so older messages pass under it.

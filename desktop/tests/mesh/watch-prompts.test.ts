@@ -10,6 +10,7 @@ import { MenuAnswerLock } from '../../src/main/menu-answer-lock';
 import { AudienceFills } from '../../src/main/audience-fill';
 import { RemoteChats, bindRemoteChats } from '../../src/main/mesh-remote-chats';
 import { settle, watchWorld } from './watch-world';
+import { answerContent } from '../../src/main/agy/questions';
 import { parsePlanMenu } from '../../src/renderer/parser/plan-menu-parser';
 
 const RID = 'a'.repeat(32);
@@ -138,6 +139,16 @@ describe('answering a question (AskUserQuestion) for another device', () => {
     expect(await d.a.answer('S', 'phone', { kind: 'question', requestId: RID, reply: { kind: 'answers', answers: { 'Which colour?': 'Red' } } })).toEqual({ status: 'done' });
     expect(await d.a.answer('S', 'laptop', { kind: 'question', requestId: RID, reply: { kind: 'answers', answers: { 'Which colour?': 'Blue' } } })).toMatchObject({ reason: 'already-answered' });
     expect(d.log.responded.map((r) => r.id)).toEqual([RID]);
+  });
+  it('an Antigravity question is answered from the watching device: its request id passes the peer check and agy gets the pick', async () => {
+    const d = device(); const id = `agy-${'0f'.repeat(16)}-1`; d.s.asks.set(id, ask(id));
+    // what the card sends from a watching device for Antigravity: the answers by wording (AskUserQuestionCard.tsx)
+    const request = { kind: 'question', requestId: id, reply: { kind: 'answers', answers: { 'Which colour?': 'Blue' } } };
+    expect(checkPeerCall('prompt:answer', { request })).toMatchObject({ ok: true });
+    expect(await d.a.answer('S', 'phone', request as never)).toEqual({ status: 'done' });
+    const given = d.log.responded[0].decision.decision.updatedInput;
+    const fields = [{ id: 'q1', otherId: 'q1_other', question: 'Which colour?', multiSelect: false, choices: [{ label: 'Red', value: '1' }, { label: 'Blue', value: '2' }] }];
+    expect(answerContent(fields as never, given)).toEqual({ q1: '2' });
   });
   it('a native question keeps its ordered answers; a deny is just a deny', async () => {
     const d = device(); const id = 'native-' + 'c'.repeat(30); d.s.asks.set(id, ask(id));

@@ -25,7 +25,7 @@ function host(over: Partial<MoveHostDeps> = {}) {
   };
   return { app: makeMoveHost(deps), created };
 }
-const facts = { chat: 'claude-code:c2', runtime: 'claude-code', model: 'claude-sonnet-4-5', provider: null };
+const facts = { chat: 'claude-code:c2', runtime: 'claude-code' as const, model: 'claude-sonnet-4-5', provider: null };
 
 describe('the app seam', () => {
   it('without the project an ordinary start is refused (canStart names it; startSession starts nothing)', async () => {
@@ -62,7 +62,7 @@ describe('the engine\'s choice at every start (ensureRunning)', () => {
     const app = { hasSession: () => false, canStart: async (a: unknown) => { asked.push(a); return null; }, startSession: async (a: unknown) => { started.push(a); return true; }, endSession: async () => ({ windowId: null }) } as unknown as MoveHostApp;
     return { app, started, asked };
   };
-  const deps = (app: MoveHostApp, talk: NonNullable<Parameters<typeof ensureRunning>[0]['talk']>, chat: string) => ({ app: () => app, factsOf: async () => ({ cwd: GONE, runtime: 'claude-code', model: null, provider: null }), sessionIdOf: () => 'c', stillMine: async () => true, talk }) as never;
+  const deps = (app: MoveHostApp, talk: NonNullable<Parameters<typeof ensureRunning>[0]['talk']>, chat: string) => ({ app: () => app, factsOf: async () => ({ cwd: GONE, runtime: 'claude-code' as const, model: null, provider: null }), sessionIdOf: () => 'c', stillMine: async () => true, talk }) as never;
   it('refuse: nothing is asked of the app and nothing starts', async () => {
     const { app, started, asked } = fakeApp();
     expect(await ensureRunning(deps(app, async () => ({ refuse: true }), 'claude-code:x1'), 'claude-code:x1')).toBe(false);
@@ -88,7 +88,7 @@ describe('a talk-only start that joins a plain start already under way (reviewer
     const gate = new Promise<void>((r) => { release = r; });
     const app = { hasSession: () => false, canStart: async () => null, startSession: async (a: unknown) => { started.push(a); return true; }, endSession: async () => ({ windowId: null }) } as unknown as MoveHostApp;
     let calls = 0;   // the first look (the plain start, nobody asked yet) refuses; a later look (the person has asked) starts talk-only
-    const d = { app: () => app, factsOf: async () => { await gate; return { cwd: GONE, runtime: 'claude-code', model: null, provider: null }; }, stillMine: async () => true, sessionIdOf: () => 'r1',
+    const d = { app: () => app, factsOf: async () => { await gate; return { cwd: GONE, runtime: 'claude-code' as const, model: null, provider: null }; }, stillMine: async () => true, sessionIdOf: () => 'r1',
       talk: async () => (calls++ === 0 ? { refuse: true as const } : { talkOnly: true, note: 'N' }) };
     const plain = ensureRunning(d as never, 'claude-code:r1');          // an on-demand open: nobody has asked for talk-only yet
     const talk = ensureRunning(d as never, 'claude-code:r1');           // joins the start in flight
@@ -100,7 +100,7 @@ describe('a talk-only start that joins a plain start already under way (reviewer
   it('a refusal that stands (nobody asked) is still a refusal, with no endless re-run', async () => {
     const app = { hasSession: () => false, canStart: async () => null, startSession: async () => true, endSession: async () => ({ windowId: null }) } as unknown as MoveHostApp;
     let calls = 0;
-    const d = { app: () => app, factsOf: async () => ({ cwd: GONE, runtime: 'claude-code', model: null, provider: null }), stillMine: async () => true, sessionIdOf: () => 'r2', talk: async () => { calls++; return { refuse: true as const }; } };
+    const d = { app: () => app, factsOf: async () => ({ cwd: GONE, runtime: 'claude-code' as const, model: null, provider: null }), stillMine: async () => true, sessionIdOf: () => 'r2', talk: async () => { calls++; return { refuse: true as const }; } };
     const a = ensureRunning(d as never, 'claude-code:r2'); const b = ensureRunning(d as never, 'claude-code:r2');
     expect(await a).toBe(false); expect(await b).toBe(false);
     expect(calls).toBeLessThanOrEqual(2);

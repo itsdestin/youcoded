@@ -7,6 +7,7 @@
 // must be exactly their size. A claim in a body (a head, a count) schedules work and never proves anything (replicator.ts invariant 4).
 import { CborValue, asArray, asBytes, asMap, asText, asUint, onlyKeys } from '../crypto/cbor';
 import { guard } from '../crypto/errors';
+import { type MeshChatKind, MESH_CHAT_KINDS } from '../../../shared/mesh-chat-kind';
 
 export const KIND_LINES = 'rep.lines';
 export const KIND_SUM = 'rep.sum';
@@ -48,7 +49,7 @@ export interface LinesBody {
 export interface HeadEntry { version: Buffer; lines: number; hash: Buffer; conversationHash: Buffer; stamp: number; state: AdvertisedState }
 export interface HeadsBody { page: number; of: number; ask: boolean; heads: HeadEntry[] }
 export interface IntroBody {
-  version: Buffer; chatId: string; runtime: 'claude-code' | 'native'; parent: Buffer | null; forkLine: number | null; forkHash: Buffer | null; token: string | null; writer: Buffer;
+  version: Buffer; chatId: string; runtime: MeshChatKind; parent: Buffer | null; forkLine: number | null; forkHash: Buffer | null; token: string | null; writer: Buffer;
   /** Review 2, finding 4: a ROOT version's id is derived from the set, the chat, its writer and this nonce (directory.ts deriveRootId), so an announcement naming another writer for that id is invalid on its face. Null only in legacy (unbound) tests. */
   nonce?: Buffer | null;
   sig: Buffer;
@@ -144,7 +145,7 @@ export function parseIntroBody(body: unknown): IntroBody {
     if ((parent === null) !== (forkLine === null) || (parent === null) !== (forkHash === null) || (parent === null) !== (token === null)) throw new RangeError('fork fields');
     const chatId = asText(m.chat, 'chat', 256);
     if (chatId.length === 0) throw new RangeError('chat id');
-    return { version: ver(m.v), chatId, runtime: oneOf(m.rt, ['claude-code', 'native'] as const, 'runtime'), parent, forkLine, forkHash, token, writer: asBytes(m.writer, 'writer', 16), nonce: m.nonce === null || m.nonce === undefined ? null : asBytes(m.nonce, 'nonce', 16), sig: asBytes(m.sig, 'sig', 64) };
+    return { version: ver(m.v), chatId, runtime: oneOf(m.rt, MESH_CHAT_KINDS, 'runtime'), parent, forkLine, forkHash, token, writer: asBytes(m.writer, 'writer', 16), nonce: m.nonce === null || m.nonce === undefined ? null : asBytes(m.nonce, 'nonce', 16), sig: asBytes(m.sig, 'sig', 64) };
   });
 }
 

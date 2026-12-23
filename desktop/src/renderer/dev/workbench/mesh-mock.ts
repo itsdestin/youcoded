@@ -3,6 +3,7 @@
 // WHY here and not in product code: the real answers come from the Mesh engine (main/mesh/devices-ui.ts) and exist only when the Mesh
 // switch is on. The workbench has no engine, so it hands the screens the same `MeshState` shape with invented names and numbers, which
 // is what lets every screen be photographed and tested in every state. Nothing here is ever loaded by the real app.
+import { setChatStuck } from '../../state/chat-stuck';
 import { meshChatsContinue, meshChatsFacts, meshChatsVariant } from './mesh-chats';
 import { applyWatchState } from '../../state/watch-state';
 import { noteNotSent } from '../../state/watch-not-sent';
@@ -47,8 +48,10 @@ function superHostVariant(v: string): MeshState | null {
 }
 
 const CODE = 'K7M2-X9QD-4TPA-W6RB-3HN'; // 19 letters and digits in groups of four, as the engine shows it
-const base = (devices: MeshDeviceRow[], more: Partial<MeshState> = {}): MeshState => ({ on: true, inSet: true, relay: 'ready', devices, hosting: null, joining: null, stale: null, ...more });
+const base = (devices: MeshDeviceRow[], more: Partial<MeshState> = {}): MeshState => ({ on: true, inSet: true, relay: 'ready', cloudCaching: true, keepOldChats: false, devices, hosting: null, joining: null, stale: null, ...more });
 const hosting = (stage: MeshHosting['stage'], more: Partial<MeshHosting> = {}): MeshHosting => ({ stage, code: CODE, expiresAtMs: NOW + 4 * 60_000, ...more });
+// everyone who ends up together when the practice Phone joins
+const NETWORK = ['Desktop', 'Home server', 'Laptop', 'Phone'];
 const combine = { together: [{ name: 'Desktop' }, { name: 'Laptop' }, { name: 'Home server' }], theirs: { chats: 630, projects: 9 }, mine: { chats: 212, projects: 4 } };
 const joining = (j: MeshJoining): Partial<MeshState> => ({ joining: j, inSet: true });
 
@@ -68,14 +71,16 @@ function meshVariant(v: string | null): MeshState {
     case 'one': return base([DESKTOP]);
     case 'unpaired': return base([], { inSet: false });
     case 'add-waiting': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('waiting') });
-    case 'asking': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29' }) });
-    case 'asking-combine': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29', combine: { ...combine, together: [{ name: 'Phone' }, { name: 'Laptop' }, { name: 'Home server' }] } }) });
+    case 'asking': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29', network: NETWORK }) });
+    case 'asking-combine': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29', network: NETWORK, combine: { ...combine, together: [{ name: 'Phone' }, { name: 'Laptop' }, { name: 'Home server' }] } }) });
     case 'host-waiting': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('waiting-agree', { who: { name: 'Phone', platform: 'android' }, number: '47 29' }) });
     case 'host-added': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('added', { who: { name: 'Phone', platform: 'android' } }) });
     case 'join-connecting': return base([], { inSet: false, ...joining({ stage: 'connecting' }) });
     case 'join-number': return base([], { inSet: false, ...joining({ stage: 'number', number: '47 29' }) });
-    case 'join-confirm': return base([], { inSet: false, ...joining({ stage: 'confirm', number: '47 29' }) });
-    case 'join-combine': return base([DESKTOP], joining({ stage: 'combine', number: '47 29', combine: { together: [{ name: 'Desktop' }, { name: 'Laptop' }, { name: 'Home server' }], theirs: { chats: 630, projects: 9 }, mine: { chats: 212, projects: 4 } } }));
+    case 'join-confirm': return base([], { inSet: false, ...joining({ stage: 'confirm', number: '47 29', hostName: 'Laptop', network: NETWORK }) });
+    // the engine as it is today: the joining device is not told the other one's name
+    case 'join-unnamed': return base([], { inSet: false, ...joining({ stage: 'confirm', number: '47 29', network: NETWORK }) });
+    case 'join-combine': return base([DESKTOP], joining({ stage: 'combine', number: '47 29', hostName: 'Laptop', network: NETWORK, combine: { together: [{ name: 'Desktop' }, { name: 'Laptop' }, { name: 'Home server' }], theirs: { chats: 630, projects: 9 }, mine: { chats: 212, projects: 4 } } }));
     case 'join-wrong': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'wrong-code' } }) });
     case 'join-closed': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'code-closed' } }) });
     case 'join-error': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'error' } }) });
@@ -92,6 +97,8 @@ function meshVariant(v: string | null): MeshState {
     // design-2 S-6: the Laptop's clock is 5 minutes behind this one's (negative seconds), and 2 hours ahead
     // design-2 S-2: this phone lost its key
     case 'repair': return base([DESKTOP, PHONE, LAPTOP], { needsRepair: true });
+    case 'away': return base([DESKTOP, PHONE, LAPTOP], { pairAgain: 'away' });
+    case 'notice-followed': return base([DESKTOP, PHONE, LAPTOP, HOME]);
     case 'clock': case 'notice-clock': return base([DESKTOP, PHONE, LAPTOP, HOME], { clockSkew: { peer: 'laptop', peerName: 'Laptop', seconds: -300 } });
     case 'clock-ahead': return base([DESKTOP, PHONE, LAPTOP, HOME], { clockSkew: { peer: 'laptop', peerName: 'Laptop', seconds: 7200 } });
     case 'watch': return base([DESKTOP, PHONE, LAPTOP]);
@@ -106,6 +113,7 @@ function noticesFor(v: string | null): MeshNotice[] {
     case 'notice-added': return [{ keys: ['laptop'], kind: 'added', names: ['Laptop'], by: 'Phone' }];
     case 'notice-removed': return [{ keys: ['removed:tablet'], kind: 'removed', names: ['Tablet'], by: 'Phone' }];
     case 'notice-together': return [{ keys: ['laptop', 'home'], kind: 'added', names: ['Laptop', 'Home server'], by: 'Phone' }];
+    case 'notice-followed': return [{ keys: ['followed:set'], kind: 'followed', names: phoneParam() ? ['Desktop', 'Home computer', 'Laptop'] : ['Home computer', 'Laptop', 'Phone'], by: 'Phone' }];
     case 'notice-removed-here': return [{ keys: ['removed:desktop'], kind: 'removed-here', names: ['Desktop'], by: 'Phone' }];
     default: return [];
   }
@@ -160,6 +168,10 @@ export function createMeshMock(variant: string | null): MeshBridge {
   if (variant?.startsWith('sh-') && new URLSearchParams(search).get('phone') !== '1') delete (window as { __PLATFORM__?: string }).__PLATFORM__;
   const watchParam = variant === 'watch' || variant === 'watch-phone' ? new URLSearchParams(search).get('watch') : null;
   if (watchParam) seedWatch(variant === 'watch-phone', watchParam);
+  // `?stuck=` = a chat that moved here and cannot run yet (the strips above the message box; the engine does not send these yet)
+  const stuck = new URLSearchParams(search).get('stuck');
+  const from = { id: 'laptop', name: new URLSearchParams(search).get('phone') === '1' ? 'Desktop' : 'Laptop' };
+  setChatStuck('site-1', stuck === 'signin' ? { kind: 'signed-out', from } : stuck === 'downloading' ? { kind: 'downloading' } : stuck === 'failed' ? { kind: 'failed', from, detail: 'Claude Code exited with code 1.' } : null);
   const flow = !!variant && variant.startsWith('flow');
   const shVariant = !!variant && variant.startsWith('sh-');
   let s = meshVariant(flow ? 'list' : variant);
@@ -291,6 +303,10 @@ export function createMeshMock(variant: string | null): MeshBridge {
     setBatteryAskShown: async () => ({ ok: true }),
     directGet: async () => ({ enabled: true, available: true }),
     directSet: async (enabled: boolean) => ({ enabled, available: true }),
+    setCloudCaching: async (on: boolean) => { set({ cloudCaching: on }); return ok; },
+    resumeSecondVersion: async () => ok,
+    deleteSecondVersion: async () => ok,
+    setKeepOldChats: async (on: boolean) => { set({ keepOldChats: on }); return ok; },
     directAskShown: async () => ({ shown: true }),
     setDirectAskShown: async (shown: boolean) => ({ shown }),
     // Try again on a failed upload: the practice engine answers ok

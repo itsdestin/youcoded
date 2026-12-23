@@ -363,6 +363,12 @@ describe('every device of both sets ends up in one, asking nothing', () => {
     await W.settle(['A', 'B', 'C', 'D'], 60_000);
     await sameRoster(W, ['A', 'B', 'C', 'D']);
     expect((await W.get('D').joinedBy())!.by).toBe(W.deviceId('C'));
+    // the follower is told once, with everyone it is now paired with, instead of one "added" notice per device
+    const told = (await W.get('D').deviceNotices()).filter((n) => n.kind === 'followed' || n.kind === 'added');
+    expect(told.map((n) => n.kind)).toEqual(['followed']);
+    expect([...told[0].names!].sort()).toEqual(['A', 'B', 'C']);
+    await W.get('D').ackDeviceNotices([told[0].key, ...told[0].alsoAck!]);
+    expect((await W.get('D').deviceNotices()).filter((n) => n.kind === 'followed' || n.kind === 'added')).toEqual([]);
     expect((await W.get('C').joinedBy())!.by).toBe(W.deviceId('B'));
     expect((await new MeshDevicesUi(W.get('C')).state()).joinedBy?.id).toBe(W.deviceId('B')); // what the windows are given
   }, 240_000);

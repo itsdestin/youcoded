@@ -11,6 +11,7 @@
 // devices that moves on its own (a number appears, a question arrives); polling one snapshot keeps every screen honest about
 // what the engine says NOW, with no second copy of the pairing stages in the screens.
 
+import type { MeshChatKind } from './mesh-chat-kind';
 import type { MeshUploadRequest, MeshUploadResult, MeshWatchCallResult } from './mesh-watch-types';
 /** One device of this person's set, as a row shows it. */
 export interface MeshDeviceRow {
@@ -123,6 +124,8 @@ export interface MeshHosting {
   combine?: { together: Array<{ name: string }>; theirs: MeshHoldings | null; mine: MeshHoldings | null };
   /** Devices of this group that the joining group has removed: saying yes removes them here too. */
   willRemove?: Array<{ name: string; platform: string }>;
+  /** Every device that ends up paired together if this is accepted (names). */
+  network?: string[];
 }
 
 /** A device named in a fact; `name` is null when this device no longer knows it. */
@@ -134,6 +137,9 @@ export interface MeshJoining {
   stage: 'connecting' | 'number' | 'confirm' | 'combine' | 'adding' | 'done' | 'failed';
   number?: string;
   combine?: { together: Array<{ name: string }>; theirs: MeshHoldings | null; mine: MeshHoldings | null };
+  network?: string[];
+  /** The device showing the code. NOT SENT YET (the pairing offer does not say which of the other set's devices that is): the screen keeps the unnamed words without it. */
+  hostName?: string;
   failure?: MeshFailure;
 }
 
@@ -153,6 +159,12 @@ export interface MeshState {
   backup?: { lastOkMs: number | null; failures: Array<{ spaceId: string; code: string }> };
   /** This phone lost its Mesh key (Android removed it) and must be paired again. Chats and projects on the phone are untouched. Clears when a pairing succeeds. */
   needsRepair?: boolean;
+  /** Why this device, still listed, must be paired again: 'away' = nobody was heard for longer than the relay keeps things (90 days). */
+  pairAgain?: 'away';
+  /** "Enable cloud caching?": one value for all the person's devices. */
+  cloudCaching?: boolean;
+  /** "Save old chats in full": this computer's own choice. Absent on a phone. */
+  keepOldChats?: boolean;
   /** This device is in a set (a set of one counts once the Mesh has made it). */
   inSet?: boolean;
   /** 'ready' when the relay is connected; anything else is the engine's own word ('none', 'connecting', ...). */
@@ -187,9 +199,12 @@ export type MeshTrashRestoreResult = { ok: true; restored: Array<{ id: string; p
 export interface MeshDirectSetting { enabled: boolean; available: boolean; /** Windows and macOS only: true until the person has answered the network-access window once; the setting reads as on but nothing listens yet. Absent otherwise (always absent on Linux and Android). */ needsAsk?: true }
 
 /** Something that happened to the person's devices that this device did not do (`removed-here` = THIS device was removed, by `by`): "{names} was added/removed by {by}". Devices that came in together from one device (joining two sets) are ONE notice. `keys` is what acknowledging names once it has been shown. */
-export interface MeshNotice { keys: string[]; kind: 'added' | 'removed' | 'removed-here'; names: string[]; by: string }
+export interface MeshNotice { keys: string[]; kind: 'added' | 'removed' | 'removed-here' | 'followed'; names: string[]; by: string }
 
 export type MeshAck = { ok: true } | { ok: false; failure: MeshFailure };
+
+/** Another copy of a chat that was continued differently. `version` is the stored copy's id (hex), as the reader's `copy` takes it. */
+export interface MeshSecondVersion { version: string; deviceName?: string; updatedMs?: number }
 
 /**
  * One chat as the Resume list needs it (owner decks chats / chats-2 / chats-3): which device runs it, whether that device is on, and whether the chat's
@@ -199,7 +214,9 @@ export type MeshAck = { ok: true } | { ok: false; failure: MeshFailure };
  * reports lines, never bytes, so this one number is an estimate: the bar itself is exact by lines).
  */
 export interface MeshChatFact {
-  /** `claude-code:<id>` or `native:<id>`. */
+  /** The chat also has a second, outdated copy (continued differently on another device). `version` says which copy to read. NOT SENT by the engine yet. */
+  secondVersions?: MeshSecondVersion[];
+  /** `claude-code:<id>`, `native:<id>` or `antigravity:<id>`. */
   chatId: string;
   /** The id the app lists the chat under (the part after the colon). */
   sessionId: string;
@@ -211,7 +228,7 @@ export interface MeshChatFact {
   /** When the newest message was written (its own recorded time), not when it reached this device. Absent until a copy of the chat has one. */
   lastMessageMs?: number | null;
   model: string | null;
-  runtime: 'claude-code' | 'native';
+  runtime: MeshChatKind;
   /** The device the chat runs on (hex id) and its name. */
   device: string;
   deviceName: string;
@@ -251,7 +268,7 @@ export type MeshContinueRequest = { chatId?: string; version?: string;
   /** Asked AFTER the window resumed the chat, with the session id the answer named: did it come up? If it exited at once the chat is given back and the answer is `cannot-start`. Nothing else happens. */
   startedSession?: string };
 /** Where and how the app resumes a chat that is this device's now: the same four things the Resume list's own rows carry. Absent when the chat names no project folder. */
-export interface MeshResumeTarget { projectSlug: string; projectPath: string; provider: 'claude' | 'native'; model: string | null }
+export interface MeshResumeTarget { projectSlug: string; projectPath: string; provider: 'claude' | 'native' | 'antigravity'; model: string | null }
 export type MeshContinueResult = { ok: true; sessionId: string; resume?: MeshResumeTarget; /** The engine already started the chat here (talk-only): the window must NOT resume it again. */ started?: true } | { ok: false; failure: MeshFailure };
 
 /**
@@ -273,7 +290,7 @@ export interface MeshMoveFacts {
   /** A reply is being written for the chat on the device that runs it (that device said so: it is the authority). */
   replyRunning: boolean;
   /** Which kind of chat this is: 'native' (the assistant's own providers) or 'claude-code'. The model picker offered when the other device lacks the chat's model works for Claude Code chats only (see MoveChat.tsx). */
-  runtime: string;
+  runtime: MeshChatKind;
 }
 export type MeshMoveFactsResult = { ok: true; facts: MeshMoveFacts } | { ok: false; failure: MeshFailure };
 export type MeshMoveResult = { ok: true; chatId: string } | { ok: false; failure: MeshFailure };
@@ -374,6 +391,8 @@ export interface MeshChannelTypes {
   'mesh:direct-ask-shown': { request: Record<string, never>; response: { shown: boolean } };
   'mesh:direct-ask-shown-set': { request: { shown: boolean }; response: { shown: boolean } };
   'mesh:direct-set': { request: { enabled: boolean }; response: MeshDirectSetting };
+  'mesh:set-cloud-caching': { request: { on: boolean }; response: MeshAck };
+  'mesh:set-keep-old-chats': { request: { on: boolean }; response: MeshAck };
   'mesh:rename-device': { request: { name: string }; response: MeshAck };
   'mesh:make-super-host': { request: void; response: MeshAck };
   'mesh:remove-super-host': { request: void; response: MeshAck };
@@ -443,6 +462,12 @@ export interface MeshBridge {
   directGet?(): Promise<MeshDirectSetting>;
   /** Turn same-wifi on or off now (no restart); the choice is remembered. */
   directSet?(enabled: boolean): Promise<MeshDirectSetting>;
+  setCloudCaching?(on: boolean): Promise<MeshAck>;
+  setKeepOldChats?(on: boolean): Promise<MeshAck>;
+  /** Make another version its own chat ("(version 2)") and take it off this chat's list. No channel yet: without it the button is not drawn. */
+  resumeSecondVersion?(chatId: string, version: string): Promise<MeshAck>;
+  /** Delete another version for good, on every device. No channel yet: without it the button is not drawn. */
+  deleteSecondVersion?(chatId: string, version: string): Promise<MeshAck>;
   /** Super-host phase 1: stubs the screens call. The real channels (`mesh:rename-device`, `mesh:make-super-host`, `mesh:remove-super-host`) arrive in phase 2; optional so a build without them draws the screens and the buttons do nothing. */
   renameDevice?(name: string): Promise<MeshAck>;
   makeSuperHost?(): Promise<MeshAck>;

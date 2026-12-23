@@ -212,6 +212,8 @@ import { triggerTip } from './components/guide/tips';
 // --- First-time warnings: Skip permissions, Full auto, a small model ---
 import { useFocusComposerAfterSwitch } from './hooks/use-focus-composer-after-switch';
 import { NewSessionFields, useNewSessionForm } from './components/NewSessionForm';
+import { meshKindOf } from '../shared/mesh-chat-kind';
+import { copyOfCursor } from '../shared/chatsearch-refs';
 
 // For call sites that need a REAL model to send to CC (new/resumed session
 // creation) rather than something to display — 'unknown' is only ever a
@@ -1274,8 +1276,8 @@ function AppInner() {
   // The menu asked for a past chat: open it as a tab, reading its newest page the way Resume's preview does.
   const pastAsk = usePastChatRequest();
   // WHY `?? 'claude'`: the chat list leaves a Claude Code chat's engine blank, and the reader refuses a request naming none.
-  const readPastPage = useCallback(async (chat: PastChat, before?: number) => {
-    const res = await (window.claude as any).chatsearch.read({ provider: chat.provider ?? 'claude', id: chat.sessionId, ...(before === undefined ? {} : { before }), ...(chat.projectSlug ? { projectSlug: chat.projectSlug } : {}) });
+  const readPastPage = useCallback(async (chat: PastChat, older?: { path: string; offset: number } | null) => {
+    const res = await (window.claude as any).chatsearch.read({ provider: chat.provider ?? 'claude', id: chat.sessionId, ...(older ? { before: older.offset, ...copyOfCursor(older) } : {}), ...(chat.projectSlug ? { projectSlug: chat.projectSlug } : {}) });
     if (!res?.ok || !Array.isArray(res.events)) throw new Error(res?.error);
     // WHY re-stamped: the reader stamps every event with the preview's own key (previewSessionKey), and a page
     // replays each event into the session its event names, so unstamped they would land outside this tab.
@@ -1324,7 +1326,7 @@ function AppInner() {
   });
   const pastOlderPage = useCallback((cursor: any) => {
     const t = pastTabRef.current;
-    return t ? readPastPage(t.chat, cursor?.offset) : Promise.resolve(null);
+    return t ? readPastPage(t.chat, cursor) : Promise.resolve(null);
   }, [readPastPage]);
 
   // Leave the past tab: it and its timeline go, and the chat that was showing before comes back.
@@ -1800,7 +1802,7 @@ function AppInner() {
       };
       if (!d?.claudeSessionId || !d.projectSlug || !d.projectPath) { d?.onResult?.(false); return; }
       // WHY the typed-but-unsent text is kept BEFORE the watched tab closes (two-computer run 5): the new tab is a different tab, so the text used to be lost. It rides the same stash as the no-files switch and reaches the new tab's own box.
-      const chat = `${d.provider === 'native' ? 'native' : 'claude-code'}:${d.claudeSessionId}`;
+      const chat = `${meshKindOf(d.provider)}:${d.claudeSessionId}`;
       let kept = false;
       let carriedWords: { text: string; paths: string[] } | null = null;
       if (d.replaceSessionId) {
@@ -1843,7 +1845,7 @@ function AppInner() {
         started: async () => {
           for (;;) {
             const l = (await window.claude.session.list()) as Array<{ id: string; provider?: string; resumeSessionId?: string; awaitingStart?: boolean; status?: string }>;
-            const t = l.find((x) => x.id !== d.oldId && x.provider !== 'native' && x.resumeSessionId && `claude-code:${x.resumeSessionId}` === d.chat);
+            const t = l.find((x) => x.id !== d.oldId && isClaudeCode(x.provider) && x.resumeSessionId && `claude-code:${x.resumeSessionId}` === d.chat);
             if (!t || t.status === 'destroyed') return false;
             newTabId = t.id;
             if (!t.awaitingStart) return true;

@@ -41,6 +41,17 @@ const LIST: readonly ScreenEntry[] = [
   // a chat only an off device holds: the middle says it is not here yet; a chat arriving: the line with the bar and the real numbers
   ...both('mesh-open-away', [AWAY]),
   ...both('mesh-open-arriving', [DOWN]),
+  // a chat with a second version (mesh deck rounds 4 and 5): the popup from the split-arrow button, then the read-only view
+  T('chat/resume/second-version', { viewport: DESK, waitMs: 800 }),
+  T('chat/resume/second-version#phone', { viewport: PHONE, mark: 'chat/resume/second-version', waitMs: 800 }),
+  T('chat/resume/second-version-read', { viewport: DESK, waitMs: 800 }),
+  T('chat/resume/second-version-read#phone', { viewport: PHONE, mark: 'chat/resume/second-version-read', waitMs: 800 }),
+  T('chat/resume/second-version-delete', { viewport: DESK, waitMs: 800 }),
+  T('chat/resume/second-version-delete#phone', { viewport: PHONE, mark: 'chat/resume/second-version-delete', waitMs: 800 }),
+  T('chat/resume#mesh-versions', { viewport: DESK, params: params('chats-versions') }),
+  T('chat/resume#mesh-versions-phone', { viewport: PHONE_LIST, params: params('chats-versions') }),
+  T('chat/resume/second-version#three', { viewport: DESK, mark: 'chat/resume/second-version', params: params('chats-versions'), waitMs: 800 }),
+  T('chat/resume/second-version#three-phone', { viewport: PHONE, mark: 'chat/resume/second-version', params: params('chats-versions'), waitMs: 800 }),
   // sync problems (owner deck project-copy-3 Q-1, "a quiet mark under the project, and a list"): the mark under three rows, the list it opens, and the stopped project's own confirm
   T('chat/resume#mesh-problem-mark', { viewport: DESK, params: { ...params(), problems: 'some' }, waitMs: 800 }),
   T('chat/resume#mesh-problem-mark-phone', { viewport: PHONE_LIST, params: { ...params(), problems: 'some' }, waitMs: 800 }),

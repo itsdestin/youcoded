@@ -16,6 +16,7 @@ import type { RosterStore } from './roster-store';
 import type { Decision, DecisionTools, NoticeRow } from './control';
 import { noticesFor } from './control';
 import { scanCombine, scanPrefix, type LineSource } from './control/combine-chain';
+import { kindOfChatId, type MeshChatKind } from '../../shared/mesh-chat-kind';
 
 interface ChatVersionRow {
   /** Version id, hex. */
@@ -41,7 +42,7 @@ interface ChatVersionRow {
 }
 export interface ChatRow {
   chatId: string;
-  runtime: 'claude-code' | 'native';
+  runtime: MeshChatKind;
   title: string | null;
   /** True when the title is a person's rename (not a generated or first-message name). */
   titleIsRename?: boolean;
@@ -79,12 +80,12 @@ export interface ChatReadDeps { /** The control log through the host-change rule
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
 /** Every chat this device holds or has been told of, newest use first. */
-export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
+export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow[]> {
   const names = new Map(d.roster.activeDevices().map((x) => [toHex(x.deviceId), x.name]));
-  const byChat = new Map<string, Array<{ announced: number; token: string | null; v: ChatVersionRow; runtime: 'claude-code' | 'native'; title: string | null; cwd: string | null; model: string | null; lastMs: number | null; lineMs: number | null; /** the store id and raw head hash of the copy known here (null: not set up here yet); evicted = its line bodies are not on this device */ held: { local: Buffer; hash: string } | null }>>();
+  const byChat = new Map<string, Array<{ announced: number; token: string | null; v: ChatVersionRow; runtime: MeshChatKind; title: string | null; cwd: string | null; model: string | null; lastMs: number | null; lineMs: number | null; /** the store id and raw head hash of the copy known here (null: not set up here yet); evicted = its line bodies are not on this device */ held: { local: Buffer; hash: string } | null }>>();
   for (const wire of d.rep.versions()) {
     const desc = d.rep.describe(wire);
-    if (!desc) continue;
+    if (!desc || (only !== undefined && desc.chatId !== only)) continue;   // (`only`: one chat's row, without reading every chat's summary)
     const writer = toHex(desc.writer);
     const base = { version: toHex(wire), writer, writerName: names.get(writer) ?? null, mine: desc.writer.equals(d.self) };
     let row: ChatVersionRow; let meta = { title: null as string | null, cwd: null as string | null, model: null as string | null, lastMs: null as number | null, lineMs: null as number | null };
@@ -112,7 +113,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
   // WHY the union with the control log's chats: a chat this device only knows from control entries (all of them parked, say a takeover by a device that was never
   // introduced) holds no copy here yet, but it must still be listed: nothing known to a device is ever absent from the list.
   const chatIds = new Set<string>(byChat.keys());
-  if (d.control) for (const c of await d.control.chats()) chatIds.add(c);
+  if (d.control) for (const c of await d.control.chats()) if (only === undefined || c === only) chatIds.add(c);
   for (const chatId of chatIds) {
     let list = byChat.get(chatId) ?? [];
     // hidden copy -> the listed copy that was shown to hold all of it (see `mainCopy` below)
@@ -170,7 +171,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
     const shown = mainCopy ?? main;
     const hostName = dec?.control.host ? (names.get(dec.control.host) ?? null) : main?.v.writerName ?? null;
     const checking = (!!dec && (!!mv?.pending || dec.parked.length > 0)) || leftoverWait.has(chatId);
-    const runtime = main?.runtime ?? (chatId.startsWith('native:') ? 'native' : 'claude-code');
+    const runtime = main?.runtime ?? kindOfChatId(chatId);
     out.push({
       chatId, runtime, title: dec?.control.title ?? main?.title ?? null, ...(dec?.control.titleSource === 'renamed' ? { titleIsRename: true as const } : {}), project: shown?.cwd ?? main?.cwd ?? null, model: shown?.model ?? main?.model ?? null,
       // the running copy's own message time only (an old copy of an earlier host must not make the chat look newer); none known = the list falls back to its own file's time

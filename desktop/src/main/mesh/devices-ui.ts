@@ -14,7 +14,6 @@ import { JoinRefused } from './join-sets';
 import type { SessionProxy } from './watch/proxy';
 import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
-import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 import { meshHost, meshWatcher } from './watch/app-bridge';
 import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
 import path from 'path';
@@ -22,6 +21,8 @@ import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
 import { moveHost } from './move-bridge';
 import { log } from '../logger';
+import { kindOfChatId, providerOfKind, type MeshChatKind, canMove } from '../../shared/mesh-chat-kind';
+import { defaultProjectFolder } from './transcript-place';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A device not heard for this long gets the one-time offer (design 2.4). */
@@ -68,7 +69,7 @@ export class MeshDevicesUi {
   readonly #svc: MeshService;
   readonly #now: () => number;
   /** The invitation this device is showing (its code), and the new device's identity once one typed it. */
-  #hosting: { code: string; expiresAtMs: number; decided: 'yes' | 'no' | null; who?: { name: string; platform: string }; number?: string; combine?: MeshHosting['combine'] } | null = null;
+  #hosting: { code: string; expiresAtMs: number; decided: 'yes' | 'no' | null; who?: { name: string; platform: string }; number?: string; combine?: MeshHosting['combine']; network?: string[] } | null = null;
   #joinStarted = false;
   /** For each device a preview was made for: the devices it added, which are the only others a removal may name (review F5). */
   readonly #previews = new Map<string, Set<string>>();
@@ -178,6 +179,11 @@ export class MeshDevicesUi {
       // WHY cleared here: a successful pairing is what ends "pair again" (key-loss.ts); the first state read that finds the device in a set drops the flag and the marker
       ...(inSet ? (clearNeedsRepairIfPaired(), {}) : needsRepairNow() ? { needsRepair: true } : {}),
       devices: inSet ? rows : [],
+      // WHY behind the same gate as the 30-day offer: at start-up nobody has been heard yet, and a device that is about to hear them must not be told to pair again
+      ...(inSet && st.othersSilentSince !== null && this.offerGateOpen() ? { pairAgain: 'away' as const } : {}),
+      ...(inSet ? { cloudCaching: await svc.cloudCaching() } : {}),
+      // WHY absent on a phone: the switch is for computers only
+      ...(inSet && !rows.some((r) => r.isThis && r.platform === 'android') ? { keepOldChats: await svc.keepsOldChatsInFull() } : {}),
       hosting: this.hostingView(),
       joining: this.joiningView(),
       stale: inSet ? this.staleOffer(rows) : null,
@@ -192,6 +198,23 @@ export class MeshDevicesUi {
     return { together: them.devices.map((d) => ({ name: d.name })), theirs: them.counts, mine };
   }
 
+  async setCloudCaching(on: boolean): Promise<MeshAck> {
+    if (!this.#svc.inSet()) return fail('off');
+    try { await this.#svc.setCloudCaching(on); return { ok: true }; } catch (cause) { log('WARN', 'Mesh', 'cloud caching switch failed', { why: String(cause).slice(0, 120) }); return fail('error'); }
+  }
+  async setKeepOldChats(on: boolean): Promise<MeshAck> {
+    try { await this.#svc.setKeepOldChats(on); return { ok: true }; } catch (cause) { log('WARN', 'Mesh', 'keep-old-chats switch failed', { why: String(cause).slice(0, 120) }); return fail('error'); }
+  }
+
+  /** Everyone who ends up together, one name per device. WHY by id: a device paired again is in both lists, and two devices may share a name. */
+  private network(theirs: Array<{ id: string; name: string }>, gone: ReadonlySet<string> = new Set()): string[] {
+    const self = this.#svc.status().deviceId;
+    const mine = this.#svc.roster.verified ? this.#svc.roster.activeDevices().map((d) => ({ id: toHex(d.deviceId), name: d.name })) : [];
+    const by = new Map<string, string>([[self, this.#svc.selfName()]]);
+    for (const d of [...mine, ...theirs]) if (!gone.has(d.id)) by.set(d.id, d.name);
+    return [...by.values()].sort((a, b) => a.localeCompare(b));
+  }
+
   private hostingView(): MeshHosting | null {
     const h = this.#hosting;
     if (!h) return null;
@@ -200,6 +223,9 @@ export class MeshDevicesUi {
       h.who = { name: prompt.name, platform: prompt.platform };
       h.number = prompt.sas;
       h.combine = prompt.joining ? this.combineView(prompt.joining, this.#svc.holdingCounts()) : undefined;
+      // WHY "prompt" stands for the joining device when it brings no set of its own: it has no signed id yet
+      const gone = new Set(prompt.joining?.willRemove.map((d) => d.id));
+      h.network = this.network(prompt.joining?.devices ?? [{ id: 'joining', name: prompt.name }], gone);
     }
     const last = this.#svc.pairingState().events.at(-1);
     let stage: MeshHosting['stage'];
@@ -211,7 +237,7 @@ export class MeshDevicesUi {
     else stage = 'waiting';
     // WHY the code is dropped once it has been used, declined or has run out (review F12): there is no reason to keep sending it
     const live = stage === 'waiting' || stage === 'asking';
-    return { stage, code: live ? h.code : '', expiresAtMs: h.expiresAtMs, ...(h.who ? { who: h.who } : {}), ...(h.number ? { number: h.number } : {}), ...(prompt ? { id: prompt.conn } : {}), ...(h.combine ? { combine: h.combine } : {}), ...(prompt?.joining?.willRemove.length ? { willRemove: prompt.joining.willRemove.map((d) => ({ name: d.name, platform: d.platform })) } : {}) };
+    return { stage, code: live ? h.code : '', expiresAtMs: h.expiresAtMs, ...(h.who ? { who: h.who } : {}), ...(h.number ? { number: h.number } : {}), ...(prompt ? { id: prompt.conn } : {}), ...(h.combine ? { combine: h.combine } : {}), ...(prompt?.joining?.willRemove.length ? { willRemove: prompt.joining.willRemove.map((d) => ({ name: d.name, platform: d.platform })) } : {}) , ...(h.network ? { network: h.network } : {}) };
   }
 
   private joiningView(): MeshJoining | null {
@@ -219,15 +245,17 @@ export class MeshDevicesUi {
     const j = this.#svc.joinStatus();
     if (j.failed) return { stage: 'failed', failure: failureFromJoin(j.failed, j.refusal) };
     if (j.done) return { stage: 'done' };
-    if (j.stage === 'merging' || j.stage === 'await-welcome') return { stage: 'adding', ...(j.sas ? { number: j.sas } : {}) };
+    // the other device's name is only ever sent with the number the person compares
+    const shown = (sas: string | undefined) => (sas ? { number: sas, ...(j.hostName ? { hostName: j.hostName } : {}) } : {});
+    if (j.stage === 'merging' || j.stage === 'await-welcome') return { stage: 'adding', ...shown(j.sas) };
     const p = this.#svc.joinPrompt();
     if (p) {
       // `confirm`: only the number is compared (this device has no others, or neither side holds anything to talk about). `combine`: the lists are shown too.
       const none = (c: MeshHoldings | null): boolean => !!c && !c.chats && !c.projects;
       const stage = p.mine.devices.length <= 1 || (none(p.mine.counts) && none(p.host.counts)) ? 'confirm' : 'combine';
-      return { stage, ...(p.sas ? { number: p.sas } : {}), combine: this.combineView(p.host, p.mine.counts) };
+      return { stage, ...shown(p.sas), combine: this.combineView(p.host, p.mine.counts), network: this.network([...p.host.devices, ...p.mine.devices]) };
     }
-    if (j.sas) return { stage: 'number', number: j.sas };
+    if (j.sas) return { stage: 'number', ...shown(j.sas) };
     return { stage: 'connecting' };
   }
 
@@ -260,14 +288,14 @@ export class MeshDevicesUi {
     const groups = new Map<string, MeshNotice>();
     for (const n of await this.#svc.deviceNotices()) {
       const g = groups.get(`${n.kind}|${n.by}`);
-      if (g) { g.keys.push(n.key); g.names.push(n.name); } else groups.set(`${n.kind}|${n.by}`, { keys: [n.key], kind: n.kind, names: [n.name], by: n.byName });
+      if (g) { g.keys.push(n.key); g.names.push(n.name); } else groups.set(`${n.kind}|${n.by}`, { keys: [n.key, ...(n.alsoAck ?? [])], kind: n.kind, names: n.names ?? [n.name], by: n.byName });
     }
     return [...groups.values()];
   }
   /** The screen showed these. Only keys that are pending right now are written, so a screen cannot grow the file with arbitrary words. */
   async ackNotices(keys: unknown): Promise<MeshAck> {
     if (!Array.isArray(keys)) return fail('error');
-    const pending = new Set((await this.#svc.deviceNotices()).map((n) => n.key));
+    const pending = new Set((await this.#svc.deviceNotices()).flatMap((n) => [n.key, ...(n.alsoAck ?? [])]));
     const mine = [...new Set(keys.filter((k): k is string => typeof k === 'string' && pending.has(k)))];
     if (mine.length) await this.#svc.ackDeviceNotices(mine);
     return { ok: true };
@@ -294,6 +322,33 @@ export class MeshDevicesUi {
     return facts.map((f) => { const placed = svc.placedSessionOf(f.chatId); const withPlaced = placed && placed !== f.sessionId ? { ...f, placedAs: placed } : f; const left = hide.get(f.chatId) ?? []; const withLeft = left.length > 0 ? { ...withPlaced, leftovers: left } : withPlaced; return f.isThisDevice && !svc.hasChatFile(f.chatId) ? { ...withLeft, noFileHere: true as const } : withLeft; });
   }
   /**
+   * Which stored copy of a chat the Resume preview (and the phone's previous chats) should read, when not this device's own file.
+   * Null = the file: the Mesh does not know the chat, or it runs here and has one. A chat that runs elsewhere is read from the Mesh even
+   * when a file of it is here, since that file is from before it moved away. `waiting` = not all here yet: never show part as the whole.
+   * `copy` names one version (a second version's read-only screen will need that); it must be a copy of this chat.
+   */
+  /** Lines [from, to) of one stored copy, for that preview. */
+  readonly copyLines = (version: string, from: number, to: number): Promise<Buffer[]> => this.#svc.chatLines(version, from, to);
+  async previewSource(kind: MeshChatKind, conversationId: string, hasFile: boolean, copy?: string, olderPage = false): Promise<{ version: string; lines: number; project: string | null } | { waiting: 'arriving' | 'away' } | null> {
+    const svc = this.#svc;
+    if (!svc.inSet()) return null;
+    const chat = this.chatKeyFor(kind, conversationId);
+    const row = (await svc.chats(chat)).find((r) => r.chatId === chat);
+    if (!row) return null;
+    const self = svc.status().deviceId;
+    if (copy === undefined && hasFile && row.hostDevice === self) return null;
+    const version = copy !== undefined ? row.versions.find((v) => v.version === copy)
+      : row.versions.find((v) => v.version === row.mainVersion) ?? row.versions.find((v) => v.writer === row.hostDevice) ?? row.versions[0];
+    const online = new Set(await svc.devicesOnline());
+    const fact = chatFacts([{ ...row, deleted: false }], { self, online, names: new Map() })[0];
+    // a named copy that is still filling must not open as if it were whole (an older page continues one already shown)
+    if (copy !== undefined && !olderPage && version && version.behindBy > 0 && (version.state === 'pulling' || version.state === 'refilling')) return { waiting: version.heldBy.some((d) => online.has(d)) ? 'arriving' : 'away' };
+    if (copy === undefined && fact && fact.contents !== 'here') return { waiting: fact.contents };
+    // no lines of it here: nothing to read from the Mesh (a file, if there is one, is what there is)
+    if (!version || version.state === 'not-copied-yet' || version.lines === 0) return null;
+    return { version: version.version, lines: version.lines, project: row.project ? await svc.localProjectFolder(row.project) : null };
+  }
+  /**
    * Show a chat that runs on another device that is ON, in the window that asked (the app then selects it, like any chat it is told about). Named failure otherwise.
    * WHY it asks the facts again: the list may be minutes old; a chat whose device went off meanwhile must not be watched (the person is shown the offline popup instead, `device-offline`).
    */
@@ -311,7 +366,7 @@ export class MeshDevicesUi {
     if (!app) return { ok: false, reason: 'not-available' };
     if (!version) return { ok: false, reason: 'copy-not-here-yet' };
     // WHY `cwd` and `provider` ride along: the window's list names the chat's folder and runtime (RemoteChats.show accepts both; the seam's narrower type predates them).
-    const o = { windowId, name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: f.runtime === 'native' ? 'native' as const : 'claude' as const, ...(replacesTab ? { replacesTab } : {}), ...(stillWanted ? { stillWanted } : {}) };
+    const o = { windowId, name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: providerOfKind(f.runtime), ...(replacesTab ? { replacesTab } : {}), ...(stillWanted ? { stillWanted } : {}) };
     const r = await app.show(svc.watchChat(f.device, version), o);
     // WHY: the person opened the chat themselves (the list, or the old tab's button) while its automatic open was still waiting: that one stops, and the old tab gives way to this one
     if (r.ok && !replacesTab) svc.shownHere?.(chatId, r.sessionId);
@@ -328,7 +383,7 @@ export class MeshDevicesUi {
    * The app's own resume (the Resume list, and the window's "Continue here") asks how a chat should START on this device (see MeshService.windowStartPlan): talk-only while its project is not here, the "files are back" note once when it is.
    * Null for every other chat, and when the Mesh is off (then nothing changes from today).
    */
-  async startPlanFor(kind: 'claude-code' | 'native', conversationId: string, projectHere: boolean): Promise<{ chatId: string; talkOnly: boolean; note: string; after?: () => Promise<void> } | { refuse: true } | null> {
+  async startPlanFor(kind: MeshChatKind, conversationId: string, projectHere: boolean): Promise<{ chatId: string; talkOnly: boolean; note: string; after?: () => Promise<void> } | { refuse: true } | null> {
     if (!this.#svc.inSet()) return null;
     const chatId = `${kind}:${conversationId}`;
     const p = await this.#svc.windowStartPlan(chatId, projectHere);
@@ -342,13 +397,13 @@ export class MeshDevicesUi {
    * WHY `knowing: true`: the person pressed the button on a screen that said the other device is off, so the engine does not ask again.
    */
   /** The start gate for every resume a window or phone asks for: the Mesh's id of the chat when another device has it, else null. */
-  async chatElsewhere(kind: 'claude-code' | 'native', conversationId: string): Promise<string | null> {
+  async chatElsewhere(kind: MeshChatKind, conversationId: string): Promise<string | null> {
     if (!this.#svc.inSet()) return null;
     const chat = this.chatKeyFor(kind, conversationId);
     return (await this.#svc.runsElsewhere(chat)) ? chat : null;
   }
   /** The window's start came up (see MeshService.sessionAppeared). */
-  sessionAppeared(kind: 'claude-code' | 'native', conversationId: string): Promise<void> { return this.#svc.inSet() ? this.#svc.sessionAppeared(this.chatKeyFor(kind, conversationId)) : Promise.resolve(); }
+  sessionAppeared(kind: MeshChatKind, conversationId: string): Promise<void> { return this.#svc.inSet() ? this.#svc.sessionAppeared(this.chatKeyFor(kind, conversationId)) : Promise.resolve(); }
   /** chat -> the device "Continue here" last took it from (only while that device was on). */
   readonly #cameFrom = new Map<string, string>();
   /** The window started the chat it brought here: did it come up? Same give-back as a talk-only start that fails (below). */
@@ -383,6 +438,8 @@ export class MeshDevicesUi {
       chatId = svc.chatOfVersion(version) ?? undefined;
     }
     if (!chatId) return fail('chat-not-found');
+    // WHY refused: an Antigravity chat does not move between devices yet, and no screen offers it. This is the lock behind that.
+    if (!canMove(kindOfChatId(chatId))) return fail('error');
     if (req.startedSession !== undefined) return this.confirmStart(chatId, req.startedSession);
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
     // WHY the project is looked at BEFORE anything moves (talk-only engine): a chat whose project folder is not on this device used to be taken over and then resumed in the home folder without a word.
@@ -450,10 +507,9 @@ export class MeshDevicesUi {
     }
     // WHY the target rides along: the chat view's strip knows only a version, yet the window must resume the chat here (same call the Resume list makes), so the engine says the folder, runtime and last model from the chat's own facts.
     const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
-    const native = f?.runtime === 'native';
     // WHY the local folder: a project that was copied here is resumed at this device's own place for it
     const cwd = f?.cwd ? await svc.localProjectFolder(f.cwd) : null;
-    const resume = f && cwd ? { projectSlug: native ? nativeStoreSlug(cwd) : ccProjectSlug(cwd), projectPath: cwd, provider: native ? 'native' as const : 'claude' as const, model: f.model } : undefined;
+    const resume = f && cwd ? { projectSlug: defaultProjectFolder(f.runtime, cwd)!, projectPath: cwd, provider: providerOfKind(f.runtime), model: f.model } : undefined;
     return { ok: true, sessionId, ...(resume ? { resume } : {}) };
   }
 
@@ -529,6 +585,7 @@ export class MeshDevicesUi {
     if (!chat && req.version && /^[0-9a-f]{2,128}$/.test(req.version)) chat = svc.chatOfVersion(req.version);
     if (!chat && req.sessionId) chat = meshHost()?.chatIdForSession(req.sessionId);
     if (!chat) return { failure: { reason: 'chat-not-found' } };
+    if (!canMove(kindOfChatId(chat))) return { failure: { reason: 'error' } };   // (no screen offers it: see continueHereNow)
     const online = await svc.devicesOnline();
     const target = this.rows(new Set(online)).rows.find((r) => r.id === req.to);
     if (!target || (target.isThis && !allowSelf) || target.pending) return { failure: { reason: 'not-an-active-device' } };
@@ -675,7 +732,7 @@ export class MeshDevicesUi {
   syncPersonalFiles(folder: string): Promise<boolean> { return this.#svc.syncPersonalFiles(folder); }
   /** Settings and personal records (tags, projects, notes) as the Mesh holds them; see MeshService.setSetting. The app's records bridge (mesh-records-bridge.ts) is the only caller. */
   /** The Mesh's id for the chat a (possibly placed, freshly named) conversation id belongs to. */
-  chatKeyFor(kind: 'claude-code' | 'native', conversationId: string): string { return this.#svc.chatKeyFor(kind, conversationId); }
+  chatKeyFor(kind: MeshChatKind, conversationId: string): string { return this.#svc.chatKeyFor(kind, conversationId); }
   /** The permission mode the chat had when it was taken over here, once (MeshService.carriedModeFor). */
   carriedMode(chat: string, peek?: boolean): ReturnType<MeshService['carriedModeFor']> { return this.#svc.carriedModeFor(chat, peek); }
   settingsOf(key: string): ReturnType<MeshService['settingsOf']> { return this.#svc.settingsOf(key); }

@@ -11,10 +11,12 @@
 import { Button, Dialog, FieldError, OneJobCard, OneJobText, ProgressBar } from './ui';
 import BrailleSpinner from './BrailleSpinner';
 import { MonitorIcon } from './mesh/MonitorIcon';
+import { COPY } from '../../shared/chatsearch-refs';
 import { deviceLabel, failureWords, watchWords } from './mesh/mesh-words';
 import { useEscClose } from '../hooks/use-esc-close';
 import { MB } from '../../shared/format-bytes';
 import type { MeshChatFact, MeshFailure } from '../../shared/mesh-devices-types';
+import { canMove } from '../../shared/mesh-chat-kind';
 
 /** What the chip says. WHY one shared rule (mesh-words `deviceLabel`): the status-bar chip and this row must name this device and the others the same way. */
 const rowLabel = (f: MeshChatFact): string => deviceLabel({ name: f.deviceName, isThis: f.isThisDevice, offline: !f.deviceOnline });
@@ -54,6 +56,9 @@ export function resumeRoute(f: MeshChatFact | undefined): MeshResumeRoute {
   return f.deviceOnline ? 'watch' : 'offline';
 }
 
+/** What the preview says where the conversation would be, for a chat that is not all here yet (every other chat is read, from the Mesh when there is no file). */
+export const meshPreviewWords = (f: MeshChatFact): string => (f.contents === 'arriving' ? COPY.meshArriving : COPY.meshAway);
+
 /**
  * What the Resume screen does with the answer of `mesh.openChat` for a chat that runs on another device.
  * WHY a function: in "Welcome back" the single row's Resume used to call onClose() on success, which in that mode removes nothing, so the click looked dead
@@ -92,8 +97,9 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
   useEscClose(!!prompt, onClose);
   if (!prompt) return null;
   const { fact, busy, failure } = prompt;
-  const away = prompt.kind === 'away';
-  const name = away ? (fact.heldOn ?? fact.deviceName) : fact.deviceName;
+  // An Antigravity chat cannot move between devices yet, so like a chat that is not here it can only be waited for.
+  const away = prompt.kind === 'away' || !canMove(fact.runtime);
+  const name = prompt.kind === 'away' ? (fact.heldOn ?? fact.deviceName) : fact.deviceName;
   return (
     <Dialog open onClose={onClose} layer={3} size="panel" title={`${name} is offline`} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
       <OneJobCard actions={away ? (
@@ -104,7 +110,8 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
       </>)}>
         <OneJobText>
           {away
-            ? <p>{watchWords.storedOffline(name)}</p>
+            // (a chat that cannot move yet but is read in the preview behind this is never told it "will open" later)
+            ? <p>{prompt.kind === 'offline' && fact.contents === 'here' ? `This chat runs on ${name}.` : watchWords.storedOffline(name)}</p>
             : <p>This chat runs on {name}. Continuing here moves it to this device, and anything {name} has not sent yet shows up as a second version.</p>}
         </OneJobText>
         {failure && <FieldError as="p" size="2xs">{failure}</FieldError>}

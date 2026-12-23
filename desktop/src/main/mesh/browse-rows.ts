@@ -8,11 +8,12 @@
 import type { PastSession } from '../../shared/types';
 import type { MeshChatFact } from '../../shared/mesh-devices-types';
 import { defaultProjectFolder } from './transcript-place';
+import { meshKindOf, providerOfKind, byKind } from '../../shared/mesh-chat-kind';
 
 /** A chat this device runs but the mesh has not listed yet (a file the chat feed has not copied): still shown on its own device, so its row says "this device" like the rest. */
 const localFact = (s: PastSession): MeshChatFact => ({
-  chatId: `${s.provider === 'native' ? 'native' : 'claude-code'}:${s.sessionId}`, sessionId: s.sessionId, title: s.name, cwd: s.projectPath || null, lastUsedMs: s.lastModified, model: null,
-  runtime: s.provider === 'native' ? 'native' : 'claude-code', device: '', deviceName: '', isThisDevice: true, deviceOnline: true, contents: 'here', bytesHere: s.size, bytesTotal: s.size, heldOn: null,
+  chatId: `${meshKindOf(s.provider)}:${s.sessionId}`, sessionId: s.sessionId, title: s.name, cwd: s.projectPath || null, lastUsedMs: s.lastModified, model: null,
+  runtime: meshKindOf(s.provider), device: '', deviceName: '', isThisDevice: true, deviceOnline: true, contents: 'here', bytesHere: s.size, bytesTotal: s.size, heldOn: null,
 });
 
 export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null, openIds?: ReadonlySet<string>): PastSession[] {
@@ -33,8 +34,7 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
   const reserved = (f: MeshChatFact): PastSession['flags'] => { const o: NonNullable<PastSession['flags']> = {}; if (f.flags?.priority !== undefined) o.priority = f.flags.priority; if (f.flags?.complete !== undefined) o.complete = f.flags.complete; return o; };
   const tagsOf = (f: MeshChatFact): string[] => Object.entries(f.flags ?? {}).filter(([k, v]) => k.startsWith('tag:') && v).map(([k]) => k.slice(4));
   const out: PastSession[] = rows.filter((s) => !older.has(s.sessionId)).map((s) => { have.add(s.sessionId);
-    if (s.provider === 'antigravity') return s;   // stays on this device (Destin): its row is exactly what it is with the Mesh off
-    const f = byId.get(s.sessionId) ?? localFact(s); 
+    const f = byId.get(s.sessionId) ?? localFact(s);
     // WHY the time is the message's own time (review S4), never when the lines reached this device: a freshly paired device would list every chat as just used. Size is the held bytes scaled by the lines still to come (an estimate: other devices announce lines, not bytes).
     // WHY the figures come from the facts when the chat runs on ANOTHER device (live run 13): this device's own file for it is a leftover (an older, shorter or longer copy), and the row would show different numbers here than on the device that runs it. The row says what Resume
     // would continue (the running device's copy); a chat that runs here keeps the figures of its own file.
@@ -63,8 +63,9 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
       sessionId: f.sessionId, name: f.title ?? 'Untitled',
       projectSlug: defaultProjectFolder(f.runtime, f.cwd) ?? '', projectPath: f.cwd ?? '',
       lastModified: f.lastMessageMs ?? f.lastUsedMs ?? 0, size: f.bytesTotal ?? f.bytesHere,
-      provider: f.runtime === 'native' ? 'native' : 'claude',
-      ...(f.model && f.runtime === 'claude-code' ? { lastUsedModel: { modelId: f.model, providerType: 'claude-code', providerLabel: 'Claude Code' } } : {}),
+      provider: providerOfKind(f.runtime),
+      // (only a Claude model's name says which provider ran it; the other kinds' providers are not in the Mesh's facts)
+      ...(f.model ? byKind(f.runtime, { 'claude-code': { lastUsedModel: { modelId: f.model, providerType: 'claude-code' as const, providerLabel: 'Claude Code' } }, native: {}, antigravity: {} }) : {}),
       ...(f.flags ? { flags: { ...reserved(f) }, ...(tagsOf(f).length ? { tags: tagsOf(f) } : {}) } : {}),
       // WHY notSyncedYet for a chat of this device: there is no transcript file to resume from yet (the card's existing wording)
       ...(f.isThisDevice ? { notSyncedYet: true } : {}),

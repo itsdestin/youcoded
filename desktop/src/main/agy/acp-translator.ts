@@ -72,6 +72,11 @@ const OWN_FILES_TOOL = 'Looked in its own files';
 
 const EMPTY: AcpTranslation = { events: [], side: [] };
 
+/** An ask's id: 128 random bits, then agy's own request number (the replayed recordings are matched by it). WHY one word with no
+ *  colons or chat id: a paired device may answer it, and the check on what a peer sends accepts only an unguessable word, the shape
+ *  the assistant's own asks have (mesh/watch/policy.ts). */
+const askId = (rpcId: string | number): string => `agy-${randomUUID().replaceAll('-', '')}-${String(rpcId).replace(/[^A-Za-z0-9]/g, '').slice(0, 20)}`;
+
 /** Text of a content block, or '' for a kind we cannot show as text (image, audio, unknown). */
 function blockText(block: AcpContentBlock | undefined): string {
   return block && block.type === 'text' && typeof (block as { text?: unknown }).text === 'string' ? (block as { text: string }).text : '';
@@ -353,8 +358,8 @@ export class AcpTranslator {
     }
   }
 
-  /** `session/request_permission`; announces the tool card first if needed. The card id carries the chat id: agy numbers asks per
-   *  process, and the permission map is app-wide. */
+  /** `session/request_permission`; announces the tool card first if needed. The card id is our own (agy numbers asks per process,
+   *  and the permission map is app-wide). */
   permissionRequest(requestId: string | number, request: AcpPermissionRequest): AcpTranslation {
     const call = request.toolCall;
     const events = this.toolUpdate(call);
@@ -365,7 +370,7 @@ export class AcpTranslator {
     const checkAs = checkedAs(call, toolName);
     this.permissionAsked.add(opened?.toolUseId ?? call.toolCallId);
     const ask: AgyPermissionAsk = {
-      requestId: `agy:${this.options.sessionId}:${requestId}`, toolUseId: opened?.toolUseId ?? call.toolCallId, toolName,
+      requestId: askId(requestId), toolUseId: opened?.toolUseId ?? call.toolCallId, toolName,
       toolInput: { ...toolInput, ...(call.rawInput !== undefined ? { rawInput: call.rawInput } : {}) }, shownInput: toolInput,
       ...(checkAs ? { checkAs } : {}),
       options: request.options ?? [], call, ...(request._meta !== undefined ? { meta: request._meta } : {}),
@@ -377,7 +382,7 @@ export class AcpTranslator {
    *  than borrow another tool's. */
   questionRequest(requestId: string | number, toolCallId: string | undefined, fields: AgyQuestionField[]): { events: TranscriptEvent[]; ask: AgyQuestionAsk } {
     const { events, toolUseId, toolInput } = this.questionCard(toolCallId, cardQuestions(fields));
-    return { events, ask: { requestId: `agy:${this.options.sessionId}:${requestId}`, toolUseId, fields, toolInput } };
+    return { events, ask: { requestId: askId(requestId), toolUseId, fields, toolInput } };
   }
 
   /** A question we could not draw, as a finished card (a side note would not be saved or replayed). */

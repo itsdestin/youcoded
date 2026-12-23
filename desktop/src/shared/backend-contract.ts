@@ -565,6 +565,8 @@ export const IPC = {
   MESH_BATTERY_ASK_SHOWN_SET: 'mesh:battery-ask-shown-set',
   MESH_DIRECT_GET: 'mesh:direct-get',
   MESH_DIRECT_SET: 'mesh:direct-set',
+  MESH_SET_CLOUD_CACHING: 'mesh:set-cloud-caching',
+  MESH_SET_KEEP_OLD_CHATS: 'mesh:set-keep-old-chats',
   MESH_RENAME_DEVICE: 'mesh:rename-device',
   MESH_MAKE_SUPER_HOST: 'mesh:make-super-host',
   MESH_REMOVE_SUPER_HOST: 'mesh:remove-super-host',
@@ -889,6 +891,11 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
   peerAllowed?: boolean;
   /** The call is about ONE session (its payload names it, or the mesh router fills it in from the chat the peer is watching). Documents which peer channels are per-session. */
   scope?: 'session';
+  /** What happens when the chat only WATCHES here (it runs on another device). Required on every `peerAllowed` entry, and only there.
+   *  A function answers from the running device (undefined = not a watched chat, so the handler runs); 'watch-call' = the screen asks that device itself (mesh:watch-call), so nothing is forwarded here. */
+  watched?: 'watch-call' | ((payload: Payload, channel: string) => unknown);
+  /** While this device's chat is being moved away the handler does not run; `answer` is what the caller is told instead. `when` narrows it to the payloads that would change the chat (default: all). */
+  holdWhileMoving?: { answer: (to: string, payload: Payload) => unknown; when?: (payload: Payload) => boolean };
 }
 
 /** Every table channel's request and response, read by both the table entry and window.claude, so no side can disagree.

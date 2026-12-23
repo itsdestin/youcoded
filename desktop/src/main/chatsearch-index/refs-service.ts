@@ -5,7 +5,11 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { chatsearchDir, metaPath } from './index-store';
 import { asMetaFile, resolveShortIds } from './meta-reader';
-import { readTranscriptSlice, type SliceCacheEntry } from './transcript-reader';
+import { readTranscriptSlice, isNativeSpecialist, SESSION_UUID_RE, type SliceCacheEntry } from './transcript-reader';
+import { activeMeshUi } from '../mesh/active';
+import { readStoredPage } from '../mesh/preview-page';
+import { meshKindOf } from '../../shared/mesh-chat-kind';
+import { COPY, previewSessionKey } from '../../shared/chatsearch-refs';
 import type { ChatsearchMetaFile } from './index-format';
 import { buildLocalProjectResolver } from '../conversations/service';
 import { getManagedRoots } from '../sync-spaces/service';
@@ -98,6 +102,38 @@ export async function resolveConversations(shortIds: unknown): Promise<{ ok: tru
   };
 }
 
+/**
+ * The same page from the Mesh's stored copy, for a chat with no current file here (devices-ui.ts previewSource says which). Null = read the
+ * file. WHY an older page without a `copy` is never taken over: its `before` is a byte of the file the first page came from.
+ * A named `copy` never gives null: the file here is a different version of the chat, so it is that copy or an error.
+ */
+async function readFromMesh(req: ChatsearchReadRequest, hasFile: () => Promise<boolean>): Promise<ChatsearchReadResponse | null> {
+  const ui = activeMeshUi();
+  // (no reason given: the preview draws its general "unable to read" notice)
+  const none: ChatsearchReadResponse | null = req.copy === undefined ? null : { ok: false, error: '' };
+  if (!ui || (req.before !== undefined && req.copy === undefined) || !SESSION_UUID_RE.test(req.id)) return none;
+  try {
+    const filed = await hasFile();
+    // WHY a failure falls back to the file when there is one: trouble in the Mesh must not take away a preview that works without it
+    const source = await ui.previewSource(meshKindOf(req.provider), req.id, filed, req.copy, req.before !== undefined)
+      .catch((error) => { if (filed && req.copy === undefined) return null; throw error; });
+    if (!source) return none;
+    if ('waiting' in source) return { ok: false, error: source.waiting === 'arriving' ? COPY.meshArriving : COPY.meshAway };
+    // the same refusal a file gets: a specialist's transcript is not a conversation
+    if (req.provider !== 'claude' && isNativeSpecialist((await ui.copyLines(source.version, 0, 1)).join(''))) return { ok: false, error: COPY.errNotAConversation };
+    const page = await readStoredPage(ui.copyLines, {
+      version: source.version, lines: source.lines, sessionId: previewSessionKey(req.id),
+      before: req.before === undefined ? null : Math.max(0, Math.floor(Number(req.before)) || 0),
+      format: req.provider === 'claude' ? 'claude' : 'native',
+      // (helpers' transcripts are not part of the stored copy: shown when they are here already)
+      ...(req.provider === 'claude' && source.project ? { subagentsDir: path.join(CLAUDE_PROJECTS(), ccProjectSlug(source.project), req.id, 'subagents') } : {}),
+    });
+    return { ok: true, ...page };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+}
+
 export async function readConversation(req: ChatsearchReadRequest): Promise<ChatsearchReadResponse> {
   if (!req || (req.provider !== 'claude' && req.provider !== 'native' && req.provider !== 'antigravity') || typeof req.id !== 'string') {
     return { ok: false, error: 'Bad request' };
@@ -118,6 +154,8 @@ export async function readConversation(req: ChatsearchReadRequest): Promise<Chat
   // Built only when the index path is taken: it reads files.
   let resolveLocal: ReturnType<typeof buildLocalProjectResolver> | null = null;
   const entryOf = async (p: ChatsearchProvider, id: string) => (await readMetaCached(dir, p))?.conversations[id];
+  const stored = await readFromMesh(req, async () => (await hintedFileExists()) || !!(await findLocalTranscript(req.provider, req.id)));
+  if (stored) return stored;
   return readTranscriptSlice(
     {
       provider: req.provider,

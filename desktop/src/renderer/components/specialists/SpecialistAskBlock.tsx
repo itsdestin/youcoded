@@ -53,7 +53,7 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
   const requestId = segment.requestId!;
   // WHY no buttons here for Antigravity: what is being approved (the whole command, every argument) and a question's choices are drawn by
   // the card at the bottom of the chat only. Yes beside a short summary would approve what the person has not seen.
-  if (requestId.startsWith('agy:')) {
+  if (requestId.startsWith('agy-')) {
     return (
       <div data-testid="nested-ask" className={compact ? 'space-y-1' : 'border-t border-edge/60 bg-canvas/40'}>
         {compact && leading}

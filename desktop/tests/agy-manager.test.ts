@@ -51,6 +51,9 @@ interface Rig {
 }
 
 /** `fixtures` is one script/recording per chat, in the order chats are created (the last one repeats). */
+/** The id on the newest approval card: ours, random, not agy's number. */
+const askId = (r: Rig): string => r.hooks.filter((h) => h.type === 'PermissionRequest').at(-1)!.payload._requestId as string;
+
 function rig(fixtures: string[], over: Partial<AgyManagerDeps> = {}): Rig {
   const events: TranscriptEvent[] = []; const hooks: HookEvent[] = []; const sides: Array<Parameters<AgyPublishers['side']>[1]> = [];
   const clients: AgyAcpClient[] = []; const logs: string[] = [];
@@ -277,22 +280,22 @@ describe('AgyManager permissions', () => {
   it('publishes the native card shape and answers Allow with the agent\'s own allow option', async () => {
     const r = await ask();
     await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
-    expect(cardFor(r)).toMatchObject({ sessionId: 'yc-1', payload: { _requestId: 'agy:yc-1:1', tool_name: 'Bash', tool_input: { command: 'echo hi' }, denyListed: false, external: false } });
-    expect(r.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'allow' } })).toBe(true);
+    expect(cardFor(r)).toMatchObject({ sessionId: 'yc-1', payload: { _requestId: expect.stringMatching(/^agy-/), tool_name: 'Bash', tool_input: { command: 'echo hi' }, denyListed: false, external: false } });
+    expect(r.manager.respondPermission(askId(r), { decision: { behavior: 'allow' } })).toBe(true);
     await vi.waitFor(() => expect(types(r)).toContain('turn-complete'));
     expect(answerOf(r)).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });
-    expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionResolved', payload: { _requestId: 'agy:yc-1:1' } });
+    expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionResolved', payload: { _requestId: askId(r) } });
   });
 
   it('answers Deny with the deny option, and any other answer as cancelled', async () => {
     const d = await ask();
     await vi.waitFor(() => expect(cardFor(d)).toBeTruthy());
-    d.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'deny' } });
+    d.manager.respondPermission(askId(d), { decision: { behavior: 'deny' } });
     await vi.waitFor(() => expect(answerOf(d)).toBeTruthy());
     expect(answerOf(d)).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
     const c = await ask();
     await vi.waitFor(() => expect(cardFor(c)).toBeTruthy());
-    c.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'maybe' } });
+    c.manager.respondPermission(askId(c), { decision: { behavior: 'maybe' } });
     await vi.waitFor(() => expect(answerOf(c)).toBeTruthy());
     expect(answerOf(c)).toEqual({ outcome: { outcome: 'cancelled' } });
   });
@@ -330,7 +333,7 @@ describe('AgyManager permissions', () => {
     const r = await ask({ rules: { rulesFor: async () => [], remember: async (_c, rule) => { saved.push(rule); } } });
     await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
     expect(cardFor(r)!.payload.permission_suggestions).toContain('agy:always-allow');
-    r.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'] });
+    r.manager.respondPermission(askId(r), { decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'] });
     await vi.waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0]).toMatchObject({ tool: 'Bash', pattern: 'echo hi', action: 'allow' });
   });
@@ -396,24 +399,24 @@ describe('AgyManager permissions', () => {
   it('an ask whose handling throws is answered cancelled and logged, never left waiting', async () => {
     const logs: string[] = [];
     const rules = { rulesFor: async () => [], remember: async () => undefined };
-    let first = true;
+    let first = true; let asked = '';
     const r = rig([askScript(ECHO)], {
       rules, log: (m) => logs.push(m),
-      publish: { transcript: () => undefined, side: () => undefined, hook: (h) => { if (h.type === 'PermissionRequest' && first) { first = false; throw new Error('publisher broke'); } } },
+      publish: { transcript: () => undefined, side: () => undefined, hook: (h) => { if (h.type === 'PermissionRequest' && first) { first = false; asked = h.payload._requestId as string; throw new Error('publisher broke'); } } },
     });
     await r.manager.create('yc-1', { cwd: tmp });
     await r.manager.send('yc-1', 'go');
     await vi.waitFor(() => expect(answerOf(r)).toEqual({ outcome: { outcome: 'cancelled' } }));
     expect(logs).toContain('agy permission ask failed; answered cancelled');
-    expect(r.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'allow' } })).toBe(false); // nothing waits for an answer any more
+    expect(r.manager.respondPermission(asked, { decision: { behavior: 'allow' } })).toBe(false); // nothing waits for an answer any more
   });
 
   it('stop with a card open expires the card and answers agy cancelled', async () => {
     const r = await ask();
     await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
     expect(r.manager.stop('yc-1')).toBe(true);
-    expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionExpired', payload: { _requestId: 'agy:yc-1:1' } });
-    expect(r.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'allow' } })).toBe(false); // nothing waits for an answer any more
+    expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionExpired', payload: { _requestId: askId(r) } });
+    expect(r.manager.respondPermission(askId(r), { decision: { behavior: 'allow' } })).toBe(false); // nothing waits for an answer any more
     await vi.waitFor(() => expect(answerOf(r)).toEqual({ outcome: { outcome: 'cancelled' } }));
   });
 
@@ -429,15 +432,15 @@ describe('AgyManager permissions', () => {
     const r = rig([endsEarly]);
     await r.manager.create('yc-1', { cwd: tmp });
     await r.manager.send('yc-1', 'go');
-    await vi.waitFor(() => expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionExpired', payload: { _requestId: 'agy:yc-1:1' } }));
-    expect(r.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'allow' } })).toBe(false); // nothing waits for an answer any more
+    await vi.waitFor(() => expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionExpired', payload: { _requestId: askId(r) } }));
+    expect(r.manager.respondPermission(askId(r), { decision: { behavior: 'allow' } })).toBe(false); // nothing waits for an answer any more
   });
 
   it('destroy with a card open expires the card and answers agy cancelled', async () => {
     const r = await ask();
     await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
     await r.manager.destroy('yc-1');
-    expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionExpired', payload: { _requestId: 'agy:yc-1:1' } });
+    expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionExpired', payload: { _requestId: askId(r) } });
     expect(answerOf(r)).toEqual({ outcome: { outcome: 'cancelled' } });
   });
 });
@@ -481,6 +484,22 @@ describe('AgyManager persistence and resume', () => {
     await store.updateHeader(tmp, 'yc-1', { title: 'A greeting' });
     expect(await manager.savedName('yc-1')).toMatchObject({ title: 'A greeting' });
     expect(await manager.savedName('no-such-chat')).toEqual({});
+  });
+
+  // A chat synced from another device: the file sits in this device's folder for the project, line 1 names the other device's, and
+  // this device holds no agy conversation id for it.
+  it('runs a chat from another device in this device’s folder, starting agy’s conversation from the saved copy', async () => {
+    const { store } = newStore();
+    const here = fs.mkdtempSync(path.join(tmp, 'here-'));
+    const theirs = '/home/other/proj';
+    const file = store.pathFor(here, 'yc-1');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, [{ v: 1, provider: 'antigravity', sessionId: 'yc-1', cwd: theirs, createdAt: 1 }, { type: 'user-message', sessionId: 'yc-1', uuid: 'u1', timestamp: 1, data: { text: 'from the laptop' } }].map((l) => `${JSON.stringify(l)}\n`).join(''));
+    const r = rig([freshChat()], { store });
+    expect(await r.manager.resume('yc-1', { cwd: here })).toMatchObject({ via: 'reseed', cwd: here });
+    expect(r.sent().find((m) => m.method === 'session/new')!.params).toMatchObject({ cwd: here });
+    expect(await r.manager.transcriptPathFor('yc-1')).toBe(file);
+    await r.manager.destroy('yc-1');
   });
 
   it('resumes through session/resume under the same chat id, then keeps appending to the same file', async () => {
