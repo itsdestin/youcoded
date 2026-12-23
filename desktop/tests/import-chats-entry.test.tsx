@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The two places besides Add a project that open the chat importer, and where "View chats" lands.
-import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import ResumeBrowser from '../src/renderer/components/ResumeBrowser';
 import ImportChatsButton from '../src/renderer/components/ImportChatsButton';

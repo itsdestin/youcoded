@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The counts a person reads on the project switcher row and the project heading.
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProjectSwitcher } from '../src/renderer/components/project-view/ProjectSwitcher';
 
