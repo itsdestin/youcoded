@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { KNOWN_LINKED_AGENTS, type LinkedAgentView, type LinkedAgentsWriteResult } from '../../shared/linked-agents';
-import { Button, CARD_LEVEL_1, ErrorState, FieldError, LoadingState, SectionLabel, SettingRow, TextInput, Toggle } from './ui';
+import { Button, ErrorState, FieldError, FoldRow, LoadingState, SettingRow, TextInput, Toggle } from './ui';
 import { getCapabilities } from '../platform';
 import { takeOtherAgentsRequest } from './linked-agents-nav';
 
@@ -29,14 +29,15 @@ export default function LinkedAgentsSection() {
     }
   }, []);
   useEffect(() => { if (here) void load(); }, [here, load]);
-  // Sent here from the model list: the block sits under the specialists, so bring it into view.
+  // Sent here from the model list: open the block, which sits under the specialists, and bring it into view.
   const ref = useRef<HTMLElement>(null);
   const sought = useRef(false);
+  const [open, setOpen] = useState(false);
   const loaded = !!agents;
   useEffect(() => {
+    if (takeOtherAgentsRequest()) { sought.current = true; setOpen(true); }
     const el = ref.current;
-    if (takeOtherAgentsRequest()) sought.current = true;
-    if (!sought.current || !loaded || !el?.parentElement) return;
+    if (!sought.current || !loaded || !open || !el?.parentElement) return;
     const show = () => el.scrollIntoView?.({ block: 'start' });
     show();
     if (typeof ResizeObserver === 'undefined') return;
@@ -45,7 +46,7 @@ export default function LinkedAgentsSection() {
     observer.observe(el.parentElement);
     const done = setTimeout(() => { sought.current = false; observer.disconnect(); }, 1500);
     return () => { observer.disconnect(); clearTimeout(done); };
-  }, [loaded]);
+  }, [loaded, open]);
 
   const write = async (change: () => Promise<LinkedAgentsWriteResult>): Promise<boolean> => {
     setWriteError(null);
@@ -72,11 +73,12 @@ export default function LinkedAgentsSection() {
 
   return (
     <section ref={ref} data-testid="linked-agents">
-      <SectionLabel className="mb-2">Other agents</SectionLabel>
+      {/* WHY folded: most people have none of these programs, and the block doubled the Specialists page. */}
+      <FoldRow title="Other agents" description="Hand tasks to other agent programs on this computer" open={open} onToggle={setOpen}>
       <p className="mb-2 text-2xs text-fg-dim leading-relaxed">
         In chats with the built-in assistant (not Claude Code), you can ask it to hand a task to another agent on this computer. Each one follows its own safety rules, not YouCoded’s, and may read, change or run things without asking you.
       </p>
-      <div className={`${CARD_LEVEL_1} p-2 space-y-2`}>
+      <div className="space-y-2">
         {loadError ? (
           <ErrorState message={loadError} onRetry={() => void load()} variant="inline" />
         ) : agents === null ? (
@@ -131,6 +133,7 @@ export default function LinkedAgentsSection() {
         )}
         {writeError && <div className="px-1"><FieldError>{writeError}</FieldError></div>}
       </div>
+      </FoldRow>
     </section>
   );
 }

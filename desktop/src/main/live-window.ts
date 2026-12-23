@@ -14,3 +14,10 @@ export function pickLiveWindow(sender?: unknown, main?: BrowserWindow | null): B
   if (alive(main)) return main;
   return BrowserWindow.getAllWindows().find((w) => alive(w)) ?? null;
 }
+
+/** Raise a window the person asked for. focus() alone leaves a minimized one in the taskbar. */
+export function bringForward(win: BrowserWindow): void {
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}

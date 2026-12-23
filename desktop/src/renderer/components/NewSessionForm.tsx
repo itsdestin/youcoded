@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getCapabilities } from '../platform';
 import { TerminalStartWith } from './TerminalStartWith';
 import FolderSwitcher from './FolderSwitcher';
-import { Toggle } from './ui';
+import { FieldError, Toggle } from './ui';
 import { SkipPermissionsCaption } from './SkipPermissionsCaption';
 import { SkipPermissionsInfoTooltip } from './SkipPermissionsInfoTooltip';
 import { useFirstTimeGate, type FirstTimeGateOptions } from './FirstTimeWarning';
@@ -76,6 +76,9 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   // Separate from the Claude alias so neither leaks into the other's create.
   const [agyModel, setAgyModel] = useState<string | undefined>(undefined);
   const [runtime, setRuntime] = useState<Runtime>(() => defaultRuntime());
+  const [missingPath, setMissingPath] = useState<string | null>(null);
+  // A new chat there is refused (never moved to Home by itself). A terminal is not: it opens in Home.
+  const folderMissing = !!cwd && missingPath === cwd && runtime !== 'shell';
   const [binding, setBinding] = useState<Binding | null>(() => loadLastBinding());
   const nb = useNativeBinding({ active, runtime, binding, setBinding });
   // Set once a person (or their saved default) has named a model: from then on it is never swapped.
@@ -127,7 +130,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
    *  host's Antigravity notice, asked before the form closes. */
   const create = (proceed: (pick: NewSessionPick) => void, agyGate?: (go: () => void) => void) => {
     const picked = runtime === 'native' ? nb.effectiveBinding : null;
-    if (runtime === 'native' && !picked) return; // Create is disabled for this too
+    if (folderMissing || (runtime === 'native' && !picked)) return; // Create is disabled for these too
     const go = () => {
       // Remembered only once the create goes ahead.
       if (picked) persistLastBinding(picked);
@@ -154,6 +157,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   return {
     cwd, setCwd, dangerous, setDangerous, skipUnlocked, setSkipUnlocked, model, setModel, agyModel, runtime, setRuntime, setBinding,
     startWith, setStartWith,
+    folderMissing, setMissingPath,
     nb, preset, setPreset, modelChoice, applyModelChoice, load, create, gateSkip, gateSmallModel,
     /** Skip permissions is in force: the Create button says so. */
     willSkip: dangerous && runtime === 'claude',
@@ -178,7 +182,8 @@ export function NewSessionFields({ form, includeTerminal = false, onManageProjec
     <>
       <div>
         <label className="text-xs font-medium text-fg-muted mb-1 block">Project folder</label>
-        <FolderSwitcher value={form.cwd} onChange={form.setCwd} onManageProjects={onManageProjects} />
+        <FolderSwitcher value={form.cwd} onChange={form.setCwd} onManageProjects={onManageProjects} onMissing={form.setMissingPath} />
+        {form.folderMissing && <FieldError as="p" className="mt-1">This folder is missing. Pick another folder.</FieldError>}
       </div>
       {/* One model list: runtime derives from the pick. */}
       <div>

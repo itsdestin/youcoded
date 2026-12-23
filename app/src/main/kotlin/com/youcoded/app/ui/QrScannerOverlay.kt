@@ -78,6 +78,8 @@ fun QrScannerOverlay(
         )
     }
 
+    var cameraFailed by remember { mutableStateOf(false) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted -> hasCameraPermission = granted }
@@ -107,7 +109,7 @@ fun QrScannerOverlay(
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        if (hasCameraPermission) {
+        if (hasCameraPermission && !cameraFailed) {
             var scanned by remember { mutableStateOf(false) }
 
             // WHY: created once per open and closed in onDispose below. Before, every open made a
@@ -193,6 +195,7 @@ fun QrScannerOverlay(
                             )
                         } catch (e: Exception) {
                             android.util.Log.e("QrScanner", "Camera binding failed", e)
+                            cameraFailed = true
                         }
                     }, ContextCompat.getMainExecutor(ctx))
 
@@ -249,7 +252,7 @@ fun QrScannerOverlay(
                 )
             }
         } else {
-            // No camera permission
+            // No camera permission, or the camera did not start
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -258,39 +261,41 @@ fun QrScannerOverlay(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    "Camera permission required",
+                    if (cameraFailed) "The camera didn’t start. Use Enter manually." else "Camera permission required",
                     fontSize = 14.sp,
                     fontFamily = CascadiaMono,
                     color = Color(0xFF999999),
                 )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    // Once refused twice Android never asks again, so say both ways on.
-                    "Or close this and use Enter manually.",
-                    fontSize = 12.sp,
-                    fontFamily = CascadiaMono,
-                    color = Color(0xFF999999),
-                )
-                Spacer(Modifier.height(16.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF333333))
-                        .clickable {
-                            context.startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
+                if (!cameraFailed) {
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        "Open phone settings",
-                        fontSize = 13.sp,
+                        // Once refused twice Android never asks again, so say both ways on.
+                        "Or close this and use Enter manually.",
+                        fontSize = 12.sp,
                         fontFamily = CascadiaMono,
-                        color = Color(0xFFE0E0E0),
+                        color = Color(0xFF999999),
                     )
+                    Spacer(Modifier.height(16.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF333333))
+                            .clickable {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Open phone settings",
+                            fontSize = 13.sp,
+                            fontFamily = CascadiaMono,
+                            color = Color(0xFFE0E0E0),
+                        )
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Box(

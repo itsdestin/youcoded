@@ -122,6 +122,7 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
         sizeBytes: typeof s.sizeBytes === 'number' ? s.sizeBytes : null,
         loadedBytes: typeof s.loadedBytes === 'number' ? s.loadedBytes : null,
         loadExpectedMs: typeof s.loadExpectedMs === 'number' ? s.loadExpectedMs : null,
+        unloadReason: typeof s.unloadReason === 'string' ? s.unloadReason : null,
       });
     });
     return () => { off?.(); };

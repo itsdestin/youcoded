@@ -29,6 +29,12 @@ describe('buddy:open-main', () => {
     ]);
   });
 
+  it('passes a request for the terminal on to the app', () => {
+    const send = mainWindow();
+    channel.handler({ show: 'terminal' });
+    expect(send.mock.calls[1]).toEqual(['ui:action:received', { type: '_BUDDY_SHOW', show: 'terminal', keyBox: false, sessionId: 's2' }]);
+  });
+
   it('ignores a screen it does not know', () => {
     const send = mainWindow();
     channel.handler({ show: 'anything' });
@@ -38,14 +44,14 @@ describe('buddy:open-main', () => {
 
 describe('the app opening what the buddy asked for', () => {
   function app() {
-    const open = { resume: vi.fn(), model: vi.fn(), providers: vi.fn() };
+    const open = { resume: vi.fn(), model: vi.fn(), providers: vi.fn(), terminal: vi.fn() };
     window.addEventListener('youcoded:open-model-providers', open.providers);
     const view = renderHook(() => {
       const [sessionId, setSessionId] = useState('s1');
       // App closes the model picker on every chat switch; the request must land after that.
       const [picker, setPicker] = useState(false);
       useEffect(() => { setPicker(false); }, [sessionId]);
-      const ask = useBuddyShow({ sessionId, has: (id) => id === 's1' || id === 's2', openResume: open.resume, openModelPicker: () => { open.model(); setPicker(true); } });
+      const ask = useBuddyShow({ sessionId, has: (id) => id === 's1' || id === 's2', openResume: open.resume, openModelPicker: () => { open.model(); setPicker(true); }, openTerminal: open.terminal });
       return { ask, setSessionId, picker };
     });
     return { open, view, off: () => window.removeEventListener('youcoded:open-model-providers', open.providers) };
@@ -72,6 +78,15 @@ describe('the app opening what the buddy asked for', () => {
     const { open, view, off } = app();
     act(() => { view.result.current.ask({ type: '_BUDDY_SHOW', show: 'model', sessionId: 'elsewhere' }); });
     expect(open.model).not.toHaveBeenCalled();
+    off();
+  });
+
+  it('opens terminal view for the buddy\'s chat once the app has switched to it', () => {
+    const { open, view, off } = app();
+    act(() => { view.result.current.ask({ type: '_BUDDY_SHOW', show: 'terminal', sessionId: 's2' }); });
+    expect(open.terminal).not.toHaveBeenCalled();
+    act(() => { view.result.current.setSessionId('s2'); });
+    expect(open.terminal).toHaveBeenCalledWith('s2');
     off();
   });
 
