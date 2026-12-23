@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import { ArtifactContext, ArtifactProvider, createArtifactStore } from '../src/renderer/state/ArtifactContext';
 import type { ArtifactAction } from '../src/renderer/state/artifact-actions';
+import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
 import type { ArtifactRecord } from '../src/shared/artifacts/types';
 import { __resetMissingArtifactsCache } from '../src/renderer/hooks/useMissingArtifacts';
@@ -88,14 +89,14 @@ describe('a thin side panel', () => {
     } };
     const store = createArtifactStore({ ...initialArtifactState, sessionArtifacts: { sess: artifacts, other: [file('c', 'active')] },
       drawerOpenBySession: { sess: true }, activeArtifactBySession: { sess: 'a', other: 'c' } });
-    const view = render(<ArtifactProvider store={store}>
+    const view = render(<EscCloseProvider><ArtifactProvider store={store}>
       <SessionDrawer sessionId="sess" projectRoot="/home/u/proj" cwd="/home/u/proj" projectId="p" projectName="proj" />
-    </ArtifactProvider>);
+    </ArtifactProvider></EscCloseProvider>);
     await act(async () => {});
     const listCovers = () => /(^| )hidden( |$)/.test((view.container.querySelector('.drawer-content') as HTMLElement).className);
     const openList = () => fireEvent.click(screen.getByRole('button', { name: 'Back to the file list' }));
     const send = (action: ArtifactAction) => act(async () => { store.dispatch(action); });
-    return { listCovers, openList, send };
+    return { listCovers, openList, send, panelOpen: () => store.getState().drawerOpenBySession.sess };
   }
   it('puts the list away when this chat opens something from outside it', async () => {
     const { listCovers, openList, send } = await mountLive();
@@ -115,6 +116,13 @@ describe('a thin side panel', () => {
     expect(listCovers()).toBe(true);
     await send({ type: 'SESSION_PREVIEW_SET', sessionId: 'other', provider: 'claude', id: 'x', title: 'Old chat' });
     expect(listCovers()).toBe(true);
+  });
+  it('closes on one Escape after the open file is removed while the list is over it', async () => {
+    const { openList, send, panelOpen } = await mountLive();
+    openList();
+    await send({ type: 'ACTIVE_ARTIFACT_CLEARED', sessionId: 'sess' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(panelOpen()).toBe(false);
   });
   it('a wide panel keeps the list beside the file', async () => {
     const { container } = await mount([file('a', 'active')], 'a');

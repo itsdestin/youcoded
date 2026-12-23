@@ -55,6 +55,15 @@ async function startThenSwitch(start: { provider: 'antigravity' | 'claude'; newW
 }
 
 describe('a chat start from the keyboard that leaves this window on the same chat', () => {
+  // The control for the three below: a start that does land here takes the keyboard.
+  it('a start that opens its chat here moves the keyboard to the message box', async () => {
+    await mount(async () => agySession({ id: 'new' }));
+    fireEvent.keyDown(window, { key: 'Enter' });
+    await act(async () => { void seam.props.onCreateSession('/p', false, 'm1', 'antigravity'); });
+    await frames();
+    expect(document.activeElement?.matches('textarea')).toBe(true);
+  });
+
   it('stops waiting when the start fails', async () => {
     await mount(async () => { throw new Error('no room'); });
     expect(await startThenSwitch({ provider: 'claude' })).toBe(false);

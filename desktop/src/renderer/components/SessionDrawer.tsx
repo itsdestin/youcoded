@@ -383,9 +383,11 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // Taking turns, an open list hides the content: anything opened from elsewhere (a chat pill, a row under
   // "referenced", a panel dragged thin) must put it away. A count, not the file id: re-opening the same file counts.
   const openedCount = useArtifactSelector((s) => s.openedCountBySession?.[sessionId]);
+  // Also when nothing is left open: the list shows by itself then, and a leftover "open" would swallow an Escape.
+  const nothingOpen = !active && !activePreview;
   useEffect(() => {
     if (oneAtATime) setListOpen(false);
-  }, [oneAtATime, openedCount]);
+  }, [oneAtATime, openedCount, nothingOpen]);
 
   // Sort and visibility toggles sit behind ONE trigger (FileFilterPopover). Click-outside is owned HERE: the
   // parent wraps trigger AND popover in one ref and closes on mousedown outside it.
