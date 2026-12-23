@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { classifyFailure, retryAfterSeconds, retryWaitMs, abortableDelay, longWaitLine, MAX_RETRY_AFTER_MS, TEMPORARY_RETRY_DELAYS_MS } from '../src/main/providers/provider-failure';
+import { createServer, type AddressInfo } from 'net';
+import { generateText } from 'ai';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { classifyFailure, retryAfterSeconds, retryWaitMs, abortableDelay, longWaitLine, closedLocalAppLine, MAX_RETRY_AFTER_MS, TEMPORARY_RETRY_DELAYS_MS } from '../src/main/providers/provider-failure';
 
 /** An AI SDK APICallError-shaped object, as the providers throw them. */
 const api = (statusCode: number | undefined, body?: unknown, extra: Record<string, unknown> = {}) =>
@@ -137,6 +140,21 @@ describe('retry-after and the wait before each retry', () => {
     expect(retryWaitMs(refused, 0, TEMPORARY_RETRY_DELAYS_MS)).toBe(1_000);
   });
 
+  it('a refused connection to a local model app is named and given up on in seconds', () => {
+    // Node's happy-eyeballs shape for localhost: the SDK's own reason is empty, the code is two causes down.
+    const refused = { message: 'Cannot connect to API: ', url: 'http://localhost:1234/v1/chat/completions', cause: { message: 'fetch failed', cause: { code: 'ECONNREFUSED' } } };
+    expect(closedLocalAppLine(refused, 'openai-compatible')).toBe("LM Studio isn't running, or its server is off. Open it, then Try again.");
+    expect(closedLocalAppLine({ ...refused, url: 'http://127.0.0.1:11434/v1' }, 'openai-compatible')).toBe("Ollama isn't running. Open it, then Try again.");
+    // Another computer's port says nothing about which app it is.
+    expect(closedLocalAppLine({ ...refused, url: 'http://192.168.1.5:1234/v1' }, 'openai-compatible')).toBe("The model server isn't running. Start it, then Try again.");
+    const waits = [0, 1, 2].map((n) => retryWaitMs(refused, n, TEMPORARY_RETRY_DELAYS_MS, 'openai-compatible'));
+    expect(waits).toEqual([1_000, 2_000, null]);
+    // The built-in engine refuses briefly while it restarts, and keeps the full ladder; so does a cloud provider.
+    expect(closedLocalAppLine(refused, 'local-engine')).toBeNull();
+    expect(retryWaitMs(refused, 4, TEMPORARY_RETRY_DELAYS_MS, 'local-engine')).toBe(15_000);
+    expect(closedLocalAppLine({ ...refused, url: 'https://api.openai.com/v1' }, 'openai-compatible')).toBeNull();
+  });
+
   it('a local engine that crashed or cannot start has its own code and is not retried', () => {
     for (const [engineFailure, code] of [['crashed', 'engine-stopped'], ['start', 'engine-start']]) {
       const error = Object.assign(new Error('x'), { engineFailure });
@@ -238,5 +256,18 @@ describe('OpenRouter credit held by requests still running', () => {
   it('is retried under its own name', () => {
     expect(classifyFailure(held)).toMatchObject({ kind: 'temporary', code: 'credit-held' });
     expect(retryWaitMs(held, 0, TEMPORARY_RETRY_DELAYS_MS)).toBe(TEMPORARY_RETRY_DELAYS_MS[0]);
+  });
+});
+
+describe('a model app that is really not listening', () => {
+  it('is recognised from the error the SDK and Node actually throw', async () => {
+    const server = createServer();
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port } = server.address() as AddressInfo;
+    await new Promise<void>((done) => server.close(() => done()));
+    // "localhost" tries two addresses, which is the shape whose reason comes out empty.
+    const model = createOpenAICompatible({ name: 'x', baseURL: `http://localhost:${port}/v1` })('m');
+    const error = await generateText({ model, prompt: 'hi', maxRetries: 0 }).then(() => null, (e: unknown) => e);
+    expect(closedLocalAppLine(error, 'openai-compatible')).toBe("The model server isn't running. Start it, then Try again.");
   });
 });
