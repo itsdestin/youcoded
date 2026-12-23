@@ -53,6 +53,29 @@ describe('the card for a message in another language', () => {
   });
 });
 
+describe('a cloud voice that needs something fixed', () => {
+  it('offers Cloud providers beside Try again, and opens them', async () => {
+    (window as any).claude.tts.status = async () => ({ settings: { mode: 'cloud' }, basic: { state: 'ready' }, defaultTier: 'basic', cloud: { ready: false, reason: 'No cloud voice is connected.' }, makers: [] });
+    const opened = vi.fn(); window.addEventListener('youcoded:open-model-providers', opened);
+    render(<ReadAloudHost sessionId="s1" visible />);
+    await act(async () => { await readAloud().start('k1', 'Hello there.', 's1', { mode: 'cloud' }); });
+    await act(async () => { screen.getByRole('button', { name: 'Open Cloud providers' }).click(); });
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(readAloud().get().phase).toBe('idle');
+    window.removeEventListener('youcoded:open-model-providers', opened);
+  });
+  it('offers the billing page when the account is out of credit', async () => {
+    const openExternal = vi.fn(async () => {}); (window as any).claude.shell = { openExternal };
+    (window as any).claude.tts.status = async () => ({ settings: { mode: 'cloud' }, basic: { state: 'ready' }, defaultTier: 'basic', cloud: { ready: true }, makers: [] });
+    (window as any).claude.tts.speak = async () => ({ ok: false, kind: 'failed', error: 'OpenRouter is out of credit.', help: { billingUrl: 'https://openrouter.ai/settings/credits' } });
+    render(<ReadAloudHost sessionId="s1" visible />);
+    await act(async () => { await readAloud().start('k1', 'Hello there.', 's1', { mode: 'cloud' }); });
+    await act(async () => { (await screen.findByRole('button', { name: 'Open billing page' })).click(); });
+    expect(openExternal).toHaveBeenCalledWith('https://openrouter.ai/settings/credits');
+    await act(async () => { readAloud().dismissFailure(); });
+  });
+});
+
 describe('Read aloud in the message menu', () => {
   it('is offered on your own messages as well as replies, and reads that message with its chat attached', async () => {
     const { container } = render(<div className="chat-scroll"><UserMessage message={{ id: 'u1', role: 'user', content: 'Please tidy the budget sheet.', timestamp: 1 }} sessionId="s1" showTimestamps /></div>);

@@ -153,6 +153,9 @@ export interface TtsSpeakRequest {
   sample?: { makerId: string; voice: string };
 }
 
+/** What would fix a failed reading, when something would: the card offers it as a button. */
+export type TtsHelp = 'providers' | { billingUrl: string };
+
 export type TtsSpeakResult =
   /** Basic voice: audio will arrive as `tts:chunk` pushes. */
   | { ok: true; via: 'builtin' }
@@ -160,7 +163,7 @@ export type TtsSpeakResult =
   | { ok: true; via: 'cloud'; audio: { mime: string; base64: string }; from: number; to: number; done: boolean; voiceLabel: string }
   /** The basic voice is not on this computer yet: show the one-time card. */
   | { ok: false; needs: 'download'; sizeMb: number }
-  | { ok: false; error: string; kind?: 'no-account' | 'limit' | 'stopped' | 'failed' };
+  | { ok: false; error: string; kind?: 'no-account' | 'limit' | 'stopped' | 'failed'; help?: TtsHelp };
 
 export interface TtsChannelTypes {
   'tts:status': { request: void; response: TtsStatus };

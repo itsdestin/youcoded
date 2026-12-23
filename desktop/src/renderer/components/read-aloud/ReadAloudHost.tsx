@@ -9,7 +9,7 @@ import { ErrorState } from '../ui/states';
 import { readAloud } from './instance';
 import { useReadAloud } from './store';
 import { ReadAloudDemo } from './ReadAloudChip';
-import { BASIC_LANG_NAMES, BASIC_VOICE_DOWNLOAD_MB, basicLangOf, BASIC_VOICES_BY_LANG } from '../../../shared/tts-types';
+import { BASIC_LANG_NAMES, BASIC_VOICE_DOWNLOAD_MB, basicLangOf, BASIC_VOICES_BY_LANG, type TtsHelp } from '../../../shared/tts-types';
 import { useEscClose } from '../../hooks/use-esc-close';
 
 /** Where to draw the card: just under the message it was asked for, clamped into the window. */
@@ -28,6 +28,12 @@ function useCardPosition(key: string | null) {
 
 /** "Bella" from a voice id, for a button. */
 const voiceName = (id: string) => (BASIC_VOICES_BY_LANG[basicLangOf(id)].find((v) => v.id === id)?.label ?? '').split(' ')[0];
+
+function helpActions(help: TtsHelp | null, close: () => void) {
+  if (!help) return [];
+  if (help === 'providers') return [{ label: 'Open Cloud providers', onClick: () => { close(); window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); } }];
+  return [{ label: 'Open billing page', onClick: () => { void (window as any).claude.shell.openExternal(help.billingUrl); } }];
+}
 
 export function ReadAloudHost({ sessionId, visible }: { sessionId: string; visible: boolean }) {
   const store = readAloud();
@@ -70,7 +76,7 @@ export function ReadAloudHost({ sessionId, visible }: { sessionId: string; visib
         </>
       )}
       {s.phase === 'failed' && (
-        <ErrorState message={s.error ?? 'Reading aloud stopped.'} onRetry={() => { void store.retry(); }} moreActions={[{ label: 'Close', onClick: () => store.dismissFailure() }]} />
+        <ErrorState message={s.error ?? 'Reading aloud stopped.'} onRetry={() => { void store.retry(); }} moreActions={[...helpActions(s.help, store.dismissFailure), { label: 'Close', onClick: () => store.dismissFailure() }]} />
       )}
     </OverlayPanel>,
     document.body,
