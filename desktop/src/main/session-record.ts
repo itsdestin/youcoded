@@ -36,6 +36,8 @@ const TAIL_LIVE_KINDS = new Set(['model-switch', 'model-switch-retract', 'clear'
 export const PTY_STREAM_UNITS = 4 * 1024 * 1024;
 /** While the newest terminal chunk is this small, append INTO it instead of pushing another entry (one-keystroke chunks). */
 const PTY_CHUNK_COALESCE_BELOW = 4096;
+/** How far into a trimmed window to look for a clean start; binary output with none is sent as it is. */
+const PTY_HEAD_SEARCH_UNITS = 8192;
 /** Prompt cards held open per session: a card is a menu on a terminal screen, so more than a handful at once is a runaway. */
 const OPEN_PROMPTS_MAX = 20;
 /** A session cannot hold more open asks than this (a runaway producer must not grow it without bound). */
@@ -731,6 +733,7 @@ export class SessionRecords {
     let reset = false;
     if (have && have.epoch === rec.epoch && typeof have.units === 'number' && have.units >= pty.base && have.units <= total) from = have.units;
     else reset = !!have && typeof have.epoch === 'string';
+    const continuing = !reset && !!have && have.units === from && have.epoch === rec.epoch;
     let skip = from - pty.base;
     const parts: string[] = [];
     for (const chunk of pty.chunks) {
@@ -738,7 +741,18 @@ export class SessionRecords {
       parts.push(skip > 0 ? chunk.slice(skip) : chunk);
       skip = 0;
     }
-    return { epoch: rec.epoch, offset: from, data: parts.join(''), reset };
+    let data = parts.join('');
+    // Once trimmed, the window can start inside a colour or title code, whose tail a screen drawing from here would
+    // print as text. Start at the next line or code instead; `offset` moves with it, so positions stay true.
+    if (!continuing && from > 0 && from === pty.base) {
+      const at = data.slice(0, PTY_HEAD_SEARCH_UNITS).search(/[\n\x1b]/);
+      if (at >= 0) {
+        const cut = data[at] === '\n' ? at + 1 : at;
+        data = data.slice(cut);
+        from += cut;
+      }
+    }
+    return { epoch: rec.epoch, offset: from, data, reset };
   }
 
   /** A message with this id was accepted (by the native host, or the terminal write): see sendOutcomes. */
