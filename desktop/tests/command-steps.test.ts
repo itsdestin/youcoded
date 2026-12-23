@@ -5,7 +5,7 @@ const said = (c: string) => commandSteps(c)?.steps.map((s) => s.words) ?? null;
 
 describe('a long command in plain sentences', () => {
   it('says each part, and names the folder once', () => {
-    const read = commandSteps('cd ~/recipe-site && git status --short && rg -n "old-search" src | head -20; for f in photos/*.png; do cwebp -q 80 "$f" -o "${f%.png}.webp"; done; python3 scripts/pages.py > pages.json && node scripts/check.mjs && npm run build 2>&1 | tail -5; du -sh dist; rm -rf photos/tmp; ls dist | wc -l');
+    const read = commandSteps(`cd ~/recipe-site && git status --short && rg -n "old-search" src | head -20; for f in photos/*.png; do cwebp -q 80 "$f" -o "\${f%.png}.webp"; done; python3 scripts/pages.py > pages.json && node scripts/check.mjs && npm run build 2>&1 | tail -5; du -sh dist; rm -rf photos/tmp; ls dist | wc -l`);
     expect(read?.folder).toBe('recipe-site');
     expect(read?.steps.map((s) => s.words)).toEqual([
       'Check what changed', 'Look for “old-search” in src', 'Run cwebp on each .png in photos', 'Run pages.py and save the result as pages.json',
