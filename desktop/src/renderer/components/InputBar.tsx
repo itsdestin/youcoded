@@ -449,6 +449,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     addShared: (id, words, files) => {
       const added = { text: words, attachments: files };
       if (id !== sessionId) { putDraft(id, joinDrafts(draftOf(id), added)); return; }
+      saved.sync();
       // WHY the updater forms: a prefill from this same commit is in the refs but not yet on screen.
       if (words) setText((prev) => joinDrafts({ text: prev, attachments: [] }, added).text);
       addFiles(files);
@@ -591,8 +592,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   }, []);
 
   const addFiles = useCallback((paths: string[]) => {
+    saved.sync(); // an upload can finish after another box has changed this draft
     setAttachments((prev) => [...prev, ...chipsFor(paths.filter((p) => !prev.some((a) => a.path === p)))]);
-  }, []);
+  }, [saved.sync, setAttachments]);
 
   // A paste is saved in the background: by then another chat may be on screen, so it lands in its own chat's draft.
   // Through a ref, so a late caller reads where the person is now.

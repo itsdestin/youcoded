@@ -99,6 +99,21 @@ describe('words sent or erased in another box do not come back', () => {
     expect(t.main.current!.readDraftPayload().attachments).toEqual(['/p/rec.wav']);
   });
 
+  it.each([
+    ['a file that arrives late', (m: InputBarHandle) => m.addShared('a', '', ['/p/shot.png'])],
+    ['shared words and a file', (m: InputBarHandle) => m.addShared('a', 'shared', ['/p/shot.png'])],
+  ])('%s joins the newer words, not the old ones', (_name, add) => {
+    const t = setup();
+    t.type('main', 'old');
+    t.show('a', 'a', true);
+    t.type('side', 'newer words');
+    t.show('a', null, true);
+    act(() => add(t.main.current!));
+    t.show('a');
+    expect(t.box('main').value).toContain('newer words');
+    expect(t.main.current!.readDraftPayload().attachments).toEqual(['/p/shot.png']);
+  });
+
   it('a saved copy that was merely lost is still given back from memory', () => {
     const t = setup();
     t.type('main', 'keep me');
