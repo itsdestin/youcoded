@@ -652,7 +652,7 @@ export class HarnessSession extends EventEmitter {
     if (pricing !== undefined) this.opts.pricing = pricing;
     if (free !== undefined) this.opts.free = free;
     // Persisted, so the chat shows the switch.
-    if (changed) this.emitEvent('model-switch', { model: binding.modelId });
+    if (changed) this.emitEvent('model-switch', { model: binding.modelId, providerId: binding.providerId });
   }
 
   private stripOpenAIContinuation(): void {

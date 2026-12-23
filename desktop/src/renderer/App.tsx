@@ -1802,7 +1802,7 @@ function AppInner() {
   useEffect(() => {
     const onResumeHere = (e: Event) => {
       const d = (e as CustomEvent).detail as {
-        claudeSessionId?: string; projectSlug?: string; projectPath?: string; provider?: string; model?: string;
+        claudeSessionId?: string; projectSlug?: string; projectPath?: string; provider?: string; model?: string; binding?: { providerId: string; modelId: string };
         replaceSessionId?: string; onResult?: (started: boolean) => void;
       };
       if (!d?.claudeSessionId || !d.projectSlug || !d.projectPath) { d?.onResult?.(false); return; }
@@ -1817,7 +1817,7 @@ function AppInner() {
       }
       // a resume that did not start leaves the watched tab (and its box) as it was: nothing stays kept
       const unkeep = () => { if (kept) { switchStashRef.current.delete(chat); clearRecoveryDraft(`composer:switch:${chat}`); } };
-      const start = () => handleResumeSession(d.claudeSessionId!, d.projectSlug!, d.projectPath!, d.model, undefined, undefined, d.provider);
+      const start = () => handleResumeSession(d.claudeSessionId!, d.projectSlug!, d.projectPath!, d.model, undefined, undefined, d.provider, d.binding);
       // WHY waited for: a program that exits at once takes its new tab with it, and the watched tab is where that is said
       const exitedAtOnce = async () => {
         const ack = await window.claude.mesh?.continueHere?.({ chatId: chat, startedSession: d.claudeSessionId! }).catch(() => undefined /* benign: not known = treated as up */);

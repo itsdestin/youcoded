@@ -15,7 +15,7 @@ describe('Continue here after the project was copied', () => {
     const svc = {
       inSet: () => true, removedHere: () => false, roster: { activeDevices: () => [{ deviceId: Buffer.from('aa'.repeat(16), 'hex'), name: 'Laptop' }, { deviceId: Buffer.from('bb'.repeat(16), 'hex'), name: 'Desktop' }] },
       devicesOnline: async () => [] /* the other device is off: this one takes the chat over */, status: () => ({ deviceId: 'aa'.repeat(16) }), chats: async () => [row], chatList: async () => [row], leftoverSessionsOf: () => [], hideableLeftoversOf: async () => [], placedSessionOf: () => null, hasChatFile: () => true, startChatHere, talkOnlyPreflight: async () => null, moveChatTo: async () => ({ ok: true }),
-      takeOver, hostStatus: () => ({ outcome: 'placed' }),
+      takeOver, hostStatus: () => ({ outcome: 'placed' }), bindingHere: async () => ({ state: 'unknown' }),
       projectIsHereFor: async (x: string) => here(await r.ids.resolve(x)), localProjectFolder: (x: string) => r.ids.resolve(x),
     };
     const ui = new MeshDevicesUi(svc as never);

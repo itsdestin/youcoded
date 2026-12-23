@@ -96,6 +96,10 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       return null;
     },
     signInRefusal,
+    async nativeBinding(model, provider) {
+      const r = resolveChatModel(await d.modelsFor('native'), 'native', model, provider);
+      return r.ok ? r.binding ?? null : null;
+    },
     cameUp: async (conversationId) => (await d.cameUp?.(conversationId)) ?? true,
     startFailure: (chat) => failures.get(chat),
     settling: (sessionId) => d.settling?.(sessionId) ?? null,

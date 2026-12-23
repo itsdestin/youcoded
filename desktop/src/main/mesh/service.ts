@@ -62,6 +62,7 @@ import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
 import { listChats, readChatLines, type ChatRow, needsContinue } from './chat-read';
 import { isHelperHeader } from './side-files/helper-header';
 import { SideFiles, type SideChat, type SideResult } from './side-files/sync';
+import { recordedPick } from './record-model';
 import { defaultProjectFolder, findChatFile, splitChatId, placeTranscript } from './transcript-place';
 import { oldChatsBytes } from './old-chats-size';
 import { ChatMover, GROUP_MOVE, isMoveKind, type MoveOutcome, type MoveRefusal, type MoveTargetPort, type MoveWish, type PortAnswer } from './move-chat';
@@ -1788,7 +1789,7 @@ export class MeshService {
     const row = (await this.chats()).find((r) => r.chatId === chat);
     if (!row || row.deleted) return 'chat-not-found';
     const app = moveHost(); if (!app) return 'cannot-start';
-    return (await app.canStart({ chat, cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: (await this.#modelChoices.get(chat)) ?? row.model, provider: await this.#providers.get(chat), talkOnly: true })) ?? null;
+    return (await app.canStart({ chat, cwd: await this.localProjectFolder(row.project), runtime: row.runtime, ...(await this.#chatModel(chat, row)), talkOnly: true })) ?? null;
   }
   /** Does the control log say the chat's running version is talk-only right now? Read fresh. Throws when the log cannot be read. */
   /**
@@ -1814,6 +1815,41 @@ export class MeshService {
    * WHY without that flag a missing project is a refusal and not a start: the old behaviour (home folder, or a fresh empty chat under the same id) was a silent wrong answer.
    * `filesOn` is the name of the device that has the files (for the assistant's note only).
    */
+  /**
+   * The model and provider this chat runs on, for starting it here: what was picked for it on this device, else what its own record says, else what is remembered about it.
+   * `version`: read that copy's record (another version of the chat).
+   */
+  async #chatModel(chat: string, row: Awaited<ReturnType<MeshService['chats']>>[number], version?: string): Promise<{ model: string | null; provider: string | null }> {
+    const picked = version ? null : await this.#modelChoices.get(chat);
+    const saved = await this.#providers.get(chat);
+    if (!picked && byKind(row.runtime, { 'claude-code': false, native: true, antigravity: false })) {
+      const v = version ? row.versions.find((x) => x.version === version)
+        : row.versions.find((x) => x.writer === row.hostDevice) ?? [...row.versions].sort((a, b) => b.lines - a.lines)[0];
+      // benign when the lines are not here yet: what is remembered below answers
+      const lines = v ? await this.chatLines(v.version, 0, v.lines).catch(() => [] as Buffer[]) : [];
+      const rec = recordedPick(lines);
+      if (rec) return rec;
+    }
+    return { model: picked ?? row.model, provider: saved };
+  }
+
+  /** Can this device run an assistant chat on its own model (or on `pick`)? `unknown`: not an assistant chat, or its model is not known here yet. */
+  async bindingHere(chat: string, pick?: { providerId: string; modelId: string }, version?: string): Promise<{ state: 'ok'; binding: { providerId: string; modelId: string } } | { state: 'missing' | 'unknown' }> {
+    const row = (await this.chats()).find((r) => r.chatId === chat);
+    const app = moveHost();
+    if (!row || !byKind(row.runtime, { 'claude-code': false, native: true, antigravity: false }) || !app?.nativeBinding) return { state: 'unknown' };
+    const want = pick ? { model: pick.modelId, provider: pick.providerId } : await this.#chatModel(chat, row, version);
+    if (!want.model || !want.provider) return { state: 'unknown' };
+    const binding = await app.nativeBinding(want.model, want.provider);
+    return binding ? { state: 'ok', binding } : { state: 'missing' };
+  }
+
+  /** The person picked a model for this chat here (this device lacks the chat's own): every later start on this device uses it. */
+  async chooseModel(chat: string, pick: { providerId: string; modelId: string }): Promise<void> {
+    await this.#modelChoices.set(chat, pick.modelId);
+    await this.#providers.set(chat, pick.providerId); this.#providerNoted.add(chat);
+  }
+
   startChatHere(chat: string, o?: { talkOnly?: boolean; filesOn?: string | null; restricted?: boolean }): Promise<boolean> {
     // WHY one start per chat at a time, and options never mixed (R5 review): the asked/restricted marks below belong to ONE start. A second call with the SAME options simply shares the running start's answer; one with DIFFERENT options
     // waits for it and then makes its own start (which finds the chat already running if the first one worked, and answers true then).
@@ -1933,7 +1969,7 @@ export class MeshService {
     return ensureRunning({
       app: () => moveHost(),
       why: (c, reason) => { this.#noStart.set(c, reason); },
-      factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: (await this.#modelChoices.get(c)) ?? row.model, provider: await this.#providers.get(c) } : null; },
+      factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: await this.localProjectFolder(row.project), runtime: row.runtime, ...(await this.#chatModel(c, row)) } : null; },
       // WHY a chat this device handed away is not "mine" even while its own log copy still says so: the session would come back right after the hand-over
       stillMine: async (c) => { if (this.removedHere()) return true; if (await this.#newsPending(c)) return false; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       // WHY (talk-only engine) the project folder decides how the chat starts, here and nowhere else:
@@ -1998,7 +2034,7 @@ export class MeshService {
   /** May a session of `chat` open here take a message? null = yes; a device's name = no, it is being moved there; '' = no. Every send path asks, and answers loudly with the text kept. */
   sendHeld(chat: string): string | null { return this.removedHere() ? null : this.#mover?.sendHeld(chat) ?? this.#ending.get(chat) ?? (this.#shut.has(chat) || (this.#oldSession.has(chat) && this.chatInUse(chat)) ? '' : null); }
   /** Move `chat` to `deviceHex` (or, with `check`, only ask whether it could). This device may be the one running it, the one it is going to, or neither. */
-  async moveChatTo(deviceHex: string, chat: string, check = false, model?: string, o: { talk?: boolean; start?: boolean } = {}): Promise<MoveOutcome> {
+  async moveChatTo(deviceHex: string, chat: string, check = false, model?: string, o: { talk?: boolean; start?: boolean; provider?: string } = {}): Promise<MoveOutcome> {
     if (!this.#mover) return { ok: false, reason: 'error' };
     // WHY `initiated`: this device's own window ends its copy and opens the other device's itself (MoveChat.tsx); nothing must do it a second time.
     if (!check) this.#initiated.add(chat);

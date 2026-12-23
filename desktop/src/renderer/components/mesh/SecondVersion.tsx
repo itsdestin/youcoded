@@ -49,7 +49,7 @@ export function SecondVersion({ versions, chatId, provider, id, title, name }: P
   const resumeAndOpen = async (chat: string, version: string): Promise<MeshAck> => {
     const r = await bridge!.resumeSecondVersion!(chat, version);
     if (!r.ok) return r;
-    if (r.resume) window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: { claudeSessionId: r.sessionId, projectSlug: r.resume.projectSlug, projectPath: r.resume.projectPath, provider: r.resume.provider } }));
+    if (r.resume) window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: { claudeSessionId: r.sessionId, projectSlug: r.resume.projectSlug, projectPath: r.resume.projectPath, provider: r.resume.provider, binding: r.resume.binding } }));
     return { ok: true };
   };
   // Antigravity keeps its chats in its own form, which cannot yet be written from a copy

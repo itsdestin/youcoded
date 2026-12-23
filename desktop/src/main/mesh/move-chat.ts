@@ -181,8 +181,8 @@ export class ChatMover {
 
   // ---------------------------------------------------------------- the asker
   /** Move `chat` to `target` (hex), or with `check` only ask whether it could. Each call is a fresh request; one call's own retries share one id. */
-  async move(target: string, chat: string, check = false, o: { tries?: number; waitMs?: number; model?: string; talk?: boolean; start?: boolean } = {}): Promise<MoveOutcome> {
-    const wish: MoveWish = { model: o.model ?? null, prov: null, talk: o.talk === true, start: o.start !== false };
+  async move(target: string, chat: string, check = false, o: { tries?: number; waitMs?: number; model?: string; provider?: string; talk?: boolean; start?: boolean } = {}): Promise<MoveOutcome> {
+    const wish: MoveWish = { model: o.model ?? null, prov: o.provider ?? null, talk: o.talk === true, start: o.start !== false };
     let owner: string | null;
     try { owner = await this.#o.port.hostNow(chat); } catch { this.#o.log?.('move-host-read-failed'); return { ok: false, reason: 'error' }; }
     if (owner === 'pending') return { ok: false, reason: 'chat-checking' };
@@ -268,7 +268,8 @@ export class ChatMover {
   }
   private async giveHeld(id: string, chat: string, to: string, check: boolean, wish: MoveWish, asker: string): Promise<AnswerBody> {
     const p = this.#o.port;
-    const w: MoveWish = { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
+    // WHY a model named WITH its provider stands: the asking device picked it because it lacks the chat's own
+    const w: MoveWish = wish.model && wish.prov ? wish : { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
     const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => ({ id, ok: false, reason: why === 'offline' || why === 'no-answer' ? 'chat-unreachable' : why });
     let fin = check ? null : await p.finalOf(chat);
     if (!check && !fin) return no(id, 'chat-checking');

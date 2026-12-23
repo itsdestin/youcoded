@@ -3030,7 +3030,7 @@ describe('ModelSearch attachment mirrors Task\'s gate', () => {
     s.setBinding({ ...current }, 8_192);                                  // a pricing or window refresh
     expect(events.filter((e) => e.type === 'model-switch')).toEqual([]);
     s.setBinding({ providerId: 'openrouter', modelId: 'deepseek/deepseek-v4-flash' });
-    expect(events.filter((e) => e.type === 'model-switch').map((e) => e.data)).toEqual([{ model: 'deepseek/deepseek-v4-flash' }]);
+    expect(events.filter((e) => e.type === 'model-switch').map((e) => e.data)).toEqual([{ model: 'deepseek/deepseek-v4-flash', providerId: 'openrouter' }]);
   });
 
   it('a model swap re-gates ModelSearch exactly like Task', () => {

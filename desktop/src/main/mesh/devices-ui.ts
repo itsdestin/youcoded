@@ -22,7 +22,7 @@ import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
 import { moveHost } from './move-bridge';
 import { log } from '../logger';
-import { kindOfChatId, providerOfKind, type MeshChatKind, canMove } from '../../shared/mesh-chat-kind';
+import { kindOfChatId, providerOfKind, type MeshChatKind, canMove, byKind } from '../../shared/mesh-chat-kind';
 import { defaultProjectFolder } from './transcript-place';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -508,6 +508,11 @@ export class MeshDevicesUi {
     const projectMissing = req.restricted === true || (!!before?.cwd && !(await svc.projectIsHereFor(before.cwd)));
     if (projectMissing && req.talkOnly !== true && before?.talkOnly !== true) return fail('project-missing');
     // WHY every other refusal is asked now too (model here, signed in, scratch folder): after the takeover the chat is this device's, and a refusal then would leave it running nowhere
+    const pick = req.binding?.providerId && req.binding.modelId ? req.binding : undefined;
+    const builtIn = byKind(kindOfChatId(chatId), { 'claude-code': false, native: true, antigravity: false });
+    if (pick && builtIn) await svc.chooseModel(chatId, pick);
+    // WHY before anything moves: a built-in chat whose model this device lacks is asked about while the chat still runs where it was, so Cancel leaves it there
+    if (builtIn && !projectMissing && before && !before.isThisDevice && (await svc.bindingHere(chatId, pick)).state === 'missing') return fail('model-missing');
     if (projectMissing && req.talkOnly === true) { const why = await svc.talkOnlyPreflight(chatId); if (why) return fail(why); }
     // WHY the device is named now: after the takeover the chat's device is this one, and the assistant's note says where the files are
     // (a repeat press, or the screen asking again while the chat arrives, finds it already here and keeps what the first one saw)
@@ -515,7 +520,7 @@ export class MeshDevicesUi {
     if (before && !before.isThisDevice) this.#cameFrom.set(chatId, before.device);
     const filesOn = this.#filesOn.get(chatId) ?? null;
     // WHY the device the chat runs on gives it away when it is on (only it knows the last line, and whether a reply is being written there). "Continue here" alone takes a chat: the device is off, or nobody runs it.
-    const asked = before && !before.isThisDevice && before.deviceName && before.deviceOnline ? await svc.moveChatTo(svc.status().deviceId, chatId, false, undefined, { start: false, talk: projectMissing }) : null;
+    const asked = before && !before.isThisDevice && before.deviceName && before.deviceOnline ? await svc.moveChatTo(svc.status().deviceId, chatId, false, pick?.modelId, { ...(pick ? { provider: pick.providerId } : {}), start: false, talk: projectMissing }) : null;
     // WHY 'offline' takes it here after all: nothing could even be sent to that device, so it is silent AND not connected, whatever the list still showed
     if (before && asked && !(!asked.ok && asked.reason === 'offline')) {
       const r = asked;
@@ -559,7 +564,8 @@ export class MeshDevicesUi {
     const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
     // WHY the local folder: a project that was copied here is resumed at this device's own place for it
     const cwd = f?.cwd ? await svc.localProjectFolder(f.cwd) : null;
-    const resume = f && cwd ? { projectSlug: defaultProjectFolder(f.runtime, cwd)!, projectPath: cwd, provider: providerOfKind(f.runtime), model: f.model } : undefined;
+    const own = builtIn ? await svc.bindingHere(chatId, pick) : null;
+    const resume = f && cwd ? { projectSlug: defaultProjectFolder(f.runtime, cwd)!, projectPath: cwd, provider: providerOfKind(f.runtime), model: f.model, ...(own?.state === 'ok' ? { binding: own.binding } : {}) } : undefined;
     return { ok: true, sessionId, ...(resume ? { resume } : {}) };
   }
 
@@ -567,7 +573,8 @@ export class MeshDevicesUi {
   async resumeSecondVersion(chatId: string, version: string): Promise<MeshContinueResult> {
     const r = await this.#svc.resumeVersion(chatId, version);
     if (!r.ok) return { ok: false, failure: { reason: r.why === 'not-here' ? 'chat-arriving' : r.why } };
-    return { ok: true, sessionId: r.chat.slice(r.chat.indexOf(':') + 1), resume: { projectSlug: defaultProjectFolder(r.runtime, r.cwd)!, projectPath: r.cwd, provider: providerOfKind(r.runtime), model: r.model } };
+    const own = r.runtime === 'native' ? await this.#svc.bindingHere(chatId, undefined, version) : null;
+    return { ok: true, sessionId: r.chat.slice(r.chat.indexOf(':') + 1), resume: { projectSlug: defaultProjectFolder(r.runtime, r.cwd)!, projectPath: r.cwd, provider: providerOfKind(r.runtime), model: r.model, ...(own?.state === 'ok' ? { binding: own.binding } : {}) } };
   }
 
   // ---------------------------------------------------------------- "copy this chat's project to this device" (engine only; the screens come later)
@@ -685,6 +692,7 @@ export class MeshDevicesUi {
     if (!refuses && !replyRunning && t.target.isThis && row?.hostDevice !== this.#svc.status().deviceId && !projectMissingHere) {
       const why = await this.#svc.talkOnlyPreflight(t.chat).catch(() => null /* benign: a failed check claims nothing; the takeover's own checks still run */);
       if (why === 'signed-out' || why === 'claude-missing') refuses = why;
+      else if (row?.runtime === 'native' && (await this.#svc.bindingHere(t.chat)).state === 'missing') refuses = 'model-missing';
     }
     return { ok: true, facts: { chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
   }

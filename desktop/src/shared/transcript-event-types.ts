@@ -268,6 +268,8 @@ interface ContextClearData {
 interface ModelSwitchData extends SubagentStamp {
   /** The model the conversation is on from here: a Claude Code alias (`opus[1m]`) or a native provider model id. */
   model: string;
+  /** Built-in chats: the provider of that model, so another device can continue the chat on the same one. */
+  providerId?: string;
 }
 
 interface SkillInvokedData {
