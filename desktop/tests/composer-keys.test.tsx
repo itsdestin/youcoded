@@ -148,3 +148,17 @@ describe('adding to the box while dictating', () => {
     expect(box().value).toBe('book the hall Check my inbox');
   });
 });
+
+describe('Enter in terminal view', () => {
+  it('does not send the chat draft that view hides', () => {
+    const { rerender } = render(bar());
+    type('half written');
+    unfocus();
+    rerender(bar({ view: 'terminal' }));
+    press({ key: 'Enter' });
+    expect(send).not.toHaveBeenCalled();
+    rerender(bar({ view: 'chat' }));
+    press({ key: 'Enter' });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});

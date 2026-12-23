@@ -441,6 +441,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // preventDefault and send — otherwise the browser inserts a newline
   // into the newly-focused textarea instead of submitting the message.
   const popupOpen = usePopupOpen();
+  // The desktop terminal view keeps this box mounted but hidden: its keys belong to the terminal there.
+  const hiddenRef = useRef(false);
+  hiddenRef.current = view === 'terminal' && !minimal;
   // Read by the once-installed handler below: a waiting card owns Left and Right.
   const cardWaitingRef = useRef<() => boolean>(() => false);
   cardWaitingRef.current = () => {
@@ -449,7 +452,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   };
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (disabled) return;
+      if (disabled || hiddenRef.current) return;
       if (e.defaultPrevented) return;
       // isTypingTarget: covers INPUT/TEXTAREA and the CodeMirror editor (a
       // contenteditable DIV) — without it, every printable key typed in the
@@ -1111,7 +1114,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // WHY listeners on the whole chat area ([data-chat-drop]), not the box alone: a file let go over the conversation
   // did nothing, and in a browser opened the file in place of the app.
   const dragRef = useRef({ handleDrop, handleDragOver, handleDragEnter, handleDragLeave, off: false });
-  dragRef.current = { handleDrop, handleDragOver, handleDragEnter, handleDragLeave, off: view === 'terminal' && !minimal };
+  dragRef.current = { handleDrop, handleDragOver, handleDragEnter, handleDragLeave, off: hiddenRef.current };
   useEffect(() => {
     const bar = barRef.current;
     if (!bar) return;
