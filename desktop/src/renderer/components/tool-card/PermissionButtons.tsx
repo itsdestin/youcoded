@@ -76,7 +76,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   site?: string;
   /** The session's mode when the ask fired (native broker only). 'full-auto' + denyListed renders the
    *  safety-stop footer: Full auto's only rule-based ask IS the destructive-command stop. */
-  permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+  permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
   onResponded?: () => void;
   onFailed?: () => void;
   /** On a phone, answers the card at once and sees it through (state/phone-actions.ts); true when it took it. */
@@ -114,7 +114,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // WHY: a forced outside-folder ask isn't deny-listed, but without its own
   // safety-stop copy Full Auto looks broken and offers no session-scoped choice.
   const externalStop = isNative && permissionMode === 'full-auto' && external === true
-    && !specialistName && (toolName === 'Write' || toolName === 'Edit');
+    && !specialistName && isFileEditTool(toolName);
   const budgetStop = isNative && permissionMode === 'full-auto'
     && (toolName === 'doom_loop' || toolName === 'max_steps');
   const siteAsk = isNative && toolName === 'WebFetch' && !!site;

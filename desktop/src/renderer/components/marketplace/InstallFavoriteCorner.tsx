@@ -30,7 +30,7 @@ export default function InstallFavoriteCorner({
   }
 
   if (installing) {
-    // No backdrop-blur (compositing cost). BrailleSpinner shares one tick.
+    // No backdrop-blur (compositing cost).
     return (
       <span
         role="status"

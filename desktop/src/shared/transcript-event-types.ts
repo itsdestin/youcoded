@@ -28,6 +28,9 @@ export interface TranscriptUsage {
   /** Native only: USD for THIS turn at the model that ran it. `null` = no published price; absent = no pricing information
    *  (a Claude Code turn). The renderer sums, never multiplies. */
   costUsd?: number | null;
+  /** Native only, on a turn that stopped at the spending pause: the estimated USD that reply had spent, helpers
+   *  included. */
+  spendPausedUsd?: number;
   /** Native only: a model that costs nothing (local, or a zero rate). NOT `costUsd: null` ("metered, no published rate"):
    *  the status bar words them differently and only main knows the provider type. */
   free?: boolean;

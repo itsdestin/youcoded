@@ -110,7 +110,7 @@ describe('update', () => {
     await p.install('x'); await p.install('y');
     fs.writeFileSync(path.join(plugins(), 'x', 'MINE.txt'), 'my edit');
 
-    const changed = await p.update('x');
+    const changed = await p.update('x', true);
     const untouched = await p.update('y');
 
     expect(changed.keptCopy).toBeTruthy();
@@ -153,7 +153,7 @@ describe('recovery after a kill mid-swap', () => {
     seed(path.join(plugins(), 'y'));
     seed(path.join(plugins(), '.old-y-999999'), '0.9.0');
     const { sweepStaleUpgradeDirs } = await import('../src/main/plugin-installer');
-    sweepStaleUpgradeDirs();
+    await sweepStaleUpgradeDirs();
     expect(fs.readdirSync(plugins()).sort()).toEqual(['x', 'y']);
     expect(fs.readdirSync(previous())).toHaveLength(1);
     expect(fs.existsSync(path.join(plugins(), 'x', 'OLD.txt'))).toBe(true);
@@ -163,7 +163,7 @@ describe('recovery after a kill mid-swap', () => {
     seed(path.join(plugins(), 'y'), '2.0.0');
     seed(path.join(plugins(), '.old-y~5-999999'));
     const { sweepStaleUpgradeDirs } = await import('../src/main/plugin-installer');
-    sweepStaleUpgradeDirs();
+    await sweepStaleUpgradeDirs();
     expect(fs.readdirSync(plugins())).toEqual(['y']);
     expect(fs.readdirSync(previous())).toHaveLength(1);
   });
@@ -174,5 +174,38 @@ describe('recovery after a kill mid-swap', () => {
     const r = await p.install('x');
     expect(r.status).toBe('failed');
     expect(fs.readdirSync(plugins())).toEqual([]);
+  });
+});
+
+describe('the list of waiting updates', () => {
+  it('names what has changed, and marks edits and new abilities', async () => {
+    const entry = listed('x', { catalog: { sourceCommit: SHA_B, capabilities: [{ kind: 'network', label: 'Connects to the internet' }, { kind: 'adds', label: 'Adds 1 skill' }] } });
+    const p = await provider([entry, listed('y')]);
+    await p.install('x'); await p.install('y');
+    p.configStore.updatePackageVersion('x', '1.0.0', SHA_A, { abilities: [] });
+    fs.writeFileSync(path.join(plugins(), 'x', 'MINE.txt'), 'mine');
+
+    expect(await p.listUpdates()).toEqual([{ id: 'x', name: 'x', kind: 'skill', changed: true, abilities: ['Connects to the internet'] }]);
+
+    // The same question stops the update itself, until it is answered.
+    expect(await p.update('x')).toMatchObject({ ok: false, needsOk: { id: 'x', changed: true } });
+    expect(fs.existsSync(path.join(plugins(), 'x', 'MINE.txt'))).toBe(true);
+  });
+});
+
+describe('your own version', () => {
+  it('is a separate copy that remembers its origin, and removing it keeps the work', async () => {
+    const p = await provider([listed('x')]);
+    await p.install('x');
+    const made = await p.createOwn('x', 'My X!');
+    expect(made).toEqual({ ok: true, id: 'my-x' });
+    expect(p.configStore.getPackages()['my-x']).toMatchObject({ name: 'My X!', source: 'user', basedOn: { id: 'x', name: 'x' } });
+    expect(await p.createOwn('x', 'My X')).toMatchObject({ ok: false });
+
+    fs.writeFileSync(path.join(plugins(), 'my-x', 'WORK.txt'), 'mine');
+    await p.uninstall('my-x');
+    expect(fs.existsSync(path.join(plugins(), 'my-x'))).toBe(false);
+    const kept = fs.readdirSync(previous()).find((n) => n.startsWith('my-x'))!;
+    expect(fs.readFileSync(path.join(previous(), kept, 'WORK.txt'), 'utf8')).toBe('mine');
   });
 });

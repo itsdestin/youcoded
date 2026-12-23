@@ -22,6 +22,18 @@
     @media (prefers-reduced-motion: reduce) { #boot > div { animation: none; } }
     @keyframes boot-spin { to { transform: rotate(360deg); } }
   </style>
+  <!-- The stylesheet's own default is the light theme, and the real theme is named only once the whole script has loaded:
+       until then every launch of a dark theme showed white. So paint with the colours the last theme used; a downloaded
+       theme keeps them until it has been read. Not in a buddy window, which is clear. -->
+  <script>
+    try {
+      var boot = JSON.parse(localStorage.getItem('yc-boot-theme'));
+      if (boot && !/[?&]mode=buddy-/.test(location.search)) {
+        for (var name in boot.vars) document.documentElement.style.setProperty(name, boot.vars[name]);
+        document.documentElement.setAttribute('data-theme-mode', boot.mode);
+      }
+    } catch (e) {}
+  </script>
   <!-- A phone caches this page for a week (remote-static-policy), so a cached copy asks in the background whether the
        computer still serves this version and reloads if not, once per version. Inline so it works even if the app no
        longer loads. -->

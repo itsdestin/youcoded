@@ -2,7 +2,10 @@
 type PermissionAction = 'allow' | 'ask' | 'deny';
 
 // Session-level mode for NATIVE sessions, real state owned by NativeSessionHost (CC's PermissionMode is PTY-scraped).
-export type NativePermissionMode = 'ask' | 'auto-edit' | 'full-auto';
+export type NativePermissionMode = 'ask' | 'auto-edit' | 'plan' | 'full-auto';
+/** A mode that can change things. 'plan' is not one: it reads under the mode the chat goes back to
+ *  and refuses the rest (permission-engine.ts planRefusal). */
+export type WorkingPermissionMode = Exclude<NativePermissionMode, 'plan'>;
 
 export interface PermissionRule {
   /** Tool name or '*'; also the synthetic subjects 'doom_loop' | 'max_steps' | 'external_directory'. */
@@ -123,6 +126,14 @@ export function rulesForMode(mode: NativePermissionMode): PermissionRule[] {
     { tool: 'SendUserFile', action: 'allow' },
     // Only names links; opening goes through shell.openExternal's scheme allowlist at click time.
     { tool: 'SendUserLink', action: 'allow' },
+    // ProposeAutomation (2026-11-14, pages-finish step 4) saves and runs nothing: it shows the person a
+    // popup with the automation to check, and only their Turn on there saves it. Nothing to ask about.
+    { tool: 'ProposeAutomation', action: 'allow' },
+    // The Browser (2026-10-13): never asked HERE in any mode — the Browser asks
+    // the person with its own card (site permission, final steps, home-network
+    // addresses), the SAME rules for native and Claude Code sessions. Gating it
+    // here too would double-ask and make the two session kinds behave differently
+    // (design review 1 #1; spec docs/archive/specs/2026-10-13-assistant-browser-design.md).
     // Only words on this conversation's light. Nothing to ask about, in any mode.
     { tool: 'NotifyUser', action: 'allow' },
     // The Browser asks with its own card (site, final steps, home network), the same for native and Claude Code.
@@ -158,6 +169,8 @@ export function rulesForMode(mode: NativePermissionMode): PermissionRule[] {
   // rules still win. Not needed in full-auto.
   const readOnlyShell: PermissionRule[] = [{ tool: 'Bash', match: 'safe-readonly', action: 'allow' }];
   switch (mode) {
+    // The engine passes the mode planning goes back to; 'plan' itself gets the narrowest rules.
+    case 'plan':
     case 'ask':
       return [{ tool: '*', action: 'ask' }, ...readOnlyShell, ...alwaysAllowed,
         // Ask first only: ask the first time per website (WebFetch's subject is the site, site-key.ts). Overrides the

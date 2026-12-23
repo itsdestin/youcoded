@@ -161,7 +161,7 @@ function nativeChipStyle(modelId: string, providerType?: string | null): {
 // between 'auto-accept' (theme accent, mostly safe) and 'bypass' (salmon, no
 // safety checks) — increasing autonomy = warmer color.
 // Keyed by both CC's PermissionMode and the native runtime's NativePermissionMode.
-// The two unions share no string values, so one map serves both; App decides
+// The one value both have, 'plan', reads the same for either, so one map serves both; App decides
 // which value (and which cycle handler) to pass based on the session's provider.
 // Native labels are plain words (no glyphs — standing user preference) and reuse
 // the same "increasing autonomy = warmer color" convention: ask ≈ normal (muted),
@@ -185,6 +185,40 @@ export const PERMISSION_DISPLAY: Record<PermissionMode | NativePermissionMode | 
   // Words in the text colour, red only in the outline (small-fixes-3#SF3-10 sweep).
   unknown:       { label: 'PERMISSION UNKNOWN',  shortLabel: 'UNKNOWN', color: 'var(--fg-2)', bg: 'var(--panel)', border: 'rgba(221,68,68,0.5)' },
 };
+
+/** The permission-mode chip: shows a chat's mode, and a press moves to the next one.
+ *  WHY its own piece (2026-11-12): the page's chat shows the SAME chip as the status bar (Destin: "i should be able
+ *  to pick between permissions modes for that specific chat like i would in a real full session"), so it is one
+ *  control used twice, not a look-alike. `compact` always uses the short label (the page chat's narrow header). */
+export function PermissionChip({ mode, onCycle, pending, compact, phoneRow, tooltipPlacement }: {
+  mode: PermissionMode | NativePermissionMode | 'unknown';
+  onCycle?: () => void;
+  pending?: boolean;
+  compact?: boolean;
+  /** WHY (merge of master's phone status row, 2026-12): in the phone layout's one-line row the chip shows a shield
+   *  plus the short word, so the mode still reads at a glance. Distinct from `compact` (the page chat's header). */
+  phoneRow?: boolean;
+  tooltipPlacement?: 'top' | 'bottom';
+}) {
+  const d = PERMISSION_DISPLAY[mode];
+  return (
+    <Tooltip placement={tooltipPlacement} text={mode === 'unknown'
+      ? "YouCoded couldn't confirm this session's permission mode — click to set one explicitly"
+      : compact ? `${d.label} — click to change` : 'Click to cycle permission mode (Shift+Tab)'}>
+      <button
+        onClick={onCycle} data-permission-chip=""
+        className={`px-1.5 py-0.5 rounded-sm border cursor-pointer hover:brightness-125 transition-colors${pending ? ' opacity-60' : ''}`}
+        aria-busy={pending || undefined}
+        style={{ backgroundColor: d.bg, color: d.color, borderColor: d.border }}
+      >
+        {phoneRow ? <span className="inline-flex items-center gap-1"><ShieldIcon />{d.shortLabel}</span> : compact ? d.shortLabel : (<>
+          <span className="sm:hidden">{d.shortLabel}</span>
+          <span className="hidden sm:inline">{d.label}</span>
+        </>)}
+      </button>
+    </Tooltip>
+  );
+}
 
 // --- Native (local-model) StatusBar chips ---
 // Native sessions have no CC statusline writing .usage-cache.json, so context/tokens/speed come from the per-turn
@@ -801,32 +835,7 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
       )}
 
       {/* Permission mode chip — always second */}
-      {permissionMode && runtime !== 'antigravity' && (
-        <Tooltip text={permissionMode === 'unknown'
-          ? "YouCoded couldn't confirm this session's permission mode — click to set one explicitly"
-          : 'Click to cycle permission mode (Shift+Tab)'}>
-        <button
-          onClick={onCyclePermission}
-          className={`px-1.5 py-0.5 rounded-sm border cursor-pointer hover:brightness-125 transition-colors${permissionPending ? ' opacity-60' : ''}`}
-          aria-busy={permissionPending || undefined}
-          style={{
-            backgroundColor: PERMISSION_DISPLAY[permissionMode].bg,
-            color: PERMISSION_DISPLAY[permissionMode].color,
-            borderColor: PERMISSION_DISPLAY[permissionMode].border,
-          }}
-        >
-          {compact ? (
-            // Compact row: shield + the short word, so the mode still reads at a glance.
-            <span className="inline-flex items-center gap-1"><ShieldIcon />{PERMISSION_DISPLAY[permissionMode].shortLabel}</span>
-          ) : (
-            <>
-              <span className="sm:hidden">{PERMISSION_DISPLAY[permissionMode].shortLabel}</span>
-              <span className="hidden sm:inline">{PERMISSION_DISPLAY[permissionMode].label}</span>
-            </>
-          )}
-        </button>
-        </Tooltip>
-      )}
+      {permissionMode && runtime !== 'antigravity' && <PermissionChip mode={permissionMode} onCycle={onCyclePermission} pending={permissionPending} phoneRow={compact} />}
 
           {/* Session tags & note — fixed control (design §"In-session surface").
               Hidden on Android (touch UI deferred); shown on desktop + remote. */}
@@ -1343,12 +1352,12 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
           }>
         <button
           onClick={() => setUpdatePanelOpen(true)}
-          className={`px-1.5 py-0.5 rounded-sm border cursor-pointer transition-colors hidden sm:inline-flex ${
+          // A narrow screen has no room for a version number, but a waiting update is the notice (card #314).
+          className={`px-1.5 py-0.5 rounded-sm border cursor-pointer transition-colors ${updateStatus.update_available ? 'inline-flex' : 'hidden sm:inline-flex'} ${
             updateStatus.update_available
-              // steps(16): the glow runs for days until the user updates, in always-visible chrome; a smooth ease
-              // presents at the full refresh rate (~30% of a core at 180Hz). Reduced effects stops the pulse and
-              // keeps the amber tint (`update-chip-glow`, motion.css).
-              ? 'update-chip-glow bg-[rgba(234,179,8,0.12)] border-[rgba(234,179,8,0.5)] hover:bg-[rgba(234,179,8,0.22)] animate-[version-glow_2s_steps(16)_infinite]'
+              // The pulse runs for days until the user updates, so it must cost next to nothing: it lives in
+              // `.update-chip-glow` (globals.css). Reduced effects stops it and keeps the amber tint (motion.css).
+              ? 'update-chip-glow bg-[rgba(234,179,8,0.12)] border-[rgba(234,179,8,0.5)] hover:bg-[rgba(234,179,8,0.22)]'
               : 'bg-panel border-edge-dim hover:bg-inset'
           }`}
         >

@@ -8,11 +8,30 @@ import { FoldRow } from './ui/FoldRow';
 export type ChatNoticeTone = 'danger' | 'success';
 
 // Status hues are fixed across themes and live only in the ring, never the words.
-const RING: Record<ChatNoticeTone, string> = {
+export const NOTICE_RING: Record<ChatNoticeTone, string> = {
   danger: 'ring-1 ring-[var(--destructive)]',
   // A fixed problem: the same card, green.
   success: 'ring-1 ring-green-500',
 };
+
+/** The row and bubble of a notice card: the reply bubble's own margins, tail and theme hooks, so theme bubble
+ *  styles, phone density and the buddy's sizes reach it too. Keep in step with AssistantTurnBubble.tsx
+ *  (tests/chat-notice-bubbles.test.tsx compares the two). `in-view` is what turns on wallpaper glass, and
+ *  `max-w-17/20` is the reply's 85% written without an off-scale value. */
+export function ChatNoticeShell({ className, footer, children }: {
+  className: string;
+  footer?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col items-start gap-1 px-4 py-0.5 in-view">
+      <div className={`assistant-bubble max-w-17/20 break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 py-3.5 ${className}`}>
+        {children}
+      </div>
+      {footer}
+    </div>
+  );
+}
 
 export function ChatNoticeBubble({ tone, line, buttons, details, footer }: {
   tone: ChatNoticeTone;
@@ -26,21 +45,18 @@ export function ChatNoticeBubble({ tone, line, buttons, details, footer }: {
 }) {
   const row = buttons ? <div className="ml-auto flex items-center justify-end gap-2 shrink-0" data-parts-agree="chat-notice">{buttons}</div> : null;
   return (
-    <div className="flex flex-col items-start gap-1 px-4 py-1.5 in-view">
-      <div className={`flex flex-col gap-2 bg-inset rounded-2xl rounded-bl-sm px-4 py-2.5 max-w-full ${RING[tone]}`}>
-        {/* With Details the buttons sit below it; without, beside the sentence. */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-sm text-fg-2 min-w-0">{line}</span>
-          {!details && row}
-        </div>
-        {details && (
-          <FoldRow title="Details" flush>
-            <p className="text-2xs text-fg-2 font-mono break-all select-text">{details}</p>
-          </FoldRow>
-        )}
-        {details && row}
+    <ChatNoticeShell className={`flex flex-col gap-2 ${NOTICE_RING[tone]}`} footer={footer}>
+      {/* With Details the buttons sit below it; without, beside the sentence. */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-sm text-fg-2 min-w-0">{line}</span>
+        {!details && row}
       </div>
-      {footer}
-    </div>
+      {details && (
+        <FoldRow title="Details" flush>
+          <p className="text-2xs text-fg-2 font-mono break-all select-text">{details}</p>
+        </FoldRow>
+      )}
+      {details && row}
+    </ChatNoticeShell>
   );
 }

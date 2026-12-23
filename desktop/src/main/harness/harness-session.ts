@@ -7,7 +7,7 @@ import { isContextOverflow, ContextCannotFitError } from '../providers/context-o
 import { capResultAndSave } from './tool-result-room';
 import { imageTooLarge, manyImageEdgeLimit } from '../providers/image-too-large';
 import { attemptWasCostly } from './retry-cost';
-import { classifyFailure, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, failedAgainstLocalServer, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
+import { classifyFailure, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, longWaitLine, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
 import { checkInternet as realCheckInternet } from '../network-check';
 import { truncationRecovery, CONTINUE_TURN_TEXT, newRecoveryState, noteProgress, retryWithoutThinkingOptions, THOUGHT_BUT_NO_ANSWER_TEXT, type StepOptions } from './truncation-recovery';
 import { judgeToolCall } from './tool-loop-guard';
@@ -41,9 +41,10 @@ import type { PermissionDecision, PermissionRule } from '../../shared/permission
 import { adminRuleFor } from '../../shared/admin-approval';
 import { applyAdminApproval } from './admin-approval';
 import { bashGrantOptions, type GrantScope } from '../../shared/bash-grant-shapes';
-import { folderRulesFor, isFileEditTool } from '../../shared/edit-grants';
+import { folderRulesFor, isFileEditTool, permissionToolName } from '../../shared/edit-grants';
 import { getShell } from './tools/bash';
 import type { NativeTool, ServedRead, ToolContext, ToolResultPayload, ToolServices } from './tools/types';
+import { EXIT_PLAN_TOOL, PLAN_ALREADY_OFF, planOutcome } from './tools/exit-plan';
 import { canonicalize, checkPathGuard, workspaceMatchFor } from './tools/guards';
 import { outsideCommentsVerdict } from './tools/doc-comments-tools';
 import { judgeCommand } from './tools/command-judgement';
@@ -57,7 +58,7 @@ import { collapseOversizedImageParts, collapseLargestImageParts, fitHistoryToIma
 
 // Tools whose permission subject is not a path (a command, skill id or consent key), so the path guard and path rules
 // must not read it as one.
-const NON_PATH_SUBJECT_TOOLS = new Set(['Bash', 'Skill', 'Task',
+const NON_PATH_SUBJECT_TOOLS = new Set(['Bash', 'Skill', 'Task', 'AskAgent',
   // A query or URL is not a path: canonicalized, a URL ending in a credential-like name was hard-denied.
   'WebSearch', 'WebFetch']);
 
@@ -65,8 +66,9 @@ const NON_PATH_SUBJECT_TOOLS = new Set(['Bash', 'Skill', 'Task',
  *  reading changes nothing. Write and Edit stay gated. */
 const READ_ONLY_PATH_TOOLS = new Set(['Read', 'Grep', 'Glob']);
 /** Calls in one step that may run together: they change nothing and raise no card by default, so order cannot matter.
- *  Results are still recorded in the model's order. WebFetch is out: two fetches of a new site would show two cards. */
-const CONCURRENT_SAFE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob', 'WebSearch']);
+ *  Results are still recorded in the model's order. A WebFetch joins only when it needs no card (fetchNeedsNoCard):
+ *  two fetches of a new site would otherwise show two. */
+const CONCURRENT_SAFE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch']);
 /** So 30 Greps do not start 30 processes. */
 const MAX_CONCURRENT_LOOKUPS = 8;
 /** Key-order-independent, so reordered keys count as one repeat. */
@@ -98,6 +100,7 @@ export function rememberedRulesFor(
   cwd?: string,
   opts: { chains?: boolean } = {},
 ): PermissionRule[] {
+  toolName = permissionToolName(toolName);
   if (toolName === 'Bash' && typeof subject === 'string') {
     // Not trimmed: the exact rule must equal what the engine compares.
     const options = bashGrantOptions(subject, opts);
@@ -128,7 +131,7 @@ import { parseToolArgs } from './tool-args';
 import { PermissionCallbackFailure, permissionCallback, finalizeRemainingCalls, unexpectedToolThrowResult } from './tool-group-finalization';
 import { appendUserHistory, claimBusyMessage, supersedeToolGroup, userMessageData, type UserPart, type ModelAttachment } from './busy-message-boundary';
 import type { AskRequest, AskDecision } from './permission-broker';
-import { CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits } from './capability-profile';
+import { CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits, toolOutputScale } from './capability-profile';
 import { adaptForWire, encodeImagesForWire } from './wire-adapter';
 import { LocalPrewarm } from './local-prewarm';
 import { StepStreams, STALL_RETRY, validParallelToolCall } from './step-stream';
@@ -170,6 +173,9 @@ export interface HarnessSessionOpts {
   pricing?: ModelPricing | null;
   /** Costs nothing (local engine or all-zero rate card). */
   free?: boolean;
+  /** The spending pause in USD, read at the start of every reply so a change applies to open chats. Null = off.
+   *  Ignored for helpers: their spend counts toward the parent's reply. */
+  spendPause?: () => number | null;
   /** Absent = plain chat with no tool plumbing. */
   tools?: NativeTool[];
   /** Synchronous claim; `restore` returns it if the append fails. No await between. */
@@ -177,6 +183,16 @@ export interface HarnessSessionOpts {
   /** Pure permission decision for (tool, subject) — the configured layers
    *  (preset/mode/deny-list/remembered). Absent → every gated tool asks. */
   decide?: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => Promise<PermissionDecision>;
+  /** Plan mode, for a root chat: whether it is on, and leaving it when the person approves the plan. */
+  plan?: { active: () => boolean; approve: () => void };
+  /** Set ONLY for an automation's run (main/automations): its `decide` compares every file's real location
+   *  against the folders that automation was given, so a change outside the work folder is NOT turned
+   *  into a forced question first. Credential and secret paths are still refused above that point, and
+   *  the Bash floors still run. Absent for every chat and helper: their behaviour is unchanged. */
+  decideJudgesOutsidePaths?: boolean;
+  /** Set ONLY for an automation's run: told what each step used the moment it finishes. Absent for every
+   *  chat and helper (their totals still ride `turn-complete`, unchanged). */
+  onStepUsage?: (u: { tokens: number; costUsd: number | null }) => Promise<void> | void;
   /** Raise an interactive permission ask (broker.ask bound to this session).
    *  Also the surface for the max_steps / doom_loop budget asks. */
   askUser?: (req: AskRequest) => Promise<AskDecision>;
@@ -474,6 +490,8 @@ export class HarnessSession extends EventEmitter {
   private attemptSpend: (() => { inputTokens: number; outputTokens: number } | null) | null = null;
   /** This turn's spend; withRetry adds failed attempts to it. */
   private meter: TurnUsageMeter | null = null;
+  /** Estimated money spent in this turn outside the meter: finished helpers and conversation summaries. */
+  private sideSpendUsd = 0;
   /** Options for the step being requested (set by recovery). */
   private stepOptions: StepOptions = {};
   /** Thinking used the whole allowance: Keep going starts with thinking off and a bigger cap. */
@@ -733,6 +751,8 @@ export class HarnessSession extends EventEmitter {
     parentAgentToolUseId: string;
     agentId: string;
   }): void {
+    // A helper that finishes while a reply runs is part of what that reply cost.
+    if (this.abort) this.sideSpendUsd += data.usage.costUsd ?? 0;
     this.emitEvent('subagent-usage', data);
   }
 
@@ -855,9 +875,10 @@ export class HarnessSession extends EventEmitter {
 
   /** What the context panel shows. buildAiTools() is called for its sync, or a fresh session reports stale tools. No
    *  skill bodies. */
-  contextInventory(): { toolNames: string[]; droppedMcpServers: string[]; skills: Array<{ id: string; description: string; scope?: 'global' | 'project' }>; skillsOffered: boolean; promptParts: Array<{ id: string; label: string; text: string }>; systemPrompt: string; presetName: string; injectionBudgetTokens: number } {
+  contextInventory(): { ruleFiles: ReadonlyArray<{ path: string; globs: string[] }>; toolNames: string[]; droppedMcpServers: string[]; skills: Array<{ id: string; description: string; scope?: 'global' | 'project' }>; skillsOffered: boolean; promptParts: Array<{ id: string; label: string; text: string }>; systemPrompt: string; presetName: string; injectionBudgetTokens: number } {
     this.buildAiTools();
     return {
+      ruleFiles: this.opts.triggers?.rules ?? [],
       promptParts: this.opts.promptParts ?? [],
       systemPrompt: this.systemText,
       presetName: this.opts.harness.name,
@@ -1000,12 +1021,14 @@ export class HarnessSession extends EventEmitter {
     const contextUsedBefore = this._contextUsedTokens;
     // All unbilled summary requests, not just this one.
     const summaryUsage = this.summary.takeUsage();
+    const priced = summaryUsage ? this.priceSummaryUsage(summaryUsage) : null;
     const committed = await this.commitSummaryCandidate({
       summary, autoCompaction: true, retainedFromUuid: this.modelHistory.retainedTurnStart(cut),
       contextUsedAfter: this.previewReprojectedContext(estimateBefore, replacement),
       ...(contextUsedBefore === null ? {} : { contextUsedBefore }),
-      ...(summaryUsage ? { usage: this.priceSummaryUsage(summaryUsage) } : {}),
+      ...(priced ? { usage: priced } : {}),
     }, cut, sourceRevision);
+    if (committed && this.abort) this.sideSpendUsd += priced?.costUsd ?? 0;
     if (!committed) { this.summary.restoreUsage(summaryUsage); this.failedCompactionRevision = this.capture.revision; return false; }
     this.adoptSummary(committed, replacement, cut, estimateBefore);
     this.failedCompactionRevision = null;
@@ -1369,6 +1392,13 @@ export class HarnessSession extends EventEmitter {
     const turnModelId = this.binding.modelId;
     const turnContextLength = this.opts.contextLength;   // same reason: the gauge is for the window this turn ran in
     const meter = this.meter = new TurnUsageMeter(this.opts.pricing, turnFree);
+    const turnPricing = this.opts.pricing; // WHY: per-step automation cost uses the same price the meter fixed for this turn
+    this.sideSpendUsd = 0;
+    // Helpers never pause on money; the parent counts their spend (emitSubagentUsage).
+    const spendPause = this.opts.isSpecialistChild ? null : this.opts.spendPause?.() ?? null;
+    // Spend already answered for: a message sent mid-reply restarts the count, as it does the step count.
+    let spendSeen = 0;
+    const replySpendUsd = (): number => meter.spentUsd() + this.sideSpendUsd;
     const recentCalls: string[] = [];           // doom-loop window (turn-level)
     const imageBudget = { count: 0, bytes: 0 };  // per-turn image delivery budget (spec "Budgets")
 // Helpers have no step limit; root keeps its own.
@@ -1380,6 +1410,7 @@ export class HarnessSession extends EventEmitter {
     const absorbReadyMessage = (): boolean => {
       if (!this.acceptReadyBusyMessage()) return false;
       stepsSinceApproval = 0;
+      spendSeen = replySpendUsd();
       return true;
     };
     // One silent retry per run of empty steps.
@@ -1390,6 +1421,7 @@ export class HarnessSession extends EventEmitter {
     this.pendingStepOptions = undefined;
     this.resumeThinkingOff = false; this.thinkingCutoffEnded = false;
     let stopReason = 'end_turn';
+    let spendPausedUsd: number | undefined;
     // The only text the catch pushes to history. Reset per step.
     let partialAssistantText = '';
 
@@ -1413,7 +1445,8 @@ export class HarnessSession extends EventEmitter {
         this.continuationBinding = modelContinuationBinding;
       }
       this.dropForeignThinking(modelContinuationBinding, openAIContinuationBinding(model) !== undefined);
-      const aiTools = this.buildAiTools();       // {} when no tools → v0 chat path
+      let aiTools = this.buildAiTools();         // {} when no tools → v0 chat path
+      let toolsPlanning = !!this.opts.plan?.active();
 
       // Real input tokens drive the next compaction check.
       let lastInputTokens = 0;
@@ -1424,12 +1457,24 @@ export class HarnessSession extends EventEmitter {
         // Reset at the very top: the steer drain and compaction can throw into the catch, which would push the
         // previous step's text a second time.
         partialAssistantText = '';
+        // Checked only when another request is about to be made: a reply that has finished is never "paused". The
+        // figure is an estimate and one request can carry it well past the amount.
+        if (spendPause !== null) {
+          const spent = replySpendUsd() - spendSeen;
+          if (spent >= spendPause) { stopReason = 'spend_limit'; spendPausedUsd = spent; break; }
+        }
         // Steers apply between steps, never cutting a tool call. History only.
         if (this.pendingSteers.length > 0) {
           for (const s of this.pendingSteers.splice(0)) {
             this.modelHistory.append({ role: 'user', content: `<steer>\n${s}\n</steer>` }, null);
             this.capture.mutated();   // history-only, exactly like an injection
           }
+        }
+        // Plan mode switched mid-reply: the plan tool comes or goes with the next request.
+        if (!!this.opts.plan?.active() !== toolsPlanning) {
+          toolsPlanning = !toolsPlanning;
+          aiTools = this.buildAiTools();
+          this.prefixMoved = true;
         }
         await this.maybeCompact(model, aiTools);
         // This request pays for any prefix move.
@@ -1513,6 +1558,12 @@ export class HarnessSession extends EventEmitter {
         }
 
         meter.addStep(step);
+        // An automation's run counts its spending step by step (see onStepUsage). Awaited so its monthly
+        // limit can stop the run BEFORE the next step is sent, not at the end of the whole turn.
+        if (this.opts.onStepUsage) {
+          try { await this.opts.onStepUsage({ tokens: step.usage.inputTokens + step.usage.outputTokens, costUsd: turnFree ? null : costForUsage(step.usage, turnPricing) }); }
+          catch { /* benign: a counting failure must never break the run itself */ }
+        }
 
         // After a silent step keep measured counts, drop the incomplete cost.
         if (!this.opts.isSpecialistChild && !step.interrupted && (step.measuredUsage || this._currentUsageProgress)) {
@@ -1660,11 +1711,13 @@ export class HarnessSession extends EventEmitter {
             for (let j = i; j < step.toolCalls.length && j - i < MAX_CONCURRENT_LOOKUPS && CONCURRENT_SAFE_TOOLS.has(step.toolCalls[j].toolName); j++) {
               const sig = `${step.toolCalls[j].toolName}:${stableJson(step.toolCalls[j].input)}`;
               if (seen.has(sig)) break;
+              if (step.toolCalls[j].toolName === 'WebFetch' && !(await this.fetchNeedsNoCard(step.toolCalls[j]))) break;
+              if (this.interrupted || this.abort.signal.aborted) break;   // Stop pressed during that look
               seen.add(sig);
               started.set(j, startTool(step.toolCalls[j]));
             }
           }
-          if ((call.toolName === 'Write' || call.toolName === 'Edit') &&
+          if (isFileEditTool(call.toolName) &&
               !this.interrupted && !this.abort.signal.aborted) {
             const newlyRelevant = this.pendingPathTriggers([call]);
             if (newlyRelevant.length) {
@@ -1788,8 +1841,12 @@ export class HarnessSession extends EventEmitter {
         model: turnModelId,
         stopReason,
         // The window's fill, not the turn's sum; estimated if the provider reports nothing.
-        usage: meter.completed(startedAt, turnContextLength ?? null,
-          lastInputTokens > 0 ? lastInputTokens + lastOutputTokens : this.estimateContextTokens()),
+        usage: {
+          ...meter.completed(startedAt, turnContextLength ?? null,
+            lastInputTokens > 0 ? lastInputTokens + lastOutputTokens : this.estimateContextTokens()),
+          // The line under the reply names the amount; it includes helpers, which costUsd does not.
+          ...(spendPausedUsd === undefined ? {} : { spendPausedUsd }),
+        },
       });
     } catch (err: any) {
       // The one acceptance made outside the loop; same emptiness rule.
@@ -1804,11 +1861,13 @@ export class HarnessSession extends EventEmitter {
       if (this.interrupted || this.abort?.signal.aborted || (!(err instanceof PermissionCallbackFailure) && err?.name === 'AbortError')) {
         this.emitEvent('user-interrupt', meter.abandoned());
       } else {
-        const sorted = logTurnFailure(this.opts.sessionId, failure);
+        const sorted = logTurnFailure(this.opts.sessionId, failure, this.profile.providerType);
         // Model-load is sorted first: classifyProviderError names the engine's bare 500 by its HTTP status.
         // A load failure keeps its own code for the card.
         const errorCode = sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
-        this.emitEvent('session-error', { text: describeProviderError(failure), ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind, ...meter.abandoned() });
+        const words = describeProviderError(failure);
+        const text = sorted.code === 'long-wait' ? `${longWaitLine(sorted.retryAfterSec!)}\n${words}` : words;
+        this.emitEvent('session-error', { text, ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind, ...meter.abandoned() });
       }
     } finally {
       this._currentUsageProgress = null;
@@ -1996,6 +2055,25 @@ export class HarnessSession extends EventEmitter {
     };
   }
 
+  private isApprovedSite(site: string | undefined): boolean {
+    return site !== undefined && (this.approvedSites.has(site) || (this.opts.parentApprovedSites?.().has(site) ?? false));
+  }
+
+  /** Whether this WebFetch will run without asking the person, judged before runOneTool so it may start beside the
+   *  calls around it. Any doubt answers no, which runs it in turn; runOneTool still makes the real decision. */
+  private async fetchNeedsNoCard(call: ToolCall): Promise<boolean> {
+    const tool = this.toolByName.get(call.toolName);
+    const parsed = tool && parseToolArgs(tool, call.input);
+    if (!tool || !parsed?.success || !this.opts.decide) return false;
+    const site = tool.permissionSubject(parsed.data);
+    try {
+      const d = await this.opts.decide(call.toolName, site);
+      return d.action === 'allow' || (d.action === 'ask' && !d.denyListed && this.isApprovedSite(site));
+    } catch {
+      return false; // benign: the call's own permission check runs next and reports the failure
+    }
+  }
+
   /** Run one tool call through the EXACT permission sequence (spec §2.1/§2.4):
    *  validate → doom-loop → guards → decide → (ask) → execute. Permission
    *  callbacks throw a tagged failure for the driver to finalize the group;
@@ -2057,8 +2135,15 @@ export class HarnessSession extends EventEmitter {
     //     three times IS a doom loop and should still trip.
     if (tool.interactive) {
       if (!this.opts.askUser) return { text: `No user-interaction handler is wired for this session; ${call.toolName} cannot run. This is a configuration error.`, isError: true };
+      const isPlan = call.toolName === EXIT_PLAN_TOOL;
+      // Switched off by hand since the tool was offered: nothing left to approve.
+      if (isPlan && !this.opts.plan?.active()) return { text: PLAN_ALREADY_OFF };
       const d = await permissionCallback(() => this.opts.askUser!({ sessionId: this.opts.sessionId, toolName: call.toolName, toolInput: call.input as any, denyListed: false }));
       if (d.behavior === 'canceled') return 'interrupted';
+      if (isPlan) {
+        const out = planOutcome(d, () => this.opts.plan?.approve());
+        return out.endTurn ? { kind: 'end-turn', payload: out.payload } : out.payload;
+      }
       // A HUMAN dismissal ENDS THE TURN: closing the card is the user taking the
       // turn back, not permission to guess. Still a real tool result so
       // call/result pairing holds — the loop stops right after recording it.
@@ -2100,11 +2185,13 @@ export class HarnessSession extends EventEmitter {
         // below, so an explicit deny/ask rule the user set for Read still wins,
         // and — because the ask is no longer synthetic — an "Always allow" on
         // one of those rule-driven asks is now a promise the engine can keep.
-        if (!READ_ONLY_PATH_TOOLS.has(call.toolName)) {
+        // An automation's run names its own folders (job-decide.ts), which are outside its work folder
+        // by design: decide() below judges the real location, so no outside-the-folder card is forced.
+        if (!READ_ONLY_PATH_TOOLS.has(call.toolName) && !this.opts.decideJudgesOutsidePaths) {
           // WHY: this grant removes only the outside-folder toll. The normal
           // permission decision still runs, and credential denies ran above.
           externalAsk = !(this.externalEditsAllowed && !this.opts.isSpecialistChild
-            && (call.toolName === 'Write' || call.toolName === 'Edit'));
+            && isFileEditTool(call.toolName));
         }
       }
     }
@@ -2134,28 +2221,32 @@ export class HarnessSession extends EventEmitter {
     }
     const isAdmin = adminVerdict?.kind === 'admin';
     // 4. Re-read configured rules (including mode-scoped admin consent) on every call.
-    const decidedBase: PermissionDecision = externalAsk
+    // A path outside the folder is always asked about, so rules are not read for it, except while
+    // planning: there the answer is a refusal, not a question.
+    const ruled: PermissionDecision = externalAsk && !this.opts.plan?.active()
       ? { action: 'ask', denyListed: false }
       : await permissionCallback(() => this.opts.decide?.(call.toolName, subject, { shellCwd: this.shellCwd ?? undefined, envChanged: this.shellEnv !== null && Object.keys(this.shellEnv).length > 0, work: judged?.work }) ?? Promise.resolve<PermissionDecision>({ action: 'ask', denyListed: false }));
+    const decidedBase: PermissionDecision = externalAsk && ruled.action !== 'deny' ? { action: 'ask', denyListed: false } : ruled;
     // Ask first, websites: a site already approved in this chat (here, or by the parent
     // chat for a helper) turns the first-visit ask into an allow. Only an ASK is
     // softened: a deny rule the person set for the site still denies.
-    const siteApproved = call.toolName === 'WebFetch' && typeof subject === 'string'
-      && (this.approvedSites.has(subject) || (this.opts.parentApprovedSites?.().has(subject) ?? false));
+    const siteApproved = call.toolName === 'WebFetch' && this.isApprovedSite(subject);
     const configuredBase: PermissionDecision = siteApproved && decidedBase.action === 'ask' && !decidedBase.denyListed
       ? { action: 'allow', denyListed: false } : decidedBase;
     let skipUpfrontAdminPassword = isAdmin && (this.adminCommandsAllowed || configuredBase.passwordlessAdminAllowed === true);
     const configured = isAdmin ? applyAdminApproval(configuredBase, subject!, skipUpfrontAdminPassword, judged?.work) : configuredBase;
-    const floorStop: FloorStop | undefined = isAdmin && !skipUpfrontAdminPassword ? 'admin' : (judged ? judged.floor : protectedConfigStop(call.toolName, subject, this.opts.cwd, false)); // saved permissions/hooks always ask (tools/protected-config.ts)
+    const floorStop: FloorStop | undefined = isAdmin && !skipUpfrontAdminPassword ? 'admin' : (judged ? judged.floor : protectedConfigStop(permissionToolName(call.toolName), subject, this.opts.cwd, false)); // saved permissions/hooks always ask (tools/protected-config.ts)
     if (floorStop) log('INFO', 'HarnessSession', 'a floor below the permission rules forced an ask', { sessionId: this.opts.sessionId, floor: floorStop });
     // denyListed: true so Full auto shows its stop band (worded per floorStop —
     // deny-list-copy.ts) like any deny-list stop, instead of silently running.
     const decision: PermissionDecision = floorStop && configured.action !== 'deny'
       ? { action: 'ask', denyListed: true }
+      // A tool that always asks (handing work to an outside agent): no mode or saved rule allows it silently.
+      : tool.alwaysAsk && configured.action !== 'deny' ? { action: 'ask', denyListed: false }
       : configured;
     // A forced ask never consults stored rules, so "Always allow" could never
     // be honoured for it — the card hides the button and nothing is remembered.
-    const forcedAsk = externalAsk || floorStop !== undefined;
+    const forcedAsk = externalAsk || floorStop !== undefined || tool.alwaysAsk === true;
     // A deny may carry its own model-facing reason (PermissionDecision.message):
     // the specialist caps (child-permissions.ts) refuse with "not available to
     // this specialist" / "read-only charter", which tells the model what to do
@@ -2166,7 +2257,7 @@ export class HarnessSession extends EventEmitter {
     // Q-2: the person already said "for this conversation" to file edits. Only an ordinary ask is softened: a deny, a
     // deny-list stop and every forced ask (outside the project, secrets floor, saved-permissions floor) still happen.
     const editsPreApproved = decision.action === 'ask' && !decision.denyListed && !forcedAsk && this.editsAllowedForChat
-      && !this.opts.isSpecialistChild && (call.toolName === 'Write' || call.toolName === 'Edit');
+      && !this.opts.isSpecialistChild && isFileEditTool(call.toolName);
     // Set below when the person's Always allow saves a one-website download rule (see 4b).
     let ask_savedDownloadHost: string | undefined;
     if (decision.action === 'ask' && !editsPreApproved) {
@@ -2191,9 +2282,9 @@ export class HarnessSession extends EventEmitter {
       // WHY: only the specific outside-file ask can authorize this memory-only
       // exception. Child sessions never inherit it, even when sharing a parent.
       if (externalAsk && !this.opts.isSpecialistChild && d.allowExternalEditsForSession === true
-        && (call.toolName === 'Write' || call.toolName === 'Edit')) this.externalEditsAllowed = true;
+        && isFileEditTool(call.toolName)) this.externalEditsAllowed = true;
       if (d.allowEditsForChat === true && !externalAsk && !floorStop && !this.opts.isSpecialistChild
-        && (call.toolName === 'Write' || call.toolName === 'Edit')) this.editsAllowedForChat = true;
+        && isFileEditTool(call.toolName)) this.editsAllowedForChat = true;
       // The comment-tool counterpart: main assistant only.
       if (externalAsk && commentsReach.kind === 'outside' && !this.opts.isSpecialistChild
         && d.allowOutsideCommentsForSession === true) this.outsideCommentsAllowed = true;
@@ -2281,6 +2372,7 @@ export class HarnessSession extends EventEmitter {
       ...(this.opts.adminPasswordService ? { adminPasswordService: this.opts.adminPasswordService } : {}),
       todos: this.todos,
       supportsVision: this.profile.supportsVision,
+      outputScale: toolOutputScale(this.opts.contextLength ?? this.profile.assumedContextWindow),
       // WHY: Read prepares an over-limit picture against the SAME limits the
       // driver gates with, so its derivative is never refused downstream.
       imageLimits: this.imageLimits,
@@ -2310,13 +2402,13 @@ export class HarnessSession extends EventEmitter {
         if (spent && !this.opts.free && attemptWasCostly(costForUsage({ ...spent, cacheReadTokens: 0, cacheCreationTokens: 0 }, this.opts.pricing))) lastChance = true;
         // On a first network failure, ask whether the computer is offline before the retry ladder (not for local
         // servers).
-        if (attempt === 0 && classifyFailure(err).code === 'network' && !failedAgainstLocalServer(err, this.profile.providerType)
+        if (attempt === 0 && classifyFailure(err, this.profile.providerType).code === 'network'
           && !(await (this.opts.checkInternet ?? realCheckInternet)().catch(() => true))) {
           throw new NoInternetError(err);
         }
         // Erase the failed attempt first.
         retractAttempt?.();
-        if (!this.opts.isSpecialistChild && waitMs >= 1000) this.emitEvent('assistant-thinking', { stallWarning: { retryInMs: waitMs, willRetry: true, reason: classifyFailure(err).code } });
+        if (!this.opts.isSpecialistChild && waitMs >= 1000) this.emitEvent('assistant-thinking', { stallWarning: { retryInMs: waitMs, willRetry: true, reason: classifyFailure(err, this.profile.providerType).code } });
         await abortableDelay(waitMs, this.abort?.signal);
         if (this.abort?.signal.aborted) throw err;
       }

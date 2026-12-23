@@ -438,13 +438,16 @@ export class EngineSupervisor extends EventEmitter {
       return Promise.resolve(this.baseUrl()!);
     }
     if (this.state === 'error') {
-      return Promise.reject(new Error(
-        'The local engine keeps crashing — open Settings → Providers and press "Restart engine".'
-      ));
+      return Promise.reject(Object.assign(new Error(
+        'The local engine keeps crashing, so it was not started again. Restart it here or in Assistant settings → Local models.'
+      ), { engineFailure: 'crashed' }));
     }
     if (!this.startPromise) {
       this.stopRequestedDuringStart = false;
-      this.startPromise = this.start().finally(() => { this.startPromise = null; });
+      this.startPromise = this.start()
+        // engineFailure: the chat card offers Restart engine for it (provider-failure.ts).
+        .catch((err: unknown) => { throw err instanceof Error ? Object.assign(err, { engineFailure: 'start' }) : err; })
+        .finally(() => { this.startPromise = null; });
     }
     return this.startPromise;
   }

@@ -9,8 +9,8 @@ import { MenuIcon } from '../context-menu/menu-icons';
 import { genRefId } from '../context-menu/compose-ref';
 import { Button, Dialog, ErrorState, OneJobCard, OneJobLabel, TextInput, Tooltip } from '../ui';
 import { OfficeKindGlyph } from './office-icons';
-import { announceFailed } from '../../utils/announce';
 import { copyText } from '../context-menu/clipboard';
+import { announceFailed } from '../../utils/announce';
 
 /** What a row's actions do. One object for every row (OfficeHome keeps it stable), so a memoised
  *  row is not redrawn by its parent's re-render (renderer-lists: stable props). */

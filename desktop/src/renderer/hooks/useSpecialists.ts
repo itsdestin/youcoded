@@ -319,6 +319,16 @@ export async function refreshSpecialistRoster(cwd?: string, opts?: { ensurePerso
   notify(key);
 }
 
+/** After the editor in Settings wrote or deleted a file: every cached folder is stale, and a hire card reading
+ *  an old one would describe the wrong access. Re-read in place (no "Loading…" flash); drop the unwatched. */
+export async function reloadSpecialistRosters(): Promise<void> {
+  await Promise.all([...rosterCache.keys()].map(async (key) => {
+    if (!rosterSubs.get(key)?.size) { rosterCache.delete(key); return; }
+    rosterCache.set(key, await loadRoster(key || undefined));
+    notify(key);
+  }));
+}
+
 /** The roster for one cwd (global sources only when omitted), auto-loaded on first use and
 *  shared by every subscriber. `ensurePersonalFolder` (Settings) rides this same load call:
 *  a second effect would race it. */

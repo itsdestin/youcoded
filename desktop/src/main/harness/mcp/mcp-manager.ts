@@ -19,6 +19,9 @@ export interface McpConnectionLike {
   listTools(): McpToolDef[];
   callTool(name: string, args: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean }>;
   close(): Promise<void>;
+  /** Set when the server died on its own; revive() starts it again (mcp-client.ts). */
+  readonly dropped?: boolean;
+  revive?(): Promise<void>;
 }
 
 export type McpConnectionFactory = (server: ResolvedMcpServer) => McpConnectionLike;
@@ -66,14 +69,14 @@ function effectiveConfig(server: ResolvedMcpServer): string {
   return JSON.stringify({ transport: t.type === 'stdio'
     ? ['stdio', t.command, t.args ?? [], t.cwd ?? null]
     : ['http', t.url],
-    env: sorted(server.env), headers: sorted(server.headers),
+    env: sorted(server.env), headers: sorted(server.headers), signedInAt: server.signIn?.at ?? null,
     missing: [...server.missingSecrets].sort(), credentialError: server.credentialError ?? null });
 }
 
 /** Credentials also get pasted into launch arguments or the server URL, and errors
 *  echo them. Collected here so logs blank them. From the command, only values
 *  tied to a secret-sounding name, so file paths stay readable. */
-const SECRET_NAME = /(key|token|secret|pass(word)?|auth|bearer|credential|session|cookie|sig(nature)?)/i;
+export const SECRET_NAME = /(key|token|secret|pass(word)?|auth|bearer|credential|session|cookie|sig(nature)?)/i;
 function transportSecrets(transport: ResolvedMcpServer['transport'] | undefined): string[] {
   if (!transport) return [];
   const out: string[] = [];
@@ -245,6 +248,10 @@ export class McpManager {
           entry!.connecting = undefined;
         });
       }
+    }
+    if (entry.conn.dropped && !entry.connecting) {
+      const revived = entry;
+      entry.connecting = entry.conn.revive!().finally(() => { revived.connecting = undefined; });
     }
     entry.holders.add(leaseId);
     const held = this.leaseEntries.get(leaseId) ?? [];

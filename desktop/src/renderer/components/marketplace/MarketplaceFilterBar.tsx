@@ -7,52 +7,59 @@ import { Button, SearchFilterPill, SectionLabel, SegmentedTabs, SegmentedTabLabe
 import { CATALOG_ITEM_TYPES, CATALOG_TYPE_LABEL, catalogType, type CatalogItemType } from "../../../shared/catalog-types";
 import { typeIcon } from "./type-icons";
 import { useMarketplace } from "../../state/marketplace-context";
+import { AREAS, JOBS, type Area, type Job, type SortKey } from "../../../shared/marketplace-finding";
 import { useEscClose } from "../../hooks/use-esc-close";
 import { useNarrowViewport } from "../../hooks/use-narrow-viewport";
 
 // "skill" is an actual skill; "plugin" is the bundle.
 export type TypeChip = CatalogItemType | "theme";
 
-const VIBES = ["school", "work", "creative", "health", "personal", "finance", "home"] as const;
-type VibeChip = typeof VIBES[number];
+// Browsing opens on everyday things, with coding one choice away.
+export type Audience = "everyday" | "coding" | "all";
+type ViewChip = "all" | "picks";
 
-/** Pick-one: everything, curated picks, newest, or most installed. */
-type ViewChip = "all" | "picks" | "new" | "popular";
-
-const VIBE_OPTIONS = [
-  { value: "", label: "Any vibe" },
-  ...VIBES.map((v) => ({ value: v, label: v[0].toUpperCase() + v.slice(1) })),
+const AUDIENCE_OPTIONS = [
+  { value: "everyday", label: "Everyday" },
+  { value: "coding", label: "Coding" },
+  { value: "all", label: "Everyday and coding" },
 ];
-
-const VIEW_OPTIONS: Array<{ value: ViewChip; label: string }> = [
-  { value: "all", label: "Everything" },
+const JOB_OPTIONS = [{ value: "", label: "Does anything" }, ...JOBS.map((v) => ({ value: v, label: v }))];
+const AREA_OPTIONS = [{ value: "", label: "For anyone" }, ...AREAS.map((v) => ({ value: v, label: v }))];
+const SORT_OPTIONS: Array<{ value: SortKey | "picks"; label: string }> = [
+  { value: "recommended", label: "Recommended" },
+  { value: "installs", label: "Most installed" },
+  { value: "rating", label: "Best rated" },
+  { value: "newest", label: "Newest" },
   { value: "picks", label: "Featured picks" },
-  { value: "new", label: "Newest first" },
-  { value: "popular", label: "Most installed" },
 ];
 
 export interface FilterState {
   type: TypeChip | null;
-  vibe: VibeChip | null;
+  audience: Audience;
+  job: Job | null;
+  area: Area | null;
   view: ViewChip;
+  sort: SortKey;
   query: string;
 }
 
 export function emptyFilter(): FilterState {
-  return { type: null, vibe: null, view: "all", query: "" };
+  return { type: null, audience: "everyday", job: null, area: null, view: "all", sort: "recommended", query: "" };
 }
 
 export function isActive(f: FilterState): boolean {
-  return f.type !== null || f.vibe !== null || f.view !== "all" || f.query.trim().length > 0;
+  return activeFilterCount(f) > 0 || f.query.trim().length > 0;
 }
 
 function activeFilterCount(f: FilterState): number {
-  return (f.type !== null ? 1 : 0) + (f.vibe !== null ? 1 : 0) + (f.view !== "all" ? 1 : 0);
+  return [f.type !== null, f.audience !== "everyday", f.job !== null, f.area !== null, f.view !== "all", f.sort !== "recommended"].filter(Boolean).length;
 }
 
 // One segment per kind, counting every row of that kind INCLUDING bundle members; "All" counts
 // only what the grouped grid shows. Same pill as the Library's switcher.
-function useTypeTabs(active: string) {
+// `pagesTab`: an extra "Pages" choice only the photo-only pages-sharing drawing passes; the real marketplace is unchanged.
+export interface PagesTab { active: boolean; count: number; icon: React.ReactNode; onPick(): void }
+function useTypeTabs(active: string, pagesTab?: PagesTab) {
   const mp = useMarketplace();
   const counts: Record<CatalogItemType, number> = { plugin: 0, skill: 0, specialist: 0, tool: 0, prompt: 0 };
   let grouped = 0;
@@ -67,6 +74,7 @@ function useTypeTabs(active: string) {
       id: t,
       label: <SegmentedTabLabel icon={typeIcon(t)} text={CATALOG_TYPE_LABEL[t].many} count={counts[t]} active={active === t} />,
     })),
+    ...(pagesTab ? [{ id: "page", label: <SegmentedTabLabel icon={pagesTab.icon} text="Pages" count={pagesTab.count} active={pagesTab.active} /> }] : []),
     { id: "theme", label: <SegmentedTabLabel icon={<PaletteIcon />} text="Themes" count={themes} active={active === "theme"} /> },
   ];
 }
@@ -76,17 +84,18 @@ interface Props {
   onChange(next: FilterState): void;
 }
 
-export default function MarketplaceFilterBar({ value, onChange }: Props) {
+export default function MarketplaceFilterBar({ value, onChange, pagesTab }: Props & { pagesTab?: PagesTab }) {
   const compact = useNarrowViewport();
   const [sheetOpen, setSheetOpen] = useState(false);
-  const typeTabs = useTypeTabs(value.type ?? "all");
+  const shown = pagesTab?.active ? "page" : (value.type ?? "all");
+  const typeTabs = useTypeTabs(shown, pagesTab);
 
   // "all" → null, so isActive() / activeFilterCount() see no type filter.
   const setTypeTab = (id: string) => {
+    if (id === "page") { pagesTab?.onPick(); return; }
     onChange({ ...value, type: id === "all" ? null : (id as TypeChip) });
   };
-  const setVibe = (v: string) => onChange({ ...value, vibe: (v || null) as VibeChip | null });
-  const setView = (v: string) => onChange({ ...value, view: v as ViewChip });
+  const selects = filterSelects(value, onChange);
 
   if (compact) {
     const count = activeFilterCount(value);
@@ -105,7 +114,7 @@ export default function MarketplaceFilterBar({ value, onChange }: Props) {
           />
           {/* On a phone the kinds are one swipe away under the search, with the picked one scrolled into view. */}
           <div className="scroll-mask scroll-mask--chips w-full overflow-x-auto mt-2 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <TypeRow tabs={typeTabs} value={value.type ?? "all"} onChange={setTypeTab} />
+            <TypeRow tabs={typeTabs} value={shown} onChange={setTypeTab} />
           </div>
         </div>
         {sheetOpen && (
@@ -114,8 +123,6 @@ export default function MarketplaceFilterBar({ value, onChange }: Props) {
             onChange={onChange}
             onClose={() => setSheetOpen(false)}
             setTypeTab={setTypeTab}
-            setVibe={setVibe}
-            setView={setView}
           />
         )}
       </>
@@ -124,20 +131,21 @@ export default function MarketplaceFilterBar({ value, onChange }: Props) {
 
   // One row, never wraps; the search shrinks first.
   return (
-    <div className="layer-surface sticky top-0 z-20 flex flex-nowrap items-center gap-2 p-3">
+    <div className="layer-surface sticky top-0 z-20 flex flex-wrap items-center gap-2 p-3">
       {/* Fixed-width boxes around the dropdowns: they draw full-width and would squeeze the switch. */}
       <div className="shrink-0">
         <SegmentedTabs
           variant="pill"
           tabs={typeTabs}
-          value={value.type ?? "all"}
+          value={shown}
           onChange={setTypeTab}
           aria-label="Type"
         />
       </div>
       <Divider />
-      <div className="w-32 shrink-0"><Select size="sm" aria-label="Vibe" options={VIBE_OPTIONS} value={value.vibe ?? ""} onChange={setVibe} /></div>
-      <div className="w-40 shrink-0"><Select size="sm" aria-label="Show" options={VIEW_OPTIONS} value={value.view} onChange={setView} /></div>
+      {selects.map((sel) => (
+        <div key={sel.label} className="w-36 shrink-0"><Select size="sm" aria-label={sel.label} options={sel.options} value={sel.value} onChange={sel.set} /></div>
+      ))}
       <div className="ml-auto min-w-[9rem] w-56 shrink">
         <SearchFilterPill
           value={value.query}
@@ -151,16 +159,27 @@ export default function MarketplaceFilterBar({ value, onChange }: Props) {
   );
 }
 
+// The four dropdowns, shared by the wide row and the phone sheet.
+function filterSelects(value: FilterState, onChange: (next: FilterState) => void) {
+  return [
+    { label: "Everyday or coding", options: AUDIENCE_OPTIONS, value: value.audience as string, set: (v: string) => onChange({ ...value, audience: v as Audience }) },
+    { label: "What it does", options: JOB_OPTIONS, value: value.job ?? "", set: (v: string) => onChange({ ...value, job: (v || null) as Job | null }) },
+    { label: "Who it's for", options: AREA_OPTIONS, value: value.area ?? "", set: (v: string) => onChange({ ...value, area: (v || null) as Area | null }) },
+    {
+      label: "Sort", options: SORT_OPTIONS, value: value.view === "picks" ? "picks" : value.sort,
+      set: (v: string) => onChange(v === "picks" ? { ...value, view: "picks", sort: "recommended" } : { ...value, view: "all", sort: v as SortKey }),
+    },
+  ];
+}
+
 // Changes apply live; "Apply" just closes.
 function FilterSheet({
-  value, onChange, onClose, setTypeTab, setVibe, setView,
+  value, onChange, onClose, setTypeTab,
 }: {
   value: FilterState;
   onChange(next: FilterState): void;
   onClose(): void;
   setTypeTab(id: string): void;
-  setVibe(v: string): void;
-  setView(v: string): void;
 }) {
   // The Esc stack closes the sheet before the screen.
   useEscClose(true, onClose);
@@ -206,12 +225,11 @@ function FilterSheet({
               ))}
             </div>
           </SheetGroup>
-          <SheetGroup label="Vibe">
-            <Select size="md" aria-label="Vibe" options={VIBE_OPTIONS} value={value.vibe ?? ""} onChange={setVibe} />
-          </SheetGroup>
-          <SheetGroup label="Show">
-            <Select size="md" aria-label="Show" options={VIEW_OPTIONS} value={value.view} onChange={setView} />
-          </SheetGroup>
+          {filterSelects(value, onChange).map((sel) => (
+            <SheetGroup key={sel.label} label={sel.label}>
+              <Select size="md" aria-label={sel.label} options={sel.options} value={sel.value} onChange={sel.set} />
+            </SheetGroup>
+          ))}
         </div>
         <footer className="sticky bottom-0 z-10 px-4 py-3 border-t border-edge-dim bg-panel">
           <Button

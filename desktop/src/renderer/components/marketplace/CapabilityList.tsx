@@ -3,6 +3,7 @@
 import type { CatalogMeta, Capability } from '../../../shared/catalog-types';
 import { RISKY_CAPABILITY_KINDS } from '../../../shared/catalog-types';
 import { CapabilityIcon } from './type-icons';
+import { scanExplainer } from './TrustBadges';
 import { Callout } from '../ui';
 
 const CAPABILITY_TITLE: Record<Capability['kind'], string> = {
@@ -51,6 +52,8 @@ export function CapabilityList({ catalog }: { catalog: CatalogMeta }) {
           </ul>
         </Callout>
       )}
+      {/* The badge's words, readable where there is no hover. */}
+      <p className="text-xs text-fg-dim">{scanExplainer(catalog.scan)}</p>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 // The manifest is written by an assistant or a stranger, and what it says is
 // what the approval screen promises — so these pin the refusals.
 import { describe, expect, it } from 'vitest';
+import { kindOf } from '../src/main/pages/page-kinds';
 import { applyScheme, covers, fingerprint, keyPlacement, methodAllowed, parseConnections } from '../src/main/pages/page-connections';
 
 const key = { id: 'k', kind: 'key', service: 'OpenWeather', address: 'api.openweathermap.org', access: 'lookup' };
@@ -242,5 +243,59 @@ describe('a page that runs a program', () => {
     expect(covers(c, 'example.com')).toBe(false);
     expect(methodAllowed(c, 'POST')).toBe(false);
     expect(parseConnections([program, { id: 'o', kind: 'open' }])).toHaveLength(2);
+  });
+});
+
+describe('service recipes in a manifest', () => {
+  const base = { id: 'k', kind: 'key', service: 'Todoist', address: 'api.todoist.com', access: 'full' };
+  const allow = [{ method: 'get', path: '/rest/v2/tasks/', does: 'See your tasks' }, { method: 'POST', path: '/rest/v2/tasks', does: 'Add tasks' }];
+
+  it('keeps an allow list, and its fingerprint names what is allowed but not the words', () => {
+    const [c] = parseConnections([{ ...base, allow }]);
+    expect(c).toMatchObject({ allow: [{ method: 'GET', path: '/rest/v2/tasks' }, { method: 'POST', path: '/rest/v2/tasks' }] });
+    expect(fingerprint(c)).toBe('key|Todoist|api.todoist.com|full|allow:GET /rest/v2/tasks,POST /rest/v2/tasks');
+    const [reworded] = parseConnections([{ ...base, allow: allow.map((r) => ({ ...r, does: 'Something else' })) }]);
+    expect(fingerprint(reworded)).toBe(fingerprint(c));
+  });
+
+  it('drops the whole line when any allow entry is invalid', () => {
+    for (const bad of [
+      [{ method: 'GET', path: '/a/../b', does: 'x' }], [{ method: 'TRACE', path: '/a', does: 'x' }],
+      [{ method: 'GET', path: '/a?b=1', does: 'x' }], [{ method: 'GET', path: '/a', does: '' }], [],
+    ]) expect(parseConnections([{ ...base, allow: bad }]), JSON.stringify(bad)).toEqual([]);
+  });
+
+  it('keeps a Basic sign-in only with both halves, and pins where each part goes', () => {
+    const parts = [{ id: 'user', label: 'Email', in: 'basic-user' }, { id: 'pass', label: 'Password', in: 'basic-password', secret: true }];
+    const [c] = parseConnections([{ ...base, parts }]);
+    expect(fingerprint(c)).toBe('key|Todoist|api.todoist.com|full|parts:pass:basic-password,user:basic-user');
+    expect(parseConnections([{ ...base, parts: [parts[0], { id: 'x', label: 'X', in: 'header', param: 'X-Key' }] }])).toEqual([]);
+    expect(parseConnections([{ ...base, parts: [parts[0], parts[0]] }])).toEqual([]);
+  });
+
+  it('lets a recipe decide methods instead of the general access word', () => {
+    const [c] = parseConnections([{ ...base, access: 'lookup', allow: [{ method: 'POST', path: '/rest/v2/tasks', does: 'Add tasks' }] }]);
+    expect(methodAllowed(c, 'POST', '/rest/v2/tasks/1')).toBe(true);
+    expect(methodAllowed(c, 'GET', '/rest/v2/tasks')).toBe(false);
+  });
+});
+
+
+describe('a saved multi-part sign-in', () => {
+  const parts = [{ id: 'user', label: 'Email', in: 'basic-user' }, { id: 'pass', label: 'Password', in: 'basic-password' }];
+  const [line] = parseConnections([{ id: 'k', kind: 'key', service: 'Cal', address: 'cal.example.com', access: 'full', parts }]);
+  const value = JSON.stringify({ user: 'me@example.com', pass: 'secret-pass' });
+  const storeWith = (record: object) => ({ savedKey: async () => ({ secretRef: 'r', in: 'header' as const, param: 'authorization', scheme: 'none' as const, ...record }), keyValue: async () => value });
+
+  it('is sent as Basic only to a line with the same layout it was saved for', async () => {
+    const same = await kindOf(line).credential(line, { store: storeWith({ parts: [{ id: 'user', in: 'basic-user' }, { id: 'pass', in: 'basic-password' }] }) });
+    expect(same).toMatchObject({ in: 'multi', headers: { authorization: `Basic ${Buffer.from('me@example.com:secret-pass').toString('base64')}` } });
+    expect(await kindOf(line).credential(line, { store: storeWith({}) })).toBeNull();
+    expect(await kindOf(line).credential(line, { store: storeWith({ parts: [{ id: 'user', in: 'header', param: 'x-user' }, { id: 'pass', in: 'basic-password' }] }) })).toBeNull();
+  });
+
+  it('is never sent as a plain key by a line without parts', async () => {
+    const [plain] = parseConnections([{ id: 'k', kind: 'key', service: 'Cal', address: 'cal.example.com' }]);
+    expect(await kindOf(plain).credential(plain, { store: storeWith({ parts: [{ id: 'user', in: 'basic-user' }] }) })).toBeNull();
   });
 });

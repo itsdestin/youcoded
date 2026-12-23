@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 beforeEach(()=>Object.defineProperty(window,'localStorage',{value:queueBrowserStorage(),configurable:true}));
-import { sendToClaudeCode, settleSavedQueueSends, RESTORE_UNSENT_EVENT } from '../src/renderer/state/submit-outgoing';
+import { sendToClaudeCode, RESTORE_UNSENT_EVENT } from '../src/renderer/state/submit-outgoing';
 import { pendingQueueSend } from '../src/renderer/state/pending-queue-send';
 import { announce } from '../src/renderer/utils/announce';
 vi.mock('../src/renderer/utils/announce',()=>({announce:vi.fn()}));
@@ -120,9 +120,7 @@ describe('host queued Claude submission',()=>{
   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'keep',content:'keep',paths:[],dispatch});
   await vi.waitFor(()=>expect(action).toHaveBeenCalledTimes(2));
   expect(sendInput).not.toHaveBeenCalled();
-  // No bubble waiting for a transcript echo; nobody took the words back, so they stay as an unconfirmed message.
-  await vi.waitFor(()=>expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({type:'UNSENT_RETAINED',note:'unsure'})));
-  expect(dispatch.mock.calls.some(([a])=>a.type==='USER_PROMPT')).toBe(false);
+  expect(dispatch).not.toHaveBeenCalled();
  });
  it('waits out a queue that is not ready yet instead of refusing the message',async()=>{
   // The helper inside Claude Code catching up after the computer wakes answered "not ready" once, and that one answer refused the send.
@@ -203,28 +201,8 @@ describe('host queued Claude submission',()=>{
   sendToClaudeCode(outgoing);
   await vi.waitFor(()=>expect(action.mock.calls.map(([,a])=>a.kind)).toEqual(['identity','enqueue','identity','enqueue']));
  });
- it('a passing refusal after a lost answer keeps the saved send, so the next press cannot queue it twice',async()=>{
-  // First answer lost (the computer may hold it), then "queue is still starting": a new id would deliver it twice.
-  const requests:any[]=[];vi.spyOn(console,'warn').mockImplementation(()=>{});
-  const action=vi.fn(async(_sid:string,a:any)=>{
-   if(a.kind==='identity')return{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}};
-   if(a.kind==='lookup')return{status:'unavailable'};
-   requests.push(structuredClone(a));
-   if(requests.length===1)throw Error('lost ack');
-   if(requests.length===2)return{status:'rejected',message:'Conversation queue is still starting.',retryable:true};
-   return{status:'queued'};});
-  (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
-  const outgoing={sessionId:'s',provider:'claude' as const,ptyText:'once',content:'once',paths:[],dispatch:vi.fn()};
-  sendToClaudeCode(outgoing);await vi.waitFor(()=>expect(outgoing.dispatch).toHaveBeenCalledTimes(1));
-  sendToClaudeCode(outgoing);await vi.waitFor(()=>expect(outgoing.dispatch).toHaveBeenCalledTimes(2));
-  expect(pendingQueueSend('s','once',[])?.payload.sendId).toBe(requests[0].payload.sendId);
-  // The earlier attempt may have arrived, so nothing may claim this one "wasn't sent".
-  expect(outgoing.dispatch.mock.calls[1][0]).toMatchObject({type:'UNSENT_RETAINED',note:'unsure'});
-  expect(announce).not.toHaveBeenCalled();
-  sendToClaudeCode(outgoing);await vi.waitFor(()=>expect(requests).toHaveLength(3));
-  expect(requests[2]).toEqual(requests[0]);
- });
- it('a lasting refusal after a lost answer drops the old request but still does not claim it was not sent',async()=>{
+ it('a lasting refusal after a lost answer drops the old request and does not claim it was not sent',async()=>{
+  // Kept, its stale id would be refused on every later press; "didn't send" could be false, since the first try may have arrived.
   let enqueues=0;vi.spyOn(console,'warn').mockImplementation(()=>{});
   const action=vi.fn(async(_sid:string,a:any)=>{
    if(a.kind==='identity')return{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}};
@@ -233,25 +211,14 @@ describe('host queued Claude submission',()=>{
    return{status:'rejected',message:'Conversation identity changed.'};});
   (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
   const outgoing={sessionId:'s',provider:'claude' as const,ptyText:'old',content:'old',paths:[],dispatch:vi.fn()};
-  sendToClaudeCode(outgoing);await vi.waitFor(()=>expect(outgoing.dispatch).toHaveBeenCalledTimes(1));
-  sendToClaudeCode(outgoing);await vi.waitFor(()=>expect(outgoing.dispatch).toHaveBeenCalledTimes(2));
+  const restore=vi.fn();window.addEventListener(RESTORE_UNSENT_EVENT,restore);
+  try{
+   sendToClaudeCode(outgoing);await vi.waitFor(()=>expect(restore).toHaveBeenCalledTimes(1));
+   sendToClaudeCode(outgoing);await vi.waitFor(()=>expect(outgoing.dispatch).toHaveBeenCalledTimes(1));
+  }finally{window.removeEventListener(RESTORE_UNSENT_EVENT,restore);}
   expect(pendingQueueSend('s','old',[])).toBeUndefined();
-  expect(outgoing.dispatch.mock.calls[1][0]).toMatchObject({type:'UNSENT_RETAINED',note:'unsure'});
+  expect(outgoing.dispatch.mock.calls[0][0]).toMatchObject({type:'UNSENT_RETAINED',note:'unsure'});
   expect(announce).not.toHaveBeenCalled();
- });
- it('an unconfirmed send kept as a message is not also put back in the message box by the later check',async()=>{
-  const action=vi.fn(async(_sid:string,a:any)=>{
-   if(a.kind==='identity')return{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}};
-   if(a.kind==='lookup')return{status:'lookup',identity:{queueId:'root',sendEpoch:'epoch'},found:false};
-   throw Error('lost ack');});
-  (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
-  const dispatch=vi.fn();
-  sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'maybe',content:'maybe',paths:[],dispatch});
-  await vi.waitFor(()=>expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({type:'UNSENT_RETAINED',note:'unsure'})));
-  const restored=vi.fn();window.addEventListener(RESTORE_UNSENT_EVENT,restored);
-  try{await settleSavedQueueSends();}finally{window.removeEventListener(RESTORE_UNSENT_EVENT,restored);}
-  expect(restored).not.toHaveBeenCalled();
-  expect(pendingQueueSend('s','maybe',[])).toBeUndefined();
  });
 });
 

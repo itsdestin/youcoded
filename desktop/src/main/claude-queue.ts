@@ -51,6 +51,8 @@ export class ClaudeQueue {
     const r = this.records.get(id); if (!r) throw Error('Unknown queue'); return r;
   }
   snapshot(id: string): QueueJournal { return structuredClone(this.get(id)); }
+  /** Is anything queued at all, in any state? No copy: asked on every chunk of terminal output. */
+  hasItems(id: string): boolean { return (this.records.get(id)?.items.length ?? 0) > 0; }
   /** Adapter gate for ALL automated body/Enter/command writes, not merely queue dequeue. */
   hasWriteBarrier(id: string): boolean {
     const r = this.get(id);

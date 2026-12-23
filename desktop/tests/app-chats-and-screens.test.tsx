@@ -457,6 +457,7 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     expect(active()).toBe(a);
     expect(document.body.textContent).toContain('Session ended unexpectedly.');
     expect(composer().disabled).toBe(true);
+    expect(composer().placeholder).toContain('This chat has ended');
     // Its Close button is the way out: no prompt, and nothing is asked of the computer, which no longer has it.
     await click(button('Close', $('.attention-bubble')!), 'Close on the ended chat');
     expect(await openIds()).not.toContain(a);

@@ -4,20 +4,29 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useEscClose } from '../hooks/use-esc-close';
 import { getCapabilities } from '../platform';
+import { stripInvokeWrapper } from '../utils/ipc-error';
 import { Button, CARD_LEVEL_1, Dialog, ErrorState, FieldError } from './ui';
-import { announceFailed } from '../utils/announce';
 import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 
 type Stage = 'checking' | 'gh-missing' | 'code' | 'done' | 'error';
 
-type ConnectError = 'expired' | 'denied' | 'network' | 'cancelled' | 'login-failed';
+type ConnectError = 'expired' | 'denied' | 'network' | 'refused' | 'cancelled' | 'login-failed' | 'unknown';
 const ERROR_COPY: Record<ConnectError, string> = {
   expired: 'That code expired — try again.',
   denied: 'Access was denied in the browser.',
   network: "Couldn't reach GitHub — check your connection.",
+  refused: "GitHub didn't accept the request.",
   cancelled: 'Connection was cancelled — try again.',
   'login-failed': 'Signed in to GitHub but saving the credential failed — try again.',
+  unknown: "Couldn't connect to GitHub.",
 };
+
+/** A reason from main as a sentence; 'github-error:<code>' carries GitHub's own word for it. */
+function errorCopy(reason: string): string {
+  if (reason.startsWith('github-error:')) return `GitHub refused the sign-in (${reason.slice('github-error:'.length)}). Try again.`;
+  return ERROR_COPY[reason as ConnectError] ?? ERROR_COPY.unknown;
+}
 
 interface Props {
   onClose: () => void;
@@ -45,7 +54,7 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
   const [stage, setStage] = useState<Stage>('checking');
   const [code, setCode] = useState<ConnectCode | null>(null);
   const [login, setLogin] = useState<string | undefined>(undefined);
-  const [errorReason, setErrorReason] = useState<ConnectError | null>(null);
+  const [errorReason, setErrorReason] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const [installBusy, setInstallBusy] = useState(false);
@@ -75,8 +84,8 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
     } catch (err: any) {
       // A rejected start has no flow to emit connect-done: show the error now.
       if (cancelledRef.current) return;
-      const reason = String(err?.message ?? err) as ConnectError;
-      setErrorReason(reason in ERROR_COPY ? reason : 'network');
+      // The desktop wraps a rejected call's message; unwrap it before matching the reason.
+      setErrorReason(stripInvokeWrapper(String(err?.message ?? err)));
       setStage('error');
     }
   }, [gh]);
@@ -93,7 +102,8 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
       void startCode();
     } catch (err: any) {
       if (cancelledRef.current) return;
-      setErrorReason('network');
+      // GitHub was never asked here: the app's own status call failed.
+      setErrorReason('unknown');
       setStage('error');
     }
   }, [gh, succeed, startCode]);
@@ -105,8 +115,7 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
     const unsub = gh?.onConnectDone?.((p: { ok: boolean; login?: string; error?: string }) => {
       if (cancelledRef.current) return;
       if (p.ok) { succeed(p.login); return; }
-      const reason = (p.error ?? 'network') as ConnectError;
-      setErrorReason(reason in ERROR_COPY ? reason : 'network');
+      setErrorReason(p.error ?? 'unknown');
       setStage('error');
     });
     return () => {
@@ -128,8 +137,8 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
   const copyCode = useCallback(() => {
     if (!code) return;
     void copyText(code.userCode).then((ok) => {
-      if (!ok) announceFailed('copy');
-      else if (!cancelledRef.current) { setCopied(true); setTimeout(() => { if (!cancelledRef.current) setCopied(false); }, 1500); }
+      if (!ok) { announceFailed('copy'); return; }
+      if (!cancelledRef.current) { setCopied(true); setTimeout(() => { if (!cancelledRef.current) setCopied(false); }, 1500); }
     });
   }, [code]);
 
@@ -314,7 +323,7 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
         {stage === 'error' && (
           <ErrorState
             className="mt-4"
-            message={errorReason ? ERROR_COPY[errorReason] : ERROR_COPY.network}
+            message={errorCopy(errorReason ?? 'unknown')}
             moreActions={[{ label: 'Never mind', onClick: handleClose }]}
             onRetry={() => void startCode()}
           />

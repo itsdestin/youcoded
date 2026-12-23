@@ -6,9 +6,37 @@
 import { ruleMatches, type MatchContext } from '../../shared/subject-glob';
 import { withinLimit, type Allowance } from '../../shared/work-limit';
 import { downloadHostVerdict } from '../../shared/download-host';
+import { permissionToolName } from '../../shared/edit-grants';
 import type { PermissionDecision, PermissionRule } from '../../shared/permission-types';
 
+/** Everything plan mode lets through: tools that only look. An ALLOWLIST, so a new tool, every
+ *  connected service (mcp__*) and every media or browser action starts refused. A server's own
+ *  "read only" label is not believed (mcp-tools.ts). */
+const PLAN_READ_TOOLS = new Set([
+  'Read', 'Glob', 'Grep', 'TodoWrite', 'WebFetch', 'WebSearch', 'Skill', 'ModelSearch', 'BashOutput',
+  'SendUserFile', 'SendUserLink', 'NotifyUser', 'ReadFileComments',
+  'BrowserSnapshot', 'BrowserScreenshot', 'BrowserWait', 'BrowserZoom',
+]);
+
+/** Plan mode's refusal, or null when the call may be judged by the ordinary rules. It sits ABOVE
+ *  every rule layer: no remembered "Always allow", preset or mode can outrank it. */
+export function planRefusal(tool: string, subject: string | undefined): PermissionDecision | null {
+  if (PLAN_READ_TOOLS.has(tool)) return null;
+  // A hire's subject starts with its charter (tools/task.ts). No subject = listing, steering or
+  // resuming a helper, which is itself held to this same check.
+  if (tool === 'Task' && (subject === undefined || subject.startsWith('read-only:'))) return null;
+  return {
+    action: 'deny',
+    denyListed: false,
+    message: tool === 'Task'
+      ? 'Plan mode is on, so only read-only specialists can be hired until the user approves a plan.'
+      : `Plan mode is on, so ${tool} was refused: nothing can be changed or run until the user approves a plan. Keep to reading and searching, and describe the change in your plan instead.`,
+  };
+}
+
 export interface PermissionLayers {
+  /** The chat is in plan mode. */
+  planning?: boolean;
   presetRules: PermissionRule[];
   modeRules: PermissionRule[];
   denyList: PermissionRule[];
@@ -17,7 +45,8 @@ export interface PermissionLayers {
 
 /** `work`: what the checks of this same command have used so far. Nothing left = the person is asked, with the warning (work-limit.ts). */
 export const decidePermission = (tool: string, subject: string | undefined, layers: PermissionLayers, context?: MatchContext, work?: Allowance): PermissionDecision =>
-  withinLimit(() => decideByRules(tool, subject, layers, context), () => ({ action: 'ask', denyListed: true }), work);
+  // Plan first, and outside the work limit: running out of checking time must not turn a refusal into an ask.
+  (layers.planning ? planRefusal(tool, subject) : null) ?? withinLimit(() => decideByRules(tool, subject, layers, context), () => ({ action: 'ask', denyListed: true }), work);
 
 function decideByRules(
   tool: string,
@@ -34,8 +63,10 @@ function decideByRules(
     ...layers.rememberedRules.map((r) => ({ r, deny: false })),
   ];
   let winner: { r: PermissionRule; deny: boolean } | null = null;
+  // MakeDocument answers to Write's rules in every layer.
+  const ruleTool = permissionToolName(tool);
   for (const entry of ordered) {
-    if (entry.r.tool !== '*' && entry.r.tool !== tool) continue;
+    if (entry.r.tool !== '*' && entry.r.tool !== ruleTool) continue;
     // ruleMatches owns a WHOLE rule's meaning, including the safety rules that stop a wildcard grant
     // swallowing a second command or destructive flag. Never call subjectMatches from a decision path.
     if (!ruleMatches(entry.r, subject ?? '', context)) continue;

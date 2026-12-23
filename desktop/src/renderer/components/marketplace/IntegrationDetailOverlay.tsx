@@ -6,8 +6,8 @@ import { platformListDisplay } from "../../../shared/platform-display";
 import { Button, Callout, Chip, Pill, SettingRow } from "../ui";
 import type { PillTone } from "../ui/Pill";
 import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSection } from "./DetailPage";
-import { announceFailed } from '../../utils/announce';
 import { copyText } from '../context-menu/clipboard';
+import { announceFailed } from '../../utils/announce';
 
 export type IntegrationCardItem = IntegrationEntry & { state: IntegrationState };
 

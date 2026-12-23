@@ -8,9 +8,9 @@ import type { BackendOption, EnginePrereqs, EngineSpeedSettings } from '../../sh
 import { plainMessage } from '../utils/ipc-error';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { formatGb, formatMbWhole } from '../../shared/format-bytes';
-import { announceFailed } from '../utils/announce';
-import { copyText } from './context-menu/clipboard';
 import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 
 interface EngineStatusView {
   installed: boolean;
@@ -157,7 +157,9 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
   };
 
   const copyCommand = async (cmd: string) => {
-    if (await copyText(cmd)) { setCopied(true); setTimeout(() => setCopied(false), 1500); } else announceFailed('copy');
+    if (!(await copyText(cmd))) { announceFailed('copy'); return; }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   };
 
   if (!status) {

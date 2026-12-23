@@ -13,6 +13,7 @@ import { listPastSessions, SAFE_ID_RE } from '../session-browser';
 import type { Publish } from '../publish';
 import type { SessionLiveFacts } from '../session-live';
 import type { SessionScreens } from '../session-screens';
+import type { LimitResume } from '../limit-resume';
 import { openSession, openPtyOnly, type NativeLive } from '../session-open';
 import { isSendId, SEND_OUTCOMES_MAX_IDS } from '../../shared/send-outcome-types';
 import { autoCompactSizes } from '../claude-auto-compact';
@@ -22,6 +23,7 @@ import { menuAnswerLock } from '../menu-answer-lock';
 import { stopWorkflow } from '../../shared/workflow-stop-driver';
 import { shareInFlight } from '../share-in-flight';
 import { perfMark } from '../perf-marks';
+import { isAutomationSlug } from '../slug-encoding';
 import { getConversationStore, noteFlagChanged, noteSessionNote, emitConversationMetaChanged } from '../conversations/service';
 import type { SessionManager } from '../session-manager';
 import type { NativeSessionHost } from '../harness/native-session-host';
@@ -30,6 +32,7 @@ import type { WelcomeBackStore } from '../welcome-back-store';
 import { loadPeerTitles } from '../peer-sessions';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
+import { detectTerminalPrograms } from '../terminal-programs';
 
 /** What registerIpcHandlers hands over: the shared maps and objects, and the few bodies that lean on
  *  its private state. A phone and the computer's windows reach the same ones. */
@@ -63,6 +66,7 @@ export interface SessionOps {
   liveFacts?: SessionLiveFacts;
   /** The computer's own copy of each Claude Code terminal: told what is typed and the terminal's size. */
   screens?: SessionScreens;
+  limitResume?: LimitResume;
   /** Give one window the last status payload (plan limits, updates, announcements): its page has just loaded. */
   handStatusTo?(windowId: number): void;
   naming: {
@@ -147,7 +151,8 @@ export async function findTranscriptSlug(sessionId: string, slugHint: unknown): 
   if (hint && await exists(hint)) return { slug: hint, projectsDir };
   const slugs = await fs.promises.readdir(projectsDir).catch(() => [] as string[]);
   for (const slug of slugs) {
-    if (slug !== hint && await exists(slug)) return { slug, projectsDir };
+    // WHY skipped: an automation run's saved session is never a chat transcript (isAutomationSlug).
+    if (slug !== hint && !isAutomationSlug(slug) && await exists(slug)) return { slug, projectsDir };
   }
   return { slug: '', projectsDir };
 }
@@ -185,7 +190,8 @@ const sessionEntries: MainChannelDef[] = [
       // The folder list orders by last use: only a new session the person starts counts (not a resume),
       // and only once it exists, so a failed start moves no folder.
       const started = boundOps.createSession(ctx.sender ?? null, opts);
-      void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteMilestone('setup_ready'); }, () => {});
+      // A plain terminal has no assistant, so it does not show setup worked.
+      void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id && info.provider !== 'shell') noteMilestone('setup_ready'); }, () => {});
       if (typeof opts?.cwd === 'string' && opts.cwd && !opts.resumeSessionId) {
         const cwd = opts.cwd;
         void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteFolderUsed(cwd); }, () => {});
@@ -246,6 +252,7 @@ const sessionEntries: MainChannelDef[] = [
       if (newSize !== null && (records?.facts(sessionId)?.working || o.liveFacts?.isCompacting(sessionId))) return { status: 'rejected', message: AUTO_COMPACT_BUSY };
       // WHY: rejecting a conflicting reuse of an ID must not erase the original operation's uncertainty.
       const newPending = request.kind === 'send-text' ? records?.noteSendPending(sessionId, request.sendId) : false;
+      if (request.kind === 'send-text') o.limitResume?.noteTyped(sessionId);
       if (request.kind === 'command' && o.sessionManager.isControlReady(sessionId)) o.liveFacts?.directCommandStarted(sessionId, request);
       let result: ClaudeControlResult;
       try { result = await o.sessionManager.control(sessionId, request); }
@@ -270,6 +277,7 @@ const sessionEntries: MainChannelDef[] = [
         // A submitted line counts as a message; a bare prompt answer (Enter, a number, y/n) does not.
         if (typeof text === 'string' && text.includes('\r') && !/^\s*(\d{1,2}|y|n|yes|no)?\s*$/i.test(text)) noteMilestone('first_message');
         o.screens?.noteInput(sessionId, text);
+        o.limitResume?.noteInput(sessionId, text);
         // Recorded so a phone that lost its connection can learn the send arrived.
         if (sendId !== undefined) ctx.runtime?.records.noteSend(sessionId, sendId);
       }
@@ -537,7 +545,18 @@ const sessionEntries: MainChannelDef[] = [
       }
     },
   }),
+  // "Continue when my limit resets". The computer holds the timer, so a phone presses and cancels the same one.
+  defineChannel({
+    name: IPC.SESSION_LIMIT_RESUME, kind: 'handle',
+    handler: async ({ sessionId, action }) => (await ops().limitResume?.action(String(sessionId ?? ''), action)) ?? { ok: false },
+  }),
   defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', handler: ({ sessionId, title }) => ops().naming.rename(String(sessionId ?? ''), String(title ?? '')) as any }),
+
+  // Which assistant programs the new-chat form's Terminal can offer. Only this computer's windows offer a terminal.
+  defineChannel({
+    name: IPC.SESSION_TERMINAL_PROGRAMS, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: [] },
+    handler: () => detectTerminalPrograms(),
+  }),
 
   // ── Welcome back (the computer's own screen) ─────────────────────────────────
   defineChannel({

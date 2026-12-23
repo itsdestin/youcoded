@@ -1,4 +1,5 @@
 import { formatAgyError } from '../../../../shared/agy-errors';
+import { setLimitResume } from '../../../state/limit-resume-store';
 import type { TranscriptEvent } from '../../../../shared/types';
 import { resolveFixture } from '../fixtures/chatsearch';
 import type { MockState, MockSessionMeta } from '../scenarios';
@@ -29,6 +30,7 @@ interface UntypedSessionWrites {
   setTag: (sessionId: string, tagId: string, value: boolean) => Promise<{ ok: boolean }>;
   setNote: (sessionId: string, note: string) => Promise<{ ok: boolean }>;
   getMeta: (sessionId: string) => Promise<{ tags: string[]; note: string; supported: boolean; flags: Record<string, boolean> }>;
+  terminalPrograms: () => Promise<Array<{ id: string; name: string }>>;
   // Welcome back.
   reopenList: () => Promise<Array<{ id: string; skipPermissions: boolean }>>;
   forgetReopen: (ids: string[]) => Promise<{ ok: boolean }>;
@@ -139,6 +141,8 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
     play: () => {},
     onRefill: () => () => {},
     browse: async () => store.getState().past,
+    // Two installed programs, so the Terminal's "Start with" list has something to offer.
+    terminalPrograms: async () => delay([{ id: 'opencode', name: 'OpenCode' }, { id: 'codex', name: 'Codex' }]),
     // Welcome back's per-install list.
     reopenList: async () => delay(store.getState().reopen.map((id) => ({ id, skipPermissions: false }))),
     forgetReopen: async (ids: string[]) => {
@@ -186,6 +190,7 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
         status: 'active',
         createdAt: FIXTURE_BASE,
         provider: opts.provider ?? 'claude',
+        ...(opts.provider === 'shell' ? { shellName: 'fish' } : {}),
         harnessId: (opts as any).harnessId,
         model: opts.model,
         ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {}),
@@ -213,6 +218,12 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
     canSend: () => true,
     sendInput: (sessionId: string, text: string) => startReply(sessionId, text, true),
     // Titles for the session codes in the sample cross-session messages (main/peer-sessions.ts).
+    // The row's buttons move its own state, as the computer would (main/limit-resume.ts).
+    limitResume: async (sessionId: string, action: 'arm' | 'cancel' | 'continue') => {
+      const resetsAt = Date.now() + 2 * 3_600_000 + 10 * 60_000;
+      setLimitResume(sessionId, action === 'continue' ? null : { phase: action === 'arm' ? 'waiting' : 'offer', resetsAt });
+      return { ok: true };
+    },
     peerTitles: async () => ({ 'youcoded-dev-eb': 'Mesh build', 'youcoded-dev-6d': 'Store pages', 'youcoded-dev-41': 'Release notes' }),
     // No Claude process: take the scripted fallback. `?autoFit=busy` refuses the size change mid-reply.
     control: async (_sessionId, request) => (request.kind === 'command' && request.command === 'autocompact'

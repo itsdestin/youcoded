@@ -71,6 +71,8 @@ export interface TurnUsage {
   costUsd?: number | null;
   /** Native only: the model costs nothing to run. Distinct from an absent costUsd. */
   free?: boolean;
+  /** Native only: the turn stopped at the spending pause, having spent about this much. */
+  spendPausedUsd?: number;
 }
 
 export interface AssistantTurn {
@@ -94,10 +96,10 @@ export interface AssistantTurn {
 
 /** `end_turn` is the normal ending and carries no signal. Shared by the reducer's
  *  turn-creating gate and the render gates so the two cannot diverge. */
-/** Endings where the task is not done and the chat offers Keep going: the step limit, a reply
- *  cut off at its length limit, thinking that used the whole allowance, an empty reply. */
+/** Endings where the task is not done and the chat offers Keep going: the step limit, the spending pause, a
+ *  reply cut off at its length limit, thinking that used the whole allowance, an empty reply. */
 export function canKeepGoing(reason: string | null | undefined): boolean {
-  return reason === 'max_steps' || reason === 'max_tokens' || reason === 'thinking_exhausted' || reason === 'empty_response';
+  return reason === 'max_steps' || reason === 'spend_limit' || reason === 'max_tokens' || reason === 'thinking_exhausted' || reason === 'empty_response';
 }
 
 export function abnormalStopReason(reason: string | null | undefined): boolean {
@@ -653,7 +655,7 @@ export type ChatAction =
       // Native only: the removal-target floor, which no rule skips: hide "Always allow".
       floorStop?: FloorStop;
       // Native only: mode at ask time. 'full-auto' + denyListed shows the safety-stop footer.
-      permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+      permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
       /** See ToolCallState.chainsHonoured. */
       chainsHonoured?: boolean;
     }

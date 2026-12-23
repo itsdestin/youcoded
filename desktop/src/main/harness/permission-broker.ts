@@ -4,10 +4,12 @@
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import type { GrantScope } from '../../shared/bash-grant-shapes';
+import type { NativePermissionMode } from '../../shared/permission-types';
 import { isAdminApprovalScope, type AdminApprovalScope } from '../../shared/admin-approval';
 import { adminCommandVerdict } from './tools/admin-command';
 import { bareDocCommentsToolName } from '../../shared/doc-comments-mcp';
 import type { HookEvent, FloorStop } from '../../shared/types';
+import { isFileEditTool } from '../../shared/edit-grants';
 
 export interface AskRequest {
   sessionId: string;
@@ -22,8 +24,9 @@ export interface AskRequest {
    * skip it, so none is offered or remembered. Separate from `external`, which specialists get
    * refused outright. */
   floorStop?: FloorStop;
-  /** Mode at ask time; Full-auto + denyListed shows the safety-stop footer. */
-  permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+  /** Mode at ask time; Full-auto + denyListed shows the safety-stop footer. On a plan ask
+   *  (ExitPlanMode): the mode Approve goes back to. */
+  permissionMode?: NativePermissionMode;
   /** This Bash shell (never PowerShell) reads chains the way the engine does, so the card may offer
    * "Each part on its own". */
   chainsHonoured?: boolean;
@@ -139,12 +142,12 @@ export class PermissionBroker extends EventEmitter {
         // The renderer supplies a choice, not authority: only a main assistant's Full Auto Write/Edit
         // outside-folder ask can mint this.
         canGrantExternalEdits: req.external === true && req.permissionMode === 'full-auto'
-          && !req.raisedBy && (req.toolName === 'Write' || req.toolName === 'Edit'),
+          && !req.raisedBy && isFileEditTool(req.toolName),
         // Only the main assistant's outside-file comment ask can grant chat-wide comment access.
         canGrantOutsideComments: req.external === true && !req.raisedBy && bareDocCommentsToolName(req.toolName) !== null,
         // Outside-folder and floor-forced asks can never mint "edits for this chat".
         canGrantEditsForChat: req.external !== true && !req.floorStop && !req.raisedBy
-          && (req.toolName === 'Write' || req.toolName === 'Edit'),
+          && isFileEditTool(req.toolName),
         // A renderer selector cannot turn an unrelated approval into admin authority.
         canGrantAdmin: req.toolName === 'Bash' && (!req.floorStop || req.floorStop === 'admin')
           && typeof req.toolInput.command === 'string' && adminCommandVerdict(req.toolInput.command)?.kind === 'admin',

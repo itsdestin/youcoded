@@ -32,8 +32,8 @@ describe('lost-Enter recovery', () => {
     expect(sendInput).not.toHaveBeenCalled();
   });
   it.each([
-    ['Dismiss is pressed on its note', { note: null, dismissed: true }],
-    ['the computer later answers that it received it', { note: null }],
+    ['Dismiss is pressed on its note', { note: null, dismissed: true as const }],
+    ['the computer later answers that it received it', { note: null, dismissed: undefined }],
   ])('still never presses Enter for a kept message after %s', (_how, change) => {
     vi.useFakeTimers();
     const { sendInput, dispatch } = mount();

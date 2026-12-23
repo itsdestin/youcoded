@@ -14,6 +14,7 @@ import type { SessionSummary } from '../shared/session-summary-types';
 import type { SessionLive } from '../shared/session-live-types';
 import type { BrowserPrompt } from '../shared/browser-types';
 import type { MediaAskFact, MediaJobFact } from '../shared/media-types';
+import type { LimitResumeView } from '../shared/session-live-types';
 import { mediaAskWaits } from '../shared/media-types';
 import { isHumanUserMessage } from './media/human-message';
 import type { InputBlock } from '../shared/cc-input-focus';
@@ -273,6 +274,8 @@ interface Rec {
   mediaAsk: MediaAskFact | null;
   /** The videos being made for this conversation (a session-live `media-jobs`), replayed to a late screen like mediaAsk. */
   mediaJobs: MediaJobFact[];
+  /** "Continue when my limit resets": undefined until first said, so a later screen is told "nothing now" too. */
+  limitResume?: LimitResumeView | null;
   /** The `permission_mode` of the newest hook event, or null. The media Full Auto gate reads it beside the scraped mode. */
   hookPermissionMode: string | null;
   /** The latest progress of each workflow this session ran (session-live `workflow`), newest last, at most WORKFLOWS_KEPT. */
@@ -900,6 +903,7 @@ export class SessionRecords {
     if (rec.queueSnapshot) out.push({type:'session:live',payload:{sessionId,...rec.queueSnapshot}});
     if (rec.browserAsk) out.push({ type: 'session:live', payload: { sessionId, kind: 'browser-ask', prompt: rec.browserAsk } });
     if (rec.mediaAsk) out.push({ type: 'session:live', payload: { sessionId, kind: 'media-ask', ask: rec.mediaAsk } });
+    if (rec.limitResume !== undefined) out.push({ type: 'session:live', payload: { sessionId, kind: 'limit-resume', limit: rec.limitResume } });
     if (rec.mediaJobs.length) out.push({ type: 'session:live', payload: { sessionId, kind: 'media-jobs', jobs: rec.mediaJobs } });
     for (const [toolUseId, progress] of rec.workflows ?? []) out.push({ type: 'session:live', payload: { sessionId, kind: 'workflow', toolUseId, progress } });
     if (rec.runningWork) out.push({ type: 'session:live', payload: { sessionId, kind: 'running-work', work: rec.runningWork } });
@@ -1264,6 +1268,9 @@ export class SessionRecords {
       case 'media-ask':
         if (live.ask?.id !== rec.mediaAsk?.id && mediaAskWaits(live.ask)) rec.alerts++;
         rec.mediaAsk = live.ask && typeof live.ask === 'object' && typeof live.ask.id === 'string' ? (live.ask as MediaAskFact) : null;
+        return;
+      case 'limit-resume':
+        rec.limitResume = live.limit && typeof live.limit === 'object' ? (live.limit as LimitResumeView) : null;
         return;
       case 'media-jobs':
         rec.mediaJobs = Array.isArray(live.jobs) ? (live.jobs as MediaJobFact[]) : [];

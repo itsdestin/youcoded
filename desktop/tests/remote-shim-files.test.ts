@@ -184,6 +184,34 @@ describe('remote-shim — downloads', () => {
       expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(false);
     });
 
+    it('a file another phone app shared is uploaded to the computer, not sent as a phone path', async () => {
+      const ws = await loadShim('ws://100.64.0.9:9900/ws');
+      const fetched = vi.fn(async () => ({ ok: true, blob: async () => new Blob(['hello'], { type: 'text/plain' }) }));
+      vi.stubGlobal('fetch', fetched);
+      const pending = (window as any).claude.android.sharedPaths([{ path: '/data/x/a.txt', name: 'a.txt', url: '/shared/id1' }]);
+      await vi.waitFor(() => expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(true));
+      const req = ws.frames().find((f) => f.type === 'file:upload');
+      expect(fetched).toHaveBeenCalledWith('/shared/id1');
+      expect(req.payload.name).toBe('a.txt');
+      expect(Buffer.from(req.payload.data, 'base64').toString()).toBe('hello');
+      ws.receive({ type: 'file:upload:response', id: req.id, payload: { path: '/tmp/u/a.txt' } });
+      await expect(pending).resolves.toEqual(['/tmp/u/a.txt']);
+      vi.unstubAllGlobals();
+    });
+
+    it('a shared file that cannot be read is said by name, and left out', async () => {
+      const ws = await loadShim('ws://100.64.0.9:9900/ws');
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })));
+      const toast = vi.fn();
+      window.addEventListener('youcoded:notice', toast as any);
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await expect((window as any).claude.android.sharedPaths([{ path: '/data/x/a.txt', name: 'a.txt', url: '/shared/gone' }])).resolves.toEqual([]);
+      expect(toast.mock.calls[0][0].detail.message).toBe("Couldn't attach a.txt.");
+      window.removeEventListener('youcoded:notice', toast as any);
+      expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(false);
+      vi.unstubAllGlobals();
+    });
+
     it('encodes a large file correctly without a per-character loop', async () => {
       const ws = await loadShim('ws://100.64.0.9:9900/ws');
       const bytes = new Uint8Array(3 * 1024 * 1024).map((_, i) => (i * 31) & 255);
@@ -193,6 +221,31 @@ describe('remote-shim — downloads', () => {
       expect(Buffer.from(req.payload.data, 'base64').equals(Buffer.from(bytes))).toBe(true);
       ws.receive({ type: 'file:upload:response', id: req.id, payload: { path: '/tmp/u/big.png' } });
       await pending;
+    });
+  
+    it('a big file on a slow connection is given longer than an ordinary request, and a failure says which file', async () => {
+      const ws = await loadShim('ws://100.64.0.9:9900/ws');
+      const toast = vi.fn();
+      window.addEventListener('youcoded:notice', toast as any);
+      try {
+        const pending = (window as any).claude.dialog.saveClipboardImage(new File([new Uint8Array(3 * 1024 * 1024)], 'big.png', { type: 'image/png' }));
+        await vi.waitFor(() => expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(true));
+        await vi.advanceTimersByTimeAsync(45_000);
+        expect(toast).not.toHaveBeenCalled(); // still waiting: an ordinary request would have given up at 30 s
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        await expect(pending).resolves.toBeUndefined();
+        expect(toast.mock.calls[0][0].detail.message).toBe("Couldn't attach big.png.");
+      } finally { window.removeEventListener('youcoded:notice', toast as any); }
+    });
+
+    it('offers the upload itself, for a file dropped on the box in a browser', async () => {
+      const ws = await loadShim(null);
+      const pending = (window as any).claude.dialog.uploadFile(new File(['x'], 'Makefile'));
+      await vi.waitFor(() => expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(true));
+      const req = ws.frames().find((f) => f.type === 'file:upload');
+      expect(req.payload.name).toBe('Makefile');
+      ws.receive({ type: 'file:upload:response', id: req.id, payload: { path: '/u/Makefile' } });
+      await expect(pending).resolves.toBe('/u/Makefile');
     });
   });
 
@@ -239,6 +292,23 @@ describe('remote-shim — downloads', () => {
       ws.receive({ type: 'dialog:open-file:response', id: req.id, payload: { paths: ['/sdcard/a.txt'] } });
       await expect(pending).resolves.toEqual(['/sdcard/a.txt']);
       expect(click).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('window.claude.dialog.openFile in the phone app', () => {
+    it('waits however long the person browses, and a picker that fails says so', async () => {
+      const calls: string[] = [];
+      (window as any).YouCodedHost = { invoke: (id: string) => calls.push(id) };
+      try {
+        await loadShim(null, {}, 'file:');
+        const pending = (window as any).claude.dialog.openFile();
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        (window as any).__youcodedHost.reply(calls.at(-1), JSON.stringify({ paths: ['/sdcard/a.txt'] }));
+        await expect(pending).resolves.toEqual(['/sdcard/a.txt']);
+        const failing = (window as any).claude.dialog.openFile();
+        (window as any).__youcodedHost.reply(calls.at(-1), '', 'No app can pick files.');
+        await expect(failing).rejects.toThrow('No app can pick files.');
+      } finally { delete (window as any).YouCodedHost; }
     });
   });
 

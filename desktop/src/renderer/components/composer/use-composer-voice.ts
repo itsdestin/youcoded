@@ -3,10 +3,12 @@ import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { useVoiceInput } from '../../hooks/useVoiceInput';
 
 /** Dictation into the draft, and the hold-Space walkie-talkie that drives it. The draft stays the one source of truth. */
-export function useComposerVoice({ setText, textRef, inputRef }: {
+export function useComposerVoice({ setText, textRef, inputRef, recordingRef }: {
   setText: (update: React.SetStateAction<string>) => void;
   textRef: React.RefObject<string>;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  /** True while a recording holds the microphone. A ref: the recorder is set up after this hook. */
+  recordingRef?: React.RefObject<boolean>;
 }) {
   // Voice prompting. The draft stays the one source of truth: `text` holds typed plus SETTLED words; `voiceTail`
   // is the engine's newest few, still liable to change, drawn grey in the mirror and appended to the textarea
@@ -33,7 +35,20 @@ export function useComposerVoice({ setText, textRef, inputRef }: {
       });
     },
   });
+  // Dictation that ends without a `final` (an error, the give-up clock, a failed stop) leaves grey words behind:
+  // they become ordinary text, or each keystroke would add another copy of them to the draft.
+  useEffect(() => {
+    if (voice.phase !== 'idle' || !voiceTail) return;
+    setText((prev) => prev + voiceTail);
+    setVoiceTail('');
+  }, [voice.phase, voiceTail, setText]);
+  // Also read by `send`, which cannot depend on the phase without rebuilding on every partial.
+  const voicePhaseRef = useRef(voice.phase);
+  voicePhaseRef.current = voice.phase;
   const startVoice = useCallback(() => {
+    // While the last words are still on their way, the box (grey words included) must not become the new base:
+    // the final result would be added on top of them.
+    if (voicePhaseRef.current !== 'idle') return;
     // The textarea is the truth here, not React state: a keystroke from a
     // fraction of a second ago may not have reached state yet. (There is no
     // space to take back — a space bar held for the walkie-talkie never types
@@ -77,10 +92,7 @@ export function useComposerVoice({ setText, textRef, inputRef }: {
   voiceListeningRef.current = voiceListening;
   const voiceStopRef = useRef(voice.stop);
   voiceStopRef.current = voice.stop;
-  // Read by `send`, which cannot depend on them without rebuilding on every
-  // partial — the same reason voiceListeningRef exists.
-  const voicePhaseRef = useRef(voice.phase);
-  voicePhaseRef.current = voice.phase;
+  // Read by `send`, for the same reason voiceListeningRef exists.
   const voiceCancelRef = useRef(voice.cancel);
   voiceCancelRef.current = voice.cancel;
 
@@ -116,7 +128,7 @@ export function useComposerVoice({ setText, textRef, inputRef }: {
     // repeating itself — swallowed WITHOUT asking the event whether
     // it is a repeat, which is the question that made this a gamble.
     if (spaceHoldTimer.current !== null) { e.preventDefault(); return true; }
-    if (voiceCanStart) {
+    if (voiceCanStart && !recordingRef?.current) {
       // Type nothing yet. Either the hold matures and this was never
       // meant to be a space, or it does not and the space goes in
       // below — in the right place, exactly once.
