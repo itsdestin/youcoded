@@ -98,6 +98,13 @@ export const MESH: readonly ScreenEntry[] = [
   ...menuScenes(`${MOVE}#continue-busy`, { watch: 'busy', mark: MOVE, steps: ['Continue here'] }),
   ...menuScenes(`${MOVE}#continue-failed`, { watch: 'failed', mark: MOVE, steps: ['Continue here'] }),
   ...watchChat('connecting', 2200),
+  // messages that did not go before the chat left: "Not sent"
+  { name: 'chat#mesh-unsent', tags: ['chat', 'view', 'mesh'], session: 'wb-1', params: { mesh: 'watch', watch: 'live', unsent: '1' }, waitMs: 1500 },
+  { name: 'chat#mesh-unsent-phone', tags: ['chat', 'view', 'mesh', 'narrow'], session: 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'live', unsent: '1' }, waitMs: 1500 },
+  // a watched assistant chat: the running device's models; that device off dims the button
+  { name: 'chat/model-picker#mesh-watched', tags: ['chat', 'dialog', 'mesh'], session: 'wb-2', params: { mesh: 'watch', watch: 'live', watchId: 'wb-2' }, waitMs: 1000, mark: 'chat/model-picker' },
+  { name: 'chat#mesh-model-off', tags: ['chat', 'view', 'mesh'], session: 'wb-2', params: { mesh: 'watch', watch: 'offline', watchId: 'wb-2' }, waitMs: 1000 },
+  { name: 'chat#mesh-model-off-phone', tags: ['chat', 'view', 'mesh', 'narrow'], session: 'wb-2', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'offline', watchId: 'wb-2' }, waitMs: 1000 },
   { name: 'settings/devices', tags: ['settings', 'dialog', 'mesh'], ...params('list'), sameAs: { name: 'settings/devices#list', why: 'the plain name is the list; #list is the same screen kept beside the other states' } },
   { name: 'settings#devices-row', tags: ['settings', 'drawer', 'mesh'], ...params('list') },
   { name: 'settings#devices-row-phone', tags: ['settings', 'drawer', 'mesh'], ...params('list'), viewport: PHONE, mark: 'settings' },
@@ -145,10 +152,12 @@ export const MESH: readonly ScreenEntry[] = [
   // B-4: the matching number, both sides
   ...dlg('ask', params('asking')),
   ...dlg('join-number', params('join-number')),
+  ...dlg('join-adding', params('join-adding')),
   ...dlg('join-connecting', params('join-connecting')),
   // B-5: what each side holds, on both devices
   ...dlg('ask-counts', { ...params('asking-combine'), open: ['Pair'] }),
-  ...dlg('join-counts', params('join-combine')),
+  ...dlg('join-counts', { ...params('join-combine'), open: ['Pair'] }),
+  ...dlg('join-counts-one-side', { ...params('join-combine-one'), open: ['Pair'] }),
   // the new device's own yes, and the adding device while it waits for that yes (the number stays up)
   ...dlg('join-confirm', params('join-confirm')),
   ...dlg('host-waiting', params('host-waiting')),

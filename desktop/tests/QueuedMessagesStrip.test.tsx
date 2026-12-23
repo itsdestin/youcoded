@@ -71,3 +71,14 @@ describe('QueuedMessagesStrip', () => {
     expect(screen.queryByRole('button', { name: 'Interrupt and send now' })).toBeNull();
   });
 });
+
+describe('a message that will not send by itself', () => {
+  it('is not called queued, and keeps its edit, cancel and send buttons', () => {
+    render(<QueuedMessagesStrip queuedMessages={[{ queueId: 'a', content: 'kept', timestamp: 0, paused: true }, { queueId: 'b', content: 'waiting', timestamp: 1 }]}
+      onEdit={vi.fn()} onCancel={vi.fn()} onSendNow={vi.fn()} />);
+    expect(screen.getByText('Not sent')).toBeTruthy();
+    expect(screen.getAllByText('Queued')).toHaveLength(1);
+    expect(screen.queryByText('Paused')).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Resume queue and send now' })).toHaveLength(1);
+  });
+});

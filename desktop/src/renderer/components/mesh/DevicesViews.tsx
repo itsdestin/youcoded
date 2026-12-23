@@ -11,9 +11,10 @@ import { QRCodeSVG } from 'qrcode.react';
 import { Toggle } from '../settings-toggle';
 import { Button, Callout, Checkbox, ErrorState, LoadingState, Menu, MenuItem, OneJobCard, OneJobText, Pill, SectionLabel, SettingRow, TextInput } from '../ui';
 import { useState } from 'react';
+import BrailleSpinner from '../BrailleSpinner';
 import { CARD_LEVEL_1, CARD_LEVEL_2 } from '../ui';
 import type { MeshDeviceRow, MeshFailure, MeshHoldings, MeshHosting, MeshRemovePreview, MeshStaleOffer } from '../../../shared/mesh-devices-types';
-import { switchWords, agoText, combineIntroFor, failureWords, directWords, holdingsText, kindLabel, repairWords, W } from './mesh-words';
+import { switchWords, agoText, failureWords, directWords, holdingsText, kindLabel, repairWords, W } from './mesh-words';
 import { formatBytes } from '../../../shared/format-bytes';
 
 const Gear = () => (
@@ -150,16 +151,12 @@ export function AddDeviceBody({ hosting, now }: { hosting: Pick<MeshHosting, 'co
   const minutes = Math.max(1, Math.ceil((hosting.expiresAtMs - now) / 60_000));
   return (
     <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
-      <OneJobText><p>{W.addHow}</p></OneJobText>
+      <OneJobText><p>{W.addHow(minutes)}</p></OneJobText>
       {/* WHY fixed heights while renewing: the QR picture is 150px plus its 12px padding each side, and the code box is one line; the spinner fills the same space. */}
       {renewing
         ? <div className="flex items-center justify-center" style={{ height: 174 }}><LoadingState variant="inline" verb="Making" what={W.addRenewing} /></div>
         : <div className="flex justify-center bg-white rounded-lg p-3 w-fit mx-auto"><QRCodeSVG value={`youcoded-pair:${hosting.code}`} size={150} /></div>}
-      <div className="space-y-1.5">
-        <p className="text-xs text-fg-2">{W.addTypeLabel}</p>
-        <div className="bg-inset border border-edge-dim rounded-lg px-3 py-2 text-center font-mono text-sm tracking-wider text-fg select-all">{renewing ? '\u00a0' : hosting.code}</div>
-      </div>
-      <p className="text-3xs text-fg-muted text-center">{renewing ? '\u00a0' : W.addExpires(minutes)}</p>
+      <div className="bg-inset border border-edge-dim rounded-lg px-3 py-2 text-center font-mono text-sm tracking-wider text-fg select-all">{renewing ? '\u00a0' : hosting.code}</div>
     </div>
   );
 }
@@ -202,12 +199,16 @@ function Network({ names }: { names: string[] }) {
   );
 }
 
-/** The number and the question, the same on both devices: each names the other one.
- *  WHY the unnamed words stay for a missing name: the joining device is not yet told which device shows the code, and none may be guessed. */
-export function NumberAskBody({ name, number, network, onAdd, onCancel, busy }: { name?: string; number: string; network?: string[]; onAdd: () => void; onCancel: () => void; busy: boolean }) {
+/** The number and the question, the same window on both devices and while either waits: only the Pair button changes.
+ *  A missing name leaves out "Pair <name>?", since none may be guessed. `onCancel` is absent once the other device can finish
+ *  the join without this one, so Cancel is dimmed. */
+export function NumberAskBody({ name, number, network, onAdd, onCancel, busy = false, waiting = false }: { name?: string; number: string; network?: string[]; onAdd?: () => void; onCancel?: () => void; busy?: boolean; waiting?: boolean }) {
   return (
-    <OneJobCard actions={<><Button onClick={onAdd} disabled={busy}>{W.askAdd}</Button><Button variant="secondary" onClick={onCancel} disabled={busy}>{W.cancel}</Button></>}>
-      <OneJobText><p>{name === undefined ? W.waitBody : <>Pair <span className="text-fg font-bold">{name}</span>? {W.pairAsk}</>}</p></OneJobText>
+    <OneJobCard actions={<>
+      <Button onClick={onAdd} disabled={busy || waiting}>{waiting && name !== undefined ? <span className="inline-flex items-center justify-center gap-1.5"><BrailleSpinner size="sm" />{W.waitFor(name)}</span> : W.askAdd}</Button>
+      <Button variant="secondary" onClick={onCancel} disabled={busy || !onCancel}>{W.cancel}</Button>
+    </>}>
+      <OneJobText><p>{name !== undefined && <>Pair <span className="text-fg font-bold">{name}</span>? </>}{W.pairAsk}</p></OneJobText>
       <BigNumber n={number} />
       {/* only when it brings in more than the two devices at hand: that is what "additional paired devices" is about */}
       {network && network.length > 2 && <Network names={network} />}
@@ -215,24 +216,11 @@ export function NumberAskBody({ name, number, network, onAdd, onCancel, busy }: 
   );
 }
 
-/** On the joining device: the same number, and waiting. */
-/** `onCancel` is absent once this person's yes has been sent: from then on the other device can finish the join, so Cancel would not be true (review F10). */
-export function NumberWaitBody({ number, onCancel, waiting }: { number: string | null; onCancel?: () => void; waiting: string }) {
-  return (
-    <OneJobCard actions={onCancel ? <Button variant="secondary" onClick={onCancel}>{W.cancel}</Button> : null}>
-      {number ? <><OneJobText><p>{W.waitBody}</p></OneJobText><BigNumber n={number} /><OneJobText under><p>{waiting}</p></OneJobText></> : <OneJobText><p>{waiting}</p></OneJobText>}
-    </OneJobCard>
-  );
-}
-
 // ── B-5: what each side holds ─────────────────────────────────────────────────────
 
-export function CountsBody({ mine, theirs, number, onYes, onCancel, busy }: { mine: MeshHoldings | null; theirs: NonNullable<MeshHosting['combine']>['theirs']; number?: string; onYes: () => void; onCancel: () => void; busy: boolean }) {
+export function CountsBody({ mine, theirs, onYes, onCancel, busy }: { mine: MeshHoldings | null; theirs: NonNullable<MeshHosting['combine']>['theirs']; onYes: () => void; onCancel: () => void; busy: boolean }) {
   return (
     <OneJobCard actions={<><Button onClick={onYes} disabled={busy}>{W.combineYes}</Button><Button variant="secondary" onClick={onCancel} disabled={busy}>{W.cancel}</Button></>}>
-      <OneJobText><p>{combineIntroFor(mine, theirs)}</p></OneJobText>
-      {/* WHY on the new device only: its yes here is also its confirmation of the number */}
-      {number !== undefined && <><OneJobText><p>{W.waitBody}</p></OneJobText><BigNumber n={number} /></>}
       <div className="space-y-2">
         <SettingRow variant="item" title={W.combineThis} value={holdingsText(mine)} />
         <SettingRow variant="item" title={W.combineOthers} value={holdingsText(theirs)} />

@@ -1,4 +1,5 @@
 import { gitChipLabel } from '../state/git-chip-label';
+import { useWatchState } from '../state/watch-state';
 import { useModelModes } from '../hooks/useModelModes';
 import { nativeEffortLabel } from './native-effort-label';
 import { announceFailed } from '../utils/announce';
@@ -568,6 +569,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
   // WHY read here and not in App (render-budget fix): the answer lands a moment after every tab switch, and while the hook lived in the app shell that landing redrew the WHOLE shell once per switch.
   // Here it redraws only this bar. Explicit props still win (the workbench and tests hand values in directly).
   const own = useModelModes(modesReloadKey, sessionId);
+  // A chat whose device is off can't change model: the chips dim (the strip above the box says why).
+  const hostOff = useWatchState(sessionId ?? '')?.state === 'host-offline';
   const fast = fastProp ?? own.fast; const effort = effortProp ?? own.effort; const modesUnread = modesUnreadProp ?? (fastProp === undefined && effortProp === undefined ? !own.read : false);
   const { usage, updateStatus, contextPercent, gitBranch, sessionStats, syncWarnings, copyingBackendIds } = statusData;
 
@@ -712,8 +715,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
           return (
             <Tooltip text={model.neutral ? 'Click to change model and effort' : `${model.modelId} — click to change model`}>
             <button
-              onClick={onOpenModelPicker} data-model-chip=""
-              className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors ${compact ? 'max-w-32' : 'max-w-[14rem]'} truncate`}
+              onClick={onOpenModelPicker} disabled={hostOff} data-model-chip=""
+              className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer disabled:opacity-40 disabled:cursor-default hover:border-edge hover:bg-inset transition-colors ${compact ? 'max-w-32' : 'max-w-[14rem]'} truncate`}
               style={{ color: nStyle.color, borderColor: nStyle.borderColor }}
             >
               {/* min-w-0 is load-bearing: a flex child defaults to min-width:auto
@@ -751,8 +754,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
               ? "YouCoded couldn't confirm which model this session is using — click to set one explicitly"
               : 'Click to change model and effort (Shift+Space cycles model)'}>
             <button
-              onClick={onOpenModelPicker} data-model-chip=""
-              className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors"
+              onClick={onOpenModelPicker} disabled={hostOff} data-model-chip=""
+              className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer disabled:opacity-40 disabled:cursor-default hover:border-edge hover:bg-inset transition-colors"
               style={{ color: display.color, borderColor: display.border }}
             >
               {display.icon && <ProviderIcon icon={display.icon} className="flex-shrink-0" />}
@@ -780,8 +783,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
       {fast && !modesUnread && runtime === 'claude' && (
         <Tooltip text="Fast mode on — click to configure">
         <button
-          onClick={onOpenModelPicker} data-model-chip=""
-          className="flex items-center px-1.5 py-0.5 rounded-sm border border-amber-700/40 bg-amber-700/15 text-amber-700 cursor-pointer hover:brightness-125 transition-colors"
+          onClick={onOpenModelPicker} disabled={hostOff} data-model-chip=""
+          className="flex items-center px-1.5 py-0.5 rounded-sm border border-amber-700/40 bg-amber-700/15 text-amber-700 cursor-pointer disabled:opacity-40 disabled:cursor-default hover:brightness-125 transition-colors"
           aria-label="Fast mode on"
         >
           <FastIcon className="w-3 h-3" />

@@ -48,10 +48,6 @@ const holdsAny = (h: MeshHoldings | null): boolean => !h || h.chats > 0 || (h.pr
 export function nothingToCombine(mine: MeshHoldings | null, theirs: MeshHoldings | null): boolean {
   return !!mine && !!theirs && !holdsAny(mine) && !holdsAny(theirs);
 }
-/** The sentence under "Combine your devices?", true to the counts: "Both sides" only when both hold something. DRAFT for the one-sided sentence (not yet approved by Destin). */
-export function combineIntroFor(mine: MeshHoldings | null, theirs: MeshHoldings | null): string {
-  return holdsAny(mine) && holdsAny(theirs) ? W.combineIntro : W.combineIntroOneSide;
-}
 
 /** "Phone, Laptop and Tablet" (no "this device"). */
 function joinNames(names: string[]): string {
@@ -102,10 +98,8 @@ export const W = {
   listJoin: 'Join your devices',
 
   addTitle: 'Add a device',
-  addHow: 'On the new device, open YouCoded, go to Settings, then Devices, then Join. Scan this code.',
-  addTypeLabel: 'Or type this code on the new device',
-  // Destin, devices built-screens deck, R-3, 2026-12-07: a code that runs out is replaced on its own, so the one quiet line says when the code changes (no "stopped working" state).
-  addExpires: (minutes: number) => (minutes <= 1 ? 'A new code appears in under a minute.' : `A new code appears in ${minutes} minutes.`),
+  // Destin's words (simplification deck, round 10); the minutes are live.
+  addHow: (minutes: number) => `Open YouCoded, then Settings > Devices > Join. Scan or type the code below. Codes reset in ${minutes}m.`,
   addRenewing: 'a new code',
   addOpening: 'Making a code',
 
@@ -125,18 +119,12 @@ export const W = {
   pairNetwork: 'This will unify additional paired devices into a network consisting of:',
   askAdd: 'Pair',
   cancel: 'Cancel',
-  waitTitle: 'Join your devices',
-  waitBody: 'Check that the other device shows this number.',
-  waitUnder: 'Waiting for the other device to say yes.',
   connecting: 'Connecting to the other device',
   finishing: 'Finishing',
-  waitAgree: (name: string) => `Waiting for ${name} to agree.`,
+  waitFor: (name: string) => `Waiting for ${name}`,
 
   // B-5, owner note: clearer about what happens on combining, still short.
   combineTitle: 'Combine your devices?',
-  combineIntro: 'Both sides already hold chats and projects. Combining puts them together. Nothing is deleted.',
-  /** DRAFT: used when only one side holds anything. */
-  combineIntroOneSide: 'Only one side holds chats or projects so far. Combining shares them with the other. Nothing is deleted.',
   combineThis: 'This device',
   combineOthers: 'Other devices',
   // Destin, devices built-screens deck, R-6, 2026-12-07: the lines under the two groups ("A chat on both shows once...", "Together: ...") are gone.

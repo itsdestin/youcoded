@@ -17,6 +17,8 @@ export interface HostModels {
   claudeAliases: string[];
   native: Array<{ providerId: string; modelId: string; label: string }>;
   providerLabels: Record<string, string>;
+  /** Each provider's kind, so a watching picker draws the same marks as this device's. */
+  providerTypes?: Record<string, string>;
   binding: { providerId: string; modelId: string } | null;
   /** Claude Code chats only: this device's Fast mode and effort level (what its own picker shows), so a watching device never shows ITS OWN setting for the chat. */
   modes?: HostModes;
@@ -42,12 +44,13 @@ export async function antigravityModels(rt: { agy: { savedModels(): Promise<{ da
 /** The assistant's own list on this device: every model of every provider that is set up here. `binding` is filled by the caller (it is a fact of one live session). */
 export async function nativeModels(rt: ModelSources | null | undefined, binding: ModelBinding | null = null): Promise<HostModels> {
   if (!rt) return { ...noModels(), provider: 'native' };
-  const providers = (await rt.providerRegistry.list()) as Array<{ id?: string; label?: string }>;
+  const providers = (await rt.providerRegistry.list()) as Array<{ id?: string; label?: string; type?: string }>;
   const catalog = (await rt.modelCatalog.get(providers as never)) as Array<{ id: string; providerId: string; label?: string }>;
   const providerLabels: Record<string, string> = {};
-  for (const p of providers) if (p?.id) providerLabels[p.id] = p.label ?? p.id;
+  const providerTypes: Record<string, string> = {};
+  for (const p of providers) if (p?.id) { providerLabels[p.id] = p.label ?? p.id; if (p.type) providerTypes[p.id] = p.type; }
   return {
-    provider: 'native', claudeAliases: [], providerLabels,
+    provider: 'native', claudeAliases: [], providerLabels, providerTypes,
     native: catalog.map((m) => ({ providerId: m.providerId, modelId: m.id, label: m.label ?? m.id })),
     binding: binding?.providerId && binding.modelId ? { providerId: binding.providerId, modelId: binding.modelId } : null,
   };

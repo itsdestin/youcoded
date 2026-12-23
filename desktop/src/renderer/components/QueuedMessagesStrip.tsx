@@ -118,7 +118,7 @@ const QueuedMessagesStrip = React.forwardRef<HTMLDivElement, Props>(function Que
         >
           {/* Sentence case; 3xs is the readable floor. */}
           <div className="text-3xs text-fg-muted select-none shrink-0">
-            {q.editing ? 'Editing' : q.status === 'uncertain' ? 'Unconfirmed' : q.status === 'delivering' ? 'Sending' : q.paused ? 'Paused' : 'Queued'}
+            {q.editing ? 'Editing' : q.status === 'uncertain' ? 'Unconfirmed' : q.status === 'delivering' ? 'Sending' : q.paused ? 'Not sent' : 'Queued'}
           </div>
           <div className="flex-1 min-w-0">
             {/* File chips sit inline after the words; a long message truncates so
