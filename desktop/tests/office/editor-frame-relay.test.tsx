@@ -1036,7 +1036,7 @@ describe('a change made outside Office to the open file', () => {
   it('keeps typing held through a Save As whose dialog is left open past its time limit', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { bridge, changed } = outsideBridge();
-    bridge.invoke.mockImplementation((async (...a: unknown[]) => (a[1] === 'save_dialog' ? new Promise(() => {}) : 'ok')) as never);
+    vi.mocked(bridge.invoke).mockImplementation(async (_t, cmd) => (cmd === 'save_dialog' ? new Promise(() => {}) : 'ok'));
     const { fromEditor } = await mountFrame();
     fromEditor({ type: 'yc:office-loaded' });
     fromEditor({ yc: 'rpc', id: 1, cmd: 'set_document_modified', args: { modified: true } });
