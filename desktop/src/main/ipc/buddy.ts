@@ -9,6 +9,7 @@ import os from 'os';
 import path from 'path';
 import { screen, type BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
+import { bringForward } from '../live-window';
 import { log } from '../logger';
 import { privateTempDirOrFresh } from '../private-temp-dir';
 import { imageToPng } from '../png-encode';
@@ -28,8 +29,10 @@ interface BuddyManagerLike {
 interface BuddyDeps {
   buddyManager: BuddyManagerLike;
   /** Which windows are subscribed to a session's events (the buddy chat window follows a session without owning it). */
-  windowRegistry: { subscribe(sessionId: string, windowId: number): void; unsubscribe(sessionId: string, windowId: number): void };
+  windowRegistry: { subscribe(sessionId: string, windowId: number): void; unsubscribe(sessionId: string, windowId: number): void; getOwner?(sessionId: string): number | undefined };
   getMainWindow(): BrowserWindow | null;
+  /** The window with that webContents id. */
+  windowFor(windowId: number): BrowserWindow | null;
   /** The Linux/KDE helper: what the settings popup and the consent gate read and change. */
   helper: {
     refresh(): Promise<{ needed: boolean; supported: boolean; installed: boolean; reason?: string; unanswered?: boolean }>;
@@ -168,20 +171,23 @@ export const buddyChannels: MainChannelDef[] = [
         if (request?.resume) throw new Error('Main window unavailable for handoff.');
         return;
       }
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
       // A handoff goes through main's read/draft flow (focusing the old writer would skip the freshness check).
       if (typeof request?.resume === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(request.resume)) {
+        bringForward(win);
         win.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_RESUME', sessionId: request.resume });
         return;
       }
       const sid = manager().getViewedSession();
-      if (sid) win.webContents.send(IPC.SESSION_FOCUS_REQUEST, sid);
-      // A buddy button whose screen only the main window has. Renderer input: only known screens get through.
+      // A buddy button whose screen only an app window has. Renderer input: only known screens get through.
       const show = request?.show;
+      // The chat itself, its model and its terminal are in the window that has the chat; the rest in the main one.
+      const ownerId = sid && show !== 'resume' && show !== 'providers' ? deps.windowRegistry?.getOwner?.(sid) : undefined;
+      const owner = ownerId === undefined ? null : deps.windowFor?.(ownerId);
+      const target = owner && !owner.isDestroyed() ? owner : win;
+      bringForward(target);
+      if (sid) target.webContents.send(IPC.SESSION_FOCUS_REQUEST, sid);
       if (show === 'resume' || show === 'providers' || show === 'model' || show === 'terminal') {
-        win.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_SHOW', show, keyBox: request?.keyBox === true, sessionId: sid });
+        target.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_SHOW', show, keyBox: request?.keyBox === true, sessionId: sid });
       }
     },
   }),

@@ -1,10 +1,8 @@
 // usePermissionCycles.ts — the permission chip's cycle for a chat that may not be the one in front.
 //
-// WHY this file (2026-11-12): the page's chat is a real session shown beside a page while another chat is in front,
-// and Destin asked that it "pick between permissions modes for that specific chat like i would in a real full
-// session". The status bar's chip only ever meant "the chat in front", so its cycles now take a session id, and the
-// values they need are read at press time from the refs below. The native cycle lives here; the Claude Code cycle
-// and the wiring live in usePermissionCycling.ts.
+// WHY a session id: a page's chat is a real session shown beside a page while another chat is in front, with its own
+// mode chip. The values a cycle needs are read at press time from the refs below. The native cycle lives here; the
+// Claude Code cycle and the wiring live in usePermissionCycling.ts.
 import { useCallback, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import type { PermissionMode } from '../../shared/types';
 import type { NativePermissionMode } from '../../shared/permission-types';

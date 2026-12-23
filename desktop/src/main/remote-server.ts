@@ -632,10 +632,20 @@ export class RemoteServer {
     this.broadcast({ type: 'session:created', payload: info });
   };
 
+  /** What a phone needs to resume a crashed chat. Told before this server hears the exit (main.ts starts it after
+   *  the IPC layer subscribes), because the ids are dropped with the session. */
+  private readonly crashResume = new Map<string, unknown>();
+  noteCrashResume(sessionId: string, resume: unknown): void { this.crashResume.set(sessionId, resume); }
+
+  /** A chat that had already ended was closed on one screen: the others drop it too. */
+  announceClosed(sessionId: string): void { this.onSessionExit(sessionId, 0); }
+
   private onSessionExit = (sessionId: string, exitCode: number = 0) => {
     this.lastTopics.delete(sessionId);
+    const resume = this.crashResume.get(sessionId);
+    this.crashResume.delete(sessionId);
     // exitCode drives the 'session-died' banner.
-    this.broadcast({ type: 'session:destroyed', payload: { sessionId, exitCode, focus: { sessionId: this.getFocusSessionId() } } });
+    this.broadcast({ type: 'session:destroyed', payload: { sessionId, exitCode, focus: { sessionId: this.getFocusSessionId() }, ...(resume ? { resume } : {}) } });
   };
 
   // --- HTTP static file serving ---

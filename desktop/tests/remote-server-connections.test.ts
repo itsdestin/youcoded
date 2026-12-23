@@ -777,6 +777,19 @@ describe('RemoteServer — session focus', () => {
     return { server, frames, client, getFocusSessionId };
   }
 
+  describe('a crashed chat', () => {
+    it('carries the ids a phone needs to resume it, once', async () => {
+      const { server, frames } = await makeServer(null);
+      const resume = { claudeSessionId: 'c1', projectSlug: '-p', projectPath: '/p' };
+      server.noteCrashResume('s1', resume);
+      server.onSessionExit('s1', 1);
+      server.announceClosed('s1');
+      expect(frames[0].payload.resume).toEqual(resume);
+      expect(frames[1].payload).toMatchObject({ sessionId: 's1', exitCode: 0 });
+      expect(frames[1].payload.resume).toBeUndefined();
+    });
+  });
+
   describe('session:destroyed carries the desktop\'s focus', () => {
     it('reports the cache as it is, even when it still names the session going away — the phone falls back', async () => {
       // session-exit fires before any window changes its selection, so focus usually names

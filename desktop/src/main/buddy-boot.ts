@@ -1,5 +1,5 @@
 // The buddy at launch: saved position, KDE's work area, the window manager and the buddy:* channels.
-import { app, BrowserWindow, screen } from 'electron';
+import { app, BrowserWindow, screen, webContents } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import { IPC } from '../shared/types';
@@ -95,6 +95,9 @@ export async function startBuddy(o: BuddyBootOptions): Promise<BuddyWindowManage
   // hide, not dismiss: a restart does not bring the helper back, so "Hidden until restart" would be false.
   setBuddyHelperLostHandler(() => buddy.hide());
   // The consent gate is enforced where the buddy is shown (ipc/buddy.ts), not in the settings screen.
-  bindBuddy({ buddyManager: buddy, windowRegistry: o.registry, getMainWindow: o.survivingMainWindow });
+  bindBuddy({
+    buddyManager: buddy, windowRegistry: o.registry, getMainWindow: o.survivingMainWindow,
+    windowFor: (id) => { const wc = webContents.fromId(id); return wc ? BrowserWindow.fromWebContents(wc) : null; },
+  });
   return buddy;
 }
