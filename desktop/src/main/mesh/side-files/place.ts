@@ -204,6 +204,17 @@ export async function capture(c: ChatPlace, list: SideList, recs: Recs, runsHere
   return n;
 }
 
+/** Keep a copy of a file attached to a message: written once, never changed. False: not a plain file, too large, or no real folder to put it in. */
+export async function keepCopy(c: ChatPlace, key: string, source: string, maxBytes: number): Promise<boolean> {
+  const to = path.join(c.mirror, key);
+  if (await exists(to)) return true;
+  const st = await fsp.stat(source).catch(() => null /* benign: already gone */);
+  if (!st?.isFile() || st.size > maxBytes || !(await realFolders(c.mirror, path.dirname(to)))) return false;
+  const temp = await tempFor(c, to);
+  try { await clone(source, temp); await fsp.rename(temp, to); } finally { await fsp.rm(temp, { force: true }); }
+  return true;
+}
+
 /** The folder a helper's files are in: where its own conversation file already is. */
 async function helperFolder(w: Where, child: string): Promise<string> {
   for (const d of await entries(w.root)) if (d.isDirectory() && (await exists(path.join(w.root, d.name, `${child}.jsonl`)))) return path.join(w.root, d.name);

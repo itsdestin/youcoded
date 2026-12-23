@@ -655,6 +655,10 @@ export class MeshDevicesUi {
   /** The Mesh's id for the chat a (possibly placed, freshly named) conversation id belongs to. */
   chatKeyFor(kind: 'claude-code' | 'native', conversationId: string): string { return this.#svc.chatKeyFor(kind, conversationId); }
   /** The app's own resume, before the program starts: a chat that runs here gets its file and the work beside it back. Time-limited, never throws. */
+  /** Never throws and nothing waits for it: a send is not slowed or failed by the copy. */
+  keepAttachments(kind: 'claude-code' | 'native', conversationId: string, paths: string[]): void {
+    void this.#svc.keepAttachments(this.chatKeyFor(kind, conversationId), paths).catch((cause) => reportFailure({ what: 'keep a copy of an attached file for the other devices (it is missing there)', cause, where: 'mesh.attachments' }));
+  }
   restoreBeforeStart(kind: 'claude-code' | 'native', conversationId: string): Promise<void> { return this.#svc.restoreBeforeStart(this.chatKeyFor(kind, conversationId)); }
   /** The permission mode the chat had when it was taken over here, once (MeshService.carriedModeFor). */
   carriedMode(chat: string, peek?: boolean): ReturnType<MeshService['carriedModeFor']> { return this.#svc.carriedModeFor(chat, peek); }

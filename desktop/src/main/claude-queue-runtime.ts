@@ -33,6 +33,8 @@ interface Options {
  clearConfirmMs?: number;
  publish(sessionId: string, body: SessionLiveBody): void;
  noteSend(sessionId: string, sendId: string): void;
+ /** The files of a message just accepted, as the paths the chat will name. */
+ keepAttachments?(sessionId: string, paths: string[]): void;
 }
 /** How long an idle send may stay out of the strip while it is being delivered (its bubble is already drawn). */
 const IMMEDIATE_HIDE_MS = 8000;
@@ -318,7 +320,7 @@ export class ClaudeQueueRuntime {
    }
    if (action.kind === 'enqueue') {
     if (action.queueId !== root || b.transitioning) throw Error('Conversation identity changed. Review the message before sending again.');
-    const result = await queue.enqueue(root, action.payload,p=>retainQueueAttachments(this.options.userDataRoot(),root,p.attachments), !this.options.working(id) && this.options.inputSafe(id) && !queue.hasWriteBarrier(root)); this.options.noteSend(id,action.payload.sendId); transport.requestIdle(id);
+    const result = await queue.enqueue(root, action.payload,async p=>{ const kept = await retainQueueAttachments(this.options.userDataRoot(),root,p.attachments); if (kept.length) this.options.keepAttachments?.(id, kept); return kept; }, !this.options.working(id) && this.options.inputSafe(id) && !queue.hasWriteBarrier(root)); this.options.noteSend(id,action.payload.sendId); transport.requestIdle(id);
     return { status: 'queued', identity, itemId: result.item.queueItemId, sendId: action.payload.sendId };
    }
    if (action.kind === 'dismiss') {

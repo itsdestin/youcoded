@@ -285,7 +285,9 @@ export function registerIpcHandlers(
     // The held-message card names the sender by your title.
     peerTitles: createPeerTitleCache(() => loadPeerTitles(sessionManager.listSessions(), sessionIdMap)),
   });
-  claudeQueues = wireClaudeQueues(sessionManager,runtime.records,screens,publish,()=>app.getPath('userData'));
+  claudeQueues = wireClaudeQueues(sessionManager,runtime.records,screens,publish,()=>app.getPath('userData'),
+    // the chat's id, not a placed file's (see chatKeysFor)
+    (id, paths) => { const claudeId = sessionIdMap.get(id); if (claudeId) activeMeshUi()?.keepAttachments('claude-code', claudeId, paths); });
   runtime.records.onScreenNeedChange((id) => screens.refresh(id));
   // Phone terminal replay keeps at most 4M units while remote is on; the host screen/input gate always receives every live chunk.
   sessionManager.setChunkNoter((id, data) => (remoteServer?.isRunning() ? runtime.records.notePty(id, data) : null));
@@ -1185,6 +1187,11 @@ export function registerIpcHandlers(
   // consumes an identical event shape regardless of runtime.
   nativeHost.on('transcript-event', (event: TranscriptEvent) => {
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
+    // WHY both lists: the chat names the file as attached, and the model's history is rebuilt from the shrunk copy when there is one
+    if (event.type === 'user-message') {
+      const d = event.data as { attachments?: string[]; modelAttachments?: string[] };
+      if (d.attachments?.length) activeMeshUi()?.keepAttachments('native', event.sessionId, [...new Set([...d.attachments, ...(d.modelAttachments ?? [])])]);
+    }
     // The turn resets on every screen; the divider itself comes only from the record's own `clear` line.
     if (event.type === 'context-clear') { liveFacts.nativeCleared(event.sessionId, event.uuid, event.timestamp); mediaSupport.asks.clearChat(event.sessionId, 'transcript'); }
     // This line is what puts native conversations in the store. A native id IS the store's record id.

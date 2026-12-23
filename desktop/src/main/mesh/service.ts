@@ -1676,6 +1676,8 @@ export class MeshService {
     }
     await this.#side?.placeHere(chat, stop);
   }
+  /** A message with attached files went into a chat of this device: keep copies for the other devices. */
+  keepAttachments(chat: string, paths: string[]): Promise<void> { return this.#side?.attach(chat, paths) ?? Promise.resolve(); }
   /** For the app's own resume (every door), before the program starts: give a chat that runs here its own file and the files beside it back. Local disk only, never longer than `limitMs`, never throws. */
   async restoreBeforeStart(chat: string, limitMs = 2_000): Promise<void> {
     const limit = AbortSignal.timeout(limitMs);

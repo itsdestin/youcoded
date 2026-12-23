@@ -5,6 +5,8 @@
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
+import { createHash } from 'node:crypto';
+import { clampUploadName } from '../../../shared/upload-name';
 import type { ChatRoot } from '../chat-feed';
 import { splitChatId } from '../transcript-place';
 import { nativeStoreSlug } from '../../slug-encoding';
@@ -24,8 +26,16 @@ const MAX_FILES = 50_000;
 export const exists = (f: string): Promise<boolean> => fsp.access(f).then(() => true, () => false /* benign: not there */);
 const SIDECARS = ['delegations.json', 'plans.json', 'shells.json'];
 
+/** The key of a file attached to a message. `recorded` is the path as the saved chat has it, on whatever computer that was: every device makes the same key from the same chat text,
+ *  so it can look its own copy up and the other computer's path is never asked for or written to. */
+export function attachmentKey(recorded: string): string {
+  const name = clampUploadName(recorded.split(/[/\\]/).pop()).replace(/^\./, '_').replace(/[. ]+$/, '') || 'file';
+  return `att/${createHash('sha256').update(recorded).digest('hex').slice(0, 16)}/${name}`;
+}
+
 export function validKey(runtime: RuntimeKind, key: string): boolean {
   const [area, ...rest] = key.split('/'); const name = rest[0] ?? '';
+  if (area === 'att') return rest.length === 2 && /^[0-9a-f]{16}$/.test(name) && safeName(rest[1]);
   if (runtime === 'claude-code') {
     if (area === 'side') return rest.length >= 1 && rest.length <= DEPTH && rest.every(safeName);
     if (area === 'task') return rest.length === 1 && (name === '.highwatermark' || (safeName(name) && name.endsWith('.json')));

@@ -17,10 +17,11 @@ import { splitChatId } from '../transcript-place';
 import { writeFileDurable } from '../fs-durable';
 import type { ChatRoot } from '../chat-feed';
 import { realClock, type Clock } from '../replicator/ctx';
-import { listSide, entries, isRewritable, validKey, safeFolder, type SideList } from './list';
+import { listSide, entries, isRewritable, validKey, attachmentKey, safeFolder, type SideList } from './list';
+import { MAX_UPLOAD_BYTES } from '../../../shared/upload-limits';
 import { packBundle, readListing, unpackEach, type Listed } from './bundle';
 import { fetchBundle, DISK_MARGIN, type BundleFailure } from './transfer';
-import { arrive, capture, place, mirrorList, shaOf, statOrNull, type ChatPlace, type Guard, type Recs, type Where, type Winner } from './place';
+import { arrive, capture, place, keepCopy, mirrorList, shaOf, statOrNull, type ChatPlace, type Guard, type Recs, type Where, type Winner } from './place';
 import { claudeRunsOutside } from './running';
 import { Lineage, versionOfFile } from './lineage';
 
@@ -181,6 +182,22 @@ export class SideFiles {
   }
   /** The chat's program is about to start here: from now, nothing but that start's own `placeHere` writes beside it. */
   starting(chat: string): void { this.#starting.set(chat, this.#now() + STARTING_MS); }
+  /** A message with attached files was sent in this chat: copy them into the Mesh's folder now, before the temp folder is swept. They travel like the chat's other side files. */
+  async attach(chat: string, paths: string[]): Promise<void> {
+    await this.#withChat(chat, async () => {
+      await fsp.mkdir(this.#o.dir, { recursive: true, mode: 0o700 });
+      if (await this.#lowDisk()) { this.#o.log?.('side-disk-low'); return; }
+      let not = 0;
+      for (const p of paths) if (!(await keepCopy(this.#chat(chat), attachmentKey(p), p, MAX_UPLOAD_BYTES).catch(() => false /* benign: counted and logged below; the send went on */))) not++;
+      if (not) this.#o.log?.('side-attachment-not-kept', { files: not });
+    });
+    this.changed(chat);
+  }
+  /** This device's copy of a file attached in `chat`, looked up by the path the saved chat names; null when it has none. */
+  async attachment(chat: string, recorded: string): Promise<string | null> {
+    const file = path.join(this.#mirror(chat), attachmentKey(recorded));
+    return (await statOrNull(file))?.isFile() ? file : null;
+  }
   /** Put what the Mesh keeps of this chat into the runtime's folders. No network. Called before its program starts here; also what brings back what a clean-up deleted.
    *  `stop`: the time allowed is over; nothing is written after it answers true. */
   async placeHere(chat: string, stop?: () => boolean): Promise<void> {
@@ -194,7 +211,8 @@ export class SideFiles {
   }
   /** How many files could not be put in place (the chat's program is running, no room, ...). */
   async #place(note: Note, runsHere: boolean, blocked: () => boolean): Promise<number> {
-    const keys = [...(await mirrorList(this.#mirror(note.chat), splitChatId(note.chat)!.runtime)).keys()];
+    // attached files are never put at a runtime place: they are looked up (`attachment`)
+    const keys = [...(await mirrorList(this.#mirror(note.chat), splitChatId(note.chat)!.runtime)).keys()].filter((k) => !k.startsWith('att/'));
     if (!keys.length) return 0;
     const where = await this.#where(note.chat); if (!where) return keys.length;
     const outside = where.runtime === 'claude-code' ? (): Promise<boolean> => claudeRunsOutside(path.dirname(where.root), [where.id, splitChatId(note.chat)!.id]) : undefined;
