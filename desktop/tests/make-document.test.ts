@@ -270,6 +270,30 @@ describe('approval is Write\'s', () => {
     expect(fs.readdirSync(dir)).toEqual([]);
   });
 
+  it('never asks to make something it is about to refuse', async () => {
+    fs.writeFileSync(path.join(dir, 'a.docx'), 'mine');
+    const { asks, results } = await run('a.docx', 'ask');
+    expect(asks).toEqual([]);
+    expect(results[0]).toMatch(/already exists and was not made in this chat/);
+    expect(fs.readFileSync(path.join(dir, 'a.docx'), 'utf8')).toBe('mine');
+  });
+
+  it.each(['Edit', 'Write'])('%s never asks to change an Office file it is about to refuse', async (name) => {
+    fs.writeFileSync(path.join(dir, 'essay.docx'), Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0]));
+    const asks: unknown[] = [];
+    const input = name === 'Edit' ? { file_path: 'essay.docx', old_string: 'a', new_string: 'b' } : { file_path: 'essay.docx', content: 'b' };
+    const session = new HarnessSession(makeOpts({
+      cwd: dir, tools: deviceTools(), harness: { ...HARNESS, tools: [name] },
+      decide: async (tool, subject) => decidePermission(tool, subject, layers('ask'), { cwd: dir }),
+      askUser: async (req) => { asks.push(req); return { behavior: 'allow' }; },
+    }), async () => scriptModel([{ toolCalls: [{ name, input }] }, { text: 'done' }]) as any);
+    const results: string[] = [];
+    session.on('transcript-event', (e: any) => { if (e.type === 'tool-result') results.push(e.data.toolResult); });
+    await session.send('fix it');
+    expect(asks).toEqual([]);
+    expect(results[0]).toMatch(/is an Office file/);
+  });
+
   it('auto-edit makes it without asking', async () => {
     const { asks } = await run('a.docx', 'auto-edit');
     expect(asks).toEqual([]);

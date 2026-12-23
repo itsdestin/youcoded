@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } fr
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import JSZip from 'jszip';
 
 import { createBlank, pickFile, projectFiles } from '../../src/main/office/office-home';
 
@@ -162,6 +163,15 @@ describe('createBlank (New document / spreadsheet / presentation)', () => {
       expect(await readFile(second.path, 'utf8')).toBe(`template ${ext}`);
     });
   }
+
+  it('names the tab of a new spreadsheet in English', async () => {
+    const zip = new JSZip();
+    zip.file('xl/workbook.xml', '<workbook><sheets><sheet name="Hoja1" sheetId="1"/></sheets></workbook>');
+    await writeFile(path.join(root, 'templates', 'blank.xlsx'), await zip.generateAsync({ type: 'nodebuffer' }));
+    const made = await createBlank(root, 'spreadsheet', target);
+    const workbook = await (await JSZip.loadAsync(await readFile(made.path))).file('xl/workbook.xml')!.async('string');
+    expect(workbook).toContain('<sheet name="Sheet1" sheetId="1"/>');
+  });
 
   it('never replaces a file that already has the name — it takes the next free number', async () => {
     await writeFile(path.join(target, 'Untitled document.docx'), 'mine');
