@@ -70,7 +70,9 @@ function readStoredFileView(): FileViewMode {
 }
 import { Button, SearchFilterPill, ErrorState } from '../ui';
 import { ImportFileDialog } from './ImportFileDialog';
+import { originalFileName } from '../../../shared/upload-name';
 import { readStoredShowHidden, storeShowHidden } from './hidden-files';
+import { featureWorks } from '../../feature-gate';
 import { getCapabilities } from '../../platform';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { Tooltip } from '../ui';
@@ -619,15 +621,15 @@ export function ProjectView(props: ProjectViewProps) {
     } catch { return []; }
     if (!existing) return [];
     return paths
-      .map((p) => p.replace(/\\/g, '/').split('/').pop() ?? p)
+      .map(originalFileName)
       .filter((name) => existing!.has(name));
   };
 
   // "+ Add file" brings the file INTO the folder being browsed.
-  const importFiles = async () => {
+  const importFiles = async (e: React.MouseEvent<HTMLElement>) => {
     if (!activeProject) return;
     let paths: string[];
-    try { paths = await window.claude.dialog.openFile(); }
+    try { paths = await window.claude.dialog.openFile(e.currentTarget); }
     catch (err) { announceFailed('open the file picker', err); return; }
     if (!paths || paths.length === 0) return;
     const collisions = await computeImportCollisions(paths);
@@ -845,8 +847,8 @@ export function ProjectView(props: ProjectViewProps) {
                       />
                     )}
                   </SearchFilterPill>
-                  {/* Hidden where writes are refused (remote): a dead button reads as broken. */}
-                  {getCapabilities().projectWrites && (
+                  {/* Hidden where writes are refused (an older computer): a dead button reads as broken. */}
+                  {getCapabilities().projectWrites && featureWorks('add-project-files') && (
                     <Button
                       variant="secondary"
                       className="shrink-0"

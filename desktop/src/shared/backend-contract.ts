@@ -619,6 +619,9 @@ export const IPC = {
   // the cwd for older entries and the slug is lossy.
   // fs:read-head: first bytes of a user-chosen file for a preview tile, capped in main (shared/read-head.ts); sensitive paths refused.
   FS_READ_HEAD: 'fs:read-head',
+  FS_PLACES: 'fs:places',
+  FS_LIST: 'fs:list',
+  FS_SEARCH: 'fs:search',
   FILE_UPLOAD: 'file:upload',
   // The message box's "@" file list and long-paste card (computer windows only).
   FS_FIND_FILES: 'fs:find-files',
@@ -1191,8 +1194,9 @@ interface ClaudeApi {
   firstRun: FirstRunBridge;
   on: BridgeListeners;
   dialog: {
-    /** `onUploading`: called by a phone or browser once files are picked, before they are sent up. */
-    openFile: (onUploading?: () => void) => Promise<string[]>;
+    /** `anchor`: what was pressed (a remote screen opens its "This device / Your computer" menu beside it).
+     *  `onUploading`: called by a phone or browser once files are picked here, before they are sent up. */
+    openFile: (anchor?: Element | null, onUploading?: () => void) => Promise<string[]>;
     /** Desktop only: a dropped file's on-disk path (Electron removed File.path). Absent on remote/Android. */
     pathForFile?: (file: File) => string;
     /** Remote pages only (no pathForFile there): send a dropped File to the computer. Null = refused, already announced. */
@@ -1490,6 +1494,11 @@ interface ClaudeApi {
     findFiles: (folder: string, query: string) => Promise<{ ok: boolean; files: string[]; truncated: boolean }>;
     /** Save a very long paste as a file to attach. null = not saved, keep the words in the box. */
     savePastedText: (text: string) => Promise<string | null>;
+    /** The computer's own folders, for the picker a remote screen draws (HostFilePicker). */
+    places: (foldersOnly?: boolean) => Promise<import('./computer-files').ComputerPlaces>;
+    list: (dir: string, foldersOnly?: boolean) => Promise<import('./computer-files').ComputerFilesAnswer>;
+    /** No `dir` = the home folder. */
+    search: (query: string, dir?: string, foldersOnly?: boolean) => Promise<import('./computer-files').ComputerFilesAnswer>;
   };
   permissions: {
     list: () => Promise<import('./permission-types').StoredProject[]>;

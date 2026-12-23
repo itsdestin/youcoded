@@ -2,7 +2,7 @@
 // keeps people, records and Challenge. Folded by default.
 import { useEffect, useRef, useState } from 'react';
 import { useGameState } from '../../state/game-context';
-import { useAccount } from '../../state/account-context';
+import { signInFailureText, useAccount } from '../../state/account-context';
 import { statusLabel, type FriendRowData, type SocialState } from './friends-data';
 import { useFriends } from './useFriends';
 import { useScrollFade } from '../../hooks/useScrollFade';
@@ -42,7 +42,7 @@ function SignInCard() {
       </Button>
       {signInPending && <Button variant="secondary" className="w-full" onClick={cancelSignIn}>Cancel</Button>}
       {signInError && !signInPending && (
-        <FieldError as="p">{signInError} Try again.</FieldError>
+        <FieldError as="p">{signInFailureText(signInError)}</FieldError>
       )}
     </div>
   );

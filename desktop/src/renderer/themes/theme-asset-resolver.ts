@@ -1,3 +1,4 @@
+import { loadableThemeAddress } from './theme-file-address';
 import type { ThemeDefinition, LoadedTheme, ThemeAppIconVariants } from './theme-types';
 
 // Chromium keeps the picture it already has for an address and never asks again, so a theme whose files
@@ -13,7 +14,7 @@ export function bumpAssetVersion(slug: string): void {
 */
 export function resolveAssetPath(value: string | undefined, slug: string): string | null {
   if (!value) return null;
-  if (value.startsWith('theme-asset://')) return value;
+  if (value.startsWith('theme-asset://')) return loadableThemeAddress(value);
   if (
     value.startsWith('#') ||
     value.startsWith('linear-gradient') ||
@@ -28,7 +29,7 @@ export function resolveAssetPath(value: string | undefined, slug: string): strin
     value.startsWith('/')
   ) return value;
   const version = assetVersions.get(slug);
-  return `theme-asset://${slug}/${value}${version ? `?v=${version}` : ''}`;
+  return loadableThemeAddress(`theme-asset://${slug}/${value}${version ? `?v=${version}` : ''}`);
 }
 
 /**
@@ -38,8 +39,9 @@ export function resolveAssetPath(value: string | undefined, slug: string): strin
 */
 export function resolveInlineAssetPath(value: string | undefined, slug: string): string | null {
   const r = resolveAssetPath(value, slug);
-  if (!r) return null;
-  if (r.startsWith('theme-asset://')) return r;
+  if (!r || !value) return null;
+  // The theme's own file, wherever this screen loads it from.
+  if (r === loadableThemeAddress(value.startsWith('theme-asset://') ? value : `theme-asset://${slug}/${value}`)) return r;
   if (r.startsWith('/') && !r.startsWith('//')) return r;
   return null;
 }

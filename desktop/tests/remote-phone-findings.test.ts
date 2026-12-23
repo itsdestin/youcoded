@@ -112,9 +112,8 @@ describe('a phone paired to this computer looks like this computer', () => {
     expect(server).not.toContain("case 'theme:write-file'");
   });
 
-  it('takes the colours and leaves the wallpaper behind', () => {
-    // Theme background files live on the computer, so a remote screen (`themePictures` false) drops
-    // `background`, which also zeroes the glass knobs.
+  it('paired to a computer that serves no theme pictures, takes the colours and leaves the wallpaper behind', () => {
+    // Dropping `background` also zeroes the glass knobs.
     expect(themeCtx).toMatch(/!getCapabilities\(\)\.themePictures \? \{ \.\.\.activeTheme, background: undefined \}/);
     expect(REMOTE_SCREEN_CAPABILITIES.themePictures).toBe(false);
   });

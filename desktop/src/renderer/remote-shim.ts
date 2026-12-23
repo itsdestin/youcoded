@@ -2,6 +2,7 @@
 
 // Type-only, plus table-error-flag: importing it from backend-contract would pull the whole contract into the
 // Android bundle.
+import { requestHostPick } from './state/host-file-picker';
 import { rememberAttachmentPreview } from './utils/remote-attachment-previews';
 import { decodeBinaryFrame } from '../shared/binary-frame';
 import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-limits';
@@ -33,6 +34,7 @@ import { announce, announceFailed } from './utils/announce';
 import { NOT_CONNECTED } from './utils/notice-words';
 import { droppedByComputerNotice } from './saved-computer-notices';
 import { openTab } from './utils/open-tab';
+import { setThemeFilesBase } from './themes/theme-file-address';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
 import { applyWallState, makeRemoteWallBridge, withWallForThisScreen, type WallHostEnv } from './remote-wall';
@@ -1151,13 +1153,20 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           markConnection('signed-in');
           if (msg.pipelined === true) rememberPipelines(getWsUrl());
           hostBinaryFrames = msg.binaryFrames === true;
+          const themeFiles = typeof msg.themeFiles === 'string' && msg.themeFiles.startsWith('/theme-files/') ? msg.themeFiles : null;
           // What this screen may do, before anything announces the connection. Replaced on EVERY auth:ok; an older
           // host gets conservative defaults.
           const bridge = window.claude;
           if (bridge) {
             bridge.capabilities = withWallForThisScreen(normalizeCapabilities(msg.capabilities), wallHostEnv());
+            if (themeFiles) {
+              bridge.capabilities.themePictures = true;
+              // The Android app's page is on another address than the computer, where a mascot's drawing cannot be fetched.
+              bridge.capabilities.themeRigs = !targetUrl;
+            }
             bridge.protocolVersion = normalizeProtocolVersion(msg.protocolVersion);
           }
+          setThemeFilesBase(themeFiles ? absoluteHostUrl(themeFiles) : null);
           // Read by App through `remote.focus`.
           hostFocusSessionId = typeof msg.focus?.sessionId === 'string' ? msg.focus.sessionId : null;
           reconnectDelay = 1000;
@@ -1653,6 +1662,8 @@ export async function disconnectFromHost(): Promise<void> {
 }
 
 /** Browser file picker; uploads each file to the desktop and returns the desktop paths. */
+const canPickHostFiles = (): boolean => normalizeCapabilities(window.claude?.capabilities).pickHostFiles;
+
 async function pickAndUploadFiles(onUploading?: () => void): Promise<string[]> {
   const paths: string[] = [];
   const files = await new Promise<FileList | null>((resolve) => {
@@ -1959,8 +1970,9 @@ export function installShim(): void {
     dialog: {
       // WHY `|| !isAndroidAppPage()`: a browser opened straight on the computer's address never has a targetUrl,
       // and must not ask the computer to open its own picker (refused).
-      openFile: (onUploading?: () => void) => (targetUrl || !isAndroidAppPage())
-        ? pickAndUploadFiles(onUploading)                   // Remote — pick on device, upload to desktop
+      openFile: (anchor?: Element | null, onUploading?: () => void) => (targetUrl || !isAndroidAppPage())
+        // Remote: this device's files (uploaded) or the computer's own. An older computer cannot list its files.
+        ? (canPickHostFiles() ? requestHostPick({ kind: 'files', anchor, fromDevice: () => pickAndUploadFiles(onUploading) }) : pickAndUploadFiles(onUploading))
         // The phone's backend has no screen (its dialog always cancels); the app owns the system picker.
         // A failure rejects, so the caller says Attach did not work; cancelling answers with nothing.
         : hasAndroidHost() ? invokeAndroidHost('android:pick-files').then((r: any) => r?.paths ?? [])
@@ -1968,7 +1980,10 @@ export function installShim(): void {
             .then((r: any) => r?.paths ?? r ?? []),
       // A file dropped on the box: a browser File has no path to hand over, so it is uploaded like an attached one.
       uploadFile: uploadFileToDesktop,
-      openFolder: () => invoke('dialog:open-folder').catch(() => null),
+      // Only ever the computer's folders: a project lives there.
+      openFolder: () => canPickHostFiles()
+        ? requestHostPick({ kind: 'folder' }).then((picked) => picked[0] ?? null)
+        : invoke('dialog:open-folder').catch(() => null),
       openSound: () => invoke('dialog:open-sound').catch(() => null),
       // Over remote, upload the pasted picture. `
       // 

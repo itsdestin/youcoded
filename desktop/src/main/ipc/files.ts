@@ -1,4 +1,5 @@
-// files.ts — single file channels: fs:read-head, file:upload, fs:find-files and fs:save-pasted-text.
+// files.ts — fs:read-head, the picker's fs:places / fs:list / fs:search (main/computer-files.ts), file:upload,
+// fs:find-files and fs:save-pasted-text.
 //
 // fs:read-head: cap and deny list live in main/fs-read-head.ts + shared/read-head.ts.
 // file:upload: a phone's attachment, written to the app's own folder on the computer, never a project.
@@ -10,16 +11,29 @@ import { readFileHead } from '../fs-read-head';
 import { uploadDir, MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, sanitizeUploadName, makeUploadRoom, UPLOAD_FOLDER_FULL_SENTENCE } from '../upload-store';
 import { ensurePrivateTempDir } from '../private-temp-dir';
 import { defineChannel, type MainChannelDef } from './channel-def';
-import { refuseHeadOutsideKnownFolders } from './file-gates';
 import { findFiles } from '../artifacts/find-files';
 import { savePastedText } from '../pasted-text';
+import { listComputerFolder, listComputerPlaces, searchComputerFiles } from '../computer-files';
+import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
+import { isVisitor } from './file-gates';
 
 export const filesChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.FS_READ_HEAD, kind: 'handle',
-    // A phone is held to known folders and the upload folder; the computer is ungated because
-    // the composer attaches whatever was picked in the OS dialog.
-    handler: async (p, ctx) => (ctx.door === 'remote' ? await refuseHeadOutsideKnownFolders(p?.filePath) : null) ?? readFileHead(p?.filePath, p?.maxBytes),
+    // A visiting screen may preview any file it can attach: everything but the private list.
+    handler: async (p, ctx) => (isVisitor(ctx) && await isPhoneDeniedFile(p?.filePath) ? { ok: false as const, error: KEPT_ON_COMPUTER } : readFileHead(p?.filePath, p?.maxBytes)),
+  }),
+  defineChannel({
+    name: IPC.FS_PLACES, kind: 'handle',
+    handler: (p, ctx) => listComputerPlaces({ foldersOnly: p?.foldersOnly === true, refusePrivate: isVisitor(ctx) }),
+  }),
+  defineChannel({
+    name: IPC.FS_LIST, kind: 'handle',
+    handler: (p, ctx) => listComputerFolder(p?.dir, { foldersOnly: p?.foldersOnly === true, refusePrivate: isVisitor(ctx) }),
+  }),
+  defineChannel({
+    name: IPC.FS_SEARCH, kind: 'handle',
+    handler: (p, ctx) => searchComputerFiles(p?.dir, p?.query, { foldersOnly: p?.foldersOnly === true, refusePrivate: isVisitor(ctx) }),
   }),
   defineChannel({
     name: IPC.FILE_UPLOAD, kind: 'handle', remoteOnly: true,

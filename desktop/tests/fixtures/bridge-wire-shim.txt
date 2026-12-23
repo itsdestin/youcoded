@@ -407,10 +407,19 @@ folders.setDescription#2 | folders:set-description {"folderPath":{"sessionId":"s
 fs.findFiles#0 | fs:find-files {} wait 30000 | = | = | reject unsupported
 fs.findFiles#1 | fs:find-files {"folder":"s0","query":"s1"} wait 30000 | = | = | reject unsupported
 fs.findFiles#2 | fs:find-files {"folder":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"query":{"raw":true}} wait 30000 | = | = | reject unsupported
+fs.list#0 | fs:list {} wait 30000 | = | = | reject unsupported
+fs.list#1 | fs:list {"dir":"s0","foldersOnly":"s1"} wait 30000 | = | = | reject unsupported
+fs.list#2 | fs:list {"dir":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"foldersOnly":{"raw":true}} wait 30000 | = | = | reject unsupported
+fs.places#0 | fs:places {} wait 30000 | = | = | reject unsupported
+fs.places#1 | fs:places {"foldersOnly":"s0"} wait 30000 | = | = | reject unsupported
+fs.places#2 | fs:places {"foldersOnly":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 fs.readHead#0 | fs:read-head {} wait 30000 | = | = | reject unsupported
 fs.readHead#1 | fs:read-head {"filePath":"s0","maxBytes":"s1"} wait 30000 | = | = | reject unsupported
 fs.readHead#2 | fs:read-head {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"maxBytes":{"raw":true}} wait 30000 | = | = | reject unsupported
 fs.savePastedText |  | null | null | null
+fs.search#0 | fs:search {} wait 30000 | = | = | reject unsupported
+fs.search#1 | fs:search {"query":"s0","dir":"s1","foldersOnly":"s2"} wait 30000 | = | = | reject unsupported
+fs.search#2 | fs:search {"query":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"dir":{"raw":true},"foldersOnly":3} wait 30000 | = | = | reject unsupported
 getFavorites | favorites:get "<undefined>" wait 30000 | = | = | reject unsupported
 getIncognito | game:getIncognito "<undefined>" wait 30000 | = | = | reject unsupported
 getPlatform | platform:get "<undefined>" wait 30000 | "linux" | "linux" | reject unsupported
