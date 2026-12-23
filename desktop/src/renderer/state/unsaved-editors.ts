@@ -17,6 +17,10 @@ export interface UnsavedEdit {
   name: string;
   /** Parked drafts only (no editor on screen). */
   parked?: { available(): Promise<DraftFileStatus>; save(o?: ParkedSaveOptions): Promise<ParkedSaveResult> };
+  /** Office: go to the document (it has no Save button, so the quit prompt offers this instead). */
+  review?(): void;
+  /** Office: why it is not saved yet, kept current. */
+  hint?: { subscribe(onChange: () => void): () => void; get(): string };
   /** Office's resolves once main dropped its recovery journal. */
   discard(): void | Promise<void>;
 }

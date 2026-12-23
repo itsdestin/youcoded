@@ -5,6 +5,7 @@ import os from 'os';
 import { scanSkills } from './skill-scanner';
 import { SkillConfigStore } from './skill-config-store';
 import { installPlugin, uninstallPlugin, upgradePluginFromLocal, readPinMarker, materializePinnedSource, readPluginVersion, isPluginInstalled, marketplaceCacheDir, sweepStaleUpgradeDirs, type InstallResult, upgradePluginFromGit } from './plugin-installer';
+import { withGitInstalled } from './git-on-demand';
 import { pluginInstallDir } from './claude-code-registry';
 import { folderHash, keepCopy, readGitHead } from './plugin-files';
 import { copyAsOwnPlugin } from './plugin-own';
@@ -112,7 +113,9 @@ export class LocalSkillProvider {
   }
 
   constructor() {
-    if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
+    // Built while the app is loading: a full disk must not stop the launch. Cache writes fail on their own later.
+    try { if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true }); }
+    catch (err) { log('WARN', 'SkillProvider', 'could not create the cache folder', { error: String(err) }); }
   }
 
   // --- Discovery ---
@@ -339,6 +342,7 @@ export class LocalSkillProvider {
         source: 'marketplace',
         installedAt: new Date().toISOString(),
         removable: true,
+        ...(entry.catalog?.scan?.status === 'caution' ? { cautionAtInstall: true } : {}),
         // A prompt lives inside youcoded-skills.json, not in a plugin
         // directory, so there is no path to record.
         components: [],
@@ -672,7 +676,9 @@ export class LocalSkillProvider {
   ensureMigrated(): void {
     if (!this.configStore.configExists()) {
       const scanned = scanSkills();
-      this.configStore.migrate(scanned.map(s => s.id));
+      // Runs while the app is loading: keep the settings in memory rather than stop the launch.
+      try { this.configStore.migrate(scanned.map(s => s.id)); }
+      catch (err) { log('WARN', 'SkillProvider', 'could not write the first skills file', { error: String(err) }); }
     }
   }
 
@@ -948,8 +954,21 @@ export class LocalSkillProvider {
     return out;
   }
 
-  // Runs at every launch and never rejects: the caller does not wait for it.
-  async ensureBundledPluginsInstalled(): Promise<void> {
+  /** For an Install or Update pressed on this computer; the built-ins that could not be fetched without Git follow. */
+  gettingGitIfMissing<T extends object>(run: () => Promise<T>): Promise<T> {
+    return withGitInstalled(run, () => { void this.ensureBundledPluginsInstalled(); });
+  }
+
+  private bundledRun: Promise<void> = Promise.resolve();
+
+  // Runs at every launch and when setup ends; never rejects (callers do not wait for it). Queued behind a run
+  // already going: two would clone into the same folder at once.
+  ensureBundledPluginsInstalled(): Promise<void> {
+    this.bundledRun = this.bundledRun.then(() => this.installBundledPlugins());
+    return this.bundledRun;
+  }
+
+  private async installBundledPlugins(): Promise<void> {
     try {
       const results = await this.reconcileBundledPlugins();
       for (const r of results) {

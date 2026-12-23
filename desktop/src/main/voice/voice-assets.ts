@@ -499,7 +499,9 @@ export class VoiceAssets {
 }
 
 
-const isDiskFull = (e: unknown): boolean => (e as { code?: string })?.code === 'ENOSPC' || /ENOSPC/.test(e instanceof Error ? e.message : String(e));
+// Follows `cause`: download-stream.ts wraps a full disk in its own sentence, which voice replaces with its own.
+const isDiskFull = (e: unknown): boolean => (e as { code?: string })?.code === 'ENOSPC' || /ENOSPC/.test(e instanceof Error ? e.message : String(e))
+  || (e instanceof Error && e.cause !== undefined && isDiskFull(e.cause));
 
 /** Not a full or refused disk, and not an answer that would be the same next time (404 and other 4xx). */
 function worthRetrying(e: unknown, httpStatus: number): boolean {

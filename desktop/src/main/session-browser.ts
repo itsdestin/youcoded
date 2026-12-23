@@ -622,6 +622,16 @@ async function scanPastSessions(
   // benign: the store is optional here.
   } catch { /* store unavailable — the legacy list stands alone */ }
 
+  // A local transcript does not prove its folder is still there (moved, renamed, deleted), and Resume would then start in the home folder
+  // where the conversation cannot be found. One check per distinct folder.
+  const folderHere = new Map<string, Promise<boolean>>();
+  await Promise.all(result.map(async (s) => {
+    if (s.missingProject || !s.projectPath) return;
+    let here = folderHere.get(s.projectPath);
+    if (!here) folderHere.set(s.projectPath, here = exists(s.projectPath));
+    if (!(await here)) s.missingProject = true;
+  }));
+
   result.sort((a, b) => b.lastModified - a.lastModified);
   perfMark('bg:browse:done', { scanId, rows: result.length });
   return result;

@@ -34,6 +34,7 @@ import { createDocCommentsMock } from './mock/doc-comments';
 import { createPagesMock } from './mock/pages';
 import { createOfficeMock } from './mock/office';
 import { createVoiceMock } from './mock/voice-engine';
+import { createUsageViewMock } from './mock/usage-view';
 
 export { HAND_WRITTEN, setLatency, getLatency, createVoiceMock };
 
@@ -54,7 +55,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   const { voice, voiceVocabulary, ttsMock } = voiceMocks;
   const { account, social, arcade } = socialMocks;
   const { chatgpt, antigravity, openrouter, claudeCode, network, search } = accountsMocks;
-  const { artifacts, project, folders, fs, git, chatsearch } = filesMocks;
+  const { artifacts, project, folders, fs, git, chatsearch, chatImport } = filesMocks;
   const { syncSpaces, sync, remote } = syncMocks;
   const { session, permissions, detach, tags, windowNs } = sessionsMocks;
   const { native, on, specialists, assistants, linkedAgents, summarySubs, modes } = liveMocks;
@@ -88,10 +89,13 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       openFolder: async () => null, openSound: async () => null,
       saveClipboardImage: async () => '/home/you/uploads/pasted-image.png',
     } } : {}),
-    // Only behind ?shared=photo|text: something another phone app shared in (there is no Share menu here).
-    ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('shared') ? { android: createSharedMock(new URLSearchParams(location.search).get('shared') === 'text') } : {}),
+    // Only behind ?shared=photo|text: something another phone app shared in (there is no Share menu here). Otherwise
+    // "nothing": the catch-all's `[]` reads as a shared item with no files.
+    android: typeof location !== 'undefined' && new URLSearchParams(location.search).get('shared')
+      ? createSharedMock(new URLSearchParams(location.search).get('shared') === 'text')
+      : { takeShared: async () => null },
     session, providers, permissions, models, engine, defaults, native, detach, tags, on, theme, firstRun, alerts: createAlertsMock(),
-    artifacts, syncSpaces, sync, project, account, social, appearance, specialists, assistants, linkedAgents, shell,
+    artifacts, chatImport, syncSpaces, sync, project, account, social, appearance, specialists, assistants, linkedAgents, shell,
     // Only the buddy chat view: it draws every dot from main's merged summary; the main window computes its
     // own.
     ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'buddy-chat' ? { attention: { presence: () => {}, getSummary: async () => {
@@ -108,6 +112,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // Pages sharing: every pageshare:* channel answers with sample states (page-share-mock.ts).
     pageShare: createPageShareMock(),
     office: createOfficeMock(activeScenario === 'empty'),
+    usage: createUsageViewMock(activeScenario === 'empty'),
     docComments: createDocCommentsMock(activeScenario === 'empty'),
     // Mirrors main/media/wiring.ts's shapes. Open / View in folder / Save as answer {ok:true}.
     media: {

@@ -5,11 +5,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useComposerRecording } from '../src/renderer/recording/useComposerRecording';
 import { readComposerDraft } from '../src/renderer/components/composer-draft-recovery';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
 const P = '/p/Recordings/Recording 2026-12-13 14.05.09.wav';
 const deleteRecording = vi.fn(async () => ({ ok: true as const }));
 let emit: (c: ArrayBuffer, r: number) => void;
-beforeEach(() => { vi.clearAllMocks(); (window as any).claude = { media: { recordingAvailable: true, deleteRecording, saveRecording: vi.fn(async () => ({ ok: true, path: P, name: 'Recording 2026-12-13 14.05.09.wav', durationSec: 2 })) }, voice: {} }; });
+beforeEach(() => { vi.clearAllMocks(); Object.defineProperty(window, 'localStorage', { value: queueBrowserStorage(), configurable: true }); (window as any).claude = { media: { recordingAvailable: true, deleteRecording, saveRecording: vi.fn(async () => ({ ok: true, path: P, name: 'Recording 2026-12-13 14.05.09.wav', durationSec: 2 })) }, voice: {} }; });
 afterEach(() => { delete (window as any).claude; });
 
 describe('discarding a recording from the message box', () => {
@@ -71,5 +72,35 @@ describe('a recording that ends after the person moved on', () => {
     await vi.waitFor(() => expect(readComposerDraft('composer:s9')?.attachments).toEqual([P]));
     const again = renderHook(() => useComposerRecording({ sessionId: 's9', provider: 'native', addAttachment: vi.fn(), addToDraft: vi.fn(), deps }));
     expect(again.result.current.withWrittenCopies('', [{ path: P, name: 'x', isImage: false }])).toContain('Tidy the sheet.');
+  });
+});
+
+describe('a recording still unsent after a restart', () => {
+  const files = [{ path: P, name: 'x', isImage: false }];
+  const block = '[Written copy of the attached recording: Book the hall.]';
+  const hook = () => renderHook(() => useComposerRecording({ sessionId: 's1', provider: 'native', addAttachment: vi.fn(), addToDraft: vi.fn(), deps: { openMic: (async (c: any) => { emit = c; return { close() {}, finish: async () => {} }; }) as any, transcribe: (async () => ({ ok: true, text: 'Book the hall.' })) as any, now: () => 0 } }));
+  async function record() {
+    const first = hook();
+    await act(async () => { await first.result.current.rec.start(); });
+    for (let i = 0; i < 20; i++) act(() => emit(new Int16Array(1600).fill(3000).buffer as ArrayBuffer, 0.2));
+    await act(async () => { await first.result.current.rec.stop(); });
+    first.unmount();
+    return first;
+  }
+
+  it('is still sent with its written words, once', async () => {
+    await record();
+    const { result } = hook();
+    const sent = result.current.withWrittenCopies('note', files);
+    expect(sent).toBe(`note\n\n${block}`);
+    // A send that came back to the box already holding the line does not gain a second one.
+    expect(result.current.withWrittenCopies(sent, files)).toBe(sent);
+  });
+
+  it('forgets the words when the recording is taken out of the box', async () => {
+    await record();
+    const { result } = hook();
+    act(() => { result.current.discardRecording(P); });
+    expect(result.current.withWrittenCopies('note', files)).toBe('note');
   });
 });

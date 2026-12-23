@@ -15,6 +15,7 @@ function runBootstrap(env: Record<string, string>) {
     order.push(id);
     if (id === 'module') return { enableCompileCache: (dir: string) => order.push(`cache:${dir}`) };
     if (id === './compile-cache-dir') return { compileCacheDir: () => '/cache-dir', saveCompileCache: () => order.push('saved') };
+    if (id === './single-instance') return { claimInstance: () => true };
     return {};
   };
   vm.runInNewContext(compiled, { process: { env }, require: fakeRequire });

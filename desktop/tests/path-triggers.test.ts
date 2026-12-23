@@ -310,6 +310,19 @@ describe('path-scoped rules', () => {
     expect(idx.match('src/-draft.ts').map(h => h.body)).toEqual(['Dashes.']);
   });
 
+  it.each([
+    ['a plain value', 'paths: src/** # sources'],
+    ['a quoted value', 'paths: "src/**"'],
+    ['a list on one line', `paths: ["src/**", 'docs/*.md'] # both`],
+    ['an unquoted list', 'paths: [src/**, docs/*.md]'],
+  ])('reads paths written as %s on the key line', async (_case, front) => {
+    const root = tmpRepo();
+    write(root, '.claude/rules/inline.md', `---\n${front}\n---\nInline.`);
+    const idx = await buildTriggerIndex(root);
+    expect(idx.match('src/deep/a.ts').map(h => h.body)).toEqual(['Inline.']);
+    expect(idx.match('other/a.ts')).toEqual([]);
+  });
+
   it('a repo with no .claude/rules directory is fine', async () => {
     const root = tmpRepo();
     expect((await buildTriggerIndex(root)).match(path.join(root, 'x.ts'))).toEqual([]);

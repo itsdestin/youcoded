@@ -381,7 +381,7 @@ export function bridgeMethods(wire: BridgeWire) {
     claudeCode: {
       status: (opts?: { refresh?: boolean }): Promise<ClaudeAccountStatus> => call('claude-code:status', opts),
       // Installs on the computer, for a phone too. A refusal answers {ok:false}, which REJECT_ON_NOT_OK rejects.
-      install: (): Promise<{ success: boolean; error?: string }> => call('claude-code:install'),
+      install: (): Promise<{ success: boolean; error?: string; offline?: boolean }> => call('claude-code:install'),
     },
     network: {
       check: (): Promise<{ online: boolean }> => call('network:check'),
@@ -561,6 +561,13 @@ export function bridgeMethods(wire: BridgeWire) {
       duplicate: (p: string) => call('office:duplicate', { path: p }),
       forgetRecent: (p: string) => call('office:forget-recent', { path: p }),
     },
+    chatImport: {
+      pick: () => call('chat-import:pick'),
+      // A long history takes minutes; only the computer's own window reaches this.
+      run: (filePath: string, dryRun: boolean) => call('chat-import:run', { filePath, dryRun }),
+      progress: () => call('chat-import:progress'),
+      cancel: () => call('chat-import:cancel'),
+    },
     // A made file is looked up by its media id; the backend resolves the path.
     media: {
       answer: (req: { askId: string; choice: 'approve' | 'allow-chat' | 'decline'; maker?: string; newLimit?: number }) => wire.call('media:answer', req),
@@ -585,6 +592,7 @@ export function bridgeMethods(wire: BridgeWire) {
     chatsearch: {
       resolve: (shortIds: string[]) => call('chatsearch:resolve', { shortIds }),
       read: (req: Req<'chatsearch:read'>) => call('chatsearch:read', req),
+      search: (query: string) => call('chatsearch:search', { query }),
     },
   };
 }

@@ -2105,6 +2105,8 @@ export function installShim(): void {
     },
     // Literal 'project:*' strings are required by the IPC parity test.
     project: shared.project,
+    // Refused on a phone: the file and the folder are the computer's.
+    chatImport: shared.chatImport,
     // The server reads named fields, never positional arguments.
     chatsearch: shared.chatsearch,
     // Voice typing, the PHONE's half. Written unconditionally at this indentation because the contract scan
@@ -2380,6 +2382,12 @@ export function installShim(): void {
       status: () => invoke('openrouter:sign-in-status'),
       signIn: () => invoke('openrouter:sign-in'),
       cancelSignIn: () => invoke('openrouter:cancel-sign-in'),
+    },
+    // Computer only: supported:false keeps the phone's usage chips as they are. Invokes exist for parity.
+    usage: {
+      supported: false,
+      history: () => invoke('usage:history'),
+      accounts: () => invoke('usage:accounts'),
     },
     // A visiting phone may read status; the verbs answer false, as the page opens on the computer.
     antigravity: {

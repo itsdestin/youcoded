@@ -10,7 +10,9 @@ const WATCHED_EXTS = new Set(['.json', '.svg', '.png', '.jpg', '.jpeg', '.webp',
 /** Watches ~/.claude/wecoded-themes/ for changes.
  *  Sends theme:reload to the renderer when a manifest.json or asset changes. */
 export function startThemeWatcher(): () => void {
-  fs.mkdirSync(THEMES_DIR, { recursive: true });
+  // Runs before the app's channels register: a full disk must not leave a window with nothing behind it.
+  try { fs.mkdirSync(THEMES_DIR, { recursive: true }); }
+  catch (err) { console.warn('[theme-watcher] could not create the themes folder:', err); }
 
   // Every window, buddy and tear-offs included, caches themes.
   const notify = (slug: string) => {

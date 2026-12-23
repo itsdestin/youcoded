@@ -1,5 +1,8 @@
 // What Settings → Assistant settings → Connections does, over the registry chats already read. Secrets go in
 // and are never answered back: a view says only whether one is set.
+import path from 'path';
+// @ts-ignore (no types published, as in harness/tools/bash.ts)
+import * as which from 'which';
 import type { McpCheck, McpConnectionView, McpList, McpSaveInput, McpSignInStatus } from '../../../shared/mcp-types';
 import { createConnection, type McpConnectionDeps } from './mcp-client';
 import { redactSecrets, SECRET_NAME, type McpConnectionLike } from './mcp-manager';
@@ -66,6 +69,13 @@ export interface McpConnectionsDeps {
   openExternal: (url: string) => Promise<void>;
   connect?: (server: ResolvedMcpServer, deps: McpConnectionDeps) => CheckedConnection;
   fetch?: typeof fetch;
+}
+
+/** Nothing to run under this name, searching the connection's own program path when it sets one. */
+export function notOnPath(command: string, env?: Record<string, string>): boolean {
+  if (!path.isAbsolute(command) && /[\\/]/.test(command)) return false; // relative to a folder we don't know
+  const own = Object.entries(env ?? {}).find(([name]) => name.toUpperCase() === 'PATH')?.[1];
+  return !(which as any).sync(command, { nothrow: true, path: own });
 }
 
 export class McpConnections {
@@ -270,7 +280,9 @@ export class McpConnections {
       const t = server.transport;
       const code = conn.lastCode;
       if (t.type === 'stdio') {
-        if (code === 'ENOENT') return failed(`Couldn't find the program "${t.command}" on this computer.`, details);
+        // Windows starts programs through its command shell, so a missing one does not come back as ENOENT.
+        const notThere = code === 'ENOENT' || (process.platform === 'win32' && notOnPath(t.command, server.env));
+        if (notThere) return failed(`Couldn't find the program "${t.command}" on this computer.`, details);
         if (code === 'timeout') return failed("The program didn't answer in time.");
         return failed("The program started but didn't connect.", details);
       }

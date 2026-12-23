@@ -8,6 +8,9 @@ import https from 'https';
 import { log } from './logger';
 import { withoutInheritedSession } from './inherited-session-env';
 import { sha256Hex } from './file-digest';
+import { gitWouldOpenInstallWindow, noGitError } from './git/mac-git-stub';
+import { findAdminProgram, PKEXEC } from './admin-program';
+import { checkInternet } from './network-check';
 
 // Strips ANSI escapes so the login URL regex survives the CLI's styled PTY output.
 function stripAnsi(s: string): string {
@@ -29,14 +32,20 @@ export function shouldUseShell(cmd: string, platform: NodeJS.Platform): boolean 
   return platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
 }
 
-function runCommand(
+/** cmd.exe splits an unquoted path at its spaces, so a shelled command is quoted. */
+export function commandForExec(cmd: string, platform: NodeJS.Platform): { file: string; shell: boolean } {
+  const shell = shouldUseShell(cmd, platform);
+  return { file: shell ? `"${cmd}"` : cmd, shell };
+}
+
+export function runCommand(
   cmd: string,
   args: string[] = [],
   opts: ExecFileOptions = {},
 ): Promise<{ stdout: string; stderr: string }> {
-  const needsShell = shouldUseShell(cmd, process.platform);
+  const { file, shell } = commandForExec(cmd, process.platform);
   // We never pass `encoding: 'buffer'`, so stdout/stderr are strings.
-  return execFileAsync(cmd, args, { ...opts, shell: needsShell }) as Promise<{
+  return execFileAsync(file, args, { ...opts, shell }) as Promise<{
     stdout: string;
     stderr: string;
   }>;
@@ -185,7 +194,7 @@ async function installPortableGit(): Promise<void> {
   applyWindowsUserToolsToEnv();
 }
 
-/** First match wins; `test` is the binary whose presence picks the row. */
+/** First match wins; `test` is the program that picks the row, run by that full path (admin-program.ts). */
 const LINUX_GIT_INSTALLERS: ReadonlyArray<{ test: string; args: string[]; manual: string }> = [
   // WHY the lock timeout: a new Ubuntu runs its own updates at first boot and would fail this at once.
   { test: '/usr/bin/apt-get', args: ['apt-get', 'install', '-y', '-o', 'DPkg::Lock::Timeout=120', 'git'], manual: 'sudo apt install git' },
@@ -203,14 +212,15 @@ async function installGitLinux(): Promise<string | null> {
     '  Fedora / RHEL:    sudo dnf install git\n' +
     '  Arch:             sudo pacman -S git';
   let spec: (typeof LINUX_GIT_INSTALLERS)[number] | undefined;
+  let program: string | null = null;
   for (const s of LINUX_GIT_INSTALLERS) {
-    if (await pathExists(s.test)) { spec = s; break; }
+    program = await findAdminProgram([s.test]);
+    if (program) { spec = s; break; }
   }
-  const pkexec = '/usr/bin/pkexec';
-  if (!spec || !(await pathExists(pkexec))) return manualAll;
+  if (!spec || !program || !(await pathExists(PKEXEC))) return manualAll;
   try {
     // Ten minutes: a person has to answer the password dialog.
-    await runCommand(pkexec, spec.args, { timeout: 600_000 });
+    await runCommand(PKEXEC, [program, ...spec.args.slice(1)], { timeout: 600_000 });
     return null;
   } catch (err) {
     // 126 = dialog dismissed or refused; anything else = the install failed.
@@ -227,12 +237,13 @@ function userLocalNodeBinDir(): string {
   return path.join(userLocalNodeDir(), 'bin');
 }
 
+/** Puts `dir` FIRST, moving it if it is already listed: a PATH rebuilt from the registry can leave an older
+ *  system Node ahead of the one just installed. */
 function prependToProcessPath(dir: string): void {
   const sep = process.platform === 'win32' ? ';' : ':';
   const current = process.env.PATH ?? '';
-  if (!current.split(sep).includes(dir)) {
-    process.env.PATH = `${dir}${sep}${current}`;
-  }
+  const rest = current.split(sep).filter((entry) => entry !== dir);
+  process.env.PATH = [dir, ...rest].join(sep);
 }
 
 /** Idempotently appends a PATH line to shell profiles for future shells. Best-effort per file. */
@@ -310,6 +321,21 @@ function resolveClaudeCommand(): string {
   if (onPath !== 'claude') return onPath;
   const installed = claudeInstallPath();
   return fs.existsSync(installed) ? installed : onPath;
+}
+
+/** A look at PATH and the install folder only, cheap enough for every chat start. With nothing to search PATH with,
+ *  it cannot say "missing". */
+function claudeCommandPresent(): boolean {
+  return !!claudeBox() || !whichSync || resolveClaudeCommand() !== 'claude';
+}
+
+/** For a chat about to start: installs Claude Code if it is missing. null, else the sentence to show. */
+export async function claudeRefusal(present: () => boolean = claudeCommandPresent, install: typeof installClaude = installClaude, online: () => Promise<boolean> = checkInternet): Promise<string | null> {
+  if (present()) return null;
+  // Said first: offline, the reason is not something Settings would explain any better.
+  if (!(await online())) return "Claude Code isn't installed and there's no internet connection. Connect, then try again.";
+  if ((await install()).success) return null;
+  return "Claude Code couldn't be installed. Install it from Settings to see why.";
 }
 
 /** Where the bootstrap downloads the binary before installing. */
@@ -539,6 +565,7 @@ export async function detectNode(): Promise<DetectionResult> {
 
 export async function detectGit(): Promise<DetectionResult> {
   try {
+    if (await gitWouldOpenInstallWindow()) throw noGitError();
     const gitPath = resolveCommand('git');
     const { stdout } = await runCommand(gitPath, ['--version']);
     const version = stdout.trim();
@@ -790,7 +817,15 @@ export async function nodeRefusal(purpose: string): Promise<string | null> {
   return node.success ? null : `Node.js is needed ${purpose} and couldn't be installed: ${node.error}`;
 }
 
-export async function installGit(): Promise<{ success: boolean; error?: string }> {
+let gitInstall: Promise<{ success: boolean; error?: string }> | null = null;
+
+// One at a time: setup and an Install press share a running install instead of opening a second window.
+export function installGit(): Promise<{ success: boolean; error?: string }> {
+  gitInstall ??= installGitNow().finally(() => { gitInstall = null; });
+  return gitInstall;
+}
+
+async function installGitNow(): Promise<{ success: boolean; error?: string }> {
   try {
     log('INFO', 'prereq', 'Installing Git...');
 
@@ -1050,11 +1085,15 @@ async function runClaudeInstall(): Promise<{ success: boolean; error?: string }>
     refreshPath();
     const check = await detectClaude();
     if (!check.installed) {
-      // The binary is not at the native path either; a restart picks up whatever PATH it wrote.
+      // detectClaude already tried the installer's full path, so this is never a PATH problem: the file is missing,
+      // or it is there and fails to run (blocked, or built for another processor).
+      log('ERROR', 'prereq', 'Claude Code installed but did not run', { error: check.error });
+      const there = await fs.promises.access(claudeInstallPath()).then(() => true, () => false);
       return {
         success: false,
-        error:
-          'Claude Code installed but is not on this app\'s PATH yet. Quit and reopen YouCoded — the new PATH entry will be picked up on next launch.',
+        error: there
+          ? `Claude Code was installed but would not start: ${check.error}`
+          : 'The installer finished, but Claude Code is not there. Click Try again.',
       };
     }
 

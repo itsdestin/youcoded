@@ -17,9 +17,9 @@ import midnightJson from '../themes/builtin/midnight.json';
 import cremeJson from '../themes/builtin/creme.json';
 import youcodedJson from '../themes/builtin/youcoded.json';
 import youcodedNightJson from '../themes/builtin/youcoded-night.json';
-import youcodedWall from '../themes/builtin/assets/youcoded-wallpaper.jpg';
+import youcodedWall from '../themes/builtin/assets/youcoded-wallpaper.webp';
 import youcodedWallTerminal from '../themes/builtin/assets/youcoded-wallpaper-terminal.webp';
-import youcodedNightWall from '../themes/builtin/assets/youcoded-night-wallpaper.jpg';
+import youcodedNightWall from '../themes/builtin/assets/youcoded-night-wallpaper.webp';
 import youcodedNightWallTerminal from '../themes/builtin/assets/youcoded-night-wallpaper-terminal.webp';
 
 import ycRig from '../themes/builtin/assets/youcoded-mascot-rig.svg?raw';
@@ -108,6 +108,9 @@ export function parseContextDisplay(raw: string | null | undefined): ContextDisp
 
 /** Live preview slug for /theme-builder: switches on write, reverts on delete. */
 const PREVIEW_SLUG = '_preview';
+// Set when another theme is picked while a preview folder exists, so an abandoned build stops taking over each
+// launch. The preview's next change clears it.
+const PREVIEW_DISMISSED_KEY = 'youcoded-preview-dismissed';
 
 interface ThemeContextValue {
   theme: string;
@@ -361,6 +364,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
   useEffect(() => () => { selectionGeneration.current++; }, []);
+  // Installed themes whose file could not be read or checked: still installed, so not a reason to change the choice.
+  const unreadable = useRef(new Set<string>());
   // While a reconnect refresh runs, nothing it does is saved as the user's choice.
   const reconnectRefreshing = useRef(false);
 
@@ -375,7 +380,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!userThemesLoaded) return;
     // allThemesInternal, or a _preview activation would count as uninstalled.
-    if (!allThemesInternal.find(t => t.slug === activeSlug)) {
+    // A broken file draws the built-in look (activeThemeRaw) without overwriting the choice.
+    if (!allThemesInternal.find(t => t.slug === activeSlug) && !unreadable.current.has(activeSlug)) {
       // An existing install falls back to Midnight.
       setActiveSlug(installDefault);
       try { localStorage.setItem(STORAGE_KEY, installDefault); } catch {}
@@ -405,6 +411,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         }
       }
       if (!alive.current) return;
+      unreadable.current = new Set(failed);
       // On a reconnect refresh, a theme whose read failed keeps its old definition (and a builder
       // preview stays), or the uninstall fallback would fire.
       if (opts?.keepOnFailure) {
@@ -551,7 +558,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!userThemesLoaded) return;
     if (activeSlug === PREVIEW_SLUG) return; // shouldn't be stored, but guard
-    if (!userThemes.some(t => t.slug === PREVIEW_SLUG)) return;
+    if (!userThemes.some(t => t.slug === PREVIEW_SLUG) || getStored(PREVIEW_DISMISSED_KEY, '') === '1') return;
     setPrePreviewSlug(p => p ?? activeSlug);
     setActiveSlug(PREVIEW_SLUG);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -581,9 +588,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           });
 
           if (slug === PREVIEW_SLUG) {
+            try { localStorage.removeItem(PREVIEW_DISMISSED_KEY); } catch {}
             // Auto-switch to preview theme, remembering previous
             setActiveSlug(prev => {
-              setPrePreviewSlug(p => p ?? prev); // only if not already previewing
+              // Each takeover: a theme picked since the last preview is the one to return to.
+              if (prev !== PREVIEW_SLUG) setPrePreviewSlug(prev);
               return slug;
             });
           } else {
@@ -597,7 +606,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         } catch (e) {
           console.warn(`[ThemeProvider] Hot-reload failed for "${slug}":`, e);
         }
-      }).catch(() => {
+      }).catch(async () => {
         // Read failed: the theme was likely deleted.
         if (slug === PREVIEW_SLUG) {
           // Preview removed: revert.
@@ -610,7 +619,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
             persistAppearance({ theme: revert });
             return revert;
           });
+          return;
         }
+        // Only when the folder is really gone: a half-written file stays listed and is kept. The fallback
+        // above then runs if it was the active theme. Every window hears this, not just the one that removed it.
+        const slugs: string[] | null = await Promise.resolve(claude.theme.list?.()).catch((e: unknown) => {
+          console.warn(`[ThemeProvider] Could not check whether "${slug}" was removed:`, e);
+          return null;
+        });
+        if (!slugs || slugs.includes(slug)) return;
+        unreadable.current.delete(slug);
+        setUserThemes(prev => prev.filter(t => t.slug !== slug));
       });
     });
     return cleanup;
@@ -656,7 +675,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     selectionGeneration.current++;
     setActiveSlug(slug);
     try { localStorage.setItem(STORAGE_KEY, slug); } catch {}
-    if (slug !== PREVIEW_SLUG) persistAppearance({ theme: slug });
+    if (slug !== PREVIEW_SLUG) {
+      if (themesRef.current.some(t => t.slug === PREVIEW_SLUG)) {
+        try { localStorage.setItem(PREVIEW_DISMISSED_KEY, '1'); } catch {}
+      }
+      persistAppearance({ theme: slug });
+    }
   }, []);
 
   const setCycleList = useCallback((list: string[]) => {

@@ -4,11 +4,11 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useRecorder, type RecordingProblem, type RecorderDeps, type SavedRecording } from './useRecorder';
 import { deliveryFor, writtenCopyBlock } from './copy';
 import { addToStoredDraft } from '../components/composer-draft-recovery';
+import { readWrittenCopy, keepWrittenCopy, forgetWrittenCopy } from './written-copies';
 
 interface Attachment { path: string; name: string; isImage: boolean }
 
 // Outside the hook: a message box can go away and come back while its recording is still waiting in the draft.
-const copies = new Map<string, string>();
 // The files a recorder here just made: only these are deleted when taken out of the message box (never a file the person attached themselves).
 const made = new Set<string>();
 
@@ -43,7 +43,7 @@ export function useComposerRecording(o: {
   const live = useRef(o); live.current = o;
   const onAttach = useCallback((r: SavedRecording, where: string) => {
     made.add(r.path);
-    if (r.writtenCopy) copies.set(r.path, r.writtenCopy);
+    if (r.writtenCopy) keepWrittenCopy(r.path, r.writtenCopy);
     if (!mounted.current) addToStoredDraft(where, { text: '', attachments: [r.path] });
     else if (where !== live.current.sessionId) live.current.addToDraft(where, r.path);
     else live.current.addAttachment({ path: r.path, name: r.name, isImage: false });
@@ -52,13 +52,14 @@ export function useComposerRecording(o: {
   const rec = useRecorder({ sessionId: o.sessionId, delivery, onAttach, onProblem, deps: o.deps, blocked: o.blocked });
   /** A recording taken out of the message box before it was sent: its file goes too. */
   const discardRecording = useCallback((path: string) => {
+    forgetWrittenCopy(path);
     if (!made.delete(path)) return;
-    copies.delete(path);
     void (window as any).claude?.media?.deleteRecording?.(live.current.sessionId, path)?.catch?.(() => {}); // benign: deleting an unused recording file; a leftover is harmless
   }, []);
   /** The message with the written copy of every attached recording after it (only for the chats that are not sent the sound itself). */
   const withWrittenCopies = useCallback((text: string, files: readonly Attachment[]): string => {
-    const blocks = files.map((f) => copies.get(f.path)).filter((w): w is string => !!w).map(writtenCopyBlock);
+    // WHY the includes: a message handed back to the box after a failed send already holds its line.
+    const blocks = files.map((f) => readWrittenCopy(f.path)).filter((w): w is string => !!w).map(writtenCopyBlock).filter((b) => !text.includes(b));
     return blocks.length ? `${text.replace(/\s+$/, '')}${text.trim() ? '\n\n' : ''}${blocks.join('\n\n')}` : text;
   }, []);
   return { rec, withWrittenCopies, discardRecording };

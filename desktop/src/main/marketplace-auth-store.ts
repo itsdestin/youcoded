@@ -1,7 +1,9 @@
 // The marketplace token stays in the main process: never sent to the renderer, never logged.
 
-import fs from 'fs';
 import path from 'path';
+import { atomicWriteSync } from './atomic-write';
+import { log } from './logger';
+import { readStoreFile } from './store-file';
 
 export interface MarketplaceUser {
   id: string;         // github:<id>
@@ -56,24 +58,24 @@ class FsStoreBacking implements Backing {
 
   private load(): void {
     if (this.loaded) return;
-    this.loaded = true;
     try {
-      const raw = fs.readFileSync(this.filePath, 'utf8');
-      this.data = JSON.parse(raw);
-    } catch {
-      // Missing or corrupt: start empty.
-      this.data = {};
+      // Missing = empty; damaged = a private copy is kept first; unreadable right now = throws.
+      this.data = readStoreFile<Record<string, unknown>>(this.filePath) ?? {};
+      this.loaded = true;
+    } catch (err) {
+      // Not loaded, so the next read tries again instead of signing the person out for good.
+      log('WARN', 'auth', 'could not read the saved sign-in, leaving it as it is', { error: String(err) });
     }
   }
 
+  private loadToChange(): void {
+    this.load();
+    if (!this.loaded) throw new Error('The saved sign-in could not be read, so it was not changed.');
+  }
+
   private save(): void {
-    const dir = path.dirname(this.filePath);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    // pid-suffixed: two processes must not share a temp file.
-    const tmp = `${this.filePath}.${process.pid}.tmp`;
-    // 0o600: holds a bearer token. rename keeps the mode.
-    fs.writeFileSync(tmp, JSON.stringify(this.data), { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmp, this.filePath);
+    // 0o600: holds a bearer token.
+    atomicWriteSync(this.filePath, JSON.stringify(this.data), { mode: 0o600 });
   }
 
   get<T>(key: string): T | undefined {
@@ -82,20 +84,20 @@ class FsStoreBacking implements Backing {
   }
 
   set<T>(key: string, value: T): void {
-    this.load();
+    this.loadToChange();
     this.data[key] = value;
     this.save();
   }
 
   delete(key: string): void {
-    this.load();
+    this.loadToChange();
     delete this.data[key];
     this.save();
   }
 
   clearAll(): void {
-    this.load();
-    this.data = {};
+    this.data = {}; // signing out means to replace whatever is there
+    this.loaded = true;
     this.save();
   }
 }

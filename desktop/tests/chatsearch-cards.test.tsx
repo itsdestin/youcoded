@@ -109,3 +109,23 @@ describe('ChatsearchShowCard', () => {
     expect(screen.getByRole('button', { name: /Resume/ })).toBeTruthy();
   });
 });
+
+describe('managing a chat from its search result', () => {
+  it('opens Session details from the row and saves a tag, note and complete through the Resume writers', async () => {
+    const session = {
+      getMeta: vi.fn().mockResolvedValue({ tags: [], note: '', flags: {} }),
+      setFlag: vi.fn().mockResolvedValue({ ok: true }), setTag: vi.fn(), setNote: vi.fn(),
+    };
+    Object.assign((window as any).claude, { session });
+    (window as any).claude.chatsearch.resolve.mockResolvedValue({ ok: true, results: [ok()] });
+    render(<ChatsearchFindCard shortIds={['a3f2']} />);
+    await screen.findByText('Permission ask timeout');
+    // Nothing is read until it is asked for.
+    expect(session.getMeta).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Organize Permission ask timeout' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Mark complete' }));
+    await waitFor(() => expect(session.setFlag).toHaveBeenCalledWith('a3f2aaaa-0000-4000-8000-000000000000', 'complete', true));
+    expect(screen.getByText(/^Last active /)).toBeTruthy();
+    expect(screen.getByText('Add a note')).toBeTruthy();
+  });
+});

@@ -28,7 +28,7 @@ import { RemoteServer } from './remote-server';
 import { TranscriptWatcher } from './transcript-watcher';
 import { createStatusFeed } from './status-feed';
 import { createWindowDelivery } from './window-delivery';
-import { createKeepAwake } from './keep-awake';
+import { createKeepAwake, resumeKeepAwake } from './keep-awake';
 import { createClaudeTopicWatch } from './claude-topic-watch';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
 // The first-party harness: providers and keys, the model catalog, and the live sessions it owns and persists.
@@ -37,6 +37,7 @@ import { bindAppearance, settleThemeDefault } from './ipc/appearance';
 import { bindWindow } from './ipc/window';
 import { bindShell } from './ipc/shell';
 import { bindApp } from './ipc/app';
+import { bindDev } from './ipc/dev';
 import { bindUi } from './ipc/ui';
 import { bindIntegrations } from './ipc/integrations';
 import { bindBuddy } from './ipc/buddy';
@@ -86,7 +87,7 @@ import { getGithubClient } from './github-client';
 import { log } from './logger';
 import { attachStartupDialogLog } from './startup-dialog-log';
 // Analytics opt-out, the saved-folder store, and the description length cap shared with the synced project registry.
-import { setPermissionOverridesSink } from './prefs-service';
+import { setPermissionOverridesSink, readDefaults } from './prefs-service';
 import { withResumeModel } from './conversations/resume-model';
 import type { SessionInfo } from '../shared/types';
 import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/session-capabilities';
@@ -328,7 +329,9 @@ export function registerIpcHandlers(
 
   // Forwarded on nextTick so SESSION_CREATE can run assignSession first; otherwise a session made in window 2 lands
   // in window 1. assignSession must stay before the handler's first await (ipc-handlers-create-ownership.test.ts).
+  const startedIn = new Map<string, string>(); // each chat's folder, for the exit below: the record is gone by then
   sessionManager.on('session-created', (info) => {
+    startedIn.set(info.id, info.cwd);
     // Synchronous, so the record exists before any of the session's events.
     runtime.records.begin(info.id);
     if (isClaudeCode(info.provider)) runtime.records.expectStopList(info.id);
@@ -394,6 +397,8 @@ export function registerIpcHandlers(
       if (refusal) throw new Error(refusal);
       checkWindow();
     }
+    // A resume, or a quick New conversation, never passes the model picker's "Claude Code not installed" row.
+    if (providerOrLegacyClaude(opts.provider) === 'claude') { await sessionManager.ensureClaudeCode?.(); checkWindow(); }
     // Snapshot BEFORE spawn (a fallback page can otherwise include new turns); then a resume naming no model reopens on the conversation's own, for every screen and both doors (resume-model.ts).
     const resumeBoundary = opts.provider === 'claude' && opts.resumeSessionId
       ? snapshotResumeBoundary(opts.cwd, opts.resumeSessionId) : null;
@@ -443,13 +448,15 @@ export function registerIpcHandlers(
     // Antigravity chats have no PTY worker either: start `agy acp` through AgyManager now that createSession minted the SessionInfo.
     // A resume re-attaches through AgyManager.resume (saved header -> session/resume -> session/load -> re-seed); a fresh chat creates.
     if (info.provider === 'antigravity') {
+      // A page chat's note: Antigravity takes it as instructions when it makes a conversation.
+      const told = prepared.page ? { instructions: prepared.page.note } : {};
       try {
         // WHY announced before the first event: noteTranscriptEvent needs the cwd to build the record's project and transcript path.
         if (opts.resumeSessionId) {
           // An effort level picked on an unopened chat applies as it reopens.
-          const resumed = await runtime.agy.resume(info.id, { ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}) });
+          const resumed = await runtime.agy.resume(info.id, { ...told, ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}) });
           info.cwd = resumed.cwd; // the saved chat's own folder wins over whatever the Resume row passed
-        } else await runtime.agy.create(info.id, { cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
+        } else await runtime.agy.create(info.id, { ...told, cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
         noteSessionStarted(info.id, info.cwd, 'antigravity');
         sessionIdMap.set(info.id, info.id);
         runtime.records.followOwnTasks(info.id);
@@ -630,6 +637,18 @@ export function registerIpcHandlers(
     return started ? result : { ...result, reused: true as const };
   };
 
+  // Chats whose program ended with an error: still on screen, and theirs to close.
+  const crashedChats = new Set<string>();
+  // An ended chat keeps the id it is saved under, for what is still set on its leftover tab. null = it ended before
+  // it had one, and saving under the screen's own id would seed a junk record that syncs to every device.
+  const endedChats = new Map<string, string | null>();
+  const storeIdOf = (sessionId: string): string | null => {
+    const live = sessionIdMap.get(sessionId);
+    if (live) return live;
+    const ended = endedChats.get(sessionId);
+    return ended === undefined ? sessionId : ended;
+  };
+
   // The teardown behind session:destroy (table entry, main/ipc/session.ts): the computer's windows AND a
   // phone run this one body, so a phone's close also releases the hold and forgets it for Welcome back.
   const destroySession = async (sessionId: string): Promise<boolean> => {
@@ -667,6 +686,9 @@ export function registerIpcHandlers(
       windowRegistry?.endSession(sessionId); // the session is over: windows' AND phones' interest ends (R5-3)
       // Only this path means "the person closed it": exit and quit also destroy, and must keep it for Welcome back.
       untrackWelcomeBack(sessionId);
+    } else if (crashedChats.delete(sessionId)) {
+      // Closing a chat that already crashed: the person is done with it.
+      untrackWelcomeBack(sessionId);
     }
     return result;
   };
@@ -691,8 +713,7 @@ export function registerIpcHandlers(
 
   bindRemoteAdmin({ config: remoteConfig, server: remoteServer, applyKeepAwake });
   if (remoteConfig) {
-    // Apply saved keep-awake on startup
-    if (remoteConfig.keepAwakeHours > 0) applyKeepAwake(remoteConfig.keepAwakeHours);
+    resumeKeepAwake(remoteConfig, applyKeepAwake);
     // remote:rehydrate is connection housekeeping: the phone's answer is in remote-server.ts, and a window is the copy.
     ipcMain.handle(IPC.REMOTE_REHYDRATE, async () => ({ ok: false, code: 'not-remote' }));
 
@@ -733,7 +754,14 @@ export function registerIpcHandlers(
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
   sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
     void claudeQueues?.forget(sessionId).catch(error => log('WARN','ClaudeQueue','Queue close failed',{error:String(error)}));
-    sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode]);
+    // WHY the ids ride along on a crash: the screen keeps that chat and offers Resume, and only this process knows its
+    // conversation (a later listener drops it).
+    const conversation = sessionIdMap.get(sessionId);
+    const projectPath = startedIn.get(sessionId);
+    startedIn.delete(sessionId);
+    if (exitCode !== 0) crashedChats.add(sessionId);
+    const resume = exitCode !== 0 && conversation && projectPath ? [{ claudeSessionId: conversation, projectSlug: ccProjectSlug(projectPath), projectPath }] : [];
+    sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode, ...resume]);
     limitResume.forget(sessionId); // a closed chat cancels its wait
     // Before the record goes, so withdrawing the media card publishes its clear.
     mediaSupport.asks.clearChat(sessionId, 'exit');
@@ -950,6 +978,20 @@ export function registerIpcHandlers(
     leaseWiring.setHolderTakeover((sid, from, transferNonce) => { void holderTakeover(sid, from, transferNonce); });
   }
 
+  // Ticket rewording without Claude Code: the default model, else an open chat's, else the one that names chats.
+  // Never a provider the person has not picked for something; `onlyDefault` stops at the first of the three.
+  bindDev({
+    ownModel: async (prompt, onlyDefault) => {
+      const start = (await readDefaults()).startModel;
+      // Only a default from the person's own providers carries one; only the app's own chats have a binding.
+      const chosen = start && 'providerId' in start ? { providerId: start.providerId, modelId: start.modelId } : null;
+      const binding = chosen ?? (onlyDefault ? null
+        : sessionManager.listSessions().map((s) => runtime.nativeHost.getBinding(s.id)).reverse().find((b) => !!b)
+          ?? runtime.namingSettings.read().model);
+      return binding ? runtime.generateOnce(binding, prompt, 30_000) : null;
+    },
+  });
+
   // A window reports its sessions' attention state and presence.
   bindApp({
     presence: (door, id, said) => {
@@ -1063,10 +1105,13 @@ export function registerIpcHandlers(
   void runtime.agy.sweepToolFiles();
   runtime.agy.bindPublishers({
     transcript: (sessionId, event) => {
+      notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
+      noteAutomationProposal(event);
       publish(sessionId, IPC.TRANSCRIPT_EVENT, event);
       // WHY the conversation record is fed from this one line, like native's: it is what makes the chat a Conversation Store row (Resume list,
       // search metadata, sync). The desktop id IS the record id (identity-mapped, like native), so no id lookup is needed.
       noteTranscriptEvent(sessionId, event, 'antigravity');
+      void runtime.usage?.noteSpent(event, { modelId: 'Antigravity', providerType: 'antigravity' });
       // Welcome back: a chat with a message in it comes back after "Resume on Next Launch". Its own id is the conversation id (identity-mapped).
       if (event.type === 'user-message') trackWelcomeBack(sessionId, sessionId, 'antigravity');
       // The "Conversation cleared" line comes from the computer's record on every screen, exactly as for the built-in assistant above.
@@ -1273,6 +1318,7 @@ export function registerIpcHandlers(
       }
       lastModelSeen.delete(claudeId);
     }
+    if (claudeId || !endedChats.has(sessionId)) endedChats.set(sessionId, claudeId ?? null);
     sessionIdMap.delete(sessionId);
     admittedResumes.delete(sessionId);
     awaitingFirstResumeHook.delete(sessionId);
@@ -1292,7 +1338,7 @@ export function registerIpcHandlers(
   // session:menu-lock / :set-flag / :set-tag are table entries (main/ipc/session.ts).
 
   const naming = createSessionNamingOps({
-    runtime, sessionIdMap,
+    runtime, storeIdOf,
     onRenamed: (desktopId, name) => {
       sendForSession(desktopId, IPC.SESSION_RENAMED, [desktopId, name]);
       broadcastRename(desktopId, name);
@@ -1366,6 +1412,7 @@ export function registerIpcHandlers(
     localFallbackDir: () => app.getPath('userData'),
     noteOwnWrite,
     automationsForDeletedPage: (pageId, del) => automationsService.pageDeleted(pageId, del),
+    automationsListed: true,
     // Approvals and key POINTERS live beside the model-provider keys in userData, never a sync space (a key is machine-bound ciphertext).
     // officeListed: the built-in Office page is listed and pinnable only where the add-on is installed (pages-store.ts).
     // A page's files (pages-finish step 2): this computer's Open / Save / Choose folder windows and its bin.
@@ -1449,7 +1496,7 @@ export function registerIpcHandlers(
     sessionManager, sessionIdMap, nativeHost, stampProviderTypes, windowRegistry, welcomeBackStore,
     createSession: (sender, opts) => createSession(sender ? { sender } : null, opts),
     queueAction: claudeQueues ? (id,action) => claudeQueues!.action(id,action) : undefined,
-    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, publish, liveFacts, screens, limitResume, handStatusTo: statusFeed.handTo,
+    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, storeIdOf, publish, liveFacts, screens, limitResume, handStatusTo: statusFeed.handTo,
     naming,
   });
   // Last, so a table entry can never shadow a hand-written handler (Electron throws on a second one at startup).

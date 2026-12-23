@@ -15,6 +15,7 @@ import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/s
 import type { ModelBinding } from '../shared/provider-types';
 import { EventEmitter } from 'events';
 import { log } from './logger';
+import { ownScopePrefix } from './own-scope';
 import { withoutInheritedSession } from './inherited-session-env';
 import { SessionCleanup, type CleanupFn } from './session-cleanup';
 import { NEW_SESSION } from '../shared/session-title';
@@ -268,6 +269,13 @@ export class SessionManager extends EventEmitter {
   /** Read the folder's default permission mode before a start (claude-start-mode.ts). Never throws. */
   async primeStartMode(cwd: string | undefined): Promise<void> { await Promise.all([refreshProjectDefaultMode(cwd), refreshUserSystemPrompt()]); }
 
+  /** Before a Claude Code chat: install it if missing, or throw the sentence to show. */
+  async ensureClaudeCode(): Promise<void> {
+    const { claudeRefusal } = await import('./prerequisite-installer'); // loaded here: the installer is heavy and rarely needed
+    const refusal = await claudeRefusal();
+    if (refusal) throw new Error(refusal);
+  }
+
   createSession(opts: CreateSessionOpts): SessionInfo {
     // Every door mints sessions here, some with no name, and an undefined name crashes the header.
     if (typeof opts.name !== 'string' || opts.name.trim() === '') opts = { ...opts, name: NEW_SESSION };
@@ -277,8 +285,13 @@ export class SessionManager extends EventEmitter {
     if (!PROVIDER_CAPS[provider].launchable) {
       throw new Error(`SessionManager: the ${provider} provider cannot start a session yet.`);
     }
-    // Resolve CWD: fall back to home directory if empty or nonexistent.
+    // Resolve CWD: fall back to home directory if empty (or, on a resume or a terminal, nonexistent).
     const cwdExists = !!opts.cwd && fs.existsSync(opts.cwd);
+    // A NEW chat must not: the assistant would work in the whole home folder, without the project's files or instructions, possibly with
+    // Skip permissions on. A resume still falls back, because the built-in assistant locates the real folder afterwards (ipc-handlers.ts).
+    if (!cwdExists && opts.cwd && !opts.resumeSessionId && provider !== 'shell') {
+      throw new Error(`That folder is no longer there: ${opts.cwd}`);
+    }
     // A resume with a missing cwd falls back to $HOME and runs in the wrong project: log it.
     if (!cwdExists && opts.cwd && opts.resumeSessionId) {
       log('WARN', 'SessionManager', 'resume cwd does not exist — falling back to home; resume may open the wrong project', {
@@ -367,11 +380,6 @@ export class SessionManager extends EventEmitter {
       if (opts.model) {
         args.push('--model', opts.model);
       }
-      // The page's opening note (pages-finish step 3): instructions, not a message, so the chat starts empty.
-      // CC-coupled (docs/cc-dependencies.md): `--append-system-prompt <text>`.
-      if (opts.appendSystemPrompt) {
-        args.push('--append-system-prompt', opts.appendSystemPrompt);
-      }
       // Short name: socket paths cap near 108 chars. Not in the box, which cannot see the phone's temp folder.
       if (this.controlOptions.claudeMessagingSocketDir && !box) {
         args.push('--messaging-socket-path', path.join(this.controlOptions.claudeMessagingSocketDir, `ccmsg-${id.slice(0, 8)}.sock`));
@@ -384,8 +392,10 @@ export class SessionManager extends EventEmitter {
       if (mediaRelay) { mcpConfigPaths.push(mediaRelay.configPath); allowedToolNames.push(...mediaRelay.allowedTools); }
       // Not in the box: these helpers need this backend's Node and a local socket. The prompt goes only
       // with the tool it names.
-      // One flag for both: a repeated one replaces the earlier.
-      const appended = appendedSystemPrompt(box ? undefined : appendPrompt);
+      // The page's opening note (pages-finish step 3) travels in the SAME flag: Claude Code keeps only the LAST
+      // --append-system-prompt, so a second one silently dropped the note (measured on 2.1.356).
+      // CC-coupled (docs/cc-dependencies.md). Instructions, not a message, so the chat starts empty.
+      const appended = appendedSystemPrompt(opts.appendSystemPrompt, box ? undefined : appendPrompt);
       if (appended) args.push('--append-system-prompt', appended);
       if (mcpConfigPaths.length && !box) args.push('--mcp-config', ...mcpConfigPaths);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);
@@ -571,6 +581,7 @@ export class SessionManager extends EventEmitter {
           cwd: resolvedCwd, ...spawnSize,
           // Shells get neither hook identity nor a mod-control secret.
           sessionId: isShell ? '' : id, pipeName: isShell ? '' : this.pipeName,
+          scope: ownScopePrefix(),
           ...(attachment ? { controlEnv: attachment.env } : {}),
         });
         // From here a live terminal can start even before 'spawned' returns.

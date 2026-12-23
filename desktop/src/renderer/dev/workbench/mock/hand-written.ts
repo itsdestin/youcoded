@@ -62,7 +62,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'dev.logTail', 'dev.summarizeIssue', 'dev.submitIssue',
   'dev.setupWorkspace', 'dev.setupStatus', 'dev.clearSetupStatus',
   'shell.openPath',
-  'chatsearch.resolve', 'chatsearch.read',
+  'chatsearch.resolve', 'chatsearch.read', 'chatsearch.search',
   'defaults.get', 'defaults.set', 'detach.openDetached',
   'tags.list', 'tags.create', 'tags.update', 'tags.delete',
   'on.sessionCreated', 'on.sessionDestroyed', 'on.sessionRenamed',
@@ -121,6 +121,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'integrations.list', 'integrations.status', 'integrations.install', 'integrations.connect', 'integrations.uninstall',
   // The workbench's own seeding (mock-only.ts lists it): no real bridge has it.
   'on.seedChat',
+  'usage.history', 'usage.accounts',
   // The status-bar scenarios need status:data and modes.get for the usage, cost and fast-mode chips.
   'on.statusData', 'modes.get', 'modes.set',
   // ?remote= / ?lease= switches.
