@@ -171,6 +171,7 @@ export function PhoneSessionDetails({ id, name, onClose }: { id: string; name: s
       <Dialog noScreen="phone menu design option; the same popup as chat/tags" open onClose={onClose} title="Session details" size="panel">
         <SessionDetails
           name={shownName}
+          chat={{ sessionId: id }}
           onRename={() => setRenaming(true)}
           appliedIds={meta.tags}
           onToggleTag={meta.setTag}

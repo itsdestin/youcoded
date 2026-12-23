@@ -28,7 +28,7 @@ export interface OfficeVersion {
 
 /** The token and sealed origin of an opened document; frame `${origin}/index.html`. `recoverOffer`: edits kept from last
  *  time for a file that changed since. */
-export type OfficeOpen = { ok: true; token: string; origin: string; recoverOffer?: true } | { ok: false; message: string };
+export type OfficeOpen = { ok: true; token: string; origin: string; recoverOffer?: true; readOnly?: true } | { ok: false; message: string };
 
 export interface OfficeStatus {
   /** False when this build carries no Office add-on (e.g. a platform without a bundle yet). */

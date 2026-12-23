@@ -74,6 +74,16 @@ describe('office commands without the translator', () => {
     );
   });
 
+  it('opens a 0-byte Office file as a blank document of its type', async () => {
+    const empty = path.join(dir, 'empty.xlsx');
+    await writeFile(empty, '');
+    const s = await sessions.open(empty, 1);
+    const from: string[] = [];
+    const run = createOfficeCommands({ root: ROOT, sessions, convert: (async (_root: string, input: string, out: string) => { from.push(input); await writeFile(out, 'BIN'); }) as never });
+    await run(s.token, 'open_file', {});
+    expect(from).toEqual([path.join(ROOT, 'templates', 'blank.xlsx')]);
+  });
+
   // WHY: the editor's log text can contain the person's document words, and desktop.log goes into bug reports.
   it('js_log never writes the editor text to the app log, only safe facts', async () => {
     const s = await sessionFor(MEMO);
