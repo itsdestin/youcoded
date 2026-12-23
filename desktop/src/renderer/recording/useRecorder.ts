@@ -19,14 +19,15 @@ const MIN_SECONDS = 0.5;
 const DEAD_RMS = 0.0001;
 const SILENT_WARN_SLICES = 30;
 
-export type RecordingProblem = 'too-short' | 'limit' | 'mic' | 'no-written-copy' | 'lost';
+export type RecordingProblem = 'too-short' | 'limit' | 'mic' | 'no-written-copy' | 'lost' | 'busy';
 export interface SavedRecording { path: string; name: string; durationSec: number; writtenCopy?: string }
 export interface RecorderDeps { openMic: OpenMic; transcribe: (slices: readonly ArrayBuffer[]) => Promise<Written>; now: () => number }
 
 interface Options {
   sessionId: string;
   delivery: RecordingDelivery;
-  onAttach: (r: SavedRecording) => void;
+  /** `chat` is where the recording was made, whatever is on screen now. */
+  onAttach: (r: SavedRecording, chat: string) => void;
   /** `detail` is the computer's own sentence when there is one. */
   onProblem: (kind: RecordingProblem, detail?: string) => void;
   deps?: RecorderDeps;
@@ -71,6 +72,8 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
   const reset = useCallback(() => { slices.current = []; setLevel(0); setSeconds(0); silentRun.current = 0; silentShown.current = false; setMicSilent(false); }, []);
 
   const start = useCallback(async () => {
+    // Another chat's recording is still on its way to disk (its band is not shown here): say why nothing starts.
+    if (phaseRef.current === 'saving' && pinned.current !== live.current.sessionId) { live.current.onProblem('busy'); return; }
     if (!available || live.current.blocked || phaseRef.current !== 'idle' || startingRef.current) return;
     startingRef.current = true;
     const mine = epoch.current;
@@ -113,8 +116,8 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
     const save = () => bridge!.saveRecording(where, wav);
     const saved = await save().catch(() => save()).catch((e) => ({ ok: false as const, error: String((e as Error)?.message ?? e) }));
     if (!saved.ok) { setUnsavedJobs((m) => ({ ...m, [where]: { ...job, error: saved.error } })); return; }
-    /** Called off or moved to another chat part way: the file is not wanted, and the other chat must not receive it. A recording
-     *  that was waiting for Try again goes back to waiting, so leaving the chat never loses it. */
+    /** Called off part way (Cancel, or the composer going away): the file is not wanted. A recording that was waiting
+     *  for Try again goes back to waiting. */
     const calledOff = () => {
       if (epoch.current === mine) return false;
       void bridge!.deleteRecording(where, saved.path).catch(() => {}); // benign: deleting a recording nobody wants any more; a leftover is harmless
@@ -130,7 +133,7 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
       if (calledOff()) return;
       if (w.ok) writtenCopy = w.text.trim() || undefined; else problem('no-written-copy', w.reason);
     }
-    attach({ path: saved.path, name: saved.name, durationSec: saved.durationSec, ...(writtenCopy ? { writtenCopy } : {}) });
+    attach({ path: saved.path, name: saved.name, durationSec: saved.durationSec, ...(writtenCopy ? { writtenCopy } : {}) }, where);
     if (auto === 'limit') problem('limit');
     else if (auto === 'lost') problem('lost');
   }, [bridge]);
@@ -140,6 +143,7 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
   const stop = useCallback(async (auto?: 'limit' | 'lost') => {
     if (phaseRef.current !== 'recording') return;
     setBoth('saving'); setLevel(0);
+    const { delivery: how } = live.current; // the recording's own chat, even if another is shown by the time it is read
     const cap = capture.current; capture.current = null;
     // finish(), not close(): the last words still in the browser's pipeline come out first (the same fix voice typing has).
     try { await cap?.finish(); } catch { /* benign: already gone */ }
@@ -148,7 +152,7 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
     try {
       const wav = slicesToWav(taken);
       // Release the slices once unneeded: the WAV already holds the same 19 MB of sound.
-      if (live.current.delivery !== 'written-copy') taken = null;
+      if (how !== 'written-copy') taken = null;
       if (wavSeconds(wav) < MIN_SECONDS) { live.current.onProblem('too-short'); return; }
       await persist({ where, wav, taken, auto });
     } finally { finishSaving(); }
@@ -164,8 +168,9 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
     if (phaseRef.current === 'recording') { setBoth('idle'); reset(); }
   }, [reset, setBoth]);
 
-  // One reading at a time, as elsewhere: moving to another chat calls the recording off and saves nothing.
-  useEffect(() => { if (pinned.current !== sessionId && (phaseRef.current !== 'idle' || startingRef.current)) cancel(); }, [sessionId, cancel]);
+  // One reading at a time, as elsewhere: moving to another chat calls off a recording still being made. Once Stop is
+  // pressed it is wanted: it finishes saving and lands in its own chat's draft.
+  useEffect(() => { if (pinned.current !== sessionId && (phaseRef.current === 'recording' || startingRef.current)) cancel(); }, [sessionId, cancel]);
   // Nothing may outlive the composer: an unmounted composer with an open microphone is a recording light nobody can turn off.
   useEffect(() => () => { epoch.current++; capture.current?.close(); capture.current = null; }, []);
 
@@ -180,5 +185,8 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
   const discard = useCallback(() => { if (job) forget(job.where); }, [job, forget]);
   const unsaved = job ? { error: job.error ?? '' } : null;
 
-  return { available, phase, level, seconds, micSilent, unsaved, retry, discard, start, stop: () => stop(), cancel };
+  // "Saving your recording…" belongs to the recording's chat: elsewhere its Cancel and Escape would throw it away.
+  const shown: RecorderPhase = phase === 'saving' && pinned.current !== sessionId ? 'idle' : phase;
+
+  return { available, phase: shown, level, seconds, micSilent, unsaved, retry, discard, start, stop: () => stop(), cancel };
 }

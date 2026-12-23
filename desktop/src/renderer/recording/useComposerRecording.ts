@@ -12,6 +12,7 @@ function recordingProblemCopy(kind: RecordingProblem, detail?: string): string {
     case 'too-short': return 'That recording was too short, so it was not attached.';
     case 'limit': return 'The recording stopped at 10 minutes. What was recorded is attached.';
     case 'lost': return 'The microphone stopped sending sound, so the recording ended there. What was recorded is attached.';
+    case 'busy': return 'Your last recording is still being saved. Try again in a moment.';
     case 'mic': return detail ?? 'The microphone could not be opened.';
     case 'no-written-copy':
       return detail === 'not-ready' ? 'The recording is attached, but this assistant cannot hear sound and the built-in speech to text is not set up yet, so it will not know what was said.'
@@ -22,7 +23,8 @@ function recordingProblemCopy(kind: RecordingProblem, detail?: string): string {
 
 export function useComposerRecording(o: {
   sessionId: string; provider: string | undefined;
-  addAttachment: (a: Attachment) => void; onToast?: (m: string) => void;
+  /** Attach to `chat`'s message box, on screen or not. */
+  addAttachment: (a: Attachment, chat: string) => void; onToast?: (m: string) => void;
   /** Whether the chat's model is known to take sound. Nothing says so today, so it is left undefined and every chat gets the written copy. */
   modelHearsSound?: boolean;
   /** True while voice typing is listening: a recording must not start then. */
@@ -34,10 +36,10 @@ export function useComposerRecording(o: {
   const made = useRef(new Set<string>());
   const delivery = deliveryFor({ provider: o.provider ?? 'claude-code', modelHearsSound: o.modelHearsSound });
   const live = useRef(o); live.current = o;
-  const onAttach = useCallback((r: SavedRecording) => {
+  const onAttach = useCallback((r: SavedRecording, chat: string) => {
     made.current.add(r.path);
     if (r.writtenCopy) copies.current.set(r.path, r.writtenCopy);
-    live.current.addAttachment({ path: r.path, name: r.name, isImage: false });
+    live.current.addAttachment({ path: r.path, name: r.name, isImage: false }, chat);
   }, []);
   const onProblem = useCallback((k: RecordingProblem, d?: string) => live.current.onToast?.(recordingProblemCopy(k, d)), []);
   const rec = useRecorder({ sessionId: o.sessionId, delivery, onAttach, onProblem, deps: o.deps, blocked: o.blocked });

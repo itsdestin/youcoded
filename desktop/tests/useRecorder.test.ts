@@ -36,9 +36,9 @@ describe('useRecorder', () => {
     expect(result.current.unsaved).toBeNull();
     expect(saveRecording).toHaveBeenCalledTimes(4); // a dropped call is tried once more by itself
     expect(wavSeconds(saveRecording.mock.calls[3][1])).toBe(2);
-    expect(onAttach).toHaveBeenCalledWith(expect.objectContaining({ durationSec: 2, writtenCopy: 'tidy the budget' }));
+    expect(onAttach).toHaveBeenCalledWith(expect.objectContaining({ durationSec: 2, writtenCopy: 'tidy the budget' }), 's1');
   });
-  it('Try again called off by leaving the chat keeps the recording waiting in its chat', async () => {
+  it('Try again still finishes after leaving the chat, and attaches in the chat the recording belongs to', async () => {
     saveRecording.mockResolvedValueOnce({ ok: false, error: 'no' } as any);
     const { result, rerender } = renderHook(({ id }) => useRecorder({ sessionId: id, delivery: 'recording', onAttach, onProblem, deps: deps() }), { initialProps: { id: 's1' } });
     await act(async () => { await result.current.start(); }); speak(20);
@@ -49,9 +49,10 @@ describe('useRecorder', () => {
     await act(async () => { trying = result.current.retry()!; });
     rerender({ id: 's2' });
     await act(async () => { saved({ ok: true, path: '/p/r.wav', name: 'r.wav', durationSec: 2 }); await trying; });
-    expect(onAttach).not.toHaveBeenCalled();
+    expect(onAttach).toHaveBeenCalledWith(expect.objectContaining({ path: '/p/r.wav' }), 's1');
+    expect(deleteRecording).not.toHaveBeenCalled();
     rerender({ id: 's1' });
-    expect(result.current.unsaved).not.toBeNull();
+    expect(result.current.unsaved).toBeNull();
   });
   it('Discard drops a recording that could not be saved', async () => {
     saveRecording.mockResolvedValueOnce({ ok: false, error: 'no' } as any);
@@ -72,7 +73,7 @@ describe('useRecorder', () => {
     await act(async () => { await result.current.stop(); });
     expect(finished).toBe(1); expect(closed).toBe(0);
     expect(saveRecording).toHaveBeenCalledTimes(1);
-    expect(onAttach).toHaveBeenCalledWith({ path: '/p/Recordings/Recording 2026-12-13 14.05.09.wav', name: 'Recording 2026-12-13 14.05.09.wav', durationSec: 2, writtenCopy: 'tidy the budget' });
+    expect(onAttach).toHaveBeenCalledWith({ path: '/p/Recordings/Recording 2026-12-13 14.05.09.wav', name: 'Recording 2026-12-13 14.05.09.wav', durationSec: 2, writtenCopy: 'tidy the budget' }, 's1');
     expect(result.current.phase).toBe('idle');
   });
   it('a model that hears sound gets the recording only: nothing is written out', async () => {
@@ -87,7 +88,7 @@ describe('useRecorder', () => {
     const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'written-copy', onAttach, onProblem, deps: deps() }));
     await act(async () => { await result.current.start(); }); speak(20);
     await act(async () => { await result.current.stop(); });
-    expect(onAttach).toHaveBeenCalledWith(expect.not.objectContaining({ writtenCopy: expect.anything() }));
+    expect(onAttach).toHaveBeenCalledWith(expect.not.objectContaining({ writtenCopy: expect.anything() }), 's1');
     expect(onProblem).toHaveBeenCalledWith('no-written-copy', 'not-ready');
   });
   it('a recording of nothing, or under half a second, is not saved', async () => {
@@ -183,7 +184,8 @@ describe('useRecorder', () => {
     expect(closed).toBe(1); expect(result.current.phase).toBe('idle');
     expect(saveRecording).not.toHaveBeenCalled(); expect(onAttach).not.toHaveBeenCalled();
   });
-  it('a recording that finishes saving after the chat was switched is not attached to the other chat, and its file is removed', async () => {
+  // Stop was pressed, so the recording is wanted: leaving the chat only changes which box is on screen.
+  it('a recording still being saved after the chat was switched is attached in its own chat, not deleted', async () => {
     let finishSave!: () => void;
     saveRecording.mockImplementationOnce(() => new Promise((r) => { finishSave = () => r({ ok: true, path: '/p/Recordings/Recording 2026-12-13 14.05.09.wav', name: 'Recording 2026-12-13 14.05.09.wav', durationSec: 2 } as any); }) as any);
     const { result, rerender } = renderHook(({ id }) => useRecorder({ sessionId: id, delivery: 'recording', onAttach, onProblem, deps: deps() }), { initialProps: { id: 's1' } });
@@ -192,9 +194,14 @@ describe('useRecorder', () => {
     act(() => { stopped = result.current.stop(); });
     await vi.waitFor(() => expect(saveRecording).toHaveBeenCalled());
     rerender({ id: 's2' });
+    // The other chat shows no "Saving your recording…" (and so no Cancel or Escape that would throw it away).
+    expect(result.current.phase).toBe('idle');
+    await act(async () => { await result.current.start(); });
+    expect(openMic).toHaveBeenCalledTimes(1);
+    expect(onProblem).toHaveBeenCalledWith('busy');
     await act(async () => { finishSave(); await stopped; });
-    expect(onAttach).not.toHaveBeenCalled();
-    expect(deleteRecording).toHaveBeenCalledWith('s1', '/p/Recordings/Recording 2026-12-13 14.05.09.wav');
+    expect(onAttach).toHaveBeenCalledWith(expect.objectContaining({ durationSec: 2 }), 's1');
+    expect(deleteRecording).not.toHaveBeenCalled();
   });
   it('saves into the chat the recording was started in', async () => {
     const { result, rerender } = renderHook(({ id }) => useRecorder({ sessionId: id, delivery: 'recording', onAttach, onProblem, deps: deps() }), { initialProps: { id: 's1' } });
