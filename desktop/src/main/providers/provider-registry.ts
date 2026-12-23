@@ -566,6 +566,10 @@ export class ProviderRegistry {
       if (res.status === 401 || res.status === 403 || badGoogleKey) {
         return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey || typed ? { verdict: remember('rejected') } : {}) };
       }
+      // Rate limit or outage: says nothing about the key, so setup keeps it (as for no answer at all). Not recorded.
+      if ((usedKey || typed) && (res.status === 408 || res.status === 429 || res.status >= 500)) {
+        return { ok: false, message: 'The service did not answer properly. Try again in a moment.', verdict: 'unchecked' };
+      }
       return { ok: false, message: `The provider responded with HTTP ${res.status}.` };
     } catch (e: any) {
       // Never throw. Only a check that sent a saved key counts as "unchecked"; recordCheck never

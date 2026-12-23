@@ -856,12 +856,21 @@ describe('saved key checks for direct keys and custom endpoints', () => {
     answer(400);
     expect(await reg.testConnection(id, 'k')).toEqual({ ok: false, message: 'The provider responded with HTTP 400.' });
   });
+  it('a busy or failing service leaves a typed key "unchecked", so a good key is not turned away', async () => {
+    const id = await reg.upsert({ type: 'anthropic', label: 'Anthropic', enabled: true });
+    for (const status of [408, 429, 500, 529]) {
+      answer(status);
+      expect(await reg.testConnection(id, 'sk-ant-x')).toEqual({
+        ok: false, verdict: 'unchecked', message: 'The service did not answer properly. Try again in a moment.',
+      });
+    }
+  });
   it('a server error is not a verdict about the key', async () => {
     const id = await reg.upsert({ type: 'google', label: 'Google', enabled: true });
     await reg.setKey(id, 'k');
     answer(500);
     const r = await reg.testConnection(id);
-    expect(r.verdict).toBeUndefined();
+    expect(r.verdict).toBe('unchecked');
     expect((await reg.list()).find((p) => p.id === id)!.health).toBeUndefined();
   });
   it('a keyless custom endpoint records nothing', async () => {
