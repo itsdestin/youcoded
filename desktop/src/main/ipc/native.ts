@@ -9,6 +9,8 @@ import { findProjectInstructionsPath, locateContextFile, readWholeContextFile } 
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { noteModelUsed } from '../conversations/service';
 import { pluginsRoot } from '../plugin-home';
+import { isBundledSkill } from '../../shared/bundled-plugins';
+import { skillsDeps } from './skills';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { promptBlocks } from '../agy/attachments';
 import { noteMilestone } from '../analytics-service';
@@ -196,7 +198,14 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.NATIVE_INVOKE_SKILL, kind: 'handle',
     handler: async ({ sessionId, skill, args }, ctx) => {
-      try { return await ctx.runtime!.nativeHost.invokeSkill(sessionId, skill, args); }
+      try {
+        const result = await ctx.runtime!.nativeHost.invokeSkill(sessionId, skill, args);
+        // A built-in the launch download has not brought yet: fetch it now, so Try again can work.
+        if (!result.ok && result.reason === 'not-a-skill' && result.detail !== 'claude-code-only' && isBundledSkill(skill)) {
+          void skillsDeps().skillProvider.ensureBundledPluginsInstalled();
+        }
+        return result;
+      }
       catch (err: any) { return { ok: false as const, reason: 'error', detail: err?.message ?? String(err) }; }
     },
   }),
