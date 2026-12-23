@@ -48,6 +48,17 @@ describe('ConnectionsSection', () => {
     expect(mcp.save).toHaveBeenCalledWith({ id: undefined, label: '', kind: 'web', address: 'https://w.example/mcp', key: '', removeKey: false });
   });
 
+  // Names start with program words ("Docker Hub"); only a website's snippet fills the form from that box.
+  it('pasting a name into Name stays a name; pasting a snippet there fills the form', async () => {
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }));
+    const paste = (text: string) => fireEvent.paste(screen.getByLabelText('Name (optional)'), { clipboardData: { getData: () => text } });
+    expect(paste('Docker Hub')).toBe(true); // not taken over: the browser pastes it as words
+    expect(screen.queryByText(/Filled in from what you pasted/)).toBeNull();
+    expect(paste('{"mcpServers":{"files":{"command":"npx","args":["-y","@ex/files"]}}}')).toBe(false);
+    expect(screen.getByText(/Filled in from what you pasted/)).toBeTruthy();
+  });
+
   it('offers Try again when the list cannot load', async () => {
     let fail = true;
     mount({ list: async () => { if (fail) throw new Error('disk is busy'); return { connections: [], unreadable: 0, onThisComputer: true }; } });
