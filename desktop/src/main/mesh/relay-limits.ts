@@ -21,3 +21,5 @@ export const RELAY_ACK_MAX = 60;
 // 150 + 60 + 90 = 300; the practical worst case is about 150 + 60 + 20. Writes that nobody reserved room for (pings, sign-in) are counted at the socket (`noteWrite`).
 /** The same, in messages per window (120). */
 export const RELAY_BULK_MAX = Math.round(RELAY_MAX_MESSAGES * RELAY_BULK_SHARE);
+/** File pieces sent per window however busy the connection is. WHY: with none guaranteed, steady chatter above 12 messages a second stopped a project copy for as long as it lasted. These come out of the 90 of headroom above. */
+export const RELAY_BULK_FLOOR = 12;
