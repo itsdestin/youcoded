@@ -547,6 +547,35 @@ describe('the live picture\'s pace', () => {
     return { service, acks, frame };
   }
 
+  // Chrome on macOS keeps 87 px of a hidden window for a toolbar, so the picture stops short of the page.
+  it('gives the browser window room for the whole page when a picture does not match it', async () => {
+    const sent: [string, unknown][] = [];
+    let onFrame: (f: unknown) => void = () => {};
+    const cdp = {
+      on: (ev: string, cb: (f: unknown) => void) => { if (ev === 'Page.screencastFrame') onFrame = cb; },
+      send: async (method: string, args?: unknown) => { sent.push([method, args]); return { windowId: 7 }; },
+      detach: async () => {},
+    };
+    const page = { isClosed: () => false, viewportSize: () => ({ width: 600, height: 500 }) };
+    const service = new BrowserService({ rootDir: os.tmpdir(), chromium: {} as never, getLaunchConfig: async () => ({ showWindow: false, myChrome: false, browser: null }) });
+    const svc = service as any;
+    svc.context = { newCDPSession: async () => cdp };
+    svc.entry('s').active = page;
+    service.watch('s');
+    const sized = () => sent.filter(([m]) => m === 'Browser.setContentsSize').map(([, a]) => a);
+    const frame = async (deviceWidth: number, deviceHeight: number) => { onFrame({ data: 'x', sessionId: 1, metadata: { deviceWidth, deviceHeight } }); await new Promise((r) => setImmediate(r)); };
+    await new Promise((r) => setImmediate(r));
+    await frame(600, 500);
+    expect(sized()).toEqual([]);
+    await frame(600, 413);
+    await frame(600, 413); // the same short picture again is not asked for twice
+    expect(sized()).toEqual([{ windowId: 7, width: 600, height: 500 }]);
+    await frame(600, 500);
+    await frame(600, 413); // cut again (a full-page picture resets the window): asked again
+    expect(sized()).toHaveLength(2);
+    service.unwatch('s');
+  });
+
   it('ignores a queued screencast frame after unwatch has detached the view', async () => {
     vi.useFakeTimers();
     const { service, frame } = setup();

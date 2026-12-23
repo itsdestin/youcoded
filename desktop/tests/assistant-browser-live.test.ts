@@ -787,10 +787,14 @@ describe('Browser, live', () => {
       service.setViewSize('s-wide', 600, 500);
       await vi.waitFor(async () => {
         await page.evaluate(() => { document.body.style.background = `#${Math.floor(Math.random() * 900 + 100)}`; });
-        const g = frames.filter((x) => x.width === 600).at(-1);
-        // The message is for the Mac runner, where this stalls and nobody can watch: what did arrive, and what the page is.
-        const seen = `frames ${frames.length}, last ${frames.slice(-6).map((x) => `${x.width}:${jpegWidth(Buffer.from(x.data, 'base64'))}`).join(' ')}, page ${await page.evaluate(() => JSON.stringify([window.innerWidth, window.innerHeight, window.outerWidth, window.devicePixelRatio, window.visualViewport?.width, window.visualViewport?.scale, document.documentElement.scrollWidth, screen.width]))} set ${JSON.stringify(page.viewportSize())} heights ${frames.slice(-3).map((x) => (x as { height?: number }).height).join(' ')}`;
-        expect(g && jpegWidth(Buffer.from(g.data, 'base64')), seen).toBe(1200);
+        const g = frames.at(-1) as { data: string; width: number; height: number } | undefined;
+        const seen = `last ${frames.slice(-6).map((x) => `${x.width}x${(x as { height?: number }).height}:${jpegWidth(Buffer.from(x.data, 'base64'))}`).join(' ')}`;
+        // The whole page's height. On macOS a window crowded with tabs cannot be as narrow as 600 (606 here), which
+        // leaves a blank edge beside the page; it is never narrower or shorter than the page.
+        expect(g?.height, seen).toBe(500);
+        expect(g!.width, seen).toBeGreaterThanOrEqual(600);
+        expect(g!.width, seen).toBeLessThan(700);
+        expect(jpegWidth(Buffer.from(g!.data, 'base64')), seen).toBe(g!.width * 2);
       }, { timeout: 15_000 });
     } finally {
       service.off('frame', onFrame);
