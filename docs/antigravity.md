@@ -149,8 +149,9 @@ show (`renderer/state/phone-actions.ts`). Compact's limit uses the same fallback
 - YouCoded's own copy, the source of truth for display, search and Resume: `~/.youcoded/antigravity-sessions/<slug>/<id>.jsonl`
   (`store.ts`). The file is ADD-ONLY: line 1 is written once; a new title, model, thinking level or mode is an `agy-set` line, a refused
   message an `agy-ignore` line, a Clear a `context-clear` event (`lane-file.ts` is how every reader applies them). agy's own conversation id
-  is per device, in `~/.youcoded/antigravity-ids/<id>.json`, never in the file. A file from before this is converted (written beside, renamed
-  over) before the Mesh first reads it, or at its next write. agy's private store is never read.
+  is per device, in `~/.youcoded/antigravity-ids/<id>.json`, never written to the file. An older app's file keeps its line 1 (and the id on
+  it) untouched: rewriting a file that is being appended to can lose messages. When an older app has rewritten line 1, line 1 wins over
+  earlier `agy-set` lines and over this device's record (`olderLine1`). agy's private store is never read.
 - **With the Mesh on, these files sync like the assistant's chats** (chat kind `antigravity`, `shared/mesh-chat-kind.ts`): listed, watched and
   typed into from another device. They do NOT move between devices yet (no move, no Continue here).
 - **The old GitHub sync and the backups never carry them** (`syncsTranscript: false`): no copy at turn end, no flush, no sweep, no materialize. Nothing about the chat leaves the

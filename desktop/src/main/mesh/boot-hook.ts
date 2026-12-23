@@ -19,7 +19,7 @@ import { troubleFrom } from '../headless/superhost-health';
 import { trailingThrottle } from './trailing-throttle';
 import { moveHost } from './move-bridge';
 import { setMoveProbe, setSuperHostRole } from './super-host-role';
-import { AgyStore } from '../agy/store';
+import { AGY_LANE_DIR } from '../agy/store';
 import { type MeshChatKind, MESH_CHAT_KINDS } from '../../shared/mesh-chat-kind';
 
 export interface MeshBootInput {
@@ -54,10 +54,9 @@ async function superHostKeyRule(i: MeshBootInput): Promise<boolean> {
   return process.env[LAUNCHER_ENV] === '1' || (await readSuperHostSetting(i.userData));
 }
 
-const agyStore = (): AgyStore => new AgyStore(path.dirname(new NativeHome().root));
 /** Where each kind of chat keeps its files under THIS process's home (a dev or rig instance has its own): the folders the app itself reads. */
 const chatRootDirs = (): Array<{ runtime: MeshChatKind; dir: string }> => {
-  const dirs: Record<MeshChatKind, string> = { 'claude-code': path.join(os.homedir(), '.claude', 'projects'), native: path.join(new NativeHome().root, 'sessions'), antigravity: agyStore().root };
+  const dirs: Record<MeshChatKind, string> = { 'claude-code': path.join(os.homedir(), '.claude', 'projects'), native: path.join(new NativeHome().root, 'sessions'), antigravity: path.join(new NativeHome().root, AGY_LANE_DIR) };
   return MESH_CHAT_KINDS.map((runtime) => ({ runtime, dir: dirs[runtime] }));
 };
 
@@ -194,7 +193,6 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     // WHY read before the service is made: `keeper` is an option of the service, fixed for the start. A phone never holds the role, so a saved "on" is ignored there.
     const superHostSaved = ((i.platform ?? process.platform) !== 'android') && (await readSuperHostSetting(i.userData));
     // WHY before the chat feed exists: an older Antigravity file holds this device's own conversation id on line 1, and line 1 must never travel or be rewritten once it has
-    if (on('YOUCODED_MESH_REPLICATOR') && on('YOUCODED_MESH_CHAT_FEED')) { const { failed } = await agyStore().convertAll(); if (failed) event('agy-convert-failed', { failed }); }
     const svc = new MeshService({
       onRosterChange: () => tell?.(),
       onChatsChange: () => tellChats?.(),

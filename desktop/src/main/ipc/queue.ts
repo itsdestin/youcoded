@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { IPC } from '../../shared/backend-contract';
 import { defineChannel } from './channel-def';
-import { meshMoveHold, movingWords, sessionOpsWhenReady } from './session';
-import { remoteChats } from '../mesh-remote-chats';
+import { sessionOpsWhenReady } from './session';
+import { ifWatched, movingWords } from './watched';
 import type { ConversationQueueAction, ConversationQueueReply } from '../../shared/conversation-queue-channel-types';
 const id = z.string().min(1).max(256).refine(s => !/[\x00-\x1f]/.test(s));
 const token = z.object({ checkoutId: id, sessionId: id, draftRevision: z.number().int().nonnegative().safe(), sendEpoch: z.string().uuid().optional() }).strict();
@@ -14,13 +14,16 @@ const request = z.object({ sessionId: id, action: z.discriminatedUnion('kind', [
  z.object({ kind: z.literal('lookup'), queueId: z.string().uuid(), sendId: payload.shape.sendId }).strict(),
 ]) }).strict();
 // Destin, watching deck W-13, 2026-12-07: full parity. peerAllowed: a paired device watching this chat may send, stop, remove / send-now and edit a waiting message here, as a closed call (mesh/watch/policy.ts) whose session id the host fills in.
-export const queueChannels = [defineChannel({ name: IPC.SESSION_QUEUE_ACTION, kind: 'handle', peerAllowed: true, scope: 'session', handler: async (value,ctx): Promise<ConversationQueueReply> => {
+// The actions that change what a moving chat does next: a new message, and clear, send-now and remove (send-now would start a reply while the move is deciding).
+const HELD_WHILE_MOVING = new Set(['enqueue', 'clear', 'send-now', 'remove']);
+export const queueChannels = [defineChannel({ name: IPC.SESSION_QUEUE_ACTION, kind: 'handle', peerAllowed: true, scope: 'session',
+ // A watched chat: the whole action goes to the device running it. This device has no session of that id, so the local queue would answer "unavailable" and the screen would type into a terminal that does not exist.
+ watched: (value) => { const p = request.safeParse(value); return p.success ? ifWatched(p.data.sessionId, (w, id) => w.queueAction(id, p.data.action as ConversationQueueAction)) : undefined; },
+ // retryable: the text stays in the box
+ holdWhileMoving: { when: (value) => { const p = request.safeParse(value); return p.success && HELD_WHILE_MOVING.has(p.data.action.kind); }, answer: (to) => ({ status: 'rejected' as const, message: movingWords(to), retryable: true, ...(to ? { heldFor: to } : {}) }) },
+ handler: async (value,ctx): Promise<ConversationQueueReply> => {
  const parsed = request.safeParse(value); if (!parsed.success) return { status: 'rejected', message: 'Invalid queue action.' };
  const { sessionId, action } = parsed.data;
- // A chat this window only WATCHES: the whole action goes to the device running it, and its answer comes back as the queue's own answer. WHY here and before anything local: this device has no session of that id, so the local queue would answer "unavailable" and the screen would type the message into a terminal that does not exist.
- const watching = remoteChats(); if (watching?.owns(sessionId)) return watching.queueAction(sessionId, action as ConversationQueueAction);
- // A chat being moved to another device takes no NEW message (mesh/move-chat.ts hold); retryable, the text stays in the box. WHY clear, send-now and remove too: each changes what the old session does next (send-now would start a reply) while the move is deciding.
- if (action.kind === 'enqueue' || action.kind === 'clear' || action.kind === 'send-now' || action.kind === 'remove') { const held = meshMoveHold(sessionId); if (held !== null && (held !== '' || action.kind !== 'remove')) return { status: 'rejected', message: movingWords(held), retryable: true, ...(held ? { heldFor: held } : {}) }; }
  // WHY registered HERE, before the first wait (run 19, the 0.1 s lost message): the hold check above passed, but a queued send does its disk work and is only counted as taken when that finishes. A move asking "is anything on its way in" in
  // between saw nothing, sealed, and ended the session; the message was then accepted by a session that no longer existed. Now the move sees it and waits.
  const sendOver = action.kind === 'enqueue' || action.kind === 'send-now' ? ctx.runtime?.records?.beginSend?.(sessionId) : undefined;

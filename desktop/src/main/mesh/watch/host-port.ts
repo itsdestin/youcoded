@@ -157,7 +157,11 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
           return { sessionId: id, binding: b, ...(p.summarize === undefined ? {} : { summarize: p.summarize }) };
         },
         'models:available': () => ({ sessionId: id }),
-        'native:set-permission-mode': () => ({ sessionId: id, mode: p.mode }),
+        // WHY by the chat's kind: these are the assistant's modes; an Antigravity chat's mode is agy's own and changes through switch-model
+        'native:set-permission-mode': async () => {
+          if ((await hostModels(s.app, peer, id))?.provider === 'antigravity') throw Object.assign(new Error('bad-request'), { refusal: 'bad-request' });
+          return { sessionId: id, mode: p.mode };
+        },
         'native:get-permission-mode': () => ({ sessionId: id }),
         'mode:cycle': () => ({ sessionId: id }),
         'mode:set': () => ({ sessionId: id, setting: p.setting, value: p.value }),
