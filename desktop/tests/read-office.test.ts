@@ -280,7 +280,7 @@ describe('the worker', () => {
     expect((await waiting).text).toContain('interrupted');
     first.abort();
     await ahead;
-    // The abandoned one is never parsed.
+    // A settle before a negative: the abandoned one is never parsed.
     await new Promise((r) => setTimeout(r, 100));
     expect(started).toBe(1);
   });
