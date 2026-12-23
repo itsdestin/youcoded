@@ -131,7 +131,7 @@ export async function copyFor(store: Store, chatId: string, entryId: string, ent
 }
 
 /** The row types that carry what was said, for the lines the app writes itself and for Claude Code's. */
-const SAID = { ours: ['user-message', 'assistant-text'], claude: ['user', 'assistant'] };
+const SAID = { ours: ['user-message', 'assistant-text'], cc: ['user', 'assistant'] };
 const rows = new WeakMap<object, Map<string, boolean>>();
 /** Something a person or the assistant said, under its own id. WHY so strict: bookkeeping rows (mode, title, agent name) have none and an old file holds identical ones. */
 function saidRow(types: readonly string[], line: Buffer): boolean {
@@ -147,7 +147,7 @@ async function hasLastRow(store: Store, chatId: string, copy: StoredCopy, from: 
   const have = m.get(key);
   if (have !== undefined) return have;
   let want: Buffer | undefined;
-  const types = writtenByYouCoded(kindOfChatId(chatId)) ? SAID.ours : SAID.claude;
+  const types = writtenByYouCoded(kindOfChatId(chatId)) ? SAID.ours : SAID.cc;
   for (let end = lines; end > 0 && !want; end -= 32) {
     const batch = await store.read(from.local, 0, Math.max(0, end - 32), end);
     if (batch === 'evicted') return false;

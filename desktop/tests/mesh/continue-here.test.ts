@@ -8,7 +8,7 @@ import { setActiveMeshUi } from '../../src/main/mesh/active';
 
 afterEach(() => setActiveMeshUi(null));
 const ui = (takeOver: (chat: string, o?: unknown) => Promise<string>, chatOfVersion: (v: string) => string | null = (v) => (v === 'ab12' ? 'claude-code:abc' : null)) =>
-  new MeshDevicesUi({ holdForContinue: async () => ({ refused: null, notes: [], held: null }), releaseContinue: () => {}, takeOver, chatOfVersion, inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
+  new MeshDevicesUi({ takeOver, chatOfVersion, inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
 
 describe('MeshDevicesUi.continueHere', () => {
   it('takes over the chat the version belongs to, and says ok once it is done', async () => {
@@ -35,7 +35,7 @@ describe('MeshDevicesUi.continueHere', () => {
     expect(await ui(async () => { throw new Error('already-host'); }).continueHere({ version: 'ab12' })).toEqual({ ok: true, sessionId: 'abc' });
   });
   it('a chat whose lines are still arriving is the named "chat-arriving"', async () => {
-    const waiting = new MeshDevicesUi({ holdForContinue: async () => ({ refused: null, notes: [], held: null }), releaseContinue: () => {}, takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, placedSessionOf: () => null, hostStatus: () => ({ outcome: 'waiting' }), placeForPress: async () => {}, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
+    const waiting = new MeshDevicesUi({ takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, placedSessionOf: () => null, hostStatus: () => ({ outcome: 'waiting' }), placeForPress: async () => {}, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
     expect(await waiting.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason: 'chat-arriving' } });
   });
   it('a failure that is not even an Error is plain "error"', async () => {
@@ -43,43 +43,43 @@ describe('MeshDevicesUi.continueHere', () => {
   });
 });
 
-describe('Continue here while the other device is on (a reply must not be cut)', () => {
-  const withHold = (hold: unknown, takeOver = vi.fn(async () => 'e')) => ({ takeOver, release: vi.fn(), ui: new MeshDevicesUi({ holdForContinue: async () => hold, releaseContinue: (c: string, h: unknown) => (withHold as never as { rel?: (...a: unknown[]) => void }).rel?.(c, h), takeOver, chatOfVersion: () => 'claude-code:abc', inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } } as never) });
-  it('is refused by name while the device that runs the chat is writing a reply, and nothing is taken over', async () => {
-    const t = withHold({ refused: { ok: false, reason: 'reply-running', notes: [] }, notes: [], held: null });
-    expect(await t.ui.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason: 'reply-running' } });
-    expect(t.takeOver).not.toHaveBeenCalled();
-  });
-  it('is refused (error) when the device that runs the chat could not be asked, and nothing is taken over', async () => {
-    const t = withHold({ refused: { ok: false, reason: 'error', notes: [] }, notes: [], held: null });
-    expect(await t.ui.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason: 'error' } });
+describe('Continue here while the other device is on (that device gives the chat away, so a reply is never cut)', () => {
+  const facts = (name: string, isThis: boolean, online = true) => [{ chatId: 'claude-code:abc', device: name, deviceName: name, isThisDevice: isThis, deviceOnline: online, cwd: null }];
+  /** `answer`: what the other device says when asked. `seen`: the chat's facts before the press, then after it. */
+  const asked = (answer: unknown, ...seen: unknown[]) => {
+    const takeOver = vi.fn(async () => 'e'); const moveChatTo = vi.fn(async () => answer);
+    const t = new MeshDevicesUi({ moveChatTo, takeOver, status: () => ({ deviceId: 'aa' }), chatOfVersion: () => 'claude-code:abc', inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
+    let calls = 0;
+    (t as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => seen[Math.min(calls++, seen.length - 1)];
+    return { ui: t, takeOver, moveChatTo };
+  };
+  it.each(['reply-running', 'error'])('is refused by name (%s) as that device answers, and nothing is taken over', async (reason) => {
+    const t = asked({ ok: false, reason }, facts('Laptop', false));
+    expect(await t.ui.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason } });
     expect(t.takeOver).not.toHaveBeenCalled();
   });
   it('a second device wanting the same chat is told where it runs now (never an invented cause), and takes nothing', async () => {
-    const facts = (device: string, name: string, isThis: boolean) => [{ chatId: 'claude-code:abc', device, deviceName: name, isThisDevice: isThis, cwd: null }];
-    let calls = 0;
-    const t = withHold({ refused: { ok: false, reason: 'busy', notes: [] }, notes: [], held: null }); const ui = t.ui;
-    // the chat first runs on Laptop, then (the winner committed) on Desktop
-    (ui as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => (calls++ < 1 ? facts('aa', 'Laptop', false) : facts('bb', 'Desktop', false)) as never;
-    expect(await ui.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason: 'chat-moved-first', detail: 'Desktop' } });
+    const t = asked({ ok: false, reason: 'busy' }, facts('Laptop', false), facts('Desktop', false));
+    expect(await t.ui.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason: 'chat-moved-first', detail: 'Desktop' } });
     expect(t.takeOver).not.toHaveBeenCalled();
   });
-  // two-computer run 18: "Continue here" here and "Move to <this device>" there pressed within 19 ms; the move won and the chat arrived HERE, yet this press showed "something went wrong"
   it('when the other device is busy only because it is moving the chat HERE (the same outcome), nobody lost: ok, nothing taken over twice, no error', async () => {
-    const facts = (device: string, name: string, isThis: boolean) => [{ chatId: 'claude-code:abc', device, deviceName: name, isThisDevice: isThis, cwd: null }];
-    let calls = 0;
-    const t = withHold({ refused: { ok: false, reason: 'busy', notes: [] }, notes: [], held: null });
-    (t.ui as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => (calls++ < 1 ? facts('aa', 'Laptop', false) : facts('bb', 'Desktop', true)) as never;
+    const t = asked({ ok: false, reason: 'busy' }, facts('Laptop', false), facts('Desktop', true));
     expect(await t.ui.continueHere({ version: 'ab12' })).toMatchObject({ ok: true, sessionId: 'abc' });
     expect(t.takeOver).not.toHaveBeenCalled();
   });
   it('words: "This chat moved to Desktop first." and nothing about another chat being busy', () => {
     expect(failureWords({ reason: 'chat-moved-first', detail: 'Desktop' })).toEqual({ message: 'This chat moved to Desktop first.' });
   });
-  it('goes ahead when that device is not writing one', async () => {
-    const t = withHold({ refused: null, notes: [], held: 'cc'.repeat(16) });
+  it('goes ahead when that device gives it away', async () => {
+    const t = asked({ ok: true }, facts('Laptop', false), facts('Desktop', true));
     expect(await t.ui.continueHere({ version: 'ab12' })).toMatchObject({ ok: true });
-    expect(t.takeOver).toHaveBeenCalled();
+    expect(t.moveChatTo).toHaveBeenCalled(); expect(t.takeOver).not.toHaveBeenCalled();
+  });
+  it('a device that is off cannot be asked: the chat is taken over', async () => {
+    const t = asked({ ok: true }, facts('Laptop', false, false), facts('Desktop', true));
+    expect(await t.ui.continueHere({ version: 'ab12' })).toMatchObject({ ok: true });
+    expect(t.moveChatTo).not.toHaveBeenCalled(); expect(t.takeOver).toHaveBeenCalled();
   });
 });
 

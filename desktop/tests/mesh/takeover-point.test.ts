@@ -77,7 +77,7 @@ describe('the takeover point', () => {
     const n = new SimNet(2); const [A, B] = n.devs;
     A.setOwn([u1, L.assistantText('another try', 'msg_z')], 0); A.setOwn(full, 1);
     A.write(CHAT, await claimBody(A.id, CHAT, full, true), []); n.syncAll();
-    await B.hc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    await A.hc.handOver(CHAT, B.id.deviceId.toString('hex'), { v: '', lines: 4, hash: rawHashAt(full, 4) as string }, null);
     n.syncAll();
     await A.hc.takeOver(CHAT, { reason: 'chip', knowing: true });   // B's program would not start: A takes the chat back
     const points = [...A.entries.values()].filter((e) => e.body?.kind === 'takeover').map((e) => e.body as { atLines: number; atHash: string });

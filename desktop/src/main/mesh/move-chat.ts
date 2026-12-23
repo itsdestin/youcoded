@@ -332,7 +332,8 @@ export class ChatMover {
     const key = `${from}:${a.id}`;
     const said = this.#done.get(key);
     if (said) { this.reply(from, said); return; }
-    if (this.#working.has(key)) { this.reply(from, { id: a.id, ok: false, reason: WORKING }); return; }
+    // WHY a chat with another request under way also answers "working" (and it is not remembered): two presses at once then end with one winner, and the other is told where it went
+    if (this.#working.has(key) || (a.role === 'give' && this.#busy.has(a.chat))) { this.reply(from, { id: a.id, ok: false, reason: WORKING }); return; }
     this.#working.add(key);
     let answer: AnswerBody;
     try { answer = await this.doAsk(from, a); }

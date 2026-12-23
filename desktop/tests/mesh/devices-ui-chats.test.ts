@@ -22,15 +22,18 @@ function fake(o: { placedAs?: string; devices?: string[]; online?: string[]; cha
   const devices = o.devices ?? [SELF, PHONE];
   const watchChat = vi.fn(() => ({ proxy: true }));
   const startChatHere = vi.fn(async () => true);
-  const preflight = vi.fn(async (): Promise<string | null> => null); const moveChatTo = vi.fn(async () => ({ ok: true }));
+  const preflight = vi.fn(async (): Promise<string | null> => null);
+  // a device that is on gives the chat away when asked: from then on this device runs it
+  let given = false; const moveChatTo = vi.fn(async () => { given = true; return { ok: true }; });
+  const rows = async () => (o.chats ?? [row()]).map((r) => (given ? { ...r, hostDevice: SELF, hostDeviceName: 'Laptop' } : r));
   const svc = {
     inSet: () => o.inSet ?? true, removedHere: () => o.removed ?? false,
     roster: { activeDevices: () => devices.map((d) => ({ deviceId: id(d), name: d === SELF ? 'Laptop' : 'Phone' })) },
     devicesOnline: async () => o.online ?? [PHONE], status: () => ({ deviceId: SELF }),
-    chats: async () => o.chats ?? [row()], chatList: async () => o.chats ?? [row()], leftoverSessionsOf: () => [], hideableLeftoversOf: async () => [], watchChat,
+    chats: rows, chatList: rows, leftoverSessionsOf: () => [], hideableLeftoversOf: async () => [], watchChat,
     // the real service answers these from the project registry; with nothing copied it is the plain folder check
     projectIsHereFor: async (x: string) => (await import('fs')).promises.stat(x).then((st) => st.isDirectory(), () => false), localProjectFolder: async (x: string) => x, hasChatFile: () => true, placedSessionOf: () => o.placedAs ?? null,
-    startChatHere: startChatHere, talkOnlyPreflight: preflight, moveChatTo, holdForContinue: async () => ({ refused: null, notes: [], held: null }), releaseContinue: () => {}, takeOver: o.takeOver ?? (async () => 'entry'), placeForPress: async () => undefined, hostStatus: () => o.hostStatus ?? { outcome: 'placed' },
+    startChatHere: startChatHere, talkOnlyPreflight: preflight, moveChatTo, takeOver: o.takeOver ?? (async () => 'entry'), placeForPress: async () => undefined, hostStatus: () => o.hostStatus ?? { outcome: 'placed' },
   };
   return { ui: new MeshDevicesUi(svc as never), watchChat, startChatHere, preflight, moveChatTo };
 }
@@ -100,13 +103,13 @@ describe('Continue here', () => {
     expect(r).toMatchObject({ ok: true, sessionId: 'fresh-id' });
   });
   it('a second press on a chat already this device’s still answers ok', async () => {
-    expect(await fake({ takeOver: async () => { throw new Error('already-host'); } }).ui.continueHere({ chatId: 'claude-code:c1' })).toMatchObject({ ok: true });
+    expect(await fake({ online: [], takeOver: async () => { throw new Error('already-host'); } }).ui.continueHere({ chatId: 'claude-code:c1' })).toMatchObject({ ok: true });
   });
   it.each([
     ['no-such-chat', 'chat-not-found'], ['checking', 'chat-checking'], ['chat-body-on-no-device-that-is-on: Phone', 'chat-unreachable'],
     ['chat-too-big-to-fetch-back (limit 1 bytes)', 'chat-too-big'], ['something else', 'error'],
   ])('names the engine’s refusal "%s" as %s', async (message, reason) => {
-    expect(await fake({ takeOver: async () => { throw new Error(message); } }).ui.continueHere({ chatId: 'claude-code:c1' })).toEqual({ ok: false, failure: { reason } });
+    expect(await fake({ online: [], takeOver: async () => { throw new Error(message); } }).ui.continueHere({ chatId: 'claude-code:c1' })).toEqual({ ok: false, failure: { reason } });
   });
   it('says "chat-arriving" while the chat is still being put in place', async () => {
     expect(await fake({ hostStatus: { outcome: 'waiting', why: 'lines still arriving' } }).ui.continueHere({ chatId: 'claude-code:c1' })).toEqual({ ok: false, failure: { reason: 'chat-arriving' } });
@@ -145,14 +148,15 @@ describe('Continue here when the chat\'s project folder is not on this device (t
     const takeOver = vi.fn(async () => 'entry');
     const t = fake({ chats: [row({ project: GONE })], takeOver });
     expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: true, sessionId: 'c1', started: true });
-    expect(takeOver).toHaveBeenCalled();
+    expect(t.moveChatTo).toHaveBeenCalledWith(SELF, 'claude-code:c1', false, undefined, { start: false, talk: true });
+    expect(takeOver).not.toHaveBeenCalled();
     expect(t.startChatHere).toHaveBeenCalledWith('claude-code:c1', { talkOnly: true, filesOn: 'Phone' });
   });
   it('restricted: with the project HERE it still takes the chat over, starts it without files (restricted, talk-only) and says `started`; nothing is refused as project-missing', async () => {
     const takeOver = vi.fn(async () => 'entry');
     const t = fake({ chats: [row({ project: (await import('os')).tmpdir() })], takeOver });
     expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true, restricted: true })).toEqual({ ok: true, sessionId: 'c1', started: true });
-    expect(takeOver).toHaveBeenCalled();
+    expect(t.moveChatTo).toHaveBeenCalled();
     expect(t.startChatHere).toHaveBeenCalledWith('claude-code:c1', { talkOnly: true, filesOn: 'Phone', restricted: true });
     // the same call without `restricted` is the ordinary one: the window resumes it itself, no engine start
     t.startChatHere.mockClear();
@@ -166,12 +170,12 @@ describe('Continue here when the chat\'s project folder is not on this device (t
     expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'model-missing' } });
     expect(takeOver).not.toHaveBeenCalled(); expect(t.startChatHere).not.toHaveBeenCalled(); expect(t.moveChatTo).not.toHaveBeenCalled();
   });
-  it('a start that still fails after the takeover hands the chat back to the device it came from, and says the real reason', async () => {
+  it('a start that fails after the chat arrived keeps it here and says the real reason; nothing is sent back by itself', async () => {
     const t = fake({ chats: [row({ project: GONE })] });
     t.startChatHere.mockResolvedValueOnce(false);
     t.preflight.mockResolvedValueOnce(null).mockResolvedValueOnce('signed-out');
-    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'signed-out', here: true, back: 'claude-code:c1' } });
-    expect(t.moveChatTo).toHaveBeenCalledWith(PHONE, 'claude-code:c1');
+    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'signed-out', here: true, stayed: 'claude-code:c1' } });
+    expect(t.moveChatTo).toHaveBeenCalledTimes(1);
   });
   it('startPlanFor passes the engine\'s plan on with the chat id, and says nothing for a chat the engine has no plan for', async () => {
     fake({ chats: [row()] });
@@ -183,14 +187,7 @@ describe('Continue here when the chat\'s project folder is not on this device (t
     expect(svc.windowStartPlan).toHaveBeenCalledWith('claude-code:c1', false);
     expect(await new MeshDevicesUi({ inSet: () => false } as never).startPlanFor('claude-code', 'c1', false)).toBeNull();
   });
-  it('a hand-back that does not happen is not hidden: the answer says it stayed here, never "that device"', async () => {
-    const t = fake({ chats: [row({ project: GONE })] });
-    t.startChatHere.mockResolvedValueOnce(false);
-    t.preflight.mockResolvedValueOnce(null).mockResolvedValueOnce('signed-out');
-    t.moveChatTo.mockResolvedValueOnce({ ok: false, reason: 'no-answer' } as never);
-    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'signed-out', here: true, stayed: 'claude-code:c1' } });
-  });
-  it('with the other device off the chat is not handed back (it stays here, startable again)', async () => {
+  it('with the other device off a failed start says so and leaves the chat here, startable again', async () => {
     const t = fake({ chats: [row({ project: GONE })], online: [] });
     t.startChatHere.mockResolvedValueOnce(false);
     expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'cannot-start', here: true, stayed: 'claude-code:c1' } });
