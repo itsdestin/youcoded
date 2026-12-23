@@ -107,7 +107,7 @@ it('a reopened setup tells the app it is not a new install', async () => {
 });
 
 describe('signing in again on an existing install', () => {
-  const line = 'Your sign-in ended. Sign in again to keep chatting.';
+  const line = 'Nothing is ready to answer you. Choose one to keep chatting.';
 
   it('says why the sign-in screen is back', async () => {
     await view({ reopened: true });

@@ -223,6 +223,13 @@ describe('the tour while setup’s model is still downloading', () => {
     expect(screen.queryByText(signedIn)).toBeNull();
   });
 
+  it('does not promise an answer from a download that paused or failed', async () => {
+    await show({ state: 'stopped', percent: 42, minutesLeft: null, modelLabel: 'M' });
+    expect(screen.getByText(/Your model download has not finished/)).toBeTruthy();
+    expect(screen.queryByText(waiting)).toBeNull();
+    expect(screen.queryByText(signedIn)).toBeNull();
+  });
+
   it.each([['there is no download', null], ['it has finished', { state: 'done' }]])('keeps the sign-in sentence when %s', async (_when, download) => {
     await show(download);
     expect(screen.getByText(signedIn)).toBeTruthy();
