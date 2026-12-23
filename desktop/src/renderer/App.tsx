@@ -156,6 +156,7 @@ import { deferredScreen } from './components/deferred-screen';
 import { markScreensReady, useScreensReady } from './state/screens-ready';
 import { announce } from './utils/announce';
 import FloatingNotices from './components/FloatingNotices';
+import { ThemePreviewBar } from './components/ThemePreviewBar';
 import HostFilePicker from './components/HostFilePicker';
 import { showRoutineToast, showNeedsYou, closeNeedsYou } from './state/floating-notices';
 import { plainMessage, withReason } from './utils/ipc-error';
@@ -178,7 +179,7 @@ import { forgetNativeStartup } from './state/native-startup-store';
 
 /** Remote access batch 2: where a phone's copy of the conversation stands. */
 type ConversationStatus = 'reconnecting' | 'restoring' | 'incomplete' | 'complete';
-import { ThemeProvider } from './state/theme-context';
+import { ThemeProvider, noteThemeBuild } from './state/theme-context';
 import { SkillProvider } from './state/skill-context';
 import { AccountProvider } from './state/account-context';
 import HandlePrompt from './components/HandlePrompt';
@@ -1152,11 +1153,14 @@ function AppInner() {
     onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStore.getState().get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand,
   }), [getUsageSnapshot, handleModelSwitchCommand]);
   // One way to run a slash command from outside the message box (drawer, skill, Settings). True = consumed here.
-  const runSlash = (sid: string, raw: string): boolean => runSlashResult(sid, dispatchSlashCommand({
-    raw, sessionId: sid, view: viewModes.get(sid) || 'chat', files: [], dispatch, timeline: [], callbacks: slashCallbacks,
-    // Native /clear is durable-first — see deferUiEffectsToRuntime.
-    deferUiEffectsToRuntime: registry.find(sid)?.provider === 'native',
-  }));
+  const runSlash = (sid: string, raw: string): boolean => {
+    noteThemeBuild(raw);
+    return runSlashResult(sid, dispatchSlashCommand({
+      raw, sessionId: sid, view: viewModes.get(sid) || 'chat', files: [], dispatch, timeline: [], callbacks: slashCallbacks,
+      // Native /clear is durable-first — see deferUiEffectsToRuntime.
+      deferUiEffectsToRuntime: registry.find(sid)?.provider === 'native',
+    }));
+  };
 
   const handleSelectCommand = useCallback(
     (entry: CommandEntry) => {
@@ -2919,6 +2923,7 @@ function AppInner() {
       )}
       <StartupNotices />
       <FloatingNotices />
+      <ThemePreviewBar />
       <HostFilePicker />
       {/* "Report bug" on a model switch that failed twice (memoWhileClosed would be overkill: it renders nothing while closed). */}
       {modelReportOpen && <BugReportPopup open onClose={() => setModelReportOpen(false)} context={{ surface: 'Model switch' }} />}

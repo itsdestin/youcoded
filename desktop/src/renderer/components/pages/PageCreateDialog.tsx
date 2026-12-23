@@ -26,7 +26,7 @@ export interface PageCreateRequest {
 /** "Build new theme with Claude" when no chat is open. */
 export const THEME_NEW_CHAT: PageCreateRequest = {
   title: 'Build a new theme',
-  subtitle: 'Pick where the conversation starts and which model builds your theme.',
+  subtitle: 'Pick a folder and a model. Then describe your theme in the message box and send it.',
   initialInput: '/theme-builder ',
   screen: 'settings/theme-new-chat',
   closeSettingsOnCreate: true,
