@@ -37,7 +37,7 @@ const KEEP_FREE = 20 * 1024 * 1024 * 1024;
 const ATTACHMENTS_PER_CHAT = 500 * 1024 * 1024;
 
 /** A chat as the control log has it. `stamp` changes after each reply. `before`: other devices that have run it. */
-export interface SideChat { chat: string; host: string | null; stamp: string; lastUsedMs: number; before?: string[]; /** deleted: its copies here go */ deleted?: boolean }
+export interface SideChat { chat: string; host: string | null; stamp: string; lastUsedMs: number; before?: string[] }
 export interface SideFilesOptions {
   /** `<mesh>/side`: this device's copies, notes, downloads and set-aside files. */
   dir: string; roots: ChatRoot[]; self: string; link: FetchLink;
@@ -192,7 +192,7 @@ export class SideFiles {
   /** A chat was opened on this device. Never rejects. */
   async opened(chat: string): Promise<void> {
     try {
-      const note = await this.#note(chat); const [c] = await this.#o.chats([chat]); if (!c || c.deleted) return;
+      const note = await this.#note(chat); const [c] = await this.#o.chats([chat]); if (!c) return;
       const from = note?.owes?.[0] ?? (c.host !== this.#o.self ? c.host : null);
       if (from) await this.#asked(chat, from, {}); else await this.placeHere(chat);
     } catch (e) { this.#failed('side-open-failed', e); }
@@ -242,7 +242,7 @@ export class SideFiles {
    *  `stop`: the time allowed is over; nothing is written after it answers true. */
   async placeHere(chat: string, stop?: () => boolean): Promise<void> {
     try {
-      const [c] = await this.#o.chats([chat]); if (!c || c.deleted) return;
+      const [c] = await this.#o.chats([chat]); if (!c) return;
       await this.#withChat(chat, async () => {
         const note = await this.#note(chat) ?? this.#fresh(chat);
         if (this.#owe(c, note)) this.changed(chat);       // continued here before its files were: fetch them, without waiting
@@ -279,7 +279,7 @@ export class SideFiles {
     const signal = o.signal ? AbortSignal.any([o.signal, this.#stop.signal]) : this.#stop.signal;
     // WHY the background work gives way: a person is waiting on this one
     this.#background?.abort(); this.#waiting++;
-    const work = this.#inTurn(async () => { const [c] = await this.#o.chats([chat]); return c && !c.deleted ? await this.#pull(c, from, { level: 'files', asked: true, moving: o.moving, signal, onProgress: o.onProgress }) : { ok: false as const, reason: 'no-such-chat' as const, missing: nothing }; })
+    const work = this.#inTurn(async () => { const [c] = await this.#o.chats([chat]); return c ? await this.#pull(c, from, { level: 'files', asked: true, moving: o.moving, signal, onProgress: o.onProgress }) : { ok: false as const, reason: 'no-such-chat' as const, missing: nothing }; })
       .catch((e): SideResult => { this.#failed('side-fetch-failed', e); return { ok: false, reason: 'error', missing: nothing }; })
       .finally(() => { this.#waiting--; });
     const gone = new Promise<SideResult>((res) => { const no = (): void => res({ ok: false, reason: 'cancelled', missing: nothing }); if (signal.aborted) no(); else signal.addEventListener('abort', no, { once: true }); });
@@ -301,7 +301,6 @@ export class SideFiles {
       if (asked !== this.#keepAsked) { asked = this.#keepAsked; keeps = await this.keepsOldChats(); }
       // one chat that fails never stops the others
       try {
-        if (c.deleted) { await this.#forget(c.chat); continue; }
         await this.#sweepChat(c, keeps, pause);
       } catch (e) { this.#failed('side-chat-failed', e); }
     }
@@ -331,18 +330,6 @@ export class SideFiles {
       await this.#inTurn(() => this.#pull(c, holder, { level: at, signal: AbortSignal.any([ctl.signal, this.#stop.signal]) }));
       this.#background = null;
       await pause();
-  }
-  /** A deleted chat's copies here go: everything in them belongs to it alone. The runtime's own files are not touched. */
-  async #forget(chat: string): Promise<void> {
-    if (!(await exists(this.#mirror(chat))) && !(await exists(this.#noteFile(chat)))) return;
-    await this.#withChat(chat, async () => {
-      // DESTRUCTIVE-OK(mesh-own-copy): only the Mesh's own copies of a chat that was deleted
-      await fsp.rm(this.#mirror(chat), { recursive: true, force: true });
-      await fsp.rm(path.join(this.#o.dir, 'aside', chatDir(chat)), { recursive: true, force: true });
-      await fsp.rm(this.#noteFile(chat), { force: true });
-      await this.#lineage.forget(chat);
-      this.#notes.delete(chat);
-    });
   }
   /** This device's runtime folders -> its own copy. True when something had changed. */
   #capture(c: SideChat): Promise<boolean> {
@@ -498,7 +485,7 @@ export class SideFiles {
   async #pack(b: SideBody, file: string, signal: AbortSignal): Promise<'no-such-chat' | 'no-room' | null> {
     const id = splitChatId(b.chat);
     const [c] = id ? await this.#o.chats([b.chat]) : [];
-    if (!id || !c || c.deleted) return 'no-such-chat';        // only chats that are in the Mesh and not deleted
+    if (!id || !c) return 'no-such-chat';        // only chats that are in the Mesh and not deleted
     await this.#capture(c);                      // whatever this device has of it by now
     const note = await this.#note(b.chat);
     const list = await mirrorList(this.#mirror(b.chat), id.runtime);

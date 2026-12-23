@@ -161,17 +161,6 @@ describe('faults found in review', () => {
     expect(fs.existsSync(path.join(b.claude, 'tasks', NEW, '1.json'))).toBe(true);
   }, 60_000);
 
-  it('a deleted chat\'s copies go, and the runtime\'s own files stay', async () => {
-    const w = world(); const a = home(); claudeChat(a);
-    const A = w.device(A_HEX, a);
-    await A.s.sweep();
-    expect(fs.readdirSync(path.join(A.dir, 'files')).length).toBe(1);
-    w.chats[0].deleted = true;
-    await A.s.sweep();
-    expect([fs.readdirSync(path.join(A.dir, 'files')), fs.readdirSync(path.join(A.dir, 'notes'))]).toEqual([[], []]);
-    expect(fs.existsSync(res(a))).toBe(true);
-  }, 60_000);
-
   it('the device\'s own files are protected however full the disk is, where that costs no space', async () => {
     const w = world(); const a = home(); claudeChat(a);
     const A = w.device(A_HEX, a, { freeBytes: async () => 1024 });

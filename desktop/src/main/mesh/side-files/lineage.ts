@@ -51,11 +51,6 @@ export class Lineage {
     this.#turn = run.catch(() => undefined /* benign: the caller gets the failure; tried again at the next write */);
     return run;
   }
-  /** The chat was deleted. */
-  async forget(chat: string): Promise<void> {
-    this.#read.delete(chat); this.#unsaved.delete(chat);
-    await fsp.rm(this.#file(chat), { force: true });
-  }
 
   /** Our copy of `key` is `version` now. Answers the versions it grew from. */
   observe(chat: string, key: string, version: string): Promise<string[]> { return this.#change(chat, key, (e) => ({ h: version, past: e ? [...e.past, e.h] : [] })); }
