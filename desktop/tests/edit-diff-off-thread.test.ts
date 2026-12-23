@@ -51,6 +51,21 @@ describe('diffHunks', () => {
     expect(worker.terminate).toHaveBeenCalled();
   });
 
+  it('ends the worker at once when the turn is stopped', async () => {
+    const worker = fakeWorker();
+    const stop = new AbortController();
+    const pending = diffHunks(lines(2_000, 'old'), lines(2_000, 'new'), 'f', () => worker, stop.signal);
+    stop.abort();
+    expect(worker.terminate).toHaveBeenCalled();
+    await expect(pending).resolves.toEqual([LARGE_CHANGE]);
+  });
+
+  it('starts no worker for a turn already stopped', async () => {
+    const spawn = vi.fn(fakeWorker);
+    await expect(diffHunks(lines(2_000, 'old'), lines(2_000, 'new'), 'f', spawn, AbortSignal.abort())).resolves.toEqual([LARGE_CHANGE]);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
   it('says "large change" when no worker can be started', async () => {
     await expect(diffHunks(lines(2_000, 'old'), lines(2_000, 'new'), 'f', () => { throw new Error('no threads'); })).resolves.toEqual([LARGE_CHANGE]);
   });

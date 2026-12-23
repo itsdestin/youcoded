@@ -55,6 +55,13 @@ const COMMENT_SELECTOR = z.union([
 const PATH_FIELD = z.string().describe('Absolute or workspace-relative path of the commented file.');
 const COMMENT_ID_FIELD = z.string().describe('The comment id — from a prior ReadFileComments call, or a reference the user handed you.');
 
+/** ReadFileComments answers each comment's id as "id", and models pass it back under that name. */
+function acceptId(input: unknown): unknown {
+  if (!input || typeof input !== 'object') return input;
+  const { id, ...rest } = input as Record<string, unknown>;
+  return rest.commentId === undefined && typeof id === 'string' ? { ...rest, commentId: id } : input;
+}
+
 // The chat's own folder counts as known, registered or not; the store still refuses paths leaving it.
 async function gateProjectRoot(ctx: ToolContext): Promise<string | null> {
   const gated = await refuseUnknownProjectRoot(ctx.cwd, [ctx.cwd]);
@@ -151,6 +158,7 @@ export const ReadFileCommentsTool = defineTool({
 
 export const ReplyToCommentTool = defineTool({
   name: 'ReplyToComment',
+  normalizeInput: acceptId,
   description: REPLY_TO_COMMENT_DESCRIPTION,
   shortDescription: 'Reply to a comment on a file.',
   inputSchema: z.object({ path: PATH_FIELD, commentId: COMMENT_ID_FIELD, text: z.string().describe('The reply text.') }).strict(),
@@ -171,6 +179,7 @@ export const ReplyToCommentTool = defineTool({
 
 export const ResolveCommentTool = defineTool({
   name: 'ResolveComment',
+  normalizeInput: acceptId,
   description: RESOLVE_COMMENT_DESCRIPTION,
   shortDescription: 'Mark a comment on a file as resolved.',
   inputSchema: z.object({ path: PATH_FIELD, commentId: COMMENT_ID_FIELD }).strict(),
@@ -189,6 +198,7 @@ export const ResolveCommentTool = defineTool({
 
 export const ReopenCommentTool = defineTool({
   name: 'ReopenComment',
+  normalizeInput: acceptId,
   description: REOPEN_COMMENT_DESCRIPTION,
   shortDescription: 'Reopen a resolved comment on a file.',
   inputSchema: z.object({ path: PATH_FIELD, commentId: COMMENT_ID_FIELD }).strict(),
@@ -226,6 +236,7 @@ export const AddCommentTool = defineTool({
 
 export const MoveCommentTool = defineTool({
   name: 'MoveComment',
+  normalizeInput: acceptId,
   description: MOVE_COMMENT_DESCRIPTION,
   shortDescription: "Repoint a comment's anchor after the text or cell it referenced changed.",
   inputSchema: z.object({ path: PATH_FIELD, commentId: COMMENT_ID_FIELD, newSelector: COMMENT_SELECTOR }).strict(),

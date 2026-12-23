@@ -1,6 +1,7 @@
 // The native runtime's turn driver: each step is one streamText call; its tool calls run in the model's order; results
 // feed the next step. Only existing TranscriptEventType values are emitted; budget stops are permission asks.
 import { DECLINED_RESULT } from '../../shared/declined-result';
+import { holdLocalTurn } from '../engine/local-turns';
 import { followNotifySentence } from './prompts/shared-doctrine';
 import { guardDownload } from './download-guard';
 import { withChatGptRequest } from '../providers/chatgpt-request-diagnostics';
@@ -1464,6 +1465,7 @@ export class HarnessSession extends EventEmitter {
     let spendPausedUsd: number | undefined;
     // The only text the catch pushes to history. Reset per step.
     let partialAssistantText = '';
+    let releaseLocalTurn: (() => void) | undefined;
 
     try {
       // Wait for a background read of the opening rather than read it twice.
@@ -1478,6 +1480,8 @@ export class HarnessSession extends EventEmitter {
         onPrefillProgress: (p) => this.stream.prefillProgress(p),
         cacheKey: this.opts.sessionId, helper: this.opts.isSpecialistChild === true,
       });
+      // Held only once the model is built, so this turn's own start can still swap in a waiting engine.
+      if (turnProviderType === 'local-engine') releaseLocalTurn = holdLocalTurn();
       const modelContinuationBinding = this.continuationKey(model);
       if (modelContinuationBinding !== this.continuationBinding) {
         // An account change shows only at the next factory: strip old ciphertext first.
@@ -1923,6 +1927,7 @@ export class HarnessSession extends EventEmitter {
           model: turnModelId, ...(turnProviderType ? { providerType: turnProviderType } : {}), ...meter.abandoned() });
       }
     } finally {
+      releaseLocalTurn?.();
       this._currentUsageProgress = null;
       this.abort = null;
     }

@@ -271,6 +271,8 @@ export interface NativeTool<A = any> {
   /** An MCP server's own JSON Schema, sent to the model as is (converting to zod is
    *  lossy). `inputSchema` stays permissive; the server validates its arguments. */
   rawInputSchema?: Record<string, unknown>;
+  /** Accepts a known slip before validation; the schema the model is shown stays as written. */
+  normalizeInput?: (input: unknown) => unknown;
   /** The permission SUBJECT for rule matching: Bash → command string; file
    *  tools → the file path; undefined → tool-name-only matching. */
   permissionSubject(args: A): string | undefined;

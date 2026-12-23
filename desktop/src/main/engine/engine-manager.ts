@@ -14,6 +14,7 @@ import {
   readEngineConfig, updateEngineConfig, updateEngineSpeed, removeModelSettings,
   updateModelSettings, modelSettingsFor, updateModelFolders, DEFAULT_ENGINE_SPEED,
 } from './engine-config';
+import { localTurnOpen } from './local-turns';
 import type { ModelSettingsPatch } from './engine-config';
 import {
   presetFilePath, renderPresetFile, writePresetFile, parsePresetSections,
@@ -172,7 +173,7 @@ export class EngineManager extends EventEmitter {
     this.folderIndex = opts.folderIndex ?? new ModelFolderIndex();
     this.swapWait = { pollMs: opts.configApplyPollMs ?? 1_000, maxMs: opts.configApplyMaxWaitMs ?? 10 * 60_000 };
     this.settingsApply = new SettingsApply({
-      busy: () => this.supervisor?.busy() ?? false,
+      busy: () => this.replyInProgress(),
       // Per model: busy() is engine-wide, and a chat tab holds its model open without any request.
       inFlightFor: (id) => this.supervisor?.inFlightFor(id) ?? 0,
       writePresets: () => this.writeModelPresets(),
@@ -493,7 +494,7 @@ export class EngineManager extends EventEmitter {
       configApplyPending: this.settingsApply.pending,
       // Separate from `configApplyPending`, which is also true while an idle engine drains the queue:
       // only a busy engine means a reply is holding the change up.
-      configApplyWaitingForReply: this.settingsApply.pending && (this.supervisor?.busy() ?? false),
+      configApplyWaitingForReply: this.settingsApply.pending && this.replyInProgress(),
       configApplyError: this.settingsApply.error,
       // Only a RUNNING engine can answer: `presetActive` is false while stopped or starting,
       // which would wrongly report per-model settings as ignored.
@@ -1005,10 +1006,13 @@ export class EngineManager extends EventEmitter {
    *  so listing models cannot stop the build under test or test the old one in its place. */
   private trying = false;
 
-  /** Booting a different binary stops the running engine, so let a streaming reply finish first. Bounded like a
+  /** A reply is streaming, or a chat turn is between two of its steps: restarting would cut it off. */
+  private replyInProgress(): boolean { return (this.supervisor?.busy?.() ?? false) || localTurnOpen(); }
+
+  /** Booting a different binary stops the running engine, so let an unfinished reply finish first. Bounded like a
    *  saved setting (settings-apply.ts): a stream that never releases its hold cannot block the install for good. */
   private async waitForReplyBeforeSwap(installed: InstalledEngine, onProgress: (p: EngineInstallProgress) => void): Promise<void> {
-    const busy = (): boolean => this.supervisorBinary !== installed.binaryPath && (this.supervisor?.busy() ?? false);
+    const busy = (): boolean => this.supervisorBinary !== installed.binaryPath && this.replyInProgress();
     if (!busy()) return;
     onProgress({ kind: 'waiting' });
     const deadline = Date.now() + this.swapWait.maxMs;
@@ -1128,7 +1132,7 @@ export class EngineManager extends EventEmitter {
     while (this.swapping) await this.swapping;
     if (this.supervisor && this.supervisorBinary === installed.binaryPath) return;
     // Never replace an engine that is answering, or while one is being tried; the next request after that swaps.
-    if (!fromInstaller && this.supervisor && (this.trying || this.supervisor.busy?.())) return;
+    if (!fromInstaller && this.supervisor && (this.trying || this.replyInProgress())) return;
     if (this.supervisor) await this.retireSupervisor(() => this.createSupervisor(installed));
     else this.createSupervisor(installed);
   }
