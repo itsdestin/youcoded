@@ -452,6 +452,7 @@ const REASON: Record<OfficeVersion['reason'], string> = {
   opened: 'When you opened it',
   autosave: 'Saved while you worked',
   'before-restore': 'Kept before a restore',
+  assistant: 'Before the assistant changed it',
 };
 
 const RESTORE_FAILED = "Office couldn't restore this version.";
