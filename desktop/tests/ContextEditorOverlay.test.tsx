@@ -201,4 +201,13 @@ describe('ContextEditorOverlay — quit, close and line endings', () => {
     expect(unsavedEditsNow()).toEqual([]);
   });
 
+  it('keeps Windows line endings, and typing then undoing is not a change', async () => {
+    const { write, type } = await open('one\r\ntwo\r\n');
+    type('one\ntwo\nx');
+    type('one\ntwo\n');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    type('one\n2\n');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    expect(write).toHaveBeenCalledWith('/tmp', '/tmp/CLAUDE.md', 'one\r\n2\r\n');
+  });
 });
