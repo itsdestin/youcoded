@@ -173,7 +173,8 @@ describe('what real Antigravity did with each reply', () => {
   });
   it('several questions: choices, a note and a typed answer all reach the model', async () => {
     const run = await replayAgy('ask-many');
-    expect(run.text()).toContain('You chose blue, a');
+    // The whole reply reaches the chat, to its last part: the note and the typed answer are what it repeats back.
+    for (const answer of ['You chose blue, a', 'dark shade', 'cheese and basil', 'medium please']) expect(run.text()).toContain(answer);
     expect(run.cards()).toHaveLength(1);
   });
   it('decline: the model is told the question was skipped, and the turn goes on', async () => {

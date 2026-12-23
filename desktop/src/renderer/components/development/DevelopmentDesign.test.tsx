@@ -318,7 +318,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     Object.assign(window, { claude: { dev: { submitIssue: vi.fn() } } });
     render(<BugReportPopup open onClose={() => {}} context={{ surface: 'Local model settings', diagnose: true }} />);
     expect(screen.getByRole('heading', { name: 'Sent with it' })).toBeTruthy();
-    expect(screen.getByText(/go to your assistant/)).toBeTruthy();
+    expect(screen.getByText(/go to your assistant/).textContent).toContain('Only this ticket'); // nothing else is sent
     expect(screen.getByRole('button', { name: 'Improve wording with the assistant' })).toBeTruthy();
   });
 

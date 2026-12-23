@@ -223,12 +223,16 @@ describe('an Antigravity chat', () => {
     for (const fact of ['Antigravity 1.6.1', 'Gemini 4 Neon', 'High effort', 'Default mode', 'Google AI Pro']) expect(text).toContain(fact);
     expect(text).not.toContain('Claude Code');
     expect(text).not.toMatch(/NaN|undefined|\b0 tokens/);
+    expect(text).toMatch(/100% accurate/); // the panel says it may not be
+    for (const count of ['2 rules files', '1 skill']) expect(text).toContain(count);
   });
 
   it('lists every-project files, connections, plugins and offered commands on Global, with no hooks group when there are none', () => {
     const text = panelText(agy, 'Global context');
     for (const fact of ['youcoded connection', 'sqlite connection', 'pmcp connection', 'demo plugin', 'Offered by Antigravity', 'hello']) expect(text).toContain(fact);
     expect(text).not.toContain('hooks.json');
+    expect(text.split('“demo” plugin')).toHaveLength(3); // the rules file and the add-on both say where they came from
+    for (const count of ['1 rules file', '1 connection']) expect(text).toContain(count);
     expect(text).not.toContain('deploy');
     // A switched-off connection says so.
     expect(panelText(agy, 'Global context')).not.toBe(panelText({ ...agy, toolServers: agy.toolServers!.map((s) => ({ ...s, enabled: true })) }, 'Global context'));
@@ -239,6 +243,7 @@ describe('an Antigravity chat', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Project context' }));
     // The chat folder's three files belong to this project, never to a folder called after their own parent.
     expect(document.body.textContent).not.toMatch(/“rules” folder/);
+    expect(document.body.textContent).toContain('“w” folder'); // the parent folder's file says where it is from
     expect(screen.getByText('hooks.json')).toBeInTheDocument();
     expect(document.body.textContent).toContain('lint, gate (off)');
     expect(screen.getByText('deploy')).toBeInTheDocument();

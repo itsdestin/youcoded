@@ -299,6 +299,7 @@ describe('App: each chat keeps its own values', () => {
     });
     await app.wait(1000);
     expect(document.body.textContent).toContain("Couldn't resume this conversation");
+    expect(document.body.textContent).toContain('saved data is missing'); // the computer's own reason
   });
 
   it('a resumed chat whose messages cannot be read says so instead of looking new, and Try again reads them', async () => {
@@ -667,6 +668,7 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     await click(button('+New session'), 'New session');
     await click(button('Create session'), 'Create session');
     expect(document.body.textContent).toContain('start the session: the');
+    expect(document.body.textContent).toContain('the folder is gone'); // the computer's own reason
     await click(button('Try again'), 'try again');
     expect(tries).toHaveLength(2);
     expect(tries[1]).toEqual(tries[0]);

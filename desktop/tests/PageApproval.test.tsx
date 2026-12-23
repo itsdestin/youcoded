@@ -110,7 +110,7 @@ describe('a page that may open a new conversation', () => {
   it('says it opens a new-conversation window, and that nothing is sent before you choose', () => {
     render(<PageApproval page={page([{ id: 'start-session', kind: 'session', approved: false }])} onNotNow={() => {}} />);
     expect(screen.getByText(/new-conversation window/)).toBeInTheDocument();
-    expect(screen.getByText(/before anything is sent/)).toBeInTheDocument();
+    expect(screen.getByText(/before anything is sent/).textContent).toContain('choose the project');
     // No key or address to enter: the one press allows it.
     expect(screen.getByRole('button', { name: 'Allow and open' })).toBeEnabled();
   });

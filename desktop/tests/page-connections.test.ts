@@ -25,6 +25,8 @@ describe('page connection wording', () => {
       const lookup = c.kind === 'youcoded' || ((c.kind === 'key' || c.kind === 'github') && c.access === 'lookup');
       if (lookup) expect(sentence(c)).toMatch(/cannot change/i);
       else expect(sentence(c)).not.toMatch(/cannot change/i);
+      // Looking something up still sends the page's own words out, and the person is told so.
+      if (lookup && c.kind !== 'youcoded') expect(sentence(c)).toMatch(/page decides/i);
     }
   });
 

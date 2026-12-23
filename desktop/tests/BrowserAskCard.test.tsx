@@ -67,7 +67,7 @@ describe('Browser ask card', () => {
     show(site);
     expect(screen.getByText('Let the assistant click and type on github.com?')).toBeInTheDocument();
     expect(screen.getByText('Using a website')).toBeInTheDocument();
-    expect(screen.getByText(/still asks before/)).toBeInTheDocument();
+    expect(screen.getByText(/still asks before/).textContent).toContain('sending, buying or deleting');
     cleanup();
     // The card keeps its buttons off after an answer until the ask goes away, so each answer gets a fresh card.
     for (const [name, answer] of [['Always allow', 'allow_always'], ['Yes', 'allow_chat'], ['No', 'no']] as const) {

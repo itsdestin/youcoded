@@ -166,6 +166,10 @@ describe('window.claude — the computer and the phone are handed the same calls
     }
     expect(unknown, 'a call uses a channel the contract does not list').toEqual([]);
     expect(unanswered, 'a call uses a channel with no table entry').toEqual([]);
+    // Events too: a computer-only one has no phone listener to be compared with. '() =>' marks a per-session name.
+    const heard = [...preload.listens.values()].flatMap((s) => [...s]).filter((ch) => !ch.includes('() =>'));
+    expect(heard).toContain(IPC.WINDOW_FULLSCREEN_CHANGED);
+    expect(heard.filter((ch) => !contract.has(ch)), 'an event uses a channel the contract does not list').toEqual([]);
   });
 
   it('every message a phone call sends is a real channel', () => {

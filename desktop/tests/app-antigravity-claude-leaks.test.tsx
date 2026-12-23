@@ -237,7 +237,9 @@ describe('a failed Antigravity start or resume keeps the computer\'s own words',
     await mountAgyApp({ beforeRender: refuse('crashed-on-start', 'exit code 1\nstderr: boom') });
     await screen.findByLabelText('Settings');
     act(() => { window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: { claudeSessionId: 'x', projectSlug: 'p', projectPath: '/tmp/p', provider: 'antigravity' } })); });
-    expect(await screen.findByText(/Antigravity stopped while it/)).toHaveTextContent(/exit code 1 · stderr/);
+    const said = await screen.findByText(/Antigravity stopped while it/);
+    expect(said).toHaveTextContent(/exit code 1 · stderr/);
+    expect(said).toHaveTextContent(/boom/); // the program's own last words, not only the label
   });
   const startFromMenu = async () => {
     // The session list's arrow has no name of its own, so find it by its chevron.

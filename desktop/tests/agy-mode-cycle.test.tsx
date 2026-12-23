@@ -67,6 +67,7 @@ describe('Auto', () => {
     press();
     expect(warning()).toBeInTheDocument();
     expect(warning()).toHaveTextContent(/Antigravity decides what to/);
+    expect(warning()).toHaveTextContent(/without asking you/);
     settle();
     expect(asked).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Use Auto' }));

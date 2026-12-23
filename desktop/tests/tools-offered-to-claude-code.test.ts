@@ -150,6 +150,7 @@ describe('links the assistant hands to the person', () => {
     const tools = (await client.request('tools/list')).result.tools;
     expect(tools.map((t: { name: string }) => t.name)).toEqual([SEND_USER_LINK_TOOL, NOTIFY_USER_TOOL]);
     expect(tools[0].inputSchema.required).toEqual(['links']);
+    expect(tools[0].inputSchema.properties.links.items.properties).toHaveProperty('url'); // what each link must carry
     // The same guidance the native tool gives, so the model behaves the same in both kinds of chat.
     expect(tools[0].description).toMatch(/localhost:\d/);
     // An app update just refreshes the files.

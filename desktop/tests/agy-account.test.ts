@@ -182,6 +182,7 @@ describe('what a failed sign-in says', () => {
   });
   it('passes on other words, but never a link or a command', () => {
     expect(accountFailureSentence(new AcpRpcError(-32603, 'Access denied'))).toContain('before it finished. It');
+    expect(accountFailureSentence(new AcpRpcError(-32603, 'Access denied'))).toContain('Access denied');
     expect(accountFailureSentence(new AcpRpcError(-32603, 'open https://accounts.example/x?code=1'))).toBe('Antigravity ended the sign-in before it finished.');
     expect(accountFailureSentence(new AcpRpcError(-32603, 'Run `agy`'))).toBe('Antigravity ended the sign-in before it finished.');
   });

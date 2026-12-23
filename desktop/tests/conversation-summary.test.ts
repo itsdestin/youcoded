@@ -59,6 +59,8 @@ describe('deciding when a conversation is too long', () => {
     expect(planContextBudget(unknown)).toMatchObject({ contextLength: UNKNOWN_LOCAL_WINDOW, estimatedWindow: true });
     expect(planContextBudget({ ...unknown, assumedWindow: UNKNOWN_CLOUD_WINDOW })).toMatchObject({ contextLength: 250_000, estimatedWindow: true });
     expect(planContextBudget({ ...unknown, providerInputLimit: 8192 })).toMatchObject({ contextLength: 8192, replyReserve: 2048 });
+    // A provider cap above the guess does not raise it.
+    expect(planContextBudget({ ...unknown, providerInputLimit: 65536 }).contextLength).toBe(UNKNOWN_LOCAL_WINDOW);
     expect(planContextBudget({ ...base, contextLength: 128_000, assumedWindow: UNKNOWN_CLOUD_WINDOW }).contextLength).toBe(128_000);
   });
 

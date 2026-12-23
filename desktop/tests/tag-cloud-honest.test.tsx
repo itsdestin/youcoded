@@ -94,6 +94,6 @@ describe.each(['cloud', 'details'] as const)('%s — a read that failed is not "
 
     pushTagsChanged();
 
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/refresh your tags/i);
   });
 });
