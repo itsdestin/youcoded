@@ -1331,8 +1331,10 @@ export function registerIpcHandlers(
     remoteBroadcast: (msg) => remoteServer?.broadcast(msg),
   });
 
-  // Repo changes go to every window, never a phone.
-  initGitWatchers((evt) => broadcastGitChanged(sendToWindows, evt.repoRoot));
+  initGitWatchers((evt) => broadcastGitChanged((channel, payload) => {
+    sendToWindows(channel, payload);
+    remoteServer?.broadcast({ type: channel, payload });
+  }, evt.repoRoot));
 
   // `cleanup` returns the engine-stop promise so quit can await it, or the engine is orphaned holding its port.
   // `hasUsableProvider` keeps an install with a working provider and no Claude login from being locked at sign-in.

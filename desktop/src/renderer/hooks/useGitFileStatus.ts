@@ -1,8 +1,9 @@
 // Footer data for the git surface: git:file-status for the open file, refreshed on
-// artifacts:changed (worktree edits) and git:changed (.git, which chokidar ignores). On
-// Android/remote every call rejects and the hook settles to null.
+// artifacts:changed (worktree edits) and git:changed (.git, which chokidar ignores). Where
+// git is refused every call rejects and the hook settles to null.
 import { useEffect, useRef, useState } from 'react';
 import type { GitFileStatusResult } from '../../shared/git-types';
+import { REMOTE_RECONNECTED_EVENT } from '../remote-events';
 
 // One answer costs three git subprocesses, and artifacts:changed arrives in bursts.
 // git:changed is not debounced (see below).
@@ -43,7 +44,11 @@ export function useGitFileStatus(
       timer = setTimeout(() => { timer = null; refresh(); }, REFRESH_DEBOUNCE_MS);
     };
     refresh();   // the first answer is immediate; only the re-reads are debounced
-    api.watch?.(projectRoot)?.catch?.(() => {});
+    const watch = () => api.watch?.(projectRoot)?.catch?.(() => {});
+    watch();
+    // The computer forgets a phone's watch when its connection drops.
+    const onReconnect = () => { watch(); refresh(); };
+    window.addEventListener(REMOTE_RECONNECTED_EVENT, onReconnect);
     // git:changed stays unfiltered (any commit or checkout changes the branch and history) and
     // undebounced (producers already coalesce; GitReviewView above must not disagree).
     const offGit = api.onChanged?.(() => refresh()) ?? (() => {});
@@ -59,6 +64,7 @@ export function useGitFileStatus(
     return () => {
       alive = false;
       if (timer) clearTimeout(timer);
+      window.removeEventListener(REMOTE_RECONNECTED_EVENT, onReconnect);
       offGit();
       offArtifacts();
       api.unwatch?.(projectRoot)?.catch?.(() => {});

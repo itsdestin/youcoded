@@ -1,6 +1,7 @@
 import { canRunClaudeCode } from './claude-box';
 import http from 'http';
 import { dropSubscriber } from './artifacts/project-watcher';
+import { dropGitSubscriber } from './git/git-watcher';
 import { RemoteDownloads } from './remote-download';
 import { dropDocCommentsSubscriber } from './doc-comments/doc-comments-watcher';
 import { staticAssetPolicy } from './remote-static-policy';
@@ -139,7 +140,7 @@ export function authOkMessage(who: { deviceId: string; secret?: string }, focusS
       // An iPhone has Claude Code only if its iOS can run the box (claude-box.ts).
       ...(local && hostOs() === 'ios' ? { claudeCode: canRunClaudeCode() } : {}),
       // A paired screen changes files as the computer does; private files stay refused (phone-read-deny.ts).
-      ...(local ? {} : { projectWrites: true, contentSearch: true, pickHostFiles: true }),
+      ...(local ? {} : { projectWrites: true, contentSearch: true, pickHostFiles: true, git: true }),
       sessionRecord: true,
       nativeSessions: process.env.YOUCODED_NATIVE !== '0',
       // Set by the host, not the transport.
@@ -1049,7 +1050,7 @@ export class RemoteServer {
       client.watchId = watchId;
       // A vanished phone never sends unwatch. Tests pass a bare `{ ws }`.
       if (typeof (client.ws as any).once === 'function') {
-        client.ws.once('close', () => dropSubscriber(watchId));
+        client.ws.once('close', () => { dropSubscriber(watchId); dropGitSubscriber(watchId); });
       }
     }
     return client.watchId;

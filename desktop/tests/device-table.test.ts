@@ -88,7 +88,7 @@ describe('every refused channel is owned', () => {
 describe('the table agrees with capabilities.ts', () => {
   // The host overrides these in its handshake (remote-server.ts authOkMessage), so the conservative default being
   // false does not mean a browser cannot do them.
-  const HOST_SAYS_YES_TO_BROWSERS = new Set(['nativeSessions', 'chatgptAccount', 'sessionRecord', 'projectWrites', 'contentSearch', 'pickHostFiles']);
+  const HOST_SAYS_YES_TO_BROWSERS = new Set(['nativeSessions', 'chatgptAccount', 'sessionRecord', 'projectWrites', 'contentSearch', 'pickHostFiles', 'git']);
   const SETS: Record<Door, Record<string, unknown>> = {
     computer: DESKTOP_WINDOW_CAPABILITIES as unknown as Record<string, unknown>,
     phoneApp: ANDROID_LOCAL_CAPABILITIES as unknown as Record<string, unknown>,

@@ -119,7 +119,7 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['fs:places', 'fs:list', 'fs:search'], apis: [], capability: 'pickHostFiles', doors: { computer: 'works', phoneApp: 'hidden', remote: 'works' }, whenNotWorking: 'gone', verified: true,
     note: 'The phone app on its own backend uses the phone\'s picker.' },
   { id: 'git-review', name: 'See and commit a file\'s Git changes', group: 'Chat, files and projects',
-    channels: ['git:'], apis: ['git'], capability: 'git', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
+    channels: ['git:'], apis: ['git'], capability: 'git', doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'gone', verified: true,
     note: '' },
   { id: 'reopen-closed-chats', name: 'Reopen a chat you closed', group: 'Chat, files and projects',
     channels: ['session:reopen-list', 'session:forget-reopen'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,

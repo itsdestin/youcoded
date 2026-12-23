@@ -15,7 +15,7 @@ export interface Capabilities {
   /** Open a web address in the computer's own browser (shell.openExternal), for sign-in flows that tell the person to
    *  "go to this address". A screen without it shows the address to copy instead. */
   openExternal: boolean;
-  /** Git status and review for a file (the git channels answer only on the computer's own windows). */
+  /** Git status and review for a file. */
   git: boolean;
   /** Theme pictures that live on this device load (theme-asset:// URLs: wallpapers, mascot pictures). */
   themePictures: boolean;

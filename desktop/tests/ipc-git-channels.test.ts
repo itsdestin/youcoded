@@ -1,4 +1,4 @@
-// Pins main/ipc/git.ts: every git:* channel refuses a folder that is not a saved folder or indexed project (so a renderer can't stage/commit/discard anywhere), is never phone-reachable, and mutations only announce git:changed on success.
+// Pins main/ipc/git.ts: every git:* channel refuses a folder that is not a saved folder or indexed project (so a renderer can't stage/commit/discard anywhere), refuses a phone private files, and mutations only announce git:changed on success.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -6,10 +6,11 @@ const h = vi.hoisted(() => ({
   projects: [] as Array<{ path: string }>,
   repoRoot: '/repo' as string | null,
   sendToWindows: vi.fn(),
+  sendToPhones: vi.fn(),
 }));
 
-vi.mock('../src/main/saved-folders', () => ({ readFolders: () => h.folders }));
-vi.mock('../src/main/artifacts/central-index', () => ({ listProjects: vi.fn(async () => h.projects) }));
+vi.mock('../src/main/saved-folders', async (orig) => ({ ...(await orig<object>()), readFolders: () => h.folders }));
+vi.mock('../src/main/artifacts/central-index', async (orig) => ({ ...(await orig<object>()), listProjects: vi.fn(async () => h.projects) }));
 vi.mock('../src/main/git/git-service', () => ({
   gitFileStatus: vi.fn(async () => ({ ok: true, isRepo: true })),
   gitFileReview: vi.fn(async () => ({ ok: true })),
@@ -35,7 +36,7 @@ import * as watcher from '../src/main/git/git-watcher';
 import * as exec from '../src/main/git/git-exec';
 
 const chan = (name: string): any => gitChannels.find((c) => c.name === name)!;
-const ctx = (extra: any = {}): any => ({ desktop: { sendToWindows: h.sendToWindows }, ...extra });
+const ctx = (extra: any = {}): any => ({ desktop: { sendToWindows: h.sendToWindows, sendToPhones: h.sendToPhones }, ...extra });
 const call = (name: string, payload: any, c: any = ctx()) => chan(name).handler(payload, c);
 
 beforeEach(() => {
@@ -46,12 +47,15 @@ beforeEach(() => {
 });
 
 describe('git channel table', () => {
-  it('covers all ten git channels and none is reachable from a phone', () => {
+  it('covers every git channel, all open to a phone, each file one behind the private-file gate', () => {
     expect(gitChannels.map((c) => c.name).sort()).toEqual([
       'git:commit', 'git:commit-file-diff', 'git:discard', 'git:file-review', 'git:file-status',
       'git:stage', 'git:unstage', 'git:unwatch', 'git:watch',
     ].sort());
-    for (const c of gitChannels) expect(c.remoteAllowed).toBe(false);
+    for (const c of gitChannels) {
+      expect(c.desktopOnly || c.remoteAllowed === false, c.name).toBeFalsy();
+      expect(!!c.remoteGuard, c.name).toBe(!/watch$/.test(c.name));
+    }
   });
 });
 
@@ -97,7 +101,7 @@ describe('read channels', () => {
 
   it('git:commit-file-diff forwards sha, relPath and prevPath', async () => {
     await call('git:commit-file-diff', { projectRoot: '/work/proj', sha: 's', relPath: 'new', prevPath: 'old' });
-    expect(svc.gitCommitFileDiff).toHaveBeenCalledWith('/work/proj', 's', 'new', 'old');
+    expect(svc.gitCommitFileDiff).toHaveBeenCalledWith('/work/proj', 's', 'new', 'old', { exactFile: false });
   });
 });
 
@@ -115,6 +119,7 @@ describe('mutating channels', () => {
     expect(fn).toHaveBeenCalledWith(...args);
     expect(exec.invalidateRepoRootCache).toHaveBeenCalled();
     expect(h.sendToWindows).toHaveBeenCalledWith('git:changed', { repoRoot: '/repo' });
+    expect(h.sendToPhones).toHaveBeenCalledWith({ type: 'git:changed', payload: { repoRoot: '/repo' } });
   });
 
   it('returns a failure unchanged and announces nothing', async () => {
@@ -179,5 +184,31 @@ describe('git:watch / git:unwatch', () => {
     h.repoRoot = null;
     expect(await call('git:unwatch', { projectRoot: '/work/proj' }, ctx({ sender: mkSender(3) }))).toEqual({ ok: true });
     expect(watcher.unwatchGit).not.toHaveBeenCalled();
+  });
+});
+
+describe('from a paired phone', () => {
+  const phone = (id = -4) => ({ door: 'remote', broadcast: vi.fn(), remote: { watchSubscriberId: () => id, currentWatchId: () => id } });
+
+  it('refuses a private file by its present or its former name', async () => {
+    const guard = (p: any) => chan('git:commit-file-diff').remoteGuard(p, phone());
+    expect(await guard({ projectRoot: '/work/proj', sha: 's', relPath: '.ssh/id_rsa' })).toEqual({ ok: false, error: 'kept-on-computer' });
+    expect(await guard({ projectRoot: '/work/proj', sha: 's', relPath: 'a.txt', prevPath: '.ssh/id_rsa' })).toEqual({ ok: false, error: 'kept-on-computer' });
+    expect(await guard({ projectRoot: '/work/proj', sha: 's', relPath: 'a.txt' })).toBeUndefined();
+  });
+
+  it('asks for exactly one file, so a folder cannot show the private files inside it', async () => {
+    await call('git:commit-file-diff', { projectRoot: '/work/proj', sha: 's', relPath: 'dir' }, phone());
+    expect(svc.gitCommitFileDiff).toHaveBeenCalledWith('/work/proj', 's', 'dir', undefined, { exactFile: true });
+  });
+
+  it('tells every screen after a commit, and watches under its own id', async () => {
+    const c = phone();
+    await call('git:commit', { projectRoot: '/work/proj', message: 'm', relPath: 'a' }, c);
+    expect(c.broadcast).toHaveBeenCalledWith('git:changed', { repoRoot: '/repo' });
+    await call('git:watch', { projectRoot: '/work/proj' }, c);
+    expect(watcher.watchGit).toHaveBeenCalledWith('/repo', -4);
+    await call('git:unwatch', { projectRoot: '/work/proj' }, c);
+    expect(watcher.unwatchGit).toHaveBeenCalledWith('/repo', -4);
   });
 });

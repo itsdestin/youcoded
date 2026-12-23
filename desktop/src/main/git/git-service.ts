@@ -199,6 +199,8 @@ export async function gitFileReview(
 
 export async function gitCommitFileDiff(
   projectRoot: string, sha: string, relPath: string, prevPath?: string,
+  /** Answer only when the paths name single files; a folder would show every file in it. */
+  opts: { exactFile?: boolean } = {},
 ): Promise<GitCommitFileDiffResult> {
   const loc = await locate(projectRoot, relPath);
   // Keep 'outside' and no-repo distinct: a plain folder is not a path-safety violation.
@@ -209,15 +211,23 @@ export async function gitCommitFileDiff(
   // -M with both paths: otherwise a rename shows as the whole file added. If prevPath does not locate, show
   // the add side rather than fail.
   let paired = false;
+  const wanted = [loc.rel];
   if (prevPath !== undefined) {
     const prevLoc = await locate(projectRoot, prevPath);
     if (prevLoc !== 'outside' && prevLoc !== null) {
       args.push('-M', '--', loc.rel, prevLoc.rel);
+      wanted.push(prevLoc.rel);
       paired = true;
     }
   }
   // --format= suppresses the commit header so output is pure diff.
   if (!paired) args.push('--', loc.rel);
+  if (opts.exactFile) {
+    const names = await execGit(loc.repoRoot, ['show', sha, '--format=', '--name-only', '-z', '--no-renames', '--', ...wanted]);
+    if (names.code !== 0) return { ok: false, error: errText(names), hunks: [], binary: false };
+    const touched = names.stdout.split('\0').map((n) => n.trim()).filter(Boolean);
+    if (touched.some((n) => !wanted.includes(n))) return { ok: false, error: 'not-a-file', hunks: [], binary: false };
+  }
   const r = await execGit(loc.repoRoot, args);
   if (r.code !== 0) return { ok: false, error: errText(r), hunks: [], binary: false };
   const { hunks, binary } = parseUnifiedDiff(r.stdout);
