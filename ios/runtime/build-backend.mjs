@@ -22,6 +22,7 @@ let OUT = '';
  *  (guard: desktop/tests/ios-backend-bundle.test.ts). */
 export const WORKER_ENTRIES = [
   'main/chatsearch-index/index-worker.ts',
+  'main/chatsearch-index/search-worker.ts',
   'main/session-discovery-worker.ts',
   'main/image-resize-worker.ts',
   'main/harness/office-text-worker.ts',

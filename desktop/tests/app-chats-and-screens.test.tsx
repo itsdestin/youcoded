@@ -9,6 +9,14 @@ vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).
 vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('FitAddon'));
 vi.mock('@xterm/addon-unicode11', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('Unicode11Addon'));
 vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('WebglAddon'));
+// Counts how often the game pane is built from scratch (kept-pane.test.tsx covers the hook; this covers App using it).
+vi.mock('../src/renderer/components/game/GamePanel', async () => {
+  const { useEffect } = await import('react');
+  return { default: function GameProbe() {
+    useEffect(() => { (window as any).__gameMounts += 1; }, []);
+    return <div data-game-probe />;
+  } };
+});
 // The harness learns which chat is on screen from this probe.
 vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
   const real = await importOriginal<any>();
@@ -19,6 +27,7 @@ import { mountBusyApp, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
 import { setConnectionMode } from '../src/renderer/platform';
 import { REMOTE_REFRESH_EVENT } from '../src/renderer/remote-events';
 import { flushRecoveryDrafts, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
+import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { ReplyAttention } from '../src/main/reply-attention';
 
 // The screens App loads on demand are warmed too: a first open would otherwise wait on real file reads the fake clock cannot advance.
@@ -27,6 +36,7 @@ beforeAll(async () => {
   await Promise.all([
     import('../src/renderer/components/SettingsPanel'), import('../src/renderer/components/ResumeBrowser'),
     import('../src/renderer/components/marketplace/MarketplaceScreen'), import('../src/renderer/components/library/LibraryScreen'),
+    import('../src/renderer/components/game/GamePanel'),
   ]);
 }, 120_000);
 
@@ -50,7 +60,7 @@ async function mount(sessions = 3, before?: (claude: any) => void): Promise<Busy
         get: (_t, k: string) => (keys.includes(k) ? note(`${name}.${k}`, (...a: any[]) => ns[k](...a)) : ns[k]),
       });
       claude.attention = spy(claude.attention, 'attention', ['presence']);
-      claude.session = spy(session, 'session', ['sendInput', 'noteSelected', 'destroy']);
+      claude.session = spy(session, 'session', ['sendInput', 'noteSelected']);
       claude.native = spy(native, 'native', ['setPermissionMode', 'interrupt', 'send']);
       claude.detach = new Proxy({}, {
         get: (_t, k: string) => {
@@ -71,6 +81,7 @@ afterEach(() => {
   finally {
     cleanup();
     setConnectionMode('local');
+    resetFloatingNotices(); // module-level: a notice left waiting would sit in front of the next test's
     vi.useRealTimers();
   }
 });
@@ -187,6 +198,24 @@ async function expectEachKeeps(want: Record<string, ReturnType<typeof values>>, 
 }
 
 // ── the scenarios ───────────────────────────────────────────────────────────
+describe('App: the game being played', () => {
+  it('is not rebuilt by switching chats or going to the terminal view', async () => {
+    (window as any).__gameMounts = 0;
+    await mount();
+    const [, b, c] = app.sessionIds;
+    await click($('.header-controls-right rect[rx="2.5"]')?.closest('button'), 'Games');
+    const shown = () => $$('[data-game-probe]').length;
+    expect(shown()).toBe(1);
+    await go(b);
+    expect(shown()).toBe(1);
+    await key({ key: '`', ctrlKey: true });
+    expect(shown()).toBe(1);
+    await go(c);
+    expect(shown()).toBe(1);
+    expect((window as any).__gameMounts).toBe(1);
+  });
+});
+
 describe('App: each chat keeps its own values', () => {
   it('model, permission mode, view and draft follow their chat through switching and another chat closing', async () => {
     await mount();
@@ -452,93 +481,108 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     await go(a);
     expect(values()).toEqual(want[a]);
 
-    // The one on screen ends: its tab goes and another takes its place.
-    await app.emit('sessionDestroyed', a, 0);
-    expect(await openIds()).not.toContain(a);
-    expect(active()).toBe('phone-1');
-    await go(c);
-    expect({ ...values(), draft: '' }).toEqual({ ...want[c], draft: '' });
-  });
-});
-
-describe('App: a chat that crashes', () => {
-  it('keeps its tab, says it ended, takes no messages, and closes without being asked about', async () => {
-    await mount();
-    const [a] = app.sessionIds;
+    // The one on screen crashes: it stays, says so, and takes no more messages.
     await app.emit('sessionDestroyed', a, 1);
-    await app.wait(500);
     expect(await openIds()).toContain(a);
     expect(active()).toBe(a);
     expect(document.body.textContent).toContain('Session ended unexpectedly.');
     expect(composer().disabled).toBe(true);
-    // Nothing is running, so there is nothing to confirm and nothing to ask the computer to stop.
+    // It has messages, so they stay readable and the way back is on the notice, not on a cover over them.
+    expect(button('Resume')!.closest('.attention-bubble')).not.toBeNull();
+    // Closing it asks nothing.
     await openStrip();
-    await click(button('Close session', row(a)), 'close the ended chat');
-    expect(dialogs()).toHaveLength(0);
+    await click(button('Close session', row(a)), 'close ended');
+    expect(dialogs()).toEqual([]);
     expect(await openIds()).not.toContain(a);
-    expect(asked.filter((c) => c[0] === 'session.destroy')).toEqual([]);
+    await go(c);
+    expect({ ...values(), draft: '' }).toEqual({ ...want[c], draft: '' });
   });
 
-  it('a chat that never got started says so instead of waiting forever', async () => {
-    await mount();
-    await announce('broken-1', { awaitingStart: true });
-    expect(document.body.textContent).toContain('Initializing session');
-    await app.emit('sessionDestroyed', 'broken-1', 1);
-    await app.wait(500);
-    expect(document.body.textContent).not.toContain('Initializing session');
+  it('a transcript line still waiting for its frame cannot undo the ended state', async () => {
+    // Every listener for the two events, so both can be fired inside one frame (app.emit waits between calls).
+    const heard: Record<string, Array<(...a: any[]) => void>> = { transcriptEvent: [], sessionDestroyed: [] };
+    await mount(1, (claude) => {
+      const real = claude.on;
+      const on = new Proxy({}, {
+        get: (_t, k: string) => (heard[k] ? (cb: (...a: any[]) => void) => { heard[k].push(cb); return real[k](cb); } : real[k]),
+      });
+      // The harness answers `on` itself, so the bridge is wrapped once more rather than written to.
+      (window as any).claude = new Proxy(claude, { get: (t, k) => (k === 'on' ? on : t[k]) });
+    });
+    const [a] = app.sessionIds;
+    // Already has a message, so the ended state is the notice under the messages, not the cover.
+    await app.emit('transcriptEvent', { type: 'user-message', sessionId: a, uuid: 'first', timestamp: Date.now(), data: { text: 'hello' } });
+    await act(async () => {
+      for (const cb of heard.transcriptEvent) cb({ type: 'assistant-text', sessionId: a, uuid: 'last', timestamp: Date.now(), data: { text: 'last words' } });
+      for (const cb of heard.sessionDestroyed) cb(a, 1);
+    });
+    await app.wait(1000);
+    expect(document.body.textContent).toContain('last words');
     expect(document.body.textContent).toContain('Session ended unexpectedly.');
   });
 
-  // The computer answers 'gone' for a chat that has ended; asking for its history again must not take the tab away.
-  it('stays after the chat list changes or the screen is refreshed, even if its history never loaded', async () => {
-    const ended = new Set<string>();
-    const opened: string[] = [];
+  it('a crashed chat offers to resume its conversation, or to try again when it never had one', async () => {
+    const created: any[] = [];
     await mount(3, (claude) => {
-      const session = claude.session;
+      const { session } = claude;
       claude.session = new Proxy({}, {
-        get: (_t, k: string) => (k !== 'open' ? session[k] : async (req: { sessionId: string }) => {
-          opened.push(req.sessionId);
-          if (req.sessionId !== 'broken-1') return session.open(req);
-          if (ended.has(req.sessionId)) return { ok: false, gone: true, error: 'not open' };
-          throw new Error('not ready yet');
-        }),
+        get: (_t, k: string) => (k === 'create' ? (o: any) => { created.push(o); return session.create(o); } : session[k]),
       });
     });
-    await announce('broken-1', { awaitingStart: true });
-    ended.add('broken-1');
-    await app.emit('sessionDestroyed', 'broken-1', 1);
-    opened.length = 0;
-    await announce('later-1');
-    await app.wait(500);
-    await act(async () => { window.dispatchEvent(new Event(REMOTE_REFRESH_EVENT)); });
-    await app.wait(500);
-    expect(await openIds()).toContain('broken-1');
-    // Nothing is left to ask about it, so it is not asked for.
-    expect(opened).not.toContain('broken-1');
+    const [a, , c] = app.sessionIds;
+
+    // Never talked in: nothing to resume, so the same start runs again.
+    await app.emit('sessionDestroyed', c, 1);
+    await go(c);
+    expect(button('Resume')).toBeUndefined();
+    created.length = 0;
+    await click(button('Try again'), 'try again');
+    expect(created).toHaveLength(1);
+    expect(created[0].resumeSessionId).toBeUndefined();
+    expect(await openIds()).not.toContain(c);
+
+    // Talked in: Resume reopens that conversation.
+    await go(a);
+    const reply = await app.beginReply(a);
+    await reply.words(1);
+    await app.emit('sessionDestroyed', a, 1, undefined, { claudeSessionId: 'conv-a', projectSlug: 'p', projectPath: '/home/destin/p' });
+    created.length = 0;
+    await click(button('Resume'), 'resume');
+    expect(created.map((o) => o.resumeSessionId)).toEqual(['conv-a']);
+    expect(await openIds()).not.toContain(a);
   });
 
-  // The answer to a request already on its way can still arrive after the chat ended.
-  it('stays when a history request made before it ended answers that it is gone', async () => {
-    let answer: (() => void) | undefined;
+  it('a new chat that fails to start beside open ones says so, and Try again runs the same start', async () => {
+    const tries: any[] = [];
+    let failNext = false;
     await mount(3, (claude) => {
-      const session = claude.session;
+      const { session } = claude;
       claude.session = new Proxy({}, {
-        get: (_t, k: string) => (k !== 'open' ? session[k] : (req: { sessionId: string }) => (req.sessionId !== 'broken-1'
-          ? session.open(req)
-          : new Promise((resolve) => { answer = () => resolve({ ok: false, gone: true, error: 'not open' }); }))),
+        get: (_t, k: string) => (k === 'create'
+          ? (o: any) => {
+            tries.push(o);
+            if (!failNext) return session.create(o);
+            failNext = false;
+            return Promise.reject(new Error('the folder is gone'));
+          }
+          : session[k]),
       });
     });
-    await announce('broken-1', { awaitingStart: true });
-    await app.emit('sessionDestroyed', 'broken-1', 1);
-    expect(answer).toBeDefined();
-    await act(async () => { answer!(); });
-    await app.wait(500);
-    expect(await openIds()).toContain('broken-1');
+    tries.length = 0;
+    failNext = true;
+    await openStrip();
+    await click(button('+New session'), 'New session');
+    await click(button('Create session'), 'Create session');
+    expect(document.body.textContent).toContain("Couldn't start the session: the folder is gone");
+    await click(button('Try again'), 'try again');
+    expect(tries).toHaveLength(2);
+    expect(tries[1]).toEqual(tries[0]);
+    expect(document.body.textContent).not.toContain("Couldn't start the session");
   });
 
-  it('a shell that exits with an error just closes, as before', async () => {
+  it('a shell tab that ends with an error code just closes', async () => {
     await mount();
-    await announce('shell-1', { provider: 'shell' });
+    await announce('shell-1', { provider: 'shell', shellName: 'fish' });
     await app.emit('sessionDestroyed', 'shell-1', 1);
     expect(await openIds()).not.toContain('shell-1');
   });
@@ -671,6 +715,15 @@ describe('App: screens open, close and take Escape one at a time', () => {
     expect(settingsOpen()).toBe(true);
     await announce('shell-1', { provider: 'shell' });
     await app.wait(500);
+    expect(settingsOpen()).toBe(false);
+  });
+
+  it('Build new theme closes Settings, so the chat it was sent to is seen', async () => {
+    await mount(1);
+    const settingsOpen = () => !!$('.settings-drawer')?.parentElement?.classList.contains('translate-x-0');
+    await click(button('Settings'), 'settings');
+    await click(button(/^Appearance/), 'appearance row');
+    await click(button(/Build new theme/), 'build new theme');
     expect(settingsOpen()).toBe(false);
   });
 
@@ -854,5 +907,49 @@ describe('App: what the computer reported after the window opened', () => {
     await announce('new-1', { awaitingStart: true });
     await app.emit('hookEvent', { type: 'SessionStart', sessionId: 'new-1', payload: {} });
     expect(told).toEqual(['new-1']);
+  });
+});
+
+describe('App: an ended chat the computer says is gone', () => {
+  // The computer answers 'gone' for a chat that has ended; asking for its history again must not take the tab away.
+  it('stays after the chat list changes or the screen is refreshed, even if its history never loaded', async () => {
+    const ended = new Set<string>();
+    await mount(3, (claude) => {
+      const session = claude.session;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k !== 'open' ? session[k] : async (req: { sessionId: string }) => {
+          if (req.sessionId !== 'broken-1') return session.open(req);
+          if (ended.has(req.sessionId)) return { ok: false, gone: true, error: 'not open' };
+          throw new Error('not ready yet');
+        }),
+      });
+    });
+    await announce('broken-1', { awaitingStart: true });
+    ended.add('broken-1');
+    await app.emit('sessionDestroyed', 'broken-1', 1);
+    await announce('later-1');
+    await app.wait(500);
+    await act(async () => { window.dispatchEvent(new Event(REMOTE_REFRESH_EVENT)); });
+    await app.wait(500);
+    expect(await openIds()).toContain('broken-1');
+  });
+
+  // The answer to a request already on its way can still arrive after the chat ended.
+  it('stays when a history request made before it ended answers that it is gone', async () => {
+    let answer: (() => void) | undefined;
+    await mount(3, (claude) => {
+      const session = claude.session;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k !== 'open' ? session[k] : (req: { sessionId: string }) => (req.sessionId !== 'broken-1'
+          ? session.open(req)
+          : new Promise((resolve) => { answer = () => resolve({ ok: false, gone: true, error: 'not open' }); }))),
+      });
+    });
+    await announce('broken-1', { awaitingStart: true });
+    await app.emit('sessionDestroyed', 'broken-1', 1);
+    expect(answer).toBeDefined();
+    await act(async () => { answer!(); });
+    await app.wait(500);
+    expect(await openIds()).toContain('broken-1');
   });
 });

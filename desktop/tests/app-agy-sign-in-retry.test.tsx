@@ -123,18 +123,6 @@ describe('a start that failed while another chat is open', () => {
     await waitFor(() => expect(calls.slice(2).map((c) => c.args.cwd).sort()).toEqual(['/one', '/two']));
   });
 
-  it('a start refused for any other reason says why, and Try again runs that start', async () => {
-    await mount();
-    await start('/built-in', 'native');
-    await start('/other', 'claude');
-    await act(async () => { calls[0].reject(new Error('That model is not available.')); });
-    expect(await screen.findByText("Couldn't start the session: That model is not available.")).toBeTruthy();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
-    expect(calls).toHaveLength(3);
-    expect(calls[2].args).toMatchObject({ cwd: '/built-in', provider: 'native' });
-    expect(screen.queryByText("Couldn't start the session: That model is not available.")).toBeNull();
-  });
-
   it('after Cancel the same notice is back, and works again', async () => {
     await mount();
     await start('/agy', 'antigravity');

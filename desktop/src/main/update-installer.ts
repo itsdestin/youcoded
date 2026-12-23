@@ -8,6 +8,7 @@ import https from 'https';
 import { randomUUID } from 'crypto';
 import { spawn as nodeSpawn, type SpawnOptions } from 'child_process';
 import { StringDecoder } from 'string_decoder';
+import { findAdminProgram, PKEXEC } from './admin-program';
 import type { UpdateInstallProgressEvent, UpdateInstallErrorCode, UpdateDownloadResult, UpdateProgressEvent, UpdateLaunchResult, UpdateCachedDownload } from '../shared/update-install-types';
 
 // The only hosts release assets may download from. GitHub redirects to either CDN host; if GitHub moves
@@ -428,8 +429,8 @@ const PRIVILEGED_INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
 
 interface NativePackageSpec {
   suffix: string;
-  /** Arguments to pkexec — the package manager and its own flags. */
-  args: (filePath: string) => string[];
+  /** The package manager's name and its own flags; the file is added last. */
+  command: readonly [string, ...string[]];
   /** What the person would type instead, if we cannot ask for a password. */
   manual: (filePath: string) => string;
 }
@@ -438,22 +439,45 @@ interface NativePackageSpec {
 const NATIVE_PACKAGE_SPECS: readonly NativePackageSpec[] = [
   {
     suffix: '.pacman',
-    args: (f) => ['pacman', '-U', '--noconfirm', f],
+    command: ['pacman', '-U', '--noconfirm'],
     manual: (f) => `sudo pacman -U ${shellQuote(f)}`,
   },
   {
     suffix: '.deb',
     // apt-get, not dpkg: it pulls any missing dependency instead of leaving the
     // package half-configured.
-    args: (f) => ['apt-get', 'install', '-y', f],
+    command: ['apt-get', 'install', '-y'],
     manual: (f) => `sudo apt-get install -y ${shellQuote(f)}`,
   },
   {
     suffix: '.rpm',
-    args: (f) => ['rpm', '-U', '--replacepkgs', f],
+    command: ['rpm', '-U', '--replacepkgs'],
     manual: (f) => `sudo rpm -U --replacepkgs ${shellQuote(f)}`,
   },
 ];
+
+/**
+ * Run as administrator. The download sits in the person's own folder, where it could be swapped while the
+ * password box is open, so this copies it into a folder only the administrator can write, checks the copy
+ * against the signed fingerprint, and installs THAT copy. Fixed text: everything else arrives as an argument.
+ *   $1 where to make the folder  $2 downloaded file  $3 its sha256  $4… package manager and flags
+ */
+export const ROOT_INSTALL_SCRIPT = `
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+base=$1 src=$2 sum=$3; shift 3
+dir=$(mktemp -d "$base/youcoded-update.XXXXXX") || exit 1
+trap 'rm -rf "$dir"' EXIT
+pkg="$dir/\${src##*/}"
+cp -- "$src" "$pkg" || exit 1
+got=$(sha256sum < "$pkg") || exit 1
+if [ "\${got%% *}" != "$sum" ]; then echo "The downloaded update changed after it was checked, so nothing was installed." >&2; exit 65; fi
+chmod 755 "$dir" && chmod 644 "$pkg" || exit 1
+"$@" "$pkg"
+`;
+/** The script's own exit status for a copy that does not match. */
+const CHANGED_AFTER_CHECK = 65;
+// Not /tmp: that is often held in memory, and the package is large.
+const ROOT_STAGING_BASE = '/var/tmp';
 
 /** Single-quote a path for display in a copyable shell command. */
 function shellQuote(p: string): string {
@@ -476,11 +500,14 @@ export interface LaunchInstallerDeps {
   onLateInstallResult?: (result: UpdateLaunchResult) => void;
   pkexecPath?: string;
   exists?: (p: string) => boolean;
+  findAdminProgram?: (candidates: readonly string[]) => Promise<string | null>;
 }
 
 export interface LaunchInstallerInput {
   jobId: string;
   filePath: string;
+  /** The signed fingerprint the file was just checked against. A Linux package is not installed without it. */
+  sha256?: string;
 }
 
 /**
@@ -599,12 +626,18 @@ export function makeLaunchInstaller(deps: LaunchInstallerDeps) {
     const { filePath } = input;
     const manualCommand = spec.manual(filePath);
     const exists = deps.exists ?? ((p: string) => fs.existsSync(p));
-    const pkexec = deps.pkexecPath ?? '/usr/bin/pkexec';
-    if (!exists(pkexec)) {
+    const pkexec = deps.pkexecPath ?? PKEXEC;
+    const find = deps.findAdminProgram ?? findAdminProgram;
+    const [name, ...flags] = spec.command;
+    const shell = await find(['/usr/bin/sh', '/bin/sh']);
+    const manager = await find([`/usr/bin/${name}`, `/bin/${name}`]);
+    if (!exists(pkexec) || !shell || !manager) {
       return { success: true, quitPending: false, fallback: 'manual', command: manualCommand, filePath };
     }
+    if (!input.sha256) return { success: false, error: 'verify-failed' };
 
-    return runToCompletion(pkexec, spec.args(filePath), input.jobId, manualCommand);
+    const args = [shell, '-c', ROOT_INSTALL_SCRIPT, 'sh', ROOT_STAGING_BASE, filePath, input.sha256, manager, ...flags];
+    return runToCompletion(pkexec, args, input.jobId, manualCommand);
   }
 
   function runToCompletion(cmd: string, args: string[], jobId: string, command: string): Promise<UpdateLaunchResult> {
@@ -670,6 +703,8 @@ export function makeLaunchInstaller(deps: LaunchInstallerDeps) {
         if (timeout) clearTimeout(timeout);
         const result: UpdateLaunchResult = status === 0
           ? { success: true, quitPending: true }
+          // A changed file gets no command: typing it would install what was just refused.
+          : status === CHANGED_AFTER_CHECK ? { success: false, error: 'verify-failed' }
           : { success: false, error: status === 126 ? 'install-cancelled' : 'install-failed', command, ...(output ? { output } : {}) };
         if (status === 0) { emit('restarting'); deps.appRelaunch(); }
         if (timedOut) {

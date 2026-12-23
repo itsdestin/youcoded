@@ -6,7 +6,7 @@ import { CheckIcon } from './Icons';
 import { FolderIcon } from './project-view/icons';
 import { Button, ButtonVariant } from './ui/Button';
 import { useTheme } from '../state/theme-context';
-import { isTypingTarget } from '../utils/is-typing-target';
+import { isTypingTarget, isInteractiveTarget } from '../utils/is-typing-target';
 import { useCardKeysLive } from '../state/card-keys-context';
 import { usePopupOpen } from '../hooks/use-esc-close';
 import { PROMPT_FAILURE_COPY, PROMPT_UNKNOWN_FAILURE, type PromptAnswerResult } from '../state/prompt-input';
@@ -206,6 +206,8 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
         return;
       }
       if (e.key === 'Enter') {
+        // A focused button or link gets its own Enter, not the highlighted choice.
+        if (isInteractiveTarget(e.target as Element)) return;
         e.preventDefault();
         activate(focusIdx);
         return;
@@ -271,6 +273,7 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
                   disabled={sending}
                   onClick={() => activate(index)}
                   onMouseEnter={() => setFocusIdx(index)}
+                  onFocus={() => setFocusIdx(index)}
                   className={`px-3 ${pad} text-xs font-medium rounded-lg transition-colors disabled:opacity-50 ${isExit(btn.label)
                     ? 'bg-red-400/60 hover:bg-red-400/80 text-red-100'
                     : 'bg-green-400/60 hover:bg-green-400/80 text-green-100'} ${focusIdx === index ? 'ring-2 ring-white/40' : ''}`}
@@ -328,6 +331,7 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
                   disabled={sending}
                   onClick={() => activate(index)}
                   onMouseEnter={() => setFocusIdx(index)}
+                  onFocus={() => setFocusIdx(index)}
                   title={confirming ? 'Sets a Claude Code preference for every future session' : undefined}
                 >
                   {shortcut && (

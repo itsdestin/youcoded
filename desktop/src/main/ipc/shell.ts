@@ -14,7 +14,7 @@ import { pickLiveWindow } from '../live-window';
 let getMainWindow: () => BrowserWindow | null = () => null;
 export function bindShell(deps: { getMainWindow: () => BrowserWindow | null }): void { getMainWindow = deps.getMainWindow; }
 // The asking window, not getMainWindow(): window 1 may be closed, which makes the dialog throw.
-const parent = (ctx?: MainChannelCtx) => pickLiveWindow(ctx?.sender, getMainWindow()) as BrowserWindow;
+export const parent = (ctx?: MainChannelCtx) => pickLiveWindow(ctx?.sender, getMainWindow()) as BrowserWindow;
 
 let clipboardCleanupScheduled = false;
 // The folder actually in use, so the hourly sweep cleans it and later pastes reuse it.

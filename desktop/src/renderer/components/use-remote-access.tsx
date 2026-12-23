@@ -2,8 +2,9 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { useRemoteSaves, usePasswordFailed } from '../hooks/useRemoteSaves';
 import { useSaveNotice } from '../hooks/useSaveNotice';
-import { isUnsupportedHere } from '../utils/ipc-error';
-import { FieldError } from './ui';
+import { isUnsupportedHere, plainMessage } from '../utils/ipc-error';
+import { announce } from '../utils/announce';
+import { ErrorState } from './ui';
 import type { RemoteStatus, SetupCheck, SetupStatus, TailscaleInfo } from './remote-access-setup';
 import { copyText } from './context-menu/clipboard';
 import { announceFailed } from '../utils/announce';
@@ -39,6 +40,7 @@ export function useRemoteAccess(open: boolean) {
   const [clients, setClients] = useState<RemoteDeviceRow[]>([]);
   const [remoteStatus, setRemoteStatus] = useState<RemoteStatus | null>(null);
   const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordStatus, setPasswordStatus] = useState<'idle' | 'saving' | 'saved' | 'too-short'>('idle');
   const passwordResetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(passwordResetTimer.current), []);
@@ -53,7 +55,15 @@ export function useRemoteAccess(open: boolean) {
   const [enableError, setEnableError] = useState('');
   const { toggleEnabled: handleToggleEnabled, setKeepAwake: handleSetKeepAwake, enabledNotice, keepAwakeNotice } = useRemoteSaves(open, config, setConfig, setEnableError);
   const [passwordFailed, setPasswordFailed] = usePasswordFailed(open);
-  useEffect(() => { if (!open) setNewPassword(''); }, [open]); // a typed password never lingers after close
+  useEffect(() => { if (!open) { setNewPassword(''); setConfirmPassword(''); } }, [open]); // a typed password never lingers after close
+  // Editing drops the last attempt's errors: they are about other text, and Try again must not
+  // save something not yet confirmed.
+  const clearPasswordErrors = () => {
+    setPasswordFailed(null);
+    setPasswordStatus(s => (s === 'too-short' ? 'idle' : s));
+  };
+  const editPassword = (v: string) => { setNewPassword(v); clearPasswordErrors(); };
+  const editConfirm = (v: string) => { setConfirmPassword(v); clearPasswordErrors(); };
   useEffect(() => {
     if (!open) return;
     setLoading(true);
@@ -91,19 +101,20 @@ export function useRemoteAccess(open: boolean) {
   useOnRemoteReconnect(() => { if (open) loadRemotePanel(); });
 
   const handleSetPassword = useCallback(async () => {
-    if (!newPassword.trim()) return;
+    if (!newPassword.trim() || confirmPassword !== newPassword) return;
     if (newPassword.length < MIN_REMOTE_PASSWORD_LENGTH) {
       setPasswordStatus('too-short');
       return;
     }
     setPasswordStatus('saving');
-    setPasswordFailed(false);
+    setPasswordFailed(null);
     try {
       const ok = await (window as any).claude.remote.setPassword(newPassword);
       if (ok === false) { setPasswordStatus('too-short'); return; }
       // A new password disconnects every paired device.
       setConfig(prev => prev ? { ...prev, hasPassword: true, weakPassword: false } : prev);
       setNewPassword('');
+      setConfirmPassword('');
       setPasswordStatus('saved');
       clearTimeout(passwordResetTimer.current);
       passwordResetTimer.current = setTimeout(() => setPasswordStatus('idle'), 2000);
@@ -111,9 +122,9 @@ export function useRemoteAccess(open: boolean) {
       console.warn('[remote] setting the password failed:', e);
       setPasswordStatus('idle');
       // "Unsupported here" is not a failure.
-      if (!isUnsupportedHere(e)) setPasswordFailed(true);
+      if (!isUnsupportedHere(e)) setPasswordFailed({ details: plainMessage(e, '') || undefined });
     }
-  }, [newPassword]);
+  }, [newPassword, confirmPassword]);
 
   const handleRunSetup = useCallback(() => {
     setSetupStatus('confirm');
@@ -211,6 +222,8 @@ export function useRemoteAccess(open: boolean) {
         if (failure) throw failure;
         return false;
       }
+      // No Undo: a connected device is told it was removed and deletes its key, so it must sign in again.
+      announce('Device removed');
       setClients(prev => prev.filter(c => c.id !== deviceId));
       setConfig(prev => prev ? { ...prev, clientCount: Math.max(0, prev.clientCount - 1) } : prev);
       return true;
@@ -225,9 +238,14 @@ export function useRemoteAccess(open: boolean) {
   }, [tailscale]);
 
   return {
-    config, tailscale, clients, status: remoteStatus, loading, newPassword, setNewPassword, passwordStatus, copied,
+    config, tailscale, clients, status: remoteStatus, loading, newPassword, setNewPassword: editPassword,
+    confirmPassword, setConfirmPassword: editConfirm, passwordStatus, copied,
     showSetupQR, setShowSetupQR, showAddDevice, setShowAddDevice, enableError, setupStatus, setupError, setupDetails, setupCheck,
-    saveNotices: { enabled: enabledNotice, keepAwake: keepAwakeNotice, password: passwordFailed ? <FieldError as="p">Couldn't set the password.</FieldError> : null, unpair: clients.map((c) => <Fragment key={c.id}>{unpairNotice(`unpair:${c.id}`, 'mt-2')}</Fragment>) },
+    saveNotices: { enabled: enabledNotice, keepAwake: keepAwakeNotice, password: passwordFailed
+        ? <ErrorState variant="inline" message="Couldn't set the password." details={passwordFailed.details} onRetry={handleSetPassword} />
+        : null,
+      unpair: clients.map((c) => <Fragment key={c.id}>{unpairNotice(`unpair:${c.id}`, 'mt-2')}</Fragment>),
+    },
     toggleEnabled: handleToggleEnabled, setKeepAwake: handleSetKeepAwake, setPassword: handleSetPassword,
     runSetup: handleRunSetup, cancelSetup: handleCancelSetup, confirmSetup: handleConfirmSetup,
     unpairDevice: handleUnpairDevice, copyLink: handleCopyLink,

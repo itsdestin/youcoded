@@ -269,6 +269,13 @@ export class SessionManager extends EventEmitter {
   /** Read the folder's default permission mode before a start (claude-start-mode.ts). Never throws. */
   async primeStartMode(cwd: string | undefined): Promise<void> { await Promise.all([refreshProjectDefaultMode(cwd), refreshUserSystemPrompt()]); }
 
+  /** Before a Claude Code chat: install it if missing, or throw the sentence to show. */
+  async ensureClaudeCode(): Promise<void> {
+    const { claudeRefusal } = await import('./prerequisite-installer'); // loaded here: the installer is heavy and rarely needed
+    const refusal = await claudeRefusal();
+    if (refusal) throw new Error(refusal);
+  }
+
   createSession(opts: CreateSessionOpts): SessionInfo {
     // Every door mints sessions here, some with no name, and an undefined name crashes the header.
     if (typeof opts.name !== 'string' || opts.name.trim() === '') opts = { ...opts, name: NEW_SESSION };

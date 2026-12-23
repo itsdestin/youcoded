@@ -58,6 +58,7 @@ import { type ContextMode } from '../../shared/context-preferences';
 import { hasAdminApproval } from '../../shared/admin-approval';
 import { fitInjection } from './injection/injection-budget';
 import { frameSkillInvocation } from './skills/skill-invocation';
+import { loadInvocation } from './skills/command-files';
 import { buildTriggerIndex, type TriggerIndex } from './injection/path-triggers';
 import { isFreePricing, type ModelPricing } from './pricing';
 import { log } from '../logger';
@@ -1714,9 +1715,9 @@ export class NativeSessionHost extends EventEmitter {
     return result;
   }
 
-  /** /skill-name: the one path that works on every model, since small ones get no Skill tool. Sent as an ordinary saved
-   *  turn, cut to the profile's injection budget. */
-  async invokeSkill(sessionId: string, skill: string, args?: string): Promise<{ ok: true } | { ok: false; reason: string; detail?: string }> {
+  /** /skill-name or one of the person's own command files: the one path that works on every model, since small ones get
+   *  no Skill tool. Sent as an ordinary saved turn, cut to the profile's injection budget. */
+  async invokeSkill(sessionId: string, skill: string, args?: string): Promise<{ ok: true } | { ok: false; reason: string; detail?: string; file?: string }> {
     const entry = this.live.get(sessionId);
     if (!entry) return { ok: false, reason: 'not-live' };
     if (!this.entryReady(entry)) return { ok: false, reason: 'error', detail: 'This conversation has not finished starting.' };
@@ -1725,16 +1726,23 @@ export class NativeSessionHost extends EventEmitter {
     // Refuse rather than queue: the instructions would land after work started without them.
     if (entry.inFlight || entry.compacting || entry.queue.length > 0) return { ok: false, reason: 'turn-in-flight' };
 
+    // Finding the file yields; the chat may have closed or started a turn meanwhile.
+    const changed = (): { ok: false; reason: string; detail?: string } | null => {
+      if (this.live.get(sessionId) !== entry || entry.quiescing) return { ok: false, reason: 'not-live' };
+      if (!this.entryReady(entry)) return { ok: false, reason: 'error', detail: 'This conversation has not finished starting.' };
+      return entry.inFlight || entry.compacting || entry.queue.length > 0 ? { ok: false, reason: 'turn-in-flight' } : null;
+    };
     let loaded;
     try {
       // Project skills too, as the Skill tool sees them.
       const catalog = await this.prepareSkillCatalog(entry.cwd);
-      // Discovery yields; the chat may have closed.
-      if (this.live.get(sessionId) !== entry || entry.quiescing) return { ok: false, reason: 'not-live' };
-      if (!this.entryReady(entry)) return { ok: false, reason: 'error', detail: 'This conversation has not finished starting.' };
-      if (entry.inFlight || entry.compacting || entry.queue.length > 0) return { ok: false, reason: 'turn-in-flight' };
-      loaded = catalog.load(skill);
+      const early = changed();
+      if (early) return early;
+      loaded = await loadInvocation(catalog, skill, { cwd: entry.cwd, args });
     } catch (err: any) {
+      // Claude Code's own shell lines: an older screen still says "not a command here".
+      if (err?.name === 'CommandNeedsClaudeCode') return { ok: false, reason: 'not-a-skill', detail: 'claude-code-only' };
+      if (err?.name === 'CommandUnreadable') return { ok: false, reason: 'unreadable', file: err.file, detail: err.code };
       // Usually a Claude Code command or a skill not installed, so a coded refusal.
       const reason = err?.name === 'SkillNotFound' ? 'not-a-skill'
         : err?.name === 'SkillUnreadable' ? 'unreadable'
@@ -1742,17 +1750,20 @@ export class NativeSessionHost extends EventEmitter {
         : 'error';
       return { ok: false, reason, detail: err?.message ?? String(err) };
     }
+    const late = changed();
+    if (late) return late;
 
     // `loaded.file` lets a cut skill name where the rest is.
     const fitted = fitInjection(loaded.body, entry.session.profileSnapshot.injectionBudgetTokens, loaded.file);
     // runSkill, not send: the model gets the body, the timeline shows what the user typed.
-    const body = frameSkillInvocation(loaded.id, fitted.text, args);
+    const body = frameSkillInvocation(loaded.id, fitted.text);
 
     this.startTurns(sessionId, entry, () => entry.session.runSkill({
       skillId: loaded.id,
       displayName: loaded.displayName,
       body,
-      // The user's args are already inside `body`.
+      // Apart from `body` so the card shows them; the model reads them after it.
+      args,
       skillPath: loaded.file, cut: fitted.truncated, // a cut body must not count as loaded
     }));
     return { ok: true };
@@ -1936,12 +1947,20 @@ export class NativeSessionHost extends EventEmitter {
     return this.live.get(sessionId)?.session.binding ?? null;
   }
 
-  /** One page of a live chat's history, cut from the merged events so helper events stay with their card. Null = not
-   *  live. */
-  async getHistoryPageAsync(sessionId: string, beforeIndex: number | null): Promise<{ events: TranscriptEvent[]; nextIndex: number | null; hasMore: boolean } | null> {
+  /** One page of a live chat's history. Null = not live. Two cursor kinds: a chat with no helpers is read from the
+   *  end of its file and its cursor is a byte position (`byBytes`); one with helpers is cut from all its events
+   *  merged, so helper events stay with their card, and its cursor is an index. A cursor is always continued in its
+   *  own kind: a helper started after a byte page cannot belong to anything older than it. */
+  async getHistoryPageAsync(sessionId: string, before: number | null, byBytes = false): Promise<{ events: TranscriptEvent[]; nextIndex: number | null; hasMore: boolean; byBytes?: true } | null> {
+    const plan = this.historyPlan(sessionId);
+    if (!plan) return null;
+    if (before === null ? plan.records.length === 0 : byBytes) {
+      const { events, start } = await this.store.readPageAsync(sessionId, plan.cwd, before, PAGE_TURNS);
+      return start === null ? { events, nextIndex: null, hasMore: false } : { events, nextIndex: start, hasMore: true, byBytes: true };
+    }
     const all = await this.getHistoryAsync(sessionId);
     if (all === null) return null;
-    return pageOf(all, beforeIndex);
+    return pageOf(all, before);
   }
 
   /** A yes/no that must not read history. */
