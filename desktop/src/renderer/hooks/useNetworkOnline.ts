@@ -1,5 +1,4 @@
-// The browser's online flag. Only `false` proves anything ("No internet connection" may be said only then). Mounted only
-// while the games panel is open.
+// The browser's online flag. Only `false` proves anything ("No internet connection" may be said only then).
 import { useSyncExternalStore } from 'react';
 import { workbenchNetworkOffline } from '../workbench-mode';
 
