@@ -47,8 +47,11 @@ export async function publishScore(
     // benign: kept below and sent later
   }
   const held = readUnsent(game);
-  // 400: the server refuses this number, so sending it again can never work.
-  if (status === 400) return null;
+  // 400: the server refuses this number, so sending it again can never work: a held copy of it is dropped.
+  if (status === 400) {
+    if (held?.score === score) writeUnsent(game, null);
+    return null;
+  }
   const mine = held && (held.account === null || held.account === account) ? held.score : 0;
   if (score > 0 && score >= mine) writeUnsent(game, { score, account });
   return null;

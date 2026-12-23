@@ -77,6 +77,17 @@ describe('a score that never reached the server', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  it('drops a held score the server refuses when it is sent again', async () => {
+    await publishScore({ submitScore: async () => offline } as never, 'flappy', 31, null);
+    const refuse = vi.fn(async () => ({ ok: false, status: 400, message: 'bad' }));
+    mount(refuse);
+    await waitFor(() => expect(refuse).toHaveBeenCalledTimes(1));
+    cleanup();
+    mount(refuse);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(refuse).toHaveBeenCalledTimes(1);
+  });
+
   it('nothing is sent for a best with no unsent record', async () => {
     localStorage.setItem('youcoded-game-best-flappy', '99');
     const submit = vi.fn(async () => ok);
