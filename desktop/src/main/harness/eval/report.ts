@@ -63,7 +63,7 @@ function stamp(iso: string): string {
 
 /** A `|` would end the table cell. */
 function cellText(value: string): string {
-  return value.replace(/\|/g, '\\|');
+  return value.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 }
 
 /**

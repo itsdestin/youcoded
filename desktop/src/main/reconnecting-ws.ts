@@ -7,14 +7,18 @@ export interface ReconnectingWebSocketLike {
   on(event: string, listener: (...args: any[]) => void): unknown;
   send(data: string): void;
   close(code?: number, reason?: string): void;
+  /** Drop without the closing handshake, which a dead link never answers. */
+  terminate?(): void;
   readyState: number;
 }
 export type ReconnectingWebSocketCtor = new (
   url: string,
-  opts: { headers: Record<string, string> },
+  opts: { headers: Record<string, string>; handshakeTimeout?: number },
 ) => ReconnectingWebSocketLike;
 
 const PING_INTERVAL_MS = 30_000;
+// Our server answers every ping. This many in a row with nothing back at all means the link is gone.
+const UNANSWERED_LIMIT = 2;
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000]; // capped exponential
 
 export interface ReconnectingWsHooks {
@@ -73,17 +77,26 @@ export function createReconnectingWs(hooks: ReconnectingWsHooks): ReconnectingWs
       }
       return;
     }
-    const sock = new Ctor(hooks.getUrl(), { headers: { Authorization: `Bearer ${token}` } });
+    const sock = new Ctor(hooks.getUrl(), { headers: { Authorization: `Bearer ${token}` }, handshakeTimeout: PING_INTERVAL_MS });
     ws = sock;
+    // WHY counted in pings, not clock time: a sleep or a stalled process must not read as a dead link.
+    let unanswered = 0;
     sock.on('open', () => {
       if (ws !== sock) return; // superseded before handshake completed — don't start a ping timer on a dead socket
       attempts = 0;
       hooks.onConnected();
-      // Also keeps intermediaries from idling us out.
-      pingTimer = setInterval(() => { try { sock.send(JSON.stringify({ type: 'ping' })); } catch { /* mid-close */ } }, PING_INTERVAL_MS);
+      // Also keeps intermediaries from idling us out. WHY the count: after a Wi-Fi change the socket can stay "open"
+      // for many minutes with nothing arriving.
+      pingTimer = setInterval(() => {
+        try {
+          if (unanswered >= UNANSWERED_LIMIT) { if (sock.terminate) sock.terminate(); else sock.close(); return; }
+          unanswered += 1;
+          sock.send(JSON.stringify({ type: 'ping' }));
+        } catch { /* mid-close */ }
+      }, PING_INTERVAL_MS);
     });
     // Guard frames too: a replaced socket's late frame would be read as the new one's.
-    sock.on('message', (data) => { if (ws !== sock) return; hooks.onMessage(data); });
+    sock.on('message', (data) => { if (ws !== sock) return; unanswered = 0; hooks.onMessage(data); });
     sock.on('close', (code, reason) => {
       if (ws !== sock) return; // superseded socket — its lifecycle no longer drives state
       handleDown({ code, reason: reason === undefined ? undefined : String(reason) });
