@@ -1820,6 +1820,23 @@ export class MeshService {
     finally { if (!check) { if (moved) this.#clock.setTimeout(() => { this.#initiated.delete(chat); }, 60_000); else this.#initiated.delete(chat); } }
   }
   /** Is this project folder of this device shared with the other devices (project files)? Only a folder that was registered is. */
+  /** Large files of the synced project at `folder` that are not on this device. Null: that folder is not a synced project. */
+  async largeFiles(folder: string): Promise<ReturnType<MeshFilesTransport['large']['rows']> | null> {
+    const at = this.#files?.projectAt(folder);
+    if (!at) return null;
+    await this.#files!.large.refresh(at.o.projectId);
+    return this.#files!.large.rows(at.o.projectId);
+  }
+  async largeFile(what: 'get' | 'stop' | 'delete', folder: string, rel: string): Promise<boolean> {
+    const at = this.#files?.projectAt(folder);
+    if (!at) return false;
+    const id = at.o.projectId;
+    if (what === 'get') return this.#files!.large.get(id, rel);
+    if (what === 'stop') return this.#files!.large.stopOne(id, rel);
+    const done = await at.deleteMissing(rel);
+    await this.#files!.large.refresh(id);
+    return done;
+  }
   projectShared(folder: string | null): boolean { return !!folder && this.#sharedFolders.has(folder); }
   // ---------------------------------------------------------------- project files over the mesh (design 5.7): engine only, no screen, no setting
   private startFilesNow(link: Link): void {

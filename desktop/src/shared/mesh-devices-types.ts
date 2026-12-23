@@ -354,6 +354,11 @@ export interface MeshRemovePreview {
 /** `removed` = gone and confirmed here; `pending` = recorded here, not yet confirmed to the others; `notRemoved` = asked for and NOT removed (on a failure). */
 export type MeshRemoveResult = { ok: true; removed: string[]; pending: string[] } | { ok: false; failure: MeshFailure; removed: string[]; pending: string[]; notRemoved: string[] };
 
+/** A large file that is not (wholly) on this device. `not-here` can be asked for; `downloading` (waiting its turn is `done: 0`); `cant-now` (no device that has it is on, or it stopped part-way: it continues by itself); `no-room` (`need` bytes more). With `hasOld` an older version is here and still opens. */
+export interface MeshProjectFile { path: string; size: number; state: 'not-here' | 'downloading' | 'cant-now' | 'no-room'; done: number; hasOld: boolean; need?: number }
+/** `bytes`: still to come for the whole project. */
+export type MeshProjectFilesResult = { ok: true; files: MeshProjectFile[]; bytes: number } | { ok: false; failure: { reason: 'off' | 'not-synced' | 'error' } };
+
 export interface MeshChannelTypes {
   'mesh:state': { request: void; response: MeshState };
   'mesh:add-open': { request: void; response: MeshAck };
@@ -383,6 +388,10 @@ export interface MeshChannelTypes {
   'mesh:resetup-project': { request: { project: string }; response: MeshResetupResult };
   'mesh:restore-from-github': { request: Record<string, never>; response: MeshRestoreFromGithubResult };
   'mesh:backup-now': { request: Record<string, never>; response: MeshBackupNowResult };
+  'mesh:project-files': { request: { folder: string }; response: MeshProjectFilesResult };
+  'mesh:project-file-get': { request: { folder: string; path: string }; response: { ok: boolean } };
+  'mesh:project-file-stop': { request: { folder: string; path: string }; response: { ok: boolean } };
+  'mesh:project-file-delete': { request: { folder: string; path: string }; response: { ok: boolean } };
   'mesh:trash-list': { request: Record<string, never>; response: MeshTrashListResult };
   'mesh:trash-restore': { request: { ids: string[] }; response: MeshTrashRestoreResult };
   'mesh:trash-restore-all': { request: Record<string, never>; response: MeshTrashRestoreResult };
@@ -457,6 +466,12 @@ export interface MeshBridge {
   /** The one-time "asks once after pairing" memory, kept on this device. */
   batteryAskShown?(): Promise<{ shown: boolean }>;
   /** "Restore deleted files" (removed files held on this device; see MeshTrashListResult). */
+  /** Large files of the synced project at `folder` that are not on this device (yet). A screen asks again while something is `downloading`; there is no push. */
+  projectFiles?(req: { folder: string }): Promise<MeshProjectFilesResult>;
+  /** Fetch one, stop fetching it, or delete it everywhere (the person's ordinary delete, for a file that is not here). `ok:false`: it is not one that is waiting. */
+  getProjectFile?(req: { folder: string; path: string }): Promise<{ ok: boolean }>;
+  stopProjectFile?(req: { folder: string; path: string }): Promise<{ ok: boolean }>;
+  deleteProjectFile?(req: { folder: string; path: string }): Promise<{ ok: boolean }>;
   trashList?(): Promise<MeshTrashListResult>;
   trashRestore?(ids: string[]): Promise<MeshTrashRestoreResult>;
   trashRestoreAll?(): Promise<MeshTrashRestoreResult>;

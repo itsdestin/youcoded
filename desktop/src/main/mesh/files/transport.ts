@@ -1,6 +1,7 @@
 // Mesh project files: the set of projects this device shares, and the router that hands verified frames to the right one.
 // The service (mesh/service.ts) registers each shared folder here; the folder watcher and arriving frames drive its rounds (project.ts `pump`).
 // The older sync engine is never given these projects: old and new sync are never wired to the same folder.
+import path from 'path';
 import type { SyncSpace } from '../../sync-spaces/types';
 import { MeshProject, type FilesEvent, type FilesLink, type ProjectOptions } from './project';
 import { LargeTransfers } from './large-fetch';
@@ -64,6 +65,8 @@ export class MeshFilesTransport {
     this.projects.set(space.id, p); this.byProjectId.set(r.projectId, p);
     return p;
   }
+  /** The registered project whose folder this is. */
+  projectAt(folder: string): MeshProject | null { const at = path.resolve(folder); return [...this.projects.values()].find((p) => path.resolve(p.o.space.root) === at) ?? null; }
   unregister(space: SyncSpace): void { const p = this.projects.get(space.id); if (p) { this.byProjectId.delete(p.o.projectId); p.dropAcks(); this.large.drop(p.o.projectId); } this.projects.delete(space.id); }
 
   // ---- frames ------------------------------------------------------------------------------------------------------------------
