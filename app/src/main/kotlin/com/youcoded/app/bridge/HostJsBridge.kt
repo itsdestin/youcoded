@@ -43,7 +43,6 @@ class HostJsBridge(
     private val main = Handler(Looper.getMainLooper())
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var voice: VoiceRecognizer? = null
-    private var micDenied = false
     // Android's TextToSpeech, made on first use.
     private var phoneVoice: PhoneVoice? = null
     private fun phoneVoice(): PhoneVoice = phoneVoice ?: PhoneVoice(context) { event -> push("speech:event", event) }.also { phoneVoice = it }
@@ -141,15 +140,13 @@ class HostJsBridge(
                 ui.ensureMicPermission { granted ->
                     when (granted) {
                         true -> {
-                            micDenied = false
                             (voice ?: VoiceRecognizer.create(context) { event -> push("voice:event", event) }.also { voice = it }).start()
                             reply(id, JSONObject().put("ok", true))
                         }
                         // The composer reads a pushed error to return to idle (a reply alone looks like success).
                         false -> {
-                            micDenied = true
-                            val msg = "Microphone permission was not granted."
-                            push("voice:event", JSONObject().put("type", "readiness").put("readiness", voiceReadiness()))
+                            // Android may no longer ask after two refusals, so name the other way in.
+                            val msg = "Microphone permission was not granted. You can allow it in Android's settings for YouCoded."
                             push("voice:event", JSONObject().put("type", "error").put("message", msg))
                             reply(id, JSONObject().put("ok", false).put("error", msg))
                         }
@@ -197,8 +194,6 @@ class HostJsBridge(
     private fun voiceReadiness(): JSONObject = when {
         !android.speech.SpeechRecognizer.isRecognitionAvailable(context) ->
             JSONObject().put("state", "unavailable").put("reason", "This phone has no speech recognition service installed.")
-        micDenied && context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED ->
-            JSONObject().put("state", "unavailable").put("reason", "Microphone permission was not granted.")
         else -> JSONObject().put("state", "ready").put("engine", "your phone's speech recognition")
     }
 
