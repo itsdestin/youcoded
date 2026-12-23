@@ -226,7 +226,10 @@ export class ModelDownloader {
     const { bytes } = await fetchToFile({
       fetchImpl: this.fetchImpl, url, dest: partialPath, signal, openWrite: this.openWrite,
       errors: {
-        http: (status) => `Hugging Face responded with HTTP ${status}.`,
+        // 401 is also what a private or renamed page answers, so no claim about why it needs one.
+        http: (status) => status === 401 || status === 403 ? "Hugging Face only gives this file to a signed-in account, which YouCoded can't use yet."
+          : status === 404 ? 'This file is no longer on Hugging Face.'
+            : `Hugging Face responded with HTTP ${status}.`,
         empty: () => 'Empty download response.',
       },
       onProgress: (received) => emit(received),
