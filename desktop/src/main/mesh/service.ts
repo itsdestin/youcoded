@@ -1721,6 +1721,7 @@ export class MeshService {
   keepAttachments(chat: string, paths: string[]): Promise<void> { return this.#side?.attach(chat, paths) ?? Promise.resolve(); }
   /** For the app's own resume (every door), before the program starts: give a chat that runs here its own file and the files beside it back. Local disk only, never longer than `limitMs`, never throws. */
   async restoreBeforeStart(chat: string, limitMs = 2_000): Promise<void> {
+    if (limitMs <= 0) return; // WHY a zero timer fires a moment late, and a quick write would slip in ahead of it
     const limit = AbortSignal.timeout(limitMs);
     const late = new Promise<void>((done) => limit.addEventListener('abort', () => done(), { once: true }));
     // WHY the limit is also asked before every write: past it the program is starting, and nothing may be written under it

@@ -7,7 +7,7 @@ import { SideFiles, type SideChat, type SideFilesOptions } from '../../src/main/
 import { isLastingFile, isPrivateAttachment } from '../../src/main/mesh/side-files/list';
 import { readArtifactBytes } from '../../src/main/artifacts/read-service';
 import { RemoteDownloads } from '../../src/main/remote-download';
-import { CC_CHAT, PROJECT, home, clockPasses, type Home } from './side-kit';
+import { CC_CHAT, CC_ID, PROJECT, claudeChat, home, clockPasses, type Home } from './side-kit';
 import { A_HEX, B_HEX, lane } from './side-lane';
 
 const open: SideFiles[] = [];
@@ -84,5 +84,21 @@ describe('making room for attached files', () => {
     free = 1;
     const full = file('room/full.bin'); await A.attach(CC_CHAT, [full]);
     expect(await A.attachment(full, { chats: [CC_CHAT] })).toBeNull();
+  }, 60_000);
+});
+
+describe('files from another device and a nearly full disk', () => {
+  it('leaves the same room as for its own copies, but brings a tapped file or a move\'s files that fit', async () => {
+    const w = world(); const a = home(); claudeChat(a); const b = home();
+    const A = w.device(A_HEX, a, appData('near-a'));
+    const B = w.device(B_HEX, b, appData('near-b'), { freeBytes: async () => 2 * 1024 ** 3 });
+    const sent = make('near/shot.txt', 'a picture'); await A.attach(CC_CHAT, [sent]);
+    const result = path.join(b.projects, PROJECT, CC_ID, 'tool-results', 'toolu_01.txt');
+    await B.sweep();
+    await B.fetchAttached(CC_CHAT);                    // the saved chat opened to be read
+    expect(await B.attachment(sent, { chats: [CC_CHAT] }), 'not taken by itself').toBeNull();
+    expect(await B.attachment(sent, { chats: [CC_CHAT], at: Date.now(), waitMs: 20_000 }), 'tapped').not.toBeNull();
+    expect(await B.fetchSideFiles(CC_CHAT, A_HEX)).toMatchObject({ ok: true });
+    expect(fs.existsSync(result)).toBe(true);
   }, 60_000);
 });

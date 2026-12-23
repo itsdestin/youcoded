@@ -85,6 +85,8 @@ interface Note {
   since?: number;
   /** files this device attached and copied: key -> where the person's own file was */
   attached?: Record<string, string>;
+  /** those of them another device has listed as its own too */
+  elsewhere?: string[];
   /** the session id the files were last placed under */
   id?: string;
   /** since the chat came here: devices that have already answered in full */
@@ -237,10 +239,14 @@ export class SideFiles {
     // this chat's own first for its aim, then any chat's for the share of the disk; oldest first
     for (const [over, chats] of [[() => ofChat + size > perChat, async () => [chat]], [() => inAll + size > all, () => this.#notedChats()]] as const) {
       if (!over()) continue;
-      const kept: Array<{ chat: string; key: string; original: string }> = [];
-      for (const c of await chats()) for (const [key, original] of Object.entries((await this.#note(c))?.attached ?? {})) kept.push({ chat: c, key, original });
+      const kept: Array<{ chat: string; key: string; original: string; there: boolean }> = [];
+      for (const c of await chats()) {
+        const n = await this.#note(c);
+        for (const [key, original] of Object.entries(n?.attached ?? {})) kept.push({ chat: c, key, original, there: !!n?.elsewhere?.includes(key) });
+      }
       const when = (k: string): number => parseInt(k.split('/')[2], 36);
-      for (const k of kept.sort((a, b) => when(a.key) - when(b.key))) {
+      // another device's copy first, then the oldest
+      for (const k of kept.sort((a, b) => Number(b.there) - Number(a.there) || when(a.key) - when(b.key))) {
         if (!over()) break;
         if (k.original === incoming || !(await (this.#o.lasting ?? isLastingFile)(k.original))) continue;
         await this.#withChat(k.chat, async () => {
@@ -286,7 +292,9 @@ export class SideFiles {
   async attachment(recorded: string, o: { chats?: string[]; at?: number; waitMs?: number } = {}): Promise<string | null> {
     // judged again on the recorded name: the copy may come from a device that did not judge it
     if (await isPrivateAttachment(recorded)) return null;
-    const coming = o.waitMs === undefined ? [] : (o.chats ?? []).flatMap((c) => this.#arriving.get(c) ?? []);
+    // a chip was tapped and nothing is here (the background may have left it for lack of room): ask for it now
+    const tapped = o.waitMs !== undefined && o.at !== undefined && !(await this.#pick(recorded, o)) ? (o.chats ?? []).map((c) => this.fetchAttached(c, recorded)) : [];
+    const coming = o.waitMs === undefined ? [] : [...tapped, ...(o.chats ?? []).flatMap((c) => this.#arriving.get(c) ?? [])];
     if (coming.length) {
       const now = await this.#pick(recorded, o);
       // a copy of that very moment needs no waiting; anything else may be an older version with the right one on its way
@@ -319,28 +327,32 @@ export class SideFiles {
   /** Where the files attached to this chat are kept: the one folder the assistant may read without asking. */
   attachmentDir(chat: string): string { return path.join(this.#mirror(chat), 'att'); }
   /** A saved chat was opened to be read: take its attached files (not the rest of its side files) from whoever has them. Never rejects. */
-  fetchAttached(chat: string): Promise<void> {
-    const running = this.#arriving.get(chat); if (running) return running;
+  fetchAttached(chat: string, tapped?: string): Promise<void> {
+    const key = tapped ? `${chat}\0${tapped}` : chat;
+    const running = this.#arriving.get(key); if (running) return running;
     // WHY the background work gives way: a person is reading this chat now
     this.#background?.abort(); this.#waiting++;
     const done = this.#inTurn(async () => {
       const [c] = await this.#o.chats([chat]); const id = splitChatId(chat); if (!c || !id) return;
       for (const from of new Set([c.host, this.#o.superHost(), ...(c.before ?? [])])) {
-        if (from && from !== this.#o.self && this.#o.online(from)) await this.#takeAttached(chat, id, from);
+        if (from && from !== this.#o.self && this.#o.online(from)) await this.#takeAttached(chat, id, from, tapped);
       }
-    }).catch((e) => this.#failed('side-attached-fetch-failed', e)).finally(() => { this.#waiting--; this.#arriving.delete(chat); });
-    this.#arriving.set(chat, done);
+    }).catch((e) => this.#failed('side-attached-fetch-failed', e)).finally(() => { this.#waiting--; this.#arriving.delete(key); });
+    this.#arriving.set(key, done);
     return done;
   }
-  async #takeAttached(chat: string, id: { runtime: RuntimeKind; id: string }, from: string): Promise<void> {
+  async #takeAttached(chat: string, id: { runtime: RuntimeKind; id: string }, from: string, tapped?: string): Promise<void> {
     const signal = this.#stop.signal; const here = this.#chat(chat);
-    const floor = this.#o.phone ? await this.#keepFree() : undefined;
-    const ask = (want?: SideWant[]) => fetchBundle({ client: this.#client, dir: path.join(this.#o.dir, 'in'), from, chat, want, signal, freeBytes: this.#o.freeBytes, floor });
+    // WHY the one file a person tapped only has to fit; a whole chat's files leave the usual room free
+    const floor = tapped ? undefined : await this.#keepFree();
+    const ask = (want?: SideWant[]) => fetchBundle({ client: this.#client, dir: path.join(this.#o.dir, 'in'), from, chat, want, signal, freeBytes: this.#o.freeBytes, floor: want ? floor : undefined });
     const listed = await ask(); if (!listed.ok) return;
     const listing = await readListing(listed.file); await fsp.rm(listed.file, { force: true });
     const local = await mirrorList(here.mirror, id.runtime);
+    const note = await this.#note(chat);
+    if (note && this.#seenThere(note, listing.items)) await this.#withChat(chat, () => this.#save(note));
     // an attached file never changes under its key, so one that is here at its size is the same
-    const needed = listing.items.filter((i) => i.key.startsWith('att/') && validKey(id.runtime, i.key) && !isPrivateCopyName(i.key.split('/')[3]) && i.size <= FILE_MAX && local.get(i.key)?.size !== i.size);
+    const needed = listing.items.filter((i) => i.key.startsWith(tapped ? `${attachmentFolder(tapped).split(path.sep).join('/')}/` : 'att/') && validKey(id.runtime, i.key) && !isPrivateCopyName(i.key.split('/')[3]) && i.size <= FILE_MAX && local.get(i.key)?.size !== i.size);
     for (let at = 0; at < needed.length && !signal.aborted; at += MAX_SIDE_WANTS) {
       // (one attached file is at most 25 MB; a batch is kept to a few so it stays near the usual size)
       const batch = needed.slice(at, at + MAX_SIDE_WANTS); let size = 0; let n = 0;
@@ -350,6 +362,14 @@ export class SideFiles {
       await this.#withChat(chat, () => unpackEach(got.file, async (e) => { await arrive(here, id.runtime, id.id, e, null).catch(() => undefined /* benign: asked for again at the next opening */); }));
       await fsp.rm(got.file, { force: true });
     }
+  }
+  /** Another device's list shows which of the files attached here it holds too: those are given up first. True when that is news. */
+  #seenThere(note: Note, items: Listed[]): boolean {
+    const known = new Set(note.elsewhere); const before = known.size;
+    for (const i of items) if (note.attached?.[i.key]) known.add(i.key);
+    if (known.size === before) return false;
+    note.elsewhere = [...known];
+    return true;
   }
   /** Files attached to this chat on OTHER devices and held here: what the assistant is told when the chat starts here. */
   async attachedElsewhere(chat: string): Promise<Array<{ name: string; file: string }>> {
@@ -547,13 +567,15 @@ export class SideFiles {
     const here = this.#chat(chat);
     try {
       const incoming = path.join(this.#o.dir, 'in');
-      const floor = this.#o.phone ? await this.#keepFree() : undefined;
-      const ask = (want?: SideWant[], onProgress?: (d: number, t: number) => void) => fetchBundle({ client: this.#client, dir: incoming, from, chat, want, signal: p.signal, onProgress, freeBytes: this.#o.freeBytes, floor });
+      // WHY: received files leave the same room free as our own copies, except for a move the person asked for, which only has to fit. The list itself is tiny.
+      const floor = p.moving ? undefined : await this.#keepFree();
+      const ask = (want?: SideWant[], onProgress?: (d: number, t: number) => void) => fetchBundle({ client: this.#client, dir: incoming, from, chat, want, signal: p.signal, onProgress, freeBytes: this.#o.freeBytes, floor: want ? floor : undefined });
       const listed = await ask();
       if (!listed.ok) return fail(listed.reason);
       const listing = await readListing(listed.file); await fsp.rm(listed.file, { force: true });
       const items = listing.items.filter((i) => validKey(id.runtime, i.key) && !(i.key.startsWith('att/') && isPrivateCopyName(i.key.split('/')[3])));
       const local: SideList = await mirrorList(here.mirror, id.runtime);
+      this.#seenThere(note, items);
       // up to date: taken before, unchanged there since, and still here
       const has = (i: Listed): boolean => { const s = note.seen[i.key]; return !!s && s[0] === i.size && s[1] === i.mtimeMs && local.has(i.key); };
       const needed = items.filter((i) => !has(i));
