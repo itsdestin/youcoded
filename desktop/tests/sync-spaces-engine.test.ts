@@ -117,6 +117,8 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     const t = fakeTransport();
     const engine = new SpaceSyncEngine(t, { debounceMs: 100, pollMs: 0, onEvent: () => {} });
     await engine.addSpace({ id: 'project:x', kind: 'project', root: tmp });
+    // A macOS write made before the watch is armed is never reported, and these wait on a report.
+    await untilWatcherLive(created[created.length - 1], tmp);
     fs.mkdirSync(path.join(tmp, '.youcoded'), { recursive: true });
     fs.writeFileSync(path.join(tmp, '.youcoded', 'sync.log'), 'x');
     fs.mkdirSync(path.join(tmp, 'node_modules'), { recursive: true });
@@ -174,6 +176,8 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     const t = fakeTransport();
     const engine = new SpaceSyncEngine(t, { debounceMs: 100, pollMs: 0, onEvent: () => {} });
     await engine.addSpace({ id: 'project:x', kind: 'project', root: tmp });
+    // A macOS write made before the watch is armed is never reported, and these wait on a report.
+    await untilWatcherLive(created[created.length - 1], tmp);
     fs.mkdirSync(path.join(tmp, '.venv', 'lib'), { recursive: true });
     fs.writeFileSync(path.join(tmp, '.venv', 'lib', 'site.py'), 'x');
     fs.mkdirSync(path.join(tmp, 'control'));
