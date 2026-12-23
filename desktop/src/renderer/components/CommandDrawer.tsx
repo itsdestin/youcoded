@@ -513,12 +513,12 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
                   // "No skills installed yet." mx-2 mt-3 matches the skill sections' px-2 pt-3.
                   <ErrorState className="mx-2 mt-3" message={`Couldn't load your skills: ${loadError}`} onRetry={retryLoad} />
                 ) : drawerSkills.length === 0 ? (
-                  // Truly nothing installed: the standard empty state with the
-                  // marketplace as the way out (same action Add skills has).
+                  // Truly nothing installed: the standard empty state, with the same two ways out as the grid's tiles.
                   <EmptyState
                     className="px-4"
                     message="No skills installed yet."
-                    action={{ label: 'Browse the Marketplace', onClick: openMarketplace }}
+                    action={{ label: 'Make your own', onClick: makeOwn }}
+                    secondAction={{ label: 'Browse the Marketplace', onClick: openMarketplace }}
                   />
                 ) : favoritesOnly ? (
                   // Favorites-only is on but nothing is starred (in this
