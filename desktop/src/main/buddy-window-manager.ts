@@ -306,6 +306,8 @@ export class BuddyWindowManager {
    * own and never says where. Every window is forced, hidden ones too (unchanged titles don't move).
    */
   screenChanged(): void {
+    // Taskbar style has no mascot to regroup from: the icon is the anchor.
+    if (this.tray) { this.placeByTray(true); return; }
     const win = this.mascot;
     if (!win || win.isDestroyed()) return;
     if (this.dragging) return; // the drag's own release settles the group
@@ -576,6 +578,7 @@ export class BuddyWindowManager {
         this.applyChatSize(chat, layout.chat);
         this.raiseSatellites();
         this.glideGroup(layout.mascot);
+        this.placeByTray();
         chat.webContents.send(IPC_CHAT_STATE, { visible: true, resize: 'in', mascot: mascotSide(layout) });
       }, CHAT_RESIZE_FADE_MS);
     }
@@ -647,6 +650,14 @@ export class BuddyWindowManager {
     const icon = this.tray?.bounds() ?? null;
     const display = icon ? (screen.getDisplayMatching(icon) ?? screen.getPrimaryDisplay()) : screen.getPrimaryDisplay();
     return computeTrayLayout(icon, this.workAreaFor(display), this.sizeOf('chat'));
+  }
+
+  /** Taskbar style: put the chat and its button row by the icon. With no mascot nothing else moves the row. */
+  private placeByTray(force = false): void {
+    if (!this.tray) return;
+    const { chat, bar } = this.trayLayout();
+    this.place('chat', this.chat, chat, force);
+    this.place('bar', this.bar, bar, force);
   }
 
   /** Move the chat's subscription from the previous session to the new one. */
