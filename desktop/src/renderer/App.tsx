@@ -589,7 +589,11 @@ function AppInner() {
   useEffect(() => {
     const open = (e: Event) => {
       const sid = (e as CustomEvent<{ sessionId?: string }>).detail?.sessionId;
-      if (typeof sid === 'string' && sid) showTerminalView(sid);
+      if (typeof sid !== 'string' || !sid) return;
+      // WHY: asked from the chat beside a page too, where the terminal would open unseen underneath it.
+      const found = registry.find(sid);
+      if (found && found.provider !== 'antigravity') { setSessionId(sid); uncoverChatRef.current(); }
+      showTerminalView(sid);
     };
     window.addEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
     return () => window.removeEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
