@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AppIcon, ThemeMascot } from './Icons';
 import { Button } from './ui';
 
@@ -46,8 +46,19 @@ export default function MovedGate({ device, onExit, onResume, canResume = true }
 
 /** The same cover for a chat that crashed or could not start. `talked`: there is a conversation to reopen. */
 export function EndedGate({ talked, onClose, onAgain }: { talked: boolean; onClose: () => void; onAgain: () => void }) {
+  // A chat that never started may simply have had no internet. Said only when the app's own connection
+  // check confirms it (docs/error-message-standards.md), in the No internet card's words.
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    if (talked) return;
+    let alive = true;
+    Promise.resolve(window.claude?.network?.check?.())
+      .then((r: { online?: boolean } | undefined) => { if (alive) setOffline(r?.online === false); })
+      .catch(() => { /* benign: a failed check proves nothing, so the general words stay */ });
+    return () => { alive = false; };
+  }, [talked]);
   return (
-    <Gate title="Session ended unexpectedly.">
+    <Gate title={offline ? 'No internet connection.' : 'Session ended unexpectedly.'}>
       <Button variant="secondary" size="lg" onClick={onClose}>
         Close
       </Button>

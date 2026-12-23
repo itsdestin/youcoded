@@ -1,0 +1,31 @@
+// @vitest-environment jsdom
+// A chat that never started says "No internet connection." only when the app's own check says so.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, screen } from '@testing-library/react';
+
+vi.mock('../src/renderer/components/Icons', () => ({ ThemeMascot: () => null, AppIcon: () => null }));
+import { EndedGate } from '../src/renderer/components/MovedGate';
+
+const online = (value: boolean) => { (window as any).claude = { network: { check: vi.fn(async () => ({ online: value })) } }; };
+afterEach(() => { cleanup(); delete (window as any).claude; });
+
+describe('the ended-chat cover', () => {
+  it('names the missing connection for a chat that could not start', async () => {
+    online(false);
+    render(<EndedGate talked={false} onClose={() => {}} onAgain={() => {}} />);
+    expect(await screen.findByText('No internet connection.')).toBeTruthy();
+  });
+
+  it('keeps the general words when the computer is online, and never checks for a chat that had started', async () => {
+    online(true);
+    render(<EndedGate talked={false} onClose={() => {}} onAgain={() => {}} />);
+    await act(async () => {});
+    expect(screen.getByText('Session ended unexpectedly.')).toBeTruthy();
+    cleanup();
+    online(false);
+    render(<EndedGate talked onClose={() => {}} onAgain={() => {}} />);
+    await act(async () => {});
+    expect(screen.getByText('Session ended unexpectedly.')).toBeTruthy();
+    expect((window as any).claude.network.check).not.toHaveBeenCalled();
+  });
+});
