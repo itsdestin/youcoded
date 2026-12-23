@@ -10,6 +10,7 @@ type Floor = { lock: string; name: string; min: string };
 const DESKTOP = 'desktop/package-lock.json';
 const FLOORS: Floor[] = [
   { lock: DESKTOP, name: 'http-cache-semantics', min: '4.3.0' },
+  { lock: DESKTOP, name: 'css-what', min: '8.1.0' },
 ];
 
 const num = (v: string) => v.split('-')[0].split('.').map(Number);
