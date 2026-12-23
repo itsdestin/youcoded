@@ -747,3 +747,26 @@ describe('pasting a long text into the page', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 });
+
+describe('a website\'s pop-up in the panel', () => {
+  it('a message has only OK', async () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ dialog: { id: 1, kind: 'alert', message: 'Wrong password' } }));
+    render(<BrowserPanel sessionId="s1" />);
+    expect(screen.getByText('Wrong password')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    await waitFor(() => expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', dialog: { id: 1, ok: true } }));
+  });
+
+  it('a text question takes an answer', async () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ dialog: { id: 2, kind: 'prompt', message: 'Your name?', value: 'Ada' } }));
+    render(<BrowserPanel sessionId="s1" />);
+    const box = screen.getByRole('textbox', { name: 'Your answer' });
+    expect(box).toHaveValue('Ada');
+    fireEvent.change(box, { target: { value: 'Grace' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', dialog: { id: 2, ok: true, text: 'Grace' } }));
+  });
+});

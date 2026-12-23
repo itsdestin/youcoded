@@ -199,6 +199,21 @@ describe('a website asking "are you sure?"', () => {
     expect(service.state('s').dialog).toBeNull();
   });
 
+  it.each([
+    ['alert', undefined, undefined],
+    ['prompt', 'Ada', 'Ada'],
+  ])('a %s after the person\'s click reaches them too', async (type, typed, sent) => {
+    const { service, page } = await clicked();
+    const d = { ...question(type), defaultValue: () => 'suggested' };
+    page.handlers.dialog(d);
+    expect(d.accept).not.toHaveBeenCalled();
+    expect(d.dismiss).not.toHaveBeenCalled();
+    const shown = service.state('s').dialog!;
+    expect(shown).toMatchObject({ kind: type, message: 'Delete the draft?', ...(type === 'prompt' ? { value: 'suggested' } : {}) });
+    service.answerDialog('s', shown.id, true, typed);
+    expect(d.accept).toHaveBeenCalledWith(sent);
+  });
+
   // Seen on a real Chrome window: it draws its own box while we hold the question, and answering there works.
   it.each(['confirm', 'alert', 'prompt'])('in a shown window a %s is left for the person to answer there', async (type) => {
     const { service, page } = setup();

@@ -160,7 +160,10 @@ let promptSeq = 0;
 let downloadSeq = Date.now(); // not 0: the panel remembers dismissed ids across a restart of this process
 let dialogSeq = 0;
 let pickerSeq = 0;
-interface PageQuestion { id: number; message: string; inPanel: boolean; page: Page; settle(ok: boolean): void }
+interface PageQuestion {
+  id: number; message: string; kind: 'alert' | 'confirm' | 'prompt'; value?: string;
+  inPanel: boolean; page: Page; settle(ok: boolean, text?: string): void;
+}
 
 /** The text Chromium prints when it cannot build its sandbox on this computer. */
 const SANDBOX_START_FAILURE = /no usable sandbox|sandbox is not supported|failed to move to new namespace|namespace.*(not permitted|operation not permitted)|setuid sandbox|zygote.*sandbox|running as root without --no-sandbox/i;
@@ -254,7 +257,7 @@ export class BrowserService extends EventEmitter {
       installError: this.installError,
       errorCode: this.run === 'error' && this.noBrowser ? 'no-browser' : null,
       download: e?.download ?? null,
-      dialog: e?.dialog?.inPanel ? { id: e.dialog.id, message: e.dialog.message } : null,
+      dialog: e?.dialog?.inPanel ? { id: e.dialog.id, message: e.dialog.message, kind: e.dialog.kind, value: e.dialog.value } : null,
       picker: e?.picker ? { id: e.picker.id, x: e.picker.x, y: e.picker.y, options: e.picker.options } : null,
       zoom: this.canZoom() ? { percent: Math.round((e ? this.zoomOf(e) : 1) * 100), auto: (e?.zoom ?? null) === null } : null,
     };
@@ -708,9 +711,10 @@ export class BrowserService extends EventEmitter {
       const kind = d.type();
       const msg = d.message().slice(0, 300);
       // The person's own use: ask them. A shown window draws the real box itself (and takes the answer there); a
-      // hidden page's "are you sure?" is asked in the panel, if the panel is up.
+      // hidden page's pop-up is shown in the panel, if the panel is up (answered for them it looked like a dead
+      // button: "Wrong password" was never seen).
       const visible = this.windowShown || this.myChrome;
-      if (!e.busy && kind !== 'beforeunload' && (visible || (kind === 'confirm' && e.lastBy === 'person' && this.watchers.has(sessionId)))) {
+      if (!e.busy && kind !== 'beforeunload' && (visible || (e.lastBy === 'person' && this.watchers.has(sessionId)))) {
         this.askPerson(sessionId, page, d, msg, !visible);
         return;
       }
@@ -751,13 +755,15 @@ export class BrowserService extends EventEmitter {
     // A box in a shown window waits as long as the person likes; the panel's is cancelled so the page unfreezes.
     const timer = inPanel ? setTimeout(() => e.dialog?.settle(false), this.opts.dialogMs ?? DIALOG_MS) : null;
     timer?.unref?.();
+    const kind = d.type() as PageQuestion['kind'];
     e.dialog = {
-      id, message, inPanel, page,
-      settle: (ok) => {
+      id, message, kind, value: kind === 'prompt' && inPanel ? d.defaultValue().slice(0, 1000) : undefined, inPanel, page,
+      settle: (ok, text) => {
         if (timer) clearTimeout(timer);
         e.dialog = null;
-        void (ok ? d.accept() : d.dismiss()).then(
-          () => e.notes.push(`The page asked "${message}" — it was answered ${ok ? 'OK' : 'No (Cancel)'}.`),
+        void (ok ? d.accept(text) : d.dismiss()).then(
+          // What the person typed is theirs: the note says only that they answered.
+          () => e.notes.push(kind === 'alert' ? `The page showed a message: "${message}"` : `The page asked "${message}" — it was answered ${ok ? 'OK' : 'No (Cancel)'}.`),
         ).catch(() => undefined); // benign: already answered in the window itself, or the page is gone
         this.emitState(sessionId);
       },
@@ -766,9 +772,9 @@ export class BrowserService extends EventEmitter {
   }
 
   /** OK or Cancel from the panel, for the question it is showing. */
-  answerDialog(sessionId: string, id: number, ok: boolean): void {
+  answerDialog(sessionId: string, id: number, ok: boolean, text?: string): void {
     const q = this.sessions.get(sessionId)?.dialog;
-    if (q?.id === id) q.settle(ok);
+    if (q?.id === id) q.settle(ok, text);
   }
 
   // ── the panel: its size, and the person browsing ─────────────────────────

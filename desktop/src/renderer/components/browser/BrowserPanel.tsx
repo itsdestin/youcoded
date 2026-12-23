@@ -35,16 +35,23 @@ function DownloadNotice({ download: d }: { download: NonNullable<BrowserSessionS
   );
 }
 
-/** A website's "are you sure?", raised by the person's own click. Closing it means Cancel. */
-function PageQuestion({ sessionId, question }: { sessionId: string; question: { id: number; message: string } }) {
-  const answer = (ok: boolean) => void bridge().open({ sessionId, dialog: { id: question.id, ok } })
+/** A website's pop-up, raised by the person's own click. Closing it means Cancel. */
+function PageQuestion({ sessionId, question }: { sessionId: string; question: NonNullable<BrowserSessionState['dialog']> }) {
+  const [text, setText] = useState(question.value ?? '');
+  const asks = question.kind === 'prompt';
+  const message = question.kind === 'alert';
+  const answer = (ok: boolean) => void bridge().open({ sessionId, dialog: { id: question.id, ok, ...(asks && ok ? { text } : {}) } })
     .catch(() => undefined); // benign: unanswered, it is cancelled after a minute
   return (
-    <Dialog open onClose={() => answer(false)} title="This page asks" size="prompt"
+    <Dialog open onClose={() => answer(false)} title={message ? 'This page says' : 'This page asks'} size="prompt"
       noScreen="a website's own question inside the Browser panel; pinned by BrowserPanel.test.tsx">
       <p className="text-sm text-fg-2 whitespace-pre-wrap break-words">{question.message}</p>
+      {asks && (
+        <TextInput className="w-full mt-3" aria-label="Your answer" autoFocus value={text} onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); answer(true); } }} />
+      )}
       <div className="flex justify-end gap-2 mt-4">
-        <Button variant="secondary" onClick={() => answer(false)}>Cancel</Button>
+        {!message && <Button variant="secondary" onClick={() => answer(false)}>Cancel</Button>}
         <Button variant="primary" onClick={() => answer(true)}>OK</Button>
       </div>
     </Dialog>

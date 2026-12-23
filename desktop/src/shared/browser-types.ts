@@ -54,8 +54,9 @@ export interface BrowserSessionState {
   installError?: string | null;
   /** With run 'error': there is no browser to start, so the screens offer the download. */
   errorCode?: 'no-browser' | null;
-  /** A website's "are you sure?" raised by the person's own use of a hidden page. */
-  dialog?: { id: number; message: string } | null;
+  /** A website's pop-up (message, "are you sure?" or a text question) raised by the person's own use of
+   *  a hidden page. `value` is a text question's suggested answer. */
+  dialog?: { id: number; message: string; kind?: 'alert' | 'confirm' | 'prompt'; value?: string } | null;
   /** A drop-down the person pressed on a hidden page, whose list the panel draws. */
   picker?: BrowserPicker | null;
   download?: BrowserDownload | null;
@@ -134,8 +135,8 @@ type BrowserOpenRequest =
   | { sessionId: string; tab: 'new' | 'select' | 'close'; index?: number }
   /** The panel's − / + (a percent), or its % button ('auto' = the default). */
   | { sessionId: string; zoom: number | 'auto' }
-  /** OK or Cancel to the website's question (BrowserSessionState.dialog). */
-  | { sessionId: string; dialog: { id: number; ok: boolean } }
+  /** OK or Cancel to the website's question (BrowserSessionState.dialog), with a text question's answer. */
+  | { sessionId: string; dialog: { id: number; ok: boolean; text?: string } }
   /** The row chosen from the drop-down (BrowserSessionState.picker). */
   | { sessionId: string; pick: { id: number; index: number } };
 
