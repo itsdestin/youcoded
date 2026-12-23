@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAccount } from '../state/account-context';
+import { featureWorks } from '../feature-gate';
 import { Button, Dialog, FieldError, InputGroup, OneJobCard, OneJobHint, OneJobLabel } from './ui';
 import { useScreenOpen } from '../shoot-mode';
 
@@ -28,7 +29,8 @@ export default function HandlePrompt() {
       ? localStorage.getItem(dismissKey(user.id)) === '1' ||
         localStorage.getItem(LEGACY_DISMISS_KEY) === '1'
       : false;
-    setOpen(Boolean(signedIn && user && !user.handle && !dismissed));
+    // Not from a browser or paired phone, which cannot save one.
+    setOpen(Boolean(featureWorks('account') && signedIn && user && !user.handle && !dismissed));
   }, [signedIn, user]);
 
   if (!open || !user) return null;
