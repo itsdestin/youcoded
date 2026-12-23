@@ -244,6 +244,8 @@ export const CHAT: readonly ScreenEntry[] = [
     escapeStepsBack: 'Recovery requires an explicit Resume or Start fresh choice; Escape must leave the popup open.' },
   { name: 'welcome#returning', tags: ['view'], scenario: 'returning' },
   { name: 'welcome/new-session', tags: ['view'], scenario: 'empty', sameAs: { name: 'welcome', why: 'a first-ever launch opens the form already' } },
+  // A YouCoded-engine model picked, so the preset tiles (the built-in two and your own) are showing.
+  { name: 'welcome/new-session#own-assistants', tags: ['view'], scenario: 'empty', open: [{ do: 'click', target: { role: 'button', label: 'Model' } }, 'Claude Sonnet 4.6 · OpenRouter'] },
   // The new-chat form's plain terminal (the computer only), and the Skip permissions switch once Settings unlocks it.
   { name: 'welcome#model-list', tags: ['view'], scenario: 'empty', open: ['Model'] },
   { name: 'welcome#terminal', tags: ['view'], scenario: 'empty', open: ['Model', 'Terminal · No assistant'] },

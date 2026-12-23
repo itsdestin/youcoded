@@ -87,6 +87,10 @@ export const pageSharingChannels: MainChannelDef[] = [
     handler: async (p) => { const s = getPageSharingService(); return !s ? NOT_AVAILABLE : s.listing(str(p?.pageId)); },
   }),
   defineChannel({
+    name: IPC.PAGESHARE_BROWSE, kind: 'handle', remoteOnError: FAILED,
+    handler: async () => { const s = getPageSharingService(); return !s ? NOT_AVAILABLE : s.browse(); },
+  }),
+  defineChannel({
     name: IPC.PAGESHARE_UPDATE_APPLY, kind: 'handle', remoteOnError: FAILED,
     handler: async (p, ctx) => {
       const s = getPageSharingService(); const c = callerOf(ctx);

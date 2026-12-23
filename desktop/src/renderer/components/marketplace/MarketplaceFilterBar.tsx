@@ -57,8 +57,8 @@ function activeFilterCount(f: FilterState): number {
 
 // One segment per kind, counting every row of that kind INCLUDING bundle members; "All" counts
 // only what the grouped grid shows. Same pill as the Library's switcher.
-// `pagesTab`: an extra "Pages" choice only the photo-only pages-sharing drawing passes; the real marketplace is unchanged.
-export interface PagesTab { active: boolean; count: number; icon: React.ReactNode; onPick(): void }
+// `pagesTab`: the "Pages" choice, where Pages are offered. `count: null` = not known, so no number is shown.
+export interface PagesTab { active: boolean; count: number | null; icon: React.ReactNode; onPick(): void; onLeave?(): void }
 function useTypeTabs(active: string, pagesTab?: PagesTab) {
   const mp = useMarketplace();
   const counts: Record<CatalogItemType, number> = { plugin: 0, skill: 0, specialist: 0, tool: 0, prompt: 0 };
@@ -93,12 +93,14 @@ export default function MarketplaceFilterBar({ value, onChange, pagesTab }: Prop
   // "all" → null, so isActive() / activeFilterCount() see no type filter.
   const setTypeTab = (id: string) => {
     if (id === "page") { pagesTab?.onPick(); return; }
+    pagesTab?.onLeave?.();
     onChange({ ...value, type: id === "all" ? null : (id as TypeChip) });
   };
-  const selects = filterSelects(value, onChange);
+  const selects = pagesTab?.active ? [] : filterSelects(value, onChange);
 
   if (compact) {
-    const count = activeFilterCount(value);
+    // Filters that do not apply to pages are not counted there.
+    const count = pagesTab?.active ? 0 : activeFilterCount(value);
     return (
       <>
         <div className="layer-surface sticky top-0 z-20 p-2">
@@ -123,6 +125,7 @@ export default function MarketplaceFilterBar({ value, onChange, pagesTab }: Prop
             onChange={onChange}
             onClose={() => setSheetOpen(false)}
             setTypeTab={setTypeTab}
+            pagesTab={pagesTab}
           />
         )}
       </>
@@ -142,7 +145,7 @@ export default function MarketplaceFilterBar({ value, onChange, pagesTab }: Prop
           aria-label="Type"
         />
       </div>
-      <Divider />
+      {selects.length > 0 && <Divider />}
       {selects.map((sel) => (
         <div key={sel.label} className="w-36 shrink-0"><Select size="sm" aria-label={sel.label} options={sel.options} value={sel.value} onChange={sel.set} /></div>
       ))}
@@ -174,8 +177,9 @@ function filterSelects(value: FilterState, onChange: (next: FilterState) => void
 
 // Changes apply live; "Apply" just closes.
 function FilterSheet({
-  value, onChange, onClose, setTypeTab,
+  value, onChange, onClose, setTypeTab, pagesTab,
 }: {
+  pagesTab?: PagesTab;
   value: FilterState;
   onChange(next: FilterState): void;
   onClose(): void;
@@ -183,7 +187,8 @@ function FilterSheet({
 }) {
   // The Esc stack closes the sheet before the screen.
   useEscClose(true, onClose);
-  const typeTabs = useTypeTabs(value.type ?? "all");
+  const shown = pagesTab?.active ? "page" : (value.type ?? "all");
+  const typeTabs = useTypeTabs(shown, pagesTab);
 
   const clearAll = () => {
     // Keeps the query, resets the rest.
@@ -218,14 +223,14 @@ function FilterSheet({
             {/* Wrapped buttons: a sideways row hid Themes off-screen on a phone. */}
             <div role="group" aria-label="Type" className="flex flex-wrap gap-2 !w-full">
               {typeTabs.map((t) => (
-                <Button key={t.id} type="button" size="sm" variant={(value.type ?? "all") === t.id ? "primary" : "secondary"}
-                  aria-pressed={(value.type ?? "all") === t.id} onClick={() => setTypeTab(t.id)} className="!w-auto">
+                <Button key={t.id} type="button" size="sm" variant={shown === t.id ? "primary" : "secondary"}
+                  aria-pressed={shown === t.id} onClick={() => setTypeTab(t.id)} className="!w-auto">
                   {t.label}
                 </Button>
               ))}
             </div>
           </SheetGroup>
-          {filterSelects(value, onChange).map((sel) => (
+          {(pagesTab?.active ? [] : filterSelects(value, onChange)).map((sel) => (
             <SheetGroup key={sel.label} label={sel.label}>
               <Select size="md" aria-label={sel.label} options={sel.options} value={sel.value} onChange={sel.set} />
             </SheetGroup>
