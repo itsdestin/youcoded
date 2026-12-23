@@ -914,8 +914,8 @@ export function ProjectView(props: ProjectViewProps) {
                 project={activeProject}
                 file={editingContext}
                 startEditing={editingContext.id.startsWith(NEW_CONTEXT_ID)}
-                // A file that did not exist is now listed and counted.
-                onClose={() => { if (editingContext.id.startsWith(NEW_CONTEXT_ID)) retryProjectLists(); setEditingContext(null); }}
+                // A file that did not exist is now listed and counted: its project's cached list is dropped first.
+                onClose={() => { if (editingContext.id.startsWith(NEW_CONTEXT_ID)) { ctxCache.current.delete(activeProject.id); retryProjectLists(); } setEditingContext(null); }}
               />
             )}
           </div>
