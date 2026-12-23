@@ -3,6 +3,7 @@ import { withOwnBrowserToken } from './assistant-browser/claude-code-browser-mcp
 import type { AgySideUpdateEvent } from '../shared/agy-side-update';
 import { createSessionNamingOps } from './session-naming-ops';
 import { app, IpcMain, BrowserWindow, webContents } from 'electron';
+import { startAutomations, noteAutomationProposal } from './automations/start-automations';
 import fs from 'fs';
 import path from 'path';
 import { NO_FOLDER_DIR_NAME } from '../shared/no-folder';
@@ -11,7 +12,7 @@ import os from 'os';
 import { resolveNoFolderCwd } from './no-folder';
 import { sessionDiscovery } from './session-discovery';
 import { timeSessionSetup } from './session-setup-timing';
-import { SessionManager } from './session-manager';
+import { SessionManager, prepareTerminalSession } from './session-manager';
 import { wireDocCommentsSessionLifecycle } from './doc-comments/session-lifecycle';
 import { snapshotResumeBoundary } from './transcript-page-source';
 import { createTranscriptPager } from './transcript-pager';
@@ -101,6 +102,12 @@ import { setAppInputListener } from './social-handlers';
 import { readLastMessageAt } from './last-message-time';
 import { listProjects } from './artifacts/central-index';
 import { initPagesService, getPagesService } from './pages/pages-service';
+import { initPageSharingService } from './pages/sharing/sharing-service';
+import { PageCatalog } from './pages/sharing/page-catalog';
+import { pickPluginDir } from './pages/sharing/page-parts';
+import { listInstalledPluginDirs } from './claude-code-registry';
+import { pageFileDialogs } from './pages/page-file-dialogs';
+import { preparePageChat, pageChatStarted, notePageRequest } from './pages/page-assistant-session';
 import { PageConnectionsStore } from './pages/connections-store';
 import { wireDocCommentsPush } from './doc-comments/ipc-handlers';
 import { createAuthStore } from './marketplace-auth-store';
@@ -351,6 +358,12 @@ export function registerIpcHandlers(
     await adminCapabilityReady();
     checkWindow();
     let opts = resolveNoFolderCwd(rawOpts, app.getPath('userData'));
+    if (opts.provider === 'shell') {
+      // Second check beside the channel's phone guard: a terminal is only opened from this computer's own windows.
+      if (!event) throw new Error('A terminal session can only be opened from the app itself.');
+      opts = await prepareTerminalSession(opts);
+      checkWindow();
+    }
     // A Claude Code chat in the app's own "No folder" folder is not asked "Trust this folder?" (mcp-reconciler.ts has WHY).
     if ((opts.provider ?? 'claude') === 'claude' && opts.cwd && opts.cwd !== rawOpts.cwd && path.basename(opts.cwd) === NO_FOLDER_DIR_NAME) {
       await trustAppOwnedFolder(opts.cwd);
@@ -377,9 +390,12 @@ export function registerIpcHandlers(
     const resumeBoundary = opts.provider === 'claude' && opts.resumeSessionId
       ? snapshotResumeBoundary(opts.cwd, opts.resumeSessionId) : null;
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
+    // The page's assistant (pages-finish step 3): a chat for a page gets its note and folder (page-assistant-session.ts).
+    const prepared = await preparePageChat(opts); opts = prepared.opts; checkWindow();
     const info = sessionManager.createSession(opts);
     if (resumeBoundary) pager.noteResumeBoundary(info.id, resumeBoundary);
     if (resumeBoundary) seedLastMessageTime(info.id, resumeBoundary.jsonlPath);
+    if (prepared.page) pageChatStarted(info, prepared.page, opts.resumeSessionId, (id, note) => nativeHost.setPageNote(id, note));
     // WHY: a holder takeover can arrive during the FIRST native await or before
     // CC emits SessionStart. Register the resumed identity synchronously now.
     if (opts.resumeSessionId) {
@@ -960,6 +976,8 @@ export function registerIpcHandlers(
     // WHY: certify the operation before the record and screens consume a live
     // CC summary, without mutating the saved transcript line.
     const event = liveFacts.prepareTranscript(sourceEvent);
+    notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
+    noteAutomationProposal(event);
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
     if (event.type === 'background-task') runningWork.noteEnded(event.sessionId, event.data.backgroundTask?.taskIds ?? [], event.data.backgroundTask?.status);
     liveFacts.noteTranscript(event.sessionId, event); // a refused /model, a card Claude Code has moved past (R5-4a)
@@ -1004,6 +1022,8 @@ export function registerIpcHandlers(
   // consumes an identical event shape regardless of runtime.
   nativeHost.on('transcript-event', (event: TranscriptEvent) => {
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
+    notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
+    noteAutomationProposal(event);
     // The turn resets on every screen; the divider itself comes only from the record's own `clear` line.
     if (event.type === 'context-clear') { liveFacts.nativeCleared(event.sessionId, event.uuid, event.timestamp); mediaSupport.asks.clearChat(event.sessionId, 'transcript'); }
     // This line is what puts native conversations in the store. A native id IS the store's record id.
@@ -1167,6 +1187,8 @@ export function registerIpcHandlers(
 
       writerGenerations.set(desktopId, (writerGenerations.get(desktopId) ?? 0) + 1);
       sessionIdMap.set(desktopId, claudeId);
+      // A page's chat (pages-finish step 3) learns which saved conversation it is, so the page can reopen it.
+      void getPagesService()?.assistantChats.conversationKnown(desktopId, claudeId).catch(() => {}); // benign: only the page's chat list misses this update; the chat itself is unaffected
       welcomeBackStore?.remap(desktopId, claudeId);
       topics.start(desktopId, claudeId);
       // Media chat key: the first conversation id is the chat's key, and a /clear writes an alias so spending follows
@@ -1217,6 +1239,8 @@ export function registerIpcHandlers(
   // Stop watching when a session is destroyed
   // The provider arrives with the event: the chat is already removed, so it cannot be looked up here.
   sessionManager.on('session-exit', (sessionId: string, _exitCode: number, provider?: string) => {
+    // A page's chat ended: the page reopens it by resuming its saved conversation next time.
+    void getPagesService()?.assistantChats.ended(sessionId).catch(() => {}); // benign: only the page's chat list misses this update; the chat itself is unaffected
     if (nativeStarting.has(sessionId)) nativeExited.add(sessionId);
     teardownSessionWatchers(sessionId);
     // Exit can happen without SESSION_DESTROY, so tear down here too; a failed native stop keeps the lease.
@@ -1307,7 +1331,7 @@ export function registerIpcHandlers(
       try {
         const wc = byId(id);
         if (wc && !wc.isDestroyed()) wc.send(IPC.ARTIFACTS_CHANGED, evt);
-      } catch { /* a window closing mid-send must not cost the others their event */ }
+      } catch { /* benign: a window closing mid-send must not cost the others their event */ }
     }
     // A phone is not a webContents: without this its file list never updates while the assistant works.
     remoteServer?.broadcast({ type: IPC.ARTIFACTS_CHANGED, payload: evt });
@@ -1316,7 +1340,21 @@ export function registerIpcHandlers(
   });
 
   // YouCoded Pages: one store over every Pages/ folder, one debounced push to windows and phones.
-  initPagesService({
+  // ── Automations (pages-finish step 4): main/automations/start-automations.ts ──
+  const automationsService = startAutomations({
+    createSession: (o) => nativeHost.createAutomationSession(o),
+    nativeBinding: (id) => nativeHost.getBinding(id) ?? undefined,
+    showProposal: (draft) => {
+      webContents.getAllWebContents().forEach((wc) => wc.send(IPC.AUTOMATIONS_PROPOSED, draft));
+      remoteServer?.broadcast({ type: IPC.AUTOMATIONS_PROPOSED, payload: draft });
+    },
+    broadcast: (jobs) => {
+      webContents.getAllWebContents().forEach((wc) => wc.send(IPC.AUTOMATIONS_CHANGED, jobs));
+      remoteServer?.broadcast({ type: IPC.AUTOMATIONS_CHANGED, payload: jobs });
+    },
+  });
+
+  const pagesService = initPagesService({
     personalRoot: () => getManagedRoots()?.personalRoot ?? null,
     listProjects: async () => (await listProjects(CLAUDE_DIR)).map((p) => ({ name: path.basename(p.path), path: p.path })),
     // The BUILT app's identity, like main.ts: a dev instance shares it and the
@@ -1324,8 +1362,11 @@ export function registerIpcHandlers(
     deviceId: () => getMachineIdentity(app.getPath('userData'))?.id ?? null,
     localFallbackDir: () => app.getPath('userData'),
     noteOwnWrite,
+    automationsForDeletedPage: (pageId, del) => automationsService.pageDeleted(pageId, del),
     // Approvals and key POINTERS live beside the model-provider keys in userData, never a sync space (a key is machine-bound ciphertext).
     // officeListed: the built-in Office page is listed and pinnable only where the add-on is installed (pages-store.ts).
+    // A page's files (pages-finish step 2): this computer's Open / Save / Choose folder windows and its bin.
+    fileDialogs: pageFileDialogs,
     connections: new PageConnectionsStore(app.getPath('userData'), secretsStore), officeListed: async () => (await import('./office/office-root')).officeAvailable(),
     // A new reader each call: the store caches, and would keep the token from before a sign-in or sign-out.
     youcodedToken: () => createAuthStore(app.getPath('userData')).getToken(),
@@ -1335,6 +1376,39 @@ export function registerIpcHandlers(
       remoteServer?.broadcast({ type: IPC.PAGES_CHANGED, payload: pages });
     },
   });
+  // ── Pages sharing (task 16): share, add and update pages. The pageshare:* channels are table entries
+  // (main/ipc/page-sharing.ts); this only builds the service they call, with the real GitHub, folders and windows,
+  // and wires its one push (a newer version of a page you added exists) to every window and every phone.
+  // WHY one catalog object: the listing lookup (Add from the marketplace, update checks), the install count and the listing page all
+  // read the same hour-long saved copy, in the same folder the skills catalog is saved in.
+  const pageCatalog = new PageCatalog({ fetchFn: (...a) => fetch(...a), cacheDir: path.join(os.homedir(), '.claude', 'youcoded-marketplace-cache') });
+  initPageSharingService({
+    catalog: pageCatalog,
+    lookupListing: async (id) => {
+      const r = await pageCatalog.lookup(id);
+      return r ? { id: r.id, contentId: r.contentId, sourceCommit: r.sourceCommit, owner: r.owner, fileHashes: r.fileHashes } : null;
+    },
+    listingInstalls: (id) => pageCatalog.installs(id),
+    pages: { pageDir: (id) => pagesService.store.pageDir(id), listIds: async () => (await pagesService.store.list()).map((p) => p.id), versions: pagesService.versions },
+    userDataDir: () => app.getPath('userData'),
+    personalPagesDir: () => { const r = getManagedRoots()?.personalRoot; return r ? path.join(r, 'Pages') : null; },
+    // WHY a lookup by name: a request names a project, never a path, so a crafted call cannot aim a write.
+    projectPagesDir: async (name) => { const p = (await listProjects(CLAUDE_DIR)).find((x) => path.basename(x.path) === name); return p ? path.join(p.path, 'Pages') : null; },
+    github: () => getGithubClient(),
+    fetchFn: (...a) => fetch(...a),
+    appVersion: app.getVersion(),
+    sharer: () => ({ homeDir: os.homedir(), osUser: os.userInfo().username }),
+    // The same Open and Save windows a page's own files use (page-file-dialogs.ts).
+    dialogs: { showOpen: (sender, o) => pageFileDialogs.showOpen!(sender, o), showSave: (sender, o) => pageFileDialogs.showSave!(sender, o) },
+    saveAutomationDraft: async (draft) => { await automationsService.save(draft); },
+    automationModel: () => ({ name: 'Claude Sonnet', runsOn: { runtime: 'claude', modelId: 'sonnet' }, subscription: true }),
+    // WHY by manifest identity, and null when two plugins claim it (code review, finding 7): the folder name alone can match two plugins.
+    pluginDirOf: (pluginId) => pickPluginDir(listInstalledPluginDirs(), pluginId),
+    broadcastUpdates: (list) => {
+      webContents.getAllWebContents().forEach((wc) => wc.send(IPC.PAGESHARE_UPDATE_CHANGED, list));
+      remoteServer?.broadcast({ type: IPC.PAGESHARE_UPDATE_CHANGED, payload: list });
+    },
+  }).start().catch(() => {}); // benign: leftover staging stays until the next start; sharing itself still works
   wireDocCommentsPush({
     getAllWebContents: () => webContents.getAllWebContents(),
     remoteBroadcast: (msg) => remoteServer?.broadcast(msg),

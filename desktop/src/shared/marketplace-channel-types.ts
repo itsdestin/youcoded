@@ -55,6 +55,7 @@ export interface MarketplaceChannelTypes {
   'first-run:submit-api-key': { request: { key: string; service?: NativeKeyService }; response: void };
   'first-run:cancel-auth': { request: void; response: void };
   'first-run:skip': { request: void; response: void };
+  'first-run:continue-without-git': { request: void; response: void };
   'first-run:local-setup': { request: void; response: { suggested: CuratedModel | null } | null };
   'first-run:connect-local-app': { request: { baseUrl: string; name: string }; response: { ok: boolean; message?: string } };
   'first-run:local-download': { request: void; response: SetupDownloadStatus | null };
@@ -93,6 +94,7 @@ export interface FirstRunBridge {
   submitApiKey: (key: string, service?: string) => Promise<void>;
   cancelAuth: () => Promise<void>;
   skip: () => Promise<void>;
+  continueWithoutGit: () => Promise<void>;
   localSetup: () => Promise<C['first-run:local-setup']['response']>;
   connectLocalApp: (baseUrl: string, name: string) => Promise<C['first-run:connect-local-app']['response']>;
   localDownload: () => Promise<C['first-run:local-download']['response']>;

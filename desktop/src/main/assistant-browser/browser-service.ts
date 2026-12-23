@@ -44,7 +44,7 @@ const MIN_FRAME_GAP_MS = 100;
  *  picture trail their hands). */
 const PERSON_FAST_MS = 3000;
 
-import type { BrowserDownload, BrowserFrame, BrowserInputEvent, BrowserPrompt, BrowserRunState, BrowserSessionState, PromptAnswer } from '../../shared/browser-types';
+import type { BrowserCapture, BrowserDownload, BrowserFrame, BrowserInputEvent, BrowserPrompt, BrowserRunState, BrowserSessionState, PromptAnswer } from '../../shared/browser-types';
 export type { BrowserPrompt, BrowserSessionState, PromptAnswer, BrowserRunState } from '../../shared/browser-types';
 export type FrameEvent = BrowserFrame;
 
@@ -922,16 +922,40 @@ export class BrowserService extends EventEmitter {
     const page = e?.active;
     if (!e || !page || page.isClosed()) return '';
     await e.inputChain;
-    // The page's selection is empty while the highlight is in a text box, so read the box's own.
-    const text = await page.evaluate(() => {
-      const active = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
-      if (active && (active.tagName === 'TEXTAREA' || (active.tagName === 'INPUT' && /^(text|search|url|email|tel|number)?$/i.test(active.type)))) {
-        const { selectionStart: a, selectionEnd: b } = active;
-        if (a != null && b != null && b > a) return active.value.slice(a, b);
-      }
-      return String(window.getSelection() ?? '');
-    }).catch(() => '');
+    const text = await page.evaluate(readPageSelection, false).catch(() => '');
     return text.slice(0, 200_000);
+  }
+
+  /** The tab the person is looking at, once their own clicks and drags have landed. */
+  private async shownPage(sessionId: string): Promise<Page> {
+    const e = this.sessions.get(sessionId);
+    const page = e?.active;
+    if (!e || !page || page.isClosed()) throw new BrowserUnavailableError('No page is open.');
+    await within(CAPTURE_MS, e.inputChain);
+    return page;
+  }
+
+  /** "Ask about this": the page's address and the highlighted text. Unlike Copy it reports a page that
+   *  can't be read, and reads nothing from a password, card or one-time-code box. */
+  async personPageQuote(sessionId: string): Promise<BrowserCapture> {
+    const page = await this.shownPage(sessionId);
+    const url = page.url();
+    if (!isReopenable(url)) throw new BrowserUnavailableError('This page has no web address.');
+    const text = await within(CAPTURE_MS, page.evaluate(readPageSelection, true));
+    // Far above what a message keeps (compose-ref.ts), so the panel can still tell it was cut.
+    return { url, text: text.slice(0, 20_000) };
+  }
+
+  /** The camera: what the page shows right now, saved with the browser's other pictures (pruned after 7 days). */
+  async personPagePicture(sessionId: string): Promise<BrowserCapture> {
+    const page = await this.shownPage(sessionId);
+    const dir = path.join(this.opts.rootDir, 'shots');
+    await fs.promises.mkdir(dir, { recursive: true });
+    const buf = await page.screenshot({ type: 'jpeg', quality: 80, scale: 'css', timeout: CAPTURE_MS });
+    // Named for the site, since the name is what the message box shows.
+    const file = path.join(dir, `${sanitizeFileName(`page-${hostOf(page.url())}`)}-${Date.now()}.jpg`);
+    await fs.promises.writeFile(file, buf, { mode: 0o600 });
+    return { path: file };
   }
 
   /** A page the browser opened by itself (popup / target=_blank) joins its opener's conversation. */
@@ -1388,6 +1412,33 @@ class LiveView {
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────
+
+const CAPTURE_MS = 8_000;
+
+/** A page stuck in its own script must not leave the button waiting for good. */
+function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('The page took too long to answer.')), ms);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
+/** Runs INSIDE the page, and only reads. The page's selection is empty while the highlight is in a text
+ *  box, so the box's own is read. `guarded` also refuses every box that holds a secret. */
+function readPageSelection(guarded: boolean): string {
+  const active = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
+  if (guarded && active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
+    const secret = active.type === 'password'
+      || /password|one-time-code|cc-/i.test(active.getAttribute('autocomplete') ?? '')
+      || !['', 'none'].includes((getComputedStyle(active) as unknown as { webkitTextSecurity?: string }).webkitTextSecurity ?? '');
+    if (secret) return '';
+  }
+  if (active && (active.tagName === 'TEXTAREA' || (active.tagName === 'INPUT' && /^(text|search|url|email|tel|number)?$/i.test(active.type)))) {
+    const { selectionStart: a, selectionEnd: b } = active;
+    if (a != null && b != null && b > a) return active.value.slice(a, b);
+  }
+  return String(window.getSelection() ?? '');
+}
 
 async function runPersonInput(page: Page, ev: BrowserInputEvent): Promise<void> {
   switch (ev.type) {

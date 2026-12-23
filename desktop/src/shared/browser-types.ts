@@ -152,6 +152,9 @@ export function browserToolOf(toolName: string): typeof BROWSER_TOOL_LABEL_NAMES
 }
 
 /** Request/answer shapes of the browser:* channels (main/ipc/browser.ts). */
+/** "Ask about this": the page's address and highlighted text, or the path of a picture of it. */
+export interface BrowserCapture { url?: string; text?: string; path?: string }
+
 export interface BrowserChannelTypes {
   'browser:state': { request: { sessionId: string }; response: BrowserSessionState | null };
   'browser:info': { request: void; response: BrowserInfo };
@@ -173,6 +176,7 @@ export interface BrowserChannelTypes {
   'browser:input': { request: { sessionId: string; event: BrowserInputEvent }; response: void };
   'browser:view-size': { request: { sessionId: string; width: number; height: number }; response: void };
   'browser:selection': { request: { sessionId: string }; response: string };
+  'browser:capture': { request: { sessionId: string; picture: boolean }; response: BrowserCapture };
 }
 
 /** window.claude.browser — the computer's own window only (capabilities.assistantBrowser); remote-shim's methods reject. */
@@ -201,6 +205,8 @@ export interface BrowserBridge {
   viewSize: (sessionId: string, width: number, height: number) => void;
   /** The text highlighted on the page right now ('' for none), for Copy. */
   selection: (sessionId: string) => Promise<string>;
+  /** Read-only: what is highlighted (never a password box), or a picture of what the page shows. */
+  capture: (sessionId: string, picture: boolean) => Promise<BrowserCapture>;
   onState: (cb: (state: BrowserSessionState) => void) => () => void;
   onFrame: (cb: (frame: BrowserFrame) => void) => () => void;
   onInfoChanged: (cb: () => void) => () => void;

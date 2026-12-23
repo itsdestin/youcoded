@@ -100,8 +100,9 @@ describe('rules are sorted by where they apply', () => {
   it('a native chat says plainly that it has no every-project file, rather than showing nothing', () => {
     show({ assembledBy: 'youcoded', skills: [], tools: ['Read'], contextWindowTokens: 8000 });
     fireEvent.click(screen.getByRole('tab', { name: 'Global context' }));
-    expect(screen.getByText('No every-project rules')).toBeInTheDocument();
-    expect(screen.getByText(/from the project’s folders only/)).toBeInTheDocument();
+    // The engine reads the every-project file now, so the old "project folders only" line is gone.
+    expect(screen.getByText('No every-project rules file')).toBeInTheDocument();
+    expect(screen.queryByText(/from the project’s folders only/)).toBeNull();
   });
 });
 

@@ -33,16 +33,26 @@ export interface ProviderFailure {
 export const TEMPORARY_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 /** Longest provider-requested wait honoured inside a turn; beyond it, end with Retry rather than hang. */
 export const MAX_RETRY_AFTER_MS = 60_000;
-/** A busy or unready local engine gets a short wait, not the cloud-outage ladder. */
-const MAX_LOAD_BUSY_RETRIES = 2;
+/** A busy or unready local engine gets a short wait, not the cloud-outage ladder. So does a reply with no finish
+ *  signal: a server that never sends one would be re-run every time. */
+const SHORT_RETRY_CODES = new Set(['load-busy', 'unfinished']);
+const MAX_SHORT_RETRIES = 2;
 
 /** Wait before retry `attempt`, or null to give up. Only 'temporary' failures are retried. */
 export function retryWaitMs(error: unknown, attempt: number, delays: readonly number[]): number | null {
   const failure = classifyFailure(error);
   // Confirmed offline: the person presses Try again.
-  if (failure.kind !== 'temporary' || failure.code === 'no-internet' || attempt >= delays.length) return null;
-  if (failure.code === 'load-busy' && attempt >= MAX_LOAD_BUSY_RETRIES) return null;
-  return failure.retryAfterSec !== undefined ? Math.min(failure.retryAfterSec * 1000, MAX_RETRY_AFTER_MS) : delays[attempt];
+  if (failure.kind !== 'temporary' || failure.code === 'no-internet' || failure.code === 'long-wait' || attempt >= delays.length) return null;
+  if (SHORT_RETRY_CODES.has(failure.code) && attempt >= MAX_SHORT_RETRIES) return null;
+  return failure.retryAfterSec !== undefined ? failure.retryAfterSec * 1000 : delays[attempt];
+}
+
+/** The card's line for a wait too long to sit through. A clock time, because the card stays in the chat. */
+export function longWaitLine(retryAfterSec: number, now = Date.now()): string {
+  const at = new Date(now + retryAfterSec * 1000);
+  const sameDay = at.toDateString() === new Date(now).toDateString();
+  const when = at.toLocaleString('en-US', { ...(sameDay ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' });
+  return `The provider asked to wait. Try again after ${when}.`;
 }
 
 /** Ends early (without throwing) on abort, so Stop takes effect during a retry wait. */
@@ -98,7 +108,7 @@ function networkCodeOf(e: any): string | undefined {
 
 /** Did the request go to this machine or the LAN? Then the server is down, not the internet. Reads the error's
  *  `url`, never its message. */
-export function failedAgainstLocalServer(error: unknown, providerType?: string): boolean {
+function failedAgainstLocalServer(error: unknown, providerType?: string): boolean {
   if (providerType === 'local-engine') return true;
   const e: any = (error as any)?.lastError ?? error;
   let host = '';
@@ -117,7 +127,8 @@ export class NoInternetError extends Error {
   constructor(readonly cause: unknown) { super('No internet connection.'); this.name = 'NoInternetError'; }
 }
 
-export function classifyFailure(error: unknown): ProviderFailure {
+/** `providerType` settles "was that server on this computer?" for errors that carry no url. */
+export function classifyFailure(error: unknown, providerType?: string): ProviderFailure {
   const e: any = (error as any)?.lastError ?? error;
   if (!e || typeof e !== 'object') return { kind: 'unknown', code: 'unknown' };
   // Temporary, with its own code for the No internet card.
@@ -125,6 +136,10 @@ export function classifyFailure(error: unknown): ProviderFailure {
   // Codes an earlier layer already decided. The pre-send "cannot fit" refusal shares one card with the engine's.
   if (e.failureKind === 'too-long') return { kind: 'too-long', code: 'context-too-long' };
   if (typeof e.errorCode === 'string') return { kind: 'account', code: e.errorCode };
+  // The app's own engine (engine-supervisor.ts): restarting it is the fix, not another try.
+  if (e.engineFailure) return { kind: 'unknown', code: e.engineFailure === 'crashed' ? 'engine-stopped' : 'engine-start' };
+  // The watchdog already waited twice: 'unknown' so the retry ladder leaves it, with its own code for the card.
+  if (e.name === 'StreamStallError') return { kind: 'unknown', code: 'no-answer' };
 
   const status: number | undefined = e.statusCode ?? e.status;
   const body = parseBody(e);
@@ -140,7 +155,11 @@ export function classifyFailure(error: unknown): ProviderFailure {
   const message = String(err?.message ?? body?.message ?? e.message ?? '');
   const orType = typeof err?.metadata?.error_type === 'string' ? err.metadata.error_type : undefined;
   const retryAfterSec = retryAfterSeconds(e);
-  const temporary = (code: string): ProviderFailure => ({ kind: 'temporary', code, ...(retryAfterSec !== undefined ? { retryAfterSec } : {}) });
+  const temporary = (code: string): ProviderFailure => ({
+    // Longer than a turn should sit: not retried, and the card says when.
+    kind: 'temporary', code: (retryAfterSec ?? 0) * 1000 > MAX_RETRY_AFTER_MS ? 'long-wait' : code,
+    ...(retryAfterSec !== undefined ? { retryAfterSec } : {}),
+  });
 
   // ── Too long ──────────────────────────────────────────────────────────
   // Anthropic 400 "prompt is too long", 413 request_too_large; OpenAI/OpenRouter
@@ -160,6 +179,10 @@ export function classifyFailure(error: unknown): ProviderFailure {
   if (/^You have reached your specified (workspace )?API usage limits/.test(message)) return { kind: 'account', code: 'spend-limit' };
   if (codeField === 'insufficient_quota' || type === 'insufficient_quota') return { kind: 'account', code: 'quota-exhausted' };
   if (status === 402 || type === 'billing_error') return { kind: 'account', code: 'out-of-credits' };
+  // The raw body: the AI SDK's parsed `data` drops Google's details.
+  if (status === 400 && typeof e.responseBody === 'string' && e.responseBody.includes('API_KEY_INVALID')) {
+    try { if (isGoogleBadKey(JSON.parse(e.responseBody))) return { kind: 'account', code: 'key-rejected' }; } catch { /* benign: not JSON, so not Google's shape */ }
+  }
   if (status === 401 || type === 'authentication_error' || codeField === 'invalid_api_key') return { kind: 'account', code: 'key-rejected' };
   // OpenRouter 403 is also its moderation block — told apart by metadata.reasons.
   if (status === 403 && Array.isArray(err?.metadata?.reasons)) return { kind: 'blocked', code: 'moderation' };
@@ -182,17 +205,28 @@ export function classifyFailure(error: unknown): ProviderFailure {
     return temporary('upstream-error');
   }
   // The AI SDK's own network wrapper, and raw network codes from fetch/undici.
-  if (/^Cannot connect to API:/.test(String(e.message ?? '')) || networkCodeOf(e)) return temporary('network');
+  if (/^Cannot connect to API:/.test(String(e.message ?? '')) || networkCodeOf(e)) {
+    // Down here, not out there: the card must not send the person to check their internet.
+    return temporary(failedAgainstLocalServer(e, providerType) ? 'local-unreachable' : 'network');
+  }
   // A 2xx with a cut-off or garbled body: safe to retry, nothing was accepted.
   if (e.message === 'Failed to process successful response') return temporary('garbled-response');
+  // The OpenAI-compatible library's words when the connection closes before the reply says it is done.
+  if (e.message === 'Response stream ended without a finish reason.') return temporary('unfinished');
 
   return { kind: 'unknown', code: 'unknown' };
 }
 
+/** Google answers a mistyped key with 400, not 401; only this reason code tells it apart. */
+export function isGoogleBadKey(body: unknown): boolean {
+  const details = (body as any)?.error?.details;
+  return Array.isArray(details) && details.some((d) => d?.reason === 'API_KEY_INVALID');
+}
+
 /** Sorts a turn-ending failure and logs one line: kind, code and status only, never the message (it can quote
  *  the conversation). */
-export function logTurnFailure(sessionId: string, error: unknown): ProviderFailure {
-  const failure = classifyFailure(error);
+export function logTurnFailure(sessionId: string, error: unknown, providerType?: string): ProviderFailure {
+  const failure = classifyFailure(error, providerType);
   const e: any = (error as any)?.lastError ?? error;
   // For too-long, keep only the digits, to tell what the engine counted.
   const tokenCounts = failure.kind === 'too-long'

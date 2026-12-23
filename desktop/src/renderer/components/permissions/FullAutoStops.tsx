@@ -1,6 +1,7 @@
 import type { ReactNode, RefObject } from 'react';
 import { PERMISSION_DISPLAY } from '../StatusBar';
 import { fullAutoStopCopy, adminStopCopy } from './deny-list-copy';
+import { permissionToolName } from '../../../shared/edit-grants';
 import type { FloorStop } from '../../../shared/types';
 
 // Every broad permission choice shares this blue.
@@ -40,18 +41,19 @@ export function FullAutoStops({ kind, confirmingExternal, toolName, command, flo
   onGrantExternal: () => void;
 }) {
   const frame = inset ? 'rounded-lg border' : 'border-t';
+  const writes = permissionToolName(toolName ?? '') === 'Write';
   // First broad choice blue, final confirmation green.
   if (confirmingExternal) return (
     <div className={`px-3 py-2 space-y-2 ${frame} border-edge bg-inset/30`}>
       <p className="text-xs font-medium text-fg-2">Allow outside edits for this session?</p>
       <p className="text-2xs text-fg-2 leading-relaxed">
-        This approves this {toolName === 'Write' ? 'write' : 'edit'} and lets the main assistant edit files in all outside folders, not just this one.
+        This approves this {writes ? 'write' : 'edit'} and lets the main assistant edit files in all outside folders, not just this one.
         {folderName ? ` The project folder is ${folderName}.` : ''}
         {' '}Specialists stay within their assigned work directories. The allowance ends when this session closes and resets if you resume it. Credential and secret files stay blocked.
       </p>
       <div className="flex items-center gap-2">
         <button disabled={responding} onClick={onBackExternal} className={`px-3 ${pad} text-xs font-medium rounded-lg bg-inset text-fg-2`}>Back</button>
-        <button disabled={responding} onClick={onGrantExternal} className={`px-3 ${pad} text-xs font-medium rounded-lg bg-green-400/60 hover:bg-green-400/80 text-green-100`}>{toolName === 'Write' ? 'Confirm and write' : 'Confirm and edit'}</button>
+        <button disabled={responding} onClick={onGrantExternal} className={`px-3 ${pad} text-xs font-medium rounded-lg bg-green-400/60 hover:bg-green-400/80 text-green-100`}>{writes ? 'Confirm and write' : 'Confirm and edit'}</button>
       </div>
       {unconfirmedNote}
     </div>

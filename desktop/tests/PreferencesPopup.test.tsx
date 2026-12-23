@@ -34,7 +34,9 @@ describe('PreferencesPopup failed saves', () => {
     let finish!: (v: boolean) => void;
     setup(vi.fn(() => new Promise<boolean>((r) => { finish = r; })));
     open();
-    await act(async () => { fireEvent.click(await screen.findByRole('switch', { name: 'Show turn duration' })); });
+    // Looked up outside act(): inside it, the loaded settings would be held back while the lookup waits for them.
+    const toggle = await screen.findByRole('switch', { name: 'Show turn duration' });
+    await act(async () => { fireEvent.click(toggle); });
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     expect(screen.queryByText(/Couldn't save/)).toBeNull();
     await act(async () => { finish(true); });
@@ -44,7 +46,8 @@ describe('PreferencesPopup failed saves', () => {
   it('the notice is gone when the popup is closed and reopened', async () => {
     setup(vi.fn().mockRejectedValue(new Error('locked')));
     const { rerender } = open();
-    await act(async () => { fireEvent.click(await screen.findByRole('switch', { name: 'Show turn duration' })); });
+    const toggle = await screen.findByRole('switch', { name: 'Show turn duration' });
+    await act(async () => { fireEvent.click(toggle); });
     await screen.findByText("Couldn't save the turn duration setting");
     rerender(<PreferencesPopup open={false} onClose={() => {}} onOpenAdvanced={() => {}} />);
     rerender(<PreferencesPopup open onClose={() => {}} onOpenAdvanced={() => {}} />);
@@ -101,7 +104,8 @@ describe('PreferencesPopup failed saves', () => {
   it('puts a failed toggle\'s notice directly under that toggle, not at the end of the group', async () => {
     setup(vi.fn().mockResolvedValue(false));
     open();
-    await act(async () => { fireEvent.click(await screen.findByRole('switch', { name: 'Show turn duration' })); });
+    const toggle = await screen.findByRole('switch', { name: 'Show turn duration' });
+    await act(async () => { fireEvent.click(toggle); });
     const notice = await screen.findByText("Couldn't save the turn duration setting");
     // the next row after the failed one is the notice, before "Show per-turn metadata"
     const all = Array.from(document.querySelectorAll('section.space-y-2 > *'));

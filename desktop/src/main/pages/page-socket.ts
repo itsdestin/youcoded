@@ -8,7 +8,7 @@
 import WebSocket from 'ws';
 import { assertHomeHttpUrl } from '../harness/tools/net-guard';
 import { covers, fingerprint, SOCKET_KEY_TOKEN } from './page-connections';
-import { redact, type PageCredential, type PageFetchContext } from './page-fetch';
+import { credentialSecrets, redact, type PageCredential, type PageFetchContext } from './page-fetch';
 import type { PageConnection, PageFetchRequest, PageFetchResult } from '../../shared/pages-types';
 
 /** Caps. Sized for a settings page: a rename is three messages out, three
@@ -74,25 +74,34 @@ const SOCKET_DENY_FLOOR = ['auth/', 'config/auth', 'person/'] as const;
  *  no denied prefix. Send `text`, never the original: with two `"type"` keys JSON.parse keeps the last
  *  while a device may act on the first, so only the re-serialised object matches what was checked. */
 export type OutgoingCheck = { ok: true; text: string } | { ok: false; reason: string };
-export function checkOutgoingSocketMessage(text: string, extraDeny: readonly string[] = []): OutgoingCheck {
+export function checkOutgoingSocketMessage(text: string, extraDeny: readonly string[] = [], shape: { format?: 'json' | 'text'; typeField?: string } = {}): OutgoingCheck {
   const unreadable: OutgoingCheck = { ok: false, reason: 'That page tried to send a message the app could not read, so nothing was sent.' };
+  const refuse = (t: string): OutgoingCheck => ({ ok: false, reason: `That page tried to send "${t}", which the app never allows on a home device, so nothing was sent.` });
+  const denied = (t: string) => [...SOCKET_DENY_FLOOR, ...extraDeny].some((p) => t.startsWith(p.toLowerCase()));
+  // pages-finish step 1b: a device that speaks plain text is checked by the start of
+  // the text itself, the same deny list; the page's exact text is what is sent.
+  if (shape.format === 'text') {
+    const t = text.trim().toLowerCase();
+    return denied(t) ? refuse(t.slice(0, 40)) : { ok: true, text };
+  }
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { return unreadable; }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return unreadable;
-  const type = (parsed as { type?: unknown }).type;
+  // The field that names a message: Home Assistant's `type` unless the manifest says.
+  const type = (parsed as Record<string, unknown>)[shape.typeField ?? 'type'];
   if (typeof type !== 'string') return unreadable;
   const t = type.trim().toLowerCase();
-  const hit = [...SOCKET_DENY_FLOOR, ...extraDeny].find((p) => t.startsWith(p.toLowerCase()));
-  return hit
-    ? { ok: false, reason: `That page tried to send "${t}", which the app never allows on a home device, so nothing was sent.` }
-    : { ok: true, text: JSON.stringify(parsed) };
+  return denied(t) ? refuse(t) : { ok: true, text: JSON.stringify(parsed) };
 }
 
 /** Everything a device socket must pass, shared by the one-shot, live socket and video so they cannot
  *  drift. The home address is re-resolved on every call. */
+/** A one-value credential: what a device's socket can carry. */
+type SingleCredential = Exclude<PageCredential, { in: 'multi' }>;
+
 export type DeviceSocketAccess =
   | { ok: false; refusal: PageFetchResult }
-  | { ok: true; connection: DeviceConnection; httpUrl: URL; credential: PageCredential | null; secrets: string[]; hello: string | undefined };
+  | { ok: true; connection: DeviceConnection; httpUrl: URL; credential: SingleCredential | null; secrets: string[]; hello: string | undefined };
 type DeviceConnection = Extract<PageConnection, { kind: 'device' }>;
 
 export async function checkDeviceSocketAccess(
@@ -124,12 +133,11 @@ export async function checkDeviceSocketAccess(
     return no(refuse('method-not-allowed', `This page may only look things up at ${httpUrl.hostname}; it cannot send changes there.`));
   }
 
-  const credential = await ctx.credential(connection);
-  const secrets: string[] = [];
-  if (credential) {
-    secrets.push(credential.value);
-    if (credential.secret && credential.secret !== credential.value) secrets.push(credential.secret);
-  }
+  // A device holds one key, never a recipe's several parts (only `key` lines have
+  // parts), so a multi-part answer cannot occur here; treat it as no key at all.
+  const answered = await ctx.credential(connection);
+  const credential = answered && answered.in !== 'multi' ? answered : null;
+  const secrets = credentialSecrets(credential);
   const hello = connection.socketHello;
   if (hello?.includes(SOCKET_KEY_TOKEN) && !credential) {
     return no(refuse('not-approved', `There is no saved key for ${connection.service}. Remove this connection and add the key again.`));
@@ -174,7 +182,7 @@ export async function performPageSocket(request: PageFetchRequest, ctx: PageSock
   // Any denied message refuses the whole exchange before anything is sent.
   const toSend: string[] = [];
   for (const m of plan.send) {
-    const vetted = checkOutgoingSocketMessage(m, connection.socketDeny);
+    const vetted = checkOutgoingSocketMessage(m, connection.socketDeny, { format: connection.socketFormat, typeField: connection.socketTypeField });
     if (!vetted.ok) return refuse('method-not-allowed', vetted.reason);
     toSend.push(vetted.text);
   }

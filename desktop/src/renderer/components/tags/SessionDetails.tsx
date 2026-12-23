@@ -1,6 +1,7 @@
 // Session details: name, note, tags and Pin/Complete, the one editor every surface uses (the
 // close prompt composes the exported cards). A surface whose header shows the name passes no `name`.
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode, useRef } from 'react';
+import { useEscClose } from '../../hooks/use-esc-close';
 import type { TagRecord } from '../../../shared/tags';
 import { DEFAULT_TAG_COLOR } from '../../../shared/tags';
 import type { TagRegistryApi } from '../../hooks/useTagRegistry';
@@ -88,7 +89,10 @@ function NoteBlock({ name, onRename, note, onNote, hang = true }: { name?: strin
   const [draft, setDraft] = useState(note);
   const fit = (el: HTMLTextAreaElement | null) => { if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; } };
   const top = name !== undefined ? 'mt-1.5' : '';
-  const commit = () => { setEditing(false); if (onNote && draft.trim() !== note.trim()) onNote(draft.trim()); };
+  // Escape drops the edit, not the whole popup; the ref stops the closing field's blur saving it.
+  const dropped = useRef(false);
+  useEscClose(editing, () => { dropped.current = true; setDraft(note); setEditing(false); });
+  const commit = () => { if (dropped.current) return; setEditing(false); if (onNote && draft.trim() !== note.trim()) onNote(draft.trim()); };
   return (
     <div>
       {name !== undefined && !onRename && <div className="text-lg font-semibold text-fg leading-tight break-words">{name}</div>}
@@ -105,17 +109,16 @@ function NoteBlock({ name, onRename, note, onNote, hang = true }: { name?: strin
           placeholder="A note for later — shows under All sessions"
           className={`${top} w-full min-h-20 overflow-hidden`}
           onChange={(e) => { setDraft(e.target.value); fit(e.currentTarget); }}
-          onKeyDown={(e) => { if (e.key === 'Escape') { setDraft(note); setEditing(false); } }}
           onBlur={commit} />
       ) : note ? (
         <Tooltip text="Edit note">
-          <button type="button" onClick={() => { setDraft(note); setEditing(true); }}
+          <button type="button" onClick={() => { dropped.current = false; setDraft(note); setEditing(true); }}
             className={`${top} block w-full text-left rounded-lg border border-transparent ${ml} px-2.5 py-1.5 hover:bg-inset transition-colors`}>
             <span className="text-sm italic text-fg-dim whitespace-pre-wrap break-words">“{note}”</span>
           </button>
         </Tooltip>
       ) : (
-        <div><button type="button" onClick={() => { setDraft(''); setEditing(true); }}
+        <div><button type="button" onClick={() => { dropped.current = false; setDraft(''); setEditing(true); }}
           className={`${top} w-full flex items-center justify-center gap-1 rounded-md border border-dashed border-edge-dim px-2 py-1.5 text-xs text-fg-muted hover:text-fg hover:border-edge hover:bg-inset transition-colors`}>
           <span aria-hidden className="text-sm leading-none">+</span>
           Add a note

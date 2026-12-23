@@ -6,6 +6,7 @@ import { sliceHead } from './truncate';
 import { canonicalize, resolveP, shellCwdMissHint } from './guards';
 import { deliverableImageMediaType, UNDELIVERABLE_IMAGE_EXTENSIONS, MAX_ATTACHMENT_BYTES } from '../image-support';
 import { readPdfAsToolResult } from '../pdf-text';
+import { officeKindFor, readOfficeText } from '../office-text';
 import { IMAGE_LIMITS_DEFAULT } from '../capability-profile';
 import { fingerprintFile, fingerprintFileInPieces, fingerprintOf } from './file-fingerprint';
 import { formatBytes, formatMbWhole } from '../../../shared/format-bytes';
@@ -15,8 +16,9 @@ const BINARY_SNIFF_BYTES = 8000;
 // Read runs in the Electron MAIN process: an unbounded readFileSync can OOM the whole app.
 // Refuse before reading.
 export const MAX_READ_BYTES = 50 * 1024 * 1024; // 50 MB
-/** Cap on the numbered text one Read returns. */
+/** Cap on the numbered text one Read returns, before the context-window scale. */
 const MAX_CHARS = 50_000;
+const MAX_LINE = 2000;
 /** How many entries a Read on a folder lists. */
 const DIR_LIST_LIMIT = 50;
 
@@ -27,6 +29,11 @@ const DIR_LIST_LIMIT = 50;
 export function readSizeError(sizeBytes: number, filePath: string): string | null {
   if (sizeBytes <= MAX_READ_BYTES) return null;
   const mb = formatMbWhole(sizeBytes).replace(' MB', ''); // 1000-based
+  // A Word, Excel or PowerPoint file is a zip package: Grep and head/tail see nothing in it.
+  if (officeKindFor(filePath)) {
+    return `Read rejected: ${filePath}: file is ${mb} MB (limit 50 MB), too large to read. Ask the user for a smaller copy `
+      + '(large pictures or videos are the usual cause), or for just the part that matters.';
+  }
   // offset/limit cannot help once refused: point at tools that stream.
   return `Read rejected: ${filePath}: file is ${mb} MB (limit 50 MB). Use Grep to search it, or Bash head/tail to sample it.`;
 }
@@ -38,33 +45,65 @@ function looksBinary(buf: Buffer): boolean {
   return false;
 }
 
+/** Numbered lines from `offset`, inside both the line and character limits, saying how to get the rest. */
+function numberedSlice(all: string[], offset: number, limit: number, maxChars: number) {
+  const slice = all.slice(offset - 1, offset - 1 + limit);
+  // A char cap on top of the line cap, cut on a line boundary, saying where to resume.
+  const numberedLines: string[] = [];
+  let chars = 0;
+  let charCapped = false;
+  for (let i = 0; i < slice.length; i++) {
+    const l = slice[i];
+    const line = `${String(offset + i).padStart(6)}\t${l.length > MAX_LINE ? sliceHead(l, MAX_LINE) + '…[line truncated]' : l}`;
+    const cost = line.length + (i > 0 ? 1 : 0); // +1 for the '\n' joining it on
+    if (i > 0 && chars + cost > maxChars) { charCapped = true; break; }
+    numberedLines.push(line);
+    chars += cost;
+  }
+  const last = offset + numberedLines.length - 1;
+  // Declared as bounds, like every tool's paging.
+  const bounds = last < all.length
+    ? {
+      shown: numberedLines.length,
+      total: all.length,
+      unit: 'lines' as const,
+      moreHint: charCapped
+        ? `~${Math.round(maxChars / 1000)} KB cap reached at line ${last}; use offset=${last + 1} to continue`
+        : `use offset=${last + 1} to continue`,
+    }
+    : undefined;
+  return { text: numberedLines.join('\n'), last, bounds };
+}
+
 export const ReadTool = defineTool({
   name: 'Read',
   // The description states the per-call cap so a model can plan a paged read.
   description:
     'Read a TEXT file from the filesystem. Returns numbered lines. Use offset and limit for '
-    + 'large files — output is capped at 2000 lines or ~50 KB, whichever comes first. '
+    + 'large files — output is capped at 2000 lines or ~50 KB, whichever comes first (less for a small context window). '
     + 'When you already know which part you need, read only that part with offset/limit. '
-    + 'Images and other binary files are refused. '
+    + 'Word, Excel and PowerPoint files (.docx, .xlsx, .pptx) return their text, with headings, cell references '
+    + 'or slide numbers. Images and other binary files are refused. '
     + 'PDFs return their text layer page by page (pages="1-5", max 20 per call; offset/limit '
     + 'do not apply); scanned pages have no text and are reported.',
   // For small local models; a test caps it at 120 characters.
-  shortDescription: "Read a file's contents by path, with optional line offset/limit. PDFs: text per page (pages=\"1-5\").",
+  shortDescription: 'Read a file by path, with optional line offset/limit. PDFs: pages="1-5". Word/Excel/PowerPoint: text.',
   // Only vision models are told Read handles images.
   descriptionFor: (caps) => caps.supportsVision
     ? 'Read a file from the filesystem. Text files return numbered lines; use offset and '
       + 'limit for large files — output is capped at 2000 lines or ~50 KB, whichever comes '
-      + 'first. When you already know which part you need, read only that part with '
+      + 'first (less for a small context window). When you already know which part you need, read only that part with '
       + 'offset/limit. Image files (png, jpg, gif, webp) are delivered to you as the actual '
       + 'picture alongside the result — Read is how you look at a screenshot or image the '
       + 'user mentions by path. '
+      + 'Word, Excel and PowerPoint files (.docx, .xlsx, .pptx) return their text, with headings, cell references or slide numbers. '
       + 'PDFs return their text layer page by page (pages="1-5", max 20 per call; offset/limit '
       + 'do not apply); scanned pages have no text and are reported — render those to PNG and Read them.'
     : undefined,
   // The same for the short description small models get.
   shortDescriptionFor: (caps) => caps.supportsVision
-    ? "Read a file's contents by path, with optional line offset/limit."
-      + ' Images come back as the actual picture. PDFs: text per page (pages="1-5").'
+    ? 'Read a file by path (offset/limit).'
+      + ' Images come back as the actual picture. PDFs: pages="1-5". Office files: text.'
     : undefined,
   inputSchema: z.object({
     file_path: z.string().describe('Absolute or workspace-relative path'),
@@ -72,7 +111,7 @@ export const ReadTool = defineTool({
     limit: z.number().int().min(1).optional().describe('Max lines to return'),
     pages: z.string().optional().describe('PDF only: page or range to return, e.g. "3" or "1-5" (max 20 per call)'),
   }).strict(), // .strict(): an unknown parameter is an error the model can fix, never silently dropped
-  caps: { maxChars: 100_000 },
+  caps: { maxChars: 100_000, fitsWindow: true },
   // For when the pipeline cap fires on a result with no `bounds`.
   moreHint: 'use offset and limit to read a smaller slice of the file (for a PDF, a narrower pages range)',
   permissionSubject: (a) => a.file_path,
@@ -155,12 +194,26 @@ export const ReadTool = defineTool({
     // PDFs before the NUL sniff (which would call them binary) and before readFileSync.
     // `offset`/`limit` are ignored: `pages` is the paging vocabulary.
     if (path.extname(args.file_path).toLowerCase() === '.pdf') {
-      const r = await readPdfAsToolResult(abs, { displayPath: args.file_path, pages: args.pages, supportsVision: !!ctx.supportsVision });
+      const r = await readPdfAsToolResult(abs, { displayPath: args.file_path, pages: args.pages, supportsVision: !!ctx.supportsVision,
+        maxChars: Math.round(100_000 * (ctx.outputScale ?? 1)) });
       if (!r.isError) ctx.readRegistry.set(canonicalize(args.file_path, ctx.cwd), await fingerprintFile(abs));
       return r;
     }
     const offset = args.offset ?? 1;
     const limit = Math.min(args.limit ?? 2000, 2000);
+    const maxChars = Math.round(MAX_CHARS * (ctx.outputScale ?? 1));
+    // Office files are zip packages the NUL sniff would call binary. Deliberately no readRegistry stamp:
+    // that would let Write save plain text over the document.
+    const officeKind = officeKindFor(args.file_path);
+    if (officeKind) {
+      const doc = await readOfficeText(abs, officeKind, await fingerprintFile(abs), ctx.signal);
+      if (!doc.ok) return { text: `Read failed: ${args.file_path} ${doc.message}`, isError: true };
+      if (offset > doc.lines.length) {
+        return { text: `Read failed: ${args.file_path}: offset ${offset} is past the end of its text (${doc.lines.length} lines).`, isError: true };
+      }
+      const page = numberedSlice(doc.lines, offset, limit, maxChars);
+      return { text: page.text, bounds: page.bounds };
+    }
     const canonical = canonicalize(args.file_path, ctx.cwd);
     const servedKey = `${canonical}|${offset}|${limit}`;
     const prior = ctx.servedReads?.get(servedKey);
@@ -193,37 +246,8 @@ export const ReadTool = defineTool({
     // Stamp the read-before-edit gate from the SAME buffer that passed the checks.
     const fingerprint = fingerprintOf(buf);
     ctx.readRegistry.set(canonical, fingerprint);
-    const slice = all.slice(offset - 1, offset - 1 + limit);
-    const MAX_LINE = 2000;
-    // A char cap on top of the line cap, cut on a line boundary, saying where to resume.
-    const numberedLines: string[] = [];
-    let chars = 0;
-    let charCapped = false;
-    for (let i = 0; i < slice.length; i++) {
-      const l = slice[i];
-      const line = `${String(offset + i).padStart(6)}\t${l.length > MAX_LINE ? sliceHead(l, MAX_LINE) + '…[line truncated]' : l}`;
-      const cost = line.length + (i > 0 ? 1 : 0); // +1 for the '\n' joining it on
-      if (i > 0 && chars + cost > MAX_CHARS) { charCapped = true; break; }
-      numberedLines.push(line);
-      chars += cost;
-    }
-    const shownLines = numberedLines.length;
-    const last = offset + shownLines - 1;
-    ctx.servedReads?.set(servedKey, { mtimeMs: st.mtimeMs, fingerprint, callIndex: ctx.toolCallIndex ?? 0, from: offset, to: last });
-    // Declared as bounds, like every tool's paging.
-    const more = last < totalLines;
-    return {
-      text: numberedLines.join('\n'),
-      bounds: more
-        ? {
-          shown: shownLines,
-          total: totalLines,
-          unit: 'lines' as const,
-          moreHint: charCapped
-            ? `~50 KB cap reached at line ${last}; use offset=${last + 1} to continue`
-            : `use offset=${last + 1} to continue`,
-        }
-        : undefined,
-    };
+    const page = numberedSlice(all, offset, limit, maxChars);
+    ctx.servedReads?.set(servedKey, { mtimeMs: st.mtimeMs, fingerprint, callIndex: ctx.toolCallIndex ?? 0, from: offset, to: page.last });
+    return { text: page.text, bounds: page.bounds };
   },
 });
