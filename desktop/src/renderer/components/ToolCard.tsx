@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ToolCallState } from '../../shared/types';
 import { useChatDispatch, useChatStore } from '../state/chat-context';
 import { answerPermission } from '../state/phone-actions';
