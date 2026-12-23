@@ -55,7 +55,7 @@ describe('the permission mode a watching device shows', () => {
   it('is sent by the running device for every chat it runs (its own record of each session\'s mode)', async () => {
     const fs = await import('node:fs'); const path = await import('node:path');
     const read = (p: string) => fs.readFileSync(path.join(__dirname, '../src/main', p), 'utf8');
-    expect(read('ipc-handlers.ts')).toMatch(/permissionModeMap\[desktopId\] = m/);
+    expect(read('status-feed.ts')).toMatch(/permissionModeMap\[desktopId\] = m/);
     expect(read('mesh/service.ts')).toMatch(/permissionMode: data\.permissionModeMap\[id\]/);
   });
 });

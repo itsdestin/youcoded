@@ -745,7 +745,7 @@ describe('with the Mesh off, the always-loaded gates ask once and load nothing',
     const fs = await import('node:fs');
     const path = await import('node:path');
     const app = fs.readFileSync(path.join(__dirname, '../src/renderer/App.tsx'), 'utf8');
-    const settings = fs.readFileSync(path.join(__dirname, '../src/renderer/components/SettingsPanel.tsx'), 'utf8');
+    const settings = fs.readFileSync(path.join(__dirname, '../src/renderer/components/SettingsBody.tsx'), 'utf8');
     for (const src of [app, settings]) { expect(src).not.toMatch(/mesh\/DevicesFlow|mesh\/DevicesViews|mesh\/CameraScan/); expect(src).toMatch(/mesh\/mesh-gate/); }
   });
 });

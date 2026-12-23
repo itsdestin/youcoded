@@ -59,7 +59,7 @@ describe('the personal Pages folder over the real services', () => {
     for (const f of fs.readdirSync(a.pages).filter((n) => n.startsWith('both'))) expect(visible(path.join(a.pages, f)).filter((n) => n.includes(' (from '))).toEqual([]);
     // the new page keeps working on its own: it has its own saved data
     const other = (await a.store.list()).find((p) => / \(from [^()]+\)$/.test(p.name))!;
-    expect(await a.store.setData(other.id, { mine: true })).toEqual({ ok: true });
+    expect(await a.store.setData(other.id, { mine: true })).toMatchObject({ ok: true });
     const own = await a.store.get('personal:both');
     expect(own.ok && JSON.stringify(own.page.data ?? null)).toBe('null');
   }, 400_000);
@@ -70,7 +70,7 @@ describe('the personal Pages folder over the real services', () => {
     await W.until(async () => { await settle(1); return (await slugs(b)).includes('garden'); }, 'the page reaches B', 120_000, 500);
     expect((await b.store.list()).find((p) => p.id === 'personal:garden')?.name).toBe('Garden');
     // the page's data file changes while B could have it open: the next read shows it
-    expect(await a.store.setData('personal:garden', { beds: 3 })).toEqual({ ok: true });
+    expect(await a.store.setData('personal:garden', { beds: 3 })).toMatchObject({ ok: true });
     await W.until(async () => { await settle(1); const g = await b.store.get('personal:garden'); return g.ok && JSON.stringify(g.page.data) === '{"beds":3}'; }, 'the data reaches B', 120_000, 500);
     fs.rmSync(path.join(a.pages, 'garden'), { recursive: true });
     await W.until(async () => { await settle(1); return !(await slugs(b)).includes('garden'); }, 'the delete reaches B', 120_000, 500);

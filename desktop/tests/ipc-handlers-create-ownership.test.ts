@@ -360,7 +360,7 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
 
   // WHY (Destin, 2026-12-21, "always reopen with same permissions settings"): the decision is wired into the one start function, before the launch. Mesh off here.
   it('a resumed Claude Code chat is launched in the mode its transcript last had; a new chat is left as asked', async () => {
-    expect(os.homedir().startsWith(os.tmpdir())).toBe(true);
+    expect(os.homedir()).toBe(process.env.YOUCODED_TEST_HOME);
     const dir = path.join(os.homedir(), '.claude', 'projects', 'resume-mode-wiring'); const file = path.join(dir, 'mode-1.jsonl');
     fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, '{"type":"permission-mode","permissionMode":"bypassPermissions","sessionId":"mode-1"}\n');
     try {
@@ -467,7 +467,7 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     const GONE = '/definitely/not/a/folder/talk-only-project-y';
     afterEach(() => setActiveMeshUi(null));
     // the talk-only start needs the app's relay script installed (else it refuses); stage a fake one, but only ever inside a temp home
-    const stageRelay = () => { expect(os.homedir().startsWith(os.tmpdir())).toBe(true); const d = path.join(os.homedir(), '.claude', 'youcoded-hooks'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'relay.js'), '// test'); };
+    const stageRelay = () => { expect(os.homedir()).toBe(process.env.YOUCODED_TEST_HOME); const d = path.join(os.homedir(), '.claude', 'youcoded-hooks'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'relay.js'), '// test'); };
     const plan = (p: unknown) => { const f = vi.fn(async () => p); setActiveMeshUi({ chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: f, localFolder: async (d: string) => d } as never); return f; };
     it('project missing: becomes the talk-only start (scratch folder, project path kept for the transcript, the note)', async () => {
       stageRelay();

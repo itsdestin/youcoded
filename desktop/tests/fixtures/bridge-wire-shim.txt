@@ -451,6 +451,97 @@ media.saveRecording |  | reject FileReader is not defined | reject FileReader is
 media.stopVideo#0 | media:stop-video {} wait 30000 | = | = | reject unsupported
 media.stopVideo#1 | media:stop-video {"sessionId":"s0","mediaId":"s1"} wait 30000 | = | = | reject unsupported
 media.stopVideo#2 | media:stop-video {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} wait 30000 | = | = | reject unsupported
+mesh.ackNotices#0 | mesh:notices-ack {} wait 30000 | = | = | reject unsupported
+mesh.ackNotices#1 | mesh:notices-ack {"keys":"s0"} wait 30000 | = | = | reject unsupported
+mesh.ackNotices#2 | mesh:notices-ack {"keys":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.addClose | mesh:add-close "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.addDecide#0 | mesh:add-decide {} wait 30000 | = | = | reject unsupported
+mesh.addDecide#1 | mesh:add-decide {"approve":"s0"} wait 30000 | = | = | reject unsupported
+mesh.addDecide#2 | mesh:add-decide {"approve":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.addOpen | mesh:add-open "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.backupNow | mesh:backup-now {} wait 30000 | = | = | reject unsupported
+mesh.batteryAskShown | mesh:battery-ask-shown {} wait 30000 | {"shown":false} | {"shown":false} | {"shown":true}
+mesh.batteryExemptionRequest | mesh:battery-exemption-request {} wait 30000 | = | = | reject unsupported
+mesh.batteryExemptionStatus | mesh:battery-exemption-status {} wait 30000 | {"available":false,"on":false} | {"available":false,"on":false} | {"available":false,"on":false}
+mesh.cancelFetchProject#0 | mesh:fetch-project-cancel "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.cancelFetchProject#1 | mesh:fetch-project-cancel "s0" wait 30000 | = | = | reject unsupported
+mesh.cancelFetchProject#2 | mesh:fetch-project-cancel {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.chats | mesh:chats "<undefined>" wait 30000 | [] | [] | []
+mesh.continueHere#0 | mesh:continue-here "<undefined>" wait 120000 | = | = | reject unsupported
+mesh.continueHere#1 | mesh:continue-here "s0" wait 120000 | = | = | reject unsupported
+mesh.continueHere#2 | mesh:continue-here {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 120000 | = | = | reject unsupported
+mesh.directAskShown | mesh:direct-ask-shown "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.directGet | mesh:direct-get "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.directSet#0 | mesh:direct-set {} wait 30000 | = | = | reject unsupported
+mesh.directSet#1 | mesh:direct-set {"enabled":"s0"} wait 30000 | = | = | reject unsupported
+mesh.directSet#2 | mesh:direct-set {"enabled":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.fetchProject#0 | mesh:fetch-project "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.fetchProject#1 | mesh:fetch-project "s0" wait 30000 | = | = | reject unsupported
+mesh.fetchProject#2 | mesh:fetch-project {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.fetchProjectActive | mesh:fetch-project-active {} wait 30000 | = | = | reject unsupported
+mesh.fetchProjectFacts#0 | mesh:fetch-project-facts "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.fetchProjectFacts#1 | mesh:fetch-project-facts "s0" wait 30000 | = | = | reject unsupported
+mesh.fetchProjectFacts#2 | mesh:fetch-project-facts {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.join#0 | mesh:join {} wait 30000 | = | = | reject unsupported
+mesh.join#1 | mesh:join {"code":"s0"} wait 30000 | = | = | reject unsupported
+mesh.join#2 | mesh:join {"code":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.joinCancel | mesh:join-cancel "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.joinDecide#0 | mesh:join-decide {} wait 30000 | = | = | reject unsupported
+mesh.joinDecide#1 | mesh:join-decide {"approve":"s0","number":"s1"} wait 30000 | = | = | reject unsupported
+mesh.joinDecide#2 | mesh:join-decide {"approve":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"number":{"raw":true}} wait 30000 | = | = | reject unsupported
+mesh.makeSuperHost | mesh:make-super-host "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.moveChat#0 | mesh:move-chat "<undefined>" wait 120000 | = | = | reject unsupported
+mesh.moveChat#1 | mesh:move-chat "s0" wait 120000 | = | = | reject unsupported
+mesh.moveChat#2 | mesh:move-chat {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 120000 | = | = | reject unsupported
+mesh.moveFacts#0 | mesh:move-facts "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.moveFacts#1 | mesh:move-facts "s0" wait 30000 | = | = | reject unsupported
+mesh.moveFacts#2 | mesh:move-facts {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.noteSwitched | mesh:note-switched {} wait 30000 | = | = | reject unsupported
+mesh.notices | mesh:notices "<undefined>" wait 30000 | [] | [] | []
+mesh.onFetchProjectEvent |  | fn | fn | fn
+mesh.onNoticesChanged |  | fn | fn | fn
+mesh.onSyncProblemsChanged |  | fn | fn | fn
+mesh.openChat#0 | mesh:open-chat {} wait 30000 | = | = | reject unsupported
+mesh.openChat#1 | mesh:open-chat {"chatId":"s0"} wait 30000 | = | = | reject unsupported
+mesh.openChat#2 | mesh:open-chat {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.remove#0 | mesh:remove {} wait 30000 | = | = | reject unsupported
+mesh.remove#1 | mesh:remove {"devices":"s0"} wait 30000 | = | = | reject unsupported
+mesh.remove#2 | mesh:remove {"devices":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.removePreview#0 | mesh:remove-preview {} wait 30000 | = | = | reject unsupported
+mesh.removePreview#1 | mesh:remove-preview {"device":"s0"} wait 30000 | = | = | reject unsupported
+mesh.removePreview#2 | mesh:remove-preview {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.removeSuperHost | mesh:remove-super-host "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.renameDevice#0 | mesh:rename-device {} wait 30000 | = | = | reject unsupported
+mesh.renameDevice#1 | mesh:rename-device {"name":"s0"} wait 30000 | = | = | reject unsupported
+mesh.renameDevice#2 | mesh:rename-device {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.resetupProject#0 | mesh:resetup-project "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.resetupProject#1 | mesh:resetup-project "s0" wait 30000 | = | = | reject unsupported
+mesh.resetupProject#2 | mesh:resetup-project {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.restoreFromBackup#0 | mesh:restore-from-backup "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.restoreFromBackup#1 | mesh:restore-from-backup "s0" wait 30000 | = | = | reject unsupported
+mesh.restoreFromBackup#2 | mesh:restore-from-backup {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.setBatteryAskShown#0 | mesh:battery-ask-shown-set {} wait 30000 | = | = | reject unsupported
+mesh.setBatteryAskShown#1 | mesh:battery-ask-shown-set {"shown":"s0"} wait 30000 | = | = | reject unsupported
+mesh.setBatteryAskShown#2 | mesh:battery-ask-shown-set {"shown":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.setDirectAskShown#0 | mesh:direct-ask-shown-set {} wait 30000 | = | = | reject unsupported
+mesh.setDirectAskShown#1 | mesh:direct-ask-shown-set {"shown":"s0"} wait 30000 | = | = | reject unsupported
+mesh.setDirectAskShown#2 | mesh:direct-ask-shown-set {"shown":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.staleAnswer#0 | mesh:stale-answer {} wait 30000 | = | = | reject unsupported
+mesh.staleAnswer#1 | mesh:stale-answer {"device":"s0","remove":"s1"} wait 30000 | = | = | reject unsupported
+mesh.staleAnswer#2 | mesh:stale-answer {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"remove":{"raw":true}} wait 30000 | = | = | reject unsupported
+mesh.state | mesh:state "<undefined>" wait 30000 | {"on":false} | {"on":false} | {"on":false}
+mesh.syncProblems | mesh:sync-problems {} wait 30000 | = | = | reject unsupported
+mesh.trashList | mesh:trash-list {} wait 30000 | = | = | {"ok":true,"projects":[]}
+mesh.trashRestore#0 | mesh:trash-restore {} wait 30000 | = | = | reject unsupported
+mesh.trashRestore#1 | mesh:trash-restore {"ids":"s0"} wait 30000 | = | = | reject unsupported
+mesh.trashRestore#2 | mesh:trash-restore {"ids":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.trashRestoreAll | mesh:trash-restore-all {} wait 30000 | = | = | reject unsupported
+mesh.uploadAttachment#0 | mesh:upload-attachment "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.uploadAttachment#1 | mesh:upload-attachment "s0" wait 30000 | = | = | reject unsupported
+mesh.uploadAttachment#2 | mesh:upload-attachment {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.watchCall#0 | mesh:watch-call {} wait 30000 | = | = | reject unsupported
+mesh.watchCall#1 | mesh:watch-call {"sessionId":"s0","name":"s1","payload":"s2"} wait 30000 | = | = | reject unsupported
+mesh.watchCall#2 | mesh:watch-call {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true},"payload":3} wait 30000 | = | = | reject unsupported
 model.getPreference | model:get-preference "<undefined>" wait 30000 | = | = | reject unsupported
 model.readLastModel#0 | model:read-last {} wait 30000 | = | = | reject unsupported
 model.readLastModel#1 | model:read-last {"transcriptPath":"s0"} wait 30000 | = | = | reject unsupported
@@ -510,7 +601,9 @@ models.setSettings#2 | models:set-settings {"modelId":{"sessionId":"s","id":"i",
 models.settings#0 | models:settings {} wait 30000 | = | reject boom | reject unsupported
 models.settings#1 | models:settings {"modelId":"s0"} wait 30000 | = | reject boom | reject unsupported
 models.settings#2 | models:settings {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
-modes.get | modes:get "<undefined>" wait 30000 | = | = | reject unsupported
+modes.get#0 | modes:get "<undefined>" wait 30000 | = | = | reject unsupported
+modes.get#1 | modes:get "s0" wait 30000 | = | = | reject unsupported
+modes.get#2 | modes:get {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
 modes.set#0 | modes:set "<undefined>" wait 30000 | = | = | reject unsupported
 modes.set#1 | modes:set "s0" wait 30000 | = | = | reject unsupported
 modes.set#2 | modes:set {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
@@ -630,6 +723,7 @@ on.ptyResetForSession |  | fn | fn | fn
 on.remoteConversationStatus |  | fn | fn | fn
 on.sessionCreated |  | fn | fn | fn
 on.sessionDestroyed |  | fn | fn | fn
+on.sessionHandedOver |  | fn | fn | fn
 on.sessionLive |  | fn | fn | fn
 on.sessionMetaChanged |  | fn | fn | fn
 on.sessionMoved |  | fn | fn | fn
@@ -795,9 +889,9 @@ session.control#2 | session:claude-control {"sessionId":{"sessionId":"s","id":"i
 session.create#0 | session:create "<undefined>" wait 30000 | = | reject boom | reject unsupported
 session.create#1 | session:create "s0" wait 30000 | = | reject boom | reject unsupported
 session.create#2 | session:create {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | reject boom | reject unsupported
-session.destroy#0 | session:destroy {} wait 30000 | = | = | reject unsupported
-session.destroy#1 | session:destroy {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
-session.destroy#2 | session:destroy {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+session.destroy#0 | session:destroy {"userClose":false} wait 30000 | = | = | reject unsupported
+session.destroy#1 | session:destroy {"sessionId":"s0","userClose":false} wait 30000 | = | = | reject unsupported
+session.destroy#2 | session:destroy {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"userClose":false} wait 30000 | = | = | reject unsupported
 session.forgetReopen#0 | session:forget-reopen {} wait 30000 | = | = | reject unsupported
 session.forgetReopen#1 | session:forget-reopen {"ids":"s0"} wait 30000 | = | = | reject unsupported
 session.forgetReopen#2 | session:forget-reopen {"ids":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
@@ -831,13 +925,18 @@ session.menuLock#0 | session:menu-lock {} wait 30000 | = | = | reject unsupporte
 session.menuLock#1 | session:menu-lock {"sessionId":"s0","holder":"s1","action":"s2"} wait 30000 | = | = | reject unsupported
 session.menuLock#2 | session:menu-lock {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"holder":{"raw":true},"action":3} wait 30000 | = | = | reject unsupported
 session.noteSelected |  | "<undefined>" | "<undefined>" | "<undefined>"
+session.noteSendRefused |  | "<undefined>" | "<undefined>" | "<undefined>"
 session.onRefill |  | fn | fn | fn
+session.onWatchState |  | fn | fn | fn
 session.open#0 |  | throw TypeError | throw TypeError | throw TypeError
 session.open#1 | session:open {"ptyOnly":true,"pty":{}} ; session:open {"pty":{}} wait 30000,30000 | = | = | reject unsupported
 session.open#2 | session:open {"sessionId":"s","ptyOnly":true,"pty":{}} ; session:open {"sessionId":"s","pty":{}} wait 30000,30000 | = | = | reject unsupported
 session.peerTitles | session:peer-titles "<undefined>" wait 30000 | = | = | reject unsupported
 session.play#01 |  | "<undefined>" | "<undefined>" | "<undefined>"
 session.play#2 |  | throw TypeError | throw TypeError | throw TypeError
+session.promptAnswer#0 | prompt:answer {} wait 30000 | = | = | reject unsupported
+session.promptAnswer#1 | prompt:answer {"sessionId":"s0","request":"s1"} wait 30000 | = | = | reject unsupported
+session.promptAnswer#2 | prompt:answer {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"request":{"raw":true}} wait 30000 | = | = | reject unsupported
 session.queue.action#0 |  | throw TypeError | throw TypeError | throw TypeError
 session.queue.action#1 | session:queue-action {"sessionId":"s0","action":"s1"} wait 60000 | = | = | reject unsupported
 session.queue.action#2 | session:queue-action {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"action":{"raw":true}} wait 60000 | = | = | reject unsupported
@@ -849,6 +948,9 @@ session.resize#2 | session:resize {"sessionId":{"sessionId":"s","id":"i","toEnd"
 session.respondToPermission#0 | permission:respond {} wait 30000 | = | = | reject unsupported
 session.respondToPermission#1 | permission:respond {"requestId":"s0","decision":"s1"} wait 30000 | = | = | reject unsupported
 session.respondToPermission#2 | permission:respond {"requestId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"decision":{"raw":true}} wait 30000 | = | = | reject unsupported
+session.resumeMode#0 | session:resume-mode "<undefined>" wait 30000 | = | = | reject unsupported
+session.resumeMode#1 | session:resume-mode "s0" wait 30000 | = | = | reject unsupported
+session.resumeMode#2 | session:resume-mode {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
 session.sendInput#0 | session:input {} | true | true | true
 session.sendInput#1 | session:input {"sessionId":"s0","text":"s1","notice":"s2","sendId":"s3"} | true | true | true
 session.sendInput#2 | session:input {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"text":{"raw":true},"notice":3,"sendId":true} | true | true | true

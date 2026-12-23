@@ -9,7 +9,7 @@ const F = 'forget';
 const LISTS: Record<string, Record<string, string>> = {
   'session-manager.ts': { sessions: F, handoffStops: F, handoffStopping: F, ptySizes: F, inputBlocked: F },
   'session-live.ts': { timers: F, lastCompactStart: F, compactsRunning: F, clearTimers: F, lastClearAt: F, popupTimers: F, pendingModel: F, directReceipts: F, outputTails: F, firstOutputAt: F, stopTargets: F, modeSettle: F, modeStepAt: F },
-  'claude-queue-runtime.ts': { bindings: F, issues: F, composerBusy: F, settleTimers: F, republishTimers: F, noted: F, releasing: 'exempt: holds an incarnation only while its old link is being released' },
+  'claude-queue-runtime.ts': { bindings: F, issues: F, composerBusy: F, settleTimers: F, republishTimers: F, noted: F, reveals: F, releasing: 'exempt: holds an incarnation only while its old link is being released' },
   'session-screens.ts': { per: F, sizes: F, queueWaiters: F, updateWaiters: F },
   'session-record.ts': { records: F, gone: 'exempt: tombstones, capped at TOMBSTONES_MAX', extraSummaryListeners: 'exempt: app-wide listeners, not per chat' },
   'harness/hosted-shells.ts': { registries: F, sidecars: F, restores: F, draining: 'exempt: emptied when the kill settles' },

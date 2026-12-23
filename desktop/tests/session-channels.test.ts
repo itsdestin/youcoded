@@ -36,7 +36,8 @@ describe('session channels: what is in the table and who may call it', () => {
     // +2: peer-titles (your titles for other sessions' codes) and workflow-stop (the workflow card's Stop button).
     // +1: resume-mode (the Resume screen's Skip permissions switch shows what will happen).
     // +1: note-send-refused (one log line when a press of Send goes nowhere).
-    expect(names.length).toBe(30); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
+    // +2 (Mesh): session:handed-over and session:watch-state.
+    expect(names.length).toBe(32); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
 
