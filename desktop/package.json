@@ -44,7 +44,7 @@
     "jszip": "^3.10.1",
     "koffi": "^2.16.3",
     "linkedom": "0.18.13",
-    "mammoth": "^1.12.2",
+    "mammoth": "^1.12.3",
     "node-machine-id": "^1.1.12",
     "node-pty": "1.2.0-beta.12",
     "pdfjs-dist": "^6.3.289",
