@@ -38,6 +38,14 @@ async function start() {
 }
 
 describe('BuddyResumeList admission', () => {
+  it('has no Skip permissions switch, so the Settings unlock does not turn it on for a resume', async () => {
+    window.claude.defaults.get = vi.fn().mockResolvedValue({ model: 'sonnet', skipPermissions: true });
+    create.mockResolvedValue({ id: 'opened', status: 'active' });
+    await start();
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0][0].skipPermissions).toBe(false);
+  });
+
   it('shows retry after backend denial and only opens after a successful retry', async () => {
     create.mockResolvedValueOnce({ status: 'lease-denied', device: 'laptop' }).mockResolvedValueOnce({ id: 'opened', status: 'active' });
     const { onResumed } = await start();
@@ -87,30 +95,6 @@ describe('BuddyResumeList admission', () => {
     create.mockRejectedValue(new Error("Error invoking remote method 'session:create': Error: This conversation's project folder isn't on this device."));
     await start();
     expect(await screen.findByText("Couldn't resume this conversation: This conversation's project folder isn't on this device.")).toBeInTheDocument();
-  });
-
-  it('without the Settings unlock has no Skip permissions switch, and never skips', async () => {
-    create.mockResolvedValue({ id: 'opened', status: 'active' });
-    await start();
-    await waitFor(() => expect(create).toHaveBeenCalled());
-    expect(screen.queryByRole('switch', { name: 'Skip permissions' })).toBeNull();
-    expect(create.mock.calls[0][0].skipPermissions).toBe(false);
-  });
-
-  it('the Settings unlock offers a switch that starts off; switched on, the button is red and it skips', async () => {
-    (window.claude.defaults.get as any).mockResolvedValue({ model: 'sonnet', skipPermissions: true });
-    create.mockResolvedValue({ id: 'opened', status: 'active' });
-    render(<BuddyResumeList onResumed={vi.fn()} onCancel={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /A conversation/ }));
-    const toggle = await screen.findByRole('switch', { name: 'Skip permissions' });
-    expect(toggle.getAttribute('aria-checked')).toBe('false');
-    fireEvent.click(toggle);
-    // The first-time warning, answered.
-    const box = screen.queryByRole('checkbox');
-    if (box) { fireEvent.click(box); fireEvent.click(screen.getByRole('button', { name: 'Turn it on' })); }
-    fireEvent.click(await screen.findByRole('button', { name: 'Resume (dangerous)' }));
-    await waitFor(() => expect(create).toHaveBeenCalled());
-    expect(create.mock.calls[0][0]).toMatchObject({ skipPermissions: true });
   });
 
   it('does not create while the user is deciding whether to hand off', async () => {

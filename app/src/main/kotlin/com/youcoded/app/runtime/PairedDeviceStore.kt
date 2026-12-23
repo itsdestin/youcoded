@@ -50,6 +50,9 @@ object PairedDeviceStore {
         }
     }
 
+    /** Whether [store] is the encrypted one, not the stand-in used while the keystore is down. */
+    fun isEncrypted(store: SharedPreferences): Boolean = store === encrypted
+
     fun write(context: Context, listJson: String, op: JSONObject) {
         val p = prefs(context)
         if (p === encrypted) {

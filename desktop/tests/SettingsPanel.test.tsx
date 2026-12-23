@@ -45,6 +45,7 @@ describe('SettingsPanel — remote access panel', () => {
     expect(screen.getByRole('switch', { name: 'Remote access server enabled' })).toBeTruthy();
     const password = screen.getByLabelText('Remote access password');
     fireEvent.change(password, { target: { value: 'preview-secret' } });
+    fireEvent.change(screen.getByLabelText('Confirm remote access password'), { target: { value: 'preview-secret' } });
     fireEvent.click(screen.getByRole('button', { name: 'Set' }));
     expect(fns.onSetPassword).toHaveBeenCalled();
     for (const name of ['Off', '1h', '4h', '8h', '24h']) expect(screen.getByRole('tab', { name })).toBeTruthy();
@@ -237,6 +238,7 @@ describe('SettingsPanel — the Android app\'s saved computers', () => {
     render(<ConnectToDesktopButton />);
     fireEvent.click(await screen.findByText('1 saved device'));
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove computer' }));
     expect(await screen.findByText("Couldn't remove Desk: The phone did not answer.")).toBeTruthy();
     expect(screen.getByText('Desk')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));

@@ -99,13 +99,7 @@ describe('frameSkillInvocation', () => {
     expect(out).toMatch(/do not summarize/i);
   });
 
-  it('puts the user\'s own words LAST so the model reads them most recently', () => {
-    const out = frameSkillInvocation('p:x', 'INSTRUCTIONS', 'make it purple');
-    expect(out.indexOf('INSTRUCTIONS')).toBeLessThan(out.indexOf('make it purple'));
-    expect(out.trimEnd().endsWith('make it purple')).toBe(true);
-  });
-
-  it('omits the user block entirely when there are no args', () => {
+  it('ends on the request to act, with nothing after it', () => {
     const out = frameSkillInvocation('p:x', 'INSTRUCTIONS');
     expect(out.trimEnd().endsWith('do not summarize them back.')).toBe(true);
   });

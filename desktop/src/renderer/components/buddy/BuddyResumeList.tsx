@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
-import { withReason } from '../../utils/ipc-error';
-import { Button, ErrorState, FieldError, SectionLabel, Toggle } from '../ui';
-import { SkipPermissionsInfoTooltip } from '../SkipPermissionsInfoTooltip';
-import { SkipPermissionsCaption } from '../SkipPermissionsCaption';
-import { useFirstTimeGate } from '../FirstTimeWarning';
+import { Button, ErrorState, FieldError, SectionLabel } from '../ui';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
 import { persistLastBinding } from '../RuntimeBinding';
 import { runLeaseTakeoverGate } from '../../state/resume-lease-gate';
@@ -13,6 +8,8 @@ import { AgyNoticeDeclined, createWithAgyNotice } from '../../state/agy-notice';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { isClaudeCode } from '../../../shared/session-capabilities';
 import { RESUMING_CLAUDE, RESUMING_NATIVE } from '../../../shared/session-title';
+import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
+import { withReason } from '../../utils/ipc-error';
 
 interface PastSession {
   sessionId: string;
@@ -56,11 +53,6 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
   const [loadAttempt, setLoadAttempt] = useState(0);
 
   const [defaultAlias, setDefaultAlias] = useState('sonnet');
-  // The switch shows only while Settings unlocks it, and always starts off (#283).
-  const [skipUnlocked, setSkipUnlocked] = useState(false);
-  const [skipSwitch, setSkipSwitch] = useState(false);
-  const skip = skipUnlocked && skipSwitch;
-  const { gate, dialog: skipWarning } = useFirstTimeGate('skip-permissions');
 
   useEffect(() => {
     let cancelled = false;
@@ -78,7 +70,6 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
         const d = await window.claude.defaults?.get?.();
         if (cancelled || !d) return;
         setDefaultAlias(d.model ?? 'sonnet');
-        setSkipUnlocked(!!d.skipPermissions);
       } catch { /* the alias falls back to sonnet */ }
     })();
     return () => { cancelled = true; };
@@ -133,7 +124,8 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
         cwd: s.projectPath,
         runtime: picked.runtime,
         model: picked.runtime === 'claude' ? picked.alias : undefined,
-        skipPermissions: isClaudeCode(s.provider) && skip,
+        // No switch here, so it asks as usual: the Settings unlock only offers the switch, it does not turn it on.
+        skipPermissions: false,
         binding: native ? { providerId: picked.providerId, modelId: picked.modelId } : null,
         resumeSessionId: s.sessionId,
         })),
@@ -147,7 +139,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
       }
       setResuming(null);
     }
-  }, [rowChoice, askTakeover, skip, onResumed]);
+  }, [rowChoice, askTakeover, onResumed]);
 
   if (takeover) {
     const copy = takeoverDialogCopy(takeover.phase, takeover.device);
@@ -196,7 +188,6 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                   disabled={!!blocked}
                   onClick={() => {
                     setChoice(null);
-                    setSkipSwitch(false);
                     setExpandedId(expanded ? null : s.sessionId);
                   }}
                   style={{
@@ -230,25 +221,13 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                       includeNative={s.provider === 'native'}
                       emptyLabel="Choose a model…"
                     />}
-                    {isClaudeCode(s.provider) && skipUnlocked && (
-                      <>
-                        <div className="flex items-center justify-between">
-                          <label className="text-xs font-medium text-fg-muted inline-flex items-center">
-                            Skip permissions
-                            <SkipPermissionsInfoTooltip />
-                          </label>
-                          <Toggle checked={skip} onChange={(on) => (on ? gate(() => setSkipSwitch(true)) : setSkipSwitch(false))} tone="danger" aria-label="Skip permissions" />
-                        </div>
-                        {skip && <SkipPermissionsCaption />}
-                      </>
-                    )}
                     <Button
                       size="sm"
-                      variant={isClaudeCode(s.provider) && skip ? 'danger' : 'primary'}
+                      variant="primary"
                       disabled={!picked || resuming === s.sessionId}
                       onClick={() => resume(s)}
                     >
-                      {resuming === s.sessionId ? 'Resuming…' : isClaudeCode(s.provider) && skip ? 'Resume (dangerous)' : 'Resume'}
+                      {resuming === s.sessionId ? 'Resuming…' : 'Resume'}
                     </Button>
                   </div>
                 )}
@@ -258,7 +237,6 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
         </div>
       )}
 
-      {skipWarning}
       {warning && <FieldError as="p">{warning}</FieldError>}
       {error && <FieldError as="p">{error}</FieldError>}
     </div>

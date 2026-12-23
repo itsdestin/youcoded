@@ -90,7 +90,23 @@ describe('gameReducer — challenges (account identity)', () => {
     const state: GameState = { ...withUsers([bob]), screen: 'waiting' };
     const next = gameReducer(state, { type: 'CHALLENGE_FAILED', target: 'github:2' });
     expect(next.screen).toBe('lobby');
-    expect(next.partyError).toBe('Bob is no longer online.');
+    expect(next.lobbyNotice).toBe("Your challenge to Bob didn't go through.");
+    // Not a server failure: the full-pane error and "Can't reach the game server" stay away.
+    expect(next.partyError).toBeNull();
+  });
+
+  it('ROOM_FULL is a lobby notice, not a server failure', () => {
+    const next = gameReducer({ ...createInitialGameState(), screen: 'joining' }, { type: 'ROOM_FULL' });
+    expect(next.screen).toBe('lobby');
+    expect(next.lobbyNotice).toBe('That game is already full.');
+    expect(next.partyError).toBeNull();
+  });
+
+  it('a lobby notice goes when dismissed or when the next game is started', () => {
+    const noted = gameReducer({ ...createInitialGameState(), screen: 'joining' }, { type: 'ROOM_FULL' });
+    expect(gameReducer(noted, { type: 'CLEAR_CHALLENGE' }).lobbyNotice).toBeNull();
+    expect(gameReducer(noted, { type: 'ROOM_CREATED', code: 'AB', seat: 'red' as never, opponentId: 'github:2' }).lobbyNotice).toBeNull();
+    expect(gameReducer(noted, { type: 'JOINING_GAME', code: 'AB' }).lobbyNotice).toBeNull();
   });
 
   it('CLEAR_CHALLENGE clears all challenge fields', () => {

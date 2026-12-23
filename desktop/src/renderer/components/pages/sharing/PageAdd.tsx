@@ -9,10 +9,13 @@ import { Callout, ErrorState, LoadingState, Dialog } from '../../ui';
 import { useArtifactDispatch } from '../../../state/ArtifactContext';
 import { OPEN_MARKETPLACE_EVENT } from '../../../state/raise-notice';
 import { useScreenOpen } from '../../../shoot-mode';
+import { isAndroid } from '../../../platform';
+import { foreignPageNeedsWall } from '../../wall/use-wall-frame';
 import type { InspectAnswer, InspectRequestSource } from '../../../../shared/page-share-types';
 import { AddConfirm, AddPaste, AddPopupD1 } from './ShareDesignsR2';
 import { pageShareBridge } from './use-page-share';
 import { refreshPages } from '../use-pages';
+import { askForPagesTab } from '../../marketplace/MarketplacePages';
 
 type Inspected = Extract<InspectAnswer, { ok: true }>;
 type Step = 'menu' | 'paste' | 'confirm' | 'listing';
@@ -59,7 +62,7 @@ function pickFile(): Promise<File | null> {
  *  marketplace; the third is Import. */
 /** `start`: open straight on a marketplace listing (the listing page's Install / Create your own) instead of the three-row menu.
  *  It looks the listing up, then shows the same "Add <name>" popup Import shows; `own` adds it as the person's own copy. */
-export function AddFlow({ onClose, onCreate, screens, start, layer }: { onClose: () => void; onCreate: () => void; screens: { menu: string; paste: string; confirm: string }; start?: { listingId: string; own?: boolean }; layer?: 2 | 3 }) {
+export function AddFlow({ onClose, onCreate, onAdded, screens, start, layer }: { onAdded?: (name: string) => void; onClose: () => void; onCreate: () => void; screens: { menu: string; paste: string; confirm: string }; start?: { listingId: string; own?: boolean }; layer?: 2 | 3 }) {
   const dispatch = useArtifactDispatch();
   const b = pageShareBridge();
   const [step, setStep] = useState<Step>(start ? 'listing' : 'menu');
@@ -122,6 +125,7 @@ export function AddFlow({ onClose, onCreate, screens, start, layer }: { onClose:
       if (!r.ok) { fail(r.code, r.message, () => { void add(); }); return; }
       // WHY refresh then close: the new page must be in the list behind this popup the moment it goes.
       await refreshPages();
+      onAdded?.(insp.name);
       onClose();
     } catch {
       setError({ message: 'Could not add this page. Try again.', again: () => { void add(); } });
@@ -133,6 +137,7 @@ export function AddFlow({ onClose, onCreate, screens, start, layer }: { onClose:
     onClose();
     dispatch({ type: 'PAGE_CLOSED' });
     dispatch({ type: 'PAGES_VIEW_CLOSED' });
+    askForPagesTab();
     window.dispatchEvent(new Event(OPEN_MARKETPLACE_EVENT));
   };
 
@@ -158,10 +163,14 @@ export function AddFlow({ onClose, onCreate, screens, start, layer }: { onClose:
   }
   const same = !start?.own && insp.existing?.relation === 'same-content';
   // Notices the drawings do not have: the app's own Callout and shared loading / error parts, in the place where the lists sit.
+  const already = same ? <Callout tone="info">You already have this page.</Callout>
+    : insp.existing && !start?.own ? <Callout tone="info">You already have a page like this. Adding it makes a second copy.</Callout> : null;
+  // WHY before Add: every page added here is someone else's, and the Android app cannot open those yet (no wall).
+  const computerOnly = isAndroid() && foreignPageNeedsWall(true)
+    ? <Callout tone="info">This page comes from someone else. For now it can only be opened on your computer.</Callout> : null;
   const status = busy === 'add' ? <LoadingState what={insp.name} verb="Adding" variant="inline" />
     : error ? <Failure error={error} />
-    : same ? <Callout tone="info">You already have this page.</Callout>
-    : insp.existing && !start?.own ? <Callout tone="info">You already have a page like this. Adding it makes a second copy.</Callout> : null;
+    : already || computerOnly ? <>{already}{computerOnly}</> : null;
   return <AddConfirm name={insp.name} connects={insp.connects} programs={insp.programs.map((p) => p.file)} screen={screens.confirm} layer={layer}
     onClose={onClose} onAdd={() => { void add(); }} canAdd={!same && busy !== 'add'} status={status} />;
 }

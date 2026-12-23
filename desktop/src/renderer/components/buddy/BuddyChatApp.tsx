@@ -57,7 +57,7 @@ export function BuddyChatApp({ seed }: { seed?: React.ReactNode } = {}) {
           <BuddyChat shown={shown} opened={opened} />
         </div>
         <AgyNoticeDialog />
-        {/* This window's own notices: without it a failed action here was silent. */}
+        {/* The only listener for announce(); App's copy is never mounted in this window. */}
         <FloatingNotices />
       </ChatProvider>
     </ThemeProvider>

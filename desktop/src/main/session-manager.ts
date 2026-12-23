@@ -58,7 +58,7 @@ export interface CreateSessionOpts {
   /** Native-runtime model binding (provider='native' only). Required for a
    *  fresh native session; on resume the binding comes from the stored header. */
   binding?: ModelBinding;
-  /** Native harness preset ('assistant' | 'coder'), fresh create only; on resume it comes from the header. */
+  /** Native harness preset ('assistant', 'coder' or the person's own), fresh create only; on resume it comes from the header. */
   preset?: string;
   /** The page this chat is the assistant for (pages-finish step 3). Echoed on SessionInfo so a window adds the
    *  chat without switching to it. */
@@ -267,6 +267,13 @@ export class SessionManager extends EventEmitter {
 
   /** Read the folder's default permission mode before a start (claude-start-mode.ts). Never throws. */
   async primeStartMode(cwd: string | undefined): Promise<void> { await Promise.all([refreshProjectDefaultMode(cwd), refreshUserSystemPrompt()]); }
+
+  /** Before a Claude Code chat: install it if missing, or throw the sentence to show. */
+  async ensureClaudeCode(): Promise<void> {
+    const { claudeRefusal } = await import('./prerequisite-installer'); // loaded here: the installer is heavy and rarely needed
+    const refusal = await claudeRefusal();
+    if (refusal) throw new Error(refusal);
+  }
 
   createSession(opts: CreateSessionOpts): SessionInfo {
     // Every door mints sessions here, some with no name, and an undefined name crashes the header.

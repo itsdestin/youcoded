@@ -93,6 +93,32 @@ describe('model status placement', () => {
 describe('chat find bar row', () => {
   beforeEach(() => cleanup());
 
+  it('Ctrl+F leaves a chat that Projects covers alone', () => {
+    const cover = document.body.appendChild(document.createElement('div'));
+    cover.setAttribute('data-screen-open', 'true');
+    const { container } = render(<ChatView sessionId="s1" visible sessionActive />);
+    ctrlF();
+    expect(container.querySelector('.find-row')).toBeNull();
+    cover.remove();
+  });
+
+  // The files drawer only owns Ctrl+F while it has a file to search.
+  it.each([['only its file list', false, true], ['an open file', true, false]])(
+    'Ctrl+F typed in a drawer showing %s', (_name, hasFile, chatOpens) => {
+      const shell = document.body.appendChild(document.createElement('div'));
+      shell.className = 'framed-shell';
+      const pane = shell.appendChild(document.createElement('div'));
+      pane.className = 'drawer-pane';
+      const aside = pane.appendChild(document.createElement('aside'));
+      if (hasFile) aside.setAttribute('data-find-owner', '');
+      const input = aside.appendChild(document.createElement('input'));
+      const { container } = render(<ChatView sessionId="s1" visible sessionActive />);
+      input.focus();
+      ctrlF();
+      expect(container.querySelector('.find-row') !== null).toBe(chatOpens);
+      shell.remove();
+    });
+
   it('Ctrl+F opens the bar as an in-flow row directly above the scroll container', () => {
     const { container } = render(<ChatView sessionId="s1" visible sessionActive />);
     expect(container.querySelector('.find-row')).toBeNull();

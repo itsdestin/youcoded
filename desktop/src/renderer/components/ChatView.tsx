@@ -92,8 +92,6 @@ interface Props {
   onSwitchProviders?: () => void;
   /** Try again for a reopened chat whose messages could not be read. */
   onRetryHistory?: (sessionId: string) => void;
-  /** The crash notice's Resume session button; the buddy leaves it off. */
-  onResumeEnded?: (sessionId: string) => void;
   /** Error cards link to account pages (see AttentionBanner); the buddy leaves it off. */
   accountLinks?: boolean;
   // App owns the native:queue-remove invoke, the QUEUED_MESSAGE_REMOVED dispatch, the toast and the input-bar ref
@@ -114,6 +112,8 @@ interface Props {
   /** The buddy's chat window hosts this view. No room for a side pane, so it never opens the files drawer or a
    *  game, and a Preview card asks the main window. Spacing is the buddy's own CSS (buddy.css), not this flag. */
   compact?: boolean;
+  /** Set when this chat crashed: Close and Resume for its 'Session ended unexpectedly.' notice. */
+  ended?: React.ComponentProps<typeof AttentionBanner>['ended'];
 }
 
 // Memoised at the bottom of the file (WHY there).
@@ -128,7 +128,7 @@ const MODEL_LOADING_DEMOS: Record<string, Omit<React.ComponentProps<typeof Model
   unloaded: { ...DEMO_BASE, modelState: 'sleeping', everResident: true },
 };
 
-function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, onResumeEnded, onRetryHistory, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
+function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, onRetryHistory, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact, ended }: Props) {
   const demoLoading = modelLoadingDemo ? workbenchModelLoading() : null; // workbench review only
   // Paused while hidden: an unstamped session's lookup registers a listener and reads
   // the provider lists, and a hidden tab does no work (performance.md rule 2).
@@ -147,8 +147,6 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // input bar says "Catching up with your computer…" (ConnectionStrip.tsx) and this view does not draw
   // "Start a conversation", which would claim a conversation with history is empty.
   const waitingForFill = !!filling && state.timeline.length === 0;
-  // WHY a crash is never blank: its notice is drawn with the messages, and a chat can die before the first one.
-  const blank = state.timeline.length === 0 && !state.isThinking && state.attentionState !== 'session-died';
   const { showTimestamps, reducedEffects } = useTheme();
 
   // Motion on a SESSION SWITCH only.
@@ -558,8 +556,11 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || (e.key !== 'f' && e.key !== 'F')) return;
       if (e.defaultPrevented) return;
+      // Projects and a page cover the chat (App marks its column): a search box opened under them is never seen.
+      if (document.querySelector('[data-screen-open="true"]')) return;
       const drawer = document.querySelector('.framed-shell .drawer-pane');
-      if (drawer && drawer.matches(':hover')) return; // drawer owns find when hovered
+      // The drawer owns find while pointed at, or typed in with a file open (its list alone has no search).
+      if (drawer && (drawer.matches(':hover') || document.activeElement?.closest('.drawer-pane [data-find-owner]'))) return;
       e.preventDefault();
       setFindOpen(true);
     };
@@ -810,13 +811,13 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           {visible && <ChatEdgeFade belowFindRow={findOpen} />}
           {/* Center the hint between measured chrome edges, clearing even a
               floating header's extra margin. Use the actual provider name. */}
-          {blank && !waitingForFill && state.history?.failed && onRetryHistory && (
+          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && state.history?.failed && onRetryHistory && (
             // WHY instead of the hint: "Start a conversation" over a reopened chat reads as its history being gone.
             <div className="absolute inset-x-0 flex items-center justify-center px-4" style={{ top: 'var(--top-chrome-bottom, 3rem)', bottom: 'var(--bottom-chrome-height, 5rem)' }}>
               <ErrorState variant="inline" message="Couldn't load this conversation's messages." busy={state.history.loading} onRetry={() => onRetryHistory(sessionId)} />
             </div>
           )}
-          {blank && !waitingForFill && !(state.history?.failed && onRetryHistory) && (
+          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && !(state.history?.failed && onRetryHistory) && (
             <div
               // select-none: a hint, not content; Ctrl+A must not paint it.
               className="empty-chat-hint absolute inset-x-0 flex items-center justify-center text-fg-muted text-sm pointer-events-none select-none"
@@ -867,7 +868,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         {history.hasMore && (
           <HistoryTopMarker failed={olderFailed} sentinelRef={historySentinelRef} onRetry={retryOlder} />
         )}
-        {blank ? null : (
+        {state.timeline.length === 0 && !state.isThinking ? null : (
           <>
             {(() => {
               // Entries above the last compaction are faded: the model's context is only the summary, but the user
@@ -983,6 +984,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 return (
                   <AttentionBanner
                     state={state.attentionState}
+                    ended={ended}
                     anthropicRequestId={lastTurnRequestId}
                     errorMessage={state.errorMessage}
                     errorCode={state.errorCode}
@@ -996,7 +998,6 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                     // "Open settings" button that deep-links to Model Providers.
                     onOpenProviderSettings={onOpenProviderSettings}
                     onSwitchProviders={onSwitchProviders}
-                    onResume={onResumeEnded ? () => onResumeEnded(sessionId) : undefined}
                     accountLinks={accountLinks}
                     summarising={!!state.compactionPending}
                     // Stalled card only. Retry re-runs the PARKED STEP, deliberately not sendNativeMessage, which

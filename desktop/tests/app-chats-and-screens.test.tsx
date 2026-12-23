@@ -9,6 +9,14 @@ vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).
 vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('FitAddon'));
 vi.mock('@xterm/addon-unicode11', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('Unicode11Addon'));
 vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('WebglAddon'));
+// Counts how often the game pane is built from scratch (kept-pane.test.tsx covers the hook; this covers App using it).
+vi.mock('../src/renderer/components/game/GamePanel', async () => {
+  const { useEffect } = await import('react');
+  return { default: function GameProbe() {
+    useEffect(() => { (window as any).__gameMounts += 1; }, []);
+    return <div data-game-probe />;
+  } };
+});
 // The harness learns which chat is on screen from this probe.
 vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
   const real = await importOriginal<any>();
@@ -18,6 +26,7 @@ vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
 import { mountBusyApp, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
 import { setConnectionMode } from '../src/renderer/platform';
 import { flushRecoveryDrafts, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
+import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { ReplyAttention } from '../src/main/reply-attention';
 
 // The screens App loads on demand are warmed too: a first open would otherwise wait on real file reads the fake clock cannot advance.
@@ -26,6 +35,7 @@ beforeAll(async () => {
   await Promise.all([
     import('../src/renderer/components/SettingsPanel'), import('../src/renderer/components/ResumeBrowser'),
     import('../src/renderer/components/marketplace/MarketplaceScreen'), import('../src/renderer/components/library/LibraryScreen'),
+    import('../src/renderer/components/game/GamePanel'),
   ]);
 }, 120_000);
 
@@ -49,7 +59,7 @@ async function mount(sessions = 3, before?: (claude: any) => void): Promise<Busy
         get: (_t, k: string) => (keys.includes(k) ? note(`${name}.${k}`, (...a: any[]) => ns[k](...a)) : ns[k]),
       });
       claude.attention = spy(claude.attention, 'attention', ['presence']);
-      claude.session = spy(session, 'session', ['sendInput', 'noteSelected', 'destroy']);
+      claude.session = spy(session, 'session', ['sendInput', 'noteSelected']);
       claude.native = spy(native, 'native', ['setPermissionMode', 'interrupt', 'send']);
       claude.detach = new Proxy({}, {
         get: (_t, k: string) => {
@@ -70,6 +80,7 @@ afterEach(() => {
   finally {
     cleanup();
     setConnectionMode('local');
+    resetFloatingNotices(); // module-level: a notice left waiting would sit in front of the next test's
     vi.useRealTimers();
   }
 });
@@ -186,6 +197,24 @@ async function expectEachKeeps(want: Record<string, ReturnType<typeof values>>, 
 }
 
 // ── the scenarios ───────────────────────────────────────────────────────────
+describe('App: the game being played', () => {
+  it('is not rebuilt by switching chats or going to the terminal view', async () => {
+    (window as any).__gameMounts = 0;
+    await mount();
+    const [, b, c] = app.sessionIds;
+    await click($('.header-controls-right rect[rx="2.5"]')?.closest('button'), 'Games');
+    const shown = () => $$('[data-game-probe]').length;
+    expect(shown()).toBe(1);
+    await go(b);
+    expect(shown()).toBe(1);
+    await key({ key: '`', ctrlKey: true });
+    expect(shown()).toBe(1);
+    await go(c);
+    expect(shown()).toBe(1);
+    expect((window as any).__gameMounts).toBe(1);
+  });
+});
+
 describe('App: each chat keeps its own values', () => {
   it('model, permission mode, view and draft follow their chat through switching and another chat closing', async () => {
     await mount();
@@ -250,31 +279,6 @@ describe('App: each chat keeps its own values', () => {
     await resume();
     expect(active()).toBe(resumed);
     expect((await openIds()).length).toBe(count);
-  });
-
-  it('a new chat that fails while another is open says why, and Try again starts it', async () => {
-    let failures = 0; // armed after mounting: the harness makes its own chats through the same door
-    let starts = 0;
-    await mount(2, (claude) => {
-      const session = claude.session;
-      claude.session = new Proxy({}, {
-        get: (_t, k: string) => (k === 'create' ? (...a: any[]) => {
-          starts++;
-          return failures-- > 0 ? Promise.reject(new Error('That folder is no longer there: /gone')) : session.create(...a);
-        } : session[k]),
-      });
-    });
-    const front = active();
-    failures = 1;
-    starts = 0;
-    await openStrip();
-    await click(button('+New session'), 'New session');
-    await click(button('Create session'), 'Create session');
-    expect(active()).toBe(front);
-    expect(document.body.textContent).toContain('Couldn\'t start the session: That folder is no longer there: /gone');
-    await click(button('Try again'), 'Try again');
-    expect(starts).toBe(2);
-    expect(app.sessionIds).not.toContain(active());
   });
 
   it('a resume that fails says why', async () => {
@@ -514,21 +518,87 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     await go(a);
     expect(values()).toEqual(want[a]);
 
-    // The one on screen crashes: it stays where it is and says so, with nothing left to type into.
+    // The one on screen crashes: it stays, says so, and takes no more messages.
     await app.emit('sessionDestroyed', a, 1);
     expect(await openIds()).toContain(a);
     expect(active()).toBe(a);
     expect(document.body.textContent).toContain('Session ended unexpectedly.');
     expect(composer().disabled).toBe(true);
-    expect(composer().placeholder).toBe('This session has ended');
-    // Closing it needs no prompt. The one thing asked of the computer is to drop it, so it is not offered at next launch.
-    const before = asked.length;
+    // It has messages, so they stay readable and the way back is on the notice, not on a cover over them.
+    expect(button('Resume')!.closest('.attention-bubble')).not.toBeNull();
+    // Closing it asks nothing.
     await openStrip();
-    await click(button('Close session', row(a)), `close ${a}`);
+    await click(button('Close session', row(a)), 'close ended');
+    expect(dialogs()).toEqual([]);
     expect(await openIds()).not.toContain(a);
-    expect(asked.slice(before).filter((q) => q[0] === 'session.destroy')).toEqual([['session.destroy', a]]);
     await go(c);
     expect({ ...values(), draft: '' }).toEqual({ ...want[c], draft: '' });
+  });
+
+  it('a crashed chat offers to resume its conversation, or to try again when it never had one', async () => {
+    const created: any[] = [];
+    await mount(3, (claude) => {
+      const { session } = claude;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'create' ? (o: any) => { created.push(o); return session.create(o); } : session[k]),
+      });
+    });
+    const [a, , c] = app.sessionIds;
+
+    // Never talked in: nothing to resume, so the same start runs again.
+    await app.emit('sessionDestroyed', c, 1);
+    await go(c);
+    expect(button('Resume')).toBeUndefined();
+    created.length = 0;
+    await click(button('Try again'), 'try again');
+    expect(created).toHaveLength(1);
+    expect(created[0].resumeSessionId).toBeUndefined();
+    expect(await openIds()).not.toContain(c);
+
+    // Talked in: Resume reopens that conversation.
+    await go(a);
+    const reply = await app.beginReply(a);
+    await reply.words(1);
+    await app.emit('sessionDestroyed', a, 1, undefined, { claudeSessionId: 'conv-a', projectSlug: 'p', projectPath: '/home/destin/p' });
+    created.length = 0;
+    await click(button('Resume'), 'resume');
+    expect(created.map((o) => o.resumeSessionId)).toEqual(['conv-a']);
+    expect(await openIds()).not.toContain(a);
+  });
+
+  it('a new chat that fails to start beside open ones says so, and Try again runs the same start', async () => {
+    const tries: any[] = [];
+    let failNext = false;
+    await mount(3, (claude) => {
+      const { session } = claude;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'create'
+          ? (o: any) => {
+            tries.push(o);
+            if (!failNext) return session.create(o);
+            failNext = false;
+            return Promise.reject(new Error('the folder is gone'));
+          }
+          : session[k]),
+      });
+    });
+    tries.length = 0;
+    failNext = true;
+    await openStrip();
+    await click(button('+New session'), 'New session');
+    await click(button('Create session'), 'Create session');
+    expect(document.body.textContent).toContain("Couldn't start the session: the folder is gone");
+    await click(button('Try again'), 'try again');
+    expect(tries).toHaveLength(2);
+    expect(tries[1]).toEqual(tries[0]);
+    expect(document.body.textContent).not.toContain("Couldn't start the session");
+  });
+
+  it('a shell tab that ends with an error code just closes', async () => {
+    await mount();
+    await announce('shell-1', { provider: 'shell', shellName: 'fish' });
+    await app.emit('sessionDestroyed', 'shell-1', 1);
+    expect(await openIds()).not.toContain('shell-1');
   });
 
   it('a crashed chat stays even when the computer later answers that it is gone', async () => {
@@ -547,20 +617,6 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     await announce('phone-1'); // the list changes, so histories are asked for again
     await go('born-dead');
     expect(document.body.textContent).toContain('Session ended unexpectedly.');
-  });
-
-  it('a chat that crashed while starting shows the message, and Resume session opens the past chats', async () => {
-    await mount(1);
-    savedConversation('saved talk');
-    await announce('born-dead', { awaitingStart: true });
-    await app.emit('sessionDestroyed', 'born-dead', 1);
-    expect(active()).toBe('born-dead');
-    expect(document.body.textContent).toContain('Session ended unexpectedly.');
-    expect(document.body.textContent).not.toContain('Initializing session...');
-    await click(button('Resume session'), 'Resume session');
-    await app.wait(1000);
-    expect(document.body.textContent).toContain('saved talk');
-    expect(await openIds()).not.toContain('born-dead');
   });
 });
 
@@ -691,6 +747,15 @@ describe('App: screens open, close and take Escape one at a time', () => {
     expect(settingsOpen()).toBe(true);
     await announce('shell-1', { provider: 'shell' });
     await app.wait(500);
+    expect(settingsOpen()).toBe(false);
+  });
+
+  it('Build new theme closes Settings, so the chat it was sent to is seen', async () => {
+    await mount(1);
+    const settingsOpen = () => !!$('.settings-drawer')?.parentElement?.classList.contains('translate-x-0');
+    await click(button('Settings'), 'settings');
+    await click(button(/^Appearance/), 'appearance row');
+    await click(button(/Build new theme/), 'build new theme');
     expect(settingsOpen()).toBe(false);
   });
 

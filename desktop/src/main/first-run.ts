@@ -500,7 +500,7 @@ export class FirstRunManager extends EventEmitter {
 
     if (!oauth || !url) {
       this.stopOAuth = null; // openClaudeLogin already ended the process
-      this.updateState({ lastError: NO_LOGIN_LINK_MESSAGE });
+      this.updateState({ authMode: 'none', lastError: NO_LOGIN_LINK_MESSAGE });
       this.noteSetupFailure('claudenolink');
       this.updatePrereq('auth', { status: 'failed', error: 'No login URL' });
       return { url: null };
@@ -511,6 +511,7 @@ export class FirstRunManager extends EventEmitter {
 
     // The caller opens the URL; auth completion is polled in the background.
     void pollAuthStatus(CLAUDE_FIRST_RUN_TIMEOUT_MS, 2000, () => round !== this.authRound).then((success) => {
+      linked = false; // from here an exit is our own kill, not a failed login
       oauth.kill();
       if (round !== this.authRound) return; // cancelled meanwhile — the buttons are already back
       this.stopOAuth = null;
@@ -529,6 +530,7 @@ export class FirstRunManager extends EventEmitter {
       }
     }).catch((err: unknown) => {
       // The poll itself failed: report the real reason, never an endless spinner or an unhandled rejection.
+      linked = false;
       oauth.kill();
       if (round !== this.authRound) return;
       const detail = err instanceof Error ? err.message : String(err);
