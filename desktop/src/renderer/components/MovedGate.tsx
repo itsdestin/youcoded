@@ -48,10 +48,10 @@ export default function MovedGate({ device, onExit, onResume, canResume = true }
 export function EndedGate({ talked, onClose, onAgain }: { talked: boolean; onClose: () => void; onAgain: () => void }) {
   return (
     <Gate title="Session ended unexpectedly.">
-      <Button variant="secondary" size="lg" onClick={onClose} className="py-1.5">
+      <Button variant="secondary" size="lg" onClick={onClose}>
         Close
       </Button>
-      <Button size="lg" onClick={onAgain} className="py-1.5">
+      <Button size="lg" onClick={onAgain}>
         {talked ? 'Resume' : 'Try again'}
       </Button>
     </Gate>
