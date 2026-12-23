@@ -259,7 +259,9 @@ export function loadFixture(
           type: 'PERMISSION_REQUEST',
           sessionId,
           toolName: pending?.toolName ?? parsed.tool_name ?? 'Bash',
-          input: (pending?.input as Record<string, unknown>) ?? {},
+          input: (pending?.input as Record<string, unknown>) ?? parsed.input ?? {},
+          // A helper's or outside agent's ask: nests on the card that started it.
+          ...(parsed.specialist ? { specialist: parsed.specialist } : {}),
           requestId: parsed.requestId,
           // A destructive-deny-list rule won: ToolCard gates "Always allow" behind a warning.
           denyListed: parsed.denyListed === true,

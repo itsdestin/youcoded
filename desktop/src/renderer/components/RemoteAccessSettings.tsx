@@ -75,7 +75,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   const {
     config, tailscale, clients, status, loading, newPassword, setNewPassword: onSetNewPassword, passwordStatus, copied,
     showSetupQR, setShowSetupQR: onSetShowSetupQR, showAddDevice, setShowAddDevice: onSetShowAddDevice,
-    enableError, setupStatus, setupError, setupCheck, saveNotices,
+    enableError, setupStatus, setupError, setupDetails, setupCheck, saveNotices,
     toggleEnabled: onToggleEnabled, setKeepAwake: onSetKeepAwake, setPassword: onSetPassword,
     runSetup: onRunSetup, cancelSetup: onCancelSetup, confirmSetup: onConfirmSetup,
     unpairDevice: onUnpairDevice, copyLink: onCopyLink,
@@ -105,6 +105,13 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   useEffect(() => {
     if (!open) setShowInfo(false);
   }, [open]);
+
+  // The question, progress and result are drawn at the top; the button that asks may be far below.
+  const setupRef = useRef<HTMLElement>(null);
+  const setupRunning = setupStatus !== 'idle';
+  useEffect(() => {
+    if (setupRunning) setupRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [setupRunning]);
 
   const hasClients = clients.length > 0;
   // Read `status`, not `config.enabled`: a switched-on server whose port never bound is not connected.
@@ -171,9 +178,9 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                   <LoadingState what="remote access" />
                 ) : (
                   <>
-                    {/* Setup banner while no device is connected. */}
-                    {!hasClients && (
-                      <section>
+                    {/* Setup banner while no device is connected, or while setup is under way. */}
+                    {(!hasClients || setupRunning) && (
+                      <section ref={setupRef}>
                         <SectionLabel className="mb-2">Status</SectionLabel>
                         <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
                         <p className="text-xs text-fg-2">
@@ -181,7 +188,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                         </p>
 
                         {/* Setup-in-motion is tested BEFORE ready, or the ready branch hides the end-of-setup result. */}
-                        {setupStatus !== 'idle' ? renderSetupProgress(setupStatus, setupError, setupCheck, onRunSetup, onReportIssue, onCancelSetup, onConfirmSetup)
+                        {setupStatus !== 'idle' ? renderSetupProgress(setupStatus, setupError, setupCheck, onRunSetup, onReportIssue, onCancelSetup, onConfirmSetup, { tailscale, details: setupDetails })
                           : tailscale?.installed && tailscale.url && config?.hasPassword ? (
                           showSetupQR ? (
                             <div className="mt-2">
@@ -336,6 +343,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                             />
                           ))}
                         </div>
+                        {saveNotices.unpair}
                       </section>
                     )}
 
@@ -398,7 +406,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                             onClick={onRunSetup}
                             disabled={setupStatus === 'installing' || setupStatus === 'authenticating'}
                           >
-                            {setupStatus === 'installing' ? 'Installing...' : setupStatus === 'authenticating' ? 'Authenticating...' : 'Install Tailscale'}
+                            {setupStatus === 'installing' ? 'Installing...' : setupStatus === 'authenticating' ? 'Authenticating...' : tailscale?.canInstall === false ? 'How to install Tailscale' : 'Install Tailscale'}
                           </Button>
                         </div>
                       )}

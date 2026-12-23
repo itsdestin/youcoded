@@ -42,6 +42,7 @@ export function SessionMenuFooter({ form, showNewForm, closeForm, openNewForm, c
             Model, permissions, and Create controls reach the bottom edge. */}
         <NewSessionFields
           form={form}
+          includeTerminal={!viewer}
           // "Manage projects…" opens Project View and closes the menu behind it. The buddy (`viewer`) has no
           // Projects screen, so its picker shows no such row.
           onManageProjects={viewer ? undefined : () => { closeMenu(); artifactDispatch({ type: 'PROJECT_VIEW_OPENED' }); }}
