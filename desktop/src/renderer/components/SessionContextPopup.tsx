@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Dialog, SettingRow, SegmentedTabs, Callout, Button, SectionLabel, FoldRow, ErrorState } from './ui';
 import { EveryProjectFile, FileRow, SkippedImports, folderOf, ruleWhen } from './SessionContextFiles';
 import { ContextEditorOverlay } from './project-view/ContextEditorOverlay';
-import { getCapabilities } from '../platform';
+import { getCapabilities, isRemoteMode } from '../platform';
 import { UnifiedDiff } from './diff/UnifiedDiff';
 import MarkdownContent from './MarkdownContent';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
@@ -593,7 +593,8 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                 <EveryProjectFile
                   path={everyProjectPath}
                   unreadable={userRules?.unreadable}
-                  canCreate={getCapabilities().projectWrites}
+                  // Not a paired screen: this file is in no project, so the computer refuses it there (ipc/project.ts).
+                  canCreate={getCapabilities().projectWrites && !isRemoteMode()}
                   check={check}
                   onAdd={() => setAdding(true)}
                   openFile={openFile}
