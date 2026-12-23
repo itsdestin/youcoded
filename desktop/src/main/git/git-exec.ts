@@ -4,6 +4,7 @@
 // plain `git` with cwd only — the repo is whatever the user's project is.
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { gitWouldOpenInstallWindow, noGitError } from './mac-git-stub';
 
 const execFileP = promisify(execFile);
 
@@ -25,6 +26,7 @@ export async function execGit(cwd: string, args: string[]): Promise<GitExecResul
     delete env.GIT_DIR;
     delete env.GIT_WORK_TREE;
     delete env.GIT_INDEX_FILE;
+    if (await gitWouldOpenInstallWindow()) throw noGitError();
     const { stdout, stderr } = await execFileP('git', [
       // Git otherwise C-quotes non-ASCII names, which then match no path we compare.
       '-c', 'core.quotepath=false',

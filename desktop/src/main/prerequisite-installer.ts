@@ -8,6 +8,7 @@ import https from 'https';
 import { log } from './logger';
 import { withoutInheritedSession } from './inherited-session-env';
 import { sha256Hex } from './file-digest';
+import { gitWouldOpenInstallWindow, noGitError } from './git/mac-git-stub';
 
 // Strips ANSI escapes so the login URL regex survives the CLI's styled PTY output.
 function stripAnsi(s: string): string {
@@ -530,6 +531,7 @@ export async function detectNode(): Promise<DetectionResult> {
 
 export async function detectGit(): Promise<DetectionResult> {
   try {
+    if (await gitWouldOpenInstallWindow()) throw noGitError();
     const gitPath = resolveCommand('git');
     const { stdout } = await runCommand(gitPath, ['--version']);
     const version = stdout.trim();
