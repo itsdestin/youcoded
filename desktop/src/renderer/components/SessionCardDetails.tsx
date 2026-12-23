@@ -58,7 +58,7 @@ export function SessionCardMeta({ session: s, showProject }: { session: PastSess
       {s.missingProject || s.notSyncedYet ? (
         // Resume needs the project folder AND transcript on this device; the notes say which is missing.
         <span className="truncate flex-1 min-w-0">
-          {s.notSyncedYet ? 'Not synced to this device yet' : 'Project folder not on this device'}
+          {s.notSyncedYet ? 'Not synced to this device yet' : s.folderGone ? 'Its folder is gone' : 'Project folder not on this device'}
         </span>
       ) : (
         <span className="flex items-center gap-1.5 flex-1 min-w-0 overflow-hidden">

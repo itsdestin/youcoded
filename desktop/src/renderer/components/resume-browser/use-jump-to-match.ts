@@ -41,6 +41,7 @@ export function useJumpToMatch(o: {
     let key: string | null = null;
     for (const entry of session.timeline) {
       if (entry.kind === 'user' && !entry.injected && entry.message.content.includes(anchor)) key = entry.message.id;
+      if (entry.kind === 'assistant-turn' && session.assistantTurns.get(entry.turnId)?.segments.some((s) => s.type === 'text' && s.content.includes(anchor))) key = entry.turnId;
     }
     target.current = key;
     if (!key) {
@@ -58,7 +59,7 @@ export function useJumpToMatch(o: {
     const timer = setTimeout(() => {
       const el = target.current ? entryEl(scrollRef.current, target.current) : null;
       if (!el) return;
-      const ranges = words.split(' ').flatMap((w) => resolveBodyRanges(el, w));
+      const ranges = words.split(' ').flatMap((w) => resolveBodyRanges(el, w, true));
       registry.set(HIGHLIGHT, new (window as any).Highlight(...ranges));
     }, SETTLE_MS);
     return () => { clearTimeout(timer); registry.delete(HIGHLIGHT); };

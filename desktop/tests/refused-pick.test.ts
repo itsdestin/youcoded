@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { sayPickRefused } from '../src/renderer/state/refused-pick';
 import { clearChatNotice, getChatNotice, showChatNotice } from '../src/renderer/state/chat-notice-store';
-import { SKILL_CANT_START_NATIVE } from '../src/renderer/utils/notice-words';
+import { SKILL_CANT_START } from '../src/renderer/utils/notice-words';
 
 const chat = (attentionState = 'ok') => () => ({ attentionState }) as any;
 const pick = (kind: 'command' | 'skill', provider: string, state = 'ok') => {
@@ -31,7 +31,7 @@ describe('sayPickRefused', () => {
 
   it('keeps the runtime and terminal sentences for those chats only', () => {
     expect(pick('command', 'native').notHere).toHaveBeenCalled();
-    expect(pick('skill', 'native').text).toBe(SKILL_CANT_START_NATIVE);
+    expect(pick('skill', 'native').text).toBe(SKILL_CANT_START);
     clearChatNotice('s');
     expect(pick('skill', 'shell').notHere).toHaveBeenCalled();
   });
