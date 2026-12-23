@@ -194,7 +194,8 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
     if (!open || !here) return;
     let live = true;
     void Promise.resolve(window.claude.github?.status?.())
-      .then((s) => { if (live && s) setSignedOut(!s.authed); })
+      // Only a plain "no" counts: an unanswered or odd reply leaves the direct send.
+      .then((s) => { if (live) setSignedOut(s?.authed === false); })
       .catch((e: unknown) => console.warn('[BugReportPopup] GitHub status read failed:', e));
     return () => { live = false; };
   }, [open, here]);
