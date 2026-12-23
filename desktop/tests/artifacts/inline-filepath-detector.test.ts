@@ -209,5 +209,7 @@ describe('the tail of a path with spaces', () => {
     expect(found('Run /review Src/app.ts')).toEqual(['Src/app.ts']);
     expect(found('~/work\nThen Src/app.ts')).toEqual(['Src/app.ts']);
     expect(found('I edited Src/app.ts')).toEqual(['Src/app.ts']);
+    expect(found('Config (/etc/app) Docs/x.md')).toEqual(['Docs/x.md']);
+    expect(found('Moved /home/me/My Docs/a.md Other/b.md')).toEqual(['Other/b.md']);
   });
 });

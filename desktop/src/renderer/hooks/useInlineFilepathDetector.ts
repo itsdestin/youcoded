@@ -99,6 +99,8 @@ function pathsUnderRoot(text: string, root: string): FilepathMatch[] {
 const WHOLE_START_RE = /^(?:[a-zA-Z]:|~|\.{1,2}[\\/]|\/)/;
 const EARLIER_START_RE = /^[([{,'"`>]*(?:(?:~|\.{1,2}|[a-zA-Z]:)[\\/]|\/[^\\/]+[\\/])/;
 const CONTINUES_RE = /^(?:[\p{Lu}\p{N}_&-]|\(\d+\))/u;
+// "(2)" is part of a name; any other closing bracket is the sentence's.
+const WORD_ENDS_PATH_RE = /(?:[.,;!?:'"`<>|*\\/\]}]|(?<!\(\d+)\))$/;
 
 function isTailOfSpacedPath(text: string, start: number, path: string): boolean {
   if (text[start - 1] !== ' ' || WHOLE_START_RE.test(path)) return false;
@@ -107,9 +109,9 @@ function isTailOfSpacedPath(text: string, start: number, path: string): boolean 
   let next = path;
   for (let i = words.length - 1; i >= 0 && CONTINUES_RE.test(next); i--) {
     next = words[i];
-    // Punctuation or a closing slash ends a path, and so does a whole file name.
-    if (/[.,;!?:'"`<>|*\\/]$/.test(next)) return false;
-    if (EARLIER_START_RE.test(next)) return !looksLikeExtension(/\.([a-zA-Z0-9]+)$/.exec(next)?.[1] ?? '');
+    // Punctuation, a closing bracket or slash ends a path, and so does a whole file name.
+    if (WORD_ENDS_PATH_RE.test(next) || looksLikeExtension(/\.([a-zA-Z0-9]+)$/.exec(next)?.[1] ?? '')) return false;
+    if (EARLIER_START_RE.test(next)) return true;
   }
   return false;
 }
