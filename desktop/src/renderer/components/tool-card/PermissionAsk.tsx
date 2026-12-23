@@ -105,8 +105,8 @@ export function PermissionAsk(props: PermissionAskProps) {
   // A helper can never hold a chat-wide grant.
   const outsideComments = external === true && !specialistName && bareDocCommentsToolName(toolName ?? '') !== null;
   const always = useMemo(
-    () => alwaysChoices({ isNative, suggestions, command, filePath, toolName, chainsHonoured, specialistName, external, floorStop, folderName }),
-    [isNative, suggestions, command, filePath, toolName, chainsHonoured, specialistName, external, floorStop, folderName],
+    () => alwaysChoices({ isNative, suggestions, command, filePath, toolName, chainsHonoured, specialistName, external, floorStop, stopped: !!checkNote, folderName }),
+    [checkNote, isNative, suggestions, command, filePath, toolName, chainsHonoured, specialistName, external, floorStop, folderName],
   );
   const choices = suppressAlwaysAllow ? [] : always;
   const [scope, setScope] = useState('');
@@ -195,10 +195,10 @@ export function PermissionAsk(props: PermissionAskProps) {
   if (step === 'always') {
     const what = command ? <AskCommand command={command} /> : filePath ? <AskBox mono>{filePath}</AskBox> : card?.thing;
     // Claude Code keeps its own rules, some only for the chat: its choice says where.
-    const lasting = chosen?.id === 'cc' ? chosen.covers : canChooseAdmin ? "You won't be asked again within the scope you choose. Password entry is still required when needed." : "You won't be asked again in this project.";
+    const lasting = alwaysAllowNote ? alwaysAllowNote : chosen?.id === 'cc' ? chosen.covers : canChooseAdmin ? "You won't be asked again within the scope you choose. Password entry is still required when needed." : "You won't be asked again in this project.";
     return frame({
       icon: 'terminal',
-      title: canChooseAdmin ? 'Always allow admin commands?' : choices.length === 1 && chosen.question ? chosen.question : `Always allow this${folderName ? ` in ${folderName}` : ''}?`,
+      title: canChooseAdmin ? 'Always allow admin commands?' : choices.length === 1 && chosen.question ? chosen.question : `Always allow this${folderName && !alwaysAllowNote ? ` in ${folderName}` : ''}?`,
       why: [checkNote ? '' : danger?.note, lasting, checkNote ? 'Full auto will no longer check it first.' : '', !canChooseAdmin && choices.length === 1 && chosen.id !== 'cc' ? chosen.limits : ''].filter(Boolean).join(' '),
       thing: what,
     }, true, (

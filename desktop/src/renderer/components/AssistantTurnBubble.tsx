@@ -198,6 +198,8 @@ export interface VisualBubble {
   plan?: { content: string; messageId: string; toolUseId?: string; planFilePath?: string; allowedPrompts?: unknown };
   /** All of the bubble's tool groups, drawn as ONE. */
   toolGroupIds: string[];
+  /** Reasoning is the newest thing in it. */
+  thinking?: boolean;
 }
 
 // Takes only `segments` because the memo below keys on exactly that. Exported for test.
@@ -236,7 +238,10 @@ export function splitIntoBubbles(turn: Pick<AssistantTurn, 'segments'>): VisualB
       // Unknown segment type: a remote or Android bundle can be older than its host, so draw nothing.
     }
   }
-  if (current) bubbles.push(current);
+  if (current) {
+    if (turn.segments.at(-1)?.type === 'reasoning') (current as VisualBubble).thinking = true;
+    bubbles.push(current);
+  }
   return bubbles;
 }
 
@@ -440,6 +445,7 @@ function replyBlockPropsAreEqual(prev: ReplyBlockProps, next: ReplyBlockProps): 
     && a.text?.findIndex === b.text?.findIndex
     && a.reasoning.length === b.reasoning.length
     && a.reasoning.every((r, i) => r.content === b.reasoning[i].content && r.at === b.reasoning[i].at)
+    && a.thinking === b.thinking
     && a.plan?.content === b.plan?.content
     && a.plan?.planFilePath === b.plan?.planFilePath
     && a.plan?.allowedPrompts === b.plan?.allowedPrompts
@@ -473,7 +479,7 @@ const ReplyBlock = React.memo(function ReplyBlock({ bubble, sentFiles, media, to
   // A sent-files card counts as content (prose padding).
   const showPlan = planShown(bubble, toolCalls);
   const hasContent = !!(bubble.text || showPlan || sentFiles.length || media.length);
-  const reasoning = bubbleReasoning(bubble, !!streaming && isLastBubble && !bubble.text && !bubble.plan);
+  const reasoning = bubbleReasoning(bubble, !!streaming && isLastBubble && !!bubble.thinking);
   const hasSteps = hasTools || reasoning.length > 0;
   const stepsOnly = hasSteps && !hasContent;
   const extras = (<>
@@ -546,7 +552,7 @@ const ReplyBlock = React.memo(function ReplyBlock({ bubble, sentFiles, media, to
           </div>
         )}
         {showCopy && turn && <ReplyCopyButton segments={turn.segments} readable={!!bubble.text && !errorCard}
-          afterCard={toolMode !== 'hidden' && (hasTools || sentFiles.length > 0 || media.length > 0 || turnSkills.length > 0)} />}
+          afterCard={toolMode !== 'hidden' && (hasSteps || sentFiles.length > 0 || media.length > 0 || turnSkills.length > 0)} />}
       </ReadAloudShell>
     </div>
   );

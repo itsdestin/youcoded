@@ -73,10 +73,12 @@ export function StepList({ steps, sessionId, working }: { steps: readonly Step[]
 
   // An opened step is brought whole into the part of the list the fades leave clear.
   const showWhole = (e: MouseEvent) => {
-    const step = (e.target as HTMLElement).closest<HTMLElement>('.step-box');
-    if (step?.querySelector('[aria-expanded="true"]')) requestAnimationFrame(() => {
+    // The page still shows how it was before this press.
+    const head = (e.target as HTMLElement).closest<HTMLElement>('.step-head[aria-expanded="false"]');
+    const step = head?.closest<HTMLElement>('.step-box');
+    if (step) requestAnimationFrame(() => {
       const list = boxRef.current?.getBoundingClientRect();
-      if (!list || !step.isConnected) return;
+      if (!list || !step.isConnected || head!.getAttribute('aria-expanded') !== 'true') return;
       const box = step.getBoundingClientRect();
       const over = Math.max(0, box.bottom - (list.bottom - NEAR_PX));
       boxRef.current!.scrollTop += box.top - over < list.top + NEAR_PX ? box.top - list.top - NEAR_PX : over;

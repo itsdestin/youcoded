@@ -26,9 +26,11 @@ export interface AlwaysChoice {
   decision: object;
 }
 
-export function alwaysChoices({ isNative, suggestions, command, filePath, toolName, chainsHonoured, specialistName, external, floorStop, folderName }: {
+export function alwaysChoices({ isNative, suggestions, command, filePath, toolName, chainsHonoured, specialistName, external, floorStop, stopped, folderName }: {
   isNative: boolean; suggestions?: string[]; command?: string; filePath?: string; toolName?: string; chainsHonoured?: boolean;
   specialistName?: string; external?: boolean; floorStop?: FloorStop; folderName?: string;
+  /** Full auto stopped here: an answer for the whole chat would not get past that stop. */
+  stopped?: boolean;
 }): AlwaysChoice[] {
   // Antigravity: main sends this marker only for a request it can remember (main/agy/grants.ts).
   const agy = suggestions?.[0] === 'agy:always-allow';
@@ -65,7 +67,7 @@ export function alwaysChoices({ isNative, suggestions, command, filePath, toolNa
   }
   if (isFileEditTool(toolName) && typeof filePath === 'string') {
     if (external || floorStop) return [];
-    const forChat: AlwaysChoice[] = isNative && !specialistName
+    const forChat: AlwaysChoice[] = isNative && !specialistName && !stopped
       ? [{ id: 'chat', label: 'Allow for this chat', limits: 'Edits in this project until the chat ends.', menu: 'Edits in this chat', short: 'Any file in this project', decision: { ...allow, allowEditsForChat: true } }]
       : [];
     const saved = editGrantChoices(filePath).map((o) => ({ id: o.scope, label: o.label, limits: o.limits, menu: o.scope === 'exact' ? 'Always, this file' : `Always, ${o.label.replace(/^F/, 'f')}`, short: o.scope === 'exact' ? filePath : 'Not its sub-folders', decision: pick(o.scope) }));

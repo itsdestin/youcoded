@@ -109,7 +109,7 @@ function BackgroundCommandsPopup({ commands, sessionId, onClose }: {
   );
 }
 
-/** How a finished command ended, in words — the same words its card uses (ToolBody ShellView). */
+/** How a finished command ended, in words — the same words its card uses (CommandView). */
 function endedLine(c: BackgroundCommand, ranFor: string): string {
   const after = ranFor ? ` after ${ranFor}` : '';
   if (c.signal) return `Ended by ${c.signal}${after}`;

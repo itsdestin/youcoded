@@ -27,11 +27,22 @@ const FAILURE_COPY: Record<PlanAnswerFailure, string> = {
 };
 
 /** The plan scrolls inside its box. `why` and `under` are the only copy; nothing sits between the box and the buttons. */
-function PlanFrame({ plan, why, under, children }: { plan: string; why?: ReactNode; under?: ReactNode; children?: ReactNode }) {
+/** What a Yes to the plan lets through without asking, in the plan's own words. */
+function allowedWords(allows: unknown): string {
+  const said = (Array.isArray(allows) ? allows : []).map((a: unknown) => {
+    if (typeof a === 'string') return a;
+    const { prompt, tool } = (a ?? {}) as { prompt?: unknown; tool?: unknown };
+    return typeof prompt === 'string' && prompt ? prompt : typeof tool === 'string' ? `use ${tool}` : JSON.stringify(a);
+  });
+  return said.length ? `Yes also allows, without asking again: ${said.join(', ')}.` : '';
+}
+
+function PlanFrame({ plan, allows, why, under, children }: { plan: string; allows?: unknown; why?: ReactNode; under?: ReactNode; children?: ReactNode }) {
   const place = useAskQueuePlace();
+  const allowed = allowedWords(allows);
   return (
     <div data-testid="plan-approval-card">
-      <AskFrame icon="list" title="Go ahead with this plan?" why={why} aside={place.count}>
+      <AskFrame icon="list" title="Go ahead with this plan?" why={allowed ? <>{why}{why ? ' ' : ''}{allowed}</> : why} aside={place.count}>
         {plan && (
           <div className="ask-panel overflow-hidden">
             <div className="ask-plan scroll-mask-y overflow-y-auto px-3 py-2 text-sm text-fg" tabIndex={0}><MarkdownContent content={plan} /></div>
@@ -54,9 +65,10 @@ function PlanFeedback({ value, onChange, onSend, disabled, label }: { value: str
   );
 }
 
-export function PlanApprovalCard({ sessionId, plan, onAnswered }: {
+export function PlanApprovalCard({ sessionId, plan, allows, onAnswered }: {
   sessionId: string;
   plan: string;
+  allows?: unknown;
   onAnswered: () => void;
 }) {
   const read = usePlanMenu(sessionId);
@@ -104,7 +116,7 @@ export function PlanApprovalCard({ sessionId, plan, onAnswered }: {
 
   if (!menu) {
     return (
-      <PlanFrame plan={plan} why={gaveUp
+      <PlanFrame plan={plan} allows={allows} why={gaveUp
         ? "YouCoded can't read Claude Code's plan options right now, so there are no buttons here. Switch to terminal view to answer the plan there."
         : "Reading Claude Code's options…"}>
         {gaveUp && <Button variant="secondary" size="sm" onClick={() => openTerminalView(sessionId)}>Open terminal view</Button>}
@@ -120,12 +132,12 @@ export function PlanApprovalCard({ sessionId, plan, onAnswered }: {
   const no = () => { if (text) sendFeedback(); else void answer(menu, { kind: 'reject' }); };
 
   return (
-    <PlanFrame plan={plan} under={error ? <p role="alert">{error}</p> : sending ? 'Sending to Claude Code…'
+    <PlanFrame plan={plan} allows={allows} under={error ? <p role="alert">{error}</p> : sending ? 'Sending to Claude Code…'
       : draftInTerminal ? "There's already text in Claude Code's feedback box in terminal view. Finish or clear it there to send feedback from here." : undefined}>
-      <PlanFeedback value={feedback} onChange={setFeedback} onSend={sendFeedback} disabled={sending || draftInTerminal}
+      <PlanFeedback value={feedback} onChange={setFeedback} onSend={sendFeedback} disabled={sending || (draftInTerminal && !text)}
         label={draftInTerminal ? 'Feedback is being typed in terminal view' : 'What to change?'} />
       <div className="ask-foot-pair ask-foot-snug">
-        <AskButton tone="no" disabled={sending} onClick={no}>No</AskButton>
+        <AskButton tone="no" disabled={sending || (draftInTerminal && !!text)} onClick={no}>No</AskButton>
         {/* Every row Claude Code is showing, in its own words. Off while there are words to send: a Yes would lose them. */}
         <div className="ask-lead">
           <Menu open={open} onOpenChange={setOpen} align="right" label="Ways to go ahead" className="ask-menu"
@@ -143,9 +155,10 @@ export function PlanApprovalCard({ sessionId, plan, onAnswered }: {
 const MODE_NAMES: Partial<Record<NativePermissionMode, string>> = { ask: 'Ask first', 'auto-edit': 'Auto edit', 'full-auto': 'Full auto' };
 
 /** The same card for a YouCoded-engine chat in plan mode: the answer goes to our own permission broker. */
-export function NativePlanCard({ requestId, plan, returnMode, onResponded, onFailed }: {
+export function NativePlanCard({ requestId, plan, allows, returnMode, onResponded, onFailed }: {
   requestId: string;
   plan: string;
+  allows?: unknown;
   /** The mode a Yes goes back to. */
   returnMode?: NativePermissionMode;
   onResponded?: () => void;
@@ -160,7 +173,7 @@ export function NativePlanCard({ requestId, plan, returnMode, onResponded, onFai
   const no = () => answer(text ? { behavior: 'deny', updatedInput: { feedback: text } } : { behavior: 'deny' });
 
   return (
-    <PlanFrame plan={plan} why={back ? `Yes switches to ${back} and carries it out.` : 'Yes carries it out.'} under={failure ? <UnconfirmedNote /> : undefined}>
+    <PlanFrame plan={plan} allows={allows} why={back ? `Yes switches to ${back} and carries it out.` : 'Yes carries it out.'} under={failure ? <UnconfirmedNote /> : undefined}>
       <PlanFeedback value={feedback} onChange={setFeedback} onSend={no} disabled={responding} label="What to change?" />
       <div className="ask-foot-pair ask-foot-snug">
         <AskButton tone="no" disabled={responding} onClick={no}>No</AskButton>

@@ -66,6 +66,17 @@ describe('the count and the guard', () => {
     expect(SWAP_GUARD_MS).toBe(400);
   });
 
+  it('guards a request that arrives just after the last one was answered', () => {
+    const { result, rerender } = renderHook(({ asks }) => useAskQueue(asks), { initialProps: { asks: [ask('a')] } });
+    now = 5000;
+    rerender({ asks: [] });
+    expect(result.current).toEqual({ shown: null, place: { count: undefined, readyAt: 5000 + SWAP_GUARD_MS } });
+    now = 5100;
+    rerender({ asks: [ask('b')] });
+    expect(result.current.shown).toBe('b');
+    expect(result.current.place.readyAt).toBeGreaterThan(now);
+  });
+
   it('a press inside the guard answers nothing; one after it does', async () => {
     const respond = vi.fn().mockResolvedValue(true);
     (window as any).claude = { session: { respondToPermission: respond }, remote: { broadcastAction: vi.fn() } };

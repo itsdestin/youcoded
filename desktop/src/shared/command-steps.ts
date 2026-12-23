@@ -21,7 +21,8 @@ const MOST_STEPS = 60;
 const middleCut = (p: string) => (p.length > 56 ? `${p.slice(0, 16)}…${p.slice(-39)}` : p);
 /** The whole path: where something is moved to is the point of moving it. */
 const whole = (p: string) => (/^[.~/]*$/.test(p) ? place(p) : middleCut(p.replace(/\/+$/, '')));
-const OUTSIDE = /(?:^|[\s"'=>:])(?:~|\/(?!dev\/null)|\.\.(?:[/\s]|$)|\$\{?[A-Z_]{2}|[A-Za-z]:[\\/])|\/\.\.\//;
+/** `$name` can hold any path. */
+const OUTSIDE = /(?:^|[\s"'=>:])(?:~|\/(?!dev\/null)|\.\.(?:[/\s]|$)|\$\{?\w|[A-Za-z]:[\\/])|\/\.\.\//;
 const lower = (s: string) => s.replace(/^./, (c) => c.toLowerCase());
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const SCRIPT = /^[\w./~-]+\.(?:py|m?js|cjs|m?ts|sh|rb|pl|php)$/;
@@ -110,7 +111,10 @@ export function commandSteps(command: string): CommandSteps | null {
   const folder = to?.length === 2 && !/^-|^[.~/]*$/.test(to[1]) && !vague(to[1]) ? place(to[1]) : undefined;
   const steps = (folder ? units.slice(1) : units).map((u) => ({ words: sayUnit(u), command: u.join('\n') }));
   if (steps.length < 2 || steps.length > MOST_STEPS) return null;
-  return { steps, folder, reachesOut: steps.some((s) => OUTSIDE.test(s.command)) };
+  // A loop's own variable is one of the things it runs over, and those are looked at too.
+  const own = [...command.matchAll(/\bfor\s+(\w+)\s+in\b/g)].map((m) => m[1]);
+  const known = (c: string) => own.reduce((text, v) => text.replace(new RegExp(`\\$\\{?${v}\\b`, 'g'), 'x'), c);
+  return { steps, folder, reachesOut: steps.some((s) => OUTSIDE.test(known(s.command))) };
 }
 
 /** The question a list of steps asks: up to two parts that matter most, then how many more there are. */

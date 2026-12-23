@@ -13,7 +13,7 @@ import { normalizeQuestions, OTHER, OWN_WORDS } from '../ask-question-normalize'
 import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond';
 
 // The answers go back through `updatedInput`. Words typed with nothing picked ARE the answer; typed beside a single
-// pick they ride along as a note; with several picks allowed they join the list. OTHER never reaches the model.
+// pick they ride along as a note; with several picks allowed they join the list, except in the small window's note box. OTHER never reaches the model.
 
 export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFailed }: {
   tool: ToolCallState;
@@ -99,7 +99,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
       const typed = (text[key] ?? '').trim();
       const labels = Array.from(sel).filter((l) => l !== OTHER);
       const apart = sendApart ? { picked: [...labels], ...(typed ? { typed } : {}) } : {};
-      const own = sel.has(OTHER) || labels.length === 0 || q.multiSelect;
+      const own = sel.has(OTHER) || labels.length === 0 || (q.multiSelect && !compact);
       if (own && typed) labels.push(typed);
       answersObj[q.question] = labels.join(', ');
       orderedAnswers.push({ answer: labels.join(', '), ...(!own && typed ? { note: typed } : {}), ...apart });
@@ -122,7 +122,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
         },
       },
     }));
-  }, [allAnswered, responding, questions, answers, text, requestId, isNative, respond]);
+  }, [allAnswered, responding, questions, answers, text, requestId, isNative, compact, respond]);
 
   const handleDeny = useCallback(async () => {
     await respond(() => window.claude.session.respondToPermission(requestId, { decision: { behavior: 'deny' } }));
@@ -164,6 +164,9 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
         if (onOption && !card?.contains(held)) return;
         const target = card?.querySelector<HTMLElement>(`[data-ask-option="${to}"]`);
         target?.focus();
+      } else if (e.key === 'Enter' && (e.repeat || performance.now() < place.readyAt)) {
+        // Pressed for the card this one replaced.
+        e.preventDefault();
       } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
         // A focused button or option gets its own Enter.
         if (isInteractiveTarget(e.target as Element)) return;
@@ -177,7 +180,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [responding, keysLive, focusedOption, optionCount, key, q.multiSelect, handleSelect, popupOpen]);
+  }, [responding, keysLive, focusedOption, optionCount, key, q.multiSelect, handleSelect, popupOpen, place]);
 
   if (compact) {
     // The buddy's small window: the same answers through a smaller drawing (AskQuestionCompact.tsx says why).
@@ -185,7 +188,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
       <AskQuestionCompact
         questions={questions} keyFor={keyFor} answers={answers} text={text} setText={setText} textRefs={textRefs}
         responding={responding} unconfirmed={unconfirmed} focusedOption={focusedOption} allAnswered={allAnswered}
-        page={at} onPage={goTo}
+        page={at} onPage={goTo} asker={asker} count={place.count}
         onSelect={handleSelect} onSubmit={handleSubmit} onDeny={handleDeny} onFocusOption={setFocusedOption}
       />
     );

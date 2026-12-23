@@ -4,7 +4,7 @@ import { useSpecialistSummary, type SpecialistSummary, type HelperView, type Ask
 import { SpecialistAskBlock } from './specialists/SpecialistAskBlock';
 import { SpecialistActions } from './specialists/SpecialistActions';
 import { RunStatusLine } from './specialists/RunStatusLine';
-import { AgentSections } from './tool-views/ToolBody';
+import ToolBody, { AgentSections } from './tool-views/ToolBody';
 import { friendlyToolDisplay } from './tool-card/tool-display';
 import { Callout, CARD_LEVEL_1, Dialog, Pill, SectionLabel, Tooltip } from './ui';
 import BrailleSpinner from './BrailleSpinner';
@@ -163,22 +163,20 @@ function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessio
   const asks = h.asks.map(seg => {
     const { label } = friendlyToolDisplay(segToTool(seg));
     const subject = askSubject(seg.input);
+    // Buttons never stand beside a shortened line: the whole request is open above them.
+    const whole = !seg.passwordAsk && !seg.requestId?.startsWith('agy:');
+    const said = (
+      <div className="text-xs leading-snug">
+        <span className="font-medium text-fg">{first} wants to: </span>
+        <span className="text-fg-2">{label}</span>
+        {subject && subject !== label && !(whole && seg.input?.command) && <div className="text-2xs font-mono text-fg-dim break-all">{subject}</div>}
+      </div>
+    );
     return (
       <Callout key={seg.requestId ?? seg.passwordAsk?.requestId} tone="warning" compact>
         <div data-testid="helper-card-ask">
-          <SpecialistAskBlock
-            segment={seg}
-            sessionId={sessionId}
-            specialistName={first}
-            compact
-            leading={
-              <div className="text-xs leading-snug">
-                <span className="font-medium text-fg">{first} wants to: </span>
-                <span className="text-fg-2">{label}</span>
-                {subject && subject !== label && <div className="text-2xs font-mono text-fg-dim break-all">{subject}</div>}
-              </div>
-            }
-          />
+          {whole && <>{said}<div className="step-held step-held-flush"><ToolBody tool={segToTool(seg)} sessionId={sessionId} /></div></>}
+          <SpecialistAskBlock segment={seg} sessionId={sessionId} specialistName={first} compact leading={whole ? undefined : said} />
         </div>
       </Callout>
     );

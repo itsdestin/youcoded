@@ -51,6 +51,23 @@ describe('StepList', () => {
     expect(screen.getByText('because')).toBeTruthy();
   });
 
+  it('brings an opened step whole into view, and leaves the list alone when one closes', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { setTimeout(() => cb(0)); return 0; });
+    vi.useFakeTimers();
+    const box = (t: number, b: number) => ({ top: t, bottom: b }) as DOMRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) { return this.classList.contains('step-box') ? box(250, 400) : box(0, 330); });
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(2000);
+    vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation((v: number) => { top = v; });
+    render(<StepList steps={[{ reasoning: { id: 'whole', content: 'because' } }]} sessionId="s" working={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reasoning' }));
+    vi.runAllTimers();
+    expect(top).toBe(94);
+    fireEvent.click(screen.getByRole('button', { name: 'Reasoning' }));
+    vi.runAllTimers();
+    expect(top).toBe(94);
+    vi.useRealTimers();
+  });
+
   it('follows the newest step while working, and stops once a step is clicked', () => {
     const r = render(<StepList steps={steps(20)} sessionId="s" working />);
     expect(top).toBe(20 * 30 - 330);

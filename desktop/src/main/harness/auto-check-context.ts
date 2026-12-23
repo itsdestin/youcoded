@@ -6,7 +6,7 @@ import {
 } from './auto-check';
 import { isAppGenerated } from './compaction';
 import { typedPart } from '../../shared/specialist-retry-message';
-import { DECLINED_RESULT } from '../../shared/declined-result';
+import { isDeclinedResult } from '../../shared/declined-result';
 import { checkStoppedResult, checkStopReason } from '../../shared/tool-result-words';
 
 /** Quoted passages (web page, file, chat) and a recording's written copy are not words the person typed. */
@@ -66,7 +66,7 @@ export function recentActions(history: readonly ModelMessage[], beforeCallId: st
         const call = open.get(part.toolCallId);
         const value = (part.output as { value?: unknown }).value;
         if (!call || typeof value !== 'string') continue;
-        if (value === DECLINED_RESULT) call.refused = 'the person said no';
+        if (isDeclinedResult(value)) call.refused = 'the person said no';
         else if (checkStopReason(value) !== null) call.refused = 'stopped by this check';
       }
     }

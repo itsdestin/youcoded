@@ -8,6 +8,7 @@ import { useArtifactSelectorOptional } from '../state/ArtifactContext';
 import { useSpecialistDefinition, useSpecialistRunByChild } from '../hooks/useSpecialists';
 import { asString } from '../utils/tool-input';
 import { isValidQuestions } from './ask-question-normalize';
+import { dangerOf } from './ask-card/danger';
 import { useAskQueuePlace } from './ask-card/queue-context';
 import { toolWords } from './ask-card/tool-words';
 import { hireWords, useHireCannotStart } from './ask-card/hire-words';
@@ -79,7 +80,7 @@ export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId }: { tool
   const who = tool.specialist?.title ?? (isAgyHelperAsk(tool) ? 'A specialist' : '');
   const base: AskWords = isTask
     ? hireWords({ input, definition, targetTitle: target?.title, targetRunning: target ? target.status === 'running' : undefined, cwd, automaticModels: tool.automaticModels, blockedTools: tool.blockedTools })
-    : tool.toolName === 'Workflow' ? { icon: 'list', title: 'Run this workflow?', thing: <div className="ask-panel ask-body"><ToolBody tool={tool} sessionId={sessionId} /></div> }
+    : tool.toolName === 'Workflow' ? { icon: 'list', title: 'Run this workflow?', thing: <div className="ask-panel"><ToolBody tool={tool} sessionId={sessionId} /></div> }
     : toolWords(tool, cwd);
   const why = [who ? `${who} is asking.` : '', base.why, isConnectionsFileWrite(tool) ? connections : '', tool.external && who ? 'This is outside the project folder, so it asks every time.' : '']
     .filter(Boolean).map((w, i) => <span key={i}>{w} </span>);
@@ -99,18 +100,20 @@ export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId }: { tool
     // The hook's connection died, but Claude Code's own menu may still be up. A plan needs no connection: it is
     // answered through that menu.
     card = isPlan && !nativePlan && sessionId
-      ? <PlanApprovalCard sessionId={sessionId} plan={plan} onAnswered={settle} />
-      : <ExpiredApprovalActions sessionId={sessionId} words={words} toolName={tool.toolName} input={input} cwd={cwd} onDismiss={settle} />;
+      ? <PlanApprovalCard sessionId={sessionId} plan={plan} allows={input.allowedPrompts} onAnswered={settle} />
+      : <ExpiredApprovalActions sessionId={sessionId} words={words} toolName={tool.toolName} input={input} cwd={cwd}
+          danger={dangerOf({ ...tool, command: asString(input.command) || undefined })?.note} onDismiss={settle} />;
   } else if (tool.toolName === 'AskUserQuestion' && isValidQuestions(input)) {
     // Keyed: the picks belong to this request, never the next one.
     card = <AskUserQuestionCard key={requestId} tool={tool} requestId={requestId} asker={who || undefined} onResponded={answered} onFailed={undeliverable} />;
   } else if (nativePlan) {
-    card = <NativePlanCard key={requestId} requestId={requestId} plan={plan} returnMode={tool.permissionMode} onResponded={answered} onFailed={undeliverable} />;
+    card = <NativePlanCard key={requestId} requestId={requestId} plan={plan} allows={input.allowedPrompts} returnMode={tool.permissionMode} onResponded={answered} onFailed={undeliverable} />;
   } else if (isPlan && sessionId) {
     card = (
       <PlanApprovalCard
         sessionId={sessionId}
         plan={plan}
+        allows={input.allowedPrompts}
         onAnswered={() => {
           // Closed FIRST, so letting go of the socket cannot come back as "answered elsewhere". Then the hook is let go
           // with NO decision: a deny that beat the keystroke would reject the approved plan.

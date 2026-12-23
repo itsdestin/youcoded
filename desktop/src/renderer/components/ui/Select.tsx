@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { OverlayPanel, POPOVER_Z } from '../overlays/Overlay';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { fieldClasses, FIELD_TRIGGER_STATES, type FieldSize } from './field';
-import { mergeClasses } from './Button';
+import { FOCUS_RING, mergeClasses } from './Button';
 
 /** The one dropdown. No native <select>: its option list is OS-drawn and ignores the theme. */
 
@@ -219,7 +219,7 @@ export function Select({
         onClick={() => setOpen((v) => !v)}
         onKeyDown={onKeyDown}
         // The caller's classes merge over the trigger's defaults, or `w-full` beats `w-32`.
-        className={plain ? mergeClasses('flex w-fit max-w-full items-center gap-2 text-left text-fg cursor-pointer rounded-sm coarse-hit disabled:opacity-50', className) : fieldClasses(size, mergeClasses(`flex items-center justify-between gap-2 w-full text-left ${FIELD_TRIGGER_STATES}${onCard ? ' bg-well border-edge' : ''}`, className))}
+        className={plain ? mergeClasses(`flex w-fit max-w-full items-center gap-2 text-left text-fg cursor-pointer rounded-sm coarse-hit disabled:opacity-50 ${FOCUS_RING}`, className) : fieldClasses(size, mergeClasses(`flex items-center justify-between gap-2 w-full text-left ${FIELD_TRIGGER_STATES}${onCard ? ' bg-well border-edge' : ''}`, className))}
       >
         <span className={`truncate ${selected ? '' : 'text-fg-muted'}`}>
           {selected?.chosen ?? selected?.label ?? placeholder}

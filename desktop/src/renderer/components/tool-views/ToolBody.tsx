@@ -1262,9 +1262,8 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
       case CLAUDE_CODE_LINK_TOOL:
         return <DeliverablesCard tools={[tool]} sessionId={sessionId ?? ''} />;
       default: {
-        // MCP PowerShell is shell-like — reuse ShellView. Other MCP tools fall
-        // through to the raw view.
-        if (tool.toolName === 'mcp__windows-control__PowerShell') {
+        // PowerShell, Claude Code's own or a connected service's, reads like any command.
+        if (tool.toolName.endsWith('PowerShell')) {
           return <CommandView tool={tool} sessionId={sessionId} />;
         }
         return <RawFallbackView tool={tool} sessionId={sessionId} />;

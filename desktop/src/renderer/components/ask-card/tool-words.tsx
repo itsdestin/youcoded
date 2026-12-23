@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { ToolCallState } from '../../../shared/types';
 import { commandGist } from '../../../shared/command-gist';
 import { commandSteps, stepsTitle } from '../../../shared/command-steps';
-import { commandTitle } from '../../../shared/command-title';
+import { commandTitle, startsIn } from '../../../shared/command-title';
 import { linkedAgentName } from '../../../shared/linked-agents';
 import { asString } from '../../utils/tool-input';
 import { appToolOf } from '../../utils/app-tool-words';
@@ -102,8 +102,11 @@ function coreWords(tool: ToolCallState, cwd?: string): AskWords {
     const known = toolName === 'Bash' ? commandTitle(command) : null;
     const { command: _c, description: _d, run_in_background: background, persistent_env: keepsEnv, dangerouslyDisableSandbox: unboxed, timeout: _t, ...more } = input;
     const list = toolName === 'Bash' && !known ? explained(command) : null;
+    // A title alone would not say it happens somewhere else.
+    const from = known ? startsIn(command) : undefined;
+    const elsewhere = from && from !== '.' && from.replace(/\/+$/, '') !== cwd?.replace(/\/+$/, '') ? `It starts in ${from}.` : '';
     // Said only when on: off is how every command runs.
-    const why = [list?.where, background === true && 'It keeps running in the background.', keepsEnv === true && 'Settings it makes stay for later commands.', unboxed === true && 'It runs outside the sandbox.'].filter(Boolean).join(' ');
+    const why = [list?.where, elsewhere, background === true && 'It keeps running in the background.', keepsEnv === true && 'Settings it makes stay for later commands.', unboxed === true && 'It runs outside the sandbox.'].filter(Boolean).join(' ');
     return {
       icon: 'terminal', title: question(known ?? (description.trim() || list?.title || (toolName === 'Bash' ? commandGist(command) : 'Run this command'))),
       why: why || undefined,
@@ -129,10 +132,11 @@ function coreWords(tool: ToolCallState, cwd?: string): AskWords {
   if (toolName.startsWith('mcp__')) return { icon: 'plug', title: question(`Use ${mcpToolDisplay(toolName, {}).label}`), thing: facts(tool.input) };
 
   switch (toolName) {
-    case 'Edit':
+    case 'Edit': case 'MultiEdit':
       return { icon: 'pencil', title: question(`Change ${basename(file) || 'this file'}`), why: input.replace_all === true ? 'Changes every place this text appears in the file.' : undefined, thing: <AskChange tool={tool} cwd={cwd} /> };
     case 'Write': case 'MakeDocument':
       return { icon: 'pencil', title: question(`Write ${basename(file) || 'this file'}`), thing: <AskChange tool={tool} cwd={cwd} /> };
+    case 'NotebookEdit': return { icon: 'pencil', title: question(`Change ${basename(file) || 'this notebook'}`), thing: facts(input) };
     case 'Read':
       return { icon: 'file', title: question(`Read ${basename(file) || 'this file'}`), thing: Object.keys(input).length === 1 ? <AskBox mono>{file}</AskBox> : facts(input) };
     case 'Grep': case 'Glob': return { icon: 'search', title: 'Search these files?', thing: facts(input) };

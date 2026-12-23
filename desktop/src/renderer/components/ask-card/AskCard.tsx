@@ -5,7 +5,7 @@ import { CopyButton } from '../CopyButton';
 import { KindIcon, WarnIcon, type Glyph } from './glyphs';
 
 /** `in-view` must be an ancestor of the `bg-inset` element, or the theme's glass draws no blur. */
-export function AskBubble({ size, children }: { size?: 'wide' | 'fit'; children: ReactNode }) {
+export function AskBubble({ size, children }: { size?: 'wide'; children: ReactNode }) {
   return (
     <div className="in-view flex justify-start px-4 py-1">
       <div className="ask-bubble assistant-bubble bg-inset" data-size={size}>{children}</div>

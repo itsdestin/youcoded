@@ -10,7 +10,7 @@ import { keepTypedTextOnEsc } from '../utils/is-typing-target';
  * so buddy and main window cannot send different answers.
  */
 export function AskQuestionCompact({
-  questions, keyFor, answers, text, setText, textRefs, responding, unconfirmed, focusedOption, allAnswered, page: qi, onPage,
+  questions, keyFor, answers, text, setText, textRefs, responding, unconfirmed, focusedOption, allAnswered, page: qi, onPage, asker, count,
   onSelect, onSubmit, onDeny, onFocusOption,
 }: {
   questions: AskQuestion[];
@@ -25,6 +25,9 @@ export function AskQuestionCompact({
   allAnswered: boolean;
   page: number;
   onPage: (page: number) => void;
+  asker?: string;
+  /** "1 of 3", when other requests wait behind it. */
+  count?: string;
   onSelect: (key: string, label: string, multiSelect: boolean) => void;
   onSubmit: () => void;
   onDeny: () => void;
@@ -44,6 +47,7 @@ export function AskQuestionCompact({
       <div className="text-xs font-medium text-fg-2">
         {questions.length > 1 && <span className="text-fg-muted mr-1">{qi + 1}/{questions.length}</span>}
         {q.question}
+        {(asker || count) && <span className="block font-normal text-fg-muted">{[asker && `${asker} is asking.`, count].filter(Boolean).join(' ')}</span>}
       </div>
       <div className="flex flex-wrap gap-1">
         {[...q.options, { label: OTHER, description: OTHER_DESCRIPTION }].map((opt, oi) => {
@@ -58,7 +62,7 @@ export function AskQuestionCompact({
                 onClick={() => {
                   onSelect(key, opt.label, q.multiSelect);
                   // A single answer picked on a question that is not the last moves on by itself.
-                  if (!q.multiSelect && !isOther && !last) setTimeout(() => onPage(qi + 1), 160);
+                  if (!q.multiSelect && !isOther && !last && !selected) setTimeout(() => onPage(qi + 1), 160);
                 }}
                 className={`px-2 py-0.5 rounded-full border text-xs transition-colors
                   ${selected ? 'bg-accent/15 border-accent text-fg' : 'bg-inset/40 border-edge-dim hover:bg-inset/70 text-fg-dim'}

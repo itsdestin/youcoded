@@ -8,8 +8,9 @@
   border-bottom-left-radius: 6px;
 }
 .ask-bubble.assistant-bubble[data-size="wide"] { width: 540px; }
-.ask-bubble.assistant-bubble[data-size="fit"] { width: fit-content; }
 /* The tint lies over the bubble rather than replacing its fill, which carries the theme's glass. */
+/* Inside a helper's own card there is no bubble padding to take back. */
+.nested-ask .ask-danger { margin: 0; }
 .ask-danger {
   margin: -10px;
   padding: 9px;
@@ -47,13 +48,17 @@
   /* A tint over the canvas, not a fill: a solid green disappears on some themes. */
   background: color-mix(in srgb, var(--hue) 32%, var(--canvas));
   color: var(--fg); font-size: 13px; font-weight: 500; white-space: nowrap;
-  transition: background-color 120ms;
+  transition: background-color var(--dur-hover);
 }
 .ask-btn[data-tone="no"] { --hue: #d04455; }
 .ask-btn[data-tone="always"] { --hue: #4285e8; }
 .ask-btn[data-tone="quiet"] { background: transparent; border-color: var(--edge-strong, var(--edge)); color: var(--fg-2); }
-.ask-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--hue) 44%, var(--canvas)); }
-.ask-btn[data-tone="quiet"]:hover:not(:disabled) { background: var(--inset); }
+@media (hover: hover) {
+  .ask-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--hue) 44%, var(--canvas)); }
+  .ask-btn[data-tone="quiet"]:hover:not(:disabled) { background: var(--inset); }
+}
+.ask-btn:active:not(:disabled) { background: color-mix(in srgb, var(--hue) 52%, var(--canvas)); }
+.ask-btn[data-tone="quiet"]:active:not(:disabled) { background: var(--inset); }
 .ask-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .ask-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); outline-offset: 1px; }
 /* Where Enter would land; a finger has no Enter. */
@@ -69,7 +74,8 @@
 :is(.step-box, .step-held) .step-body { max-height: 340px; }
 /* What a lone step opens into: the same box a step in the list has, under a row that already names it. */
 .step-held { margin: 0 6px 6px; }
-.step-held.step-held > .tapered-rule { display: none; }
+.step-held.step-held > .tapered-rule, .ask-panel > .tapered-rule:first-child { display: none; }
+.step-held-flush { margin: 6px 0; }
 .step-box, .step-held { border-radius: var(--radius-control); background: color-mix(in srgb, var(--canvas) 70%, transparent); overflow: hidden; }
 .step-head { display: flex; width: 100%; min-height: 28px; align-items: center; gap: 8px; padding: 0 10px; text-align: left; }
 @media (pointer: coarse) { .step-head { min-height: 40px; } }
@@ -105,7 +111,7 @@
   border-radius: calc(var(--radius-control) - 4px); font-size: 13px; line-height: 20px;
 }
 .ask-option-middle { align-items: center; }
-.ask-option:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+@media (hover: hover) { .ask-option:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 7%, transparent); } }
 .ask-option[data-on] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .ask-option[data-current]:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); outline-offset: -2px; }
 .ask-option:disabled { opacity: 0.5; }
@@ -116,9 +122,10 @@
 .ask-btn-wrap { white-space: normal; padding-block: 6px; }
 .ask-tile { flex: 1 1 0; min-width: 0; padding: 4px; text-align: left; border: 2px solid transparent; border-radius: var(--radius-control); background: color-mix(in srgb, var(--canvas) 70%, transparent); }
 .ask-tile-words { display: flex; flex-direction: column; padding: 8px 12px; }
-.ask-tile:hover:not(:disabled) { background: var(--canvas); }
+@media (hover: hover) { .ask-tile:hover:not(:disabled) { background: var(--canvas); } }
 .ask-tile[data-on] { border-color: var(--accent); }
-.ask-tile[data-current], .ask-tile:focus-visible, .ask-option[data-current]:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); }
+.ask-tile:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); }
+@media (hover: hover) { .ask-tile[data-current] { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); } }
 .ask-tile:disabled { opacity: 0.5; }
 .ask-option[data-confirming] { background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent); }
 /* Claude Code's own colours, not the app's: the sample shows what each choice looks like. */

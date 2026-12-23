@@ -61,7 +61,7 @@ export function AskChange({ tool, cwd }: { tool: ToolCallState; cwd?: string }) 
   const name = parts.pop() || path;
   const folder = shortFolder(parts.join('/'), cwd);
   const document = tool.toolName === 'MakeDocument' ? documentOutline(input) : '';
-  const edit = tool.toolName === 'Edit';
+  const edit = tool.toolName === 'Edit' || tool.toolName === 'MultiEdit';
   const pairs = useMemo<EditPair[]>(() => {
     if (!edit) return [{ old: '', new: document || asString(input.content) }];
     const several = Array.isArray(input.edits) ? input.edits as Array<{ old_string?: unknown; new_string?: unknown } | null> : [];

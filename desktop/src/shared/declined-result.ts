@@ -13,6 +13,9 @@ export function cleanNote(value: unknown): string | undefined {
 
 export const declinedResult = (note?: string): string => (note ? WITH_NOTE + note : DECLINED_RESULT);
 
+/** A No by the person, with or without words of theirs. */
+export const isDeclinedResult = (result: string): boolean => result === DECLINED_RESULT || result.startsWith(WITH_NOTE);
+
 /** What the person wrote with their No, read back from a saved result. */
 export function declinedNote(result: string | undefined): string | null {
   if (result?.startsWith(WITH_NOTE)) return result.slice(WITH_NOTE.length).trim() || null;

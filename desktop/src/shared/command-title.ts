@@ -36,8 +36,13 @@ export function words(part: string): string[] | null {
   return out?.map((w) => w.replace(/'([^']*)'|"([^"]*)"/g, (_m, a, b) => a ?? b)) ?? null;
 }
 
-/** A delete names the folder too: "photos/tmp", not "tmp". */
-const lastTwo = (p: string) => (/^[.~/]*$|^\.{1,2}\/*$/.test(p) ? place(p) : short(p.split('/').filter((s) => s && !/^(\.{1,2}|~)$/.test(s)).slice(-2).join('/')));
+/** A delete names the folder too: "photos/tmp", not "tmp". A path that climbs out, or is that short anyway, is named whole. */
+function lastTwo(p: string): string {
+  if (/^[.~/]*$/.test(p) && !/\.\.\/+\.\./.test(p)) return place(p);
+  const path = p.replace(/^(?:\.\/+)+/, '').replace(/\/+$/, '');
+  const parts = path.split('/').filter((s) => s && s !== '~');
+  return short(parts.includes('..') || parts.length <= 2 ? path : parts.slice(-2).join('/'));
+}
 
 function things(verb: string, targets: string[], many: string, name = place): string | null {
   if (targets.length === 0 || targets.some(vague)) return null;
@@ -92,6 +97,9 @@ function oneTitle(part: string): string | null {
   }
 }
 
+/** Where a command goes before it does anything, as written. */
+export const startsIn = (command: string): string | undefined => words(/^\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)/.exec(command)?.[1] ?? '')?.[0];
+
 /** One plain sentence for a whole command, or null when any part of it is not known here. */
 export function commandTitle(command: string): string | null {
   const text = command.trim();
@@ -103,12 +111,15 @@ export function commandTitle(command: string): string | null {
   const piped = cleaned.split(/\|\|/).length === 1 && !/['"]/.test(cleaned) ? cleaned.split(/\s*(&&|;|\|)\s*/) : null;
   if (!piped) return null;
   const real: string[] = [];
+  let moves = 0;
   for (let i = 0; i < piped.length; i += 2) {
     const w = words(piped[i]);
     if (!w?.length) return null;
-    if (w[0] === 'cd' && w.length === 2) continue;
+    if (w[0] === 'cd' && w.length === 2) { moves++; continue; }
     if (piped[i - 1] === '|' && onlyFilters(w)) continue;
     real.push(piped[i]);
   }
-  return real.length === 1 ? oneTitle(real[0]) : null;
+  const title = real.length === 1 && moves <= 1 ? oneTitle(real[0]) : null;
+  // After a `cd`, "this folder" is not the chat's.
+  return moves > 0 && title && /\bthis folder$|above this one$/.test(title) ? null : title;
 }

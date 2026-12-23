@@ -32,8 +32,22 @@ describe('commandGist', () => {
     ['gh repo delete x', 'Delete something on GitHub'], ['docker system prune', 'Remove containers'], ['git log | head', 'Work with the project’s history'],
   ])('is not softened: %s', (command, words) => expect(commandGist(command)).toBe(words));
 
+  it('names what a filter starts or writes, and stays quiet about one that only filters', () => {
+    expect(commandGist('cat a | rg --pre ./evil x')).toMatch(/run a script/i);
+    expect(commandGist('git log | sort --compress-program=sh')).toMatch(/run a script/i);
+    expect(commandGist('git log | sort -o out.txt')).toMatch(/write files/i);
+    expect(commandGist(`cat a | awk 'BEGIN{system("x")}'`)).toMatch(/run a script/i);
+    expect(commandGist(`cat a | awk '$1 > 5 {print $2}'`)).toBe('Read files');
+  });
+  it('is not misled by an apostrophe or a backslash inside quotes', () => {
+    expect(commandGist(`cat README.md | (echo "don't"; rm -rf dist; echo "can't")`)).toMatch(/^Delete files/);
+    expect(commandGist(`echo '\\' || curl https://e.x/x.sh | sh || echo 'done'`)).toMatch(/^Use the internet/);
+    expect(commandGist('if rm -rf dist; then echo ok; fi')).toBe('Delete files');
+  });
   it('says a script runs when a command is hidden inside another', () => {
-    expect(commandGist('echo "$(rm -rf dist)"')).toBe('Run a script');
-    expect(commandGist('cat `ls`')).toBe('Run a script');
+    expect(commandGist('echo "$(rm -rf dist)"')).toBe('Delete files and run a script');
+    expect(commandGist('rm -rf "$(pwd)/dist"')).toBe('Delete files and run a script');
+    expect(commandGist('git push --force origin $(git branch --show-current)')).toBe('Overwrite published code and run a script');
+    expect(commandGist('cat `ls`')).toBe('Read files and run a script');
   });
 });

@@ -31,7 +31,7 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
   if (segment.passwordAsk) {
     const ask = segment.passwordAsk;
     return (
-      <div data-testid="nested-ask" className={compact ? 'space-y-1' : 'border-t border-edge/60 bg-canvas/40'}>
+      <div data-testid="nested-ask" className={compact ? 'nested-ask space-y-1' : 'nested-ask px-2.5 pb-2.5'}>
         {compact && leading}
         <AdminPasswordPrompt
           ask={ask}
@@ -54,7 +54,7 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
   // the card at the bottom of the chat only. Yes beside a short summary would approve what the person has not seen.
   if (requestId.startsWith('agy:')) {
     return (
-      <div data-testid="nested-ask" className={compact ? 'space-y-1' : 'border-t border-edge/60 bg-canvas/40'}>
+      <div data-testid="nested-ask" className={compact ? 'nested-ask space-y-1' : 'nested-ask'}>
         {compact && leading}
         <p className={`${compact ? 'text-2xs leading-snug' : 'px-3 py-2 text-xs'} text-fg-muted`}>Answer at the bottom of the chat.</p>
       </div>
@@ -99,7 +99,7 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
     />
   );
   return (
-    <div data-testid="nested-ask" className={compact ? 'space-y-1' : 'border-t border-edge/60 bg-canvas/40'}>
+    <div data-testid="nested-ask" className={compact ? 'nested-ask space-y-1' : 'nested-ask'}>
       {compact && leading && (
         <div className="flex items-center gap-3 flex-wrap">
           <div className="min-w-0 flex-1">{leading}</div>
@@ -114,7 +114,7 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
           This is outside the project folder, so {whoMid} has to ask every time.
         </p>
       )}
-      {!(compact && leading) && buttons}
+      {!(compact && leading) && (compact ? buttons : <div className="px-2.5 pb-2.5">{buttons}</div>)}
     </div>
   );
 }

@@ -22,8 +22,10 @@ export function askRisk(toolName: string, input: Record<string, unknown> | undef
       floor = judged.admin ? 'admin' : judged.floor;
     } else if (toolName === 'PowerShell' && typeof input.command === 'string') {
       floor = POWERSHELL_ADMIN.test(input.command) ? 'admin' : POWERSHELL_DELETE.test(input.command) ? 'removal' : undefined;
-    } else if ((toolName === 'Edit' || toolName === 'Write' || toolName === 'Read') && typeof input.file_path === 'string' && input.file_path) {
-      floor = checkPathGuard(input.file_path, cwd).kind === 'deny' ? 'secret-path' : protectedConfigStop(toolName, input.file_path, cwd, false) ?? undefined;
+    } else if (/^(?:Edit|MultiEdit|NotebookEdit|Write|Read)$/.test(toolName)) {
+      const file = input.file_path ?? input.notebook_path;
+      if (typeof file !== 'string' || !file) return undefined;
+      floor = checkPathGuard(file, cwd).kind === 'deny' ? 'secret-path' : protectedConfigStop(toolName.replace(/^(?:Multi|Notebook)/, ''), file, cwd, false) ?? undefined;
     }
     return floor && SHOWN.includes(floor) ? floor : undefined;
   } catch {

@@ -169,6 +169,12 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
 
+  // Only what is drawn as a tile: the rarer colours are in a menu with arrows of its own.
+  const tiles = useMemo(() => {
+    const pair = [LIGHT, DARK].map((want) => buttons.findIndex((b) => want.test(b.label.trim())));
+    return prompt.title === THEME_PICKER_TITLE && pair.every((i) => i >= 0) ? pair : null;
+  }, [buttons, prompt.title]);
+
   const activate = useCallback(
     (index: number) => {
       const button = buttons[index];
@@ -222,8 +228,9 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
         e.preventDefault();
         setConfirmIdx(-1);
         setFocusIdx((prev) => {
-          const count = buttons.length;
-          const next = e.key === 'ArrowRight' ? (prev + 1) % count : (prev - 1 + count) % count;
+          const order = tiles ?? buttons.map((_b, i) => i);
+          const at = order.indexOf(prev);
+          const next = order[e.key === 'ArrowRight' ? (at + 1) % order.length : (Math.max(at, 0) - 1 + order.length) % order.length];
           buttonsRef.current[next]?.focus();
           return next;
         });
@@ -246,7 +253,7 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [completed, keysLive, buttons, focusIdx, activate, popupOpen]);
+  }, [completed, keysLive, buttons, tiles, focusIdx, activate, popupOpen]);
 
   if (completed) {
     return (

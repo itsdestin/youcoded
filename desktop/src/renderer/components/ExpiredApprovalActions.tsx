@@ -17,13 +17,15 @@ import { openTerminalView } from '../utils/open-terminal-view';
 const REBIND_POLL_MS = 2000;
 const REBIND_REARM_MS = 2000;
 
-export function ExpiredApprovalActions({ sessionId, words, toolName, input, cwd, onDismiss }: {
+export function ExpiredApprovalActions({ sessionId, words, toolName, input, cwd, danger, onDismiss }: {
   words: AskWords;
   sessionId?: string;
   toolName: string;
   input: Record<string, unknown> | undefined;
   /** Session folder; Claude Code prints paths relative to it. */
   cwd?: string;
+  /** What makes it a red card. */
+  danger?: string;
   onDismiss: () => void;
 }) {
   const onScreen = useOnScreen();
@@ -63,9 +65,9 @@ export function ExpiredApprovalActions({ sessionId, words, toolName, input, cwd,
   };
 
   return (
-    <AskFrame icon={words.icon} title={words.title} aside={place.count} why={(
+    <AskFrame icon={words.icon} title={words.title} danger={!!danger} aside={place.count} why={(
       <>
-        {words.why}{words.why ? ' ' : ''}
+        {danger}{danger ? ' ' : ''}{words.why}{words.why ? ' ' : ''}
         This card&apos;s buttons stopped working, but Claude may still be waiting in terminal view.
         {buttons ? ' These options come straight from that menu.' : ' Answer it there, or dismiss this if you already did.'}
         {changed && <span role="alert" className="block pt-1">The terminal&apos;s menu changed before that went through, so nothing was sent.</span>}

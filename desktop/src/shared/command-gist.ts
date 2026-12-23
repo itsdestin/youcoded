@@ -36,18 +36,26 @@ const weight = (phrase: string) => (WEIGHTY.indexOf(phrase) + WEIGHTY.length + 1
 const QUIET = new Set(['cd', 'echo', 'printf', 'sleep', 'export', 'set', 'true', 'false', ':', 'test', '[', 'wait', 'date', 'exit', 'pushd', 'popd', 'unset', 'local', 'read']);
 /** Programs that start the one written after them, with the options of theirs that take a separate value. */
 const WRAPPERS = new Map<string, string>([
-  ['time', '-f -o'], ['nice', '-n'], ['ionice', '-c -n'], ['nohup', ''], ['command', ''], ['builtin', ''], ['then', ''], ['do', ''], ['else', ''], ['!', ''], ['stdbuf', '-i -o -e'], ['setsid', ''],
+  ['if', ''], ['elif', ''], ['while', ''], ['until', ''], ['time', '-f -o'], ['nice', '-n'], ['ionice', '-c -n'], ['nohup', ''], ['command', ''], ['builtin', ''], ['then', ''], ['do', ''], ['else', ''], ['!', ''], ['stdbuf', '-i -o -e'], ['setsid', ''],
   ['timeout', '-s -k --signal --kill-after'], ['env', '-u -C'], ['xargs', '-n -P -I -L -d -s -a -E'], ['sudo', '-u -g -h -p -C'], ['doas', '-u'], ['(', ''], ['{', ''],
 ]);
 const INSTALLS = /^(install|i|add|ci|-S\w*)$/;
 
+/** Text handed to awk or sed that starts programs or writes files. */
+const SCRIPT_INSIDE = /\bsystem\s*\(|\bgetline\b|\bprintf?\b[^}]*[|>]\s*["\w]|^[\d,$]*[ew]\s|^s(\W).*\1[gpiI\d]*[ew]\b/s;
+
 /** The parts of one line that each start a program; a part fed by a pipe keeps its `|`. */
 function pieces(line: string): string[] {
   const bare = line.replace(/\d?>&\d|&>{1,2}\s*\/dev\/null|\d?>{1,2}\s*\/dev\/null/g, ' ')
-    // `\rm` and `"rm"` still run rm.
-    .replace(/\\([A-Za-z])/g, '$1').replace(/\\[\s\S]/g, 'x')
-    .replace(/'([^']*)'/g, (_q, inner: string) => (/^[\w./+-]+$/.test(inner) ? inner : 'x'))
-    .replace(/"([^"]*)"/g, (_q, inner: string) => (/\$\(|`/.test(inner) ? ' $(x) ' : /^[\w./+-]+$/.test(inner) ? inner : 'x'));
+    // One pass, left to right: an apostrophe inside "…" and a backslash inside '…' open nothing. `\rm` and `"rm"` still run rm.
+    .replace(/\\([\s\S])|'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"/g, (_q, escaped?: string, single?: string, double?: string) => {
+      if (escaped !== undefined) return /[A-Za-z]/.test(escaped) ? escaped : 'x';
+      const inner = single ?? double ?? '';
+      if (/^[\w./+-]+$/.test(inner)) return inner;
+      const inside = double === undefined ? [] : [...double.matchAll(/(?:\$\(|`)\s*([\w./-]*)/g)];
+      if (inside.length > 0) return ` ${inside.map((m) => `$(${m[1] || 'x'})`).join(' ')} `;
+      return SCRIPT_INSIDE.test(inner) ? ' $(x) ' : 'x';
+    });
   return bare.replace(/\|\|/g, ';').replace(/\|&?/g, ';|').split(/&&?|;|\n/).map((p) => p.trim()).filter((p) => p && p !== '|');
 }
 
@@ -87,13 +95,20 @@ function phrasesOf(piece: string): string[] {
   }
   const program = (words[0] ?? '').split('/').pop() ?? '';
   const known = PHRASE.get(program);
-  if (/^(for|while|until|if|case|function|select)$/.test(program) || /\$\(|`|<\(/.test(piece)) out.push('run a script');
+  if (/^(for|case|function|select)$/.test(program)) out.push('run a script');
   else if (/^(done|fi|esac|\}|\)|)$/.test(program) || QUIET.has(program)) { /* nothing of its own */ }
   else if ((program === 'sed' || program === 'perl') && words.some((w) => /^-\w*i/.test(w))) out.push('change files');
   // After a pipe these only trim what the part before them printed.
   else if (fed && !handsOver && (program === 'sed' || program === 'grep' || program === 'rg' || known === 'read files')) { /* nothing of its own */ }
   else if (program === 'sed') out.push('read files');
   else out.push(byVerb(program, words) ?? known ?? (/^[\w.+-]{1,24}$/.test(program) ? `run ${program}` : 'run a script'));
+  // What another part's text is made from runs too.
+  const made = [...piece.matchAll(/(?:\$\(|`|<\()\s*([\w./-]*)/g)].map((m) => PHRASE.get(m[1].split('/').pop() ?? ''));
+  if (made.length > 0) out.push('run a script', ...made.filter((p): p is string => !!p && WEIGHTY.includes(p)));
+  // Switches that turn a reader into something else.
+  if ((program === 'rg' && words.some((w) => /^--pre(=|$)/.test(w))) || (program === 'sort' && words.some((w) => /^--compress-program/.test(w)))) out.push('run a script');
+  if ((program === 'sort' && words.some((w) => /^(-[A-Za-z]*o|--output)/.test(w))) || (program === 'uniq' && words.slice(1).filter((w) => !w.startsWith('-')).length > 1)) out.push('write files');
+  if (program === 'yq' && words.some((w) => /^(-\w*i|--inplace)/.test(w))) out.push('change files');
   if (/(^|[^>])>{1,2}\s*[^\s>&]/.test(piece)) out.push('write files');
   if (program === 'find' && /\s-(delete|exec|execdir|ok|okdir)\b/.test(piece)) out.push(/\s-delete\b|\brm\b/.test(piece) ? 'delete files' : 'run a script');
   if ((program === 'rsync' && /\s--(delete|remove-source)/.test(piece)) || (program === 'ssh' && /\brm\b/.test(piece))) out.push('delete files');
