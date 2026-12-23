@@ -88,6 +88,8 @@ export async function waitForMerge(deps: RegistryDeps, prNumber: number, opts: {
   }
 }
 
+export const listingAddress = (id: string): string => `https://github.com/${REGISTRY_REPO}/tree/${REGISTRY_BASE_BRANCH}/pages/${id}`;
+
 /** Is the listing live, with exactly the content just built? Reads the repo's own meta.json. */
 export async function listingIsLive(deps: RegistryDeps, id: string, contentId: string, mergeSha?: string): Promise<boolean> {
   // WHY the merge commit when known (review 1, finding 20): raw.githubusercontent.com caches a branch URL for minutes, so
@@ -141,7 +143,7 @@ export async function publishPublic(deps: RegistryDeps, input: { id: string; nam
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   for (let i = 0; i < 4; i++) {
     if (await listingIsLive(deps, input.id, input.contentId, state.mergeSha)) {
-      return { status: 'live', prUrl: pr.prUrl, listingUrl: `https://github.com/${REGISTRY_REPO}/tree/${REGISTRY_BASE_BRANCH}/pages/${input.id}`, version: input.version, contentId: input.contentId };
+      return { status: 'live', prUrl: pr.prUrl, listingUrl: listingAddress(input.id), version: input.version, contentId: input.contentId };
     }
     await sleep(2_000);
   }
