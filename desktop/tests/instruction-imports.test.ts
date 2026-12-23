@@ -41,6 +41,10 @@ describe('which words are imports', () => {
       '<!-- @commented.md -->',
     ].join('\n'))).toEqual(['README.md', 'docs/guide.md,', '~/notes/mine.md', 'Design Docs/api.md', './a.md']);
   });
+
+  it('stays quick on a file full of openers that never close', { timeout: 5000 }, () => {
+    expect(findImports(`a ${'`'.repeat(65536)}\n\n${'<!--'.repeat(65536)}\n\n@kept.md`)).toEqual(['kept.md']);
+  });
 });
 
 describe('following imports', () => {
