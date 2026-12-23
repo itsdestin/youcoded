@@ -218,7 +218,7 @@ export default function SpecialistsSection({ cwd }: {
       {/* ── 1. Models for specialists ─────────────────────────────────────── */}
       {/* -mt-2: the heading's own intro sits 8px under it. */}
       <p className="-mt-2 text-2xs text-fg-dim leading-relaxed">
-        Your assistant can use “specialists” to help with some tasks. Choose here which ones it can use. Press the (i) above to learn more. They work in chats with the built-in assistant, not Claude Code.
+        Your assistant can use “specialists” to help with some tasks. Choose here which ones it can use. Press the (i) above to learn more. They work in chats with the built-in assistant, not Claude Code. Assistants you chat with yourself are under Your assistants.
       </p>
 
       <div>

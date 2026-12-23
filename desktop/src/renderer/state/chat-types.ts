@@ -255,7 +255,7 @@ export interface SessionChatState {
   /** Native only: the provider has gone silent. Drives the retry countdown; `willRetry` is true
    *  when the harness will retry the step itself. Cleared by any later activity and endTurn(). */
   stallWarning: { retryInMs: number; willRetry: boolean; reason?: string } | null;
-  /** When the stalled card first showed, on this client's clock. Later heartbeats leave it alone. */
+  /** When the parked step last said anything, on this client's clock. Later heartbeats leave it alone. */
   stalledSince: number | null;
   /** A saved reply that never finished (state/unfinished-reply.ts); `after` = the key of the entry it followed. */
   unfinishedReply?: { kind: import('./unfinished-reply').UnfinishedKind; after: string | null };
@@ -622,6 +622,7 @@ export type ChatAction =
       stallWarning?: { retryInMs: number; willRetry: boolean; reason?: string };
       // Present = the turn is parked; absent clears it.
       stalled?: true;
+      silentMs?: number;
       promptProcessing?: { promptTokens: number; budgetMs: number; source?: 'prompt' | 'tool-output'; processed?: number; cached?: number; etaMs?: number | null; timeMs?: number };
     }
   | {
@@ -642,6 +643,8 @@ export type ChatAction =
       // The step is being retried; withdraw this card. No-op if the id already
       // became a real tool.
       cleared?: boolean;
+      /** This card can be a reply's first content, so the reply is timed from it. */
+      timestamp?: number;
     }
   | {
       // Reasoning delta, merged by partId.

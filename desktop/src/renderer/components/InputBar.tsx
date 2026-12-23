@@ -51,6 +51,7 @@ import { SEND_HELD_BACK, commandNeedsEmptyBox } from '../utils/notice-words';
 // Central slash-command router. All /-prefixed messages flow through here
 // so interception is consistent between typed input and drawer selection.
 import { dispatchSlashCommand, type ViewMode } from '../state/slash-command-dispatcher';
+import { noteThemeBuild } from '../state/theme-context';
 import { runNativeSlashAction, routeSlashResult } from '../state/native-slash-actions';
 import { isAgyUsageCard, isAppCommandInAgyChat } from '../state/agy-slash-commands';
 import type { UsageSnapshot } from '../state/chat-types';
@@ -854,6 +855,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // 'keep-files': one of the app's own commands ran. None takes attachments, so only the words clear.
   const sendMessage = useCallback(
     (message: string, files: Attachment[] = [], force = false): boolean | 'keep-files' => {
+      noteThemeBuild(message); // first: a continued past chat returns below
       // A past chat on the phone: nothing is running, so no gate or slash command applies. The bubble goes up
       // now, with a send id the restarted chat's real send reuses (submit-outgoing `sendId`); App starts the chat.
       if (onSendInstead) {

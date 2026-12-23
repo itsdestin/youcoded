@@ -248,3 +248,26 @@ describe('artifact tool-use tracker', () => {
     });
   });
 });
+
+describe('what a call did to the files', () => {
+  it.each([
+    ['Overwrote soup.md (4 chars).', 'edit'],
+    ['The file /home/u/proj/soup.md has been updated successfully.', 'edit'],
+    ['Created soup.md (4 chars).', 'create'],
+    ['File created successfully at: /home/u/proj/soup.md', 'create'],
+  ])('records a Write answered "%s" as %s', (answer, type) => {
+    const { tracker, appendVersion } = makeTracker();
+    tracker.handle(toolUse(1, { tool: 'Write', path: `${ROOT}/soup.md`, toolUseId: 'w1' }));
+    tracker.handle(ev('tool-result', { toolUseId: 'w1', toolResult: answer, isError: false }, { sessionId: 'sess-1', uuid: 'r', timestamp: Date.now() }));
+    expect(appendVersion.mock.calls[0][2].type).toBe(type);
+  });
+
+  it('re-lists after a command, which raises no file event', async () => {
+    const { tracker, listSession, appendVersion } = makeTracker();
+    tracker.handle(ev('tool-use', { toolName: 'Bash', toolUseId: 'b1', toolInput: { command: 'rm a' } }, { sessionId: 'sess-1', uuid: 'u', timestamp: Date.now() }));
+    tracker.handle(toolResult('b1', { isError: true }));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(listSession).toHaveBeenCalledWith('sess-1', ROOT);
+    expect(appendVersion).not.toHaveBeenCalled();
+  });
+});

@@ -249,7 +249,7 @@ describe('estimateFit — the four tiers', () => {
     // the rest on the CPU. Blocking this would stop a model that answers fine.
     const r = estimateFit(inputs({ modelBytes: 12 * GB, kvBytes: GB }));
     expect(r.fit).toBe('tight');
-    expect(r.label).toMatch(/splits across your GPU/i);
+    expect(r.label).toMatch(/too big for your graphics card/i);
   });
 
   it('too-large: past the pool AND the memory available right now', () => {
@@ -343,7 +343,7 @@ describe('estimateFit — the breakdown the size bubble reads', () => {
   });
 
   it("advice appears on tight and too-large, never on fits", () => {
-    const advice = "Lower this model's context length in its Settings to shrink this.";
+    const advice = "To use less memory, lower Context length (how much of a chat it remembers) in this model's Settings.";
     expect(estimateFit(inputs({ modelBytes: 6 * GB, kvBytes: 0.5 * GB })).breakdown?.advice).toBeUndefined();
     expect(estimateFit(inputs({ modelBytes: 7 * GB })).breakdown?.advice).toBe(advice);
     expect(estimateFit(inputs({ modelBytes: 60 * GB })).breakdown?.advice).toBe(advice);
@@ -515,7 +515,7 @@ describe('checkMemoryForLoad (create-time guard)', () => {
     const v = checkMemoryForLoad(inputs({ modelBytes: 200 * GB, availableBytes: 32 * GB, poolBytes: 80 * GB }));
     expect(v.verdict).toBe('too-large');
     expect(v.detail).toMatch(/smaller model|quant/i);
-    expect(v.detail).toContain("Lower this model's context length");
+    expect(v.detail).toContain("lower Context length");
   });
 
   it('warns when it needs more than is free right now — and does NOT subtract loaded twice', () => {
@@ -618,7 +618,7 @@ describe('the real models on this machine keep their verdicts', () => {
     const kv = kvCacheBytes(h, 32768, Q8K, 103.69 * GB);
     const r = estimateFit({ modelBytes: 103.69 * GB, kvBytes: kv.bytes, contextLength: 32768, ...z13 });
     expect(r.fit).toBe('tight');
-    expect(r.label).toMatch(/splits/i);
+    expect(r.label).toMatch(/too big for your graphics card/i);
   });
 });
 
@@ -668,7 +668,7 @@ describe('estimateFit — unified memory (Strix Halo, Apple Silicon)', () => {
     const at = (gb: number) => estimateFit(inputs({
       modelBytes: gb * GB, poolBytes: 84 * GB, poolIsShared: true, totalMemBytes: T, availableBytes: 106 * GB,
     }));
-    expect(at(100).label).toBe('Runs, but splits across your GPU and memory');
+    expect(at(100).label).toBe('Runs slower — too big for your graphics card alone');
     expect(at(125).fit).toBe('too-large');
   });
 

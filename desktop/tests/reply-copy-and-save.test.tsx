@@ -47,6 +47,17 @@ describe('copy button on a reply', () => {
     expect(screen.queryByRole('button', { name: 'Copy reply' })).toBeNull();
   });
 
+  it('under a last card with no time line, a touch screen gives the button its own space', () => {
+    bubble({ ...turn, segments: turn.segments.slice(0, 3) });
+    const marked = screen.getByRole('button', { name: 'Copy reply' }).closest('[data-reply-copy]')!;
+    expect(marked.getAttribute('data-reply-copy')).toBe('card');
+    cleanup();
+    bubble(turn);
+    expect(screen.getByRole('button', { name: 'Copy reply' }).closest('[data-reply-copy]')!.getAttribute('data-reply-copy')).toBe('');
+    expect(readFileSync('src/renderer/styles/globals.css', 'utf8')).toContain('.assistant-bubble:has(> [data-reply-copy="card"]):not(:has(> .bubble-timestamp)) { padding-bottom: 2rem; }');
+    expect(readFileSync('src/renderer/styles/phone-density.css', 'utf8')).toContain('.assistant-bubble:has(> [data-reply-copy="card"]) {');
+  });
+
   it('one per reply, hidden until hover or focus and faint on touch', () => {
     bubble(turn);
     const buttons = screen.getAllByRole('button', { name: 'Copy reply' });

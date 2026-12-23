@@ -70,6 +70,7 @@ export function LocalModelSetup({ onBack }: { onBack: () => void }) {
         <p className="text-base font-medium text-fg">Run a model on this computer</p>
         <p className="mt-1 text-sm text-fg-dim leading-relaxed">
           No account needed. Your chats are answered right here, on this computer.
+          It is slower and makes more mistakes than paid assistants.
         </p>
       </div>
 

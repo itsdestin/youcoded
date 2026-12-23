@@ -105,7 +105,7 @@ export class LinkedAgents {
       const found = (await this.find(a.command)) !== null;
       const adds = !found && known && 'adds' in known && (await this.find(known.adds.to)) !== null ? known.adds : null;
       return { id: a.id, name: a.name, command: [a.command, ...a.args].join(' '), enabled: this.stored.enabled.includes(a.id), custom, found,
-        ...(adds ? { needs: { piece: a.command, url: adds.from } } : {}) };
+        ...(adds ? { needs: { piece: a.command, install: adds.install } } : {}) };
     }));
     // A built-in that is not on this computer is not listed; an added one stays, so it can be removed.
     return rows.filter((r) => r.found || r.custom || r.needs);

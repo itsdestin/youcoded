@@ -13,6 +13,7 @@ import MarketplaceFilterBar, {
 import { catalogType, isInstallableSource } from "../../../shared/catalog-types";
 import MarketplaceRail from "./MarketplaceRail";
 import { matchesName, startsAWord } from './search-match';
+import LinkedAgentSearchRow from '../LinkedAgentSearchRow';
 import MarketplaceCard from "./MarketplaceCard";
 import MarketplaceGrid from "./MarketplaceGrid";
 import MarketplaceDetailOverlay, { type DetailTarget } from "./MarketplaceDetailOverlay";
@@ -664,6 +665,7 @@ export default function MarketplaceScreen({
                 </Button>
               </div>
             )}
+            <LinkedAgentSearchRow query={filter.query.trim().toLowerCase()} className="px-1" />
             {/* While nothing has loaded, show the registry state, not "no match". */}
             {registryState ?? (filtered.list.length === 0 ? (
               <>

@@ -30,20 +30,21 @@ describe('a program that is here without its connector', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-needs-'));
     try {
       const store = new LinkedAgents(new NativeHome(root), async (c) => (c === 'codex' ? '/bin/codex' : null));
-      expect(await store.list()).toMatchObject([{ id: 'codex', found: false, needs: { piece: 'codex-acp', url: 'https://github.com/agentclientprotocol/codex-acp' } }]);
+      expect(await store.list()).toMatchObject([{ id: 'codex', found: false, needs: { piece: 'codex-acp', install: 'npm install -g @agentclientprotocol/codex-acp' } }]);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
-  it('opens Other agents by itself and links to it', async () => {
-    const openExternal = vi.fn(async () => {});
+  it('opens Other agents by itself and gives the command to copy', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     (window as any).claude = {
-      capabilities: DESKTOP_WINDOW_CAPABILITIES, shell: { openExternal },
-      linkedAgents: { list: async () => [{ id: 'codex', name: 'Codex', command: 'codex-acp', enabled: false, custom: false, found: false, needs: { piece: 'codex-acp', url: 'https://x.test/codex-acp' } }] },
+      capabilities: DESKTOP_WINDOW_CAPABILITIES, linkedAgents: { list: async () => [{ id: 'codex', name: 'Codex', command: 'codex-acp', enabled: false, custom: false, found: false, needs: { piece: 'codex-acp', install: 'npm install -g x-acp' } }] },
     };
     render(<LinkedAgentsSection />);
     expect(await screen.findByText(/Needs one more piece/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Get it' }));
-    expect(openExternal).toHaveBeenCalledWith('https://x.test/codex-acp');
+    expect(screen.getByText('npm install -g x-acp')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy' })); });
+    expect(writeText).toHaveBeenCalledWith('npm install -g x-acp');
   });
 });
 

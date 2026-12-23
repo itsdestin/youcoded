@@ -245,6 +245,7 @@ export function ProjectView(props: ProjectViewProps) {
   // Stable callbacks: FilesTab and ConversationsTab are memoised; an inline closure redraws them.
   // Try again for a failed conversations / context list: the same re-read a file change triggers.
   const retryProjectLists = useCallback(() => setCountsKey((k) => k + 1), []);
+  const showFilesTab = useCallback(() => setTab('files'), []);
   const onFilesClearSearch = useCallback(() => setArtifactSearch(''), []);
     // ProjectView is the ONE reader of the artifact state here; FilesTab gets only its value, so
     // other renders stop here instead of redrawing up to 2,000 hidden cards.
@@ -936,7 +937,7 @@ export function ProjectView(props: ProjectViewProps) {
             )}
             {/* Keyed by project: a fresh 50-card window at the top. */}
             {activeProject && tab === 'conversations' && (
-              <ConversationsTab key={activeProject.id} conversations={conversations} onOpenPreview={setPreviewSession} loadError={convError} onRetry={retryProjectLists} />
+              <ConversationsTab key={activeProject.id} conversations={conversations} onOpenPreview={setPreviewSession} loadError={convError} onRetry={retryProjectLists} importedChats={heroStats.importedChats} onShowFiles={showFilesTab} />
             )}
             {previewSession && activeProject && (
               <ConversationPreview

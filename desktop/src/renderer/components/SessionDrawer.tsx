@@ -16,6 +16,7 @@ import { useMissingArtifacts, refreshMissingArtifacts, checkableArtifactIds } fr
 import { gitFooterState } from '../utils/git-footer';
 import { ActiveArtifactView, type ActiveArtifactHandle, type CommentsHeaderState } from './artifact-views/ActiveArtifactView';
 import { MenuIcon } from './context-menu/menu-icons';
+import { Menu, MenuItem } from './ui/Menu';
 import { CommentsFloatingActions } from './comments/CommentsFloatingActions';
 import { commentTargetFor } from './comments/comment-target';
 import SessionPreviewPane from './SessionPreviewPane';
@@ -143,6 +144,34 @@ function RevealFolderIc({ size = 15 }: { size?: number }) {
 function OpenElsewhereBtn({ office, onOpenExternal }: { office: ReturnType<typeof officeHeaderAction>; onOpenExternal: () => void }) {
   if (office) return <IconBtn title={office.title} glyph={office.glyph} onClick={office.onClick} />;
   return <IconBtn name="external" title="Open with the default app" onClick={onOpenExternal} />;
+}
+
+interface FileAction { label: string; name?: 'share' | 'download' | 'copypath'; glyph?: React.ReactNode; run: () => void }
+
+/** The open file's extra actions: a row of icons, or one "More" menu where the panel is thin. */
+function FileActions({ actions, folded, copied }: { actions: Array<FileAction | false | null | '' | undefined>; folded: boolean; copied: boolean }) {
+  const [open, setOpen] = useState(false);
+  const list = actions.filter((a): a is FileAction => !!a);
+  if (list.length === 0) return null;
+  if (!folded) {
+    return <>{list.map((a) => (a.name === 'copypath'
+      ? <IconBtn key={a.label} name={copied ? 'check' : 'copypath'} title={copied ? 'Copied' : a.label} onClick={a.run} />
+      : <IconBtn key={a.label} name={a.name} glyph={a.glyph} title={a.label} onClick={a.run} />))}</>;
+  }
+  return (
+    <Menu open={open} onOpenChange={setOpen} align="right" label="File actions" className="w-44"
+      trigger={<IconBtn name={copied ? 'check' : undefined} glyph={copied ? undefined : <MoreDots />} title={copied ? 'Copied' : 'More'} onClick={() => setOpen((v) => !v)} />}>
+      {list.map((a) => <MenuItem key={a.label} onSelect={a.run}>{a.label}</MenuItem>)}
+    </Menu>
+  );
+}
+
+function MoreDots() {
+  return (
+    <svg width={15} height={15} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
+    </svg>
+  );
 }
 
 // React.memo, and the reason it is worth the wrapper: this component lives
@@ -1078,12 +1107,15 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
             onOpenExternal={handleOpenExternal}
           />
         )}
-        {active && editState.versions && <IconBtn title="Earlier versions" glyph={<HistoryGlyph className="w-4 h-4" />} onClick={() => editRef.current?.openVersions()} />}
-        {officeVersions.open && <IconBtn title="Earlier versions" glyph={<HistoryGlyph className="w-4 h-4" />} onClick={officeVersions.open} />}
         {officeVersions.dialog}
-        {active && fileExit() && <IconBtn name={fileExit() === 'Share' ? 'share' : 'download'} title={fileExit()!} onClick={handleDownload} />}
-        {active && <IconBtn name={copiedPath ? 'check' : 'copypath'} title={copiedPath ? 'Copied' : 'Copy path'} onClick={handleCopyPath} />}
-        {active && canOpenInOs && <IconBtn title="Reveal in folder" glyph={<RevealFolderIc />} onClick={handleReveal} />}
+        {/* A thin panel keeps the name readable: the rarer file actions go behind one button. */}
+        <FileActions folded={tightPanel} copied={copiedPath} actions={!active ? [] : [
+          editState.versions && { label: 'Earlier versions', glyph: <HistoryGlyph className="w-4 h-4" />, run: () => editRef.current?.openVersions() },
+          officeVersions.open && { label: 'Earlier versions', glyph: <HistoryGlyph className="w-4 h-4" />, run: officeVersions.open },
+          fileExit() && { label: fileExit()!, name: fileExit() === 'Share' ? 'share' as const : 'download' as const, run: handleDownload },
+          { label: 'Copy path', name: 'copypath' as const, run: handleCopyPath },
+          canOpenInOs && { label: 'Reveal in folder', glyph: <RevealFolderIc />, run: handleReveal },
+        ]} />
         {/* Expand is a no-op at phone width (the drawer is the whole screen), so it is not offered. */}
         {!narrowViewport && (
           <IconBtn name={expanded ? 'shrink' : 'expand'} title={expanded ? 'Shrink panel' : 'Expand panel'} active={expanded} onClick={() => dispatch({ type: 'DRAWER_EXPAND_TOGGLED' })} />
