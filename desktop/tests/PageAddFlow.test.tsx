@@ -39,6 +39,15 @@ describe('Add a page', () => {
     expect(onClose).toHaveBeenCalled(); expect(onCreate).toHaveBeenCalled();
   });
 
+  it('Browse the marketplace closes the Pages screen, so nothing stays over the marketplace', () => {
+    (window as unknown as { claude: unknown }).claude = { pageShare: {} };
+    const store = createArtifactStore();
+    store.dispatch({ type: 'PAGE_VIEW_OPENED' });
+    render(<ArtifactProvider store={store}><AddFlow onClose={vi.fn()} onCreate={vi.fn()} screens={{ menu: 'm', paste: 'p', confirm: 'c' }} /></ArtifactProvider>);
+    fireEvent.click(screen.getByRole('button', { name: /Browse the marketplace/ }));
+    expect(store.getState()).toMatchObject({ pageViewOpen: false, pagesViewOpen: false });
+  });
+
   it('adds from a link: the lists are the inspected page\'s own, Not reviewed once, and Add writes it', async () => {
     const add = vi.fn(async () => ({ ok: true as const, pageId: 'personal:money', slug: 'money', packageId: 'x', notesWithheld: false, automations: { created: [], problems: [] } }));
     const inspect = vi.fn(async () => ok());
