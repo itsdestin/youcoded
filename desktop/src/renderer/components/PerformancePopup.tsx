@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useEscClose } from '../hooks/use-esc-close';
 import { useSaveNotice } from '../hooks/useSaveNotice';
 import type { ExplainerSection } from './SettingsExplainer';
+import { ReduceEffectsRow } from './appearance/ReduceEffectsRow';
 import { Button, Callout, CARD_LEVEL_1, Dialog, FoldRow, SectionLabel, Toggle, SettingRow } from './ui';
 
 const PERFORMANCE_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
@@ -31,7 +32,7 @@ const PERFORMANCE_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
     {
       heading: 'Other places to look for power savings',
       bullets: [
-        { term: 'Themes', text: "Pick a theme without glassmorphism / blur, or enable Reduced effects in Appearance — biggest GPU savings after this toggle." },
+        { term: 'Themes', text: "Pick a theme without glassmorphism / blur, or turn on Reduce visual effects above — biggest GPU savings after this toggle." },
         { term: 'Close unused sessions', text: 'Each session uses memory and a terminal, even when idle.' },
         { term: 'Windows', text: 'Settings → System → Display → Graphics → add YouCoded.exe → set "High performance" or "Power saving" per app. The OS setting overrides this toggle.' },
         { term: 'macOS', text: 'Apple Silicon switches automatically. On Intel Macs, System Settings → Battery → "Automatic graphics switching" controls this globally.' },
@@ -51,6 +52,10 @@ const PERFORMANCE_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
 
 interface Props {
   onClose: () => void;
+  reducedEffects: boolean;
+  setReducedEffects: (next: boolean) => void;
+  /** Two or more graphics chips: only then is there a chip to choose. */
+  graphicsChoice: boolean;
   saved: boolean;
   gpuList: string[];
   needsRestart: boolean;
@@ -60,7 +65,7 @@ interface Props {
 
 // State is owned by the parent PerformanceButton so the row's label and the toggle stay in sync.
 export default function PerformancePopup({
-  onClose, saved, gpuList, needsRestart, setPreferPowerSaving, restart,
+  onClose, reducedEffects, setReducedEffects, graphicsChoice, saved, gpuList, needsRestart, setPreferPowerSaving, restart,
 }: Props) {
   useEscClose(true, onClose);
   const [restarting, setRestarting] = useState(false);
@@ -86,6 +91,11 @@ export default function PerformancePopup({
   return (
     <>
       <Dialog screen="settings/performance" open onClose={onClose} title="Performance" size="panel">
+            <div className={`${CARD_LEVEL_1} p-3`}>
+              <ReduceEffectsRow checked={reducedEffects} onChange={setReducedEffects} />
+            </div>
+
+            {graphicsChoice && <>
             <section>
             <SectionLabel className="mb-2">Graphics</SectionLabel>
             <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
@@ -152,6 +162,7 @@ export default function PerformancePopup({
                 ))}
               </div>
             </section>
+            </>}
       </Dialog>
     </>
   );
