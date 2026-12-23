@@ -63,14 +63,16 @@ describe('Help & feedback carries the development rows', () => {
     expect(screen.getByRole('button', { name: 'Close Help & feedback' })).toBeInTheDocument();
   });
 
-  it('opens the report and contribute screens from their rows', () => {
+  it('opens the report and contribute screens from their rows, and stays open under them', () => {
     const onOpenBug = vi.fn();
     const onOpenContribute = vi.fn();
-    renderHelp({ onOpenBug, onOpenContribute });
+    const onClose = vi.fn();
+    renderHelp({ onOpenBug, onOpenContribute, onClose });
     fireEvent.click(screen.getByText(/Report a bug or request a feature/i));
     fireEvent.click(screen.getByText(/Contribute to YouCoded/i));
     expect(onOpenBug).toHaveBeenCalled();
     expect(onOpenContribute).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 
@@ -176,13 +178,16 @@ describe('ContributePopup', () => {
 
   it('opens the finished project in a session', async () => {
     const onClose = vi.fn();
-    render(<ContributePopup open={true} onClose={onClose} />);
+    const onChatStarted = vi.fn();
+    render(<ContributePopup open={true} onClose={onClose} onChatStarted={onChatStarted} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Download YouCoded’s code' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Open it' }));
     await vi.waitFor(() => expect((window as any).claude.dev.openSessionIn).toHaveBeenCalledWith(
       expect.objectContaining({ cwd: '/h/YouCoded/Development/youcoded-workspace' }),
     ));
     await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+    // Help, underneath, closes too: the new conversation is what the person came for.
+    expect(onChatStarted).toHaveBeenCalled();
   });
 });
 
