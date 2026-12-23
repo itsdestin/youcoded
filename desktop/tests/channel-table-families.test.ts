@@ -296,10 +296,10 @@ describe('dev, update and account: every channel is in the table, and phones are
   });
   it('exactly these are open to a phone; everything else answers "not available over remote access"', () => {
     const open = CHANNEL_TABLE.filter((d) => /^(dev|update|account):/.test(d.name) && !d.desktopOnly && d.remoteAllowed !== false).map((d) => d.name).sort();
-    expect(open).toEqual(['account:signed-in', 'account:user', 'update:get-auto-install', 'update:get-beta-channel', 'update:set-auto-install', 'update:set-beta-channel']);
+    expect(open).toEqual(['account:signed-in', 'account:user', 'dev:diagnostics', 'dev:log-tail', 'dev:submit-issue', 'dev:summarize-issue', 'update:get-auto-install', 'update:get-beta-channel', 'update:set-auto-install', 'update:set-beta-channel']);
   });
-  it('a phone asking for an installer launch or a bug report is refused without the handler running', async () => {
-    for (const type of ['update:launch', 'update:download', 'update:changelog', 'dev:submit-issue', 'dev:log-tail', 'dev:setup-workspace', 'dev:open-session-in']) {
+  it('a phone asking for an installer launch or workspace setup is refused without the handler running', async () => {
+    for (const type of ['update:launch', 'update:download', 'update:changelog', 'dev:setup-workspace', 'dev:open-session-in']) {
       expect((await overRemote(type, {})).answer, type).toEqual({ ok: false, error: `This feature isn't available over remote access yet (${type}).`, unsupported: true });
     }
   });

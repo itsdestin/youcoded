@@ -76,8 +76,11 @@ describe('which of the last channels a phone may call: exactly what it could bef
       'docComments:add', 'docComments:delete', 'docComments:delete-reply', 'docComments:edit', 'docComments:edit-reply', 'docComments:list',
       'docComments:move', 'docComments:reopen', 'docComments:reply', 'docComments:resolve', 'docComments:unwatch', 'docComments:watch',
       'favorites:get', 'favorites:set', 'game:getIncognito', 'game:setIncognito',
+      'integrations:configure', 'integrations:connect', 'integrations:install', 'integrations:list', 'integrations:status', 'integrations:uninstall',
       'platform:get',
       'remote:detect-tailscale', 'remote:devices:list', 'remote:get-client-count', 'remote:get-config', 'remote:status',
+      'social:accept-request', 'social:block', 'social:cancel-request', 'social:decline-request', 'social:list-blocks', 'social:list-friends', 'social:list-requests', 'social:lookup-handle',
+      'social:presence-connect', 'social:presence-disconnect', 'social:presence-send', 'social:send-request', 'social:unblock', 'social:unfriend',
       'theme:list', 'theme:read-file',
       'ui:action',
       'zoom:get', 'zoom:in', 'zoom:out', 'zoom:reset',
@@ -146,11 +149,11 @@ describe('remote administration: the refusals are kept byte for byte, and discon
   });
 });
 
-describe('window, detach, buddy, voice, social and the rest are the computer\'s own', () => {
+describe('window, detach, buddy, voice and the rest are the computer\'s own', () => {
   it('every one is desktop-only except the phone-open list above', () => {
     const computerOnly = entries.filter((d) => !phoneOpen(d) && !d.refusal).map((d) => d.name);
     for (const name of ['window:minimize', 'window:get-id', 'detach:claim-pending', 'session:detach-live', 'session:drop-resolve', 'buddy:show', 'buddy:capture-desktop', 'buddy:install-helper', 'dialog:open-file', 'shell:open-external', 'shell:picture-action', 'clipboard:save-image',
-      'integrations:install', 'voice:start', 'voice:audio', 'social:list-friends', 'social:presence-send', 'performance:set-config', 'app:restart',
+      'voice:start', 'voice:audio', 'performance:set-config', 'app:restart',
       'attention:report', 'system:notify-stack-state', 'ui:action:broadcast']) {
       expect(computerOnly, name).toContain(name);
     }

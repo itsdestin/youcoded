@@ -1834,15 +1834,15 @@ function AppInner() {
     // edge — no manual touched reset needed here.
     setWelcomeFormOpen(true);
   }, [sessionDefaults, phoneFirstSession]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Welcome back is asked once per launch, with no open chats, not while a phone catches up, and only in the leader window
-  // (a remote screen never asks; a non-leader waits).
+  // Welcome back is asked once per launch, with no open chats, not while a phone catches up, and in the leader window
+  // or on a remote screen (a non-leader waits). One answer, from either, clears the offer for both.
   const [welcomeBackIds, setWelcomeBackIds] = useState<string[] | null>(null);
   const welcomeBackSkipIds = useRef<ReadonlySet<string>>(new Set()); // ran with Skip permissions on at close
   const welcomeBackAsked = useRef(false);
   useEffect(() => {
     if (welcomeBackAsked.current || isFirstRun !== false || !sessionListLoaded || remoteCatchingUp) return;
     if (!(myWindowId != null && leaderWindowId !== -1) && getCapabilities().nativeWindows) return; // leader not yet known
-    if (!getCapabilities().nativeWindows || !isLeader) { welcomeBackAsked.current = true; return; } // R4-1: only a screen with its own windows has a leader window
+    if (!isRemoteMode() && (!getCapabilities().nativeWindows || !isLeader)) { welcomeBackAsked.current = true; return; } // R4-1: only a screen with its own windows has a leader window
     welcomeBackAsked.current = true;
     if (sessions.length > 0) return;
     let alive = true;
