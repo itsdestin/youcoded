@@ -29,7 +29,7 @@ export function isWithinRoot(resolved: string, root: string, sep: string = path.
 }
 import type { FolderPage, FolderSort } from '../../shared/artifacts/folder-page';
 import { readFolders } from '../saved-folders';
-import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
+import { isPhoneDeniedFile, KEPT_ON_COMPUTER, phoneDeniedByName } from '../phone-read-deny';
 
 const CLAUDE_DIR = path.join(os.homedir(), '.claude');
 
@@ -526,9 +526,10 @@ export async function searchArtifactContent(projectRoot: unknown, query: unknown
   if (opts?.refusePrivate && await isPhoneDeniedFile(projectRoot)) {
     return { ok: false, hits: [], truncated: false, error: 'This folder is kept on the computer and isn’t available over remote access.' };
   }
-  const found = await searchProjectContent(projectRoot, query, opts);
-  if (!opts?.refusePrivate) return found;
-  // The globs only save work; each file with a hit is judged like any other read.
+  if (!opts?.refusePrivate) return searchProjectContent(projectRoot, query, opts);
+  const deniedByName = await phoneDeniedByName(projectRoot);
+  const found = await searchProjectContent(projectRoot, query, { ...opts, skip: deniedByName });
+  // By name so far; links are followed here, like any other read.
   const kept = new Map<string, boolean>();
   for (const { path: rel } of found.hits) if (!kept.has(rel)) kept.set(rel, !(await isPhoneDeniedFile(path.join(projectRoot, rel))));
   return { ...found, hits: found.hits.filter((h) => kept.get(h.path)) };

@@ -44,6 +44,8 @@ export interface MintRequest {
   artifactId?: unknown;
   /** Folders of open chats, set by the host; never taken from the phone. */
   chatRoots?: readonly string[];
+  /** The Android app's own page, set by the host: the files are its own. */
+  owner?: boolean;
 }
 
 /**
@@ -169,8 +171,7 @@ export class RemoteDownloads {
       return { ok: false, error: e?.code === 'ENOENT' ? 'orphan' : String(e?.message ?? e) };
     }
     if (isSensitivePath(canonicalize(realPath, null))) return { ok: false, error: 'sensitive' };
-    // Download is phone-only, so the phone deny list applies, to the given and resolved paths.
-    if (await isPhoneDeniedFile(absolutePath, realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
+    if (!req.owner && await isPhoneDeniedFile(absolutePath, realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
 
     const bytes = await authorizeBytesRead(realPath, req.chatRoots);
     let allowed = bytes.ok;

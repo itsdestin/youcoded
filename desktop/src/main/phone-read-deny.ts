@@ -48,3 +48,22 @@ export async function isPhoneDeniedFile(...candidates: Array<string | undefined 
   }
   return false;
 }
+
+/** isPhoneDeniedFile by name alone, for a stream of files under one folder: no disk read per file. */
+export async function phoneDeniedByName(root: string): Promise<(rel: string) => boolean> {
+  const hs = await homes();
+  const real = await fs.promises.realpath(root).catch(() => root); // benign: the folder's plain name is still checked
+  return (rel) => [...new Set([root, real])].some((r) => { const c = canonicalize(path.join(r, rel), null); return hs.some((h) => isPhoneDeniedPath(c, h)); });
+}
+
+/** A folder where programs keep settings and sign-ins (or one inside it): hidden, or a system's own such folder. */
+export async function isSettingsFolder(dir: string): Promise<boolean> {
+  if (await isPhoneDeniedFile(dir)) return true;
+  const real = await fs.promises.realpath(dir).catch(() => dir); // benign: the plain name is still checked
+  const hs = await homes();
+  return [dir, real].some((d) => {
+    const c = canonicalize(path.resolve(d), null);
+    if (c.split('/').some((seg) => seg.startsWith('.') && seg.length > 1)) return true;
+    return hs.some((h) => /^(?:library|appdata)(?:\/|$)/i.test(c.startsWith(`${h}/`) ? c.slice(h.length + 1) : ''));
+  });
+}

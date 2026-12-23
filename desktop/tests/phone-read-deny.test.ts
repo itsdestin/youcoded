@@ -143,10 +143,11 @@ describe('the deny list itself', () => {
     '/home/u/.vault-token', '/home/u/.aws/credentials', '/home/u/.config/gh/hosts.yml', '/home/u/p/.docker/config.json', '/home/u/.kube/config',
     '/home/u/p/id_rsa_work', '/home/u/p/id_ed25519.bak', '/home/u/p/ID_RSA',
     '/home/u/.gemini/oauth_creds.json', '/home/u/.codex/auth.json', '/home/u/.librewolf/a.default/logins.json', '/home/u/snap/firefox/common/.mozilla/firefox/a/key4.db',
-    '/home/u/.local/share/kwalletd/kdewallet.kwl', '/home/u/p/release.jks', '/home/u/p/server.ppk', '/home/u/p/prod.env', '/home/u/p/.env-local', '/home/u/.netrc.bak', '/home/u/p/.env.bak',
+    '/home/u/.local/share/kwalletd/kdewallet.kwl', '/home/u/p/release.jks', '/home/u/Downloads/Chrome Passwords.csv', '/home/u/passwords.txt', '/home/u/bitwarden_encrypted_export_2026.json', '/home/u/.config/.wrangler/config/default.toml',
+    '/home/u/.ssh.bak/config', '/home/u/.aws.old/credentials', '/home/u/p/secrets.yaml', '/home/u/p/client_secret_1.json', '/home/u/p/AuthKey_AB12.p8', '/home/u/p/server.ppk', '/home/u/p/prod.env', '/home/u/p/.env-local', '/home/u/.netrc.bak', '/home/u/p/.env.bak',
   ])('refuses %s', (p) => { expect(isPhoneDeniedPath(p, '/home/u')).toBe(true); });
   it.each(['/home/u/p/notes.md', '/home/u/p/.env.example', '/home/u/p/.environment', '/home/u/p/src/keys.ts', '/home/u/p/id_rsa.pub', '/home/u/p/id_ed25519_work.pub', '/home/u/p/.github/workflows/a.yml', '/home/u/p/gitconfig.md',
-    '/home/u/p/example.env', '/home/u/p/prod.env.example', '/home/u/p/environment.ts', '/home/u/p/auth.json', '/home/u/p/notes.md.bak', '/home/u/p/keystore.md', '/home/u/p/talk.key.pdf'])(
+    '/home/u/p/example.env', '/home/u/p/prod.env.example', '/home/u/p/environment.ts', '/home/u/p/auth.json', '/home/u/p/notes.md.bak', '/home/u/p/keystore.md', '/home/u/p/talk.key.pdf', '/home/u/p/password-reset.md', '/home/u/p/game.p8', '/home/u/p/v1.2/notes.md', '/home/u/p/secrets.md'])(
     'serves %s', (p) => { expect(isPhoneDeniedPath(p, '/home/u')).toBe(false); });
 });
 
@@ -251,6 +252,7 @@ describe("the Android app's own page", () => {
       expect(await ownApp(type, payload), type).toMatchObject({ ok: true });
       expect(await phone(type, payload), type).toMatchObject({ ok: false, error: KEPT });
     }
+    expect(await ownApp('artifacts:download', { absolutePath: path.join(project, 'deploy.pem') })).toMatchObject({ ok: true });
   });
 });
 
@@ -260,6 +262,21 @@ describe('a folder of private files', () => {
     for (const rel of ['.config/youcoded/anything.json', '.config/gcloud/x.json', '.config/git/credentials', '.cargo/credentials.toml', '.config/gh/hosts.yml', 'plain/found.txt']) put(rel, 'DEEP-MARKER\n');
     const viaPhone = await phone('artifacts:search-content', { projectRoot: home, query: 'DEEP-MARKER' });
     expect(viaPhone.hits.map((h: any) => h.path)).toEqual(['plain/found.txt']);
+  });
+  it('refused files do not use up the hit limit', async () => {
+    for (let i = 0; i < 12; i++) put(`many/a${i}.env`, 'LIMIT-MARKER\n'.repeat(20));
+    put('many/z.txt', 'LIMIT-MARKER\n');
+    const r = await phone('artifacts:search-content', { projectRoot: home, query: 'LIMIT-MARKER' });
+    expect(r.hits.map((h: any) => h.path)).toEqual(['many/z.txt']);
+    expect(r.truncated).toBe(false);
+  });
+  it('is not moved into a project from a paired screen, linked or not', async () => {
+    fs.mkdirSync(path.join(home, 'plain'), { recursive: true });
+    const move = (dir: string) => phone('syncspaces:import-project', { sourcePath: dir, name: 'x' });
+    put('.config/app/a.json', '{}');
+    expect((await move(path.join(home, '.config'))).error).toMatch(/Move it from your computer/);
+    if (canSymlink) { fs.symlinkSync(path.join(home, '.config'), path.join(home, 'looks-plain')); expect((await move(path.join(home, 'looks-plain'))).error).toMatch(/Move it from your computer/); }
+    expect((await move(path.join(home, 'plain'))).error ?? '').not.toMatch(/Move it from your computer/);
   });
   it('cannot be recorded as a file, nor renamed out from under the names that protect it', async () => {
     put('.config/gh/hosts.yml', 'token\n');

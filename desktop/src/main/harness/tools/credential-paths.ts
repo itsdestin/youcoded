@@ -137,21 +137,36 @@ const PHONE_DENY_BASENAMES = new Set([
   '.psql_history', '.mysql_history', '.sqlite_history', '.irb_history',
   // The app's own secret files.
   ...APP_SECRET_BASENAMES,
-  // Saved passwords and sign-ins, whichever program's folder they sit in.
-  'logins.json', 'key3.db', 'key4.db', 'signons.sqlite', 'cookies.sqlite', 'login data', 'oauth_creds.json',
 ]);
 
 /** Private-key names by prefix (id_rsa, id_rsa_work, id_rsa.bak…), but never the matching PUBLIC key (`.pub`). */
 const PHONE_DENY_KEY_PREFIXES = KEY_NAME_PREFIXES;
 
 /** Paths under these (any depth) are refused: tool configs that carry a login. */
-const PHONE_DENY_SUBPATHS = ['/.config/gh/', '/.docker/config.json', '/.kube/config', '/.codex/auth.json', '/opencode/auth.json', '/kwalletd/'];
+const PHONE_DENY_SUBPATHS = ['/.config/gh/', '/.docker/config.json', '/.kube/config'];
 
 /** Extensions of key and certificate bundles. */
-const PHONE_DENY_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx', '.kdbx', '.kdb', '.kwl', '.jks', '.keystore', '.ppk', '.p8'];
+const PHONE_DENY_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx', '.kdbx'];
 
 const PHONE_DENY_PATTERNS = APP_SECRET_PATTERNS;
 
+/** Private files by name or folder, shared with the assistant's "may run without asking" check (readonly-guard.ts), which
+ *  also judges SEARCH WORDS as if they were paths: a broad name here (`*.env`) makes `grep process.env` ask. Names only a
+ *  phone must be refused go in isPhoneDeniedPath. Both arguments are canonicalize()'d, `canonical` absolute. */
+export function isPrivatePath(canonical: string, home: string): boolean {
+  if (isCredentialPath(canonical, home)) return true;
+  const c = canonical.toLowerCase();
+  const parts = c.split('/');
+  const base = parts[parts.length - 1] ?? '';
+  if (parts.some((seg) => PHONE_DENY_SEGMENTS.has(seg))) return true;
+  if (PHONE_DENY_BASENAMES.has(base)) return true;
+  if (!base.endsWith('.pub') && PHONE_DENY_KEY_PREFIXES.some((k) => base.startsWith(k))) return true;
+  if (PHONE_DENY_EXTENSIONS.some((ext) => base.endsWith(ext))) return true;
+  if (PHONE_DENY_PATTERNS.some((re) => re.test(base))) return true;
+  return PHONE_DENY_SUBPATHS.some((sub) => c.includes(sub));
+}
+
+// ── What a phone alone is refused, on top of isPrivatePath ──
 /** The app's own data folder (any `youcoded-<profile>` too): sign-ins, cookies and page storage under names no list can keep up with. */
 const APP_DATA_FOLDER = /^(?:\.config|library\/application support|appdata\/(?:roaming|local))\/youcoded[^/]*(?:\/|$)/;
 /** What a chat shows from inside it. */
@@ -160,25 +175,37 @@ const APP_DATA_SHOWN = /^(?:\.config|library\/application support|appdata\/(?:ro
 const PROGRAM_DATA = /^(?:\.config|\.var\/app|\.mozilla|library\/application support|appdata)\//;
 /** Leftover and backup copies: `marketplace-auth.json.2403.tmp`, `.claude.json.backup`. */
 const PHONE_DENY_COPIES = [...APP_SECRET_BASENAMES, '.credentials.json', 'youcoded-remote.json', '.remote-devices.json'].map((b) => `${b}.`);
-
-/** True when a phone must be refused this file. `canonical` is a canonicalize()'d absolute path (forward slashes,
- *  `..` resolved), `home` the same-canonicalized home directory. */
-/** `id_rsa.bak`, `.netrc.old`, `server.pem~`: a copy is as private as the file. */
+/** Saved passwords and sign-ins, whichever program's folder they sit in. */
+const PHONE_ONLY_BASENAMES = new Set([
+  'logins.json', 'key3.db', 'key4.db', 'signons.sqlite', 'cookies.sqlite', 'login data', 'oauth_creds.json',
+  '.s3cfg', '.my.cnf', 'secring.gpg',
+]);
+const PHONE_ONLY_EXTENSIONS = ['.kdb', '.kwl', '.jks', '.keystore', '.ppk', '.ovpn'];
+const PHONE_ONLY_SUBPATHS = [
+  '/.codex/auth.json', '/opencode/auth.json', '/share/kwalletd/', '/.wrangler/config/', '/huggingface/token', '/doctl/config.yaml',
+  '/netlify/config.json', '/sops/age/keys.txt',
+];
+const PHONE_ONLY_PATTERNS = [
+  // Password exports: `Chrome Passwords.csv`, `passwords (1).csv`, `bitwarden_export_2026.json`.
+  /(?:^|[ _-])passwords?(?: ?\(\d+\))?\.(?:csv|txt|json)$/, /^bitwarden[_-].*export.*\.(?:json|csv|zip)$/,
+  /^secrets?\.(?:json|ya?ml|toml)$/, /^client_secret.*\.json$/, /^service[-_]account.*\.json$/,
+  // Apple's sign-in keys; other .p8 files are not keys.
+  /^(?:authkey|subscriptionkey)_.*\.p8$/,
+];
+/** `id_rsa.bak`, `.netrc.old`, `.ssh.bak/config`: a copy is as private as what it copies. */
 const COPY_ENDING = /(?:[.](?:bak|backup|old|orig|save|swp|tmp|copy|\d+)|~)$/i;
 
+/** True when a phone must be refused this file; same arguments as isPrivatePath. */
 export function isPhoneDeniedPath(canonical: string, home: string): boolean {
-  const original = canonical.replace(COPY_ENDING, '');
+  const original = canonical.split('/').map((seg) => seg.replace(COPY_ENDING, '') || seg).join('/');
   if (original !== canonical && isPhoneDeniedPath(original, home)) return true;
-  if (isCredentialPath(canonical, home)) return true;
+  if (isPrivatePath(canonical, home)) return true;
   const c = canonical.toLowerCase();
   const parts = c.split('/');
   const base = parts[parts.length - 1] ?? '';
-  if (parts.some((seg) => PHONE_DENY_SEGMENTS.has(seg))) return true;
-  if (PHONE_DENY_BASENAMES.has(base)) return true;
   if (ANY_ENV_FILE.test(base) && !DOTENV_TEMPLATE.test(base) && !ANY_ENV_TEMPLATE.test(base)) return true;
-  if (!base.endsWith('.pub') && PHONE_DENY_KEY_PREFIXES.some((k) => base.startsWith(k))) return true;
-  if (PHONE_DENY_EXTENSIONS.some((ext) => base.endsWith(ext))) return true;
-  if (PHONE_DENY_PATTERNS.some((re) => re.test(base))) return true;
+  if (PHONE_ONLY_BASENAMES.has(base) || PHONE_ONLY_EXTENSIONS.some((ext) => base.endsWith(ext))) return true;
+  if (PHONE_ONLY_PATTERNS.some((re) => re.test(base))) return true;
   if (PHONE_DENY_COPIES.some((start) => base.startsWith(start))) return true;
   // A running program's environment holds its keys.
   if (c.startsWith('/proc/')) return true;
@@ -188,10 +215,10 @@ export function isPhoneDeniedPath(canonical: string, home: string): boolean {
     if (APP_DATA_FOLDER.test(rel) && !APP_DATA_SHOWN.test(rel)) return true;
     if (PROGRAM_DATA.test(rel) && (BROWSER_CRED_BASENAMES.has(base) || parts.includes('local storage'))) return true;
   }
-  return PHONE_DENY_SUBPATHS.some((sub) => c.includes(sub));
+  return PHONE_ONLY_SUBPATHS.some((sub) => c.includes(sub));
 }
 
-/** ripgrep exclusions for the same list, so a phone's content search never prints a line of a refused file. */
+/** ripgrep exclusions that spare a phone's search most refused files; read-service.ts judges every hit by the full list. */
 export const PHONE_DENY_SEARCH_GLOBS: readonly string[] = [
   ...[...PHONE_DENY_SEGMENTS].map((seg) => `!${seg}`),
   ...[...PHONE_DENY_BASENAMES].map((b) => `!${b}`),

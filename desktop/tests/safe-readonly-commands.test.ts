@@ -476,6 +476,14 @@ describe('look-only commands are not quieter than the file tools', () => {
   });
 });
 
+describe('a search word is not mistaken for a private file', () => {
+  it.each(['grep process.env app.ts', 'rg import.meta.env app.ts', 'cat prod.env'])('%s runs without asking', async (command) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-word-'));
+    fs.writeFileSync(path.join(tmp, 'app.ts'), 'x');
+    expect(await readOnlyChecksFor(command, tmp, false, false)).toMatchObject({ pathsOk: true });
+  });
+});
+
 describe('a chat that changed the shell\'s saved variables gets no quiet commands', () => {
   it('asks once the environment was changed, runs quietly before', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-env-'));

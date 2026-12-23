@@ -949,7 +949,7 @@ export class RemoteServer {
           watchSubscriberId: () => this.watchSubscriberId(client),
           currentWatchId: () => client.watchId,
           get watchedRoots() { return (client.watchedRoots ??= new Set<string>()); },
-          mintDownload: (request) => this.downloads.mint({ ...request, chatRoots: this.sessionRoots() }, { deviceId: client.deviceId, socketId: client.id }),
+          mintDownload: (request) => this.downloads.mint({ ...request, chatRoots: this.sessionRoots(), owner: client.owner === true }, { deviceId: client.deviceId, socketId: client.id }),
           docCommentsSubscriberId: () => this.docCommentsSubscriberId(client),
           currentDocCommentsId: () => client.docCommentsWatchId,
           relayToOthers: (message) => {
