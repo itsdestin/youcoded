@@ -1135,7 +1135,8 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
     // the panel exists. `notSyncedYet` stays inert either way: the transcript
     // itself has not arrived, so there is nothing to show.
     const canResume = !s.missingProject && !s.notSyncedYet;
-    const inert = previewOn ? !!s.notSyncedYet : !canResume;
+    // An open chat is never inert: pressing it only switches to it.
+    const inert = !s.open && (previewOn ? !!s.notSyncedYet : !canResume);
     // px-4 matches the search bar and the project group headers above, so the
     // card's outer edge lines up with the rest of the panel.
     return (
@@ -1232,7 +1233,7 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
         // row shows a plain-words note instead of expanding.
         onClick={() => { if (!inert) rowActions.current?.select(s); }}
         aria-disabled={inert || undefined}
-        aria-expanded={inert ? undefined : isExpanded}
+        aria-expanded={inert || s.open ? undefined : isExpanded}
         // Explicit label: the session name is in the rename control, so this button would announce only metadata.
         aria-label={s.name}
         className={`w-full text-left px-3 ${wb && !clone ? 'pl-9 ' : ''}pb-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${

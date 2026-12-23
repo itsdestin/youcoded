@@ -55,7 +55,7 @@ export function SessionCardTags({ session: s, tagsById, className = '' }: {
 export function SessionCardMeta({ session: s, showProject }: { session: PastSession; showProject: boolean }) {
   return (
     <div className="flex items-center gap-1.5 text-3xs text-fg-muted">
-      {s.missingProject || s.notSyncedYet ? (
+      {!s.open && (s.missingProject || s.notSyncedYet) ? (
         // Resume needs the project folder AND transcript on this device; the notes say which is missing.
         <span className="truncate flex-1 min-w-0">
           {s.notSyncedYet ? 'Not synced to this device yet' : s.folderGone ? 'Its folder is gone' : 'Project folder not on this device'}

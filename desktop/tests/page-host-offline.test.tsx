@@ -87,6 +87,9 @@ describe('the "not saved" box on an open page', () => {
     await wait(0);
     act(() => link({ phase: 'reconnecting' }));
     act(() => queuePageSave('p:cards', 'Cards', { n: 1 }, '{"n":1}'));
+    for (let i = 0; i < 19 && !screen.queryByText(/not saved/); i++) await wait(1_000);
+    // A short hiccup is not yet "the computer may be off".
+    expect(screen.getByText(/not saved/).textContent).not.toMatch(CANT);
     await wait(60_000);
     expect(screen.getByText(/not saved/).textContent).toMatch(CANT);
     act(() => resize());

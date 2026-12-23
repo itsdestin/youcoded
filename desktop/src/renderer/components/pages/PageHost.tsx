@@ -980,7 +980,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
             <div className="absolute inset-0"><AutomationsView visible={open && isAutomations} /></div>
           )}
           {open && <>
-          {saveProblem && <PageSaveNotice problem={saveProblem} cantReach={link.down} onDiscard={discardSave} onHeight={setNoticeHeight} />}
+          {saveProblem && <PageSaveNotice problem={saveProblem} cantReach={link.unreachable} onDiscard={discardSave} onHeight={setNoticeHeight} />}
           {blockedShown && <PageBlockedNotice words={blockedShown.words} top={bannerInset} onHeight={setNoticeHeight} onDismiss={() => setBlocked(null)}
             onFix={blockedShown.error !== undefined && chatAvailable ? () => askInChat(pageErrorDraft(blockedShown.error!)) : undefined} />}
           {refusedKey && (refusedKey.kind === 'key' || refusedKey.kind === 'device') && <PageKeyNotice service={refusedKey.service} top={bannerInset} onHeight={setNoticeHeight}
@@ -1085,7 +1085,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               beforePutBack={beforePutBack} afterPutBack={afterPutBack}
               permission={chatSessionId ? chatPermission?.(chatSessionId) ?? null : null}
               className={`screen-pane screen-pane--panel page-chat-floating absolute right-3 bottom-3 z-10 rounded-xl bg-canvas${seeThrough ? ' panel-glass' : ''}`}
-              style={{ ...(narrow ? { left: 12, height: '62%' } : { width: PAGE_CHAT_FLOAT_WIDTH, height: 'min(75%, 560px)' }), ...(unsavedInset ? { bottom: unsavedInset } : {}) }} />
+              style={{ ...(narrow ? { left: 12, height: '62%' } : { width: PAGE_CHAT_FLOAT_WIDTH, height: 'min(75%, 560px)' }), ...(unsavedInset ? { bottom: unsavedInset, maxHeight: `calc(100% - ${unsavedInset + 12}px)` } : {}) }} />
           )}
           {chatAvailable && !chatOpen && summary && (
             // WHY the place on a wrapper: the button's own classes are its primitive's (icon-lg); where it sits and

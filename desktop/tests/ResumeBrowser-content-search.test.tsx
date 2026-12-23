@@ -167,7 +167,8 @@ describe('words split between a chat\'s title and its messages', () => {
 });
 
 describe('searching for a chat that is already open', () => {
-  const OPEN = row('live', 'Roof repair quotes', { open: true, openSessionId: 'desk-7' });
+  // missingProject: a row that could not be resumed must still switch.
+  const OPEN = row('live', 'Roof repair quotes', { open: true, openSessionId: 'desk-7', missingProject: true });
   async function openWith(onSwitch = vi.fn(), onResume = vi.fn(), onClose = vi.fn()) {
     mock(async () => ({ ok: true, hits: [], building: false }));
     (window as any).claude.session.browse = vi.fn(async (opts?: { includeOpen?: boolean }) => (opts?.includeOpen ? [...ROWS, OPEN] : ROWS));
