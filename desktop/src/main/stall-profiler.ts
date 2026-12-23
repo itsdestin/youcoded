@@ -1,4 +1,4 @@
-// stall-profiler.ts — a cheap, always-on CPU profile of the main thread, kept only when a stall happens.
+// stall-profiler.ts — a cheap CPU profile of the main thread, running from a launch's first stall on and kept only when a stall happens.
 //
 // node:inspector profiles in rolling windows (readable only once stopped); when hitch-recorder reports a
 // stall of 2 s+, the covering window is written as a .cpuprofile named to match its hitches.jsonl line.
