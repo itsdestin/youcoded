@@ -114,4 +114,25 @@ describe('one editor per file, whatever the path is spelled like', () => {
     expect(dispatch).toHaveBeenCalledWith({ type: 'PAGE_VIEW_CLOSED' });
     expect(office.close).toHaveBeenCalledTimes(1);
   });
+
+  it('a tab closed while the panel is still saving leaves the panel the only editor', async () => {
+    const office = withOffice();
+    const r = render(<Both tab={false} panel />);
+    await waitFor(() => expect(inBox(r.container, 'panel')).toHaveLength(1));
+    const panel = inBox(r.container, 'panel')[0];
+    await typed(panel);
+    const posted = vi.spyOn(panel.contentWindow!, 'postMessage').mockImplementation(() => {});
+    act(() => openDoc(TAB));
+    r.rerender(<Both tab panel />);
+    await waitFor(() => expect(posted).toHaveBeenCalledWith({ type: 'yc:office-save' }, 'office://t1'));
+    r.rerender(<Both tab={false} panel />);
+    await settle();
+    act(() => openDoc(TAB));
+    r.rerender(<Both tab panel />);
+    await settle();
+    // Still saving: the reopened tab must wait for it too, not start a second editor.
+    expect(inBox(r.container, 'office')).toHaveLength(0);
+    expect(ended).not.toHaveBeenCalled();
+    expect(office.open).toHaveBeenCalledTimes(3);
+  });
 });

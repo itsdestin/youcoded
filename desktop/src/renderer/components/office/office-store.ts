@@ -138,6 +138,14 @@ export function flushOffice(path: string): Promise<FlushResult> {
   return flushers.get(path)?.() ?? Promise.resolve({ ok: true });
 }
 
+/** Save every editor that may hold this file under any spelling (a linked folder, other capitals or slashes),
+ *  before main copies what is on disk. Matched by name: saving a namesake too is harmless. */
+export async function flushOfficeSpellings(path: string): Promise<FlushResult> {
+  const name = (p: string) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1).toLowerCase();
+  const results = await Promise.all([...flushers].filter(([p]) => name(p) === name(path)).map(([, f]) => f()));
+  return results.find((r) => !r.ok) ?? { ok: true };
+}
+
 // A quit refused for unsaved files (main/unsaved-quit.ts): show their list. Subscribed once per
 // window; remote and phone have no such push.
 let promptWatched = false;
@@ -315,6 +323,8 @@ export interface TokenHolder {
   path: string;
   /** Set for a file panel's in-place editor: how to save what it holds. */
   panel?: { flush: () => Promise<FlushResult> };
+  /** Its frame has gone. */
+  gone?: boolean;
 }
 const tokenHolders = new Map<string, TokenHolder>();
 /** A frame's open succeeded with `token`. Returns who already shows that document, or null. A

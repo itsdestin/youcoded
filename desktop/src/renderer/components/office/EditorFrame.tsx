@@ -52,6 +52,8 @@ export const autosaveDelay = (handOverMs: number) =>
 const CLOSE_SAVE_WAIT_MS = 5_000;
 /** An asked-for save with no save_file by now failed: the editor can give up without telling us. */
 const REQUESTED_SAVE_LIMIT_MS = 60_000;
+const READ_ONLY = 'This file is read-only. Changes can be saved as a copy.';
+
 /** A failed save retries after these pauses, then STOPS and tells the person: a read-only file or
  *  full disk fails every time, each try is a whole save, and a quiet loop hides unsaved work. */
 export const SAVE_RETRY_DELAYS_MS = [10_000, 30_000, 60_000];
@@ -426,6 +428,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     let gone = false;
     let token: string | null = null;
     const mine: TokenHolder = { path: file.path, ...(slim ? { panel: { flush: () => flushRef.current() } } : {}) };
+    let takingFrom: TokenHolder | null = null; // a panel editor still saving before this frame takes over
     const failWith = (message: string) => { if (!gone) { setFailure(message); setPhase('failed'); } };
     if (parked) return;
     openErrorRef.current = '';
@@ -441,7 +444,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         replacedRef.current = false;
         // Edits kept from last time for a file that changed since: offered on the strip.
         noteRecoverOffer(file.path, r.recoverOffer === true);
-        if (r.readOnly) markNote(file.path, 'This file is read-only. Changes can be saved as a copy.', { stay: true });
+        if (r.readOnly) markNote(file.path, READ_ONLY, { stay: true });
+        else if (saveStateFor(file.path).note === READ_ONLY) clearNote(file.path); // made writable since
         setOpened({ token: r.token, origin: r.origin });
       };
       // Give back this share. An Office tab keeps the file: bring it forward.
@@ -456,8 +460,10 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       token = r.token;
       if (!other?.panel) { load(); return; }
       // A file panel's editor has it: save its typing, end it, then load here.
+      takingFrom = other;
       void other.panel.flush().then((saved) => {
         if (gone) return;
+        takingFrom = null;
         if (saved.ok) { endInline(other.path); load(); return; }
         // It cannot save: it stays, shown with its reason and actions.
         returnOfficeToken(r.token, other);
@@ -476,7 +482,12 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if (s.timer) { clearTimeout(s.timer); s.timer = 0; }
       if (s.requestTimer) { clearTimeout(s.requestTimer); s.requestTimer = 0; }
       if (retry.current.timer) { clearTimeout(retry.current.timer); retry.current.timer = 0; }
-      if (token) { releaseOfficeToken(token, mine); void b.close(token).catch(() => {}); }
+      mine.gone = true;
+      if (token) {
+        // Closed mid-takeover: the panel editor still has the document, so it stays registered.
+        if (takingFrom && !takingFrom.gone) returnOfficeToken(token, takingFrom); else releaseOfficeToken(token, mine);
+        void b.close(token).catch(() => {});
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- slim is fixed per frame
   }, [file.path, attempt, parked]);
@@ -651,7 +662,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if (!b || !t) return false;
       await journalRef.current(); // the newest typing into the recovery copy
       const found = await b.invoke(t, 'recovery_candidates', {}).catch((cause: unknown) => { reportFailure({ what: 'check the recovery copy', cause, where: 'EditorFrame.keepForLater', show: 'log-only' }); return null; });
-      if (!Array.isArray(found) || found.length === 0) return false;
+      // A copy a write failed on (a full disk) is missing edits: keeping "it" would lose them.
+      if (!Array.isArray(found) || found.length === 0 || (found as Array<{ partial?: boolean }>).some((c) => c.partial)) return false;
       replacedRef.current = true; // nothing more from this editor
       discardPending();
       markUnchanged(file.path);

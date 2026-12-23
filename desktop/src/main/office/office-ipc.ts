@@ -141,10 +141,11 @@ const errorKind = (e: unknown) => ({
 let activePruner: PruneScheduler | null = null;
 
 const PICTURE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'ico', 'tif', 'tiff', 'webp']);
-/** The editor's picture filter offers TIFF, which cannot be drawn (office-pictures.ts), so the person could pick one
- *  and get nothing. Left in PICTURE_EXTS, or picturesOnly would refuse Insert Picture altogether. */
-function withoutTiff(filters: unknown): unknown {
-  return (filters as Array<{ extensions: string[] }>).map((f) => ({ ...f, extensions: f.extensions.filter((e) => !/^tiff?$/i.test(e)) })).filter((f) => f.extensions.length > 0);
+/** The editor's picture filter offers TIFF, which cannot be drawn (office-pictures.ts), and "All files": either way
+ *  the person could pick something and get nothing. TIFF stays in PICTURE_EXTS, or picturesOnly would refuse Insert
+ *  Picture altogether. */
+function drawableOnly(filters: unknown): unknown {
+  return (filters as Array<{ extensions: string[] }>).map((f) => ({ ...f, extensions: f.extensions.filter((e) => !/^(tiff?|\*)$/i.test(e)) })).filter((f) => f.extensions.length > 0);
 }
 /** True for Insert → Picture, false for the editor's own Open. */
 function picturesOnly(raw: unknown): boolean {
@@ -349,7 +350,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     let paths: string[] | null;
     try {
       const pick = deps.pickEditorFiles ?? (await import('./office-dialogs')).pickEditorFiles;
-      paths = await pick(sender, { multiple, filters: withoutTiff(a.filters) });
+      paths = await pick(sender, { multiple, filters: drawableOnly(a.filters) });
     } catch (e) {
       // The frame sees a cancel; dialog errors can name folders.
       log('WARN', 'Office', 'editor file dialog failed', errorKind(e));

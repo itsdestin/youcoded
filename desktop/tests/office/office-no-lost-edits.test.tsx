@@ -195,6 +195,14 @@ describe('when an Office save fails', () => {
     expect(officeDocFor(FILE.path)).not.toBeNull();
   });
 
+  it('stays open when the recovery copy is missing edits', async () => {
+    const invoke = vi.fn(async (_t: string, cmd: string) => (cmd === 'recovery_candidates' ? [{ ...kept[0], partial: true }] : null));
+    await failedTab({ saveCopy: noCopy(), invoke: invoke as never });
+    fireEvent.click(await screen.findByRole('button', { name: 'Close and keep changes for later' }));
+    expect(await screen.findByText("Office couldn't keep your changes for later, so this stays open.", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(officeDocFor(FILE.path)).not.toBeNull();
+  });
+
   it('offers Report bug only when the reason is not known', async () => {
     await failedTab({ saveCopy: noCopy() });
     expect(screen.queryByRole('button', { name: 'Report bug' })).toBeNull();

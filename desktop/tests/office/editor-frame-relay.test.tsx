@@ -1157,6 +1157,18 @@ describe('a read-only document', () => {
   });
 });
 
+describe('a document that was read-only and no longer is', () => {
+  it('drops the note on the next open', async () => {
+    fakeBridge({ open: vi.fn(async () => ({ ok: true as const, token: 't1', origin: ORIGIN, readOnly: true as const })) });
+    await mountFrame();
+    await waitFor(() => expect(saveStateFor(FILE.path).note).toBe('This file is read-only. Changes can be saved as a copy.'));
+    cleanup();
+    fakeBridge();
+    await mountFrame();
+    await waitFor(() => expect(saveStateFor(FILE.path).note).toBeFalsy());
+  });
+});
+
 describe('recovered changes over a file that changed, in a file panel', () => {
   it('points to Office for Versions, which the panel does not have', async () => {
     fakeBridge({ invoke: vi.fn(async (_t: string, cmd: string) => (cmd === 'recovery_load' ? { outsideChange: true } : 'ok')) });

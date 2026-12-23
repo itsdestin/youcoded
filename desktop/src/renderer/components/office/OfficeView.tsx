@@ -10,7 +10,7 @@ import type { DocumentTab } from '../ui';
 import type { OfficeBridge, OfficeFile, OfficeKind, OfficeStatus, OfficeVersion } from '../../../shared/office-types';
 import { formatVersionTime } from '../../utils/format-time';
 import { HistoryGlyph, HomeGlyph, KIND_LABEL, OfficeKindGlyph } from './office-icons';
-import { HOME_TAB, officeCommentsPreview, cancelClose, closeDoc, finishClose, flushOffice, heldInline, markCopied, noteCloseFailedWhileHidden, openDoc, putDocBack, replaceDoc, selectTab, showVersions, tabPlace, useCopying, useOfficeTabs, useSaveState, whenDocGone } from './office-store';
+import { HOME_TAB, officeCommentsPreview, cancelClose, closeDoc, finishClose, flushOffice, flushOfficeSpellings, heldInline, markCopied, noteCloseFailedWhileHidden, openDoc, putDocBack, replaceDoc, selectTab, showVersions, tabPlace, useCopying, useOfficeTabs, useSaveState, whenDocGone } from './office-store';
 import { officeFileFor } from './office-files';
 import type { OfficeSaveState } from './office-store';
 import { OfficeSaveFailed } from './OfficeSaveFailed';
@@ -384,7 +384,7 @@ function useRowActions(onOpen: (f: OfficeFile) => void, onChanged: () => void, s
     const failed = (message: string) => setError({ message, retry: () => dup(f) });
     void (async () => {
       // Main copies what is on disk, so typing not yet autosaved goes there first (as rename does).
-      if (!(await flushOffice(f.path)).ok) { failed("Your latest changes couldn't be saved, so no copy was made."); return; }
+      if (!(await flushOfficeSpellings(f.path)).ok) { failed("Your latest changes couldn't be saved, so no copy was made."); return; }
       const r = await officeBridge()?.duplicate?.(f.path);
       if (!r) failed("Office couldn't make a copy of this file."); else if (!r.ok) failed(r.message); else onChanged();
     })().catch(() => failed("Office couldn't make a copy of this file."));

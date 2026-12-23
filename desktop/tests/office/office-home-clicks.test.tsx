@@ -148,6 +148,25 @@ describe('Make a copy of a file with unsaved typing', () => {
   });
 });
 
+describe('Make a copy of a file an editor holds under another spelling', () => {
+  it('saves that editor first', async () => {
+    const duplicate = vi.fn(async () => ({ ok: true as const, file: FILE }));
+    withOffice({ status: vi.fn(async () => ({ ...READY, recent: [FILE] })), duplicate } as Partial<OfficeBridge>);
+    let done!: () => void;
+    // A linked folder: same file, same name, another path.
+    registerFlush('/elsewhere/linked/plan.docx', () => new Promise((r) => { done = () => r({ ok: true }); }));
+    const other = vi.fn(async () => ({ ok: true as const }));
+    registerFlush('/home/you/other.docx', other);
+    render(<OfficeView />);
+    fireEvent.contextMenu(await screen.findByRole('button', { name: 'plan.docx' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Make a copy/ }));
+    expect(duplicate).not.toHaveBeenCalled();
+    await act(async () => { done(); });
+    expect(duplicate).toHaveBeenCalledTimes(1);
+    expect(other).not.toHaveBeenCalled();
+  });
+});
+
 describe('the save label of a document', () => {
   it('says nothing until the document is open, then Saved', async () => {
     withOffice({ open: vi.fn(async () => ({ ok: true as const, token: 't9', origin: 'office://t9' })), close: vi.fn(async () => {}), invoke: vi.fn(async () => null) } as Partial<OfficeBridge>);

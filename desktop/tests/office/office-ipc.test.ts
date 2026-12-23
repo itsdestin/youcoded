@@ -545,7 +545,7 @@ describe('the editor asks for a file dialog (Insert → Picture)', () => {
     const pick = withPicker(null);
     const { token } = (await call('office:open', win1, await aDocx())) as { token: string };
     await call('office:invoke', win1, token, 'open_dialog', { filters: PICS });
-    expect(pick).toHaveBeenCalledWith(win1, { multiple: false, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'ico', 'webp'] }, { name: 'All files', extensions: ['*'] }] });
+    expect(pick).toHaveBeenCalledWith(win1, { multiple: false, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'ico', 'webp'] }] });
   });
 
   it('answers null when the dialog is cancelled', async () => {
