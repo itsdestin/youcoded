@@ -553,7 +553,13 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
   );
 });
 
-export default function BrowserPanel({ sessionId, chatHidden, canAsk = true }: {
+/** One panel per chat: the typed address, its error and the live picture are that chat's, and one shared
+ *  panel carried them into the next. */
+export default function BrowserPanel(props: Parameters<typeof ChatBrowserPanel>[0]) {
+  return <ChatBrowserPanel key={props.sessionId} {...props} />;
+}
+
+function ChatBrowserPanel({ sessionId, chatHidden, canAsk = true }: {
   sessionId: string;
   /** Terminal view: no chat beside the panel to carry the browser's question. */
   chatHidden?: boolean;

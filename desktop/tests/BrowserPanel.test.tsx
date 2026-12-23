@@ -784,3 +784,22 @@ describe('shortcuts on a non-Latin layout', () => {
     expect(keyEventFor({ key: 'c', code: 'KeyI', ...ctrl })).toBe('copy');
   });
 });
+
+describe('switching chats', () => {
+  it('does not carry the failed address, its error or the picture into the next chat', async () => {
+    const b = installBrowserBridge();
+    b.bridge.open.mockResolvedValue({ ok: false, error: 'That address wasn\'t found. Check the spelling.' });
+    setBrowserState(browserState({ tabs: [] , run: 'stopped' }));
+    setBrowserState(browserState({ sessionId: 's2', tabs: [{ index: 0, title: '', url: 'about:blank', active: true, loading: false, canGoBack: false, canGoForward: false }] }));
+    const { rerender } = render(<BrowserPanel sessionId="s1" />);
+    const box = () => screen.getByRole('textbox', { name: 'Address or search' });
+    fireEvent.focus(box());
+    fireEvent.change(box(), { target: { value: 'exmaple.cmo' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    await screen.findByText('That address wasn\'t found. Check the spelling.');
+    expect(box()).toHaveValue('exmaple.cmo');
+    rerender(<BrowserPanel sessionId="s2" />);
+    expect(screen.queryByText('That address wasn\'t found. Check the spelling.')).toBeNull();
+    expect(box()).toHaveValue('');
+  });
+});
