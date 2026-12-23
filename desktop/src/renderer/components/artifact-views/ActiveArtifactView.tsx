@@ -7,6 +7,7 @@ import { plainMessage } from '../../utils/ipc-error';
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, forwardRef, useImperativeHandle, Suspense } from 'react';
 import { getViewer, getEditViewer, rendersFromBytesOnly, isTextContentViewer, isCodeEditorViewer, isCommentableBinaryViewer } from './RendererRegistry';
 import { PartialFileBanner, OlderEncodingBanner } from './PartialFileBanner';
+import { useMeasuredHeight } from '../../hooks/use-measured-height';
 import { canEditArtifact, confirmMessage, draftFileStatus, absoluteArtifactPath } from './edit-permission';
 import { FileVersionsDialog } from './FileVersionsDialog';
 import { getCapabilities } from '../../platform';
@@ -203,7 +204,7 @@ export interface ActiveArtifactViewProps {
   onContentChange: (content: string | null) => void;
   // Fires whenever editability / edit-mode changes so the host header can update.
   /** `banner`: a bar floats over the bottom of the file, so the host lifts its own floating buttons. */
-  onEditStateChange?: (s: { isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean; banner?: boolean }) => void;
+  onEditStateChange?: (s: { isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean; banner?: boolean; bannerHeight?: number }) => void;
   /** Fires when the Comments button's state changes; the host draws the
    *  button (and the floating actions, unless commentsActionsInPane). */
   onCommentsStateChange?: (s: CommentsHeaderState) => void;
@@ -818,9 +819,12 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   // Text files only. A PDF the assistant remade has a copy, offered only once the file is gone. Office files have their own history, and during
   // an edit a restore would fight the draft.
   const textFile = !office && !rendersFromBytesOnly(artifact.path) && !contentInfo?.binary;
+  // The bar over the file's foot wraps on a phone, so the host needs its real height.
+  const [barRef, barHeight] = useMeasuredHeight();
+
   useEffect(() => {
-    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: textFile && !editing && canSeeVersions(), banner: showPartialBanner || showOlderEncodingNote });
-  }, [isEditable, editing, office, textFile, showPartialBanner, showOlderEncodingNote, onEditStateChange]);
+    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: textFile && !editing && canSeeVersions(), banner: showPartialBanner || showOlderEncodingNote, bannerHeight: barHeight });
+  }, [isEditable, editing, office, textFile, showPartialBanner, showOlderEncodingNote, barHeight, onEditStateChange]);
 
   // A missing file offers its earlier versions only when there is one to bring back.
   const [canRecreate, setCanRecreate] = useState(false);
@@ -952,12 +956,13 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
           scroll away and look complete. */}
       {showPartialBanner && (
         <PartialFileBanner
+          barRef={barRef}
           sizeBytes={contentInfo!.sizeBytes!}
           onLoadFull={loadFull}
           onOpenExternally={() => openFile(absolutePath)}
         />
       )}
-      {showOlderEncodingNote && <OlderEncodingBanner />}
+      {showOlderEncodingNote && <OlderEncodingBanner barRef={barRef} />}
     </div>
     </CommentsCloseContext.Provider>
     </CommentsActionsInPaneContext.Provider>
