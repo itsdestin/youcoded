@@ -45,6 +45,9 @@ function PdfPages({ bytes, absolutePath, artifactId, findBarOpen }: { bytes: Uin
   const [current, setCurrent] = useState(1);
   const goalRef = useRef<number | null>(null);
   const sizedRef = useRef(new Set<number>());
+  // Where the last jump left the view: the number stays on the page asked for until the person scrolls, even when
+  // several short pages (slides) or the end of the file are in view.
+  const landedRef = useRef<number | null>(null);
   // Held in a ref: `scale` in the loading effect's deps would re-parse the file on every zoom.
   const docRef = useRef<any>(null);
   const [numPages, setNumPages] = useState(0);
@@ -115,6 +118,7 @@ function PdfPages({ bytes, absolutePath, artifactId, findBarOpen }: { bytes: Uin
     for (let i = 1; i <= target; i++) if (!sizedRef.current.has(i)) return;
     goalRef.current = null;
     root.scrollTop += canvases[target - 1].getBoundingClientRect().top - root.getBoundingClientRect().top - 8;
+    landedRef.current = root.scrollTop;
     setCurrent(target);
   }, []);
   const jumpTo = useCallback((page: number) => { goalRef.current = page; tryJump(); }, [tryJump]);
@@ -128,18 +132,21 @@ function PdfPages({ bytes, absolutePath, artifactId, findBarOpen }: { bytes: Uin
     return onPdfPageRequest(take);
   }, [artifactId, jumpTo]);
 
-  // The page number follows the scroll: the first page still showing below the top third.
+  // The page number follows the scroll: the first page still showing below the top third, or with half of itself on
+  // screen when pages are shorter than that.
   const onScroll = useCallback(() => {
     const root = rootRef.current;
     if (!root) return;
+    if (landedRef.current !== null && Math.abs(root.scrollTop - landedRef.current) < 2) return;
+    landedRef.current = null;
     const canvases = root.querySelectorAll('canvas');
     const box = root.getBoundingClientRect();
-    const line = box.top + box.height / 3;
     let lo = 0;
     let hi = canvases.length - 1;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (canvases[mid].getBoundingClientRect().bottom > line) hi = mid;
+      const r = canvases[mid].getBoundingClientRect();
+      if (r.bottom - box.top > Math.min(box.height / 3, r.height / 2)) hi = mid;
       else lo = mid + 1;
     }
     const atEnd = root.scrollTop > 0 && root.scrollTop + root.clientHeight >= root.scrollHeight - 2;

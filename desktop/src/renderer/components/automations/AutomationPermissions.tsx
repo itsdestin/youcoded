@@ -23,7 +23,7 @@ export type AddStep = null | 'folder-read' | 'folder-change' | 'command' | 'site
 type Step = Exclude<AddStep, null>;
 
 /** Said on both screens where permissions are read, before anyone turns a job on that expects them. */
-export const NO_CONNECTED_SERVICES = 'Automations can’t search the web, or use connected services such as calendar or email, yet. They can only open websites you list.';
+export const NO_CONNECTED_SERVICES = 'Automations can’t search the web, or use connected services such as calendar or email, yet. They open only websites you allow.';
 
 type Draft = { id?: string; label: string; exact: string };
 const EMPTY: Draft = { label: '', exact: '' };

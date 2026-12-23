@@ -27,13 +27,23 @@ describe('paths with spaces under the chat folder', () => {
   const found = (text: string) => detectFilepaths(text, root).map((m) => m.path);
   it('takes the whole path mid-sentence', () => {
     expect(found(`I read ${root}/Chen2018.pdf today.`)).toEqual([`${root}/Chen2018.pdf`]);
-    expect(found(`${root}/Old papers/Alvarez 2019.pdf, then ${root}/b.md`)).toEqual([`${root}/Old papers/Alvarez 2019.pdf`, `${root}/b.md`]);
+    expect(found(`${root}/Old Papers/Alvarez 2019 (2).pdf, then ${root}/b.md`)).toEqual([`${root}/Old Papers/Alvarez 2019 (2).pdf`, `${root}/b.md`]);
   });
   it('does not run on past the folder into the sentence', () => {
     expect(found(`${root}/ has the file Chen2018.pdf in it`)).toEqual([]);
     expect(found(`see ${root}/Chen2018.pdf and notes/other.md`)).toEqual([`${root}/Chen2018.pdf`, 'notes/other.md']);
   });
+  it('does not swallow a sentence that names the folder and then a file', () => {
+    for (const text of [`I saved it to ${root}/src and updated package.json.`, `Look in ${root}/docs for the plan, then edit main.ts`,
+      `${root}/Downloads has your file report.pdf today`, `It is in ${root}/docs, README.md says so`, `${root}/docs (README.md) explains`,
+      `Done in ${root}/src. Then run app.py`]) {
+      expect(found(text).filter((p) => p.includes(' ') && p.length > root.length + 1 && p.slice(root.length + 1).includes(' ')), text).toEqual([]);
+    }
+  });
+  it('does not start in the middle of a longer path', () => {
+    expect(detectFilepaths('see /mnt/w/My Docs/a.txt', '/w/My Docs').map((m) => m.path)).not.toContain('/w/My Docs/a.txt');
+  });
   it('works with Windows separators', () => {
-    expect(detectFilepaths('open C:\\My Work\\a b.txt now', 'C:\\My Work').map((m) => m.path)).toEqual(['C:\\My Work\\a b.txt']);
+    expect(detectFilepaths('open C:\\My Work\\A B.txt now', 'C:\\My Work').map((m) => m.path)).toEqual(['C:\\My Work\\A B.txt']);
   });
 });

@@ -63,11 +63,14 @@ export interface FilepathMatch {
   end: number;
 }
 
-// A path INSIDE the chat's folder may carry spaces mid-sentence: the folder marks where it starts, so it is not
-// ambiguous there. A name never starts or ends with a space; the lazy quantifiers stop at the first ".ext".
-const WORDS = String.raw`[^\s\\/<>"|*?\x60:]+(?: +[^\s\\/<>"|*?\x60:]+)*?`;
+// A path INSIDE the chat's folder may carry spaces mid-sentence: the folder marks where it starts. Where it ENDS is
+// still a guess, so a space only continues a name into a capital, a digit or "(2)", and never after punctuation:
+// "…/src and updated package.json" is a folder and a sentence, not one file.
+const WORD = String.raw`[^\s\\/<>"|*?\x60:]+`;
+const WORDS = String.raw`${WORD}(?:(?<![.,;!?]) +(?=[\p{Lu}\p{N}_&-]|\(\d+\))${WORD})*?`;
 const UNDER_ROOT_RE = new RegExp(
   String.raw`^(?:${WORDS}[\\/])*?${WORDS}\.(?=[a-zA-Z0-9]{0,7}[a-zA-Z])([a-zA-Z0-9]{1,8})(?=$|[\s\)\]\},'"\x60<:;]|[.!?](?:\s|$))`,
+  'u',
 );
 // One path's worth of text, so a long line cannot make the match backtrack far.
 const PATH_MAX_CHARS = 400;
@@ -80,6 +83,8 @@ function pathsUnderRoot(text: string, root: string): FilepathMatch[] {
   const out: FilepathMatch[] = [];
   for (let at = flat.indexOf(needle); at !== -1; at = flat.indexOf(needle, at + 1)) {
     if (out.length > 0 && at < out[out.length - 1].end) continue;
+    // Not the middle of a longer path ("/mnt/backup/home/me/…").
+    if (at > 0 && !/[\s([{,'"`>]/.test(text[at - 1])) continue;
     const from = at + needle.length;
     const m = UNDER_ROOT_RE.exec(text.slice(from, from + PATH_MAX_CHARS));
     if (!m || !looksLikeExtension(m[1])) continue;

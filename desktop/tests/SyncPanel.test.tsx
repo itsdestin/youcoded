@@ -794,5 +794,7 @@ describe('Set up sync on the "No sync configured" card', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Set up sync' }));
     await waitFor(() => expect(enable).toHaveBeenCalledWith(true));
     expect(screen.queryByText('Add a backup')).toBeNull();
+    // The stored warning lags the switch; it must not stay on screen saying sync is not set up.
+    await waitFor(() => expect(screen.queryByText('No sync configured')).toBeNull());
   });
 });
