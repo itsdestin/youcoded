@@ -3,6 +3,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { scanProjectSkills, scanSkills } from '../../skill-scanner';
+import { hostOs } from '../../headless/host-bridge';
+import { PAGES_PLUGIN_ID } from '../../../shared/bundled-plugins';
 import type { SkillEntry } from '../../../shared/types';
 
 interface LoadedSkill {
@@ -60,10 +62,12 @@ function stripFrontmatter(raw: string): string {
 
 export function createSkillCatalog(entries?: SkillEntry[], projectCwd?: string): SkillCatalog {
   // Project skills win only in this catalog; the global scanner has no cwd.
-  const discovered = entries ?? [
+  const discovered = (entries ?? [
     ...(projectCwd ? scanProjectSkills(projectCwd) : []),
     ...scanSkills(),
-  ].filter((entry, index, all) => all.findIndex((other) => other.id === entry.id) === index);
+  ].filter((entry, index, all) => all.findIndex((other) => other.id === entry.id) === index))
+    // A page builder installed by an earlier iPhone build is not offered either (bundled-plugins.ts).
+    .filter((entry) => !(hostOs() === 'ios' && entry.pluginName === PAGES_PLUGIN_ID));
   const byId = new Map(discovered.map((e) => [e.id, e]));
   return {
     list: () => discovered.map((e) => ({ id: e.id, description: e.description })),

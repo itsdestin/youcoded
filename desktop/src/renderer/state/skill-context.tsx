@@ -1,12 +1,10 @@
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
 import { pagesOffered } from '../components/pages/pages-offered';
+import { PAGES_PLUGIN_ID } from '../../shared/bundled-plugins';
 
 import type { SkillEntry, ChipConfig, CommandEntry } from '../../shared/types';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { plainMessage } from '../utils/ipc-error';
-
-/** The bundled plugin behind /page-builder (shared/bundled-plugins.ts). */
-const PAGES_PLUGIN_ID = 'wecoded-pages-plugin';
 
 interface SkillState {
   installed: SkillEntry[];

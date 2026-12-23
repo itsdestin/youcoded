@@ -237,6 +237,7 @@ describe('SettingsPanel — the Android app\'s saved computers', () => {
     render(<ConnectToDesktopButton />);
     fireEvent.click(await screen.findByText('1 saved device'));
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove computer' }));
     expect(await screen.findByText("Couldn't remove Desk: The phone did not answer.")).toBeTruthy();
     expect(screen.getByText('Desk')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));

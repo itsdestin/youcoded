@@ -74,6 +74,9 @@ export class TtsService {
   }
   private installedCache = new Map<BasicLang, { at: number; installed: boolean }>();
 
+  /** A window that asked for the status mid-download hears how it goes too, or its percentage stands still. */
+  watch(windowId: number): void { for (const x of this.downloads.values()) x.waiting.add(windowId); }
+
   /** A second press joins the running download. */
   download(windowId: number, lang: BasicLang = 'en'): Promise<{ ok: boolean; error?: string }> {
     // Every window that asked gets the same progress.

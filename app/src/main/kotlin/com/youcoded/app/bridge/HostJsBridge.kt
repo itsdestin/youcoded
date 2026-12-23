@@ -108,10 +108,10 @@ class HostJsBridge(
                 ui.pickFiles { uris ->
                     io.launch {
                         // Clear old copies first; then each file succeeds or fails alone, and every one left out is named.
-                        AttachmentStore.sweep(java.io.File(context.filesDir, "tmp/attachments"))
+                        AttachmentStore.sweep(attachmentRoot(context))
                         // WHY: copyAll turns any provider failure into a refusal, so the app never crashes
                         // here and the reply below is always sent.
-                        val result = AttachmentStore.copyAll(uris) { copyForBackend(it) }
+                        val result = AttachmentStore.copyAll(uris) { copyContentToAttachment(context, it).path }
                         val paths = JSONArray(result.paths)
                         val refused = result.refused
                         if (refused.isNotEmpty()) main.post {
@@ -126,6 +126,15 @@ class HostJsBridge(
                 ui.saveTextFile(p.optString("name", "Chat.md"), p.optString("text")) { saved, error ->
                     if (error != null) reply(id, null, error) else reply(id, JSONObject().put("saved", saved))
                 }
+            }
+            // What another app shared (ShareActivity), once. `url` lets a page connected to a computer read the bytes.
+            "android:take-shared" -> {
+                val taken = ShareInbox.take()
+                if (taken == null) { reply(id, null); return }
+                val (item, ids) = taken
+                val files = JSONArray()
+                item.files.forEachIndexed { i, f -> files.put(JSONObject().put("path", f.path).put("name", f.name).put("url", "/shared/${ids[i]}")) }
+                reply(id, JSONObject().put("text", item.text).put("files", files).put("refused", JSONArray(item.refused)))
             }
             // A tapped "needs you" alert: the page asks once for the session to open (and the phone forgets it).
             "android:take-pending-session" -> {
@@ -185,6 +194,9 @@ class HostJsBridge(
         push("system:open-session", JSONObject())
     }
 
+    /** Something was shared into the app while the page is up; it asks for it. A page not loaded yet asks by itself. */
+    fun shareArrived() = push("system:share", JSONObject())
+
     /** A hardware back press, for the page's overlay stack. */
     fun pressBack() = push("system:back", JSONObject())
 
@@ -196,34 +208,6 @@ class HostJsBridge(
         micDenied && context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED ->
             JSONObject().put("state", "unavailable").put("reason", "Microphone permission was not granted.")
         else -> JSONObject().put("state", "ready").put("engine", "your phone's speech recognition")
-    }
-
-    /**
-     * Copies a content:// pick to a file the backend can open. Throws with a sentence to show: returning
-     * nothing would look like a cancel.
-     */
-    private fun copyForBackend(uri: android.net.Uri): String {
-        val resolver = context.contentResolver
-        // WHY runCatching: the lookup throws when the file's app withdrew access; falling back to the link's own name
-        // lets the existing "could not open/copy <name>" sentences below name the file instead of crashing.
-        val displayName = runCatching {
-            resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst()) it.getString(0) else null
-            }
-        }.getOrNull() ?: uri.lastPathSegment ?: "attachment"
-        // AttachmentStore.safeName keeps non-Latin letters and drops unsafe characters.
-        val name = AttachmentStore.safeName(displayName)
-        val root = java.io.File(context.filesDir, "tmp/attachments")
-        val input = runCatching { resolver.openInputStream(uri) }.getOrNull()
-            ?: throw AttachmentStore.Refused("The phone could not open $name, so it was not attached.")
-        return try {
-            AttachmentStore.save(root, name, input).path
-        } catch (e: AttachmentStore.Refused) {
-            throw e
-        } catch (e: Exception) {
-            // The cause is unknown here (storage full, the file's app withdrew access…), so the sentence does not guess.
-            throw AttachmentStore.Refused("The phone could not copy $name, so it was not attached.")
-        }
     }
 
     private fun readDevices(): JSONArray =
@@ -261,7 +245,7 @@ class HostJsBridge(
             "android:get-about", "android:get-paired-devices",
             "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files", "android:save-text-file",
             "android:tailscale-status", "android:open-tailscale",
-            "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",
+            "android:take-pending-session", "android:take-shared", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",
             "speech:status", "speech:speak", "speech:stop",
         )
     }

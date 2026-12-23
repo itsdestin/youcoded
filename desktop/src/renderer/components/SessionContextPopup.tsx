@@ -78,6 +78,7 @@ const TOOL_BLURBS: Record<string, string> = {
   Task: 'Hands a piece of work to a helper that works on its own.',
   Skill: 'Loads a set of step-by-step instructions you have installed.',
   AskUserQuestion: 'Stops and asks you a question when it needs a decision.',
+  ExitPlanMode: 'Shows you its plan to approve before it changes anything.',
 };
 
 // Built-in tools only: an add-on's tools are listed by name under the add-on's own row.

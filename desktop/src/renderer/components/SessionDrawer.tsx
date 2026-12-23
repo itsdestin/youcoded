@@ -2,6 +2,7 @@
 // file takes the full panel width and a collapsible, pinnable list narrows it. The per-file top bar offers
 // click-to-rename, copy, download and fullscreen.
 import { announceFailed } from '../utils/announce';
+import { openFile } from '../utils/open-file';
 import { isUnsupportedHere } from '../utils/ipc-error';
 import { copyText } from './context-menu/clipboard';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -30,6 +31,8 @@ import { runGuardedDiscard } from './git/discard-guard';
 import { fileTypeGroup } from '../../shared/artifacts/categorization';
 import type { FileTypeGroup } from '../../shared/artifacts/categorization';
 import { getCapabilities, isRemoteMode } from '../platform';
+import { useFileVersionsScreen } from './artifact-views/use-file-versions-screen';
+import { HistoryGlyph } from './office/office-icons';
 import { downloadFile } from './artifact-views/download-file';
 import { formatRelativeTime } from '../utils/format-time';
 import { Button, CloseButton, Dialog, EmptyState, ErrorState, FieldError, Pill, SearchFilterPill, SectionLabel, Tooltip } from './ui';
@@ -69,7 +72,9 @@ function renameErrorCopy(code: unknown): string {
     // fix a bad stored path, so this needs its own message (error-message
     // standards: accurate, not a guess that sends the user down a dead end).
     case 'no-path': return 'This file’s saved location is invalid, so it can’t be renamed.';
-    default: return 'Couldn’t rename the file. Try a different name.';
+    case 'protected-path': return 'This file is protected, so it can’t be renamed here.';
+    case 'permission-denied': return 'This computer didn’t allow the rename. The file or folder may be read-only.';
+    default: return 'Couldn’t rename the file.';
   }
 }
 
@@ -256,7 +261,9 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     setListError(null);
     window.claude.artifacts?.listSession?.(sessionId, projectRoot)
       .then((r: any) => {
-        if (cancelled || !r?.ok || !Array.isArray(r.artifacts)) return;
+        if (cancelled) return;
+        if (r && r.ok === false) { setListError(typeof r.error === 'string' ? r.error : ''); return; }
+        if (!r?.ok || !Array.isArray(r.artifacts)) return;
         dispatch({ type: 'SESSION_ARTIFACTS_LOADED', sessionId, artifacts: r.artifacts });
       })
       .catch((err: any) => {
@@ -328,8 +335,9 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // Edit control is owned by ActiveArtifactView; the header drives it through
   // this ref + mirrors its state so the toolbar can swap pencil ↔ save/cancel.
   const editRef = useRef<ActiveArtifactHandle>(null);
+  useFileVersionsScreen(editRef, (id) => dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: id }));
   useOfficeEditScreen(editRef, (id) => dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: id }), allArtifacts.map((a) => a.id));
-  const [editState, setEditState] = useState<{ isEditable: boolean; editing: boolean; autosaves?: boolean }>({ isEditable: false, editing: false });
+  const [editState, setEditState] = useState<{ isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean }>({ isEditable: false, editing: false });
   const [commentsState, setCommentsState] = useState<CommentsHeaderState>({ available: false, active: false, count: 0, paneVisible: false, actionsRight: 8, actionsWidth: 240, paneLeft: 256, actionsBottom: 36 });
   // Entering Comments mode folds the file list away however it was entered
   // (the Comments button, clicking a highlight, a sent pill) — the floating
@@ -416,6 +424,12 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
       setRenameError(null);
       return;
     }
+    // A file with no record changes id when renamed, which would strand unsaved typing.
+    if ((active as any).discovered && editRef.current?.dirty) {
+      setRenameError('Save or cancel your changes first.');
+      renameActiveRef.current = true;
+      return;
+    }
     let res: any;
     try { res = await window.claude.artifacts.rename(projectRoot, active.id, next); }
     catch (e) { // WHY: "not available here" (phone/remote; the shim says so itself) is not a failed rename: close quietly. Any other rejection is.
@@ -423,6 +437,10 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     if (res?.ok) {
       setRenaming(false);
       setRenameError(null);
+      // No record holds a file opened from a chat link: move the one on screen to its new path.
+      if ((active as any).discovered && res.newPath) {
+        dispatch({ type: 'SESSION_ARTIFACT_UPSERTED', sessionId, artifact: { ...active, id: res.newPath, path: res.newPath }, replaces: active.id });
+      }
       // Re-list from the (now-updated) sidecar so the header + list show the new name.
       const r = await window.claude.artifacts.listSession(sessionId, projectRoot);
       if (r?.ok && Array.isArray(r.artifacts)) {
@@ -471,8 +489,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // the right action for formats the in-app viewer can't fully render. Desktop
   // only (shell.openPath); the button is gated on canOpenInOs like Reveal.
   const handleOpenExternal = useCallback(() => {
-    // shell.openPath answers with the OS's error text when it fails ('' on success); a rejection is a failure too.
-    if (absolutePath) void Promise.resolve(window.claude.shell?.openPath?.(absolutePath)).then((err) => { if (typeof err === 'string' && err) announceFailed('open the file', err); }, (e) => announceFailed('open the file', e));
+    if (absolutePath) openFile(absolutePath);
   }, [absolutePath]);
 
   // A phone cannot reveal or open a file on another computer, so it gets Download. The project and record go
@@ -545,13 +562,13 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     };
   }, [listOpen]);
 
-  // Ctrl/Cmd+F opens find-in-document — but only when the pointer is over the
+  // Ctrl/Cmd+F opens find-in-document — but only when the pointer or the keyboard is in the
   // drawer, so it doesn't hijack Ctrl+F while the user is working in the chat.
   useEffect(() => {
     if (!drawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
-        if (active && asideRef.current?.matches(':hover')) {
+        if (active && (asideRef.current?.matches(':hover') || asideRef.current?.contains(document.activeElement))) {
           e.preventDefault();
           // CodeMirror viewers get CM6's own search panel — ContentFindBar
           // walks rendered DOM text and CM6 virtualizes, so it would silently
@@ -870,7 +887,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   const fileName = active ? (active.path.split('/').pop() ?? active.path) : '';
 
   return (
-    <aside ref={asideRef} className={asideClass}>
+    <aside ref={asideRef} className={asideClass} data-find-owner={active ? '' : undefined}>
       <ScreenMark name="chat/files" />
       {resizeHandle}
       {unsavedDialog}
@@ -916,7 +933,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                 onChange={(e) => { setRenameDraft(e.target.value); if (renameError) setRenameError(null); }}
                 onBlur={() => commitRename(false)}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); commitRename(true); } }}
-                className="bg-canvas text-fg text-sm-tight font-semibold px-2 py-1 w-[150px] outline-none"
+                className="bg-canvas text-fg text-sm-tight font-semibold px-2 py-1 w-37.5 outline-none"
               />
               <span className="text-xs text-fg-muted font-mono px-2">{extOf(fileName)}</span>
             </span>
@@ -1014,6 +1031,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
             onOpenExternal={handleOpenExternal}
           />
         )}
+        {active && editState.versions && <IconBtn title="Earlier versions" glyph={<HistoryGlyph className="w-4 h-4" />} onClick={() => editRef.current?.openVersions()} />}
         {active && isRemoteMode() && <IconBtn name="download" title="Download" onClick={handleDownload} />}
         {active && <IconBtn name={copiedPath ? 'check' : 'copypath'} title={copiedPath ? 'Copied' : 'Copy path'} onClick={handleCopyPath} />}
         {active && canOpenInOs && <IconBtn title="Reveal in folder" glyph={<RevealFolderIc />} onClick={handleReveal} />}
