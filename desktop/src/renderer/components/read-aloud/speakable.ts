@@ -4,12 +4,12 @@
 import type { BasicLang } from '../../../shared/tts-types';
 
 /** The two spoken notes in each language: an English note in a Spanish voice is unintelligible. */
-export const CODE_NOTE = 'Code skipped.', TABLE_NOTE = 'Table skipped.';
-const NOTES: Record<BasicLang, [string, string]> = {
-  en: [CODE_NOTE, TABLE_NOTE], es: ['Código omitido.', 'Tabla omitida.'], fr: ['Code ignoré.', 'Tableau ignoré.'], de: ['Code übersprungen.', 'Tabelle übersprungen.'],
-  it: ['Codice saltato.', 'Tabella saltata.'], pt: ['Código omitido.', 'Tabela omitida.'], ru: ['Код пропущен.', 'Таблица пропущена.'], hi: ['कोड छोड़ा गया।', 'तालिका छोड़ी गई।'],
+export const CODE_NOTE = 'Code skipped.', TABLE_NOTE = 'Table skipped.', FORMULA_NOTE = 'Formula skipped.';
+const NOTES: Record<BasicLang, [string, string, string]> = {
+  en: [CODE_NOTE, TABLE_NOTE, FORMULA_NOTE], es: ['Código omitido.', 'Tabla omitida.', 'Fórmula omitida.'], fr: ['Code ignoré.', 'Tableau ignoré.', 'Formule ignorée.'], de: ['Code übersprungen.', 'Tabelle übersprungen.', 'Formel übersprungen.'],
+  it: ['Codice saltato.', 'Tabella saltata.', 'Formula saltata.'], pt: ['Código omitido.', 'Tabela omitida.', 'Fórmula omitida.'], ru: ['Код пропущен.', 'Таблица пропущена.', 'Формула пропущена.'], hi: ['कोड छोड़ा गया।', 'तालिका छोड़ी गई।', 'सूत्र छोड़ा गया।'],
 };
-export function notesIn(lang: BasicLang, sentences: string[]): string[] { return sentences.map((s) => (s === CODE_NOTE ? NOTES[lang][0] : s === TABLE_NOTE ? NOTES[lang][1] : s)); }
+export function notesIn(lang: BasicLang, sentences: string[]): string[] { return sentences.map((s) => (s === CODE_NOTE ? NOTES[lang][0] : s === TABLE_NOTE ? NOTES[lang][1] : s === FORMULA_NOTE ? NOTES[lang][2] : s)); }
 
 const BLOCKS = new Set(['P', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'DIV', 'BLOCKQUOTE', 'UL', 'OL', 'BR', 'TR']);
 
@@ -24,6 +24,8 @@ export function speakableFromElement(el: HTMLElement): string {
     if (e.hasAttribute('data-no-read') || e.tagName === 'SCRIPT' || e.tagName === 'STYLE' || e.tagName === 'BUTTON') return;
     if (e.tagName === 'PRE') { out.push(`\n${CODE_NOTE}\n`); return; }
     if (e.tagName === 'TABLE') { out.push(`\n${TABLE_NOTE}\n`); return; }
+    // A typeset formula would be read glyph by glyph. A short one inside a sentence is just named.
+    if (e.hasAttribute('data-math')) { out.push(e.getAttribute('data-math') === 'display' ? `\n${FORMULA_NOTE}\n` : 'formula'); return; }
     e.childNodes.forEach(walk);
     if (BLOCKS.has(e.tagName)) out.push('\n');
   };

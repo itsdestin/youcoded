@@ -3,10 +3,12 @@ import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { useVoiceInput } from '../../hooks/useVoiceInput';
 
 /** Dictation into the draft, and the hold-Space walkie-talkie that drives it. The draft stays the one source of truth. */
-export function useComposerVoice({ setText, textRef, inputRef }: {
+export function useComposerVoice({ setText, textRef, inputRef, recordingRef }: {
   setText: (update: React.SetStateAction<string>) => void;
   textRef: React.RefObject<string>;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  /** True while a recording holds the microphone. A ref: the recorder is set up after this hook. */
+  recordingRef?: React.RefObject<boolean>;
 }) {
   // Voice prompting. The draft stays the one source of truth: `text` holds typed plus SETTLED words; `voiceTail`
   // is the engine's newest few, still liable to change, drawn grey in the mirror and appended to the textarea
@@ -116,7 +118,7 @@ export function useComposerVoice({ setText, textRef, inputRef }: {
     // repeating itself — swallowed WITHOUT asking the event whether
     // it is a repeat, which is the question that made this a gamble.
     if (spaceHoldTimer.current !== null) { e.preventDefault(); return true; }
-    if (voiceCanStart) {
+    if (voiceCanStart && !recordingRef?.current) {
       // Type nothing yet. Either the hold matures and this was never
       // meant to be a space, or it does not and the space goes in
       // below — in the right place, exactly once.

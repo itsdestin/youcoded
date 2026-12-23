@@ -25,6 +25,12 @@ export interface FirstRunState {
   authMode: 'none' | 'oauth' | 'apikey' | 'chatgpt' | 'openrouter' | 'antigravity' | 'local';
   /** Whether auth completed successfully */
   authComplete: boolean;
+  /** Git would not install and the person went on without it: no later run of this setup tries again. */
+  gitSkipped?: boolean;
+  /** Setup reopened on a finished install (its sign-in stopped working): no new-user tour afterwards. */
+  reopened?: boolean;
+  /** What is known to have stopped setup, for the card's headline. */
+  stopReason?: 'offline' | 'disk';
   /** The provider setup finished on ('local', a model app's or API key's provider id); becomes the new-session default. */
   setupProvider?: string;
   /** iPhone: progress of Claude Code's first install in the box. `ratio` 0-1 is measured only while downloading. */
@@ -49,8 +55,13 @@ export type NativeKeyService = 'anthropic' | 'openai' | 'google' | 'openrouter';
 
 /** What the band above the message box shows about the download setup finished on. */
 export interface SetupDownloadStatus {
-  state: 'downloading' | 'stopped' | 'done';
+  /** 'finishing': the model is here, the runner is still installing. */
+  state: 'downloading' | 'finishing' | 'stopped' | 'done';
   modelLabel: string;
   percent: number;
   minutesLeft: number | null;
+  /** Why it stopped, when this launch saw it happen. */
+  problem?: string;
+  /** The model is downloaded; the runner is what failed. */
+  runnerFailed?: boolean;
 }

@@ -9,6 +9,7 @@ import { getSecretStorage } from '../src/main/providers/secret-storage';
 import { ProviderRegistry } from '../src/main/providers/provider-registry';
 import { OpenRouterHealth } from '../src/main/providers/openrouter-health';
 import { ModelCatalog } from '../src/main/providers/model-catalog';
+import { classifyFailure } from '../src/main/providers/provider-failure';
 import { openRouterCostExtractor, compatibleCacheExtractor } from '../src/main/harness/pricing';
 import type { LocalEngineHook } from '../src/main/engine/engine-manager';
 import type { ChatGptAuth } from '../src/main/providers/chatgpt-auth';
@@ -137,7 +138,7 @@ describe('ProviderRegistry', () => {
     await expect(reg.languageModel({ providerId: 'local', modelId: 'x' }))
       .rejects.toThrow(/not available yet/i);
     await expect(reg.languageModel({ providerId: 'ghost', modelId: 'x' }))
-      .rejects.toThrow(/not configured/i);
+      .rejects.toThrow(/no longer set up/i);
   });
 
   it('languageModel() returns an AI SDK handle for a keyed openrouter binding', async () => {
@@ -188,6 +189,16 @@ describe('ProviderRegistry', () => {
     await reg.setKey('openrouter', 'sk-2');
     const ref2 = (await reg.list()).find((p) => p.id === 'openrouter')!.secretRef;
     expect(ref2).toBe(ref1);
+  });
+
+  // A plain Error read as 'unknown': Report bug and a Try again that could only fail again, no way to settings.
+  it('languageModel() marks a missing key, a removed and a switched-off provider as an account problem', async () => {
+    const sorted = async (providerId: string) => classifyFailure(await reg.languageModel({ providerId, modelId: 'x' }).catch((e) => e));
+    const notSetUp = { kind: 'account', code: 'not-set-up' };
+    expect(await sorted('openrouter')).toEqual(notSetUp);
+    expect(await sorted('ghost')).toEqual(notSetUp);
+    await reg.upsert({ id: 'off', type: 'openai-compatible', label: 'Off', enabled: false, baseUrl: 'http://127.0.0.1:1/v1' } as any);
+    expect(await sorted('off')).toEqual(notSetUp);
   });
 
   it('languageModel() throws when the provider is disabled', async () => {
@@ -812,6 +823,38 @@ describe('saved key checks for direct keys and custom endpoints', () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
     expect(await reg.testConnection(id)).toMatchObject({ ok: false, verdict: 'unchecked' });
     expect((await reg.list()).find((p) => p.id === id)!.health?.verdict).toBe('verified');
+  });
+  it('a direct provider checks the key it is handed, before anything is saved', async () => {
+    const id = await reg.upsert({ type: 'openai', label: 'OpenAI', enabled: true });
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{}', { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await reg.testConnection(id, ' sk-typed ')).toMatchObject({ ok: false, verdict: 'rejected' });
+    expect(fetchMock.mock.calls[0][1]?.headers).toMatchObject({ Authorization: 'Bearer sk-typed' });
+    expect((await reg.list()).find((p) => p.id === id)!.health).toBeUndefined();
+  });
+  it('a lost connection reads as nothing answering, not as "fetch failed"', async () => {
+    const id = await reg.upsert({ type: 'anthropic', label: 'Anthropic', enabled: true });
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
+    const r = await reg.testConnection(id, 'sk-ant-x');
+    expect(r).toMatchObject({ ok: false, verdict: 'unchecked', message: "Couldn't reach Anthropic. Check your internet connection." });
+  });
+  it('a key that cannot be sent is refused, not mistaken for being offline', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    for (const type of ['anthropic', 'openai', 'openrouter'] as const) {
+      const id = type === 'openrouter' ? 'openrouter' : await reg.upsert({ type, label: type, enabled: true });
+      for (const key of ['sk-abc…wxyz', 'sk-abc\ndef']) {
+        expect(await reg.testConnection(id, key)).toMatchObject({ ok: false, verdict: 'rejected' });
+      }
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('a typed key is only "unchecked" when the request got no answer', async () => {
+    const id = await reg.upsert({ type: 'anthropic', label: 'Anthropic', enabled: true });
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('invalid header value'); }));
+    const r = await reg.testConnection(id, 'sk-ant-x');
+    expect(r.ok).toBe(false);
+    expect(r.verdict).toBeUndefined();
   });
   it('a new key forgets the old key’s verdict', async () => {
     const id = await reg.upsert({ type: 'anthropic', label: 'Anthropic', enabled: true });

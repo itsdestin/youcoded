@@ -4,7 +4,7 @@
 // keeps the provider's own words.
 
 /** What the card offers, in display order (Try again last, at the right). */
-export type ErrorCardAction = 'open-settings' | 'add-credit' | 'billing' | 'switch-model' | 'summarise' | 'report-bug' | 'try-again';
+export type ErrorCardAction = 'open-settings' | 'add-credit' | 'billing' | 'switch-model' | 'summarise' | 'report-bug' | 'restart-engine' | 'try-again';
 
 export interface ErrorCardCopy {
   /** The one sentence on the card. */
@@ -25,6 +25,11 @@ export function providerName(providerType: string | null | undefined): string {
     case 'local-engine': return 'The local model';
     default: return 'The provider';
   }
+}
+
+/** The built-in engine, or Ollama / LM Studio / another server on this computer or network. */
+function localDown(providerType: string | null | undefined): string {
+  return providerType === 'local-engine' ? "The local model isn't answering" : "The local model server isn't answering";
 }
 
 /** The provider's billing page, or null (the card then offers Settings). */
@@ -51,10 +56,22 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
   const yours = who === 'The provider' ? 'Your provider' : `Your ${who}`;
   const words = message.trim();
   const plain = (line: string, actions: ErrorCardAction[]): ErrorCardCopy => ({ line, details: words && words !== line ? words : null, actions });
+  // Main's first line says when to come back; the provider's words follow it.
+  if (code === 'long-wait') {
+    const [line, ...rest] = words.split('\n');
+    return { line, details: rest.join('\n') || null, actions: ['switch-model', 'try-again'] };
+  }
+  // Why it crashed or would not start is unknown, so Report bug stays.
+  if (code === 'engine-stopped') return plain('The local engine keeps crashing.', ['switch-model', 'report-bug', 'restart-engine']);
+  if (code === 'engine-start') return plain("The local engine couldn't start.", ['switch-model', 'report-bug', 'restart-engine']);
+  if (code === 'no-answer') return plain(`${who} didn't answer. The app tried twice.`, ['switch-model', 'try-again']);
   switch (kind) {
     case 'temporary': {
       if (code === 'load-busy') return plain("The local engine wasn't ready. The app tried again.", ['switch-model', 'try-again']);
-      const line = code === 'overloaded' ? `${who} is overloaded right now.`
+      // Retried only twice, so no "about a minute".
+      if (code === 'unfinished') return plain(`${who} didn't finish answering. The app tried again.`, ['switch-model', 'try-again']);
+      const line = code === 'local-unreachable' ? `${localDown(providerType)}.`
+        : code === 'overloaded' ? `${who} is overloaded right now.`
         : code === 'rate-limited' ? `${who} is limiting how fast requests can be sent right now.`
         : code === 'network' ? `Couldn't reach ${whoMid}. Check your internet connection.`
         : code === 'provider-timeout' || code === 'upstream-error' ? `${who} didn't finish answering.`
@@ -63,6 +80,8 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
       return plain(`${line} The app tried again for about a minute.`, ['switch-model', 'try-again']);
     }
     case 'account': {
+      // No key, switched off or removed: main's own sentence already says which.
+      if (code === 'not-set-up') return plain(words || `${who} isn't set up.`, ['switch-model', 'open-settings']);
       if (code === 'key-rejected') return plain(`${who} didn't accept your API key.`, ['open-settings']);
       // ChatGPT has no key, and a 403 with no reason may be a firewall: say only that it refused.
       if (code === 'no-access' && providerType === 'chatgpt') return plain(`${who} refused this request.`, ['switch-model', 'try-again']);
@@ -104,7 +123,8 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
 /** The thinking line while waiting to retry, naming the reason. */
 export function retryWaitLine(code: string | null | undefined, providerType: string | null | undefined, secondsLeft: number): string | null {
   const who = providerName(providerType);
-  const reason = code === 'overloaded' ? `${who} is overloaded`
+  const reason = code === 'local-unreachable' ? localDown(providerType)
+    : code === 'overloaded' ? `${who} is overloaded`
     : code === 'rate-limited' ? `${who} is limiting requests`
     : code === 'network' ? `Can't reach ${who === 'The provider' ? 'the provider' : who}`
     : code ? `${who} had a problem` : null;

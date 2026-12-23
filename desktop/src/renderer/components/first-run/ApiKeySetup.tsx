@@ -8,7 +8,7 @@ const PILL = 'px-6 py-3 rounded-full font-semibold text-base w-full';
 
 export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit: (key: string, service: KeyService) => void | Promise<void> }) {
   const [apiKey, setApiKey] = useState('');
-  // The check takes up to ~10 s. Back is held too, or a late success jumps into the app from another page.
+  // The check takes up to ~10 s; without this people press again. Back stays usable: it drops the check.
   const [checking, setChecking] = useState(false);
   // The key prefix names the service; ask only when it cannot.
   const [pickedService, setPickedService] = useState<KeyService>('openai');
@@ -61,7 +61,7 @@ export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit
         <Button variant="secondary" onClick={() => void submit()} disabled={!keyService || checking} className={PILL}>
           {checking ? 'Checking…' : 'Verify & Continue'}
         </Button>
-        <Button variant="secondary" onClick={onBack} disabled={checking} className={PILL}>
+        <Button variant="secondary" onClick={onBack} className={PILL}>
           Back to sign-in
         </Button>
       </div>

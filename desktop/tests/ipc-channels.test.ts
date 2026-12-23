@@ -180,8 +180,8 @@ describe('browser:* channel parity', () => {
   const contract = readSource('src', 'shared', 'backend-contract.ts');
   const REQUESTS = [...contract.matchAll(/^\s*(BROWSER_[A-Z_]+):\s*'(browser:[^']+)'/gm)]
     .filter(([, k]) => !['BROWSER_STATE_CHANGED', 'BROWSER_FRAME', 'BROWSER_INFO_CHANGED'].includes(k));
-  it('names twenty request channels (non-vacuity)', () => {
-    expect(REQUESTS.length).toBe(20);
+  it('names twenty-one request channels (non-vacuity)', () => {
+    expect(REQUESTS.length).toBe(21);
   });
   // The one exception: a phone answers the Browser's card.
   const PHONE_ALLOWED = ['BROWSER_ANSWER'];
@@ -555,7 +555,7 @@ describe('native:*/provider:* channel parity', () => {
   const NEW_TYPES = [
     'native:send', 'native:interrupt', 'native:set-binding', 'native:switch-model', 'native:set-permission-mode',
     // Task 14 — read-side mode fetch that seeds the chip on create/resume.
-    'native:get-permission-mode', 'native:get-step-guard', 'native:set-step-guard', 'native:sessions-list',
+    'native:get-permission-mode', 'native:get-step-guard', 'native:set-step-guard', 'native:get-spend-pause', 'native:set-spend-pause', 'native:sessions-list',
     'native:get-context-preferences', 'native:set-context-preferences',
     // Task 11 — cancel/edit a queued-but-not-yet-sent message.
     'native:queue-remove',
@@ -572,6 +572,8 @@ describe('native:*/provider:* channel parity', () => {
     'native:set-context-preferences': 'IPC.NATIVE_SET_CONTEXT_PREFERENCES',
     'native:get-step-guard': 'IPC.NATIVE_GET_STEP_GUARD',
     'native:set-step-guard': 'IPC.NATIVE_SET_STEP_GUARD',
+    'native:get-spend-pause': 'IPC.NATIVE_GET_SPEND_PAUSE',
+    'native:set-spend-pause': 'IPC.NATIVE_SET_SPEND_PAUSE',
     'native:sessions-list': 'IPC.NATIVE_SESSIONS_LIST',
     'native:queue-remove': 'IPC.NATIVE_QUEUE_REMOVE',
     'native:queue-send-now': 'IPC.NATIVE_QUEUE_SEND_NOW',
@@ -598,7 +600,7 @@ describe('native:*/provider:* channel parity', () => {
     for (const t of NEW_TYPES.filter((c) => c.startsWith('provider:'))) expectTableEntry('provider', CHANNEL_TO_CONST[t].slice(4), t);
   });
   // One table entry each, so a phone is answered by the same body as a window; no leftover `case` in remote-server.
-  it.each(['native:get-permission-mode', 'native:get-step-guard', 'native:set-step-guard', 'native:send', 'native:queue-remove', 'native:queue-send-now', 'native:sessions-list'])(
+  it.each(['native:get-permission-mode', 'native:get-step-guard', 'native:set-step-guard', 'native:get-spend-pause', 'native:set-spend-pause', 'native:send', 'native:queue-remove', 'native:queue-send-now', 'native:sessions-list'])(
     '%s is a table entry with no leftover case in remote-server.ts', (channel) => {
       const constant = 'IPC.' + channel.toUpperCase().replace(/[:-]/g, '_');
       expect(read('src', 'main', 'ipc', 'native.ts')).toMatch(new RegExp(`name: ${constant.replace('.', '\\.')}, kind: 'handle'`));
@@ -1086,6 +1088,9 @@ describe('specialists:* channel parity', () => {
     'specialists:delegated-set',
     'specialists:steer',
     'specialists:interrupt',
+    'specialists:read',
+    'specialists:save',
+    'specialists:delete',
   ];
   const CHANNEL_TO_CONST: Record<string, string> = {
     'specialists:list': 'IPC.SPECIALISTS_LIST',
@@ -1093,6 +1098,9 @@ describe('specialists:* channel parity', () => {
     'specialists:delegated-set': 'IPC.SPECIALISTS_DELEGATED_SET',
     'specialists:steer': 'IPC.SPECIALISTS_STEER',
     'specialists:interrupt': 'IPC.SPECIALISTS_INTERRUPT',
+    'specialists:read': 'IPC.SPECIALISTS_READ',
+    'specialists:save': 'IPC.SPECIALISTS_SAVE',
+    'specialists:delete': 'IPC.SPECIALISTS_DELETE',
   };
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
   it('exposed in preload.ts', () => {
@@ -1618,7 +1626,7 @@ describe('Sign in with ChatGPT - the wiring that has no other guard', () => {
 
   it('re-showing the setup wizard marks setup complete first, so it cannot strand an established install', () => {
     const main = read('src', 'main', 'launch-chores.ts'); // createLateFirstRun, used by both boot files
-    const i = main.indexOf("forceStep('AUTHENTICATE')");
+    const i = main.indexOf("forceStep('AUTHENTICATE'");
     expect(i, 'the wizard is no longer re-shown - update this guard').toBeGreaterThan(0);
     // Completion must be marked before forceStep('AUTHENTICATE') writes the state isFirstRun() reads, or closing without
     // signing in re-runs the installers on a working install with no way out.
