@@ -69,3 +69,12 @@ describe('the clock', () => {
     expect(text).toContain('It is now Tuesday, December 22, 2026 at 10:05 PM');
   });
 });
+
+describe('web search', () => {
+  it('a run is told it cannot search, and so is the assistant proposing one', async () => {
+    const { describeRules: rules } = await import('../src/main/automations/run-brief');
+    const { PROPOSE_AUTOMATION_DESCRIPTION } = await import('../src/shared/propose-automation');
+    expect(rules({ tools: [], unlisted: { sites: 'never', commands: 'never' }, whenAsk: 'wait' })).toContain('Searching the web — not possible');
+    expect(PROPOSE_AUTOMATION_DESCRIPTION).toContain('cannot search the web');
+  });
+});

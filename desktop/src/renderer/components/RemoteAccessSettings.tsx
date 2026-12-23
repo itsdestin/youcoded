@@ -80,7 +80,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
     enableError, setupStatus, setupError, setupDetails, setupCheck, saveNotices,
     toggleEnabled: onToggleEnabled, turnOn: onTurnOn, setKeepAwake: onSetKeepAwake, setPassword: onSetPassword,
     runSetup: onRunSetup, cancelSetup: onCancelSetup, confirmSetup: onConfirmSetup,
-    unpairDevice: onUnpairDevice, copyLink: onCopyLink, unread, retryRead,
+    unpairDevice: onUnpairDevice, copyLink: onCopyLink, unread, retryRead, refresh,
   } = useRemoteAccess(settingsOpen);
   const [open, setOpen] = useState(false);
   useScreenOpen('settings/remote', () => setOpen(true)); // photo-only build: `shoot` opens it by name
@@ -107,6 +107,14 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   useEffect(() => {
     if (!open) setShowInfo(false);
   }, [open]);
+  // Reopened while Settings stayed open: read again (opening Settings already did the first read).
+  const openedBefore = useRef(false);
+  useEffect(() => { if (!settingsOpen) openedBefore.current = false; }, [settingsOpen]);
+  useEffect(() => {
+    if (!open) return;
+    if (openedBefore.current) refresh();
+    openedBefore.current = true;
+  }, [open, refresh]);
 
   // The question, progress and result are drawn at the top; the button that asks may be far below.
   const setupRef = useRef<HTMLElement>(null);

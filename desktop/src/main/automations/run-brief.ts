@@ -32,6 +32,8 @@ export function describeRules(job: Pick<StoredAutomation, 'tools' | 'unlisted' |
     'What you may do in this run:',
     ...(lines.length ? lines : ['- Nothing beyond your own work folder.']),
     `- Any other website — ${job.unlisted.sites === 'ask' ? asks : NEVER}.`,
+    // No run has a search tool; unsaid, a research task came back invented and marked Done.
+    '- Searching the web — not possible: a run has no search tool. Say plainly what you could not look up, and never make results up.',
     `- Any other command or file — ${job.unlisted.commands === 'ask' ? asks : NEVER}.`,
     '- Your own work folder (where you start) — always allowed, for notes you keep between steps.',
   ].join('\n');
