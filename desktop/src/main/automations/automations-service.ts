@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { readTranscriptPage } from '../transcript-page';
+import { previewSessionKey } from '../../shared/chatsearch-refs';
 import { atomicWrite } from '../atomic-write';
 import type { AutomationRun, AutomationSummary, AutomationTranscript } from '../../shared/automation-types';
 import { AutomationStore, type StoredAutomation } from './automation-store';
@@ -109,7 +110,9 @@ export class AutomationsService {
     const own = this.transcriptFor(id, runId);
     for (const [file, format] of [[own, 'native'], [own.replace(/\.jsonl$/, '.claude.jsonl'), 'claude']] as const) {
       if (!await fs.stat(file).then(() => true, () => false)) continue;
-      const page = await readTranscriptPage({ jsonlPath: file, sessionId: runId, endOffset: before ?? null, format });
+      // WHY the preview key: the screen files every event under the preview's own name, as for a past chat
+      // (chatsearch-index/transcript-reader.ts); under the run's bare id nothing was drawn.
+      const page = await readTranscriptPage({ jsonlPath: file, sessionId: previewSessionKey(runId), endOffset: before ?? null, format });
       // The "still preparing" markers would draw cards that never finish.
       return { ok: true, ...page, events: page.events.filter((e) => !(e.type === 'assistant-thinking' && !e.data.text && !e.data.partId)) };
     }

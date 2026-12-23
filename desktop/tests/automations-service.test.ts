@@ -151,6 +151,8 @@ describe('a run’s saved conversation', () => {
     put('r1.jsonl', [ev('user-message', { text: 'do it' }, 1), ev('assistant-thinking', { toolPreparing: { toolName: 'Bash' } }, 2), ev('assistant-text', { text: 'Done.', partId: 'a' }, 3)]);
     const page = await svc.transcript('one', 'r1');
     expect(page.ok && page.events.map((e) => e.type)).toEqual(['user-message', 'assistant-text']);
+    // Filed under the preview's name, or the screen draws nothing.
+    expect(page.ok && new Set(page.events.map((e) => e.sessionId))).toEqual(new Set(['preview:r1']));
   });
 
   it('reads the copy kept from Claude Code', async () => {
