@@ -23,11 +23,13 @@ export function normalizeTypedPath(canonical: string): string {
   }).join('/');
 }
 
-/** The home folder in both spellings (as set, and with symlinks resolved), canonical. */
+/** The home folder in both spellings (as set, and with symlinks resolved), canonical. The account's own home counts too:
+ *  a copy started with a stand-in HOME can still reach it. */
 async function homes(): Promise<string[]> {
-  const set = os.homedir();
-  const real = await fs.promises.realpath(set).catch(() => set);
-  return [...new Set([canonicalize(set, null), canonicalize(real, null)])];
+  const set = [os.homedir()];
+  try { set.push(os.userInfo().homedir); } catch { /* benign: no account record (some containers), so HOME is all there is */ }
+  const real = await Promise.all(set.map((h) => fs.promises.realpath(h).catch(() => h))); // benign: the folder's plain name is still checked
+  return [...new Set([...set, ...real].filter(Boolean).map((h) => canonicalize(h, null)))];
 }
 
 /**
@@ -45,4 +47,25 @@ export async function isPhoneDeniedFile(...candidates: Array<string | undefined 
     for (const form of forms) for (const h of hs) if (isPhoneDeniedPath(form, h)) return true;
   }
   return false;
+}
+
+/** isPhoneDeniedFile by name alone, for a stream of files under one folder: no disk read per file. */
+export async function phoneDeniedByName(root: string): Promise<(rel: string) => boolean> {
+  const hs = await homes();
+  const real = await fs.promises.realpath(root).catch(() => root); // benign: the folder's plain name is still checked
+  return (rel) => [...new Set([root, real])].some((r) => { const c = canonicalize(path.join(r, rel), null); return hs.some((h) => isPhoneDeniedPath(c, h)); });
+}
+
+/** A folder where programs keep settings and sign-ins (or one inside it): hidden, or a system's own such folder. */
+export async function isSettingsFolder(dir: string): Promise<boolean> {
+  if (await isPhoneDeniedFile(dir)) return true;
+  const real = await fs.promises.realpath(dir).catch(() => dir); // benign: the plain name is still checked
+  const hs = await homes();
+  return [dir, real].some((d) => {
+    const c = canonicalize(path.resolve(d), null);
+    if (c.split('/').some((seg) => seg.startsWith('.') && seg.length > 1)) return true;
+    // Judged from the nearest home: a stand-in home may itself sit in the real one's AppData.
+    const nearest = hs.filter((h) => c.startsWith(`${h}/`)).sort((a, b) => b.length - a.length)[0];
+    return nearest !== undefined && /^(?:library|appdata)(?:\/|$)/i.test(c.slice(nearest.length + 1));
+  });
 }

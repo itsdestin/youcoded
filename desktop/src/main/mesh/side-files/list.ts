@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { clampUploadName } from '../../../shared/upload-name';
+import { clampUploadName, originalFileName } from '../../../shared/upload-name';
 import type { ChatRoot } from '../chat-feed';
 import { splitChatId } from '../transcript-place';
 import { nativeStoreSlug } from '../../slug-encoding';
@@ -32,7 +32,7 @@ const ATT_VERSION = /^[0-9a-z]{1,12}-[0-9a-f]{8}-[0-9a-f]{12}$/;
 /** The folder of every version attached under the path `recorded`. */
 export const attachmentFolder = (recorded: string): string => `att/${createHash('sha256').update(recorded).digest('hex').slice(0, 16)}`;
 export function attachmentName(recorded: string): string {
-  return clampUploadName(recorded.split(/[/\\]/).pop()).replace(/^\./, '_').replace(/[. ]+$/, '') || 'file';
+  return clampUploadName(originalFileName(recorded)).replace(/^\./, '_').replace(/[. ]+$/, '') || 'file';
 }
 
 export function validKey(runtime: RuntimeKind, key: string): boolean {

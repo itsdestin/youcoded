@@ -12,6 +12,7 @@ import type { SessionManager } from '../session-manager';
 import type { LeaseClient } from '../conversations/lease-client';
 import type { RequesterTakeoverType } from '../conversations/takeover';
 import { defineChannel, type MainChannelDef } from './channel-def';
+import { isSettingsFolder } from '../phone-read-deny';
 
 interface SyncSpacesLeaseWiring {
   client: LeaseClient;
@@ -39,6 +40,8 @@ export const syncSpacesChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.SYNC_SPACES_CREATE_PROJECT, kind: 'handle', handler: (p) => syncSpacesCreateProject(String(p?.name ?? '')) }),
   defineChannel({
     name: IPC.SYNC_SPACES_IMPORT_PROJECT, kind: 'handle',
+    // Private files are known by the folder they sit in, so moving a settings folder would uncover them.
+    remoteGuard: async (p) => ((await isSettingsFolder(String(p?.sourcePath ?? ''))) ? { ok: false as const, error: 'That folder holds settings or private files. Move it from your computer.' } : undefined),
     // Live-cwd guard input: the folder must not move under a running session.
     handler: (p) => syncSpacesImportProject(
       String(p?.sourcePath ?? ''), String(p?.name ?? ''),

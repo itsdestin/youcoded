@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import inspector from 'node:inspector';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, it } from 'vitest';
 import { cc } from './support/store/fixtures';
 import { JoinWorld, sleep, until } from './join-world';
 

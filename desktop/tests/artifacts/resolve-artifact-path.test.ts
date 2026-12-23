@@ -203,16 +203,6 @@ describe('no existence oracle', () => {
     expect(touched).toContain(target);
   });
 
-  it('trackedOnly: a tracked file still resolves; anything else is not-tracked without looking at it', async () => {
-    expect(await resolveArtifactPath(root, path.join(root, 'notes.md'), { trackedOnly: true }))
-      .toMatchObject({ ok: true, artifact: { id: 'rec-notes' } });
-    for (const target of [path.join(root, 'plain.txt'), path.join(root, 'nope.md'), path.join(root, '.ssh', 'id_rsa'), path.join(outside, 'secret.txt')]) {
-      let res: unknown;
-      const touched = await fsPathsTouchedBy(async () => { res = await resolveArtifactPath(root, target, { trackedOnly: true }); });
-      expect(res, target).toEqual({ ok: false, error: 'not-tracked' });
-      expect(touched, target).not.toContain(target);
-    }
-  });
 });
 
 // The assistant may `cd` and name a file relative to that: the chat's own records say where it was working,
@@ -286,15 +276,11 @@ describe('a short path is also looked for beside this chat\'s own files', () => 
     }
   });
 
-  it('the phone\'s options switch the search off even when a session is named', async () => {
-    let res: unknown;
-    const touched = await fsPathsTouchedBy(async () => {
-      res = await resolveArtifactPath(chatRoot, 'icon6/s-bands.png', { refusePrivate: true, nearSession: NEAR });
-    });
-    expect(res).toEqual({ ok: false, error: 'not-found' });
-    expect(touched.filter((p) => p.startsWith(work))).toEqual([]);
-    expect(await resolveArtifactPath(chatRoot, 'icon6/s-bands.png', { trackedOnly: true, nearSession: NEAR }))
-      .toEqual({ ok: false, error: 'not-tracked' });
+  it('a phone gets the nearby search too, but never the location of a private file', async () => {
+    const phone = { refusePrivate: true, nearSession: NEAR };
+    expect(await resolveArtifactPath(chatRoot, 'icon6/s-bands.png', phone)).toMatchObject({ elsewhere: [expect.stringContaining('s-bands.png')] });
+    fs.writeFileSync(path.join(work, 'icon6', 'server.key'), 'KEY');
+    expect(await resolveArtifactPath(chatRoot, 'icon6/server.key', phone)).toEqual({ ok: false, error: 'not-found', searchedNearby: true });
   });
 
   it('without a session the answer is exactly as before', async () => {

@@ -123,7 +123,6 @@ const STATIC_MOTION: { current: RigMotion } = { current: { vx: 0, vy: 0, draggin
  */
 function useWingedRig(): string | null {
   const { activeTheme } = useTheme();
-  // Rigs load over theme-asset://, which only Electron has.
   const themeRig = getCapabilities().themeRigs ? activeTheme?.mascot?.rig ?? null : null;
   const [url, setUrl] = useState<string | null>(null);
 
