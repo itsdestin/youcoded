@@ -1,5 +1,5 @@
 import { announce } from '../../utils/announce';
-import { isAndroid, isRemoteMode } from '../../platform';
+import { getCapabilities, isRemoteMode } from '../../platform';
 
 // Save a copy of a file to THIS device; one helper so the places offering it cannot drift.
 // The channel resolves when the host accepts; the browser's own download shows progress, so
@@ -23,7 +23,7 @@ const androidApp = () => (window as any).claude?.android as { shareFile?: (path:
 /** How a file leaves this screen: a computer's file is downloaded to the phone; the phone app's own is shared out. */
 export function fileExit(): 'Download' | 'Share' | null {
   if (isRemoteMode()) return 'Download';
-  return isAndroid() && androidApp()?.shareFile ? 'Share' : null;
+  return getCapabilities().shareFiles && androidApp()?.shareFile ? 'Share' : null;
 }
 
 async function shareFile(absolutePath: string, name: string): Promise<void> {

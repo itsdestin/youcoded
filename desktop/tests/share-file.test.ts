@@ -3,12 +3,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { downloadFile, fileExit } from '../src/renderer/components/artifact-views/download-file';
 
-let remote = false; let android = true;
-vi.mock('../src/renderer/platform', async (orig) => ({ ...(await orig<object>()), isRemoteMode: () => remote, isAndroid: () => android }));
+let remote = false; let shareFiles = true;
+vi.mock('../src/renderer/platform', async (orig) => ({ ...(await orig<object>()), isRemoteMode: () => remote, getCapabilities: () => ({ shareFiles }) }));
 const notices: string[] = [];
 vi.mock('../src/renderer/utils/announce', () => ({ announce: (m: string) => { notices.push(m); } }));
 
-afterEach(() => { remote = false; android = true; notices.length = 0; delete (window as any).claude; });
+afterEach(() => { remote = false; shareFiles = true; notices.length = 0; delete (window as any).claude; });
 
 describe('how a file leaves the screen', () => {
   const phone = (answer: unknown) => {
@@ -34,7 +34,7 @@ describe('how a file leaves the screen', () => {
     await downloadFile('/home/me/notes.zip');
     expect(p.download).toHaveBeenCalled();
     expect(p.shareFile).not.toHaveBeenCalled();
-    remote = false; android = false;
+    remote = false; shareFiles = false;
     expect(fileExit()).toBeNull();
   });
 });

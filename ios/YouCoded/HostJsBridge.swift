@@ -19,7 +19,7 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
     static let types: [String] = [
         "android:get-about", "android:get-paired-devices",
         "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
-        "android:tailscale-status", "android:open-tailscale", "android:take-shared",
+        "android:tailscale-status", "android:open-tailscale", "android:take-shared", "android:share-file",
         "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel",
         // The same list Android declares, so one page serves both.
         "recording:ensure-mic", "speech:status", "speech:speak", "speech:stop",
@@ -114,6 +114,10 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
         // Sharing into the app is Android only so far (no iPhone share extension), so nothing ever waits here.
         case "android:take-shared":
             reply(id, nil)
+
+        // Sharing a file out is Android only so far; the iPhone page never offers it (capability shareFiles).
+        case "android:share-file":
+            reply(id, ["ok": false])
 
         // A tapped "needs you" alert: the page asks once for the session to open (and the phone forgets it).
         case "android:take-pending-session":
