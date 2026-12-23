@@ -86,6 +86,8 @@ describe('copy a chat\'s project through two real services', () => {
     expect(git(dest, 'branch', '--format=%(refname:short)').split('\n').sort()).toEqual(['main', 'side']);
     expect(git(dest, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main'); expect(git(dest, 'tag')).toBe('v1');
     expect(git(dest, 'status', '--porcelain')).toBe('');                                               // files and index agree (the hidden .youcoded folder is excluded)
+    // the person's own repository never names a folder, and neither does the app's hidden one
+    for (const c of [['.git', 'config'], ['.youcoded', 'sync.git', 'config']]) expect(fs.readFileSync(path.join(dest, ...c), 'utf8')).not.toContain('worktree');
     // afterwards each device keeps ITS OWN repository: a commit on B moves nothing on A
     const aHead = git(folderA, 'rev-parse', 'HEAD');
     fs.writeFileSync(path.join(dest, 'b.txt'), 'from B\n'); git(dest, 'add', '-A'); git(dest, 'commit', '-qm', 'on B');
@@ -113,6 +115,7 @@ describe('copy a chat\'s project through two real services', () => {
       expect(both(root)).toEqual(['from A\n', 'from B\n']);
     }
     expect(B.svc.projectShared(dest)).toBe(true); expect(await B.svc.localProjectFolder(folderA)).toBe(dest);
+    expect(fs.readFileSync(path.join(dest, '.youcoded', 'sync.git', 'config'), 'utf8')).not.toContain('worktree');
   });
 
   it('"same project" on a folder that was synced through GitHub goes through (old two-way sync is off whenever project files run)', async () => {
@@ -180,6 +183,41 @@ describe('copy a chat\'s project through two real services', () => {
     fs.writeFileSync(path.join(folderA, 'after.txt'), 'A after restart\n'); await live(() => fs.existsSync(path.join(dest, 'after.txt')), 'A to B after the restart');
     fs.writeFileSync(path.join(dest, 'back2.txt'), 'B after restart\n'); await live(() => fs.existsSync(path.join(folderA, 'back2.txt')), 'B to A after the restart');
   });
+
+  // WHY (two real computers): the copy is unpacked in a temporary folder, and git wrote that folder into the project's hidden history. After a restart the first round that
+  // touched git's index failed, for good and without a word. A file over 10 MB makes every round touch the index. `stale` also covers the copies already recorded wrong.
+  for (const stale of ['as downloaded', 'recorded wrong, folder missing', 'recorded wrong, folder there and empty'] as const) {
+    it(`a downloaded project keeps syncing after a restart, and nothing is lost on either side (${stale})`, async () => {
+      const BIG = Buffer.alloc(11 * 1024 * 1024, 7);
+      fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n'); fs.writeFileSync(path.join(folderA, 'big.bin'), BIG);
+      const { A, B } = await setup(); await A.svc.shareFolder(folderA);
+      const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
+      const facts = await settle(B.svc.fetchProjectFacts(CHAT), 'the confirmation'); if (!facts.ok) throw new Error('facts');
+      expect((await settle(B.svc.fetchProject(CHAT), 'the start')).ok).toBe(true);
+      await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 120_000);
+      expect(events.find((e) => e.type === 'failed')).toBeUndefined();
+      const dest = facts.facts.destination; const config = path.join(dest, '.youcoded', 'sync.git', 'config');
+      await live(() => fs.existsSync(path.join(dest, 'big.bin')), 'the big file arrives');
+            expect(fs.readFileSync(config, 'utf8')).not.toContain('yc-copying');
+      await W.stop('A'); await W.stop('B');
+      if (stale !== 'as downloaded') {
+        const old = path.join(path.dirname(dest), `.${path.basename(dest)}.yc-copying-0123456789abcdef`);
+        execFileSync('git', [`--git-dir=${path.dirname(config)}`, `--work-tree=${dest}`, 'config', 'core.worktree', old]);
+        if (stale.endsWith('empty')) fs.mkdirSync(old);
+      }
+      const A2 = await W.boot('A', { homeFolder: homeA, projectWatch: WATCH }); const B2 = await W.boot('B', { homeFolder: os.homedir(), projectWatch: WATCH, projectIsHere: async (p) => !p.startsWith(folderA) && p !== homeA && p !== os.homedir() && fs.existsSync(p) });
+      (A2.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [B2.svc.status().deviceId]; (B2.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [A2.svc.status().deviceId];
+      await live(() => A2.svc.projectShared(folderA) && B2.svc.projectShared(dest), 'both shared folders are registered again');
+      fs.writeFileSync(path.join(folderA, 'after.txt'), 'A after restart\n'); fs.writeFileSync(path.join(dest, 'back.txt'), 'B after restart\n');
+      await W.elapse(150_000, 10_000);
+      // nothing either side had is gone, whatever else happened
+      for (const root of [folderA, dest]) { expect(fs.readFileSync(path.join(root, 'a.txt'), 'utf8')).toBe('from A\n'); expect(fs.readFileSync(path.join(root, 'big.bin')).equals(BIG)).toBe(true); }
+      for (const root of [folderA, dest]) expect(execFileSync('git', [`--git-dir=${path.join(root, '.youcoded', 'sync.git')}`, `--work-tree=${root}`, 'log', '--diff-filter=D', '--name-only', '--format=', 'HEAD'], { encoding: 'utf8' }).trim()).toBe('');
+      await live(() => fs.existsSync(path.join(dest, 'after.txt')), 'A to B after the restart');
+      await live(() => fs.existsSync(path.join(folderA, 'back.txt')), 'B to A after the restart');
+            expect(fs.readFileSync(config, 'utf8')).not.toContain('worktree');
+    });
+  }
 
   it('a chat whose project is the holder\'s home folder is refused by name (holder-cannot-share) and nothing is shared or written', async () => {
     fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'x');
