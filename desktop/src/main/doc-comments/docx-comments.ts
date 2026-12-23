@@ -211,9 +211,17 @@ function parseCommentsExtendedXml(xml: string): Map<string, ExtendedInfo> {
   return map;
 }
 
+/** `w:date` holds the writer's CLOCK time, though Word and the editor end it with "Z". Only a value with
+ *  milliseconds is really UTC: what this app wrote before. */
 function parseDate(iso: string): number {
-  const t = Date.parse(iso);
+  const t = Date.parse(/\.\d+Z$/.test(iso) ? iso : iso.replace(/Z$/, ''));
   return Number.isNaN(t) ? Date.now() : t;
+}
+
+/** As Word and the editor write it: local digits, no milliseconds. */
+function wordDate(d: Date): string {
+  const local = new Date(d.getTime() - d.getTimezoneOffset() * 60_000);
+  return local.toISOString().replace(/\.\d+Z$/, 'Z');
 }
 
 /** A reply to a reply joins the root's flat list. A cycle in a malformed file stops the walk. */
@@ -1017,7 +1025,7 @@ async function mutateAddComment(
   appendCommentEntry(archive.commentsDoc, {
     id: newId,
     author: displayNameFor(args.author),
-    date: new Date().toISOString(),
+    date: wordDate(new Date()),
     paraId,
     text,
   });
@@ -1049,7 +1057,7 @@ async function mutateReplyToComment(
 
   // The reply's id depends on the file as it is now, before this reply is appended.
   const ordinal = nextReplyOrdinal(archive, targetParaId);
-  const createdAtIso = new Date().toISOString();
+  const createdAtIso = wordDate(new Date());
 
   const newId = maxExistingCommentId(archive.commentsDoc) + 1;
   const paraId = generateParaId(collectAllParaIds(archive));
