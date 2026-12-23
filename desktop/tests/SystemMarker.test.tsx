@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import SystemMarker from '../src/renderer/components/SystemMarker';
 
 const marker = { id: 'compact', timestamp: 100, variant: 'compact' as const,
-  label: 'Compacted · freed 111,000 tokens', summary: 'The original conversation summary.' };
+  label: 'Summarized · freed 111,000 tokens', summary: 'The original conversation summary.' };
 
 describe('SystemMarker', () => {
   it('keeps long summary controls wrappable at phone width and preserves expansion semantics', () => {
@@ -28,8 +28,8 @@ describe('SystemMarker', () => {
   });
 
   it('keeps an ordinary notice readable without inventing a summary action', () => {
-    render(<SystemMarker marker={{ ...marker, variant: 'info', label: 'Compaction may have failed', summary: undefined }} />);
+    render(<SystemMarker marker={{ ...marker, variant: 'info', label: 'Summarizing may have failed', summary: undefined }} />);
     expect(screen.queryByRole('button')).toBeNull();
-    expect(screen.getByText(/Compaction may have failed/)).toHaveClass('max-sm:whitespace-normal');
+    expect(screen.getByText(/Summarizing may have failed/)).toHaveClass('max-sm:whitespace-normal');
   });
 });

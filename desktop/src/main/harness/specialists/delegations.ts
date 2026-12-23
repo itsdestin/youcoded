@@ -115,16 +115,16 @@ export class Delegations {
       };
     }
     const outcome = this.steerSpecialist(parentId, childId, t, 'user');
-    if (outcome.status === 'not-yours') return { ok: false, error: 'That helper isn’t part of this conversation.' };
-    if (outcome.status === 'not-running') return { ok: false, error: 'This helper has already finished, so a note can’t reach it.' };
+    if (outcome.status === 'not-yours') return { ok: false, error: 'That specialist isn’t part of this chat.' };
+    if (outcome.status === 'not-running') return { ok: false, error: 'This specialist has already finished, so a note can’t reach it.' };
     return { ok: true };
   }
 
   /** The card's "stop this helper". */
   interruptFromUser(parentId: string, childId: string): { ok: true } | { ok: false; error: string } {
     const outcome = this.interruptSpecialist(parentId, childId);
-    if (outcome.status === 'not-yours') return { ok: false, error: 'That helper isn’t part of this conversation.' };
-    if (outcome.status === 'not-running') return { ok: false, error: 'This helper has already finished.' };
+    if (outcome.status === 'not-yours') return { ok: false, error: 'That specialist isn’t part of this chat.' };
+    if (outcome.status === 'not-running') return { ok: false, error: 'This specialist has already finished.' };
     return { ok: true };
   }
 

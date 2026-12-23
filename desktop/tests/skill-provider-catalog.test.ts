@@ -233,3 +233,18 @@ describe('install — a member row installs its bundle', () => {
     expect(inst.installPlugin).not.toHaveBeenCalled();
   });
 });
+
+describe('adding a part to a bundle whose newest version asks for more', () => {
+  it('is refused until the bundle is updated, which asks first', async () => {
+    const p = makeProvider();
+    const row = { ...CATALOG_ROW, catalog: { ...CATALOG_ROW.catalog, sourceCommit: 'newer', capabilities: [{ kind: 'runs', label: 'Runs programs' }] } };
+    vi.spyOn(p as any, 'fetchIndex').mockResolvedValue([row]);
+    vi.spyOn(p.configStore, 'getPackages').mockReturnValue({
+      superpowers: { version: '1.0.0', commit: 'older', parts: ['skill:a'], abilities: [], components: [] } as any,
+    });
+    inst.installPlugin.mockClear();
+    const r = await p.install('superpowers', 'skill:b');
+    expect(r).toMatchObject({ status: 'failed', error: expect.stringContaining('Update the bundle first') });
+    expect(inst.installPlugin).not.toHaveBeenCalled();
+  });
+});

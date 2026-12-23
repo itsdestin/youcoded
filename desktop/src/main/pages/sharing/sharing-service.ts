@@ -358,6 +358,11 @@ export class PageSharingService {
 
   async inspect(c: Caller, source: InspectRequestSource): Promise<InspectAnswer> {
     const raw = makeRawFetcher(this.deps.fetchFn, ['raw.githubusercontent.com']);
+    // WHY first: a list that cannot be read is not the same as a page that is not in it (that was the message before).
+    if ((source as { listingId?: unknown } | null)?.listingId) {
+      const list = await this.deps.catalog?.read();
+      if (list && !list.ok && !list.missing) return fail('LINK_OFFLINE', 'The marketplace could not be reached.');
+    }
     try {
       const r = await inspectPackage({
         gist: this.gistDeps(),

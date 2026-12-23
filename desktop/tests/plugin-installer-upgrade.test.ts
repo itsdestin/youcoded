@@ -47,7 +47,7 @@ describe('plugin-installer upgrade primitives', () => {
     const mod = await import('../src/main/plugin-installer');
     fs.mkdirSync(cacheDir(), { recursive: true });
     const r = await mod.upgradePluginFromLocal('nope', 'nope', 'youcoded');
-    expect(r.status).toBe('failed'); if (r.status === 'failed') expect(r.error).toMatch(/Source not found in cache: nope/);
+    expect(r.status).toBe('failed'); if (r.status === 'failed') expect(r.error).toMatch(/not found in the downloaded marketplace: nope/);
   });
   // A crash mid-swap must restore the old tree: the reason for staging in a temp dir.
   it('restores the old tree, reports failed, and cleans up staging when the swap dies mid-rename', async () => {

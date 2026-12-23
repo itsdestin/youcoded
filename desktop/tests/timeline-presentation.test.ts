@@ -9,7 +9,7 @@ import type { TranscriptEvent } from '../src/shared/types';
 
 const text = (content: string, messageId = content) => ({ type: 'text' as const, content, messageId });
 const boundary = (id: string) => ({ type: 'system-marker', marker: {
-  id, timestamp: 100, label: 'Conversation compacted', variant: 'compact',
+  id, timestamp: 100, label: 'Conversation summarized', variant: 'compact',
 } });
 const turn = (segments: unknown[], extra: Partial<AssistantTurn> = {}): AssistantTurn => ({
   id: 'turn', segments, stopReason: null, model: 'test-model', usage: null,

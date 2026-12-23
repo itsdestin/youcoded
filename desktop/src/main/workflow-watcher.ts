@@ -217,7 +217,7 @@ export class WorkflowWatcher {
       if (typeof d.key === 'string') run.byKey.set(d.key, agentId);
       const prior = run.helpers.get(agentId);
       run.helpers.set(agentId, {
-        agentId, label: typeof d.label === 'string' && d.label ? d.label : 'helper',
+        agentId, label: typeof d.label === 'string' && d.label ? d.label : 'specialist',
         ...(typeof d.phase === 'string' && d.phase ? { phase: d.phase } : {}),
         state: 'working', size: prior?.size ?? -1, ...(prior?.startedAt ? { startedAt: prior.startedAt } : {}),
       });

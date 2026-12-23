@@ -353,7 +353,7 @@ describe('importProjectFolder', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.warnings).toContain(
-      'The artifact index could not be updated — artifact history may restart for this project.'
+      'The list of files could not be updated — file history may start over for this project.'
     );
     // The move and the OTHER remaps still went through.
     const dest = path.join(s.projectsRoot, 'budget-app');

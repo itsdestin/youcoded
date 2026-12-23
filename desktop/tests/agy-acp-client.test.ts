@@ -260,7 +260,7 @@ describe('AgyAcpClient handshake timeout', () => {
     const client = new AgyAcpClient({ binaryPath: process.execPath, args: [FAKE_AGY, silent(dir)], cwd: dir, handshakeTimeoutMs: 30_000, closeGraceMs: 50 });
     try {
       const asked = client.initialize();
-      const settled = expect(asked).rejects.toMatchObject({ name: 'AgyProcessError', kind: 'timed-out', message: 'agy did not answer initialize in 30 s' });
+      const settled = expect(asked).rejects.toMatchObject({ name: 'AgyProcessError', kind: 'timed-out', message: 'agy did not answer initialize within 30 seconds' });
       await vi.advanceTimersByTimeAsync(30_000);
       await settled;
     } finally {

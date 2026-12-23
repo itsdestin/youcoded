@@ -34,7 +34,7 @@ describe('the listing page', () => {
     render(<ListingDetails onClose={() => {}} screen="pages/library/settings"
       facts={{ ...base, author: 'sam', forkedFrom: 'Budget basics', onInstall: install, onCreateOwn: own }} />);
     expect(screen.getByText('sam')).toBeInTheDocument();
-    expect(screen.getByText(/Originally forked from/)).toBeInTheDocument();
+    expect(screen.getByText(/Copied from/)).toBeInTheDocument();
     expect(screen.getByText('Budget basics')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Install' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create your own' }));

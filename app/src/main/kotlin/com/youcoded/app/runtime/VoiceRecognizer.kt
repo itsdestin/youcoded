@@ -61,7 +61,7 @@ fun voiceErrorMessage(code: Int): String {
         SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
             "Your phone's speech recognition is busy with something else."
         SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_SERVER_DISCONNECTED ->
-            "Your phone's speech recognition service returned an error."
+            "Your phone's voice typing ran into an error."
         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
             "Your phone's speech recognition does not have this language."
         else ->

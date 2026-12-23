@@ -410,7 +410,7 @@ describe('VoiceAssets — a stale pinned layout is caught', () => {
     fixtures.runtime.requiredRelPaths = ['package/sherpa-onnx-renamed.node'];
     const assets = new VoiceAssets(userData, fetchServing);
     await expect(assets.install(() => {})).rejects.toThrow(
-      /did not contain package\/sherpa-onnx-renamed\.node — the pinned layout in voice-pin\.ts is stale/,
+      /did not contain package\/sherpa-onnx-renamed\.node — this version of YouCoded expects a file that is not there/,
     );
     // And nothing half-installed survives the failure.
     expect(assets.installed()).toBeNull();
@@ -422,7 +422,7 @@ describe('VoiceAssets — a stale pinned layout is caught', () => {
     fixtures.model.requiredRelPaths = [`${MODEL_DIR_NAME}/encoder.fp16.onnx`];
     const assets = new VoiceAssets(userData, fetchServing);
     await expect(assets.install(() => {})).rejects.toThrow(
-      /did not contain .*encoder\.fp16\.onnx — the pinned layout in voice-pin\.ts is stale/,
+      /did not contain .*encoder\.fp16\.onnx — this version of YouCoded expects a file that is not there/,
     );
     expect(fs.existsSync(path.join(userData, 'voice', 'model'))).toBe(false);
   });

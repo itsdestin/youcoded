@@ -81,7 +81,7 @@ describe('ModelDownloader', () => {
     const dl = new ModelDownloader(dir, fetchServing(bodies));
     const events: DownloadProgress[] = [];
     const id = await dl.start('unsloth/M-GGUF', bad, (p) => events.push(p));
-    await expect(dl.wait(id)).rejects.toThrow(/integrity/);
+    await expect(dl.wait(id)).rejects.toThrow(/arrived damaged/);
     expect(events[events.length - 1].state).toBe('error');
     expect(fs.existsSync(path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf'))).toBe(false);
   });

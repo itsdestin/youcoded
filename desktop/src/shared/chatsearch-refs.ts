@@ -66,7 +66,7 @@ export const COPY = {
   // Main-process errors.
   errNotAnId: 'Not a conversation id',
   errNotIndexed: 'This conversation is not in the index on this device',
-  errNotAConversation: 'This file is a helper transcript, not a conversation',
+  errNotAConversation: 'This file is a specialist’s record, not a conversation',
   errOutsideRoots: 'Transcript is stored outside the folders YouCoded may read',
   errReadPrefix: "Couldn't read this transcript: ",
   // The general error when chatsearch:read fails without a reason; never guess one. Used by first load and "Load older".

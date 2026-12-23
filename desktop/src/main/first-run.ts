@@ -503,7 +503,7 @@ export class FirstRunManager extends EventEmitter {
       this.stopOAuth = null; // openClaudeLogin already ended the process
       this.updateState({ authMode: 'none', lastError: NO_LOGIN_LINK_MESSAGE });
       this.noteSetupFailure('claudenolink');
-      this.updatePrereq('auth', { status: 'failed', error: 'No login URL' });
+      this.updatePrereq('auth', { status: 'failed', error: 'No sign-in link' });
       return { url: null };
     }
 
@@ -525,7 +525,7 @@ export class FirstRunManager extends EventEmitter {
       } else {
         // Also on timeout: finishing a sign-in page left open would hit a dead phone address.
         returnToApp();
-        this.updateState({ authMode: 'none', lastError: 'Login timed out. Try again?' });
+        this.updateState({ authMode: 'none', lastError: 'Sign-in timed out. Try again?' });
         this.noteSetupFailure('claudetimeout');
         this.updatePrereq('auth', { status: 'failed', error: 'Timed out' });
       }
@@ -536,7 +536,7 @@ export class FirstRunManager extends EventEmitter {
       if (round !== this.authRound) return;
       const detail = err instanceof Error ? err.message : String(err);
       log('ERROR', 'first-run', 'OAuth poll failed', { detail });
-      this.updateState({ authMode: 'none', lastError: `Login check failed: ${detail}` });
+      this.updateState({ authMode: 'none', lastError: `Couldn’t check the sign-in: ${detail}` });
       this.noteSetupFailure('claudecheck');
       this.updatePrereq('auth', { status: 'failed', error: detail });
     });
@@ -550,7 +550,7 @@ export class FirstRunManager extends EventEmitter {
   private noRoomToDownload(row?: 'git' | 'node' | 'claude'): boolean {
     const disk = checkDiskSpace();
     if (disk.sufficient) return false;
-    const detail = `Insufficient disk space: ${disk.availableMB} MB available (need >= 500 MB)`;
+    const detail = `Not enough disk space: ${disk.availableMB} MB free, and setup needs at least 500 MB.`;
     if (row) {
       // A failed row is what gives the sign-in step its card and Try again.
       // Quiet: the word to report is 'disk' (below), not the row's name.
@@ -604,7 +604,7 @@ export class FirstRunManager extends EventEmitter {
   /** Setup is over: on to the app. COMPLETE is what makes the next launch skip setup. */
   private openApp(): void {
     this.advanceTo('LAUNCH_WIZARD');
-    this.updateState({ statusMessage: 'Launching setup wizard...' });
+    this.updateState({ statusMessage: 'Opening setup...' });
     this.emit('launch-wizard');
     this.advanceTo('COMPLETE');
   }

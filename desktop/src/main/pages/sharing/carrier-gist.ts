@@ -99,33 +99,33 @@ export async function publishGist(deps: GistDeps, input: {
 }): Promise<PublishedGist> {
   const chunks = chunkPackage(input.bytes, input.contentId, input.chunkBytes);
   const description = `YouCoded page: ${input.name}`.slice(0, 200);
-  // WHY looked up first: a link the person deleted on GitHub has no gist to update; they get a new link instead of a dead end.
-  let cur: Awaited<ReturnType<typeof call>> | null = null;
   if (input.existing) {
     const { gistId, owner } = input.existing;
     const url = `https://gist.github.com/${owner}/${gistId}`;
-    if (input.existing.lastContentId === input.contentId) return { gistId, url, owner, updated: false };
-    // WHY read the file list first: it tells which old chunks to retire, and a failure here happens before anything
-    // has been written, so the gist is untouched.
-    cur = await call(deps, 'GET', `/gists/${gistId}`);
-    if (cur.status !== 404 && cur.status !== 410 && (cur.status < 200 || cur.status >= 300)) throw mapStatus(cur.status, cur.json, 'the update');
-  }
-  if (input.existing && cur && cur.status >= 200 && cur.status < 300) {
-    const { gistId, owner } = input.existing;
-    const url = `https://gist.github.com/${owner}/${gistId}`;
-    // WHY new chunks first, then ONE request that swaps the manifest and retires every old chunk (review 1, finding
-    // 7): readers follow the manifest, so until that last request they see the complete old page, after it the
-    // complete new one. A failure part way leaves only unreferenced extra files, which the next publish removes.
-    for (const c of chunks) {
-      const r = await call(deps, 'PATCH', `/gists/${gistId}`, { files: { [c.name]: { content: c.content } } });
-      if (r.status < 200 || r.status >= 300) throw mapStatus(r.status, r.json, 'the update');
+    const same = input.existing.lastContentId === input.contentId;
+    // WHY looked up first: a link the person deleted on GitHub has no gist to update; they get a new link instead of a dead
+    // one. It also lists the old chunks to retire, and a failure here happens before anything has been written.
+    let cur: Awaited<ReturnType<typeof call>>;
+    try { cur = await call(deps, 'GET', `/gists/${gistId}`); }
+    catch (e) { if (same) return { gistId, url, owner, updated: false }; throw e; } // nothing to send: the link we have is still the answer
+    const gone = cur.status === 404 || cur.status === 410;
+    if (same && !gone) return { gistId, url, owner, updated: false };
+    if (!gone) {
+      if (cur.status < 200 || cur.status >= 300) throw mapStatus(cur.status, cur.json, 'the update');
+      // WHY new chunks first, then ONE request that swaps the manifest and retires every old chunk (review 1, finding
+      // 7): readers follow the manifest, so until that last request they see the complete old page, after it the
+      // complete new one. A failure part way leaves only unreferenced extra files, which the next publish removes.
+      for (const c of chunks) {
+        const r = await call(deps, 'PATCH', `/gists/${gistId}`, { files: { [c.name]: { content: c.content } } });
+        if (r.status < 200 || r.status >= 300) throw mapStatus(r.status, r.json, 'the update');
+      }
+      const keep = new Set(chunks.map((c) => c.name));
+      const files: Record<string, { content: string } | null> = { [MANIFEST_NAME]: manifestFile(input.contentId, chunks) };
+      for (const n of Object.keys(cur.json?.files ?? {})) if (isPackageFile(n) && !keep.has(n)) files[n] = null;
+      const d = await call(deps, 'PATCH', `/gists/${gistId}`, { description, files });
+      if (d.status < 200 || d.status >= 300) throw mapStatus(d.status, d.json, 'the update');
+      return { gistId, url, owner, updated: true };
     }
-    const keep = new Set(chunks.map((c) => c.name));
-    const files: Record<string, { content: string } | null> = { [MANIFEST_NAME]: manifestFile(input.contentId, chunks) };
-    for (const n of Object.keys(cur.json?.files ?? {})) if (isPackageFile(n) && !keep.has(n)) files[n] = null;
-    const d = await call(deps, 'PATCH', `/gists/${gistId}`, { description, files });
-    if (d.status < 200 || d.status >= 300) throw mapStatus(d.status, d.json, 'the update');
-    return { gistId, url, owner, updated: true };
   }
   const created = await call(deps, 'POST', '/gists', { public: false, description, files: { [chunks[0].name]: { content: chunks[0].content } } });
   if (created.status !== 201 || !created.json?.id) throw mapStatus(created.status, created.json, 'the new link');

@@ -50,7 +50,7 @@ import { PendingHandoff, type PendingTab } from './state/pending-handoff';
 import HeaderBar, { BareHeaderBar } from './components/HeaderBar';
 import InputBar, { type InputBarHandle } from './components/InputBar';
 import { LocalModelDownloadStrip } from './components/LocalModelDownloadStrip';
-import { addToStoredDraft, moveStoredDraft } from './components/composer-draft-recovery';
+import { addToStoredDraft, bringBackDrafts, moveStoredDraft } from './components/composer-draft-recovery';
 import { expandDraftTokens } from './components/context-menu/compose-ref';
 import StatusBar from './components/StatusBar';
 import { type ModelAlias } from './components/StatusBar';
@@ -1607,6 +1607,8 @@ function AppInner() {
       if (info && takeScreen) screenMoved(info.id);
       if (info) adoptPastRef.current(info, claudeSessionId);
       if (info) adoptCreatedSession(info, recovering, takeScreen);
+      // Words typed in this conversation and never sent, saved before the app was last closed.
+      if (info) bringBackDrafts(claudeSessionId, info.id, moveWords);
       // A message sent from a past chat's tab on the phone goes out through this chat's box once it is ready (state/past-chat-reader.ts).
       if (info) claimFirstMessage(claudeSessionId, info.id);
       // "Try again" on the notice can open a built-in chat while its model picker is still up; the picker has nothing left to ask.

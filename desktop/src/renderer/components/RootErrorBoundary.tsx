@@ -67,10 +67,11 @@ export class RootErrorBoundary extends React.Component<
           <div style={{ fontSize: 14, fontWeight: 600, color: '#eee' }}>
             YouCoded stopped working
           </div>
-          <div style={{
-            fontSize: 12, color: '#888', marginTop: 8, maxWidth: 400,
-            wordBreak: 'break-word',
-          }}>
+          <div style={{ fontSize: 12, color: '#888', marginTop: 8, maxWidth: 400 }}>
+            Something went wrong and the screen couldn’t be drawn.
+          </div>
+          {/* The program's own words: needed to fix it, so smaller and below the plain line. */}
+          <div style={{ fontSize: 11, color: '#777', marginTop: 8, maxWidth: 400, wordBreak: 'break-word' }}>
             {this.state.error.message}
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 16 }}>

@@ -237,6 +237,18 @@ describe('Automation details, when things go wrong', () => {
     await waitFor(() => expect(document.querySelectorAll('[data-automation-run]')).toHaveLength(2));
   });
 
+  it('keeps the runs already shown when a later read of them fails', async () => {
+    const view = render(details(job({ lastRun: run('b') }), { tab: 'runs' }));
+    await waitFor(() => expect(document.querySelectorAll('[data-automation-run]')).toHaveLength(2));
+    let asked = false;
+    (window as any).claude.automations.runs = async () => { asked = true; throw new Error('computer not reachable'); };
+    view.rerender(details(job({ lastRun: run('c') }), { tab: 'runs' }));
+    await waitFor(() => expect(asked).toBe(true));
+    await act(async () => {});
+    expect(document.querySelectorAll('[data-automation-run]')).toHaveLength(2);
+    expect(screen.queryByText('Couldn\'t load the runs.')).toBeNull();
+  });
+
   it('does not save a half-typed time for a missed run', () => {
     render(details(job({ late: 'later', lateAt: '18:00' })));
     fireEvent.click(screen.getByRole('button', { name: /Missed run/ }));

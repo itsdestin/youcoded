@@ -148,7 +148,7 @@ const CommandRow = memo(function CommandRow({ c, sessionId, onJump }: {
   // The pill says the state, so add only what it can't.
   const facts: string[] = [];
   if (c.kind === 'watcher' && !running) facts.push('Watcher');
-  if (c.ownerHelper) facts.push('Started by a helper');
+  if (c.ownerHelper) facts.push('Started by a specialist');
   if (running) {
     if (c.maybeStillRunning) facts.push('It ended while the app was closed and may still be running');
     else if (elapsed) facts.push(`For ${elapsed}`);
@@ -167,7 +167,7 @@ const CommandRow = memo(function CommandRow({ c, sessionId, onJump }: {
         <div className="min-w-0 flex-1">
           {/* The name links to its card. */}
           {c.cardNotLoaded ? <span className="text-xs font-medium text-fg break-words">{c.label}</span> : (
-          <Tooltip text={c.ownerHelper ? "Show the helper that started this" : 'Show this command in the conversation'}>
+          <Tooltip text={c.ownerHelper ? "Show the specialist that started this" : 'Show this command in the conversation'}>
           <button
             type="button"
             onClick={() => onJump(target)}

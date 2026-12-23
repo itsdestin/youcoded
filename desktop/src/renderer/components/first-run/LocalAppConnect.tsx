@@ -85,7 +85,7 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
 
       <div className="w-full flex flex-col gap-1.5">
         <label htmlFor="first-run-local-app-address" className="text-xs text-fg-dim">
-          {hits !== null && hits.length === 0 ? 'Enter the address for your local endpoint' : 'Or enter its address'}
+          {hits !== null && hits.length === 0 ? 'Enter the app’s address' : 'Or enter its address'}
         </label>
         <TextInput
           id="first-run-local-app-address"

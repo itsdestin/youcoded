@@ -153,7 +153,7 @@ describe('McpConnection', () => {
     const r = await p;
     expect(r.isError).toBe(true);
     expect(r.text).toContain('Demo');       // names the SERVER, so the user knows what hung
-    expect(r.text).toContain('1000');       // and the bound it exceeded
+    expect(r.text).toContain('1 seconds');       // and the bound it exceeded
     vi.useRealTimers();
   });
 
@@ -196,7 +196,7 @@ describe('McpConnection', () => {
     const r = await conn.callTool('search', {}, new AbortController().signal);
     expect(r.isError).toBe(true);
     expect(r.text).toContain('Demo');   // names the server
-    expect(r.text).toContain('5000');   // and the bound it exceeded
+    expect(r.text).toContain('5 seconds');   // and the bound it exceeded
     expect(r.text).not.toContain('-32001'); // not the SDK's own opaque code/text
   });
 
@@ -226,7 +226,7 @@ describe('McpConnection', () => {
     expect(settled).toBe(true);
     expect(conn.state).toBe('error');
     expect(conn.lastError).toContain('Demo');   // names the SERVER
-    expect(conn.lastError).toContain('2000');   // and the bound it exceeded
+    expect(conn.lastError).toContain('2 seconds');   // and the bound it exceeded
     vi.useRealTimers();
   });
 

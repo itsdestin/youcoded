@@ -59,7 +59,7 @@ describe('the context window in the status bar', () => {
 
   it.each([['claude'], ['native'], ['antigravity']])('%s chat: neither button asks for anything while disconnected, and the app says so', async (provider) => {
     const box = await mount(provider);
-    for (const name of ['Compact', 'Clear and start over']) {
+    for (const name of ['Summarize', 'Clear and start over']) {
       await box.press(name);
       expect(box.asked, name).toEqual([]);
       expect(await screen.findByText(OFFLINE)).toBeInTheDocument();

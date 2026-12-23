@@ -55,9 +55,9 @@ export default function SessionNaming() {
   return <section className={`${CARD_LEVEL_1} px-3 py-2.5 space-y-2`} aria-label="Session naming">
     <div className="flex items-center gap-1"><h3 className="text-xs font-medium text-fg">Session naming</h3>
       <AnchorTip label="About session naming" title="Session naming"><div className="space-y-2 text-xs">
-        <p>Basic is the default: it uses the opening request without AI calls and keeps that name.</p>
-        <p>AI names after reply 1, refines after reply 3, then checks every 25 completed assistant replies, not tool steps. Later changes happen only when the subject changes.</p>
-        <p>Conversation excerpts go to the naming model’s provider. Reviews use its plan allowance or incur API charges. If unavailable, the existing name stays; no other paid model is substituted.</p>
+        <p>Basic is the default: it names the session from your first request, without using AI, and keeps that name.</p>
+        <p>AI names the session after the first reply, adjusts it after the third, then checks again every 25 replies. Later changes happen only when the subject changes.</p>
+        <p>Parts of the conversation are sent to the company that runs the naming model. Each check uses your plan’s allowance or costs money. If unavailable, the existing name stays; no other paid model is substituted.</p>
         <p>Names you choose stay unchanged. Off keeps existing names.</p>
       </div></AnchorTip></div>
     {error && <ErrorState message={error} onRetry={() => {
