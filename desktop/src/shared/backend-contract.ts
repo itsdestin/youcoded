@@ -4,6 +4,7 @@
 // are type-only, so nothing crosses the process boundary.
 
 import type { VoiceBridge, VoiceVocabularyBridge } from './voice-types';
+import type { McpBridge, McpChannelTypes } from './mcp-types';
 import type { ClaudeControlRequest, ClaudeControlResult } from './claude-control-types';
 import type { PagesBridge } from './pages-types';
 import type { AutomationsBridge } from './automation-types';
@@ -26,6 +27,7 @@ import type { SyncChannelTypes } from './sync-channel-types';
 import type { SessionChannelTypes } from './session-channel-types';
 import type { ConversationQueueChannelTypes, ConversationQueueBridge } from './conversation-queue-channel-types';
 import type { NativeChannelTypes } from './native-channel-types';
+import type { LinkedAgentsChannelTypes, LinkedAgentsBridge } from './linked-agents';
 import type { ModelsChannelTypes } from './models-channel-types';
 import type { FilesChannelTypes } from './files-channel-types';
 import type { PageShareBridge, PageShareChannelTypes } from './page-share-types';
@@ -64,6 +66,7 @@ export const IPC = {
   SESSION_SWITCH: 'session:switch',
   // A window tells main which session it shows.
   SESSION_SELECTED: 'session:selected',
+  SESSION_TERMINAL_PROGRAMS: 'session:terminal-programs',
   SKILLS_LIST: 'skills:list',
   COMMANDS_LIST: 'commands:list',
   SKILLS_LIST_MARKETPLACE: 'skills:list-marketplace',
@@ -486,6 +489,16 @@ export const IPC = {
   CHATGPT_CANCEL_SIGN_IN: 'chatgpt:cancel-sign-in',
   CHATGPT_SIGN_OUT: 'chatgpt:sign-out',
   // Sign in with OpenRouter: status → OpenRouterSignInStatus; sign-in / cancel → boolean or a THROWN sentence.
+  // Tool connections (main/ipc/mcp.ts). Saved keys are never answered back.
+  MCP_LIST: 'mcp:list',
+  MCP_CHECK: 'mcp:check',
+  MCP_SAVE: 'mcp:save',
+  MCP_SET_ENABLED: 'mcp:set-enabled',
+  MCP_REMOVE: 'mcp:remove',
+  MCP_SIGN_IN: 'mcp:sign-in',
+  MCP_CANCEL_SIGN_IN: 'mcp:cancel-sign-in',
+  MCP_SIGN_OUT: 'mcp:sign-out',
+  MCP_SIGN_IN_STATUS: 'mcp:sign-in-status',
   OPENROUTER_SIGN_IN_STATUS: 'openrouter:sign-in-status',
   OPENROUTER_SIGN_IN: 'openrouter:sign-in',
   OPENROUTER_CANCEL_SIGN_IN: 'openrouter:cancel-sign-in',
@@ -610,6 +623,11 @@ export const IPC = {
   SPECIALISTS_SAVE: 'specialists:save',
   SPECIALISTS_DELETE: 'specialists:delete',
   SPECIALISTS_EVENT: 'specialists:event',
+  // Outside agents (Settings → Specialists → Other agents). The computer's own window only.
+  LINKED_AGENTS_LIST: 'linked-agents:list',
+  LINKED_AGENTS_SET_ENABLED: 'linked-agents:set-enabled',
+  LINKED_AGENTS_ADD: 'linked-agents:add',
+  LINKED_AGENTS_REMOVE: 'linked-agents:remove',
   // Local llama.cpp engine
   ENGINE_STATUS: 'engine:status',
   ENGINE_INSTALL: 'engine:install',
@@ -768,9 +786,11 @@ export const IPC = {
   ARTIFACTS_REMOVE_RECORD: 'artifacts:remove-record',
   ARTIFACTS_RENAME: 'artifacts:rename',
   ARTIFACTS_RESOLVE_PATH: 'artifacts:resolve-path',
+  ARTIFACTS_RESTORE_VERSION: 'artifacts:restore-version',
   ARTIFACTS_SAVE: 'artifacts:save',
   ARTIFACTS_SEARCH_CONTENT: 'artifacts:search-content',
   ARTIFACTS_UNWATCH_PROJECT: 'artifacts:unwatch-project',
+  ARTIFACTS_VERSIONS: 'artifacts:versions',
   ARTIFACTS_WATCH_PROJECT: 'artifacts:watch-project',
   CHATSEARCH_READ: 'chatsearch:read',
   CHATSEARCH_RESOLVE: 'chatsearch:resolve',
@@ -886,7 +906,7 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
  *  so a handler, the desktop bridge and the phone shim cannot disagree about a channel's shape.
  *  `request` is the ONE object the caller sends (void = no payload). A family adds its rows here
  *  when it moves into the table. */
-export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes {
+export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, LinkedAgentsChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes, McpChannelTypes {
   'tags:list': { request: void; response: TagListResult };
   'tags:create': { request: { label: string; color: string }; response: TagMutationResult };
   'tags:update': { request: { id: string; patch: TagPatch }; response: TagMutationResult };
@@ -965,7 +985,7 @@ interface SessionBridge {
     force(id: string, consent: boolean, expectedHolderId: string): Promise<HandoffAttemptResult>;
     cancel(id: string): Promise<HandoffAttemptResult>;
   };
-  create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native' | 'antigravity'; model?: string; binding?: { providerId: string; modelId: string }; agyNoticeAccepted?: boolean; effort?: string }): Promise<any>;
+  create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native' | 'antigravity' | 'shell'; model?: string; binding?: { providerId: string; modelId: string }; agyNoticeAccepted?: boolean; effort?: string; startWith?: string }): Promise<any>;
   /** The ONE way a conversation is filled (main/session-open.ts). Undefined when this bridge has no host record (Android's own runtime). */
   open(req: { sessionId: string; claudeSessionId?: string; projectSlug?: string; fresh?: boolean }): Promise<import('./session-open-types').OpenReply | undefined>;
   /** Ends a phone's watch (`open` starts it). A window answers ok and changes nothing. */
@@ -1008,6 +1028,7 @@ interface SessionBridge {
   setNote(sessionId: string, note: string): Promise<unknown>;
   getMeta(sessionId: string): Promise<SessionMetaResult>;
   // Conversation ids open at the last shutdown. Desktop-only (Android answers []/{ok:true}); the renderer skips it off-desktop.
+  terminalPrograms(): Promise<Array<{ id: string; name: string }>>;
   reopenList(): Promise<ReopenEntry[]>;
   forgetReopen(ids: string[]): Promise<{ ok: boolean }>;
 }
@@ -1106,6 +1127,7 @@ interface ClaudeApi {
   antigravity: Shared['antigravity'] & { signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean>; signOut: () => Promise<boolean> };
   claudeCode: Shared['claudeCode'] & { signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean> };
   chatgpt: { supported: boolean; status: () => Promise<import('./chatgpt-types').ChatGptAccountStatus>; signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean>; signOut: () => Promise<boolean> };
+  mcp: McpBridge;
   openrouter: { supported: boolean; status: () => Promise<any>; signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean> };
   zoom: { zoomIn: () => Promise<number>; zoomOut: () => Promise<number>; reset: () => Promise<number>; get: () => Promise<number> };
   getPlatform: () => Promise<'darwin' | 'win32' | 'linux' | 'android'>;
@@ -1389,7 +1411,7 @@ interface ClaudeApi {
     setContextSize: (sessionId: string, mode: import('./context-preferences').ContextMode, summarize?: boolean) => Promise<import('./types').NativeContextSizeResult>;
     setEffort: (sessionId: string, effort: import('./reasoning-types').ChatEffort) => Promise<import('./types').NativeEffortResult>;
     // Per-session permission mode. The returned (applied) mode is authoritative.
-    setPermissionMode: (sessionId: string, mode: 'ask' | 'auto-edit' | 'full-auto') => Promise<'ask' | 'auto-edit' | 'full-auto'>;
+    setPermissionMode: (sessionId: string, mode: 'ask' | 'auto-edit' | 'plan' | 'full-auto') => Promise<'ask' | 'auto-edit' | 'plan' | 'full-auto'>;
     // Push: a session's mode was seeded or changed anywhere. Returns unsubscribe.
     onPermissionMode?: (cb: (e: { sessionId: string; mode: string }) => void) => () => void;
     getContextPreferences: () => Promise<import('./context-preferences').ContextPreferences>;
@@ -1459,6 +1481,8 @@ interface ClaudeApi {
     save: (request: import('./types').SpecialistSaveRequest) => Promise<import('./types').SpecialistSaveResult>;
     delete: (id: string, cwd?: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   };
+  // Outside agents a chat can hand work to (shared/linked-agents.ts).
+  linkedAgents: LinkedAgentsBridge;
   // Local llama.cpp engine. install() streams via onInstallProgress; onStatusChanged pushes state changes.
   engine: {
     status: () => Promise<any>;

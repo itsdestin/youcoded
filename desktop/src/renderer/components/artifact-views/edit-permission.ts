@@ -5,6 +5,18 @@ import { rendersFromBytesOnly } from './RendererRegistry';
 import { describeReadError } from './read-error-copy';
 import type { ArtifactContentInfo } from './ActiveArtifactView';
 
+/** The ask before changing a settings or .env file. Names what it does for its path family, never a vague "are you sure". */
+export function confirmMessage(canonPath: string, verb: 'Edit' | 'Restore' = 'Edit'): string {
+  const base = canonPath.split('/').pop() ?? canonPath;
+  if (base === '.envrc') {
+    return `direnv runs this file as shell commands when you enter the folder.\n\n${verb} it anyway?`;
+  }
+  if (base === '.env' || base.startsWith('.env.')) {
+    return `This file usually contains secrets like API keys and passwords.\n\n${verb} it anyway?`;
+  }
+  return `This file configures Claude — settings and hooks here can run commands on your machine.\n\n${verb} it anyway?`;
+}
+
 /** Forward slashes throughout: a backslash projectRoot + '/' gives mixed separators on Windows. */
 export function absoluteArtifactPath(projectRoot: string, a: Pick<ArtifactRecord, 'kind' | 'path' | 'absolutePath'>): string {
   return a.kind === 'internal'

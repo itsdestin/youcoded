@@ -259,6 +259,8 @@ export interface OfficeExclusiveRunner {
    */
   keepMedia(token: string): Promise<void>;
   releaseKeptMedia(token: string): Promise<void>;
+  /** Whether the file on disk is no longer what this editor opened or last wrote. */
+  changedOutside(token: string): Promise<boolean>;
   /** Run work in the document's queue. If replacesFile(result), saves are refused until open_file. */
   exclusive<T>(token: string, work: () => Promise<T>, replacesFile: (result: T) => boolean): Promise<T>;
 }
@@ -644,6 +646,18 @@ export function createOfficeCommands(deps: {
         if (replacesFile(r)) replaced.add(s);
         return r;
       });
+    },
+    async changedOutside(token: string): Promise<boolean> {
+      const s = deps.sessions.get(token);
+      if (!s) return false;
+      // In the document's queue, so a save of ours has recorded its stamp before the two are compared.
+      return enqueue(s, async () => {
+        const known = s.knownStamp;
+        // A restore tells the window itself (office:restore).
+        if (!known || replaced.has(s)) return false;
+        const now = await fsp.stat(s.path).catch(() => null); // benign: gone or unreadable, so there is nothing to reload; the next save says so
+        return !!now && (now.size !== known.size || now.mtimeMs !== known.mtimeMs);
+      }).catch(() => false); // benign: the document is closing
     },
     canCopy(token: string): boolean {
       const s = deps.sessions.get(token);

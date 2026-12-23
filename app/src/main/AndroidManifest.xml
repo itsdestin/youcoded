@@ -62,6 +62,24 @@
             </intent-filter>
         </activity>
 
+        <!-- WHY: "Share → YouCoded" from any app (ShareActivity.kt). Invisible; copies the shared item and opens the app.
+             Exported because other apps start it, so the code trusts nothing it is handed. taskAffinity="" keeps it
+             out of the app's own task. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|locale|fontScale|density">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
         <!-- WHY (2026-10-14, Android clean rebuild): runs the assistant's backend (a Node process) while YouCoded is
              in use, so a reply that is still streaming is not frozen when the screen turns off. specialUse
              (not dataSync): Android 15 caps dataSync at six hours a day, which would cut long sessions. -->

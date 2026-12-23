@@ -311,65 +311,50 @@ describe('ThinkingIndicator — a new reading is not projected forward on arriva
 // ---------------------------------------------------------------------------
 // A hidden chat stays mounted, so its timers stand still; values come from timestamps.
 // ---------------------------------------------------------------------------
+import { readFileSync } from 'node:fs';
 import { OnScreenContext } from '../src/renderer/state/on-screen-context';
 import BrailleSpinner from '../src/renderer/components/BrailleSpinner';
 
-describe('BrailleSpinner visibility and shared animation', () => {
-  it('keeps hidden subscribers idle while visible spinners share one timer and resume immediately', () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
-    let hiddenCommits = 0;
-    const pane = (visible: boolean) => (
-      <OnScreenContext.Provider value={visible}>
-        <React.Profiler id="hidden-spinner" onRender={() => { hiddenCommits++; }}>
-          <BrailleSpinner />
-        </React.Profiler>
-      </OnScreenContext.Provider>
-    );
-    const hidden = render(pane(false));
+describe('BrailleSpinner', () => {
+  const spinner = (el: HTMLElement) => el.querySelector('.braille-spinner')!;
+
+  it('spins in the stylesheet: no timer and no re-render, however long it is on screen', () => {
+    vi.useFakeTimers();
+    let commits = 0;
+    const r = render(<React.Profiler id="s" onRender={() => { commits++; }}><BrailleSpinner /></React.Profiler>);
+    act(() => { vi.advanceTimersByTime(5_000); });
     expect(vi.getTimerCount()).toBe(0);
-    const hiddenGlyph = hidden.container.textContent;
-    const first = render(<BrailleSpinner />);
-    const second = render(<BrailleSpinner />);
-    expect(vi.getTimerCount()).toBe(1);
-    const visibleGlyph = first.container.textContent;
-    const before = hiddenCommits;
-    act(() => { vi.advanceTimersByTime(160); });
-    expect(first.container.textContent).not.toBe(visibleGlyph);
-    expect(second.container.textContent).toBe(first.container.textContent);
-    expect(hidden.container.textContent).toBe(hiddenGlyph);
-    expect(hiddenCommits).toBe(before);
-    const currentGlyph = first.container.textContent;
-    first.unmount(); second.unmount();
-    expect(vi.getTimerCount()).toBe(0);
-    hidden.rerender(pane(true));
-    expect(hidden.container.textContent).toBe(currentGlyph);
-    expect(vi.getTimerCount()).toBe(1);
-    hidden.rerender(pane(false));
-    const afterHide = hiddenCommits;
-    expect(vi.getTimerCount()).toBe(0);
-    act(() => { vi.advanceTimersByTime(1_000); });
-    expect(hiddenCommits).toBe(afterHide);
+    expect(commits).toBe(1);
+    // The glyphs are CSS content, so they never land in copied text or a screen reader.
+    expect(r.container.textContent).toBe('');
+    expect(spinner(r.container).getAttribute('aria-hidden')).toBe('true');
   });
 
-  it('always uses a defined theme colour throughout the colour cycle', () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
-    const r = render(<BrailleSpinner />);
-    for (let phase = 0; phase < 6; phase++) {
-      act(() => { vi.advanceTimersByTime(600); });
-      expect(r.container.querySelector('span')!.style.color).not.toBe('');
-    }
+  it('holds still in a hidden chat and moves again when the chat comes back', () => {
+    const pane = (visible: boolean) => (
+      <OnScreenContext.Provider value={visible}><BrailleSpinner /></OnScreenContext.Provider>
+    );
+    const r = render(pane(false));
+    expect(spinner(r.container).hasAttribute('data-still')).toBe(true);
+    r.rerender(pane(true));
+    expect(spinner(r.container).hasAttribute('data-still')).toBe(false);
+  });
+
+  it('cycles theme colours unless the caller picks the colour', () => {
+    const cycling = (el: React.ReactElement) => spinner(render(el).container).classList.contains('braille-spinner--cycle');
+    expect(cycling(<BrailleSpinner />)).toBe(true);
+    expect(cycling(<BrailleSpinner colorCycle={false} />)).toBe(false);
+    expect(cycling(<BrailleSpinner className="text-accent" />)).toBe(false);
+  });
+
+  it('keeps the same ten frames, three times round, in the stylesheet', () => {
+    const css = readFileSync('src/renderer/styles/globals.css', 'utf8');
+    const strip = [...css.matchAll(/__strip > i:nth-child\(\d\)::before \{ content: "([^"]+)"/g)].map((m) => m[1]).join('\\A');
+    expect(strip.split('\\A').join('')).toBe('⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'.repeat(3));
   });
 });
 
 describe('ThinkingIndicator in a hidden chat', () => {
-  // Visible indicators share the glyph driver; hidden indicators must own no
-  // timers at all, including that shared animation subscription.
-  const spinnerTimers = () => {
-    const r = render(<BrailleSpinner size="base" />);
-    const n = vi.getTimerCount();
-    r.unmount();
-    return n;
-  };
   const inPane = (onScreen: boolean, props: React.ComponentProps<typeof ThinkingIndicator>) => (
     <OnScreenContext.Provider value={onScreen}>
       <ThinkingIndicator {...props} />
@@ -389,9 +374,8 @@ describe('ThinkingIndicator in a hidden chat', () => {
 
   it('runs them on screen (so the test above can fail)', () => {
     vi.useFakeTimers();
-    const base = spinnerTimers();
     render(inPane(true, { promptProcessing: prefill }));
-    expect(vi.getTimerCount()).toBeGreaterThan(base);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
   });
 
   it('shows the true countdown the moment the chat comes back', () => {
@@ -410,7 +394,6 @@ describe('ThinkingIndicator in a hidden chat', () => {
 
   it('counts on the same whole seconds after the stall began as before', () => {
     vi.useFakeTimers();
-    const base = spinnerTimers();
     render(inPane(true, { stallWarning: { retryInMs: 4_500, willRetry: true } }));
     expect(screen.getByText(/Trying again in 5s/)).toBeTruthy();
     act(() => { vi.advanceTimersByTime(999); });
@@ -419,6 +402,6 @@ describe('ThinkingIndicator in a hidden chat', () => {
     expect(screen.getByText(/Trying again in 4s/)).toBeTruthy();
     act(() => { vi.advanceTimersByTime(4_000); });
     expect(screen.getByText(/Trying again\.\.\./)).toBeTruthy();
-    expect(vi.getTimerCount()).toBe(base);   // nothing left to count
+    expect(vi.getTimerCount()).toBe(0);   // nothing left to count
   });
 });

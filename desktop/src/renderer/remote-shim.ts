@@ -34,6 +34,7 @@ import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVer
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
 import { applyWallState, makeRemoteWallBridge, withWallForThisScreen, type WallHostEnv } from './remote-wall';
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
+import type { SharedFile, SharedIn } from './hooks/use-shared-into-app';
 import { rememberLastComputer, forgetLastComputer } from './last-computer';
 import type { FirstRunState } from '../shared/first-run-types';
 import { createRemotePagesBridge } from './remote-pages-bridge';
@@ -2139,6 +2140,27 @@ export function installShim(): void {
       removePairedDevice: (host: string, port: number) =>
         hasAndroidHost() ? invokeAndroidHost('android:remove-paired-device', { host, port }) : Promise.resolve(),
       scanQr: () => hasAndroidHost() ? invokeAndroidHost('android:scan-qr') : Promise.resolve(null),
+      // What another app shared into this one, once (hooks/use-shared-into-app.ts).
+      takeShared: (): Promise<SharedIn | null> => hasAndroidHost() ? invokeAndroidHost('android:take-shared') : Promise.resolve(null),
+      // Paths the message box can send. Connected to a computer, the phone's own paths mean nothing there, so the
+      // bytes go up the same way Attach's do.
+      sharedPaths: async (files: SharedFile[]): Promise<string[]> => {
+        const list = Array.isArray(files) ? files : [];
+        if (!targetUrl) return list.map((f) => f.path);
+        const paths: string[] = [];
+        for (const f of list) {
+          try {
+            const res = await fetch(f.url);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const blob = await res.blob();
+            const uploaded = await uploadFileToDesktop(new File([blob], f.name, { type: blob.type }));
+            if (uploaded) paths.push(uploaded);
+          } catch (err) {
+            announceFailed(`attach ${f.name}`, err);
+          }
+        }
+        return paths;
+      },
       // Ask the app: the backend looks for a `tailscale` program the phone lacks. `on: null` = unknown.
       tailscaleStatus: (): Promise<{ on: boolean | null }> => hasAndroidHost() ? invokeAndroidHost('android:tailscale-status') : Promise.resolve({ on: null }),
       openTailscale: (): Promise<{ opened: boolean }> => hasAndroidHost() ? invokeAndroidHost('android:open-tailscale') : Promise.resolve({ opened: false }),
@@ -2328,6 +2350,7 @@ export function installShim(): void {
     },
     // Refused to a visiting phone (main/ipc/network.ts).
     network: shared.network,
+    mcp: shared.mcp,
     search: shared.search,
     // Object payloads (payload.slug / payload.rule). Not gated on native.supported.
     // The read-head below takes payload.filePath / maxBytes, with desktop's clamp and deny list.
@@ -2340,6 +2363,7 @@ export function installShim(): void {
     arcade: shared.arcade,
     permissions: shared.permissions,
     // Object payloads; preload is positional.
+    linkedAgents: shared.linkedAgents,
     specialists: {
       ...shared.specialists,
       list: (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => invoke('specialists:list', opts ?? {}),

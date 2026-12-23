@@ -76,7 +76,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   site?: string;
   /** The session's mode when the ask fired (native broker only). 'full-auto' + denyListed renders the
    *  safety-stop footer: Full auto's only rule-based ask IS the destructive-command stop. */
-  permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+  permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
   onResponded?: () => void;
   onFailed?: () => void;
   /** On a phone, answers the card at once and sees it through (state/phone-actions.ts); true when it took it. */

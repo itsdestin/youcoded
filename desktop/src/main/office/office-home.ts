@@ -56,6 +56,9 @@ export interface WalkOptions {
 export interface ProjectWalk {
   done: Promise<void>;
   found(): OfficeFile[];
+  finished(): boolean;
+  /** A cap left files out of found(). */
+  capped(): boolean;
 }
 
 /** Skips node_modules and hidden folders. Never throws; answers by deadlineMs. */
@@ -79,6 +82,8 @@ export function startWalk(root: string, opts: WalkOptions = {}): ProjectWalk {
   const fs = opts.fs ?? realFs;
   const dated: Array<{ path: string; kind: OfficeKind; mtime: Date }> = [];
   let found = 0;
+  let cut = false;
+  let finished = false;
 
   const walk = async () => {
     // Breadth first: shallow files before any cap.
@@ -87,14 +92,14 @@ export function startWalk(root: string, opts: WalkOptions = {}): ProjectWalk {
     for (let depth = 0; depth <= MAX_DEPTH && level.length; depth++) {
       const next: string[] = [];
       for (const dir of level) {
-        if (dirsRead >= maxDirs || found >= maxFound) return;
+        if (dirsRead >= maxDirs || found >= maxFound) { cut = true; return; }
         dirsRead++;
         opts.onReadDir?.(dir);
         const files: Array<{ path: string; kind: OfficeKind }> = [];
         try {
           // opendir: a huge folder is read only until the cap.
           for await (const e of await fs.opendir(dir)) {
-            if (found >= maxFound) break;
+            if (found >= maxFound) { cut = true; break; }
             if (isLockOrHidden(e.name)) continue;
             // Dirent types, not stat: links are never followed.
             if (e.isDirectory()) {
@@ -118,7 +123,9 @@ export function startWalk(root: string, opts: WalkOptions = {}): ProjectWalk {
   };
 
   return {
-    done: walk().catch(() => {}),
+    done: walk().catch(() => {}).then(() => { finished = true; }),
+    finished: () => finished,
+    capped: () => cut || dated.length > MAX_LISTED,
     found: () => [...dated]
       .sort((a, b) => b.mtime.getTime() - a.mtime.getTime())
       .slice(0, MAX_LISTED)

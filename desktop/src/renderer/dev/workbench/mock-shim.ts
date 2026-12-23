@@ -26,6 +26,7 @@ import { createLiveMocks } from './mock/live';
 import { createSystemMocks } from './mock/system';
 import { createModelMocks } from './mock/models';
 import { createMarketMocks } from './mock/market';
+import { createConnectionsMock } from './mock/connections';
 import { HAND_WRITTEN } from './mock/hand-written';
 import { withCatchAll, NAMESPACES, applyFailSwitch, applyStallSwitch } from './mock/catch-all';
 import { setLatency, getLatency, delay } from './mock/latency';
@@ -56,7 +57,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   const { artifacts, project, folders, fs, git, chatsearch } = filesMocks;
   const { syncSpaces, sync, remote } = syncMocks;
   const { session, permissions, detach, tags, windowNs } = sessionsMocks;
-  const { native, on, specialists, summarySubs, modes } = liveMocks;
+  const { native, on, specialists, linkedAgents, summarySubs, modes } = liveMocks;
   const { defaults, firstRun, shell, buddy, perfMock, update, devMock } = systemMocks;
   const { providers, models, engine } = modelsMocks;
   const { theme, appearance, skills, marketplace, integrations } = marketMocks;
@@ -87,8 +88,10 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       openFolder: async () => null, openSound: async () => null,
       saveClipboardImage: async () => '/home/you/uploads/pasted-image.png',
     } } : {}),
+    // Only behind ?shared=photo|text: something another phone app shared in (there is no Share menu here).
+    ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('shared') ? { android: createSharedMock(new URLSearchParams(location.search).get('shared') === 'text') } : {}),
     session, providers, permissions, models, engine, defaults, native, detach, tags, on, theme, firstRun, alerts: createAlertsMock(),
-    artifacts, syncSpaces, sync, project, account, social, appearance, specialists, shell,
+    artifacts, syncSpaces, sync, project, account, social, appearance, specialists, linkedAgents, shell,
     // Only the buddy chat view: it draws every dot from main's merged summary; the main window computes its
     // own.
     ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'buddy-chat' ? { attention: { presence: () => {}, getSummary: async () => {
@@ -97,7 +100,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       store.getState().sessions.forEach((x: any, i: number) => { perSession[x.id] = { status: colours[i] ?? 'gray' }; });
       return { anyNeedsAttention: true, perSession };
     } } } : { attention: { presence: (p: { sessionId: string | null }) => { if (p?.sessionId === 'wb-6' && !unseen.opened) { unseen.opened = true; summarySubs.forEach((say) => say()); } } } }),
-    skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, antigravity, openrouter, claudeCode, network, search, performance: perfMock,
+    skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, antigravity, openrouter, claudeCode, network, search, mcp: createConnectionsMock(store, activeScenario), performance: perfMock,
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
     pages: createPagesMock(activeScenario),
     // The built-in Automations page's fake (automations-mock.ts).
@@ -125,6 +128,19 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     tts: ttsMock.tts,
     browser: createBrowserMock(() => store.getState().sessions.map((x: any) => x.id)),
   } as unknown as Record<string, Record<string, unknown>>;
+}
+
+function createSharedMock(textOnly: boolean) {
+  let taken = false;
+  return {
+    takeShared: async () => {
+      if (taken) return null;
+      taken = true;
+      return textOnly ? { text: 'https://example.com/an-article-worth-reading', files: [] }
+        : { text: '', files: [{ path: '/home/you/uploads/holiday-photo.jpg', name: 'holiday-photo.jpg', url: '/shared/mock' }] };
+    },
+    sharedPaths: async (files: { path: string }[]) => files.map((f) => f.path),
+  };
 }
 
 export function createMockShim(store: MockStore): Window['claude'] {
