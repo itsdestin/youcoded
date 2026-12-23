@@ -552,7 +552,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     for (const d of live()) { dev[d].carrier.setOnline(true); app[d].fault = null; app[d].waiting = false; if (app[d].replying) await step({ k: 'finish', d: live().indexOf(d), settle: true }); }
     trace?.('--- everyone back');
     exited = null; wasOff = true; await settle(); if (broke) throw broke; await show(); await check(true);
-    let host = live().find((d) => app[d].open);
+    let host = live().find((d) => app[d].open && !(extra.has(d) && held(d)));
     for (let tries = 0; !host && tries < 3; tries++) {
       const d = live()[tries % live().length];
       trace?.(`--- continue on ${d}`); exited = null; await step({ k: 'continue', d: live().indexOf(d), settle: true }); await settle(); if (broke) throw broke; await show(); trace?.(W.logs.filter((l) => /take|place|become|session|beside|resum/i.test(l)).slice(-25).join('\n'));

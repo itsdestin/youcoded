@@ -338,8 +338,8 @@ export class ChatMover {
     try { answer = await this.doAsk(from, a); }
     catch (e) { this.#o.log?.('move-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' }); answer = no(a.id, 'error'); }
     finally { this.#working.delete(key); }
-    // WHY a refusal of yours is not remembered: asking again tries the start again
-    if (answer.ok || a.role === 'give') bounded(this.#done, key, answer);
+    // WHY every answer is remembered: one that lands between two asks is lost, and working it out again would do the thing twice
+    bounded(this.#done, key, answer);
     this.reply(from, answer);
   }
 }

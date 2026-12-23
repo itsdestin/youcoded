@@ -6,22 +6,13 @@ import { claudeStartMode } from '../../src/main/claude-start-mode';
 import { readSettingValue } from '../../src/main/mesh/control/settings';
 
 describe('picking the value to carry', () => {
-  const LA = '0123456789abcdef0123'; const LB = 'fedcba9876543210ffff';
-  it('uses the sealed mode only for the very seal that was taken over (same lease and same head)', () => {
-    const s = { sealedMode: '0123456789abcdef:120:plan', permissionMode: 'auto' };
-    expect(pickCarried(s, { lease: LA, lines: 120 })).toEqual({ mode: 'plan', sealed: true });
-    // another head, or another lease at the same head, never applies; the latest recorded mode is used instead, as an unsealed one
-    expect(pickCarried(s, { lease: LA, lines: 90 })).toEqual({ mode: 'auto', sealed: false });
-    expect(pickCarried(s, { lease: LB, lines: 120 })).toEqual({ mode: 'auto', sealed: false });
-    expect(pickCarried(s, null)).toEqual({ mode: 'auto', sealed: false });
+  it('the mode the hand-over itself named wins over whatever was recorded before', () => {
+    expect(pickCarried({ permissionMode: 'auto' }, 'plan')).toEqual({ mode: 'plan', sealed: true });
   });
-  it('a seal that says "none" carries no mode at all, so an older seal at the same head cannot be read (A to B to C)', () => {
-    // A sealed N in bypass; B took the chat without knowing its mode and sealed the same head N with `none`
-    expect(pickCarried({ sealedMode: 'fedcba9876543210:50:none' }, { lease: LB, lines: 50 })).toEqual({ mode: 'none', sealed: true });   // not a mode: the start stays the device's own
-    // had B written nothing, A's value would be there, but its lease is not B's: it is refused too
-    expect(pickCarried({ sealedMode: '0123456789abcdef:50:bypass' }, { lease: LB, lines: 50 })).toBeNull();
+  it('with no hand-over the latest recorded mode is used, and nothing recorded is nothing', () => {
+    expect(pickCarried({ permissionMode: 'auto' }, null)).toEqual({ mode: 'auto', sealed: false });
+    expect(pickCarried({}, null)).toBeNull();
   });
-  it('is nothing when nothing was recorded', () => { expect(pickCarried({}, { lease: LA, lines: 5 })).toBeNull(); expect(pickCarried({ sealedMode: '0123456789abcdef:5:plan' }, { lease: LA, lines: 6 })).toBeNull(); });
 });
 
 describe('a carried mode is carried exactly (Claude Code chats)', () => {

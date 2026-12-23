@@ -1,4 +1,4 @@
-// One writer per chat, phase D: the awkward cases around a handover, each with real services and the virtual clock: two takers at once, the holder vanishing before and after its seal, a restart in the middle,
+// One writer per chat, phase D: the awkward cases around a handover, each with real services and the virtual clock: two takers at once, the holder vanishing, a restart of the holder,
 // and the taker working while cut off. After each, every device must agree on ONE host and hold every line that was written (nothing deleted, no new root or lane).
 // Run: nice -n 15 npx vitest run tests/mesh/handover-races.test.ts   (from desktop/)
 import fs from 'node:fs';
@@ -50,21 +50,18 @@ const everyLineEverywhere = async (devs: Dev[], marks: number[]): Promise<void> 
 describe('races and failures around a handover', () => {
   it('two takers at once: one host everywhere, and every line is kept', async () => {
     const { A, B, C } = await three([...done(1), ...done(2)]);
-    const fin = (await A.svc.finalTranscriptOf(CHAT))!; await A.svc.sealHead(CHAT, fin);
-    await W.until(async () => (await B.svc.sealOf(CHAT)) !== null && (await C.svc.sealOf(CHAT)) !== null, 'B and C hear the seal', 60_000, 100);
-    const outcomes: string[] = []; let settled = 0;
-    for (const t of [B, C]) void t.svc.takeOver(CHAT, { reason: 'chip', knowing: true, final: fin }).then(() => outcomes.push(`${t.name} ok`), (e: Error) => outcomes.push(`${t.name} ${e.message.slice(0, 30)}`)).finally(() => { settled++; });
+    let settled = 0;
+    for (const t of [B, C]) void t.svc.takeOver(CHAT, { reason: 'chip', knowing: true }).catch(() => undefined).finally(() => { settled++; });
     await W.until(() => settled === 2, 'both takers finish', 120_000, 100);
     const host = await agree([A, B, C]);
     expect(['B', 'C']).toContain(host);
     await everyLineEverywhere([A, B, C], [1, 2]);
   }, 400_000);
 
-  it('the holder vanishes BEFORE it sealed: Continue here works with no wait; the holder\'s unseen reply comes back as a labelled side version, nothing lost', async () => {
+  it('the holder vanishes: Continue here works with no wait; the holder\'s unseen reply comes back as a labelled side version, nothing lost', async () => {
     const { A, B, C } = await three([...done(1), ...done(2)]);
     A.carrier.setOnline(false);
     fs.appendFileSync(fileOf(A), Buffer.concat(done(3))); await A.svc.chatFeedPoke();         // the holder worked on while cut off
-    expect(await B.svc.sealOf(CHAT)).toBeNull();
     await B.svc.takeOver(CHAT, { reason: 'host-offline' });
     A.carrier.setOnline(true);
     expect(await agree([A, B, C], 'B')).toBe('B');
@@ -73,35 +70,10 @@ describe('races and failures around a handover', () => {
     for (const d of [A, B, C]) expect((await copiesOf(d)).find((c) => c.main)!.text, `${d.name}: the unseen reply is not in the main lineage`).not.toContain(mark(3));
   }, 400_000);
 
-  it('the holder vanishes AFTER it sealed: a move with the sealed head in hand goes through; the holder returns and agrees', async () => {
-    const { A, B, C } = await three([...done(1), ...done(2)]);
-    const fin = (await A.svc.finalTranscriptOf(CHAT))!; await A.svc.sealHead(CHAT, fin);
-    await W.until(async () => (await B.svc.sealOf(CHAT)) !== null, 'B hears the seal', 60_000, 100);
-    A.carrier.setOnline(false);
-    await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });                              // no named copy: the durable seal is what it waits for, and it is held
-    A.carrier.setOnline(true);
-    expect(await agree([A, B, C], 'B')).toBe('B');
-    await everyLineEverywhere([A, B, C], [1, 2]);
-  }, 400_000);
-
-  it('a restart of the holder between the seal and the takeover: the seal is still there, the move completes, everyone agrees', async () => {
-    const { A: A0, B, C } = await three([...done(1), ...done(2)]);
-    const fin = (await A0.svc.finalTranscriptOf(CHAT))!; await A0.svc.sealHead(CHAT, fin);
-    const sealed = await A0.svc.sealOf(CHAT);
-    await W.until(async () => (await B.svc.sealOf(CHAT)) !== null, 'B hears the seal', 60_000, 100);
-    await W.stop('A'); const A = await W.boot('A');
-    await W.until(async () => (await A.svc.sealOf(CHAT))?.entry === sealed!.entry, 'the restarted holder reads its own seal from the log', 60_000, 100);
-    await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true, final: fin });
-    expect(await agree([A, B, C], 'B')).toBe('B');
-    await everyLineEverywhere([A, B, C], [1, 2]);
-  }, 400_000);
-
   it('the taker is cut off while it takes over (it sleeps): it writes the takeover, and when it is back every device agrees', async () => {
     const { A, B, C } = await three([...done(1), ...done(2)]);
-    const fin = (await A.svc.finalTranscriptOf(CHAT))!; await A.svc.sealHead(CHAT, fin);
-    await W.until(async () => (await B.svc.sealOf(CHAT)) !== null, 'B hears the seal', 60_000, 100);
     B.carrier.setOnline(false);
-    await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true, final: fin });
+    await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });
     expect((await rowOf(A))!.hostDeviceName, 'nobody else has heard yet').toBe('A');
     B.carrier.setOnline(true);
     expect(await agree([A, B, C], 'B')).toBe('B');

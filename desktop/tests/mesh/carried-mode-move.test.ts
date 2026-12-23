@@ -1,4 +1,4 @@
-// The permission mode a chat has when it moves to another device, through the REAL services (two devices, in-memory relay): the mode is written with the seal, the taking device reads it once, an older looser value never applies,
+// The permission mode a chat has when it moves to another device, through the REAL services (two devices, in-memory relay): the mode is named in the hand-over, the taking device reads it once, an older looser value never applies,
 // and a chat taken over while the other device is off uses the latest recorded mode only within this device's own default. The app's own parts (sessions, window) are stand-ins.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -60,11 +60,9 @@ describe('the permission mode moves with the chat', () => {
 
   it('an older, looser value never applies: the mode at the moment of the move is the one carried', async () => {
     const { A, B } = await setup();
-    // an earlier move (or an older build) left a looser mode in the chat's settings
-    await A.svc.setSetting(CHAT, 'permissionMode', 'bypass'); await A.svc.setSetting(CHAT, 'sealedMode', '0123456789abcdef:1:bypass');
+    await A.svc.setSetting(CHAT, 'permissionMode', 'bypass');   // recorded before the person tightened it
     aMode = 'normal';
     expect((await A.svc.moveChatTo(B.svc.status().deviceId, CHAT)).ok).toBe(true);
-    await W.until(async () => (await B.svc.settingsOf(CHAT)).sealedMode !== '0123456789abcdef:1:bypass', 'B sees the new sealed mode', 20_000);
     expect(await B.svc.carriedModeFor(CHAT)).toEqual({ mode: 'normal', sealed: true });
   }, 180_000);
 
@@ -77,17 +75,13 @@ describe('the permission mode moves with the chat', () => {
     expect((await startOn(carried)).skipPermissions).toBe(true);
   }, 180_000);
 
-  it('Continue here while A is on (B pulls): A seals its mode, B reads it', async () => {
+  it('Continue here while A is on: B asks A, and A names its mode in the hand-over', async () => {
     const { B } = await setup();
-    // what "Continue here" does while A is on: ask A (it seals its head and its mode), then take the chat over at that head
-    const held = await B.svc.holdForContinue(CHAT, false);
-    expect(held.refused).toBeNull();
-    await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true, ...(held.fin ? { final: held.fin } : {}) });
-    B.svc.releaseContinue(CHAT, held.held);
+    expect((await B.svc.moveChatTo(B.svc.status().deviceId, CHAT, false, undefined, { start: false })).ok).toBe(true);
     expect(await B.svc.carriedModeFor(CHAT)).toEqual({ mode: 'plan', sealed: true });
   }, 180_000);
 
-  it('Continue here with A off (nothing sealed): the latest recorded mode, carried exactly', async () => {
+  it('Continue here with A off (nothing handed over): the latest recorded mode, carried exactly', async () => {
     const { A, B } = await setup();
     await A.svc.setSetting(CHAT, 'permissionMode', 'bypass');          // what A's session last reported (ipc-handlers.ts records every change)
     await W.until(async () => (await B.svc.settingsOf(CHAT)).permissionMode === 'bypass', 'B has the recorded mode', 20_000);
@@ -96,15 +90,6 @@ describe('the permission mode moves with the chat', () => {
     const carried = await B.svc.carriedModeFor(CHAT);
     expect(carried).toEqual({ mode: 'bypass', sealed: false });
     expect((await startOn(carried)).skipPermissions).toBe(true);
-  }, 180_000);
-
-  it('a holder that cannot tell its mode seals `none`, which carries nothing (not an older seal\'s mode)', async () => {
-    const { A, B } = await setup();
-    await A.svc.setSetting(CHAT, 'sealedMode', '0123456789abcdef:2:bypass');    // an older move's value, at the very same head (2 lines)
-    aMode = null;
-    expect((await A.svc.moveChatTo(B.svc.status().deviceId, CHAT)).ok).toBe(true);
-    await W.until(async () => /:none$/.test(String((await B.svc.settingsOf(CHAT)).sealedMode)), 'B sees the `none` seal', 20_000);
-    expect(await B.svc.carriedModeFor(CHAT)).toEqual({ mode: 'none', sealed: true });   // not a mode: the start stays the device's own
   }, 180_000);
 
   it('a chat with nothing recorded starts the ordinary way', async () => {
