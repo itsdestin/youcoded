@@ -5,6 +5,7 @@
 import * as nodePath from 'node:path';
 import * as fsp from 'node:fs/promises';
 import { buildFork, type ForkEnv } from './fork';
+import { StoreError } from './errors';
 import type { VState } from './vstate';
 
 export interface EraseEnv extends ForkEnv { load: () => Promise<VState>; forget: () => void }
@@ -19,7 +20,8 @@ export async function eraseVersionFiles(e: EraseEnv, key: string, keep: number):
   e.forget();
   if (keep > 0 && !(await fs.exists(ready)) && (await fs.exists(dir))) {
     let st: VState | null = null;
-    try { st = await e.load(); } catch { st = null; /* benign: a copy that cannot be read (set aside, damaged) cannot give a prefix: it is removed whole, and a peer refills what a fork needs */ }
+    // only the store's own "this copy is broken" answers: it cannot give a prefix, is removed whole, and a peer refills what a fork needs. A failed read must not remove anything.
+    try { st = await e.load(); } catch (x) { if (!(x instanceof StoreError && (x.code === 'damaged' || x.code === 'unknown-version'))) throw x; }
     // WHY rebuilt even when it is already short enough: its folder also holds set-aside pieces, a torn tail and a summary with the chat's words
     if (st) await buildFork(e, st, key, Math.min(keep, st.count), { dest: ready, parent: st.meta.parent ?? null });
     e.forget();
