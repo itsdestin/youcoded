@@ -35,7 +35,13 @@ describe('Restart to update', () => {
   it('counts the chats of every window and asks once', async () => {
     const t = setup({ sessions: ['a', 'b', 'c'] });
     await t.restart();
-    expect(t.deps.ask).toHaveBeenCalledWith(3);
+    expect(t.deps.ask).toHaveBeenCalledWith(3, undefined);
+  });
+
+  it('asks in the window whose button was pressed', async () => {
+    const t = setup({ sessions: ['a'] });
+    await t.restart(7);
+    expect(t.deps.ask).toHaveBeenCalledWith(1, 7);
   });
 
   it('Cancel on the prompt: nothing quits and the popup is told {restarting:false}', async () => {
