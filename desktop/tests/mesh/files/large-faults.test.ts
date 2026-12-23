@@ -148,8 +148,10 @@ describe('a large file', () => {
     const b = w.devs.get('B')!.transport.large;
     await b.refresh('p1');
     fs.appendFileSync(file(w, 'A', 'v.mp4'), 'x');   // being changed: A's history still names the old one
+    const served = vi.spyOn(w.devs.get('A')!.project, 'largePiece');
     await b.get('p1', 'v.mp4');
-    for (let k = 0; k < 60; k++) { await w.deliver(); await new Promise((r) => setTimeout(r, 10)); }
+    for (let k = 0; k < 60; k++) { await w.deliver(); w.tick++; await new Promise((r) => setTimeout(r, 10)); }
+    expect(served).toHaveBeenCalled();
     w.offline.add('A'); await b.idle(); await b.refresh('p1');
     expect(rows(w, 'B')).toEqual(['v.mp4']);
   }, 600_000);
@@ -216,9 +218,10 @@ describe('a large file', () => {
     fs.writeFileSync(file(w, 'A', 'v.mp4'), v1);
     await until(w, () => has(w, 'B', 'v.mp4', v1));
     phone(w, 'B');
+    fs.writeFileSync(file(w, 'A', 'v.mp4'), big()); await run(w, 10);
+    expect(await w.devs.get('B')!.project.largeWanted()).toHaveLength(1);
     let writing = true;
     w.devs.get('B')!.project.setUnsettled(async () => (writing ? ['v.mp4'] : []));
-    fs.writeFileSync(file(w, 'A', 'v.mp4'), big()); await run(w, 10);
     for (let i = 0; i < 3; i++) { fs.writeFileSync(file(w, 'B', 'v.mp4'), i === 2 ? mine : big()); await run(w, 4); }
     expect(listFiles(w.devs.get('B')!.root).sort()).toEqual(['seed.txt', 'v.mp4']);
     writing = false; await run(w, 10);

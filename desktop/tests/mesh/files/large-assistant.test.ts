@@ -33,12 +33,16 @@ describe('the built-in assistant', () => {
     expect(deviceTools().map((t) => t.name)).toContain('ProjectFiles');
   });
   it('lists, fetches and waits', async () => {
-    let asked = 0;
-    ui.current = { missingAt: async () => ({ folder: '/p', rel: null, rows: asked ? [] : [row('v.mp4')] }), projectFile: async () => { asked++; return { ok: true }; } };
-    const ctx = { cwd: '/p' } as never;
+    let asked = 0; let arrives = true;
+    const dir = tmp('fetch-tool-');
+    ui.current = { missingAt: async () => ({ folder: dir, rel: null, rows: asked ? [] : [row('v.mp4')] }), projectFile: async () => { asked++; if (arrives) { fs.writeFileSync(path.join(dir, 'v.mp4'), ''); fs.truncateSync(path.join(dir, 'v.mp4'), row('v.mp4').size); } return { ok: true }; } };
+    const ctx = { cwd: dir } as never;
     expect((await ProjectFilesTool.execute({}, ctx)).text).toContain('v.mp4 (2.5 GB, not downloaded)');
     expect((await ProjectFilesTool.execute({ get: 'nope' }, ctx)).isError).toBe(true);
     expect((await ProjectFilesTool.execute({ get: 'v.mp4' }, ctx)).text).toContain('now on this device');
+    // its row also goes when no device has it any more: that is not an arrival
+    asked = 0; arrives = false; fs.rmSync(path.join(dir, 'v.mp4'));
+    expect((await ProjectFilesTool.execute({ get: 'v.mp4' }, ctx)).text).toContain('no other device can send it');
   }, 20_000);
   it('a read of a missing large file says it exists and can be fetched', async () => {
     const { ReadTool } = await import('../../../src/main/harness/tools/read');
