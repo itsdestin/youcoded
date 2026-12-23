@@ -406,6 +406,36 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
     expect(input.value).toBe('');
   });
 
+  // A chat moved to another window: the computer asks this box for the unsent words, then tells it the chat left.
+  it('hands an unsent message to a moving chat, and shows the returned one when the chat comes back', async () => {
+    const ref = React.createRef<InputBarHandle>();
+    const tree = (id: string, initialInput?: string) => <ChatProvider><SkillProvider><InputBar ref={ref} sessionId={id} provider="native" initialInput={initialInput} /></SkillProvider></ChatProvider>;
+    const { rerender } = render(tree('moving', 'opening words'));
+    const box = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: 'half typed' } });
+    const ask = (window as any).__youcodedMovingDraft as (id: string) => unknown;
+    expect(ask('moving')).toEqual({ text: 'half typed', attachments: [] });
+    act(() => ref.current!.releaseDraft('moving', true));
+    rerender(tree('stays'));
+    expect(box().value).toBe('');
+    expect(ask('stays')).toEqual({ text: '', attachments: [] });
+    expect(ask('moving')).toEqual({ text: '', attachments: [] });
+    rerender(tree('moving', 'typed over there'));
+    expect(box().value).toBe('typed over there');
+  });
+
+  it('keeps the box when the words could not be carried', () => {
+    const ref = React.createRef<InputBarHandle>();
+    const tree = (id: string) => <ChatProvider><SkillProvider><InputBar ref={ref} sessionId={id} provider="native" /></SkillProvider></ChatProvider>;
+    const { rerender } = render(tree('kept'));
+    const box = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: 'still here' } });
+    act(() => ref.current!.releaseDraft('kept', false));
+    rerender(tree('other'));
+    rerender(tree('kept'));
+    expect(box().value).toBe('still here');
+  });
+
   it('keeps a refused earlier message and its files recoverable when a newer draft already exists', async () => {
     let finish!: (value: unknown) => void;
     (window as any).claude.native.send.mockReturnValue(new Promise(resolve => { finish = resolve; }));

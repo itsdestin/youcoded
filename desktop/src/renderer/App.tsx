@@ -51,6 +51,7 @@ import HeaderBar, { BareHeaderBar } from './components/HeaderBar';
 import InputBar, { type InputBarHandle } from './components/InputBar';
 import { LocalModelDownloadStrip } from './components/LocalModelDownloadStrip';
 import { addToStoredDraft, moveStoredDraft } from './components/composer-draft-recovery';
+import { expandDraftTokens } from './components/context-menu/compose-ref';
 import StatusBar from './components/StatusBar';
 import { type ModelAlias } from './components/StatusBar';
 import { modelChipFor } from './components/model-chip';
@@ -1010,7 +1011,7 @@ function AppInner() {
   }, [takeFirstList]);
 
   useWindowOwnershipFeed({ registry, firstPages, setSessionId, setMyWindowId, setWindowDirectory, setLeaderWindowId,
-    onChatLeft: (sid) => forgetPendingSwitch(sid) });
+    onChatLeft: (sid, draftMoved) => { forgetPendingSwitch(sid); inputBarRef.current?.releaseDraft(sid, draftMoved); } });
 
   // Flush and reload session state when connection mode changes (local ↔ remote).
   // On Android, switching to remote means the WebSocket now talks to the desktop server —
@@ -1380,7 +1381,7 @@ function AppInner() {
     } : undefined);
     // WHY: only the admitted non-reused writer may move. Carry the unsent
     // draft in the ownership payload before this source window can be closed.
-    if (detach) window.claude?.detach?.openDetached?.({ sessionId: info.id, draft });
+    if (detach) window.claude?.detach?.openDetached?.({ sessionId: info.id, draft: { ...draft, text: expandDraftTokens(draft.text) } });
   };
 
   // An open page blocks the chat's global shortcuts, except while Settings, the library or the create dialog is over it

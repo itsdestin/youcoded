@@ -11,7 +11,7 @@ export function useWindowOwnershipFeed({ registry, firstPages, setSessionId, set
   setMyWindowId: (id: number) => void;
   setWindowDirectory: (directory: any) => void;
   setLeaderWindowId: (id: number) => void;
-  onChatLeft: (sessionId: string) => void;
+  onChatLeft: (sessionId: string, draftMoved: boolean) => void;
 }) {
   const dispatch = useChatDispatch();
   const onChatLeftRef = useRef(onChatLeft);
@@ -75,7 +75,7 @@ export function useWindowOwnershipFeed({ registry, firstPages, setSessionId, set
         return remaining.length > 0 ? remaining[remaining.length - 1].id : null;
       });
       // A pending model-switch check would otherwise wait forever.
-      onChatLeftRef.current(sid);
+      onChatLeftRef.current(sid, payload.draftMoved === true);
       // SESSION_REMOVE, not PROCESS_EXITED: the session lives on in another window.
       dispatch({ type: 'SESSION_REMOVE', sessionId: sid });
     });
