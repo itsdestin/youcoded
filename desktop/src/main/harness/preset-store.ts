@@ -198,6 +198,9 @@ export class AssistantStore {
       await trash(this.fileOf(id));
       return { ok: true };
     } catch (e) {
+      // Nothing was deleted, so take the mark back: it would later read as "deleted here".
+      // benign: the person is told the delete failed either way, and a mark beside a readable file changes nothing.
+      await fs.promises.rm(this.markOf(id), { force: true }).catch(() => {});
       return { ok: false, error: e instanceof Error ? e.message : 'The file could not be moved to the trash.' };
     }
   }
