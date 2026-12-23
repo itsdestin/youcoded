@@ -28,13 +28,13 @@ interface Props {
   onSyncAutoOpenHandled?: () => void;
   providersAutoOpen?: boolean;
   onProvidersAutoOpenHandled?: () => void;
-  specialistsAutoOpen?: boolean;
-  onSpecialistsAutoOpenHandled?: () => void;
+  assistantPageAutoOpen?: 'specialists' | 'assistants' | null;
+  onAssistantPageAutoOpenHandled?: () => void;
   // Replays the buddy's tour; the phone app has none.
   onShowMeAround?: () => void;
 }
 
-function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, specialistsAutoOpen, onSpecialistsAutoOpenHandled, onShowMeAround }: Props) {
+function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround }: Props) {
   useEscClose(open, onClose);
   const phone = usePhoneLayout();
   const noChatYet = usePhoneNoChatYet();
@@ -123,8 +123,8 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSession
               onSyncAutoOpenHandled={onSyncAutoOpenHandled}
               providersAutoOpen={providersAutoOpen}
               onProvidersAutoOpenHandled={onProvidersAutoOpenHandled}
-              specialistsAutoOpen={specialistsAutoOpen}
-              onSpecialistsAutoOpenHandled={onSpecialistsAutoOpenHandled}
+              assistantPageAutoOpen={assistantPageAutoOpen}
+              onAssistantPageAutoOpenHandled={onAssistantPageAutoOpenHandled}
               onShowMeAround={onShowMeAround}
             />
           </div>

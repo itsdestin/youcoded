@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ErrorState, Select, SettingRow } from '../ui';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
+import { useClaudeStatus } from '../model/availability';
 
 /**
  * Claude Code's `crossSessionInbound` setting (accept / hold / refuse, or unset = hold only
@@ -43,6 +44,8 @@ export default function SessionMessagesSection() {
     }, () => { setValue(previous); setFailed(next); });
   };
 
+  // Claude Code's own setting: nothing to set where it cannot run. Unknown still shows.
+  const { status: claude } = useClaudeStatus();
   // Below the text on phones: beside it the text gets a word or two per line.
   const narrow = useNarrowViewport();
   const picker = (
@@ -55,7 +58,9 @@ export default function SessionMessagesSection() {
       options={OPTIONS}
     />
   );
-  const words = 'When one of your Claude Code sessions sends this one a message. Asking keeps a session that skips permissions from directing one that asks.';
+  const words = 'Claude Code chats only. Applies when one sends another a message. Asking keeps a chat that skips permissions from directing one that asks.';
+
+  if (claude?.state === 'not-installed' || claude?.state === 'not-possible') return null;
 
   return (
     <section className="space-y-2">

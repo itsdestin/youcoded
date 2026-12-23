@@ -4,6 +4,7 @@ import { requestOpenRouterKeyBox } from '../openrouter-key-request';
 import type { BuddyShowRequest } from '../../shared/types';
 import { SPECIALIST_SETTINGS_EVENT } from '../components/SpecialistModelUnavailable';
 import { showOtherAgents } from '../components/linked-agents-nav';
+import { OPEN_ASSISTANTS_EVENT } from '../components/open-assistants';
 
 interface Target {
   sessionId: string | null;
@@ -31,6 +32,8 @@ export function useBuddyShow({ sessionId, has, openResume, openModelPicker, open
       window.dispatchEvent(new CustomEvent(SPECIALIST_SETTINGS_EVENT));
     } else if (pending.show === 'agents') {
       showOtherAgents();
+    } else if (pending.show === 'assistants') {
+      window.dispatchEvent(new CustomEvent(OPEN_ASSISTANTS_EVENT));
     // A chat another window owns is not on screen here: a picker would change the wrong one.
     } else if (pending.show === 'terminal') {
       const chat = theirs ?? sessionId;

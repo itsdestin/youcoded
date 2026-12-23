@@ -6,6 +6,7 @@ import { getCapabilities } from '../platform';
 import { UnifiedDiff } from './diff/UnifiedDiff';
 import MarkdownContent from './MarkdownContent';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
+import { OPEN_ASSISTANTS_EVENT } from './open-assistants';
 import type { SessionContext, SessionContextSkill } from '../state/chat-types';
 import type { SessionContextFile } from '../../shared/types';
 import type { ProjectInstructionSummary } from '../../shared/project-instruction-summary';
@@ -667,6 +668,20 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                       body={<Md text={s.text} />}
                     />
                   ))}
+                </div>
+              )}
+              {/* Only YouCoded's own instructions can be swapped for yours. */}
+              {!otherEngine && window.claude?.native?.supported === true && (
+                <div className="mt-1.5">
+                  <SettingRow
+                    variant="item"
+                    title="Want different instructions?"
+                    accessory={(
+                      <Button variant="secondary" size="sm" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent(OPEN_ASSISTANTS_EVENT)); }}>
+                        Make your own assistant
+                      </Button>
+                    )}
+                  />
                 </div>
               )}
             </Group>

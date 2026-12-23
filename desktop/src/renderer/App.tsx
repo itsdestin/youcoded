@@ -395,7 +395,7 @@ function AppInner() {
   const places = useAppPlaces();
   const {
     settingsOpen, setSettingsOpen, closeSettings, syncAutoOpen, setSyncAutoOpen, providersAutoOpen, setProvidersAutoOpen,
-    specialistsAutoOpen, setSpecialistsAutoOpen, resumeRequested, setResumeRequested, activeView, setActiveView, marketplaceInitialType,
+    assistantPageAutoOpen, setAssistantPageAutoOpen, resumeRequested, setResumeRequested, activeView, setActiveView, marketplaceInitialType,
     setMarketplaceInitialType, marketplaceInitialDetailId, setMarketplaceInitialDetailId, openMarketplace,
     openMarketplaceDetail, clearMarketplaceInitialDetail,
   } = places;
@@ -2703,8 +2703,8 @@ function AppInner() {
         onSyncAutoOpenHandled={() => setSyncAutoOpen(false)}
         providersAutoOpen={providersAutoOpen}
         onProvidersAutoOpenHandled={() => setProvidersAutoOpen(false)}
-        specialistsAutoOpen={specialistsAutoOpen}
-        onSpecialistsAutoOpenHandled={() => setSpecialistsAutoOpen(false)}
+        assistantPageAutoOpen={assistantPageAutoOpen}
+        onAssistantPageAutoOpenHandled={() => setAssistantPageAutoOpen(null)}
         // Help & feedback → Show me around: replays the tour from stop one.
         onShowMeAround={() => { setSettingsOpen(false); setTourOpen(true); }}
       />

@@ -2,13 +2,15 @@ import { useState, useEffect, useCallback } from 'react';
 import { OPEN_MARKETPLACE_EVENT } from '../state/raise-notice';
 import { OPEN_LIBRARY_EVENT } from '../utils/plugin-off-notice';
 import { SPECIALIST_SETTINGS_EVENT } from '../components/SpecialistModelUnavailable';
+import { OPEN_ASSISTANTS_EVENT } from '../components/open-assistants';
 
 export function useAppPlaces() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [syncAutoOpen, setSyncAutoOpen] = useState(false);
   // Set by a provider error's "Open settings" jump.
   const [providersAutoOpen, setProvidersAutoOpen] = useState(false);
-  const [specialistsAutoOpen, setSpecialistsAutoOpen] = useState(false);
+  // The Assistant settings page a card or panel asked for.
+  const [assistantPageAutoOpen, setAssistantPageAutoOpen] = useState<'specialists' | 'assistants' | null>(null);
 
   // "Manage models…" deep in the model picker asks by window event.
   useEffect(() => {
@@ -18,13 +20,18 @@ export function useAppPlaces() {
   }, []);
   useEffect(() => {
     // Both flags: App owns the drawer, AssistantSettingsRow the page inside.
-    const open = () => { setSpecialistsAutoOpen(true); setSettingsOpen(true); };
+    const open = () => { setAssistantPageAutoOpen('specialists'); setSettingsOpen(true); };
     window.addEventListener(SPECIALIST_SETTINGS_EVENT, open);
     return () => window.removeEventListener(SPECIALIST_SETTINGS_EVENT, open);
   }, []);
+  useEffect(() => {
+    const open = () => { setAssistantPageAutoOpen('assistants'); setSettingsOpen(true); };
+    window.addEventListener(OPEN_ASSISTANTS_EVENT, open);
+    return () => window.removeEventListener(OPEN_ASSISTANTS_EVENT, open);
+  }, []);
 
   const closeSettings = useCallback(() => {
-    setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false);
+    setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setAssistantPageAutoOpen(null);
   }, []);
 
   const [resumeRequested, setResumeRequested] = useState(false);
@@ -77,7 +84,7 @@ export function useAppPlaces() {
 
   return {
     settingsOpen, setSettingsOpen, closeSettings, syncAutoOpen, setSyncAutoOpen, providersAutoOpen, setProvidersAutoOpen,
-    specialistsAutoOpen, setSpecialistsAutoOpen, resumeRequested, setResumeRequested, activeView, setActiveView, marketplaceInitialType,
+    assistantPageAutoOpen, setAssistantPageAutoOpen, resumeRequested, setResumeRequested, activeView, setActiveView, marketplaceInitialType,
     setMarketplaceInitialType, marketplaceInitialDetailId, setMarketplaceInitialDetailId, openMarketplace,
     openMarketplaceDetail, clearMarketplaceInitialDetail,
   };

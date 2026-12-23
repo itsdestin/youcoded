@@ -191,14 +191,14 @@ describe('saved defaults do not wait for the network check', () => {
 });
 
 describe('the phone app honours "take me to" requests', () => {
-  it.each([['providersAutoOpen', 'cloud'], ['specialistsAutoOpen', 'specialists']] as const)('%s opens the %s page and is marked handled', async (which, page) => {
+  it.each([['providersAutoOpen', 'cloud'], ['assistantPageAutoOpen', 'specialists']] as const)('%s opens the %s page and is marked handled', async (which, page) => {
     claude();
     // Both pages exist only where the assistant runs natively.
     (window as any).claude.native = { supported: true };
     (window as any).__PLATFORM__ = 'android';
     const handled = vi.fn();
-    const handlers = which === 'providersAutoOpen' ? { onProvidersAutoOpenHandled: handled } : { onSpecialistsAutoOpenHandled: handled };
-    render(<AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} {...{ [which]: true }} {...handlers} /></AccountProvider>);
+    const handlers = which === 'providersAutoOpen' ? { onProvidersAutoOpenHandled: handled } : { onAssistantPageAutoOpenHandled: handled };
+    render(<AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} {...{ [which]: which === 'providersAutoOpen' ? true : page }} {...handlers} /></AccountProvider>);
     await tick(400);
     expect(handled).toHaveBeenCalled();
     // The open page is the one its list marks as current; the label comes from the page list, so rewording is free.
