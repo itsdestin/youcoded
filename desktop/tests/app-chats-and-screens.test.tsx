@@ -27,7 +27,7 @@ vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
 
 import { mountBusyApp, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
 import { setConnectionMode } from '../src/renderer/platform';
-import { REMOTE_REFRESH_EVENT } from '../src/renderer/remote-events';
+import { REMOTE_REFRESH_EVENT, REMOTE_RECONNECTED_EVENT } from '../src/renderer/remote-events';
 import { flushRecoveryDrafts, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
 import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { ReplyAttention } from '../src/main/reply-attention';
@@ -1085,5 +1085,24 @@ describe('App: an ended chat the computer says is gone', () => {
     await act(async () => { answer!(); });
     await app.wait(500);
     expect(await openIds()).toContain('broken-1');
+  });
+
+  // Announcements only add chats, so a reconnect has to ask which ones are still there.
+  it('takes away the pill of a chat that closed while the connection was down', async () => {
+    let gone: string | undefined;
+    await mount(3, (claude) => {
+      const { session } = claude;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'list'
+          ? async () => (await session.list()).filter((s: any) => s.id !== gone)
+          : session[k]),
+      });
+    });
+    const [a, b, c] = app.sessionIds;
+    expect(await openIds()).toEqual([a, b, c]);
+    gone = b;
+    await act(async () => { window.dispatchEvent(new Event(REMOTE_RECONNECTED_EVENT)); });
+    await app.wait(1000);
+    expect(await openIds()).toEqual([a, c]);
   });
 });

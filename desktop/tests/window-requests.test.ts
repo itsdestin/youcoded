@@ -803,8 +803,12 @@ describe('Welcome back tracking hooks', () => {
       expect(store.track).toHaveBeenCalledWith('desktop-c2', 'conv-2', 'claude', false);
       await handler('session:create')(E1, resumeOpts('conv-old'));
       store.remap.mockClear();
+      const ended = vi.spyOn(conversationsService, 'noteSessionEnded').mockImplementation(() => {});
       lastHookEvent(hookRelay)({ sessionId: 'desktop-c2', payload: { session_id: 'conv-new', hook_event_name: 'SessionStart', source: 'clear' } });
       expect(store.remap).toHaveBeenCalledWith('desktop-c2', 'conv-new');
+      // The cleared conversation is no longer open here, so other devices' copies of it may land again.
+      expect(ended.mock.calls).toEqual([['conv-old']]);
+      ended.mockRestore();
     } finally { onSpy.mockRestore(); }
   });
 });
@@ -840,13 +844,16 @@ describe('what is remembered about a chat that was started, or has ended', () =>
     expect(store.remap).not.toHaveBeenCalled();
   });
 
-  it('a crash keeps the chat for Welcome back, and closing the crashed chat drops it', async () => {
+  it('a crash keeps the chat for Welcome back, and closing the crashed chat drops it and tells phones', async () => {
     const store = fakeWelcomeStore();
-    const { manager } = wire({ manager: { destroySession: vi.fn(() => false) }, welcomeBack: store });
+    const remote = { ...remoteStub(), announceClosed: vi.fn() };
+    const { manager } = wire({ manager: { destroySession: vi.fn(() => false) }, welcomeBack: store, remoteServer: remote });
     exit(manager, 'desktop-c1');
     expect(store.untrack).not.toHaveBeenCalled();
+    expect(remote.announceClosed).not.toHaveBeenCalled();
     await destroy('desktop-c1');
     expect(store.untrack).toHaveBeenCalledWith('desktop-c1');
+    expect(remote.announceClosed).toHaveBeenCalledWith('desktop-c1');
   });
 
   it('closing a crashed chat reaches a second window that holds it, not only the leader', async () => {

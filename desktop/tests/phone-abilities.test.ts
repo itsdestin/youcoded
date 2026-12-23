@@ -97,8 +97,9 @@ describe('vote, comment and the install count from a phone, as the owner', () =>
       postInstall: vi.fn(async () => ({ ok: true })),
     };
     bindAccountDeps({ store: {} as any, client, installedSkillSource: null });
-    expect(await phone('marketplace:thumb', { plugin_id: 'p', value: 1 })).toMatchObject({ reply: true });
-    expect(await phone('marketplace:thumb:get', { plugin_id: 'p' })).toMatchObject({ reply: true });
+    // The totals come back with the vote, so the count on screen moves at once.
+    expect(await phone('marketplace:thumb', { plugin_id: 'p', value: 1 })).toEqual({ reply: true, payload: { ok: true, value: { vote: 1, thumbs_up: 3, thumbs_down: 0 } } });
+    expect(await phone('marketplace:thumb:get', { plugin_id: 'p' })).toEqual({ reply: true, payload: { ok: true, value: { vote: 0, thumbs_up: 3, thumbs_down: 0 } } });
     expect(await phone('marketplace:comment', { plugin_id: 'p', body: 'nice' })).toMatchObject({ reply: true });
     expect(client.postComment).toHaveBeenCalled();
     await phone('marketplace:theme:like', { themeId: 't' });

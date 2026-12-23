@@ -16,6 +16,7 @@ import { findChannel, serveRemoteChannel } from '../src/main/ipc/channel-table';
 import { LIVE_LIMITS, type LiveWsLike } from '../src/main/pages/page-live-socket';
 import { createRemotePagesBridge } from '../src/renderer/remote-pages-bridge';
 import { MESSAGE_KIND } from '../src/renderer/remote-shim';
+import { newServer, addPhone, flushServers } from './helpers/remote-rig';
 import type { PageSocketEvent } from '../src/shared/pages-types';
 
 const KEY = 'ha-long-lived-token-value';
@@ -112,13 +113,20 @@ describe('the remote host\'s live sockets', () => {
     expect(sendToClient(broken.client, { socket: 's', kind: 'messages', texts: ['x'] })).toBe('gone');
   });
 
-  it('closeOwner on the client key (the host\'s drop path) closes everything it held', async () => {
-    const a = fakeClient('A');
-    await ask(a.client, 'pages:socket-open', { page: 'personal:home', frame: 'f', url: URL_HA });
-    await ask(a.client, 'pages:socket-open', { page: 'personal:home', frame: 'f', url: URL_HA });
+  it.each(['the phone disconnects', 'remote access is stopped'])('closes the sockets and videos a phone held when %s', async (how) => {
+    const { server } = await newServer();
+    const phone = addPhone(server, 'device-1');
+    const held = fakeClient(phone.client.id);
+    const videos = vi.spyOn(service.videos, 'closeOwner');
+    await ask(held.client, 'pages:socket-open', { page: 'personal:home', frame: 'f', url: URL_HA });
+    await ask(held.client, 'pages:socket-open', { page: 'personal:home', frame: 'f', url: URL_HA });
     expect(service.sockets.count).toBe(2);
-    service.sockets.closeOwner(clientOwnerKey('A'));
+    if (how === 'the phone disconnects') phone.ws.close(1006);
+    else { phone.ws.close = () => {}; server.stop(true); } // a real socket reports closed only after stop has forgotten it
     expect(service.sockets.count).toBe(0);
+    expect(videos).toHaveBeenCalledWith(clientOwnerKey(phone.client.id));
+    server.stop(true);
+    await flushServers();
   });
 
   it('answers a socket call with a soft failure, never a hang, when the host cannot say which phone asked', async () => {

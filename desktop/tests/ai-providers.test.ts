@@ -207,6 +207,8 @@ describe('choosing a model from a provider', () => {
     expect(cfg(or).metadataExtractor).toBeUndefined();
     expect(cfg(or).transformRequestBody).toBeUndefined();
     expect(cfg(or).headers?.()['X-Title'] ?? cfg(or).headers?.()['x-title']).toBeTruthy();
+    const sent = cfg(or).headers(); // the saved key is what signs the chat's requests
+    expect(sent.Authorization ?? sent.authorization).toBe('Bearer ' + KEY('abc'));
 
     const id = await reg.upsert(compat);
     expect((await rig.row(id)).ready).toBe(true); // keyless endpoints (Ollama) work as-is
