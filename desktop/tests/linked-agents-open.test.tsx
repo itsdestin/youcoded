@@ -17,10 +17,18 @@ const bridge = () => {
 };
 
 describe('Other agents, reached from the model list', () => {
-  it('stays folded on an ordinary visit', () => {
+  it('stays folded when no outside agent is on the computer', async () => {
+    bridge();
+    (window as any).claude.linkedAgents.list = vi.fn().mockResolvedValue([]);
+    render(<LinkedAgentsSection />);
+    await vi.waitFor(() => expect((window as any).claude.linkedAgents.list).toHaveBeenCalled());
+    expect(screen.queryByText(/None found/)).toBeNull();
+  });
+
+  it('opens by itself when one is found', async () => {
     bridge();
     render(<LinkedAgentsSection />);
-    expect(screen.queryByText(/Also works with/)).toBeNull();
+    expect(await screen.findByText('OpenCode')).toBeInTheDocument();
   });
 
   it('opens when asked for, and says what else it works with', async () => {

@@ -263,7 +263,13 @@ export function useRemoteAccess(open: boolean) {
 
   useEffect(() => {
     // Subscribe too: a bind failure happens once, seconds after launch.
-    const off = (window as any).claude?.remote?.onStatus?.((st: RemoteStatus) => setRemoteStatus(st));
+    const off = (window as any).claude?.remote?.onStatus?.((st: RemoteStatus) => {
+      setRemoteStatus(st);
+      // Pushed on every connect and disconnect, so the device list follows without reopening.
+      void (window as any).claude?.remote?.devices?.list?.().then((list: unknown) => {
+        if (Array.isArray(list)) setClients(list as RemoteDeviceRow[]);
+      }).catch((e: unknown) => console.warn('[remote] refreshing the device list failed:', e));
+    });
     return () => { if (typeof off === 'function') off(); };
   }, []);
 
