@@ -210,6 +210,21 @@ function ProviderRow({ provider, onChanged, initialNote }: {
 
   useEffect(() => { if (initialNote) setNote(initialNote); }, [initialNote]);
 
+  // A server with no key reads "ready" whether or not it is running, and nothing else records it: ask once.
+  const unproven = provider.enabled && provider.type === 'openai-compatible' && !provider.hasKey;
+  const [checking, setChecking] = useState(unproven);
+  useEffect(() => {
+    if (!unproven) return;
+    let live = true;
+    setChecking(true);
+    void safeProviders.test(provider.id).then((res) => {
+      if (!live) return;
+      if (!res.ok) setNote({ tone: 'bad', text: res.message });
+      setChecking(false);
+    });
+    return () => { live = false; };
+  }, [unproven, provider.id, provider.baseUrl]);
+
   const isLocal = provider.type === 'local-engine';
 
   const runTest = async () => {
@@ -265,8 +280,9 @@ function ProviderRow({ provider, onChanged, initialNote }: {
   const shown = note ?? savedRefusal;
   const failed = shown?.tone === 'bad';
   // A failed check outranks the saved state.
-  const models = provider.ready && !failed ? modelsWord(provider) : null;
-  const status = failed && provider.enabled ? 'Not connected' : stateWord(provider);
+  const pending = unproven && checking;
+  const models = provider.ready && !failed && !pending ? modelsWord(provider) : null;
+  const status = failed && provider.enabled ? 'Not connected' : pending ? 'Checking…' : stateWord(provider);
   const title = provider.baseUrl && provider.type === 'openai-compatible'
     ? <>{provider.label} <span className="text-fg-muted font-normal">({hostOf(provider.baseUrl)})</span></>
     : provider.label;

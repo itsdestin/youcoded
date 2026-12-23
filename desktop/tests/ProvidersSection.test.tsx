@@ -144,3 +144,28 @@ describe('editing a saved provider with a new key', () => {
     await waitFor(() => expect(claude.setKey).toHaveBeenCalledWith('p-openai', 'sk-new'));
   });
 });
+
+describe('a saved server that needs no key', () => {
+  const ollama = { id: 'p-ollama', type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', ready: true, builtIn: false, enabled: true, hasKey: false };
+  const show = async (answer: { ok: boolean; message: string }) => {
+    let done!: (v: unknown) => void;
+    bridge().list = async () => [ollama];
+    bridge().test = vi.fn(() => new Promise((r) => { done = r; }));
+    render(<ProvidersSection embedded="local" />);
+    await screen.findByText(/Ollama/);
+    expect(screen.queryByText('Connected')).not.toBeInTheDocument();
+    done(answer);
+  };
+
+  it('does not read Connected when it is not running', async () => {
+    await show({ ok: false, message: "Couldn't reach Ollama. Check that it is running and the address is right." });
+    expect(await screen.findByText(/Check that it is running/)).toBeInTheDocument();
+    expect(screen.getByText('Not connected')).toBeInTheDocument();
+  });
+
+  it('reads Connected once it answers', async () => {
+    await show({ ok: true, message: 'Connected.' });
+    expect(await screen.findByText('Connected')).toBeInTheDocument();
+    expect(bridge().test).toHaveBeenCalledTimes(1);
+  });
+});
