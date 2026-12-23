@@ -212,8 +212,8 @@ export interface CcBackgroundRun {
 }
 
 /**
- * "The page before this one": `offset` is the byte where its page STARTS (native sessions carry an array index; the
- * renderer never looks). `sizeAtRead` notices a /clear or /compact rewrite.
+ * "The page before this one": `offset` is the byte where its page STARTS (built-in chats with helpers carry an array
+ * index instead, and `path` says which; the renderer never looks). `sizeAtRead` notices a /clear or /compact rewrite.
  */
 /** Payload for the TRANSCRIPT_PAGE request. `beforeCursor: null` = newest page. */
 export interface TranscriptPageRequest {

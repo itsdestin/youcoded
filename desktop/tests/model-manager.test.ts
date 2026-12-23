@@ -30,7 +30,7 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, r
 // to see WHERE resume went, not to move bytes.
 const recordingFetch = (async (url: any) => {
   urls.push(String(url));
-  return new Response(null, { status: 500 });
+  return new Response(null, { status: 404 });
 }) as typeof fetch;
 
 function manager(opts: { freeDiskBytes?: number } = {}): ModelManager {
@@ -669,5 +669,61 @@ describe('ModelManager — downloading into an added folder', () => {
     expect(fs.existsSync(path.join(sub, 'Deep-Q4_K_M.gguf.download.json'))).toBe(true);
     expect(fs.existsSync(path.join(drive, 'Deep-Q4_K_M.gguf.download.json'))).toBe(false);   // nothing stranded in the root
     expect(fs.existsSync(path.join(drive, 'Deep-Q4_K_M.gguf.partial'))).toBe(false);
+  });
+});
+
+describe('ModelManager — a download that is running now', () => {
+  const quant = { quant: 'Q4_K_M', description: '', files: ['M-Q4_K_M.gguf'], totalSizeBytes: 100, sha256ByFile: {} };
+  /** Sends ten bytes, then nothing until aborted. */
+  const quiet = (async (_u: any, init?: any) => new Response(new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(new Uint8Array(10));
+      init.signal.addEventListener('abort', () => c.error(new DOMException('Aborted', 'AbortError')));
+    },
+  }), { status: 200 })) as typeof fetch;
+
+  function mk() {
+    const userData = path.join(root, 'userData');
+    const engine = new EngineManager(home, userData, 9999);
+    return { engine, mm: new ModelManager(home, engine, userData, { fetchImpl: quiet, totalVramBytes: null, freeDiskBytes: 1e12 }) };
+  }
+
+  it('is listed with its newest progress, even before its first byte is on disk', async () => {
+    const { mm } = mk();
+    const events: DownloadProgress[] = [];
+    mm.on('download-progress', (p: DownloadProgress) => events.push(p));
+    const { downloadId } = await mm.download('o/M-GGUF', quant);
+    // said at once, before any byte
+    await vi.waitFor(() => expect(events.length).toBeGreaterThan(0));
+    expect(events[0]).toMatchObject({ downloadId, state: 'downloading', receivedBytes: 0 });
+    const [row] = await mm.installedModels();
+    expect(row).toMatchObject({ id: 'M-Q4_K_M', status: 'unfinished', download: { downloadId, state: 'downloading' } });
+    await mm.cancelFor('M-Q4_K_M');
+    expect((await mm.installedModels())[0]?.download).toBeUndefined();
+  });
+
+  it('a download refused before its first byte stays listed as unfinished', async () => {
+    const userData = path.join(root, 'userData');
+    const refused = (async () => new Response(null, { status: 403 })) as typeof fetch;
+    const mm = new ModelManager(home, new EngineManager(home, userData, 9999), userData, { fetchImpl: refused, totalVramBytes: null, freeDiskBytes: 1e12 });
+    const events: DownloadProgress[] = [];
+    mm.on('download-progress', (p: DownloadProgress) => events.push(p));
+    await mm.download('o/M-GGUF', quant);
+    await vi.waitFor(() => expect(events.at(-1)?.state).toBe('error'));
+    const rows = await mm.installedModels();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ repo: 'o/M-GGUF', quant: 'Q4_K_M', status: 'unfinished' });
+  });
+
+  it('cancelFor stops the download and waits, so a delete leaves nothing behind', async () => {
+    const { mm, engine } = mk();
+    const events: DownloadProgress[] = [];
+    mm.on('download-progress', (p: DownloadProgress) => events.push(p));
+    // at once: no progress event has arrived yet
+    await mm.download('o/M-GGUF', quant);
+    await mm.cancelFor('M-Q4_K_M');
+    expect(events.at(-1)?.state).toBe('cancelled');
+    await engine.deleteModel('M-Q4_K_M');
+    expect(fs.readdirSync(cacheDir)).toEqual([]);
   });
 });

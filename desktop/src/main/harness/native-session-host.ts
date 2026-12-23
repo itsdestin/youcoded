@@ -1948,12 +1948,20 @@ export class NativeSessionHost extends EventEmitter {
     return this.live.get(sessionId)?.session.binding ?? null;
   }
 
-  /** One page of a live chat's history, cut from the merged events so helper events stay with their card. Null = not
-   *  live. */
-  async getHistoryPageAsync(sessionId: string, beforeIndex: number | null): Promise<{ events: TranscriptEvent[]; nextIndex: number | null; hasMore: boolean } | null> {
+  /** One page of a live chat's history. Null = not live. Two cursor kinds: a chat with no helpers is read from the
+   *  end of its file and its cursor is a byte position (`byBytes`); one with helpers is cut from all its events
+   *  merged, so helper events stay with their card, and its cursor is an index. A cursor is always continued in its
+   *  own kind: a helper started after a byte page cannot belong to anything older than it. */
+  async getHistoryPageAsync(sessionId: string, before: number | null, byBytes = false): Promise<{ events: TranscriptEvent[]; nextIndex: number | null; hasMore: boolean; byBytes?: true } | null> {
+    const plan = this.historyPlan(sessionId);
+    if (!plan) return null;
+    if (before === null ? plan.records.length === 0 : byBytes) {
+      const { events, start } = await this.store.readPageAsync(sessionId, plan.cwd, before, PAGE_TURNS);
+      return start === null ? { events, nextIndex: null, hasMore: false } : { events, nextIndex: start, hasMore: true, byBytes: true };
+    }
     const all = await this.getHistoryAsync(sessionId);
     if (all === null) return null;
-    return pageOf(all, beforeIndex);
+    return pageOf(all, before);
   }
 
   /** A yes/no that must not read history. */
