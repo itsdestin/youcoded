@@ -80,7 +80,10 @@ beforeEach(() => {
 describe('door policy', () => {
   it('refuses every write channel to a phone and allows every read', () => {
     const writes = [IPC.ARTIFACTS_APPEND_VERSION, IPC.ARTIFACTS_RENAME, IPC.ARTIFACTS_REMOVE_RECORD, IPC.ARTIFACTS_SAVE,
-      IPC.ARTIFACTS_IMPORT_FILE, IPC.ARTIFACTS_INCLUDE_EXTERNAL, IPC.ARTIFACTS_EXCLUDE, IPC.ARTIFACTS_DELETE_PROJECT];
+      IPC.ARTIFACTS_IMPORT_FILE, IPC.ARTIFACTS_INCLUDE_EXTERNAL, IPC.ARTIFACTS_EXCLUDE, IPC.ARTIFACTS_DELETE_PROJECT,
+      IPC.ARTIFACTS_RESTORE_VERSION,
+      // A read, but not one a phone has been given (fixtures/phone-open-channels.json).
+      IPC.ARTIFACTS_VERSIONS];
     for (const c of artifactsChannels as any[]) {
       expect(c.remoteAllowed === false, c.name).toBe(writes.includes(c.name));
     }

@@ -6,6 +6,7 @@ import path from 'path';
 import {
   initGitWatchers, watchGit, unwatchGit, dropGitSubscriber, closeAllGitWatchers,
 } from '../../src/main/git/git-watcher';
+import { gitFileStatus, gitFileReview } from '../../src/main/git/git-service';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -188,5 +189,38 @@ describe.skipIf(!hasGit())('git-watcher (linked worktree, real git)', () => {
     sh(linkedRoot, ['commit', '-m', 'change from linked worktree']);
     await vi.waitFor(() => expect(events.length).toBeGreaterThanOrEqual(1));
     expect(events[0]).toEqual({ repoRoot: linkedRoot });
+  });
+});
+
+// The app answers git:changed by asking git again. If asking writes anything under .git (git status takes
+// index.lock to refresh the index), that is another change, and the two feed each other for as long as a file is open.
+describe.skipIf(!hasGit())('git-watcher (reading status is not a change, real git)', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-git-watch-loop-')));
+    sh(root, ['init', '-b', 'main']);
+    await fs.promises.writeFile(path.join(root, 'a.txt'), 'one\n');
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '-m', 'initial']);
+    await fs.promises.writeFile(path.join(root, 'a.txt'), 'one\ntwo\n');
+  });
+  afterEach(async () => {
+    closeAllGitWatchers();
+    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+  });
+
+  it('reading the status and review on every event sees only the subscribe event', async () => {
+    let events = 0;
+    const reads: Promise<unknown>[] = [];
+    initGitWatchers(() => {
+      events++;
+      if (events < 5) reads.push(gitFileStatus(root, 'a.txt').then(() => gitFileReview(root, 'a.txt')));
+    });
+    expect(watchGit(root, 1).ok).toBe(true);
+    await vi.waitFor(() => expect(events).toBe(1));
+    // settle (negative assertion): no second event may follow our own reads.
+    await wait(SETTLE_MS * 2);
+    await Promise.all(reads);
+    expect(events).toBe(1);
   });
 });
