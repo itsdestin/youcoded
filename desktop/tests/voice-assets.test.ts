@@ -558,6 +558,47 @@ describe('VoiceAssets — voice typing and Read aloud downloading at once', () =
     expect(assets.fileSetInstalled(a) && assets.fileSetInstalled(b)).toBe(true);
     expect(calls.filter((u) => u === fixtures.runtime.url)).toHaveLength(1);
   });
+
+  // Two voices need the same pronunciation data: cancelling one must not fail the other, and the second Cancel must answer.
+  const hanging = () => {
+    const asked: string[] = [];
+    const state = { hang: true };
+    const fetchImpl: VoiceFetch = (url, init) => {
+      asked.push(url);
+      if (!state.hang || !url.startsWith('https://m.test/')) return fetchServing(url, init);
+      return new Promise((_res, rej) => init?.signal?.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))));
+    };
+    return { asked, state, assets: new VoiceAssets(userData, fetchImpl) };
+  };
+
+  it('cancelling the download that started a shared set does not fail the one that joined it', async () => {
+    const { asked, state, assets } = hanging();
+    const data = set('data');
+    const stop = new AbortController();
+    const first = assets.installFileSet(data, () => {}, stop.signal);
+    const second = assets.installFileSet(data, () => {}, new AbortController().signal);
+    await vi.waitFor(() => expect(asked).toContain('https://m.test/data'));
+    state.hang = false;
+    stop.abort();
+    await expect(first).rejects.toThrow(/abort/i);
+    await second;
+    expect(assets.fileSetInstalled(data)).toBe(true);
+  });
+
+  it('a Cancel on the joined download answers at once and leaves the first running', async () => {
+    const { asked, assets } = hanging();
+    const data = set('data');
+    const keep = new AbortController();
+    const first = assets.installFileSet(data, () => {}, keep.signal);
+    const stop = new AbortController();
+    const second = assets.installFileSet(data, () => {}, stop.signal);
+    await vi.waitFor(() => expect(asked).toContain('https://m.test/data'));
+    stop.abort();
+    await expect(second).rejects.toThrow(/abort/i);
+    expect(keep.signal.aborted).toBe(false);
+    keep.abort();
+    await expect(first).rejects.toThrow(/abort/i);
+  });
 });
 
 describe('VoiceAssets — voice typing on a disk already too full', () => {

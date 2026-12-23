@@ -78,6 +78,15 @@ interface CompleteMarker {
   sizes?: Record<string, number>;
 }
 
+/** `p`, or a rejection the moment `signal` aborts (the work behind `p` is left to end by itself). */
+function untilAborted<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
+  return Promise.race([p, new Promise<never>((_r, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  })]);
+}
+
 const shared = new Map<string, VoiceAssets>();
 /** The app's one installer for a data folder. Voice typing and Read aloud must use the same one, or their
  *  downloads cannot see each other. `fetchImpl` is for tests. */
@@ -133,9 +142,8 @@ export class VoiceAssets {
   private inTurn<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     const p = this.turn.then(() => { signal?.throwIfAborted(); return run(); });
     this.turn = p.catch(() => {}); // benign: the next install only waits for this one to end; its own caller got the error
-    if (!signal) return p;
     // A cancelled install answers at once, even while still waiting behind another; `turn` still waits for it to end.
-    return Promise.race([p, new Promise<never>((_r, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))]);
+    return untilAborted(p, signal);
   }
 
   /** Overridable to test a full disk. */
@@ -155,7 +163,14 @@ export class VoiceAssets {
   /** Downloads what is missing, verifies, installs. Same-set calls join. */
   async installFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void, signal?: AbortSignal): Promise<void> {
     const running = this.fileSetInFlight.get(set.id);
-    if (running) return running;
+    // Joining another caller's download (two voices share the pronunciation data): our Cancel answers at once, and
+    // theirs must not fail us, so we start it again ourselves.
+    if (running) {
+      return untilAborted(running, signal).catch((e) => {
+        if (signal?.aborted || (e as Error)?.name !== 'AbortError') throw e;
+        return this.installFileSet(set, onProgress, signal);
+      });
+    }
     const p = this.inTurn(() => this.runInstallFileSet(set, onProgress, signal), signal).finally(() => this.fileSetInFlight.delete(set.id));
     this.fileSetInFlight.set(set.id, p);
     return p;
