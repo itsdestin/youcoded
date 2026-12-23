@@ -102,7 +102,7 @@ class HostJsBridge(
                 reply(id, JSONObject().put("opened", opened))
             }
             // "Share" on one of the phone's own files: Android's share sheet, with a one-off copy of a checked file.
-            "android:share-file" -> when (val decision = ShareOut.decide(p.optString("path"), RuntimeInstaller(context).home)) {
+            "android:share-file" -> when (val decision = RuntimeInstaller(context).let { ShareOut.decide(p.optString("path"), it.home, it.userData) }) {
                 is ShareOut.Decision.Refused -> reply(id, JSONObject().put("ok", false).put("reason", decision.message))
                 is ShareOut.Decision.Allowed -> io.launch {
                     try {

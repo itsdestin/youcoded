@@ -2,6 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { NO_FOLDER_DIR_NAME } from '../src/shared/no-folder';
 
 const app = path.join(__dirname, '..', '..', 'app', 'src', 'main');
 const sources = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true })
@@ -25,5 +26,13 @@ describe('downloading on Android 9', () => {
   it('declares the storage permission, for API 28 and below only', () => {
     expect(fs.readFileSync(path.join(app, 'AndroidManifest.xml'), 'utf8'))
       .toContain('<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />');
+  });
+});
+
+describe('the phone\'s "No folder" folder', () => {
+  // Kotlin lets files leave from it by name; a rename on one side would refuse every file a new chat makes.
+  it('has the same name in Kotlin as in the backend', () => {
+    const kotlin = fs.readFileSync(path.join(app, 'kotlin', 'com', 'youcoded', 'app', 'runtime', 'NoFolder.kt'), 'utf8');
+    expect(kotlin).toContain(`const val DIR_NAME = "${NO_FOLDER_DIR_NAME}"`);
   });
 });

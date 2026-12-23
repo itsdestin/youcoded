@@ -19,12 +19,12 @@ describe('how a file leaves the screen', () => {
   };
 
   it('the phone app shares its own file, and says why when it will not', async () => {
-    const p = phone({ ok: false, reason: 'Only files in your Projects folder can be shared.' });
+    const p = phone({ ok: false, reason: 'Only files in your Projects folder or a “No folder” chat can be shared.' });
     expect(fileExit()).toBe('Share');
     await downloadFile('/data/home/notes.zip');
     expect(p.shareFile).toHaveBeenCalledWith('/data/home/notes.zip');
     expect(p.download).not.toHaveBeenCalled();
-    expect(notices).toEqual(['Couldn’t share notes.zip. Only files in your Projects folder can be shared.']);
+    expect(notices).toEqual(['Couldn’t share notes.zip. Only files in your Projects folder or a “No folder” chat can be shared.']);
   });
 
   it('a computer’s file is downloaded, and a computer’s own window has neither', async () => {

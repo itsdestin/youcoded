@@ -119,13 +119,14 @@ class BackendService : Service() {
      */
     private suspend fun runLoop(gen: Int) {
         var pauseMs = 1_000L
+        var words = "Starting the assistant…"
         while (gen == generation) {
             val becameReady: Boolean
             try {
                 if (!installer.isCurrent()) installer.install { _state.value = State.Starting(it) }
                 writeResolvConf()
                 val started = System.currentTimeMillis()
-                becameReady = runBackendOnce(gen)
+                becameReady = runBackendOnce(gen, words)
                 if (System.currentTimeMillis() - started > 60_000) pauseMs = 1_000L
             } catch (e: Exception) {
                 Log.e(TAG, "backend failed to start", e)
@@ -137,7 +138,8 @@ class BackendService : Service() {
             }
             if (gen != generation) return
             if (!becameReady) return // Failed is on screen; Retry starts a new generation
-            _state.value = State.Starting("Restarting the assistant…")
+            words = "Restarting the assistant…"
+            _state.value = State.Starting(words)
             delay(pauseMs)
             pauseMs = (pauseMs * 2).coerceAtMost(30_000L)
         }
@@ -149,8 +151,8 @@ class BackendService : Service() {
             .getOrNull().orEmpty()
 
     /** One run of the backend. True when it became ready before it exited. */
-    private fun runBackendOnce(gen: Int): Boolean {
-        _state.value = State.Starting("Starting the assistant…")
+    private fun runBackendOnce(gen: Int, words: String): Boolean {
+        _state.value = State.Starting(words)
         // WHY: a new backend process assumes the app is off screen; forget what the old one was told so the first
         // status call resends "on screen" (otherwise finished sessions stay counted as done until the app is left and reopened).
         foregroundGate.reset()
@@ -233,7 +235,7 @@ class BackendService : Service() {
         // Open a made file (the page sends only an id). A FOLDER is refused: Android's Files app cannot see
         // private storage.
         "openPath" -> {
-            val decision = MediaOpen.decide(params.optString("path"), installer.home)
+            val decision = MediaOpen.decide(params.optString("path"), installer.home, installer.userData)
             // The reason travels back to the backend (media:open-file answers "could not open it"; any other caller gets this text).
             if (decision !is MediaOpen.Decision.Allowed) throw IllegalArgumentException((decision as MediaOpen.Decision.Refused).message)
             // The copy happens here, on the host-socket thread (never the main thread), so a big video does not stall the screen.
