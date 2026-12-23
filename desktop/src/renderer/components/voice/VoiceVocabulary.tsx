@@ -25,6 +25,8 @@ export default function VocabularyPanel({ bridge, onClose }: { bridge: VoiceVoca
   const phraseKeys = useMemo(() => new Set(phrases.map((phrase) => phrase.toLowerCase())), [phrases]);
   const candidate = draft.trim();
   const duplicate = phraseKeys.has(candidate.toLowerCase());
+  // The computer refuses these (voice-vocabulary.ts); refused there, the word would block every later save.
+  const unusable = /[/:]/.test(candidate) || candidate.length > 256;
   const [saved, setSaved] = useState<string[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ action: 'load' | 'save'; detail: string } | null>(null);
@@ -63,7 +65,7 @@ export default function VocabularyPanel({ bridge, onClose }: { bridge: VoiceVoca
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [bridge]);
   const add = () => {
-    if (!candidate || duplicate || saving) return;
+    if (!candidate || duplicate || unusable || saving) return;
     setDraft('');
     void commit([...phrases, candidate]);
   };
@@ -92,7 +94,8 @@ export default function VocabularyPanel({ bridge, onClose }: { bridge: VoiceVoca
               onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); add(); } }} />
           </InputGroup>
           <p id="voice-vocabulary-hint" className="text-xs text-fg-muted leading-relaxed">
-            {duplicate ? 'Already in your vocabulary.'
+            {unusable ? 'A word can’t contain / or : and can be up to 256 characters.'
+              : duplicate ? 'Already in your vocabulary.'
               : 'Names, unusual words or phrases you say often: hints for Parakeet, not text replacements. They stay on this computer and apply to your next recording.'}
           </p>
         </div>

@@ -13,7 +13,8 @@ describe('createSessionNamingOps', () => {
   const onRenamed = vi.fn();
   const ops = createSessionNamingOps({
     runtime: { sessionNamer: { invalidate }, queueTitle: (_k: string, run: () => unknown) => run() } as any,
-    storeIdOf: (id: string) => ({ desk: 'claude-id', lost: null } as Record<string, string | null>)[id] ?? null,
+    storeIdOf: (id: string) => ({ desk: 'claude-id', lost: null, term: 'term' } as Record<string, string | null>)[id] ?? null,
+    isShell: (id: string) => id === 'term',
     onRenamed,
   });
 
@@ -28,6 +29,15 @@ describe('createSessionNamingOps', () => {
     setName.mockClear();
     expect(await ops.rename('lost', 'Biology')).toMatchObject({ ok: false });
     expect(setName).not.toHaveBeenCalled();
+  });
+
+  // A terminal has no conversation: a stored name would be a Resume row that can never be opened.
+  it('renames a terminal on screen only, writing no record', async () => {
+    setName.mockClear(); onRenamed.mockClear();
+    expect(await ops.rename('term', '  Build  ')).toEqual({ ok: true, name: 'Build' });
+    expect(onRenamed).toHaveBeenCalledWith('term', 'Build');
+    expect(setName).not.toHaveBeenCalled();
+    expect(await ops.rename('term', '   ')).toEqual({ ok: false, error: 'Enter a name.' });
   });
 
   it('refuses a model that could never run', async () => {

@@ -273,6 +273,13 @@ export class ProviderRegistry {
     return this.endpointKey(id);
   }
 
+  /** For a watcher that must tell "gone" from "could not read": undefined only when the row or
+   *  its saved key is absent; a failed read throws. */
+  async savedKey(id: string): Promise<string | undefined> {
+    const p = this.readAll().find((x) => x.id === id);
+    return p ? this.keyFor(p) : undefined;
+  }
+
   private async keyFor(p: ProviderConfig): Promise<string | undefined> {
     if (!p.secretRef) return undefined;
     // The AI SDK factories read undefined as "no key configured".

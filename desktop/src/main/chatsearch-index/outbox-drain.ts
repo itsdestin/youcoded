@@ -45,7 +45,7 @@ async function applyFlag(store: Store, t: OutboxTarget, flagKey: string, value: 
   // The target's provider picks the on-disk store. Antigravity ids are found too: the write probes store-owned
   // buckets before its Claude fallback.
   const res = await noteFlagChanged(t.id, flagKey, value, t.provider === 'native');
-  if (!res.ok) return { ...t, op: 'flag', status: 'error', error: 'Could not save — conversation storage is not available on this device.' };
+  if (!res.ok) return { ...t, op: 'flag', status: 'error', error: res.error ? `Could not save: ${res.error}` : 'Could not save — conversation storage is not available on this device.' };
   broadcast.sessionMeta(t.id, { flag: flagKey, value });
   return { ...t, op: 'flag', status: 'applied' };
 }
@@ -74,7 +74,7 @@ export async function applyOutboxRequest(req: OutboxRequest, deps: ApplyDeps): P
         if (next === (rec.note ?? '')) { results.push({ ...t, op: 'note', status: 'already' }); continue; }
         // Same store pick as the flag path.
         const res = await noteSessionNote(t.id, next, t.provider === 'native');
-        if (!res.ok) { results.push({ ...t, op: 'note', status: 'error', error: 'Could not save — conversation storage is not available on this device.' }); continue; }
+        if (!res.ok) { results.push({ ...t, op: 'note', status: 'error', error: res.error ? `Could not save: ${res.error}` : 'Could not save — conversation storage is not available on this device.' }); continue; }
         deps.broadcast.sessionMeta(t.id, { note: next });
         results.push({ ...t, op: 'note', status: 'applied' });
       }

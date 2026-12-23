@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useRef, useState, useEffect, useCallback } from 'react';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, CloseButton, ErrorState, FieldError, FieldRow, LoadingState, Pill, SectionLabel, SettingRow, TextInput, Toggle, Radio, RadioGroup, Callout } from './ui';
-import { isAndroid as checkIsAndroid } from '../platform';
+import { isAndroid as checkIsAndroid, isRemoteMode } from '../platform';
 import { backupTypeOffered, detectDesktopOS, type DesktopOS } from './backup-availability';
 
 import { useEscClose } from '../hooks/use-esc-close';
@@ -781,6 +781,8 @@ function AuthStep({
   const [error, setError] = useState<string | null>(null);
   const [details, setDetails] = useState<string | undefined>();
   const claude = (window as any).claude;
+  // From a phone or browser the computer opens the sign-in window, so nothing appears here.
+  const onComputer = isRemoteMode();
 
   const handleAuth = async () => {
     setWaiting(true);
@@ -828,7 +830,9 @@ function AuthStep({
           <SectionLabel className="mb-2">{backendType === 'drive' ? 'Google account' : 'GitHub account'}</SectionLabel>
           <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
             <p className="text-xs text-fg-2">
-              A browser window opens for you to sign in. Come back here afterwards — this page updates by itself.
+              {onComputer
+                ? 'A sign-in window opens on your computer. Finish there — this page updates by itself.'
+                : 'A browser window opens for you to sign in. Come back here afterwards — this page updates by itself.'}
             </p>
             {isReconnect && backendType === 'drive' && (
               <Callout tone="warning">
@@ -841,7 +845,7 @@ function AuthStep({
               </Callout>
             )}
             {waiting ? (
-              <LoadingState variant="inline" verb="Waiting for" what="you to finish signing in, in your browser" />
+              <LoadingState variant="inline" verb="Waiting for" what={onComputer ? 'you to finish signing in on your computer' : 'you to finish signing in, in your browser'} />
             ) : error ? (
               <ErrorState mode="recoverable" variant="inline" message={error} details={details} onRetry={() => void handleAuth()} />
             ) : (
