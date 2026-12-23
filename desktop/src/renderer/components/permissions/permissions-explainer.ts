@@ -21,7 +21,6 @@ export const PERMISSIONS_EXPLAINER_SECTIONS: ExplainerSection[] = [
     ],
   },
   {
-    // "Preset" is the label on the new-session form.
     // WHY not "Presets": the person makes their own now, and Settings calls them assistants.
     heading: 'Assistants',
     paragraphs: [
