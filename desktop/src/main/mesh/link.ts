@@ -203,6 +203,8 @@ const WAITABLE = new Set(['unknown-signer', 'unknown-generation']);
 const QUIET = new Set(['replay', 'not-addressed-to-me']);
 const STATE_VERSION = 1;
 
+
+const RING_GAP_MS = 500;
 export class Link {
   readonly #o: LinkOptions;
   readonly budget: SendBudget;
@@ -258,7 +260,7 @@ export class Link {
   async start(groups: string[]): Promise<void> {
     await this.loadState();
     for (const g of groups) if (!this.#cursors.has(g)) this.#cursors.set(g, 0);
-    this.#o.carrier.onRing((g) => { if (this.#cursors.has(g)) void this.sync(g); });
+    this.#o.carrier.onRing((g) => { if (this.#cursors.has(g)) this.rung(g); });
     this.#o.carrier.onPass((g, _from, wire) => { void this.handleLive(g, wire); });
     this.#o.carrier.setAcceptor?.((g, wire, writer) => this.receiveOffered(g, wire, writer));
     // WHY the soft position is forgotten on every (re)connect: a lying relay must not leave a position behind that an honest one then inherits.
@@ -315,7 +317,14 @@ export class Link {
   directTo(deviceHex: string): boolean { return this.#o.carrier.directPeer?.(deviceHex) === true; }
   /** Seal and hand ONE frame to the live lane. Resolves true when the carrier took it, false when it could not (offline, no usable secret,
    *  sealing refused): nothing is queued and nothing is retried, so a caller that needs the message to arrive asks again later. */
-  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean; /** a progress answer: under the connection's shared limit for them (refused when used up) */ ack?: boolean; /** bulk data (a piece of a project's files): refused, not forced, when this device's share of the relay's message allowance is used up; see roomInMs */ bulk?: boolean; /** something its sender repeats by itself: left out when this device's share is used up */ yields?: boolean }): boolean {
+  /** Yielding frames with a `keep` key that found no room: the newest per key is sent when there is room. */
+  readonly #kept = new Map<string, Parameters<Link['sendLive']>[0]>();
+  private keepForLater(key: string, a: Parameters<Link['sendLive']>[0]): void {
+    const armed = this.#kept.size > 0;
+    this.#kept.set(key, a);
+    if (!armed) this.later(() => { const all = [...this.#kept.values()]; this.#kept.clear(); for (const k of all) this.sendLive(k); }, this.budget.retryInMs());
+  }
+  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean; /** a progress answer: under the connection's shared limit for them (refused when used up) */ ack?: boolean; /** bulk data (a piece of a project's files): refused, not forced, when this device's share of the relay's message allowance is used up; see roomInMs */ bulk?: boolean; /** something its sender repeats by itself: left out when this device's share is used up */ /** with `yields`: see keepForLater */ keep?: string; yields?: boolean }): boolean {
     if (this.#stopped || !this.#o.carrier.connected) return false;
     try {
       const gen = this.currentGen({ group: a.group, kind: a.kind, body: a.body, wide: a.wide, lane: 'live', resolve: () => {}, reject: () => {} });
@@ -324,9 +333,9 @@ export class Link {
       // WHY refused here, loudly: the relay drops a live message over its 1 MiB frame limit without a word, so a piece that big would simply never arrive and its sender would wait for ever (third live run, question 6).
       if (wire.length > MAX_FRAME_BYTES) { this.log('send-live-too-big', { kind: a.kind, bytes: wire.length }); reportFailure({ what: `send a ${a.kind} message (it is ${wire.length} bytes, over the relay's limit of ${MAX_FRAME_BYTES})`, where: 'mesh.link' }); return false; }
       // WHY bulk pieces ask first (live run 7: the relay closed the connection with 4008, "too many messages", during a full send): answers and acks are never refused, but a stream of 240 KiB pieces would use up the relay's whole allowance (300 messages in 10 s) and get the connection cut
-      // WHY direct bulk skips the relay's allowance (live run 9: a 200 MB copy over a 6 ms link crawled at the relay's pace): the relay never sees these frames. Decided for THIS frame at the moment it is handed over: if the direct link is gone, passDirect is false and the frame goes the counted way below, so a switch to the relay is immediate.
-      if (a.bulk && a.to && this.#o.carrier.passDirect?.(a.group, a.to.toString('hex'), wire) === true) return true;
-      if (a.ack) { if (!this.budget.tryAck()) return false; } else if (a.bulk) { if (!this.budget.tryBulk()) return false; } else if (a.yields) { if (!this.budget.tryMessage()) return false; } else this.budget.spend();   // (an answer is never refused, but it uses up room: the relay counts every message)
+      // WHY a frame for one device on the direct path skips the relay's allowance (live run 9: a 200 MB copy over a 6 ms link crawled at the relay's pace): the relay never sees these frames. Decided for THIS frame at the moment it is handed over: if the direct link is gone, passDirect is false and the frame goes the counted way below, so a switch to the relay is immediate.
+      if (a.to && this.#o.carrier.passDirect?.(a.group, a.to.toString('hex'), wire) === true) return true;
+      if (a.ack) { if (!this.budget.tryAck()) return false; } else if (a.bulk) { if (!this.budget.tryBulk()) return false; } else if (a.yields) { if (!this.budget.tryMessage()) { if (a.keep) this.keepForLater(a.keep, a); return false; } } else this.budget.spend();   // (an answer is never refused, but it uses up room: the relay counts every message)
       return this.#o.carrier.pass(a.group, a.to ? a.to.toString('hex') : 'all', wire);
     } catch (e) {
       // not retryable and not worth a crash: no usable secret yet, or the body could not be sealed. Said by name, never with the body.
@@ -571,6 +580,15 @@ export class Link {
     })().finally(() => { this.#syncing.delete(group); return this.#again.has(group) && !this.#stopped ? this.sync(group) : undefined; });
     this.#syncing.set(group, p);
     return p;
+  }
+  /** While the allowance is mostly used, rings for a group are answered at most once each RING_GAP_MS. WHY: each costs two relay messages, and one ring per stored frame spent half this device's allowance during a first copy. */
+  readonly #cooling = new Map<string, boolean>();
+  private rung(group: string): void {
+    if (this.#cooling.has(group)) { this.#cooling.set(group, true); return; }
+    if (this.budget.used().messages < this.budget.maxMessages * 2 / 3) { void this.sync(group); return; }
+    this.#cooling.set(group, false);
+    this.later(() => { const again = this.#cooling.get(group); this.#cooling.delete(group); if (again && !this.#stopped) this.rung(group); }, RING_GAP_MS);
+    void this.sync(group);
   }
   private now(): number {
     return (this.#o.now ?? Date.now)();

@@ -10,7 +10,6 @@ import { GROUP_LIVE, headMessage, headsBodyOf, KIND_HEADS, KIND_LINES, KIND_NAK,
 import { chainStep, defaultChainSeeds } from '../../src/main/mesh/store';
 import { chatGroup } from '../../src/main/mesh/replicator/ctx';
 import { signWith } from '../../src/main/mesh/crypto/identity';
-import { MAX_ANNOUNCED_PER_DEVICE } from '../../src/main/mesh/replicator/budget';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
@@ -25,6 +24,9 @@ const restore = (world: World, n: string, from: string): void => {
 const seed = (): Buffer => defaultChainSeeds({ chatId: CHAT, version: new Uint8Array(), segment: 0 }).raw;
 /** Every version a device knows, as `lines` of text. */
 const textOf = async (world: World, n: string, v: Buffer): Promise<string[]> => (await world.readAll(n, v)).map((l) => l.toString());
+
+// WHY a small allowance here: the rule is the same at any size, and the real one takes many minutes to fill
+const MAX_ANNOUNCED_PER_DEVICE = 1000;
 
 describe('F1: the second version is never appended onto other content', () => {
   it('a second rollback to the same backup with other lines gets ITS OWN second version: nothing is spliced, nothing is lost, on both devices', async () => {
@@ -308,7 +310,7 @@ describe('lower findings', () => {
   }, 200_000);
   it('a roster device that announces more versions than the budget gets the rest ignored and counted, and nothing is created for them', async () => {
     // WHY the relay is unlimited here (review 8): the test sends over a thousand announcements from ONE device in one instant to test the receiver's allowance; the real relay would close that sender's connection, which is the relay's defence and not this test's subject
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, bound: true, relay: false }); const world = w;
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, bound: true, relay: false, maxAnnounced: MAX_ANNOUNCED_PER_DEVICE }); const world = w;
     const { deriveRootId } = await import('../../src/main/mesh/replicator/directory'); const { introBodyOf, introMessage, KIND_INTRO } = await import('../../src/main/mesh/replicator/wire');
     const N = MAX_ANNOUNCED_PER_DEVICE + 15;
     for (let i = 0; i < N; i++) {

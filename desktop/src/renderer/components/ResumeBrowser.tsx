@@ -910,7 +910,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     if (!open) return;
     const sub = window.claude?.on?.sessionMetaChanged;
     if (!sub) return;
-    const off = sub((sid: string, meta: { flag?: string; value?: boolean; note?: string }) => {
+    const off = sub((sid: string, meta: { flag?: string; value?: boolean; note?: string; title?: string }) => {
       editSessions((prev) => prev.map((s) => {
         if (s.sessionId !== sid) return s;
         let next = s;
@@ -922,6 +922,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           next = { ...next, flags: { ...(next.flags || {}), [meta.flag]: !!meta.value } };
         }
         if (typeof meta.note === 'string') next = { ...next, note: meta.note };
+        if (typeof meta.title === 'string') next = { ...next, name: meta.title };
         return next;
       }));
     });

@@ -505,9 +505,14 @@ if (r.state === 'sent') {
   /** The name of a watched chat was changed from this window (the running device took it): the window's own copy follows, as a local rename's push does. */
   noteRenamed(sessionId: string, name: string): void {
     const e = this.#by.get(sessionId);
-    if (!e) return;
+    if (!e || e.info.name === name) return;
     e.info = { ...e.info, name };
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_RENAMED, [sessionId, name]);
+  }
+
+  /** The chat's name changed on some device: its watch tabs here follow. WHY: the device running it tells only its own windows, so a watch tab kept the name it opened with. */
+  renameWatchesOf(chatId: string, name: string): void {
+    for (const e of this.#by.values()) if (this.#d.chatOfVersion?.(e.version) === chatId) this.noteRenamed(e.sessionId, name);
   }
 
   /** A window stopped showing the chat (closed it, or the window went). The proxy closes when nobody shows it. */

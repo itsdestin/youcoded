@@ -182,6 +182,9 @@ class HostJsBridge(
         }
     }
 
+    /** For the WebView's own downloads (from a paired computer), which need the same leave as ours. */
+    fun ensureSavePermission(done: (Boolean) -> Unit) = ui.ensureSavePermission(done)
+
     /** Session whose "needs you" alert was tapped, until the page collects it. */
     @Volatile private var pendingSession: String? = null
 

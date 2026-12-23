@@ -3,6 +3,7 @@
 // session:claude-control, permission:respond) and its own audience hold (AudienceFills). Proves: the window gets the open answer first and then every push, in order, none lost
 // or doubled; typed text reaches A when typing is allowed and is refused by name (text kept) when not; a permission answer settles; a host going offline reaches the window as data
 // and typed text is reported not-sent with keepText.
+import { startRecordsBridge, type RecordsMesh } from '../../src/main/mesh-records-bridge';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -44,10 +45,11 @@ function appOnA() {
 }
 
 /** B's window: what the app's windows layer does, minus Electron. */
+let versionChat: (version: string) => string | null = () => null;
 function windowOnB() {
   const fills = new AudienceFills();
   const sent: Array<{ windowId: number; channel: string; args: unknown[] }> = [];
-  const rc = new RemoteChats({ fills, toWindow: (windowId, channel, args) => { sent.push({ windowId, channel, args }); }, isLocalSession: () => false, defaultWindowId: () => WINDOW });
+  const rc = new RemoteChats({ fills, toWindow: (windowId, channel, args) => { sent.push({ windowId, channel, args }); }, isLocalSession: () => false, defaultWindowId: () => WINDOW, chatOfVersion: (v) => versionChat(v) });
   bindRemoteChats(rc); bindSessionOps({} as never);   // the watched branch never reads the bound ops
   const handler = (name: string) => (sessionChannels.find((d) => d.name === name) ?? permissionsChannels.find((d) => d.name === name))!.handler as (p: unknown, ctx: unknown) => Promise<any>;
   const after: Array<() => void> = [];
@@ -76,6 +78,16 @@ async function setup() {
 const ev = (i: number) => ({ type: 'assistant-text', seq: i, text: `streamed ${i}`, sessionId: APP_SESSION });
 
 describe('a window showing a chat that runs on another device', () => {
+  it('takes a new name the running device gives the chat (reported live: the names did not sync)', async () => {
+    const { A, B, win } = await setup();
+    versionChat = (v) => B.svc.chatOfVersion(v);
+    const bridge = startRecordsBridge(B.svc as unknown as RecordsMesh, { personalRoot: () => null, store: () => null, localChanges: () => () => undefined, shown: (chat, title) => win.rc.renameWatchesOf(chat, title) });
+    try {
+      await A.svc.renameChat(CHAT, 'Seed order');
+      await W.until(() => win.sent.some((s) => s.channel === IPC.SESSION_RENAMED), 'the watching window is told', 20_000);
+      expect(win.sent.filter((s) => s.channel === IPC.SESSION_RENAMED).map((s) => s.args)).toEqual([[APP_SESSION, 'Seed order']]);
+    } finally { bridge.stop(); }
+  }, 120_000);
   it('is announced as an ordinary session, gets the open answer FIRST and then every push in order, none lost or doubled', async () => {
     // `show` waits for the host's first fill, which needs the virtual clock to move: run it alongside the world's own stepping
     W = serviceWorld(['A', 'B']);

@@ -40,9 +40,11 @@ import { FrameReject, FrameWait, type LinkFrame } from '../link';
 import { noteFailure, type UnlistedCopy } from './ctx';
 import { reportFailure } from '../../report-failure';
 import { WAITING_TURN_MS, ANSWER_START_TOKENS, ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS, INTRO_PUSH_PER_SECOND, INTRO_PUSH_GAP_MS, ASKS_PER_SECOND, BULK_BURST, LIVE_PUSH_PER_SECOND, OWN_LINES_WAIT_MS, MAX_QUEUED_WANTS, MAX_QUEUED_PER_PEER, QUEUED_WANT_TTL_MS, SERVE_BYTES_PER_WINDOW } from './budget';
+import { PULL_WINDOW, PUMP_MS } from './budget';
 import { compareHeads, type HeadView, type MineAtTheirs } from './compare';
 import { chatGroup, hex8, realClock, repairFrom, type Clock, type PeerAck, type PeerInfo, type RepCtx, type ReplicatorLink, type SourceRefill, type VersionStatus, type VRun } from './ctx';
 import { InterimDirectory, type ReplicatorCrypto, type VersionDescriptor, type VersionDirectory } from './directory';
+import type { IntroBody } from './wire';
 import { setupVersion, storeListingOnce } from './forks';
 import { IdMap, incarnationId, MAX_INCARNATIONS, type Probe } from './idmap';
 import { askIntro, dropReassembly, receiveLines, restartPoint, sendNak } from './receive';
@@ -50,7 +52,7 @@ import { checkRepair, onCorruptRead, retireAndRecopy } from './repair';
 import { isSelfForkToken, selfForkToken, type SelfForkJournal } from './selffork';
 import { onAck, onWant, pushNew } from './serve';
 import { SignedHeads } from './signed-heads';
-import { GROUP_LIVE, headMessage, headsBodyOf, introBodyOf, KIND_ACK, KIND_HEADS, KIND_INTRO, KIND_LINES, KIND_NAK, KIND_SUM, KIND_WANT, parseAckBody, parseHeadsBody, parseIntroBody, parseLinesBody, parseNakBody, parseSumBody, parseWantBody, REPLICATOR_KINDS, sumBody, wantBodyOf, type AdvertisedState, type HeadEntry, type NakBody, type HeadsBody } from './wire';
+import { GROUP_LIVE, headMessage, headsBodyOf, introBodyOf, KIND_ACK, KIND_HEADS, KIND_INTRO, KIND_LINES, KIND_NAK, KIND_SUM, KIND_WANT, parseAckBody, parseHeadsBody, parseIntrosBody, introsBodyOf, MAX_INTROS_PER_FRAME, parseLinesBody, parseNakBody, parseSumBody, parseWantBody, REPLICATOR_KINDS, sumBody, wantBodyOf, type AdvertisedState, type HeadEntry, type NakBody, type HeadsBody } from './wire';
 
 const HEADS_PER_PAGE = 500;
 const DEFAULT_DISCOVERY_MS = 60_000;
@@ -93,6 +95,8 @@ export interface ReplicatorOptions {
   /** Bytes of lines this process will take in for the versions one other device writes (review 5, finding 6); default `MAX_WRITER_BYTES`. */
   writerBytesBudget?: number;
   /** Bounds of the serve queue (review 7): defaults `MAX_QUEUED_WANTS`, `MAX_QUEUED_PER_PEER`, `QUEUED_WANT_TTL_MS`. */
+  /** When a chat last had a line (ms; 0 unknown): old chats are copied newest first. */
+  recencyOf?: (chatId: string) => number;
   serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number; bytesPerWindow?: number };
 }
 
@@ -153,6 +157,7 @@ export class Replicator {
       sendLive: (kind, body, to) => o.link.sendLive({ group: GROUP_LIVE, kind, body, ...(to ? { to } : {}) }),
       want: (wire, peer, opts) => self.want(wire, peer, opts),
       reconsider: (wire) => self.reconsider(wire),
+      recency: (wire) => self.recency(wire),
       isStopped: () => self.#stopped,
       advertise: () => { void self.broadcastHeads().catch((e: unknown) => self.#fail({ what: 'tell the other devices what this device holds', cause: e, where: 'mesh.replicator' })); },
     };
@@ -698,12 +703,17 @@ export class Replicator {
     }
     return out;
   }
+  private recency(wire: Buffer): number {
+    const d = this.#directory.describe(wire);
+    return Math.max(this.#ctx.runOf(wire).appendedAt ?? 0, d ? this.#o.recencyOf?.(d.chatId) ?? 0 : 0);
+  }
   private async sendSum(): Promise<void> {
     const entries = await this.myEntries();
     this.#ctx.sendLive(KIND_SUM, sumBody({ count: entries.length, digest: digestOf(entries), ask: true }));
   }
   private async sendHeads(to: PeerInfo | null, ask: boolean, known?: HeadEntry[]): Promise<void> {
-    const entries = known ?? await this.myEntries();
+    // WHY newest first: the other device asks in the order it hears them, so the chats a person is most likely to open arrive first
+    const entries = [...(known ?? await this.myEntries())].sort((a, b) => this.recency(b.version) - this.recency(a.version));
     const pages = Math.max(1, Math.ceil(entries.length / HEADS_PER_PAGE));
     for (let i = 0; i < pages; i++) this.#ctx.sendLive(KIND_HEADS, headsBodyOf({ page: i, of: pages, ask: ask && i === 0, heads: entries.slice(i * HEADS_PER_PAGE, (i + 1) * HEADS_PER_PAGE) }), to?.id);
   }
@@ -733,7 +743,7 @@ export class Replicator {
       else if (kind === KIND_WANT) await onWant(this.#ctx, peer, parseWantBody(f.body));
       else if (kind === KIND_ACK) await onAck(this.#ctx, peer, parseAckBody(f.body));
       else if (kind === KIND_NAK) await this.onNak(peer, parseNakBody(f.body));
-      else if (kind === KIND_INTRO) await this.onIntro(peer, parseIntroBody(f.body));
+      else if (kind === KIND_INTRO) for (const i of parseIntrosBody(f.body)) await this.onIntro(peer, i);
     } catch (e) {
       if (e instanceof FrameReject || (e as { name?: string }).name === 'MeshCryptoError') throw e; // named by the link
       this.#ctx.bump('handler-error');
@@ -815,7 +825,10 @@ export class Replicator {
     this.#ctx.bump('intro-push-started');
     const step = (): void => {
       if (this.#stopped || this.#ctx.peers.get(peer.hex) !== peer) return;
-      while (todo.length > 0 && this.#ctx.introRate.take() && this.#ctx.budget.hasMessageRoom()) { const i = this.#directory.intro(todo.shift() as Buffer); if (i) { this.#ctx.sendLive(KIND_INTRO, introBodyOf(i), peer.id); this.#ctx.bump('intro-pushed'); } }
+      while (todo.length > 0 && this.#ctx.introRate.take() && this.#ctx.budget.hasMessageRoom()) {
+        const page = todo.splice(0, MAX_INTROS_PER_FRAME).flatMap((w) => this.#directory.intro(w) ?? []);
+        if (page.length > 0) { this.#ctx.sendLive(KIND_INTRO, introsBodyOf(page), peer.id); for (let n = 0; n < page.length; n++) this.#ctx.bump('intro-pushed'); }
+      }
       if (todo.length > 0) this.#ctx.clock.setTimeout(step, Math.max(50, this.#ctx.introRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs()));
       // WHY my heads follow the announcements: the peer ignored my earlier claims about versions it had not heard of (nothing is stored for an unannounced version), so once it knows them it must hear what I hold again,
       // or it waits for the next heads exchange (minutes) before it asks for a single line.
@@ -823,7 +836,7 @@ export class Replicator {
     };
     step();
   }
-  private async onIntro(peer: PeerInfo, body: ReturnType<typeof parseIntroBody>): Promise<void> {
+  private async onIntro(peer: PeerInfo, body: IntroBody): Promise<void> {
     const r = await (this.#directory as InterimDirectory).accept?.(body);
     if (r === undefined) return; // a directory that does not take announcements (the control log) ignores them
     if (r === 'new') { await this.adopt(body.version); void this.resolveSelfFork(body.version).catch((e: unknown) => this.#fail({ what: 'resolve a version that was contradicted', cause: e, where: 'mesh.replicator' })); return; }
@@ -853,7 +866,32 @@ export class Replicator {
   }
 
   // ------------------------------------------------------------------ comparing and asking
-  private async want(wire: Buffer, peer: PeerInfo, opts: { haveLines?: number; through?: number | null; restart?: boolean } = {}): Promise<void> {
+  /** Chats asked for and not yet here, and those waiting their turn. WHY: with every chat of a first copy asked for at once, the asks outran the answers, ran into their stall time and were asked again. */
+  readonly #asking = new Map<string, Buffer>();
+  readonly #backlog = new Map<string, Buffer>();
+  #pumping = false;
+  private pump(): void {
+    if (this.#pumping) return;
+    this.#pumping = true;
+    this.#ctx.clock.setTimeout(() => {
+      this.#pumping = false;
+      if (this.#stopped) return;
+      const now = this.#ctx.clock.now(); const stall = this.#o.stallMs ?? DEFAULT_STALL_MS;
+      for (const [k, wire] of this.#asking) {
+        const run = this.#ctx.runOf(wire); const claimed = Math.max(0, ...[...this.#ctx.peers.values()].map((p) => p.heads.get(k)?.lines ?? 0));
+        if (!run.pull || run.lastHead.lines >= claimed || now - run.pull.at >= stall) this.#asking.delete(k);
+      }
+      while (this.#asking.size < PULL_WINDOW && this.#backlog.size > 0) {
+        let best: [string, Buffer] | null = null; let bestAt = -Infinity;
+        for (const e of this.#backlog) { const at = this.recency(e[1]); if (!best || at > bestAt) { best = e; bestAt = at; } }
+        const [k, wire] = best as [string, Buffer];
+        this.#backlog.delete(k); this.#asking.set(k, wire);
+        void this.reconsider(wire).catch((e: unknown) => { if (!this.#stopped) this.#fail({ what: 'look at a chat copy whose turn came', cause: e, where: 'mesh.replicator' }); });
+      }
+      if (this.#backlog.size > 0) this.pump();
+    }, PUMP_MS);
+  }
+  private async want(wire: Buffer, peer: PeerInfo, opts: { haveLines?: number; through?: number | null; restart?: boolean; urgent?: boolean } = {}): Promise<void> {
     const v = await this.localOf(wire);
     if (!v) return;
     const run = this.#ctx.runOf(wire);
@@ -871,9 +909,11 @@ export class Replicator {
       const lastHave = run.askHave.get(peer.hex); const lastAt = run.wantAt.get(`n:${peer.hex}`); const nowE = this.#ctx.clock.now();
       if (lastHave !== undefined && lastAt !== undefined && opts.haveLines <= lastHave && nowE - lastAt < WANT_GAP_MS) { this.#ctx.bump('want-held-back'); this.armWantRetry(wire, run, WANT_GAP_MS - (nowE - lastAt)); return; }
     }
+    const key = wire.toString('hex');
+    if (opts.haveLines === undefined && !opts.urgent && !this.#asking.has(key) && this.#asking.size >= PULL_WINDOW) { run.wantAt.delete(peer.hex); this.#backlog.set(key, wire); this.pump(); return; }
     // WHY paced here (review 7, finding 7): a device learning of hundreds of chats at once asked for all of them in one instant; the peer answers only WANTS_IN_PER_SECOND (burst 250) and the rest waited for the
     // stall timer, seconds each. Asks now leave at most ASKS_PER_SECOND a second over all peers, and only while the connection's shared send budget has room (review 8), the rest a moment later, so none is dropped.
-    if (!(this.#ctx.budget.hasMessageRoom() && this.#ctx.askRate.take())) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs())); return; }
+    if (!(this.#ctx.budget.hasMessageRoom() && (opts.urgent || this.#ctx.askRate.take()))) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs())); return; }
     const head = await this.#o.store.head(v.local);
     let have = opts.haveLines ?? (repairFrom(head) ?? head.lines);
     let hash: string | null = null;
@@ -890,6 +930,7 @@ export class Replicator {
     }
     run.askHave.set(peer.hex, have); run.wantAt.set(`n:${peer.hex}`, this.#ctx.clock.now());
     this.#ctx.sendLive(KIND_WANT, wantBodyOf({ version: wire, haveLines: have, haveHash: unhex(hash as string), through: opts.through ?? null, intro: false, cover }), peer.id);
+    this.#backlog.delete(key); this.#asking.set(key, wire);
     run.pull = { peer: peer.hex, haveLines: have, at: this.#ctx.clock.now() }; run.waitingSince ??= this.#ctx.clock.now();
     run.stall?.cancel();
     run.stall = this.#ctx.clock.setTimeout(() => { void this.stalled(wire, have); }, this.#o.stallMs ?? DEFAULT_STALL_MS);
@@ -1003,7 +1044,7 @@ export class Replicator {
   }
   /** Children waiting for this version as their parent: one adoption in flight per child (F6). */
   private async adoptWaitingChildren(wire: Buffer): Promise<void> {
-    for (const w of this.#directory.list()) {
+    for (const w of this.#directory.childrenOf?.(wire) ?? this.#directory.list()) {
       const d = this.#directory.describe(w);
       if (d?.parent?.equals(wire) && !this.#adopting.has(w.toString('hex')) && !(await this.#ctx.ids.current(w).then((c) => c.registered, () => true))) { this.#adopting.add(w.toString('hex')); void this.adopt(w).catch((e: unknown) => { if (!this.#stopped) this.#fail({ what: 'start copying a new chat version', cause: e, where: 'mesh.replicator' }); /* (WHY: a copy started as the device stops must not be an unhandled rejection) */ }).finally(() => this.#adopting.delete(w.toString('hex'))); }
     }
@@ -1213,6 +1254,7 @@ export class Replicator {
       }
       const res = await this.#o.store.append(v.local, 0, head.lines, lines);
       if (res !== 'ok') throw new Error(`append answered ${res}`);
+      if (head.lines > 0) run.appendedAt = this.#ctx.clock.now();
       // WHY lowered to the head this append starts from (review 5, finding 3): after a refill or a move the copy is SHORTER than what was pushed before, and `pushedThrough` stayed at the old, higher count, so the
       // new line was never pushed and the peers said `in-sync` one line short until the next hello. Everything below this head either was pushed or came back from a peer; the new lines start here.
       run.pushedThrough = run.pushedThrough === null ? head.lines : Math.min(run.pushedThrough, head.lines);
