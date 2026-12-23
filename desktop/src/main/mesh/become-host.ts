@@ -40,6 +40,8 @@ export interface BecomeHostDeps {
   store: Pick<ChatStore, 'head' | 'hashAt' | 'read' | 'summary' | 'replyEnds'>;
   /** The chat folders of the app on this device (the same list the chat feed reads). */
   roots: ChatRootLike[];
+  /** This device's folder for a project folder the lines record: a runtime only looks for a chat's file under the folder it runs in. */
+  localFolder?: (recorded: string) => Promise<string>;
   /** Where a chat's file goes when it has none here: the project folder name. Default: the runtime's own rule applied to the project the chat was started in. Null: not known. */
   folderFor?: (chat: string, cwd: string | null) => string | null;
   /** `<mesh>/placed`: one small journal per takeover whose transcript was placed BESIDE an older file under a fresh session id (see `placeBeside`). Created on first use only. Absent: such a case is only named, as before. */
@@ -149,10 +151,19 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
       // WHY beside on a "Continue here" (the window then restarts the chat in the new file): waiting for an open session to close would
       // answer every press with "still arriving"
       if (!d.inUse?.(chat)) mode = 'replace';
-      else if (d.aliasDir && d.pressed) mode = 'beside';
+      else if (d.aliasDir && d.pressed && parts.runtime === 'claude-code') mode = 'beside';
       else return { outcome: 'waiting', why: 'the chat is open on this device; its older file is not replaced under it' };
-    } else if (d.aliasDir) mode = 'beside';
-    else return { outcome: 'kept-own-file', file: existing, why: 'differs' };
+    } else if (d.aliasDir && parts.runtime === 'claude-code') mode = 'beside';
+    else if (d.aliasDir) {
+      // WHY replaced, not placed beside: these records name their chat in the first line, so under any other file name they cannot be read at all. The older file is kept aside first.
+      if (d.inUse?.(chat)) return { outcome: 'waiting', why: 'the chat is open on this device; its older file is not replaced under it' };
+      if (!(await isWritable(existing))) return { outcome: 'waiting', why: 'this device may not write to its older file of this chat' };
+      const keep = nodePath.join(nodePath.dirname(d.aliasDir), 'replaced');
+      await mkdirDurable(d.fs, keep);
+      const older = await d.fs.readFile(existing);
+      if (older) await writeFileAtomic(d.fs, nodePath.join(keep, `${parts.id}.${T.idHex.slice(0, 16)}.jsonl`), older);
+      mode = 'replace';
+    } else return { outcome: 'kept-own-file', file: existing, why: 'differs' };
   }
 
   // WHY the journal of a placement BESIDE an older file is written FIRST, before the new version or the file exist: from the moment this device has a version for the takeover, the chat feed would bind it to whatever
@@ -207,7 +218,8 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   if (!dest) {
     const root = d.roots.find((r) => r.runtime === parts.runtime);
     if (!root) return { outcome: 'waiting', why: 'this device has no folder for this kind of chat' };
-    const cwd = (await d.store.summary(src.local)).cwd;
+    const recorded = (await d.store.summary(src.local)).cwd;
+    const cwd = recorded && d.localFolder ? await d.localFolder(recorded) : recorded;
     const folder = (d.folderFor ?? ((_c, w) => defaultProjectFolder(parts.runtime, w)))(chat, cwd);
     if (!folder || folder.includes('/') || folder.includes('\\') || folder === '..' || folder === '.') return { outcome: 'waiting', why: 'the project folder of this chat is not known on this device' };
     dest = nodePath.join(root.dir, folder, `${parts.id}.jsonl`);
