@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { buildContextMenu, type MenuEntry } from './build-menu';
 import { ContextMenu } from './ContextMenu';
+import { useTouchSelectionMenu } from './use-touch-selection-menu';
+import { isPhoneTextHold, lastPressWasTouch } from '../../touch-press';
 import { useScreenOpen } from '../../shoot-mode';
 
 // The app-wide right-click host, mounted once: asks build-menu what applies to the target and
@@ -10,11 +12,17 @@ type MenuState = { x: number; y: number; entries: MenuEntry[]; screen?: string; 
 
 export function ContextMenuHost() {
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [selectionMenu, closeSelectionMenu] = useTouchSelectionMenu();
 
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
+      if (lastPressWasTouch()) {
+        if (isPhoneTextHold(target)) return;
+        // Android has already selected a word under the finger; a menu for the whole thing must not act on it.
+        window.getSelection()?.removeAllRanges();
+      }
       const entries = buildContextMenu(target);
       if (!entries) return; // not our surface — leave the default behavior alone
       e.preventDefault();
@@ -48,6 +56,17 @@ export function ContextMenuHost() {
   useScreenOpen('chat/menu/made-picture', () => openOn('.chat-scroll img[data-media-id]', 'chat/menu/made-picture'));
   useScreenOpen('chat/menu/file', () => openOn('.chat-scroll [data-file-path]', 'chat/menu/file', true));
 
-  if (!menu) return null;
-  return <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} screen={menu.screen} anchor={menu.anchor} onClose={() => setMenu(null)} />;
+  if (menu) return <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} screen={menu.screen} anchor={menu.anchor} onClose={() => setMenu(null)} />;
+  if (!selectionMenu) return null;
+  return (
+    <ContextMenu
+      x={selectionMenu.x}
+      y={selectionMenu.y}
+      selectionTop={selectionMenu.selectionTop}
+      entries={selectionMenu.entries}
+      anchor={selectionMenu.anchor}
+      closeIfAnchorGone
+      onClose={closeSelectionMenu}
+    />
+  );
 }

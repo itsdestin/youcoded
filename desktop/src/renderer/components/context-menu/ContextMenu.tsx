@@ -5,11 +5,18 @@ import { useEscClose } from '../../hooks/use-esc-close';
 import { MenuIcon } from './menu-icons';
 import type { MenuEntry } from './build-menu';
 import { ScreenMark } from '../../shoot-mode';
+import { placeMenu, visibleArea } from './place-menu';
+import { lastPressWasTouch } from '../../touch-press';
 
 // The themed right-click menu: a .layer-surface popover (L4) portaled to <body>. The host owns
 // entries and position; this owns look, edge flip, keyboard nav and dismissal.
 
-const VIEWPORT_PAD = 8;
+// The tap's click arrives after the menu has gone, so this outlives the component.
+function swallowNextClick(): void {
+  const eat = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+  window.addEventListener('click', eat, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener('click', eat, true), 400);
+}
 
 export function ContextMenu({
   x,
@@ -19,6 +26,7 @@ export function ContextMenu({
   screen,
   anchor,
   closeIfAnchorGone = false,
+  selectionTop,
 }: {
   x: number;
   y: number;
@@ -29,6 +37,9 @@ export function ContextMenu({
   /** Once `anchor` has left the page, close on ANY scroll. Opt-in (the selection menu): a
    *  streaming reply may redraw what was right-clicked, and chat scroll must not close that. */
   closeIfAnchorGone?: boolean;
+  /** Set for a finger's selection: `y` is its bottom. The menu keeps clear of the handles and
+   *  never takes focus or the selection. */
+  selectionTop?: number;
   /** Photo-only build: names the mark when `shoot` opened this menu. */
   screen?: string;
 }) {
@@ -43,17 +54,16 @@ export function ContextMenu({
   );
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  // Flip left / up when the menu would overflow the viewport (open near an edge).
+  // Flip left / up when the menu would overflow what can be seen (edges, a phone's keyboard).
   useLayoutEffect(() => {
     const el = panelRef.current;
     if (!el) return;
     const { width, height } = el.getBoundingClientRect();
-    let left = x;
-    let top = y;
-    if (left + width > window.innerWidth - VIEWPORT_PAD) left = Math.max(VIEWPORT_PAD, x - width);
-    if (top + height > window.innerHeight - VIEWPORT_PAD) top = Math.max(VIEWPORT_PAD, y - height);
-    setPos({ left, top });
-  }, [x, y, entries]);
+    setPos(placeMenu({ x, y, selectionTop }, { width, height }, visibleArea()));
+  }, [x, y, selectionTop, entries]);
+
+  const keepsSelection = selectionTop !== undefined;
+  const touch = lastPressWasTouch();
 
   // Over a text box, don't take focus. WHY: many boxes treat blur as "done" (rename closes,
   // settings save) before Paste could run. So arrows move the caret there, not the highlight.
@@ -61,15 +71,21 @@ export function ContextMenu({
 
   // Elsewhere focus the CONTAINER for arrow keys, so nothing looks pre-selected.
   useEffect(() => {
-    if (!fieldOwnsFocus) menuElRef.current?.focus();
-  }, [fieldOwnsFocus]);
+    if (!fieldOwnsFocus && !keepsSelection) menuElRef.current?.focus();
+  }, [fieldOwnsFocus, keepsSelection]);
 
   useEscClose(true, onClose);
 
   // Listeners attach after paint, so the opening right-click can't close the menu.
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if (!panelRef.current?.contains(e.target as Node)) onClose();
+      if (panelRef.current?.contains(e.target as Node)) return;
+      onClose();
+      // A finger's tap outside only puts the menu away; a mouse's click also lands, as it always has.
+      if (keepsSelection || !lastPressWasTouch()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      swallowNextClick();
     };
     // Only scrolls that move what was right-clicked: the chat auto-scrolling beside a file must
     // not close it (a page scroll contains everything and still does).
@@ -90,7 +106,7 @@ export function ContextMenu({
       window.removeEventListener('resize', onClose);
       window.removeEventListener('blur', onClose);
     };
-  }, [onClose, anchor, fieldOwnsFocus, closeIfAnchorGone]);
+  }, [onClose, anchor, fieldOwnsFocus, closeIfAnchorGone, keepsSelection]);
 
   const run = (entry: MenuEntry) => {
     if (entry.type !== 'item' || entry.disabled) return;
@@ -140,7 +156,7 @@ export function ContextMenu({
       {screen && <ScreenMark name={screen} />}
       {/* Keys on this inner div: OverlayPanel's props don't include onKeyDown. Over a text box,
           preventDefault on mousedown so pressing an item doesn't blur the box. */}
-      <div ref={menuElRef} role="menu" tabIndex={-1} className="p-1 outline-none" onKeyDown={onKeyDown} onMouseDown={fieldOwnsFocus ? (e) => e.preventDefault() : undefined}>
+      <div ref={menuElRef} role="menu" tabIndex={-1} className="p-1 outline-none" onKeyDown={onKeyDown} onMouseDown={fieldOwnsFocus || keepsSelection ? (e) => e.preventDefault() : undefined}>
       {entries.map((entry, i) => {
         if (entry.type === 'sep') {
           return <div key={`sep-${i}`} className="h-px my-1 mx-1.5" style={{ background: 'var(--edge-dim)' }} role="separator" />;
@@ -173,7 +189,7 @@ export function ContextMenu({
               <MenuIcon name={entry.icon} />
             </span>
             <span className="flex-1 truncate">{entry.label}</span>
-            {entry.kbd && <span className="text-fg-muted text-3xs tracking-wide">{entry.kbd}</span>}
+            {entry.kbd && !touch && <span className="text-fg-muted text-3xs tracking-wide">{entry.kbd}</span>}
           </button>
         );
       })}
