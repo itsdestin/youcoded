@@ -589,6 +589,12 @@ export class EngineSupervisor extends EventEmitter {
       }
     );
     this.child = child;
+    // WHY: the app can exit while a stop is still waiting on an engine that hung; take it down with the process.
+    const killAtAppExit = () => { child.kill('SIGKILL'); };
+    process.once('exit', killAtAppExit);
+    const gone = () => { process.removeListener('exit', killAtAppExit); };
+    child.once('exit', gone);
+    child.once('error', gone); // a program that never launched emits no 'exit'
 
     // Keep a bounded output tail to report the real startup failure. This also drains both pipes;
     // an unread pipe can stall the child.

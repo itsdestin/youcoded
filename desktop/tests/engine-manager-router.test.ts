@@ -978,6 +978,22 @@ describe('per-model settings', () => {
     expect(mockSpawn.mock.calls.length).toBe(spawns);
   });
 
+  // A real engine was seen to hang on the polite stop and be left running after the window closed.
+  it('an engine still running when the app process exits is killed with it, and only while it runs', async () => {
+    plantInstall();
+    await plantConfig();
+    const child = makeFakeChild();
+    mockSpawn.mockReturnValue(child);
+    mgr = makeManager(makeFetch());
+    const before = new Set(process.listeners('exit'));
+    const added = () => process.listeners('exit').filter((l) => !before.has(l));
+    await mgr.registryHook().ensureRunning();
+    for (const atExit of added()) atExit(0);
+    expect(child.kill).toHaveBeenCalledWith('SIGKILL');
+    await mgr.stopAll();
+    expect(added()).toEqual([]);
+  });
+
   describe('refreshModels() merges pending changes only for IDLE models', () => {
     it('lands the quiet model\'s change and leaves the busy model\'s alone', async () => {
       plantInstall();
