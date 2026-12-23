@@ -32,6 +32,7 @@ export function signInFailureText(failure: SignInFailure): string {
   }
   if (failure.reason === 'no-password-configured') return 'This computer has no remote access password yet. Set one on the computer itself, in Settings → Remote access.';
   if (failure.reason === 'invalid-credentials') return 'Wrong password.';
+  if (failure.busy) return 'Your computer is busy. Try again in a moment.';
   // The computer pauses tries after repeated wrong ones.
   if (failure.reason === 'too-many-attempts') return 'Too many wrong passwords. Wait a few minutes and try again.';
   return 'Your computer refused this sign-in.';

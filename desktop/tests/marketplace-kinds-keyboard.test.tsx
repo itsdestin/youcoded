@@ -26,4 +26,11 @@ describe('marketplace kinds by keyboard', () => {
     expect(scrolled).toHaveBeenLastCalledWith(chosen.textContent);
     expect(document.activeElement).toBe(chosen);
   });
+
+  it('keeps its scrollbar in a small window: a mouse with no sideways wheel needs it', () => {
+    const { getByRole } = render(<Bar />);
+    const scroller = getByRole('tablist').closest('.overflow-x-auto')!;
+    // The selector globals.css hides scrollbars with.
+    expect(scroller.matches('.overflow-x-auto:not(.overflow-y-auto)')).toBe(false);
+  });
 });

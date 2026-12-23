@@ -16,7 +16,7 @@ import * as electron from 'electron';
 import { formatBytes } from '../../shared/format-bytes';
 import type { DigestPin, VoiceArchive } from './voice-pin';
 import { VOICE_NO_SPACE_START } from '../../shared/voice-types';
-import { fetchToFile, type OpenWrite } from '../download-stream';
+import { fetchToFile, isDiskFull, type OpenWrite } from '../download-stream';
 import { fileDigest } from '../file-digest';
 import {
   SHERPA_VERSION, VOICE_MODEL_FILES, VOICE_MODEL_ID,
@@ -498,10 +498,6 @@ export class VoiceAssets {
   }
 }
 
-
-// Follows `cause`: download-stream.ts wraps a full disk in its own sentence, which voice replaces with its own.
-const isDiskFull = (e: unknown): boolean => (e as { code?: string })?.code === 'ENOSPC' || /ENOSPC/.test(e instanceof Error ? e.message : String(e))
-  || (e instanceof Error && e.cause !== undefined && isDiskFull(e.cause));
 
 /** Not a full or refused disk, and not an answer that would be the same next time (404 and other 4xx). */
 function worthRetrying(e: unknown, httpStatus: number): boolean {

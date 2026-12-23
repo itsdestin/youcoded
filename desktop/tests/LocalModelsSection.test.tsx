@@ -57,6 +57,12 @@ describe('LocalModelRow', () => {
     expect(window.claude.models.resume).toHaveBeenCalledWith('Half-UD-Q4_K_XL-00001-of-00004');
   });
 
+  it('a download the person paused says Paused, not interrupted', () => {
+    render(<LocalModelRow model={{ ...unfinished, paused: true }} onRefresh={async () => {}} />);
+    expect(screen.getByText('Paused')).toBeTruthy();
+    expect(screen.queryByText('Download interrupted')).toBeNull();
+  });
+
   it('a REFUSED resume says why instead of doing nothing visible', async () => {
     const models = setupModelsMock();
     // Electron's wrapper is how a rejected invoke arrives; an already-clean mock could not tell whether it

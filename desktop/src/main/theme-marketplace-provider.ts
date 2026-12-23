@@ -17,7 +17,7 @@ import { themeFingerprint, themeFilesChanged } from '../shared/theme-fingerprint
 import { isNewerVersion } from '../shared/version-compare';
 import type { ItemUpdate } from '../shared/update-available';
 import type { ThemeInstallResult, ThemeUpdateResult } from '../shared/skills-types';
-import { folderHash, marketplaceHome } from './plugin-files';
+import { folderHash, keepCopy, previousPath } from './plugin-files';
 import { formatBytes } from '../shared/format-bytes';
 
 // Registry is fetched from this URL (GitHub Pages or raw GitHub)
@@ -230,8 +230,7 @@ export class ThemeMarketplaceProvider {
       const previous = this.configStore?.getPackage?.(`theme:${slug}`);
       if (previous && fs.existsSync(themeDir)) {
         if (!previous.filesHash || (await folderHash(themeDir)) !== previous.filesHash) {
-          // A new name every time: a later update must not overwrite the copy holding the edits.
-          const backup = path.join(marketplaceHome(), 'previous', `theme-${slug}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+          const backup = previousPath(`theme-${slug}`);
           await fs.promises.cp(themeDir, backup, { recursive: true });
           keptCopy = backup;
         }
@@ -303,7 +302,8 @@ export class ThemeMarketplaceProvider {
   async updateTheme(slug: string, confirmed?: boolean): Promise<ThemeUpdateResult> {
     const recorded = this.configStore?.getPackage?.(`theme:${slug}`)?.filesHash;
     if (!confirmed && recorded && (await folderHash(path.join(THEMES_DIR, slug))) !== recorded) {
-      return { ok: false, needsOk: { id: slug, name: slug, kind: 'theme', changed: true } };
+      const name = (await this.fetchRegistry()).themes.find((t) => t.slug === slug)?.name ?? slug;
+      return { ok: false, needsOk: { id: slug, name, kind: 'theme', changed: true } };
     }
     // Re-install overwrites everything at the same path
     const result = await this.installTheme(slug);
@@ -337,6 +337,9 @@ export class ThemeMarketplaceProvider {
         return { status: 'failed', error: 'Only themes from the community can be uninstalled here.' };
       }
 
+      // Edited here: set aside rather than deleted, as an edited plugin is.
+      const recorded = this.configStore?.getPackage?.(`theme:${slug}`)?.filesHash;
+      if (recorded && (await folderHash(themeDir)) !== recorded) await keepCopy(themeDir, `theme-${slug}`);
       await fs.promises.rm(themeDir, { recursive: true, force: true });
 
       // Mirror of install: remove the package entry.

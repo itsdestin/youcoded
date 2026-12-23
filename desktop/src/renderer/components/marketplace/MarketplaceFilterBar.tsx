@@ -137,8 +137,9 @@ export default function MarketplaceFilterBar({ value, onChange, pagesTab }: Prop
     <div className="layer-surface sticky top-0 z-20 flex flex-wrap items-center gap-2 p-3">
       {/* Fixed-width boxes around the dropdowns: they draw full-width and would squeeze the switch. */}
       {/* WHY it scrolls: with Pages added the kinds are wider than a small window, and Themes was cut off. The
-          scrollbar stays visible here, or a mouse with no sideways wheel could not reach it. */}
-      <div className="scroll-mask scroll-mask--chips min-w-0 max-w-full overflow-x-auto pb-1">
+          scrollbar stays visible here, or a mouse with no sideways wheel could not reach it. overflow-y-auto is what
+          keeps it: globals.css hides the bar on every box that only scrolls sideways. */}
+      <div className="scroll-mask scroll-mask--chips min-w-0 max-w-full overflow-x-auto overflow-y-auto pb-1">
         <TypeRow tabs={typeTabs} value={shown} onChange={setTypeTab} />
       </div>
       {/* WHY one group: with four dropdowns the row no longer fits most windows, and a lone "Recommended" plus the

@@ -2,16 +2,35 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearRecoveryDraft, flushRecoveryDrafts, readRecoveryDraft, storedAt, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
 
-beforeEach(() => { sessionStorage.clear(); vi.useFakeTimers(); });
-afterEach(() => { flushRecoveryDrafts(); sessionStorage.clear(); vi.useRealTimers(); });
+// This test setup's jsdom has no working localStorage; a Map-backed one stands in.
+const disk = new Map<string, string>();
+Object.defineProperty(window, 'localStorage', { configurable: true, value: {
+  getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => { disk.set(k, String(v)); },
+  removeItem: (k: string) => { disk.delete(k); }, clear: () => disk.clear(),
+  key: (i: number) => [...disk.keys()][i] ?? null, get length() { return disk.size; },
+} });
+
+beforeEach(() => { sessionStorage.clear(); window.localStorage.clear(); vi.useFakeTimers(); });
+afterEach(() => { flushRecoveryDrafts(); sessionStorage.clear(); window.localStorage.clear(); vi.useRealTimers(); });
 
 describe('draft recovery', () => {
+  it('keeps an unsent message on disk, so closing the app does not lose it; file edits stay with the window', () => {
+    writeRecoveryDraft('composer:s9', { text: 'half a letter' });
+    writeRecoveryDraft('file:notes', { text: 'edit', mtimeMs: 1 });
+    flushRecoveryDrafts();
+    sessionStorage.clear(); // what closing the app does
+    expect(readRecoveryDraft('composer:s9')).toEqual({ text: 'half a letter' });
+    expect(readRecoveryDraft('file:notes')).toBeNull();
+    clearRecoveryDraft('composer:s9');
+    expect(readRecoveryDraft('composer:s9')).toBeNull();
+  });
+
   it('keeps text, attachment paths and original file token through a page reload', () => {
     const draft = { text: 'not sent', attachments: ['/project/a.png'], mtimeMs: 42 };
     writeRecoveryDraft('composer:s1', draft);
     flushRecoveryDrafts();
     expect(readRecoveryDraft('composer:s1')).toEqual(draft);
-    expect(sessionStorage.length).toBeGreaterThan(0);
+    expect(window.localStorage.length).toBeGreaterThan(0);
   });
 
   it('preserves an empty file edit rather than treating it as an empty composer', () => {
