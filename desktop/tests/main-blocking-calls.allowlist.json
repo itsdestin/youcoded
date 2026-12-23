@@ -436,7 +436,7 @@
     {"file": "remote-server.ts", "fn": "RemoteServer.listen", "call": "fs.existsSync", "count": 1},
     {"file": "remote-server.ts", "fn": "RemoteServer.listen", "call": "fs.statSync", "count": 1},
     {"file": "session-manager.ts", "fn": "SessionManager.createSession", "call": "fs.existsSync", "count": 2},
-    {"file": "session-manager.ts", "fn": "prepareRunInTerminal", "call": "fs.existsSync", "count": 1},
+    {"file": "session-manager.ts", "fn": "existingShell", "call": "fs.existsSync", "count": 1},
     {"file": "skill-config-store.ts", "fn": "SkillConfigStore.configExists", "call": "fs.existsSync", "count": 1},
     {"file": "skill-provider.ts", "fn": "LocalSkillProvider.constructor", "call": "fs.existsSync", "count": 1},
     {"file": "skill-provider.ts", "fn": "LocalSkillProvider.constructor", "call": "fs.mkdirSync", "count": 1},

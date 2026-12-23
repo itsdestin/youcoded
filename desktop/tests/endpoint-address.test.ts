@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeEndpoint, sameEndpoint } from '../src/shared/endpoint-address';
+import { completeAddress, normalizeEndpoint, sameEndpoint } from '../src/shared/endpoint-address';
 
 describe('normalizeEndpoint', () => {
   it('ignores case of the host, a trailing slash and a trailing /v1', () => {
@@ -25,5 +25,18 @@ describe('normalizeEndpoint', () => {
   it('sameEndpoint is false when either side is not an address', () => {
     expect(sameEndpoint('not a url', 'not a url')).toBe(false);
     expect(sameEndpoint('https://a.com/v1', 'https://A.com/')).toBe(true);
+  });
+});
+
+describe('completeAddress', () => {
+  it('assumes http only for this computer and private networks', () => {
+    for (const t of ['localhost:11434/v1', '127.0.0.1:1234', '10.0.0.5', '192.168.1.20:8080', '172.16.0.2', '100.101.102.103', 'gpu.local', 'nas:1234', '[::1]:8080']) {
+      expect(completeAddress(t)).toBe(`http://${t}`);
+    }
+  });
+  it('assumes https for a public name that only starts like a private range, so a key is not sent in the clear', () => {
+    for (const t of ['10.example.com', '192.168.example.com', '127.example.com', '172.16.example.com', '100.64.example.com/v1']) {
+      expect(completeAddress(t)).toBe(`https://${t}`);
+    }
   });
 });
