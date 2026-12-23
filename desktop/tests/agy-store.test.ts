@@ -174,6 +174,21 @@ describe('AgyStore', () => {
     expect(await reopened(file).readHeader('/work/proj', 'a')).toMatchObject({ acpSessionId: 'ACP-1', title: 'New name', mode: 'plan' });
   });
 
+  it('an id on line 1 of a file that came from another device is ignored there, whatever that file says later', async () => {
+    const theirs = fresh();
+    oldFile(theirs);
+    const mine = fresh();
+    await mine.recordOlderChats(); // as at start, before anything arrives
+    const file = mine.pathFor('/work/proj', 'a');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.copyFileSync(theirs.pathFor('/work/proj', 'a'), file);
+    expect((await mine.readHeader('/work/proj', 'a'))?.acpSessionId).toBeNull();
+    expect((await reopened(file).list())[0]).toMatchObject({ acpSessionId: null });
+    await mine.updateHeader('/work/proj', 'a', { acpSessionId: 'ACP-MINE' }); // the fresh conversation started here
+    olderAppWrites(file, { acpSessionId: 'ACP-THEIRS-NEWER' });
+    expect((await reopened(file).readHeader('/work/proj', 'a'))?.acpSessionId).toBe('ACP-MINE');
+  });
+
   it('messages are saved to an older file even when nothing but adding to it works (disk nearly full, rename refused)', async () => {
     const store = fresh();
     oldFile(store);

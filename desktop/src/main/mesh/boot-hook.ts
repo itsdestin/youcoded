@@ -19,7 +19,7 @@ import { troubleFrom } from '../headless/superhost-health';
 import { trailingThrottle } from './trailing-throttle';
 import { moveHost } from './move-bridge';
 import { setMoveProbe, setSuperHostRole } from './super-host-role';
-import { AGY_LANE_DIR } from '../agy/store';
+import { AgyStore, AGY_LANE_DIR } from '../agy/store';
 import { type MeshChatKind, MESH_CHAT_KINDS } from '../../shared/mesh-chat-kind';
 
 export interface MeshBootInput {
@@ -192,7 +192,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     // WHY a late-bound hook: the screen layer (below) is made after the service. A device-list change tells the open windows to ask for notices ONLY when the list of things to show changed (devices-ui.ts noticesChanged).
     // WHY read before the service is made: `keeper` is an option of the service, fixed for the start. A phone never holds the role, so a saved "on" is ignored there.
     const superHostSaved = ((i.platform ?? process.platform) !== 'android') && (await readSuperHostSetting(i.userData));
-    // WHY before the chat feed exists: an older Antigravity file holds this device's own conversation id on line 1, and line 1 must never travel or be rewritten once it has
+    // WHY before the Mesh starts: the chats an older app made here are recorded while no file from another device can be among them (agy/store.ts)
+    await new AgyStore(path.dirname(new NativeHome().root)).recordOlderChats();
     const svc = new MeshService({
       onRosterChange: () => tell?.(),
       onChatsChange: () => tellChats?.(),
