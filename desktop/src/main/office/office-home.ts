@@ -1,7 +1,6 @@
 // Office start screen backend. No electron import at the top: office-ipc.ts imports this and its tests use fakes.
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
-import JSZip from 'jszip';
 import type { OfficeFile, OfficeKind } from '../../shared/office-types';
 
 const EXT: Record<OfficeKind, 'docx' | 'xlsx' | 'pptx'> = { document: 'docx', spreadsheet: 'xlsx', presentation: 'pptx' };
@@ -144,6 +143,8 @@ const MAX_NUMBER = 1000;
 async function englishSheetName(bytes: Buffer): Promise<Buffer> {
   // Not a zip: copied as it is.
   if (bytes.subarray(0, 2).toString() !== 'PK') return bytes;
+  // Loaded on use: not part of startup.
+  const JSZip = (await import('jszip')).default;
   const zip = await JSZip.loadAsync(bytes);
   const workbook = await zip.file('xl/workbook.xml')?.async('string');
   if (!workbook?.includes('name="Hoja1"')) return bytes;
