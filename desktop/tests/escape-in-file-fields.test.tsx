@@ -119,10 +119,31 @@ describe('Escape while code search is open', () => {
     ));
     await act(async () => { openEditorSearch(container); });
     await vi.waitFor(() => expect(container.querySelector('.cm-search')).not.toBeNull());
-    escape(document.body);
+    // A browser focuses the search box when CodeMirror selects it; jsdom's select() does not.
+    const find = container.querySelector('.cm-search input') as HTMLInputElement;
+    focus(find);
+    escape(find);
     expect(onClose).not.toHaveBeenCalled();
     expect(container.querySelector('.cm-search')).toBeNull();
     escape(document.body);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  // The files panel stays open beside the chat: Escape typed in the message box is not the search's to take.
+  it('leaves Escape alone once focus has moved out of the file', async () => {
+    const onClose = vi.fn();
+    const { container } = inOverlay(onClose, (
+      <ThemeProvider>
+        <textarea aria-label="Message" />
+        <CodeEditorView path="/p/a.txt" absolutePath="/p/a.txt" isEditable content="hello" projectRoot="/p" />
+      </ThemeProvider>
+    ));
+    await act(async () => { openEditorSearch(container); });
+    await vi.waitFor(() => expect(container.querySelector('.cm-search')).not.toBeNull());
+    const message = screen.getByRole('textbox', { name: 'Message' });
+    focus(message);
+    escape(message);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('.cm-search')).not.toBeNull();
   });
 });

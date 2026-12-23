@@ -30,9 +30,11 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
   const { activeTheme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  // Escape closes the search panel, not the file around it.
+  // Escape closes the search panel, not the file around it. Only while focus is in the file: with the panel
+  // beside the chat, Escape typed in the message box is not the search's to take.
   const [searching, setSearching] = useState(false);
-  useEscInField(searching, () => {
+  const [within, setWithin] = useState(false);
+  useEscInField(searching && within, () => {
     const view = viewRef.current;
     if (view) { closeSearchPanel(view); view.focus(); }
   });
@@ -103,6 +105,7 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
       view.destroy();
       viewRef.current = null;
       setSearching(false);
+      setWithin(false);
       langRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -144,6 +147,9 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
       <div
         ref={hostRef}
         className="h-full overflow-hidden"
+        // The editor and its search panel are both inside this box.
+        onFocus={() => setWithin(true)}
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setWithin(false); }}
         // build-menu.ts contract: data-artifact-viewer routes right-clicks to the artifact menu;
         // source 'cm6' takes line numbers from the EditorView, never from textContent.
         data-artifact-viewer
