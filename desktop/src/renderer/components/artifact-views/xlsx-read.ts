@@ -5,7 +5,7 @@ import { Workbook } from 'exceljs';
 import { MAX_ROWS } from './xlsx-extract';
 
 /** Smaller files read quickly anyway and are never rewritten. */
-export const TRIM_MIN_BYTES = 200_000;
+const TRIM_MIN_BYTES = 200_000;
 
 const columnNumber = (letters: string) => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
 
