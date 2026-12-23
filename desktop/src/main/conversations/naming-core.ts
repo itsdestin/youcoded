@@ -6,6 +6,7 @@
 // The merge is a lattice join like mergeRecords, so devices converge in any order.
 import { laterOf, ts } from './store-core';
 import { withoutWebChips } from '../../shared/untrusted';
+import { refsAsLabels } from '../../renderer/components/context-menu/compose-ref';
 
 // WHY: slice counts UTF-16 units; back off one rather than split an emoji's surrogate pair.
 function cutText(s: string, max: number): string {
@@ -218,10 +219,13 @@ const stripLeading = (text: string, phrases: readonly string[]): string => {
  * never claims what the message did not say; falls back to the opening sentence.
  */
 export function basicNameFrom(firstMessage: string): string {
-  const collapsed = shortenPathTokens(stripLeadingAttachmentPaths(withoutWebChips(String(firstMessage ?? ''))))
+  // A sent reference is a hidden grammar; the name reads it as the chip the person saw.
+  const collapsed = shortenPathTokens(stripLeadingAttachmentPaths(refsAsLabels(withoutWebChips(String(firstMessage ?? '')))))
     // Markdown marks are formatting, not words.
     .replace(/^[#>\s]*[#>][#>\s]*/, '')
-    .replace(/[*_`]/g, '')
+    .replace(/[*`]/g, '')
+    // Underscores only where they format: `frost_date` keeps its own.
+    .replace(/(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (!collapsed) return '';

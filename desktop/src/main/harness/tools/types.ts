@@ -293,5 +293,8 @@ export interface NativeTool<A = any> {
   descriptionFor?(caps: { supportsVision: boolean }): string | undefined;
   /** Same, for the simplified presentation; undefined → `shortDescription`. */
   shortDescriptionFor?(caps: { supportsVision: boolean }): string | undefined;
+  /** A refusal already certain before running, so the person is never asked to approve a call that cannot happen.
+   *  execute() still checks for itself. */
+  precheck?(args: A, ctx: Pick<ToolContext, 'cwd' | 'readRegistry'>): Promise<ToolResultPayload | null>;
   execute(args: A, ctx: ToolContext): Promise<ToolResultPayload>;
 }

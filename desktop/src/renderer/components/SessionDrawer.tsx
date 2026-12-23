@@ -1261,19 +1261,21 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                 </div>
               )}
               {/* Metadata strip at the bottom of the DOC column, so it shares the document's width. */}
-              <div className="flex items-center gap-2 px-3.5 py-1 text-2xs text-fg-muted border-t border-edge-dim bg-well shrink-0">
+              {/* Wraps: beside the file list this column is narrow, and Review changes was pushed off the window. */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-1 text-2xs text-fg-muted whitespace-nowrap border-t border-edge-dim bg-well shrink-0">
                 {/* WHY: status shown as a word, not a ●◐○ glyph (user-disliked — see dislikes-status-glyphs memory). */}
                 <span>{statusWord}</span>
                 <span className="text-fg-faint">·</span>
                 <span>{formatRelativeTime(lastModifiedInSession(active, sessionId))}</span>
                 {content !== null && <><span className="text-fg-faint">·</span><span>{formatSize(content, contentInfo?.sizeBytes)}</span></>}
-                <div className="flex-1" />
-                <GitFooterEntry
-                  counts={gitFooter.counts}
-                  show={gitFooter.show}
-                  conflicted={gitFooter.conflicted}
-                  onOpenReview={() => dispatch({ type: 'GIT_REVIEW_OPENED', sessionId })}
-                />
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                  <GitFooterEntry
+                    counts={gitFooter.counts}
+                    show={gitFooter.show}
+                    conflicted={gitFooter.conflicted}
+                    onOpenReview={() => dispatch({ type: 'GIT_REVIEW_OPENED', sessionId })}
+                  />
+                </div>
               </div>
             </>
           ) : null}

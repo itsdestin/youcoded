@@ -110,7 +110,11 @@ export default function MarketplaceDetailOverlay({
         // benign: a failed install is kept in installError and shown on this page
         onInstallRest={() => mp.installSkill(entry.id, '*').catch(() => undefined)}
         // A part is removed with its bundle: there is no removing one alone.
-        onUninstall={() => mp.uninstallSkill(bundleId ?? entry.id).catch(() => undefined)}
+        // Something only the library knew (a skill inside a plugin) has no page once it is gone: close, not "not in the list".
+        // benign: a failed uninstall is recorded by the marketplace context
+        onUninstall={() => mp.uninstallSkill(bundleId ?? entry.id)
+          .then(() => { if (!mp.skillEntries.some((e) => e.id === target.id)) onClose(); })
+          .catch(() => undefined)}
         onToggleFavorite={() => mp.setFavorite(entry.id, !favorited).catch((e) => announceFailed('change your favorites', e))}
         onShare={onOpenShareSheet ? () => onOpenShareSheet(entry.id) : undefined}
       />
