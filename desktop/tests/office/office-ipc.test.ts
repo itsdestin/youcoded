@@ -540,6 +540,14 @@ describe('the editor asks for a file dialog (Insert → Picture)', () => {
     expect(typeof one).toBe('string');
   });
 
+  // TIFF cannot be drawn, so it was picked and then silently not inserted.
+  it('does not offer TIFF files', async () => {
+    const pick = withPicker(null);
+    const { token } = (await call('office:open', win1, await aDocx())) as { token: string };
+    await call('office:invoke', win1, token, 'open_dialog', { filters: PICS });
+    expect(pick).toHaveBeenCalledWith(win1, { multiple: false, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'ico', 'webp'] }, { name: 'All files', extensions: ['*'] }] });
+  });
+
   it('answers null when the dialog is cancelled', async () => {
     const pick = withPicker(null);
     const { token } = (await call('office:open', win1, await aDocx())) as { token: string };
