@@ -149,7 +149,7 @@ export function classifyFailure(error: unknown, providerType?: string): Provider
   // Temporary, with its own code for the No internet card.
   if (e.noInternet === true) return { kind: 'temporary', code: 'no-internet' };
   // Codes an earlier layer already decided. The pre-send "cannot fit" refusal shares one card with the engine's.
-  if (e.failureKind === 'too-long') return { kind: 'too-long', code: 'context-too-long' };
+  if (e.failureKind === 'too-long') return { kind: 'too-long', code: e.failureCode ?? 'context-too-long' };
   if (typeof e.errorCode === 'string') return { kind: 'account', code: e.errorCode };
   // The app's own engine (engine-supervisor.ts): restarting it is the fix, not another try.
   if (e.engineFailure) return { kind: 'unknown', code: e.engineFailure === 'crashed' ? 'engine-stopped' : 'engine-start' };
