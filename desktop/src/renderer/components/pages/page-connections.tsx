@@ -8,6 +8,7 @@ import type { PageConnection, PageConnectionStatus, PageKeyPart, PageSummary, Pa
 import { PLAID_SERVICE, plaidAddress } from '../../../shared/pages-types';
 import { getCapabilities, isAndroid, isRemoteMode } from '../../platform';
 import { isWorkbenchMode } from '../../workbench-mode';
+import { foreignPageNeedsWall, OPENS_ON_COMPUTER_MESSAGE } from '../wall/use-wall-frame';
 import { Button, CARD_LEVEL_2, Callout, ConsentRow, ErrorState, FieldError, SectionLabel, TextInput, Tooltip } from '../ui';
 import { PageGlyph } from './page-icons';
 import { cleanDeviceAddress, deviceAddressProblem } from '../../../shared/page-device-address';
@@ -517,6 +518,8 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
   const needsTick = !!page.foreign && waitingPrograms.length > 0;
   // What this screen cannot finish, said where Allow would be. A folder already chosen is approved, so it is not asked here.
   const elsewhere = here ? null
+    // Someone else's page is never drawn in the Android app (no wall), so a yes here would lead nowhere.
+    : isAndroid() && foreignPageNeedsWall(page.foreign) ? OPENS_ON_COMPUTER_MESSAGE
     : waitingPrograms.length > 0 ? 'A program can only be allowed on your computer. Open this page there.'
     : toType.length > 0 ? "Adding a key isn't supported on the phone yet. Open this page on your computer to set it up."
     : folderLines.length > 0 ? "Choosing a folder isn't supported on the phone yet. Open this page on your computer to set it up."
@@ -692,7 +695,8 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
       <Callout tone="warning" title="Not reviewed">
         <div className="flex flex-col gap-3">
           <div>Nobody has reviewed this program. It can do anything you can do on this computer.</div>
-          <ConsentRow checked={understood} onChange={setUnderstood}>I understand, and I trust where this page came from.</ConsentRow>
+          {/* No tick where Allow cannot be pressed: ticking it would do nothing. */}
+          {!elsewhere && <ConsentRow checked={understood} onChange={setUnderstood}>I understand, and I trust where this page came from.</ConsentRow>}
         </div>
       </Callout>
     )}
