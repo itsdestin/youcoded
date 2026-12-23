@@ -183,7 +183,8 @@ const PHONE_ONLY_BASENAMES = new Set([
 const PHONE_ONLY_EXTENSIONS = ['.kdb', '.kwl', '.jks', '.keystore', '.ppk', '.ovpn'];
 const PHONE_ONLY_FOLDERS = ['/share/kwalletd/', '/.wrangler/config/'];
 const PHONE_ONLY_FILES = [
-  '/.codex/auth.json', '/opencode/auth.json', '/.cache/huggingface/token', '/doctl/config.yaml', '/.config/netlify/config.json', '/sops/age/keys.txt',
+  '/.codex/auth.json', '/opencode/auth.json', '/.cache/huggingface/token', '/.cache/huggingface/stored_tokens', '/.huggingface/token',
+  '/doctl/config.yaml', '/.config/netlify/config.json', '/.netlify/config.json', '/preferences/netlify/config.json', '/sops/age/keys.txt',
 ];
 const PHONE_ONLY_PATTERNS = [
   // Password exports: `Chrome Passwords.csv`, `passwords (1).csv`, `bitwarden_export_2026.json`.
