@@ -34,7 +34,11 @@ const HANDOVER_PROMPT = (kind: string, description: string, errorDetails: string
  */
 export type ReportContext = { error?: string; surface?: string; diagnose?: boolean };
 
-function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose: () => void; context?: ReportContext }) {
+function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
+  open: boolean; onClose: () => void; context?: ReportContext;
+  /** "Let your assistant try to fix it" opened a new conversation. */
+  onChatStarted?: () => void;
+}) {
   // "Let your assistant try to fix it" hands off to Contribute, which opens on top of this popup and
   // owns Escape while it shows.
   const [contributing, setContributing] = useState(false);
@@ -376,7 +380,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
   {/* On top of the ticket, not in its place, so Escape closes only the top layer. */}
   <ContributePopup open={open && contributing} onClose={() => setContributing(false)} screen="settings/development/bug-report"
     handover={{ title: title.trim(), kind: isBug ? 'bug' : 'feature', initialInput: HANDOVER_PROMPT(kind, description, errorOn ? errorDetails : ''),
-      onStarted: () => { setContributing(false); setPhase('handed-over'); } }} />
+      onStarted: () => { setContributing(false); setPhase('handed-over'); onChatStarted?.(); } }} />
   </>;
 }
 
