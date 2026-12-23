@@ -1,5 +1,5 @@
 import { isAgyAsk } from './AgyAskDetails';
-import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
+import React, { useContext, useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { announceFailed } from '../../utils/announce';
 import { AdminRefusedNote } from '../permissions/AdminRefusedNote';
 import { ToolCallState, type ShellRunView } from '../../../shared/types';
@@ -35,6 +35,7 @@ import { StatusStrip, Button, Tooltip } from '../ui';
 import SpecialistModelUnavailable, { parseSpecialistModelUnavailable } from '../SpecialistModelUnavailable';
 import { useSpecialistRunByChild, useSpecialistDefinition } from '../../hooks/useSpecialists';
 import { hasNestedAsk } from '../../utils/specialist-cards';
+import { HelperAsksBelowContext } from '../../state/helper-asks-below-context';
 import { SpecialistActions } from '../specialists/SpecialistActions';
 import { RunStatusLine } from '../specialists/RunStatusLine';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
@@ -824,7 +825,7 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
         {!title && taskId && target?.title && <span className="text-xs font-medium text-fg-2">{target.title}</span>}
         {charter && !taskId && (
           <Chip tone={charter === 'read-write' ? 'warn' : 'info'}>
-            {charter === 'read-write' ? 'can edit & run commands' : 'read-only'}
+            {charter === 'read-write' ? (definition.allowedTools.includes('Bash') ? 'can edit & run commands' : 'can edit files') : 'read-only'}
           </Chip>
         )}
         {run?.model && (
@@ -905,6 +906,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   // the host shows the ask itself (suppressAsk): then Activity is just history.
   const nestedAsk = hasNestedAsk(tool);
   useEffect(() => { if (nestedAsk && !suppressAsk) setShowTimeline(true); }, [nestedAsk, suppressAsk]);
+  const askedBelow = useContext(HelperAsksBelowContext);
   // Ctrl+O: mark userToggled so the auto-collapse effect doesn't fight the
   // shortcut back closed as soon as the subagent completes.
   useExpandAllToggle(
@@ -963,7 +965,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
             ? acc('activity')
             : { open: showTimeline, onToggle: () => { setShowTimeline(s => !s); setUserToggled(true); } })}
         >
-          <SubagentTimeline segments={segments} sessionId={sessionId} specialistName={firstName} suppressAsk={suppressAsk} />
+          <SubagentTimeline segments={segments} sessionId={sessionId} specialistName={firstName} suppressAsk={suppressAsk || askedBelow} />
         </AgentSection>
       )}
       {children}

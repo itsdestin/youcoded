@@ -259,7 +259,8 @@ describe('deleting', () => {
   it('a deleted example file does not come back the next time Settings opens', async () => {
     await catalog.ensurePersonalFolder();
     expect(fs.existsSync(file(STARTER_FILE_NAME))).toBe(true);
-    await deleteSpecialist(catalog, 'example', cwd, async (p) => { fs.rmSync(p); });
+    // An untouched example has no row to delete from; the person removes the file itself.
+    fs.rmSync(file(STARTER_FILE_NAME));
     await catalog.ensurePersonalFolder();
     expect(fs.existsSync(file(STARTER_FILE_NAME))).toBe(false);
   });
