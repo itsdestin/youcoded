@@ -49,7 +49,8 @@ const NAMES = ['A', 'B', 'C', 'D'];
 // 'old-wont-end': ending the old session fails once. 'old-stuck': it fails every time until the end of the sequence. 'slow-exit': the program takes long to exit and writes while closing. 'late-write': something the program started writes just after it exited.
 // 'mute-target' / 'mute-old': nothing the new / old device sends on the live line arrives during the move (its answers, a readiness one included, are lost).
 const FAULTS = ['refuse', 'start', 'old-drops', 'new-drops', 'old-wont-end', 'old-stuck', 'slow-exit', 'late-write', 'mute-target', 'mute-old'] as const;
-type Fault = typeof FAULTS[number];
+/** Only in written-out cases, never drawn by chance. 'answers-first': the program is handed a waiting message and answers it after the new device said it is ready, before it is ended. */
+type Fault = typeof FAULTS[number] | 'answers-first';
 export type Step =
   // 'queue': a message is left waiting in that app (typed while it was busy); it is sent with the next thing said there.
   | { k: 'say' | 'unanswered' | 'stopped' | 'begin' | 'tool' | 'finish' | 'queue' | 'close' | 'open' | 'offline' | 'online' | 'restart'; d: number; settle: boolean }
@@ -191,7 +192,11 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const end = (): void => { const d = who.getStore(); if (d && app[d]) shut(d); };
   bindMoveHost({
     hasSession: (chat) => chat === CHAT && !!here()?.open, replyRunning: () => !!here()?.replying, messageWaiting: () => !!here()?.waiting, providerOf: () => null,
-    canStart: async () => (here()?.fault === 'refuse' ? 'project-missing' : null),
+    canStart: async () => {
+      const h = names.find((x) => app[x].fault === 'answers-first' && app[x].open);
+      if (h) { app[h].fault = null; lastWords(h, app[h].file!); await as(h, () => dev[h].svc.chatFeedPoke()); }
+      return here()?.fault === 'refuse' ? 'project-missing' : null;
+    },
     endSession: async () => {
       const d = who.getStore()!; const a = app[d]; const file = a?.file;
       // 'old-stuck' goes on failing until everyone is back (that clears the fault)
@@ -365,7 +370,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       const by = at(s.by); const to = at(s.to);
       if (by === to) return;
       const holder = live().find((x) => app[x].open && !(extra.has(x) && held(x)));
-      if (s.fault && s.fault !== 'mute-target' && s.fault !== 'mute-old') { const on = s.fault.startsWith('old-') || s.fault === 'slow-exit' || s.fault === 'late-write' ? holder : to; if (on) app[on].fault = s.fault; }
+      if (s.fault && s.fault !== 'mute-target' && s.fault !== 'mute-old') { const on = s.fault.startsWith('old-') || s.fault === 'slow-exit' || s.fault === 'late-write' || s.fault === 'answers-first' ? holder : to; if (on) app[on].fault = s.fault; }
       const wasOpen = app[to].open; const owner = await hostOf(by);
       const waited = !!holder && !!app[holder].waiting;
       const muted = s.fault === 'mute-target' ? to : s.fault === 'mute-old' ? holder : undefined;

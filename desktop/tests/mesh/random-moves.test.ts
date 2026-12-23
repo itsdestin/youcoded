@@ -58,6 +58,13 @@ const say = (line: string): void => { if (env.MESH_SIM_OUT) fs.appendFileSync(en
 describe('random moves between devices', () => {
   if (!env.MESH_SIM_SEED && !env.MESH_SIM_COUNT) {
     for (const [name, one] of KEPT) it(name, async () => { await run(one, env.TRACEK ? say : undefined); }, 120_000);
+    // on two real computers: a waiting message was answered seconds before the move went through, and the copy that arrived held neither
+    it('a message answered while the chat is being moved arrives with it, on every screen', async () => {
+      const seen: string[] = [];
+      await run(seq(2, [step('say'), move(-1, 1, 'answers-first'), step('say')]), (l) => { seen.push(l); });
+      expect(seen.some((l) => l.includes('-> {"ok":true}')), 'the move went through').toBe(true);
+      expect(seen.some((l) => l.includes('«p3»«r3»') && l.includes('B resumes')), 'the new program starts from a file holding the message and its answer').toBe(true);
+    }, 120_000);
     for (const both of ['same', 'less', 'more'] as const) for (const shut of [[], ['A'], ['B'], ['A', 'B']]) it(`a chat two computers already had (B holds ${both === 'same' ? 'the same' : both}), closed on ${shut.join(' and ') || 'neither'}, pairs cleanly${shut.length === 1 ? ' and one computer keeps it' : ''}`, async () => { await run({ ...seq(2, [step('say')]), both, shut }); }, 120_000);
     for (const [name, one] of KNOWN) it(`still breaks: ${name}`, async () => { expect([...await run(one)], EXPECTED[name]).toContain(name); }, 120_000);
     // the checks themselves: a "Continue here" that is broken must not pass, with right clocks or wrong ones (and the same steps unbroken do)
