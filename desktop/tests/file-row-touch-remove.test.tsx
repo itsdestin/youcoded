@@ -11,9 +11,9 @@ afterEach(cleanup);
 
 describe('files drawer row', () => {
   it('keeps Remove visible on a touch screen', () => {
-    const artifact = { id: 'a', path: '/p/report.docx', history: [], createdAt: 0, updatedAt: 0 } as never;
+    const artifact = { id: 'a', path: '/p/report.docx', versions: [], lastModified: '2026-01-01T00:00:00Z' } as never;
     render(<ArtifactListItem artifact={artifact} projectRoot="/p" isActive={false} isDeleted={false} sessionId="s" onSelectId={() => {}} onRemoveId={() => {}} />);
     // `.touch-reveal` is the stylesheet's "no hover here, so stay visible".
-    expect(screen.getByRole('button', { name: 'Remove report.docx from this list' }).className).toContain('touch-reveal');
+    expect(screen.getByRole('button', { name: /^Remove report.docx from this list/ }).className).toContain('touch-reveal');
   });
 });
