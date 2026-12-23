@@ -75,6 +75,19 @@ describe('PageHost navigation', () => {
     } finally { window.history.replaceState({}, '', '/'); }
   });
 
+  // A phone's top bar is one heading: anything in it that is a block of its own starts a new line,
+  // which stacked a connected page's name, age, Share and settings into three rows.
+  it('keeps the page name, its age, Share and settings in one row on a phone', async () => {
+    const { pick } = navigation(true);
+    snapshot.current.pages[0].refresh = { at: new Date().toISOString(), failed: false };
+    pick('Home');
+    await waitFor(() => expect(document.querySelector('[data-page-freshness]')).toBeInTheDocument());
+    const heading = document.querySelector('.dialog-header h2') as HTMLElement;
+    expect(heading.children).toHaveLength(1);
+    expect(heading.firstElementChild).toHaveClass('flex', 'items-center');
+    expect(heading.firstElementChild).toContainElement(screen.getByRole('button', { name: 'Settings for Home' }));
+  });
+
   it('keeps the desktop sidebar beside a selected page', async () => {
     const { store, pick } = navigation(false);
     pick('Home');

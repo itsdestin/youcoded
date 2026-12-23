@@ -344,3 +344,21 @@ describe('PreferencesPopup failed saves', () => {
     });
   });
 });
+
+// A remote screen whose connection dropped: showing the built-in defaults as if they were saved
+// invited typing over the real system prompt.
+describe('PreferencesPopup when the settings cannot be read', () => {
+  it('shows the failure with Try again instead of made-up controls, then the real values', async () => {
+    const get = vi.fn().mockRejectedValue(new Error('not connected'));
+    const set = vi.fn().mockResolvedValue(true);
+    (window as any).claude = { settings: { get, set } };
+    open();
+    expect(await screen.findByText("Couldn't load your preferences.")).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
+    get.mockImplementation(async (field: string) => (field === 'systemPrompt' ? 'be kind' : undefined));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+    expect((await screen.findByRole('textbox', { name: 'System prompt' }) as HTMLTextAreaElement).value).toBe('be kind');
+    expect(set).not.toHaveBeenCalled();
+  });
+});

@@ -6,6 +6,7 @@ import '@testing-library/jest-dom/vitest';
 import { HelpPopup } from '../src/renderer/components/HelpPopup';
 import { BugReportPopup } from '../src/renderer/components/development/BugReportPopup';
 import { ContributePopup } from '../src/renderer/components/development/ContributePopup';
+import { setConnectionMode } from '../src/renderer/platform';
 
 // WHY: createPortal renders into document.body — cleanup after each test prevents
 // DOM accumulation that causes "multiple elements found" errors in subsequent tests.
@@ -182,5 +183,99 @@ describe('ContributePopup', () => {
       expect.objectContaining({ cwd: '/h/YouCoded/Development/youcoded-workspace' }),
     ));
     await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+});
+
+// The popup stays mounted in Settings, so what it held is still there on the next open.
+describe('the ticket form on its next open', () => {
+  const submitted = () => {
+    const submitIssue = vi.fn().mockResolvedValue({ ok: true, url: 'https://github.com/itsdestin/youcoded/issues/1' });
+    const logTail = vi.fn().mockResolvedValueOnce('old line').mockResolvedValueOnce('new line');
+    Object.assign(window, { claude: { dev: { submitIssue, logTail }, shell: { openExternal: vi.fn() } } });
+    return { submitIssue, logTail };
+  };
+  const fill = () => {
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'It shuts the window.' } });
+  };
+
+  it('starts empty after a ticket was sent, and reads the logs again', async () => {
+    const { logTail } = submitted();
+    const view = render(<BugReportPopup open onClose={() => {}} />);
+    fill();
+    fireEvent.click(screen.getByRole('switch', { name: 'Include recent logs' }));
+    await vi.waitFor(() => expect(logTail).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit public ticket' }));
+    await screen.findByText('Submitted');
+    view.rerender(<BugReportPopup open={false} onClose={() => {}} />);
+    view.rerender(<BugReportPopup open onClose={() => {}} />);
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Description') as HTMLTextAreaElement).value).toBe('');
+    fireEvent.click(screen.getByRole('switch', { name: 'Include recent logs' }));
+    await vi.waitFor(() => expect(logTail).toHaveBeenCalledTimes(2));
+  });
+
+  it('keeps an unsent draft, but unticks the logs so they are never stale', async () => {
+    const { logTail } = submitted();
+    const view = render(<BugReportPopup open onClose={() => {}} />);
+    fill();
+    fireEvent.click(screen.getByRole('switch', { name: 'Include recent logs' }));
+    await vi.waitFor(() => expect(logTail).toHaveBeenCalledTimes(1));
+    view.rerender(<BugReportPopup open={false} onClose={() => {}} />);
+    view.rerender(<BugReportPopup open onClose={() => {}} />);
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('The menu closes');
+    expect(screen.getByRole('switch', { name: 'Include recent logs' })).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('does not say the ticket was not sent when only the logs could not be read', async () => {
+    const logTail = vi.fn().mockRejectedValue(new Error('no file'));
+    Object.assign(window, { claude: { dev: { logTail }, shell: { openExternal: vi.fn() } } });
+    render(<BugReportPopup open onClose={() => {}} />);
+    fill();
+    fireEvent.click(screen.getByRole('switch', { name: 'Include recent logs' }));
+    await screen.findByText(/recent logs could not be read|no file/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    expect(screen.queryByText(/Your ticket wasn’t sent/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Submit public ticket' })).toBeInTheDocument();
+  });
+});
+
+// The computer refuses ticket sending, log reading and rewording to a browser or paired phone.
+describe('a ticket written from a browser or paired phone', () => {
+  beforeEach(() => setConnectionMode('remote'));
+  afterEach(() => setConnectionMode('local'));
+
+  it('opens a filled-in GitHub issue from this device instead of sending, and offers nothing that is refused', async () => {
+    const refused = vi.fn().mockRejectedValue(new Error('remote-unsupported: dev:submit-issue'));
+    const openExternal = vi.fn().mockResolvedValue(undefined);
+    Object.assign(window, { claude: { dev: { submitIssue: refused, logTail: refused }, shell: { openExternal } } });
+    render(<BugReportPopup open onClose={() => {}} context={{ surface: 'Chat', error: 'It broke' }} />);
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'It shuts the window.' } });
+    expect(screen.queryByRole('switch', { name: 'Include recent logs' })).toBeNull();
+    // It always finishes in GitHub from here, so there is nothing for the attachments switch to choose.
+    expect(screen.queryByRole('switch', { name: 'Finish with attachments in GitHub' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    expect(screen.queryByText('Optional AI help')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue in GitHub' }));
+    // Called in the click itself: a browser blocks a tab opened after a wait.
+    expect(openExternal).toHaveBeenCalledTimes(1);
+    const url = new URL(openExternal.mock.calls[0][0]);
+    expect(url.pathname).toBe('/itsdestin/youcoded/issues/new');
+    expect(url.searchParams.get('title')).toBe('The menu closes');
+    expect(url.searchParams.get('body')).toContain('It shuts the window.');
+    expect(url.searchParams.get('body')).toContain('It broke');
+    await screen.findByText('Finish in GitHub');
+    expect(screen.queryByText(/Attach your screenshots/)).toBeNull();
+    expect(refused).not.toHaveBeenCalled();
+  });
+
+  // The review step's only extra for "Diagnose" is AI help, which is refused here.
+  it('starts "Diagnose" on the draft, where there is something to fill in', () => {
+    Object.assign(window, { claude: { dev: {}, shell: {} } });
+    render(<BugReportPopup open onClose={() => {}} context={{ surface: 'Chat', error: 'It broke', diagnose: true }} />);
+    expect(screen.getByLabelText('Title')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to draft' })).toBeNull();
   });
 });

@@ -57,14 +57,16 @@ describe('changing only the capitals', () => {
   it('is allowed when the "taken" name is the same file', async () => {
     const id = await track('notes.md');
     writeFileSync(join(root, 'notes.md'), 'n');
-    // A case-insensitive disk (Mac, Windows) shows the new spelling as existing: stand that up with a second
-    // name for the same file, and let the rename itself behave as it does there.
-    linkSync(join(root, 'notes.md'), join(root, 'Notes.md'));
-    const real = fsPromises.rename.bind(fsPromises);
-    vi.spyOn(fsPromises, 'rename').mockImplementation(async (from: any, to: any) => {
-      if (String(to).endsWith('Notes.md')) rmSync(String(to));
-      return real(from, to);
-    });
+    // A Mac or Windows disk already shows the new spelling as existing, so the real rename is tested there.
+    // Elsewhere, stand that up with a second name for the same file and let the rename behave as it does there.
+    if (!existsSync(join(root, 'Notes.md'))) {
+      linkSync(join(root, 'notes.md'), join(root, 'Notes.md'));
+      const real = fsPromises.rename.bind(fsPromises);
+      vi.spyOn(fsPromises, 'rename').mockImplementation(async (from: any, to: any) => {
+        if (String(to).endsWith('Notes.md')) rmSync(String(to));
+        return real(from, to);
+      });
+    }
     expect(await renameArtifact(root, id, 'Notes')).toEqual({ ok: true, newPath: 'Notes.md' });
     expect(readdirSync(root).filter((f) => f.endsWith('.md'))).toEqual(['Notes.md']);
   });

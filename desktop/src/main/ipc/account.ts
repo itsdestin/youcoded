@@ -11,7 +11,7 @@ import { IPC } from '../../shared/backend-contract';
 import type { ApiResult } from '../../shared/account-types';
 import type { MarketplaceAuthStore } from '../marketplace-auth-store';
 import { MarketplaceApiError, type createMarketplaceApiClient } from '../../renderer/state/marketplace-api-client';
-import { wrap, makeClearSessionOn401, clearSessionAfter401 } from '../handler-utils';
+import { wrap, localFailureMessage, makeClearSessionOn401, clearSessionAfter401 } from '../handler-utils';
 import { notifySignedOut } from '../social-handlers';
 import { clearArcadeCache } from '../arcade-handlers';
 import { reconcileInstalls, type InstalledSkillSource } from '../install-reconcile';
@@ -231,7 +231,7 @@ export const accountChannels: MainChannelDef[] = [
           if (e.status === 401) clearSessionAfter401(store, 'account:export', e.message); // dead session: sign out, log, notify
           return { ok: false as const, status: e.status, error: e.message };
         }
-        return { ok: false as const, status: 0, error: e instanceof Error ? e.message : String(e) };
+        return { ok: false as const, status: 0, error: localFailureMessage(e) };
       }
     },
   }),
