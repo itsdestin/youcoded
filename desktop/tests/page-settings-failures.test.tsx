@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-// Two presses that must not fail quietly or lose work: Delete page, and Put back while the page's latest
-// changes are still waiting to be saved.
+// Presses that must not fail quietly or lose work: Delete page and the other presses in Page settings, and Put
+// back while the page's latest changes are still waiting to be saved.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PageSettingsDialog } from '../src/renderer/components/pages/PageSettings';
 import { PageChatPane } from '../src/renderer/components/pages/PageChatPane';
+import { ShareFlow } from '../src/renderer/components/pages/sharing/PageSharing';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 
 vi.mock('../src/renderer/components/InputBar', async () => {
@@ -68,5 +69,50 @@ describe('Page settings, opened for another page', () => {
     view.rerender(dialog({ ...page, id: 'p:other', name: 'Other' }));
     await act(async () => {});
     expect(screen.getByText('What it can reach')).toBeInTheDocument();
+  });
+});
+
+describe('Page settings, a press that fails', () => {
+  const site = { ...page, openSites: ['example.test'], connections: [{ id: 'c', kind: 'public', address: 'https://example.test', origin: 'https://example.test', approved: true }] };
+  const open = async (p: any) => { (window as any).claude.pageShare = { state: async () => ({ ok: true, mode: 'none' }), notes: async () => ({ ok: false }) }; render(<PageSettingsDialog page={p} onClose={() => {}} onConnect={() => {}} />); await act(async () => {}); };
+  const press = async (name: string | RegExp) => { fireEvent.click(screen.getByRole('button', { name })); await act(async () => {}); };
+
+  it('says the connection could not be removed, and keeps the question up', async () => {
+    pages.removeConnection = vi.fn(async () => { throw new Error('EBUSY'); });
+    await open(site);
+    await press('Remove');
+    await press('Remove');
+    expect(screen.getByText('This connection could not be removed.')).toBeInTheDocument();
+    await press('Try again');
+    expect(pages.removeConnection).toHaveBeenCalledTimes(2);
+  });
+
+  it('says the website could not be taken off the list', async () => {
+    pages.forgetOpenSite = vi.fn(async () => { throw new Error('EBUSY'); });
+    await open(site);
+    await press('Ask before opening example.test');
+    expect(screen.getByText('That website could not be removed from the list.')).toBeInTheDocument();
+  });
+
+  it('does not keep an old delete failure after Keep it', async () => {
+    await open(page);
+    await press('Delete page');
+    await press('Delete');
+    await press('Keep it');
+    await press('Delete page');
+    expect(screen.queryByText('This page could not be deleted.')).not.toBeInTheDocument();
+  });
+});
+
+describe('Sharing, trying again on a page that is too large', () => {
+  it('throws away the copy it replaces', async () => {
+    let n = 0;
+    const discard = vi.fn(async () => ({ ok: true }));
+    (window as any).claude.pageShare = { prepare: async () => ({ ok: true, prepId: `prep-${++n}`, changes: [], notIncluded: [], entries: [], size: 1, tooBig: true, largeFiles: [] }), discard };
+    render(<ShareFlow pageId="p:money" name="Money" onClose={() => {}} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await act(async () => {});
+    expect(discard).toHaveBeenCalledWith('prep-1');
   });
 });
