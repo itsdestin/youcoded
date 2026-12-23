@@ -26,6 +26,7 @@ import type { SyncChannelTypes } from './sync-channel-types';
 import type { SessionChannelTypes } from './session-channel-types';
 import type { ConversationQueueChannelTypes, ConversationQueueBridge } from './conversation-queue-channel-types';
 import type { NativeChannelTypes } from './native-channel-types';
+import type { LinkedAgentsChannelTypes, LinkedAgentsBridge } from './linked-agents';
 import type { ModelsChannelTypes } from './models-channel-types';
 import type { FilesChannelTypes } from './files-channel-types';
 import type { PageShareBridge, PageShareChannelTypes } from './page-share-types';
@@ -611,6 +612,11 @@ export const IPC = {
   SPECIALISTS_SAVE: 'specialists:save',
   SPECIALISTS_DELETE: 'specialists:delete',
   SPECIALISTS_EVENT: 'specialists:event',
+  // Outside agents (Settings → Specialists → Other agents). The computer's own window only.
+  LINKED_AGENTS_LIST: 'linked-agents:list',
+  LINKED_AGENTS_SET_ENABLED: 'linked-agents:set-enabled',
+  LINKED_AGENTS_ADD: 'linked-agents:add',
+  LINKED_AGENTS_REMOVE: 'linked-agents:remove',
   // Local llama.cpp engine
   ENGINE_STATUS: 'engine:status',
   ENGINE_INSTALL: 'engine:install',
@@ -887,7 +893,7 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
  *  so a handler, the desktop bridge and the phone shim cannot disagree about a channel's shape.
  *  `request` is the ONE object the caller sends (void = no payload). A family adds its rows here
  *  when it moves into the table. */
-export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes {
+export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, LinkedAgentsChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes {
   'tags:list': { request: void; response: TagListResult };
   'tags:create': { request: { label: string; color: string }; response: TagMutationResult };
   'tags:update': { request: { id: string; patch: TagPatch }; response: TagMutationResult };
@@ -1461,6 +1467,8 @@ interface ClaudeApi {
     save: (request: import('./types').SpecialistSaveRequest) => Promise<import('./types').SpecialistSaveResult>;
     delete: (id: string, cwd?: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   };
+  // Outside agents a chat can hand work to (shared/linked-agents.ts).
+  linkedAgents: LinkedAgentsBridge;
   // Local llama.cpp engine. install() streams via onInstallProgress; onStatusChanged pushes state changes.
   engine: {
     status: () => Promise<any>;

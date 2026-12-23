@@ -403,6 +403,12 @@ export function bridgeMethods(wire: BridgeWire) {
       save: (request: Req<'specialists:save'>) => call('specialists:save', request),
       delete: (id: string, cwd?: string) => call('specialists:delete', { id, cwd }),
     },
+    linkedAgents: {
+      list: () => call('linked-agents:list'),
+      setEnabled: (id: string, enabled: boolean) => call('linked-agents:set-enabled', { id, enabled }),
+      add: (name: string, command: string) => call('linked-agents:add', { name, command }),
+      remove: (id: string) => call('linked-agents:remove', { id }),
+    },
     engine: {
       status: (): Promise<unknown> => call('engine:status'),
       install: (): Promise<unknown> => call('engine:install'),
