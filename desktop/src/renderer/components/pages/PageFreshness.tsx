@@ -49,8 +49,8 @@ export function PageFreshness({ page, onRefresh }: { page: PageSummary; onRefres
     <span className="flex items-center gap-1 min-w-11 overflow-hidden text-xs font-normal text-fg-muted" data-page-freshness={r.failed ? 'failed' : 'ok'} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
       <span aria-hidden="true" className="shrink-0 text-fg-faint">·</span>
       <span className="min-w-0 truncate">{words}</span>
-      {/* A half-width window has no room for the age too. A phone has its own rows. */}
-      {r.failed && r.at && !busy && <span className="shrink-0 text-fg-faint in-data-[page-band-notes]:max-md:hidden">· {age(r.at, now)}</span>}
+      {/* A half-width window or a phone has no room for the age too. */}
+      {r.failed && r.at && !busy && <span className="shrink-0 text-fg-faint max-md:hidden">· {age(r.at, now)}</span>}
       <Tooltip text={r.failed ? 'Try again' : 'Update now'} placement="bottom">
         <Button
           size="icon-sm"
