@@ -1,5 +1,6 @@
 import { setBrowserAskListener } from './ipc/browser';
 import { withOwnBrowserToken } from './assistant-browser/claude-code-browser-mcp';
+import { spendPrefill } from '../shared/handoff-draft';
 import type { AgySideUpdateEvent } from '../shared/agy-side-update';
 import { createSessionNamingOps } from './session-naming-ops';
 import { app, IpcMain, BrowserWindow, webContents } from 'electron';
@@ -1025,6 +1026,7 @@ export function registerIpcHandlers(
     // WHY: certify the operation before the record and screens consume a live
     // CC summary, without mutating the saved transcript line.
     const event = liveFacts.prepareTranscript(sourceEvent);
+    spendPrefill(sessionManager.getSession(event.sessionId), event);
     notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
     noteAutomationProposal(event);
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
@@ -1071,6 +1073,7 @@ export function registerIpcHandlers(
   // Native transcript events ride the SAME channel as CC's — the reducer
   // consumes an identical event shape regardless of runtime.
   nativeHost.on('transcript-event', (event: TranscriptEvent) => {
+    spendPrefill(sessionManager.getSession(event.sessionId), event);
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
     limitResume.noteTranscript(event);
     notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
@@ -1111,6 +1114,7 @@ export function registerIpcHandlers(
   void runtime.agy.sweepToolFiles();
   runtime.agy.bindPublishers({
     transcript: (sessionId, event) => {
+      spendPrefill(sessionManager.getSession(sessionId), event);
       notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
       noteAutomationProposal(event);
       publish(sessionId, IPC.TRANSCRIPT_EVENT, event);

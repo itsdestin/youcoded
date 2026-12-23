@@ -879,7 +879,7 @@ app.on('before-quit', (e) => {
   peekUpdateService()?.refreshBrake(); // a quit begins: have a fresh "release not pulled" answer ready
   e.preventDefault(); // Unsaved files first: their list shows before any teardown (unsaved-quit.ts).
   void gatedQuit({ // app-restart.ts: also carries a pending restart through the gate
-    gate: () => !refuseQuitForUnsaved(),
+    gate: (goOn) => !refuseQuitForUnsaved(undefined, undefined, { act: goOn }),
     shutdown: () => shutdownApp(),
     quitInstallAllowed: () => !systemShutdown && !!peekUpdateService()?.quitInstallEligible(),
   }).catch(() => {});
