@@ -14,7 +14,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { ensureDir, readFileIfExists, writeFileDurable } from './fs-durable';
-import type { MoveHostApp } from './move-bridge';
+import type { MoveHostApp, UnsentMessage } from './move-bridge';
 import { type MeshChatKind } from '../../shared/mesh-chat-kind';
 
 export interface HandOverDeps {
@@ -47,6 +47,7 @@ interface Handed { v: 1; chat: string; to: string }
 const handedFile = (d: HandOverDeps, chat: string): string => path.join(d.dir, `handed-${createHash('sha256').update(chat).digest('hex').slice(0, 40)}.json`);
 /** How long to wait before trying again to end a session that would not end: 1 s, doubling, never more than 10 s (the hold on messages is renewed at every try, and it lasts 30 s). */
 const RETRY_FIRST_MS = 1000; const RETRY_MAX_MS = 10_000;
+const unsentFile = (d: HandOverDeps, chat: string): string => path.join(d.dir, `unsent-${createHash('sha256').update(chat).digest('hex').slice(0, 40)}.json`);
 const file = (d: HandOverDeps, chat: string): string => path.join(d.dir, `${createHash('sha256').update(chat).digest('hex').slice(0, 40)}.json`);
 
 /** The first 8 characters of the conversation id: enough to match the other device's log, nothing of the chat itself. */
@@ -72,6 +73,24 @@ export class HandOver {
     if (!this.#handed.delete(chat)) return;
     await fs.promises.rm(handedFile(this.#d, chat), { force: true });
   }
+  /** Messages that were waiting here when the chat moved away: never sent, kept until the person discards them (across restarts). */
+  async unsent(chat: string): Promise<UnsentMessage[]> {
+    const raw = await readFileIfExists(unsentFile(this.#d, chat));
+    try { const j = JSON.parse(raw?.toString('utf8') ?? 'null') as { items?: UnsentMessage[] } | null; return Array.isArray(j?.items) ? j.items : []; }
+    catch { this.#d.log?.('handover-unsent-damaged'); return []; /* benign: an unreadable note shows nothing; the file is left as it is */ }
+  }
+  async discardUnsent(chat: string, id: string): Promise<void> {
+    const left = (await this.unsent(chat)).filter((m) => m.id !== id);
+    if (left.length) await writeFileDurable(unsentFile(this.#d, chat), Buffer.from(JSON.stringify({ v: 1, chat, items: left })));
+    else await fs.promises.rm(unsentFile(this.#d, chat), { force: true });
+  }
+  async #keepUnsent(chat: string, waiting: UnsentMessage[]): Promise<void> {
+    if (!waiting.length) return;
+    const have = await this.unsent(chat);
+    const items = [...have, ...waiting.filter((w) => !have.some((h) => h.id === w.id))];
+    await writeFileDurable(unsentFile(this.#d, chat), Buffer.from(JSON.stringify({ v: 1, chat, items })));
+  }
+
   /** The mesh stops: no more retries. (A note still on disk is finished at the next start.) */
   close(): void { this.#closed = true; for (const t of this.#retries.values()) t.cancel(); this.#retries.clear(); }
 
@@ -118,14 +137,22 @@ export class HandOver {
       // WHY these INFO lines (live bug: the losing device logged nothing, so a stale tab could not be traced): ids cut short, never chat words
       this.#d.log?.('handover-asked', { chat: shortChat(chat), to: to.slice(0, 8), hasSession: app?.hasSession(chat) ? 'yes' : 'no' });
       if (app?.hasSession(chat)) {
+        // WHY kept BEFORE the session ends: messages still waiting live in the session and would vanish with it (owner: they show "not sent"). If they cannot be
+        // written down the session is not ended yet, and the whole step is tried again.
+        let kept: UnsentMessage[] = [];
+        try { kept = (await app.waitingMessages?.(chat)) ?? []; await this.#keepUnsent(chat, kept); }
+        catch { this.#d.log?.('handover-unsent-not-kept'); return false; /* benign: the hold stays and the caller tries again */ }
         let windowId: number | null; let endedId: string | undefined;
         try { ({ windowId, sessionId: endedId } = await app.endSession(chat)); this.#d.log?.('handover-session-ended', { chat: shortChat(chat), window: windowId ?? -1 }); }
         catch { this.#stuck.add(chat); this.#d.log?.('handover-end-failed'); return false; /* WHY the hold stays: the old session still runs, and a chat must never keep taking messages on the device it left. The note stays too; a retry (and the next start) ends it. */ }
+        // one that reached the chat file while the session was ending is not "not sent". WHY best effort: showing it twice is the safe mistake
+        for (const id of (await app.deliveredMessages?.(kept).catch(() => [] /* benign: it stays listed */)) ?? []) await this.discardUnsent(chat, id);
         // a window that cannot reach the other device now still has the chat (its copy is simply closed); the person opens it from the list. The note is deleted either way: the session HAS ended.
         // The window that made the move opens the other device's copy itself.
+        // WHY not awaited (random moves test): opening can be retried for minutes, and while this hand-over was still "running" the news that the chat had since
+        // come back here and left again was ignored (`learned`), leaving a session running a chat another device owns.
         if (this.#d.initiated(chat)) this.#d.log?.('handover-watch-left-to-window', { chat: shortChat(chat) });
-        else if (await this.#d.openWatch(chat, windowId, endedId)) this.#d.log?.('handover-watch-opened', { chat: shortChat(chat), to: to.slice(0, 8) });
-        else this.#d.log?.(this.#d.openPending?.(chat) ? 'handover-open-waiting' : 'handover-open-failed');
+        else void this.#openCopy(chat, to, windowId, endedId);
       }
       await fs.promises.rm(file(this.#d, chat), { force: true });
       await this.#d.moved?.(chat);
@@ -135,6 +162,13 @@ export class HandOver {
       // WHY the hold is let go only once the session is gone (or there never was one): until then a message could still reach it
       if (ended) this.#d.release(chat);
     }
+  }
+
+  async #openCopy(chat: string, to: string, windowId: number | null, endedId: string | undefined): Promise<void> {
+    try {
+      if (await this.#d.openWatch(chat, windowId, endedId)) this.#d.log?.('handover-watch-opened', { chat: shortChat(chat), to: to.slice(0, 8) });
+      else this.#d.log?.(this.#d.openPending?.(chat) ? 'handover-open-waiting' : 'handover-open-failed');
+    } catch { this.#d.log?.('handover-open-failed'); /* benign: the session has ended and the person opens the chat from the list */ }
   }
 
   /** Try to end a session that would not end, again and again (slower each time, never slower than 10 s) while the app runs. WHY not only at the next start: the chat would keep running on two devices until then. */

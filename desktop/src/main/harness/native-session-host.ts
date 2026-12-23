@@ -2,6 +2,7 @@
 // Events are forwarded at once and appended behind, on one chain per chat: the UI never waits for disk, and two writes
 // to one chat never interleave.
 import type { Allowance } from '../../shared/work-limit';
+import { HeldQueueStore } from './held-queue';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import * as path from 'path';
@@ -176,7 +177,7 @@ export interface LiveEntry {
   handoffChildDrains?: Set<Promise<void>>;
   // Messages sent while a turn ran, oldest first; dropped with the entry. `modelAttachments` are the resized copies
   // the model reads: dropping them would resend the oversized original.
-  queue: { id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; ready?: boolean; /** when it was queued (ms), for the strip */ at?: number }[];
+  queue: { id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; ready?: boolean; /** when it was queued (ms), for the strip */ at?: number; /** not sent: the chat could take no message. Only "Send now" sends it. */ held?: boolean }[];
   // True from dispatch until the last queued turn ends.
   inFlight: boolean;
   // Manual compaction is not a turn but owns the abort controller, so send() must refuse rather than drop.
@@ -206,6 +207,9 @@ const IDLE_PASS = async (): Promise<void> => {};
 function skillLabel(id: string): string {
   return id.includes(':') ? id.slice(id.lastIndexOf(':') + 1) : id;
 }
+
+/** Messages a person is still waiting on; held ones do not keep the chat busy. */
+const hasUnheld = (entry: { queue: ReadonlyArray<{ held?: boolean }> }): boolean => entry.queue.some((q) => !q.held);
 
 export class NativeSessionHost extends EventEmitter {
   private live = new Map<string, LiveEntry>();
@@ -354,16 +358,47 @@ export class NativeSessionHost extends EventEmitter {
 
   /** What the queued strip draws on every screen. `content` has attachment paths in front of the words, so
    *  `attachments` lets Edit give back words and chips. */
-  queuedMessagesFor(sessionId: string): { queueId: string; content: string; timestamp: number; attachments?: string[] }[] {
-    const item = (q: { id: string; text: string; attachments: string[]; at?: number }) => ({ queueId: q.id, content: q.text, timestamp: q.at ?? 0, ...(q.attachments.length ? { attachments: [...q.attachments] } : {}) });
+  queuedMessagesFor(sessionId: string): { queueId: string; content: string; timestamp: number; attachments?: string[]; paused?: boolean }[] {
+    const item = (q: { id: string; text: string; attachments: string[]; at?: number; held?: boolean }) => ({ queueId: q.id, content: q.text, timestamp: q.at ?? 0, ...(q.attachments.length ? { attachments: [...q.attachments] } : {}), ...(q.held ? { paused: true } : {}) });
     return (this.live.get(sessionId)?.queue ?? []).map(item);
+  }
+
+  /** May this session take no message now (a chat moved away, or waiting for "Continue here")? Set by create-runtime.
+   *  A waiting message then stays in the queue, not sent. */
+  holdsDelivery: (sessionId: string) => boolean = () => false;
+
+  /** The next queued message that may be sent, taken off the queue. An unready head blocks; its readiness restarts the pass. A held one is passed over. */
+  private nextQueued(sessionId: string, entry: LiveEntry): LiveEntry['queue'][number] | undefined {
+    if (entry.quiescing) return undefined;
+    if (this.holdsDelivery(sessionId)) { this.holdWaiting(sessionId, entry); return undefined; }
+    const i = entry.queue.findIndex((q) => !q.held);
+    if (i < 0 || entry.queue[i].ready === false) return undefined;
+    return entry.queue.splice(i, 1)[0];
+  }
+
+  /** Where held messages are kept across a restart of the chat or the app. Null in tests without a native home. */
+  private heldStore: HeldQueueStore | null = null;
+  private saveHeld(sessionId: string, entry: LiveEntry): void { if (!entry.parentSessionId) void this.heldStore?.save(sessionId, entry.queue.filter((q) => q.held)); }
+  private holdWaiting(sessionId: string, entry: LiveEntry): void {
+    if (!entry.queue.some((q) => !q.held)) return;
+    for (const q of entry.queue) q.held = true;
+    this.saveHeld(sessionId, entry);
+    this.announceQueue(sessionId);
+  }
+  private restoreHeld(sessionId: string, entry: LiveEntry): void {
+    void this.heldStore?.load(sessionId).then((rows) => {
+      const back = rows.filter((r) => !entry.queue.some((q) => q.id === r.id)).map((r) => ({ ...r, ready: true, held: true }));
+      if (this.live.get(sessionId) !== entry || !back.length) return;
+      entry.queue.unshift(...back);
+      this.announceQueue(sessionId);
+    });
   }
 
   /** Many paths change the queue; only a real change is published. */
   private lastQueueAnnounced = new Map<string, string>();
   private announceQueue(sessionId: string): void {
     const items = this.queuedMessagesFor(sessionId);
-    const key = items.map((q) => q.queueId).join(',');
+    const key = items.map((q) => (q.paused ? `${q.queueId}*` : q.queueId)).join(',');
     if ((this.lastQueueAnnounced.get(sessionId) ?? '') === key) return;
     if (key) this.lastQueueAnnounced.set(sessionId, key); else this.lastQueueAnnounced.delete(sessionId);
     this.emit('queue-changed', { sessionId, queue: items });
@@ -408,6 +443,7 @@ export class NativeSessionHost extends EventEmitter {
     reasoningFactsLookup: (binding: ModelBinding) => Promise<ReasoningFacts | null> = async () => null,
   ) {
     super();
+    if (nativeHome) this.heldStore = new HeldQueueStore(path.join(nativeHome.root, 'held-queue'));
     this.broker.on('hook-event', (event) => this.emit('hook-event', event));
     // The one place a ledger write becomes a screen push: every ledger method goes through it, and `changed` holds
     // only the records it touched.
@@ -885,6 +921,7 @@ export class NativeSessionHost extends EventEmitter {
   private wire(sessionId: string, cwd: string, session: HarnessSession, toolStartup: SessionToolsStartup, projectInstructionFiles: readonly ProjectInstructionFile[] = []): LiveEntry {
     const entry: LiveEntry = { session, cwd, appendChain: Promise.resolve(), compactionGeneration: this.history.restoredGeneration(session) ?? 0, queue: [], inFlight: false, toolStartup, projectInstructionFiles };
     this.live.set(sessionId, entry);
+    this.restoreHeld(sessionId, entry);
     // Waiting reports and notices are delivered at the driver's safe gaps, mid-turn.
     session.setDeliveryBoundary(async () => {
       if (this.live.get(sessionId) !== entry || entry.holdDeliveries || entry.quiescing) return;
@@ -1382,7 +1419,8 @@ export class NativeSessionHost extends EventEmitter {
     if (!entry) return false;
     const idx = entry.queue.findIndex((q) => q.id === queueId);
     if (idx === -1) return false;
-    entry.queue.splice(idx, 1);
+    const [gone] = entry.queue.splice(idx, 1);
+    if (gone.held) this.saveHeld(sessionId, entry);
     this.announceQueue(sessionId);
     return true;
   }
@@ -1395,9 +1433,13 @@ export class NativeSessionHost extends EventEmitter {
     if (idx === -1) return false;
     const [item] = entry.queue.splice(idx, 1);
     item.ready = true; // its IPC ack flushed long before a button could be pressed
+    const wasHeld = item.held;
+    delete item.held;
     entry.queue.unshift(item);
+    if (wasHeld) this.saveHeld(sessionId, entry);
     this.announceQueue(sessionId); // "send now" moves it to the front
-    this.interrupt(sessionId);
+    if (entry.inFlight) this.interrupt(sessionId);
+    else this.kickReadyQueue(sessionId, entry); // (an idle chat has no stop to drain after)
     return true;
   }
 
@@ -1406,8 +1448,8 @@ export class NativeSessionHost extends EventEmitter {
     { id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore: () => void } | undefined {
     const entry = this.live.get(sessionId);
     if (!entry || !this.entryReady(entry) || entry.session !== session || entry.parentSessionId || !entry.inFlight ||
-        entry.quiescing || entry.compacting || entry.queue[0]?.ready === false) return;
-    const item = entry.queue.shift();
+        entry.compacting) return;
+    const item = this.nextQueued(sessionId, entry);
     if (!item) return;
     this.announceQueue(sessionId);
     return { ...item, restore: () => {
@@ -1418,7 +1460,9 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Never bypasses an unready head. */
   private kickReadyQueue(sessionId: string, entry: LiveEntry): void {
-    if (!this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting || !entry.queue[0] || entry.queue[0].ready === false) return;
+    const head = entry.queue.find((q) => !q.held);
+    if (!this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting || !head || head.ready === false) return;
+    if (this.holdsDelivery(sessionId)) { this.holdWaiting(sessionId, entry); return; }
     this.startTurns(sessionId, entry, IDLE_PASS);
   }
 
@@ -1465,8 +1509,7 @@ export class NativeSessionHost extends EventEmitter {
             await this.refreshLocalSlots(sessionId, entry);
             if (this.live.get(sessionId) !== entry) return;
           }
-          // An unready head blocks; its readiness restarts the pass.
-          next = entry.quiescing || entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
+          next = this.nextQueued(sessionId, entry);
           if (next !== undefined) this.announceQueue(sessionId); // it is being sent now, no longer waiting
         }
         // Stop parks reports, never submitted messages.
@@ -1475,7 +1518,7 @@ export class NativeSessionHost extends EventEmitter {
         if (this.live.get(sessionId) !== entry || entry.quiescing) return;
         // Revisit only for new arrivals, so a failing report cannot spin.
         if (!entry.holdDeliveries && entry.deliveryVersion !== drainedVersion) continue;
-        next = entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
+        next = this.nextQueued(sessionId, entry);
         if (next === undefined) break;
         this.announceQueue(sessionId);
       }
@@ -1493,7 +1536,7 @@ export class NativeSessionHost extends EventEmitter {
     // A takeover is winding down: nothing may append after the flush.
     if (entry.quiescing) return { ok: false, reason: 'not-live' };
     // A refused request must not publish start/end, which would cancel the real one on other screens.
-    if (entry.inFlight || entry.compacting || entry.queue.length > 0) return { ok: false, reason: 'turn-in-flight' };
+    if (entry.inFlight || entry.compacting || hasUnheld(entry)) return { ok: false, reason: 'turn-in-flight' };
     // Claimed before any await, so a simultaneous send is refused.
     entry.compacting = true;
     // So quiesce() can wait for a summary like a turn.
@@ -1532,7 +1575,7 @@ export class NativeSessionHost extends EventEmitter {
     // A takeover is winding down.
     if (entry.quiescing) return { ok: false, reason: 'not-live' };
     // A summary owns the history.
-    if (entry.inFlight || entry.compacting || entry.queue.length > 0) return { ok: false, reason: 'turn-in-flight' };
+    if (entry.inFlight || entry.compacting || hasUnheld(entry)) return { ok: false, reason: 'turn-in-flight' };
     const result = entry.session.clearHistory();
     if (result.ok) this.history.publish(sessionId, entry, 'clear');
     return result;
@@ -1547,7 +1590,7 @@ export class NativeSessionHost extends EventEmitter {
     // A takeover is winding down.
     if (entry.quiescing) return { ok: false, reason: 'not-live' };
     // Refuse rather than queue: the instructions would land after work started without them.
-    if (entry.inFlight || entry.compacting || entry.queue.length > 0) return { ok: false, reason: 'turn-in-flight' };
+    if (entry.inFlight || entry.compacting || hasUnheld(entry)) return { ok: false, reason: 'turn-in-flight' };
 
     let loaded;
     try {
@@ -1556,7 +1599,7 @@ export class NativeSessionHost extends EventEmitter {
       // Discovery yields; the chat may have closed.
       if (this.live.get(sessionId) !== entry || entry.quiescing) return { ok: false, reason: 'not-live' };
       if (!this.entryReady(entry)) return { ok: false, reason: 'error', detail: 'This conversation has not finished starting.' };
-      if (entry.inFlight || entry.compacting || entry.queue.length > 0) return { ok: false, reason: 'turn-in-flight' };
+      if (entry.inFlight || entry.compacting || hasUnheld(entry)) return { ok: false, reason: 'turn-in-flight' };
       loaded = catalog.load(skill);
     } catch (err: any) {
       // Usually a Claude Code command or a skill not installed, so a coded refusal.
@@ -1622,6 +1665,9 @@ export class NativeSessionHost extends EventEmitter {
     // Refuses sends until destroyed: a send during any await below would run a turn after the handoff began.
     // endQuiesce() lifts it.
     entry.quiescing = true;
+    // what was still waiting is kept, marked not sent, for when the chat is next opened here
+    for (const q of entry.queue) q.held = true;
+    this.saveHeld(sessionId, entry);
     entry.queue.length = 0;                        // (1) no post-flush turn can start
     this.announceQueue(sessionId);                 // (the strip empties on every screen)
     // Helpers would keep appending and keep the parent's Task call pending.
@@ -1636,7 +1682,9 @@ export class NativeSessionHost extends EventEmitter {
   /** Only for a takeover that did not finish. */
   endQuiesce(sessionId: string): void {
     const entry = this.live.get(sessionId);
-    if (entry) entry.quiescing = false;
+    if (!entry) return;
+    entry.quiescing = false;
+    this.restoreHeld(sessionId, entry);
   }
 
   private async refreshEffort(sessionId: string, entry: LiveEntry): Promise<void> {
@@ -1810,7 +1858,7 @@ export class NativeSessionHost extends EventEmitter {
     const entry = this.live.get(sessionId);
     if (!entry) return false;
     // A summary counts as busy.
-    return !entry.inFlight && !entry.compacting && entry.queue.length === 0;
+    return !entry.inFlight && !entry.compacting && !hasUnheld(entry);
   }
 
   /** Waits for pending appends. */
@@ -1895,6 +1943,7 @@ export class NativeSessionHost extends EventEmitter {
     // Before the not-live return: an orphan kept by an earlier takeover has no live entry but must still be killed.
     if (!opts.keepShells) this.shells.release(sessionId);
     if (!entry) return;
+    if (this.holdsDelivery(sessionId)) this.holdWaiting(sessionId, entry); // closed before its turn ended: still kept
     if (entry.parentSessionId) this.childrenOf.get(entry.parentSessionId)?.delete(sessionId);
     this.specialistMetaByChildId.delete(sessionId);
     // Cancel pending asks before the stream goes.

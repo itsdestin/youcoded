@@ -4,13 +4,14 @@
 // A failure prints its seed and the shortest list of steps that still fails. MESH_SIM_SEED=123 replays one and prints what every device shows after each step.
 import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { Broken, describeStep, EXPECTED, kindOf, run, sequence, shorten, tagDevices, type Sequence, type Step } from './random-moves-sim';
 
 // Fixed step lists. KEPT: each must keep every promise (the first three fail when their old fix is switched off). KNOWN: one short way into each expected failure; when a build step mends one, its case here fails,
 // and the name leaves EXPECTED and this list together.
 type Move = Extract<Step, { k: 'move' }>;
 const move = (by: number, to: number, fault: Move['fault'] = null): Step => ({ k: 'move', by, to, fault, settle: true });
-const step = (k: 'say' | 'begin' | 'close' | 'stopped' | 'queue' | 'offline' | 'online' | 'continue' | 'remove' | 'bare', d = -1, settle = true): Step => ({ k, d, settle });
+const step = (k: 'say' | 'begin' | 'close' | 'stopped' | 'queue' | 'offline' | 'online' | 'continue' | 'remove' | 'bare' | 'probe', d = -1, settle = true): Step => ({ k, d, settle });
 const seq = (devices: number, steps: Step[], skew?: number[]): Sequence => ({ seed: 0, devices, steps, skew });
 const KEPT: Array<[string, Sequence]> = [
   ['removing the device that runs a chat keeps what was moved to it', seq(3, [move(-1, 1), step('say'), step('remove', 1)])],
@@ -24,6 +25,12 @@ const KEPT: Array<[string, Sequence]> = [
   ['two offline "Continue here"s keep both lines', seq(3, [step('offline', 2, false), step('offline', 1, false), step('continue', 1, false), step('continue', 2, false), step('say', 1, false), step('say', 2, false), step('online', 1, false), step('online', 2)])],
   ['a device that comes back with an old session does not go on running it', seq(3, [step('offline', 0, false), step('continue', 2, false), step('say', 2, false), step('online', 0), move(-1, 0), step('say')])],
   ['a chat is not moved away from under a waiting message', seq(2, [step('queue'), move(-1, 1), step('say')])],
+  // several presses of "Continue here", by the same and by different devices cut off from each other, then with one of them off or removed (review of move rebuild step 5)
+  ['a "Continue here" made offline holds when the device reconnects', seq(2, [step('say'), step('continue', 1), step('say', 1), step('continue', 0), step('say', 0), step('offline', 1), step('continue', 1), step('say', 1), step('online', 1)])],
+  ['two offline "Continue here"s: the old holder never takes the chat back by itself', seq(3, [step('say'), step('continue', 1), step('say', 1), step('continue', 0), step('say', 0), step('offline', 1, false), step('offline', 2, false), step('continue', 1, false), step('say', 1, false), step('continue', 2, false), step('say', 2, false), step('online', 1, false), step('online', 2)])],
+  ['a second press by the device that lost never brings its lost line back', seq(3, [step('say'), step('offline', 1), step('offline', 2), step('continue', 1), step('say', 1), step('continue', 2), step('say', 2), step('online', 1), step('online', 2), step('continue', 1), step('say', 1), step('continue', 2), step('say', 2), step('offline', 1), step('continue', 0)])],
+  ['the same with the losing device removed before the last press', seq(4, [step('say'), step('offline', 1), step('offline', 2), step('continue', 1), step('say', 1), step('continue', 2), step('say', 2), step('say', 2), step('online', 1), step('online', 2), step('continue', 1), step('remove', 1), step('continue', 0)])],
+  ['three presses in a row by two devices, neither hearing the other', seq(3, [step('say'), step('offline', 1), step('continue', 1), step('say', 1), step('continue', 0), step('say', 0), step('continue', 2), step('online', 1), step('continue', 1), step('say', 1), step('remove', 2), step('continue', 0)])],
 ];
 const KNOWN: Array<[string, Sequence]> = [
   ['failed-move-left-on-target', seq(4, [{ k: 'move', by: 3, to: 1, fault: null, settle: false }, { k: 'kill', d: 1, after: 12, settle: true }, move(1, 0, 'start')])],
@@ -46,15 +53,27 @@ vi.mock('../../src/main/mesh/crypto/curves', async (original) => {
 beforeEach(async () => { const { promises } = await import('./sim-fs'); vi.spyOn(fs, 'promises', 'get').mockReturnValue(promises as never); tagDevices(); });
 afterEach(() => { vi.restoreAllMocks(); });
 
-const SHORT = [30002, 501, 3, 11];
+const SHORT = [30002, 501, 3, 11, 800083, 800113, 800159, 800163, 700104];
 const env = process.env;
 const seeds = env.MESH_SIM_SEED ? [Number(env.MESH_SIM_SEED)] : env.MESH_SIM_COUNT ? Array.from({ length: Number(env.MESH_SIM_COUNT) }, (_, i) => Number(env.MESH_SIM_FROM ?? 0) + i) : SHORT;
 const say = (line: string): void => { if (env.MESH_SIM_OUT) fs.appendFileSync(env.MESH_SIM_OUT, `${line}\n`); else process.stdout.write(`${line}\n`); };
 
 describe('random moves between devices', () => {
   if (!env.MESH_SIM_SEED && !env.MESH_SIM_COUNT) {
-    for (const [name, one] of KEPT) it(name, async () => { await run(one); }, 120_000);
+    for (const [name, one] of KEPT) it(name, async () => { await run(one, env.TRACEK ? say : undefined); }, 120_000);
     for (const [name, one] of KNOWN) it(`still breaks: ${name}`, async () => { expect([...await run(one)], EXPECTED[name]).toContain(name); }, 120_000);
+    // the checks themselves: a "Continue here" that is broken must not pass, with right clocks or wrong ones (and the same steps unbroken do)
+    for (const skew of [undefined, [0, 2 * 86_400_000]]) it(`passes unbroken${skew ? ', with wrong clocks' : ''}`, async () => { await run(seq(2, [step('say'), move(-1, 1), step('say')], skew)); }, 120_000);
+    for (const [how, answer] of [
+      ['always refuses', async () => ({ ok: false as const, failure: { reason: 'error' as const } })],
+      ['always crashes', async () => { throw new Error('boom'); }],
+      ['always says "still checking"', async () => ({ ok: false as const, failure: { reason: 'chat-checking' as const } })],
+    ] as const) for (const skew of [undefined, [0, 2 * 86_400_000]]) {
+      it(`catches a "Continue here" that ${how}${skew ? ', with wrong clocks' : ''}`, async () => {
+        vi.spyOn(MeshDevicesUi.prototype, 'continueHere').mockImplementation(answer);
+        await expect(run(seq(2, [step('say'), move(-1, 1), step('say')], skew))).rejects.toThrow(/continue-refused|threw|way-fails|unnamed-error/);
+      }, 120_000);
+    }
     it('every expected failure has its case', () => { expect(KNOWN.map(([n]) => n).sort()).toEqual(Object.keys(EXPECTED).sort()); });
   }
   it(`${seeds.length} seeded sequences keep every promise`, async () => {

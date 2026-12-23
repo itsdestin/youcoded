@@ -69,6 +69,13 @@ describe('moving a chat to another device', () => {
     expect(await settle(a.ask(B, CHAT))).toMatchObject({ ok: false, reason: 'chat-unreachable' });
     expect(w.host).toBe(A);
   });
+  it('a take-over the log has not settled yet is waited for, not answered "not moved"', async () => {
+    const w = new World(); const a = w.add(A);
+    let unsettled = 0;
+    w.add(B, { hostNow: async () => (w.host === B && unsettled++ < 3 ? 'pending' : w.host) });
+    expect(await settle(a.ask(B, CHAT))).toEqual({ ok: true, notes: [] });
+    expect(w.host).toBe(B);
+  });
   it('a port that throws is the general "error" and the chat stays put', async () => {
     const w = new World(); const a = w.add(A); w.add(B); w.take[B] = async () => { throw new Error('disk'); };
     expect(await settle(a.ask(B, CHAT))).toMatchObject({ ok: false, reason: 'error' });

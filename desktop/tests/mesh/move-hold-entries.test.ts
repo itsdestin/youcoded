@@ -5,6 +5,7 @@ import { findChannel } from '../../src/main/ipc/channel-table';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
 import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 import { bindSessionOps } from '../../src/main/ipc/session';
+import { onClosedChatInput } from '../../src/main/ipc/watched';
 
 const sendInput = vi.fn(() => false);
 
@@ -50,6 +51,19 @@ describe('every entry that feeds the session of a chat being moved away refuses 
     def.handler({ sessionId: 's1', text: '\x1b' } as never, {} as never);     // a lone Escape (a stop) still goes through
     expect(sendInput).toHaveBeenCalledWith('s1', '\x1b');
   });
+  it('typing into a chat that is closed here asks "Continue this chat here?": Enter in the terminal and a sent message, not single letters, not a chat on its way elsewhere', async () => {
+    hold(true); const asked: string[] = []; onClosedChatInput((s, c) => asked.push(`${s} ${c}`)); const h = nativeHost();
+    const input = findChannel('session:input')!;
+    input.handler({ sessionId: 's1', text: 'ls\r' } as never, {} as never);
+    expect(asked, 'being moved: it has its own words').toEqual([]);
+    setActiveMeshUi({ sendHeld: () => '' } as never);
+    input.handler({ sessionId: 's1', text: 'l' } as never, {} as never);
+    expect(asked).toEqual([]);
+    input.handler({ sessionId: 's1', text: '\r' } as never, {} as never);
+    await call('native:compact', { sessionId: 's1' }, h);
+    expect(asked).toEqual(['s1 claude-code:abc', 's1 claude-code:abc']);
+    expect(sendInput).not.toHaveBeenCalled();
+  });
   // two-computer run 19, chunk B: a late message pressed as the move starts. Answered loudly in both states, never as accepted; the renderer then gives the words back (tests/mesh-late-send-after-move.test.tsx).
   it('a queued send is refused with "retryable" and the device name while held, and once the session has ended it is answered as not taken, never as queued', async () => {
     const enqueue = { kind: 'enqueue', queueId: '11111111-1111-4111-8111-111111111111', payload: { sendEpoch: '22222222-2222-4222-8222-222222222222', sendId: 'send-1', originalText: 'LATE-MSG', attachments: [], displayContent: 'LATE-MSG' } };
@@ -63,6 +77,18 @@ describe('every entry that feeds the session of a chat being moved away refuses 
     // the move has finished and the old session is gone: the hold is let go and nothing is running to take the message
     setActiveMeshUi({ sendHeld: () => null } as never);
     expect(await def.handler({ sessionId: 's1', action: enqueue } as never, ctx)).toMatchObject({ status: 'unavailable' });
+  });
+  it('a waiting message can be removed from a chat that waits for "Continue here" (its words go back to the box), not from one being moved', async () => {
+    const queueAction = vi.fn(async () => ({ status: 'done' }));
+    bindSessionOps({ sessionManager: { sendInput, isControlReady: () => false, getSession: () => ({ provider: 'claude' }) }, liveFacts: undefined, queueAction } as never);
+    bindMeshHost({ chatIdForSession: () => 'claude-code:abc', sessionIdForChat: () => 's1' } as never);
+    const def = findChannel('session:queue-action')!; const ctx = { runtime: {}, door: 'desktop' } as never;
+    const remove = { sessionId: 's1', action: { kind: 'remove', itemId: '11111111-1111-4111-8111-111111111111' } };
+    setActiveMeshUi({ sendHeld: () => 'Desktop' } as never);
+    expect(await def.handler(remove as never, ctx)).toMatchObject({ status: 'rejected', retryable: true });
+    expect(queueAction).not.toHaveBeenCalled();
+    setActiveMeshUi({ sendHeld: () => '' } as never);
+    expect(await def.handler(remove as never, ctx)).toMatchObject({ status: 'done' });
   });
   it('Stop is never held, and with no hold everything is as it was', async () => {
     hold(true); const h = nativeHost();

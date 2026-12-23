@@ -11,14 +11,15 @@
 // ("wrongly showing two versions is acceptable; wrongly absorbing a copy never is").
 //
 // NOT built here (listed in the Phase 5 report): roster `witness` writing, quit/sleep rules, reservations on a keeper, the keeper register.
-import { stoppedTurnEnd } from './store/file-messages';
 import type { Replicator } from './replicator';
 import type { ChatStore } from './store';
 import type { ControlLog, ParsedEntry, Decision, DecisionTools } from './control';
-import type { ClaimBody, DeletedBody, ReleasedBody, RelationBody, RestoredBody, TakeoverBody } from './control/entries';
+import type { ClaimBody, DeletedBody, RelationBody, RestoredBody, TakeoverBody } from './control/entries';
 import type { DecideRoster } from './control/decide';
 import { planRelation } from './control/combine';
 import { carriedOn, pointToKeep } from './real-prompt';
+import { feedGeneration } from './chat-feed';
+import { byLength, carriedForward, containedIn, copyFor, type StoredCopy } from './entry-copy';
 import { combineHeadFor, scanCombine, type LineSource } from './control/combine-chain';
 import { kindOfChatId } from '../../shared/mesh-chat-kind';
 
@@ -36,13 +37,15 @@ export interface HostChangeDeps {
   /** The service's clock (virtual in tests); the default is real time. */
   sleep?(ms: number): Promise<void>;
   now?(): number;
+  /** Is this chat open and running on this device? A claim says so, and such a claim keeps the chat. */
+  openHere?(chat: string): boolean;
 }
 /** The old host's final transcript of a chat, as it names it at a hand-over: the version (wire id, hex), how many lines it holds and the chain value at that many. */
 export interface FinalCopy { v: string; lines: number; hash: string }
 /** How long a takeover waits for the old host's final copy to arrive before it gives up (inside the move's own wait of three tries of six seconds). */
 const FINAL_WAIT_MS = 12_000;
 type Dec = Decision & DecisionTools;
-interface Copy { wire: Buffer; local: Buffer; writer: string }
+interface Copy extends StoredCopy { wire: Buffer }
 
 export class HostChange {
   readonly #d: HostChangeDeps;
@@ -61,10 +64,24 @@ export class HostChange {
       if (!desc || desc.chatId !== chat) continue;
       let local: Buffer | null = null;
       try { local = await this.#d.rep.localId(wire); } catch { local = null; /* benign: a version announced but not set up here yet holds nothing to read */ }
-      if (local) out.push({ wire, local, writer: toHex(desc.writer) });
+      if (!local) continue;
+      const h = await this.#d.store.head(local);
+      out.push({ wire, local, id: toHex(wire), writer: toHex(desc.writer), token: desc.token ?? null, generation: feedGeneration(chat, desc.nonce), lines: h.lines, hash: h.hash });
     }
     return out;
   }
+  /** The copy a host entry names (entry-copy.ts). */
+  async named(chat: string, entryId: string): Promise<Copy | undefined> {
+    const byId = new Map((await this.#d.ctl.entries(chat)).map((e) => [e.idHex, e]));
+    return (await copyFor(this.#d.store, chat, entryId, byId, await this.copies(chat))) as Copy | undefined;
+  }
+  /** This device's copy of the chat: the one the chat runs on when this device has it, else the longest it wrote (not merely the first listed). */
+  private async ownCopy(chat: string): Promise<Copy | undefined> {
+    const d = await this.decision(chat); const he = d.control.host === this.#self ? d.versions[d.main]?.hostEntry : null;
+    const run = he ? await this.named(chat, he) : undefined;
+    return run?.writer === this.#self ? run : (await this.copies(chat)).filter((c) => c.writer === this.#self).sort(byLength)[0];
+  }
+
   private async linesOf(c: Copy): Promise<{ lines: number; hash: string }> { const h = await this.#d.store.head(c.local); return { lines: h.lines, hash: h.hash }; }
 
   /** A copy's lines as the combine scan reads them. */
@@ -73,7 +90,7 @@ export class HostChange {
   }
   /** The `combine` head for the chat's copy THIS device wrote (null when it holds none, or cannot read it in full: the claim is then written without one). */
   async combineHead(chat: string): Promise<{ rule: number; lines: number; hash: string } | null> {
-    const mine = (await this.copies(chat)).find((c) => c.writer === this.#self);
+    const mine = await this.ownCopy(chat);
     return mine ? combineHeadFor(chat, this.source(mine)) : null;
   }
 
@@ -88,32 +105,21 @@ export class HostChange {
     return best;
   }
   /** Which of the holder's copies a takeover takes its point from, with what bounds that point. Waits for a named or sealed head; throws by name when there is nothing to take. */
-  async #copyToTakeFrom(chat: string, mv: { host?: unknown; hostRemoved?: string; hostEntry?: string | null; pending?: boolean; candidates?: string[] }, entries: ParsedEntry[], o: { reason?: string; final?: FinalCopy; finalWaitMs?: number }): Promise<{ copy: Copy; sealed: number | null; handed: number | null }> {
+  async #copyToTakeFrom(chat: string, mv: { host?: unknown; hostRemoved?: string; hostEntry?: string | null; pending?: boolean; candidates?: string[] }, entries: ParsedEntry[], o: { reason?: string; final?: FinalCopy; finalWaitMs?: number; neverStarted?: boolean }): Promise<{ copy: Copy; sealed: number | null; handed: number | null; dropFinal: boolean }> {
     // the takeover point: the last finished reply of the host's copy in THIS device's store
     // WHY a removed host's copy still counts as the host's (the removal rule): it IS the chat. Without this a "Continue here" after the removal took whichever copy was
     // listed first, which could be an older one without the last replies.
     const hostHex = typeof mv.host === 'string' ? mv.host : mv.hostRemoved ?? null;
     const hostBody = mv.hostEntry ? entries.find((e) => e.idHex === mv.hostEntry)?.body : null;
-    // WHY the host's NEWEST (longest) copy, not "the first copy by that device" (run 10) and not "the copy its takeover made" (run 11: a host whose runtime file stopped being a pure extension holds a second, longer version; the
-    // takeover's own copy is the shorter, older one, so a point taken from it resumed the chat without the newest turns). A tie goes to the copy the control log's host entry made.
     const all = await this.copies(chat);
-    let copy: Copy | undefined; let best = -1;
-    // Unsettled (only a "Continue here" gets this far): no line is "the" line. This device's own if it has one of them (it is what its person was working in),
-    // else the longest held among the lines' devices. The others are all named and kept.
-    if (mv.pending) {
-      const ids = new Set(mv.candidates ?? []);
-      const devs = new Set(entries.filter((e) => ids.has(e.idHex)).map((e) => (e.body?.kind === 'claim' ? e.body.host : e.body?.kind === 'takeover' ? e.body.to : '')));
-      for (const c of all.filter((x) => devs.has(x.writer))) {
-        const n = c.writer === this.#self ? Number.MAX_SAFE_INTEGER : (await this.#d.store.head(c.local)).lines;
-        if (n > best) { best = n; copy = c; }
-      }
-    }
+    let copy: Copy | undefined;
     // WHY exact when the old host named its final transcript (run 11: "the longest copy" is a guess, and a copy still arriving looks shorter): the takeover waits for THAT version, with at least that many lines and the same
     // chain value at that count, and takes its point from it. Never from anything shorter. It never arriving is the move's normal failure ("still checking"), with nothing written.
     // WHY the seal when no copy is named (one writer per chat): a MOVE (reason 'chip') whose answer carried no final copy still has the holder's durable seal in the log; the takeover waits for exactly that head, the same
     // way. A Continue-here (any other reason) never waits for a seal: its holder may be gone, and it must never be a hard block (it proceeds from the best head it holds, below).
     let sealed: { lines: number; hash: string } | null = null;
     let atLeast = 0;   // the lines of a seal that was set aside: still the least that is kept
+    let dropFinal = false;
     const now = this.#d.now ?? Date.now; const sleep = this.#d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     // WHY no wait for a seal that has not shown up (found by the full suite; this replaces a 3 s wait added in the review round): the holder writes a seal ONLY when it also names its final copy in the answer (the same code in
     // move-chat.ts), so a move that carries no named copy has no seal coming, either from an older build or from a holder with no file. Waiting could only add delay and still end in the older rule below. The seal
@@ -140,26 +146,41 @@ export class HostChange {
         await sleep(250);
       }
     }
-    if (!copy) for (const c of all.filter((x) => x.writer === hostHex)) {
-      const n = (await this.#d.store.head(c.local)).lines;
-      const named = !!mv.hostEntry && this.#d.rep.describe(c.wire)?.token === `${hostHex}:${mv.hostEntry}`;
-      if (n > best || (n === best && named)) { best = n; copy = c; }
+    // Otherwise the copy the host entry names (entry-copy.ts). Unsettled (only a "Continue here" gets this far): no line is "the" line, so this device's own if it has
+    // one of them (it is what its person was working in), else the longest of them; the others stay listed as second versions.
+    if (!copy) {
+      const found: Copy[] = [];
+      // WHY the entry taken over FROM when the target never started the chat: this device's program is still open on that line. The target may hold an
+      // older, longer copy of its own, and naming that would put lines on screen that the running program has never seen.
+      const last = mv.pending ? mv.candidates ?? [] : mv.hostEntry ? [mv.hostEntry] : [];
+      for (const id of o.neverStarted && hostBody?.kind === 'takeover' ? (hostBody as TakeoverBody).parent : last) { const c = await this.named(chat, id); if (c) found.push(c); }
+      // WHY a copy another one wholly holds is passed over: it is no line of its own (two devices that had the same old chat), and taking it would resume
+      // the chat without everything said since.
+      const lines: Copy[] = [];
+      for (const c of found) { let held = false; for (const x of found) if (x.lines > c.lines && await containedIn(this.#d.store, chat, c, x)) { held = true; break; } if (!held) lines.push(c); }
+      lines.sort((a, b) => Number(b.writer === this.#self) - Number(a.writer === this.#self) || byLength(a, b));
+      copy = lines[0] ?? all.filter((c) => c.writer === hostHex).sort(byLength)[0];
     }
-    // WHY not just any copy when the holder wrote none (it took the chat and never ran it): the one that holds what it was handed, so a take-back never goes by an unrelated branch
-    if (!copy && hostBody?.kind === 'takeover') { const t = hostBody as TakeoverBody; copy = (await this.#holding(chat, null, { lines: t.atLines, hash: t.atHash }))?.copy; }
-    copy ??= all[0];
+    // WHY the longer copy the host made by taking the chat over, when it holds all of this one (its app was killed mid-write and now follows, and names,
+    // a shorter older file): the last exchange on screen must come along. Never its own older file, which is another line. A removed device's lines
+    // may be carried on by anyone.
+    if (copy) {
+      const longer = (await carriedForward(this.#d.store, chat, copy, mv.hostRemoved ? all : all.filter((c) => c.writer === hostHex && c.token !== null))) as Copy;
+      // (and a head the old holder named for the shorter copy cuts nothing from the longer one)
+      if (longer !== copy) { atLeast = Math.max(atLeast, o.final?.lines ?? sealed?.lines ?? 0); sealed = null; dropFinal = true; copy = longer; }
+    }
     // WHY refused when no copy is held (review T2): a point this device cannot check against any lines is never signed; the person is told the chat is still being checked (the existing refusal) and can ask again once lines are here
     if (!copy) throw new Error('checking');
-    return { copy, sealed: sealed?.lines ?? null, handed: Math.max(atLeast, hostBody?.kind === 'takeover' ? (hostBody as TakeoverBody).atLines : 0) || null };
+    return { dropFinal, copy, sealed: sealed?.lines ?? null, handed: Math.max(atLeast, hostBody?.kind === 'takeover' ? (hostBody as TakeoverBody).atLines : 0) || null };
   }
 
   /** "Continue here" / the chip: make THIS device the host. The point is this device's last finished reply of the host's copy. Throws by name when it must not. */
-  async takeOver(chat: string, o: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: FinalCopy; finalWaitMs?: number } = {}): Promise<string> {
+  async takeOver(chat: string, o: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: FinalCopy; finalWaitMs?: number; neverStarted?: boolean } = {}): Promise<string> {
     const d = await this.decision(chat);
     const mv = d.versions[d.main];
     if (!mv || mv.deleted) throw new Error('no-such-chat');
     // rule 5: a chat that cannot settle yet is not MOVED. A person's "Continue here" may still take it: it names every line, and each line it does not carry on
-    // from is kept in full (releases(), below). WHY (move rebuild step 5): waiting for a comparison that may never come left the chat open nowhere.
+    // from stays in its own copy and is listed as a second version. WHY (move rebuild step 5): waiting for a comparison that may never come left the chat open nowhere.
     if (mv.pending && o.reason === 'chip') throw new Error('checking');
     if (mv.host === this.#self) throw new Error('already-host');
     const entries = await this.#d.ctl.entries(chat);
@@ -171,12 +192,12 @@ export class HostChange {
     // entry written here still beats it.
     const passed = (e: ParsedEntry): boolean => { const v = d.versions[d.entryVersion[e.idHex]]; return v?.passedOver === true; };
     const parent = [...new Set([...(mv.hostEntry ? [mv.hostEntry] : []), ...(mv.pending ? mv.candidates ?? [] : []), ...hostEntries.filter((e) => ownHost(e) && !named.has(e.idHex) && !passed(e)).map((e) => e.idHex)])].sort();
-    const { copy, sealed, handed } = await this.#copyToTakeFrom(chat, mv, entries, o);
+    const { copy, sealed, handed, dropFinal } = await this.#copyToTakeFrom(chat, mv, entries, o);
     // the takeover point, a count of lines
     let atLines = 0; let atHash = ZERO;
     {
       // How much is kept: real-prompt.ts pointToKeep. WHY only the sealed head counts when the old host named one (one writer per chat): lines the old holder wrote after its seal are ITS tail, a labelled side version.
-      atLines = await pointToKeep(this.#d.store, copy.local, kindOfChatId(chat), { sealed: o.final?.lines ?? sealed, handed });
+      atLines = await pointToKeep(this.#d.store, copy.local, kindOfChatId(chat), { sealed: dropFinal ? null : (o.final?.lines ?? sealed), handed });
       // WHY refused (live run 12): a point of 0 gives the new host nothing and the chat could be opened nowhere
       if (atLines === 0) throw new Error('nothing-to-continue');
       atHash = (await this.#d.store.hashAt(copy.local, 0, atLines)) ?? ZERO;
@@ -186,9 +207,6 @@ export class HostChange {
     const e = await this.#d.ctl.takeover(chat, { parent, segment: 0, atLines, atHash, reason: parent.length === 0 ? 'host-removed' : (o.reason ?? (mv.host === null ? 'host-removed' : 'host-offline')), knowing: o.knowing === true });
     return toHex(e.id);
   }
-
-  /** Say what this device owes for the chat NOW: the release of every tail it owes (the old host, once it learns it is no longer host). Returns the ids written. */
-  async releaseChat(chat: string): Promise<string[]> { return this.releases(chat, false); }
 
   /** Delete one version of a chat everywhere. ALWAYS names the version by its `stableId` (a delete that names the chat id could land on a different version than the one looked at). */
   async deleteChat(chat: string, stableId: string): Promise<string> {
@@ -217,74 +235,13 @@ export class HostChange {
   /** One pass of what this device owes for a chat (rules 5, 9, 10, 15). Safe to call as often as you like. */
   duties(chat: string): Promise<void> {
     const run = async (): Promise<void> => {
-      await this.releases(chat, true);
       await this.relations(chat);
       await this.ruleNineClaim(chat);
       await this.claimOwnCopy(chat);
-      await this.refreshOwnClaim(chat);
     };
     const p = this.#queue.then(run, run);
     this.#queue = p.catch((e) => { this.#d.log?.('host-duty-failed', { reason: e instanceof Error ? e.message.slice(0, 60) : 'error' }); });
     return p;
-  }
-
-  /** Rule 10 / 10b. `onBehalf` false: only this device's own tails. true (the duty pass): its own, and those of REMOVED owners whose version this device holds. Written once per (takeover, owner, role, tail length). */
-  private async releases(chat: string, onBehalf: boolean): Promise<string[]> {
-    const d = await this.decision(chat);
-    const entries = await this.#d.ctl.entries(chat);
-    const byId = new Map(entries.map((e) => [e.idHex, e]));
-    const written = new Set(entries.filter((e) => e.body?.kind === 'released' && toHex(e.entry.device) === this.#self).map((e) => { const b = e.body as ReleasedBody; return `${b.takeover}|${b.owner}|${b.role}|${b.tailLines}`; }));
-    const copies = await this.copies(chat);
-    const out: string[] = [];
-    for (const t of d.tails) {
-      // WHY a chip takeover whose old host kept writing is looked at too (one writer per chat, phase C): a move owes nothing by design (fate 'none'), but a REAL message the old holder wrote after its seal must not
-      // vanish from every list. Only the old holder itself speaks for it, and only when the lines after the takeover point hold a real message (see below); exit bookkeeping never does.
-      // WHY 'version' too (review round 2): after the first late reply is kept, a second finished one must extend the same side version. The decision keeps the LONGEST release for a tail, so a newer, longer release replaces
-      // the older one; it is written only when the tail has grown past what the existing release covers (below), so a quiet duty pass writes nothing.
-      const lateChip = (t.fate === 'none' || t.fate === 'unfinished' || t.fate === 'version') && t.kind === 'takeover' && !t.loser && t.owner === this.#self && (t.fate !== 'version' || (byId.get(t.entry)?.body as TakeoverBody | undefined)?.reason === 'chip');
-      if (t.owner === null || (t.fate !== 'waiting' && !lateChip)) continue;
-      const mine = t.owner === this.#self;
-      if (!mine && !(onBehalf && d.isRemoved(t.owner))) continue;
-      const copy = copies.find((c) => c.writer === t.owner);
-      if (!copy && !mine) continue;            // nothing to speak for: this device does not hold the removed owner's lines
-      const E = byId.get(t.entry); if (!E) continue;
-      let point = E.body?.kind === 'takeover' ? E.body.atLines : E.body?.kind === 'claim' ? (E.body as ClaimBody).head.lines : 0;
-      // WHY a takeover signed at line 0 keeps its tail FROM 0 (review M1; this replaces the earlier recompute): the new host chose its own cut once, from what it held at that time, and the old host may have kept working since, so any
-      // point recomputed here can land after the new host's cut and leave lines in NEITHER the child nor the tail. A tail from 0 is a superset: duplicates are harmless, a gap is not. Such entries only come from builds before the takeover rule was fixed.
-      let tailLines = 0; let tailHash = ZERO; let lastReplyEnd: number | null = null;
-      if (copy) {
-        const h = await this.linesOf(copy);
-        // A takeover that names SEVERAL lines (a "Continue here" while unsettled) carried on from one of them. A line that differs from it before the takeover
-        // point is kept from the start: counting only what lies past the point would drop its turns (a shorter diverged line would keep nothing at all).
-        if (!t.loser && E.body?.kind === 'takeover' && E.body.parent.length > 1 && point > 0) {
-          if (h.lines >= point) { if ((await this.#d.store.hashAt(copy.local, 0, point)) !== E.body.atHash) point = 0; }
-          else {
-            const taken = await this.#holding(chat, null, { lines: point, hash: E.body.atHash });
-            if (!taken) continue;   // nothing here to compare with yet: looked at again on the next pass, so that nothing is called "nothing lost" unproven
-            point = (await this.#d.store.hashAt(taken.copy.local, 0, h.lines)) === h.hash ? h.lines : 0;
-          }
-        }
-        tailLines = Math.max(0, h.lines - point);
-        if (tailLines > 0) {
-          tailHash = h.hash;
-          const ends = (await this.#d.store.replyEnds(copy.local)).confirmed.filter((n) => n >= point); // WHY >=: a reply end is a 0-based position, so one AT `point` is the first line of the tail, not part of what was kept
-          lastReplyEnd = ends.length ? Math.max(...ends) : null;
-          // WHY a late STOPPED turn counts as a finished reply (Destin, Dec 17): the old holder's person sent a prompt and stopped it; like a late finished reply it is kept, as the labelled side version, instead of shown nowhere
-          if (lastReplyEnd === null) { const st = await stoppedTurnEnd(this.#d.store, copy.local, point, h.lines, kindOfChatId(chat)); if (st !== null) lastReplyEnd = st; }
-        }
-      }
-      // WHY nothing is written for a late tail with no real message in it (the exit bookkeeping Claude Code writes when its session ends): that would make a second version, or a "discarded" notice, out of nothing
-      // WHY only a tail with a FINISHED reply in it (found by the widened simulation): a release for a tail with no finished reply says "unfinished" and shows a notice, and the first such release (an unanswered prompt inside the
-      // sealed head) stood in the way of the later one that carries a real late reply. Exit bookkeeping and an unanswered prompt alone leave things exactly as before this duty existed.
-      if (lateChip && (!copy || tailLines === 0 || lastReplyEnd === null)) continue;
-      if (lateChip && t.fate === 'version' && t.release) { const rb = byId.get(t.release)?.body as { tailLines?: number; lastReplyEndInTail?: number | null } | undefined; if (rb && (rb.tailLines ?? 0) >= tailLines) continue; }   // nothing new since the release that is there
-      const key = `${t.entry}|${t.owner}|${t.loser ? 'self' : 'parent'}|${tailLines}`;
-      if (written.has(key)) continue;
-      written.add(key);
-      const r = await this.#d.ctl.released(chat, { takeover: t.entry, role: t.loser ? 'self' : 'parent', owner: Buffer.from(t.owner, 'hex'), tailLines, tailHash, lastReplyEndInTail: lastReplyEnd });
-      out.push(toHex(r.id));
-    }
-    return out;
   }
 
   /** Rule 5: for each pair of tips with no relation, the author of the LONGER copy says whether the shorter is a prefix of it. */
@@ -305,7 +262,9 @@ export class HostChange {
       const A = byId.get(cands[i]); const B = byId.get(cands[j]);
       if (!A || !B || have.has([cands[i], cands[j]].sort().join('|'))) continue;
       // both claims carry a current-rule combine head: the combine rule decides (and says what this device may sign); otherwise the raw-chain rule below
-      const mineCopy = copies.find((c) => c.writer === this.#self);
+      const mineSide = [A, B].find((e) => hostOf(e) === this.#self);
+      const namedMine = mineSide ? await this.named(chat, mineSide.idHex) : undefined;
+      const mineCopy = namedMine?.writer === this.#self ? namedMine : copies.filter((c) => c.writer === this.#self).sort(byLength)[0];
       const plan = await planRelation(A, B, this.#self, async (counts) => {
         if (!mineCopy) return null;
         const scan = await scanCombine(chat, this.source(mineCopy), counts);
@@ -316,9 +275,15 @@ export class HostChange {
       const ha = headOf(A); const hb = headOf(B);
       const [short, long] = ha.lines <= hb.lines ? [A, B] : [B, A];
       if (hostOf(long) !== this.#self) continue;         // only the author of the longer copy speaks
-      const mine = copies.find((c) => c.writer === this.#self);
+      const mine = mineCopy;
       const sh = headOf(short);
-      const at = mine ? await this.#d.store.hashAt(mine.local, 0, sh.lines) : null;
+      // WHY nothing is said without the longer lines in hand (in any copy: the chain value proves them): a signed "not the same" is for good, and
+      // lists one chat's two copies as two.
+      const lg = headOf(long);
+      let proof: Copy | undefined;
+      for (const c of mine ? [mine, ...copies] : copies) if ((await this.#d.store.hashAt(c.local, 0, lg.lines)) === lg.hash) { proof = c; break; }
+      if (!proof) continue;
+      const at = await this.#d.store.hashAt(proof.local, 0, sh.lines);
       await this.#d.ctl.relation(chat, { a: short.idHex, b: long.idHex, prefix: at !== null && at === sh.hash });
       have.add([cands[i], cands[j]].sort().join('|'));
     }
@@ -329,14 +294,14 @@ export class HostChange {
     const d = await this.decision(chat);
     const mv = d.versions[d.main];
     if (mv?.pending || Object.keys(d.status).length > 0) return;
-    const mine = (await this.copies(chat)).find((c) => c.writer === this.#self);
+    const mine = await this.ownCopy(chat);
     if (!mine) return;
     const h = await this.linesOf(mine);
     if (h.lines === 0) return;
     const entries = await this.#d.ctl.entries(chat);
     if (entries.some((e) => e.body?.kind === 'claim' && toHex(e.entry.device) === this.#self && (e.body as ClaimBody).head.hash === h.hash)) return;
     const combine = await combineHeadFor(chat, this.source(mine));
-    await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, ...(combine ? { combine } : {}) });
+    await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, ranHere: this.#d.openHere?.(chat) === true, ...(combine ? { combine } : {}) });
   }
 
   /** What was last decided about claiming this device's copy of a chat (so a long chat is not scanned again until something it depends on changed). */
@@ -352,6 +317,8 @@ export class HostChange {
   /** Chats whose claim waits for the host's copy to reach this device. WHY remembered: nothing else says "the host's lines just arrived", so the service looks at these again on its own timer. */
   readonly #waiting = new Set<string>();
   waitingChats(): string[] { return [...this.#waiting]; }
+  /** Is this device's own copy of the chat still to be compared with its host's? */
+  async comparing(chat: string): Promise<boolean> { return this.#waiting.has(chat) || !(await this.ownCopy(chat)); }
   private async claimOwnCopyOnce(chat: string): Promise<'claimed' | 'skipped' | 'waiting'> {
     const d = await this.decision(chat);
     const mv = d.versions[d.main];
@@ -359,7 +326,7 @@ export class HostChange {
     const host = d.control.host;
     if (host === null || host === this.#self || !mv.hostEntry) return 'skipped';
     const copies = await this.copies(chat);
-    const mine = copies.find((c) => c.writer === this.#self);
+    const mine = await this.ownCopy(chat);
     if (!mine) return 'skipped';
     const h = await this.linesOf(mine);
     if (h.lines === 0) return 'skipped';
@@ -374,37 +341,17 @@ export class HostChange {
     if (my.lines > hc.lines) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }          // longer: a continuation, not an import of the same copy
     // WHY the host's HELD copy is always read, equal length included (review N3, P2): the host's claimed hash is only what the host SAYS; this device claims "same chat" only
     // from lines it holds itself, so a host that signed another device's hash can never make this device claim a copy it does not contain.
-    const theirs = copies.find((c) => c.writer === host);
+    // WHY only the HOST's copy: the entry's line can also be held by this device's own copy, and judging that would claim "same chat" from nothing
+    const named = await this.named(chat, mv.hostEntry);
+    const theirs = named?.writer === host ? named : copies.filter((c) => c.writer === host).sort(byLength)[0];
     if (!theirs) return 'waiting';                                                                // the host's copy has not reached this device yet
     const scan = await scanCombine(chat, this.source(theirs), [my.lines]);
     if (!scan) return 'waiting';
     // WHY wait, not "different", when the host's copy here is still SHORTER than my copy: it is only partly replicated so far (it is not a different chat, it has not all arrived)
     if (scan.at.get(my.lines) === null) return 'waiting';
     if (scan.at.get(my.lines) !== my.hash) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }   // not the same lines / not a prefix of the host's copy: different
-    await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, combine: my });
+    await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, ranHere: this.#d.openHere?.(chat) === true && (hostClaim?.body as ClaimBody).ranHere === null, combine: my });
     this.#claimMemo.set(chat, memoKey);
     return 'claimed';
-  }
-
-  /**
-   * Keep this device's newest claim true. When the copy this device holds no longer matches its last claim (it is SHORTER after a restore from a backup, or was rewritten),
-   * say what it holds now, so other devices' hints about it do not stay stale (review N2). A copy that only GREW still matches (its claim is a prefix of it): nothing is written.
-   * Safe to call as often as you like: one claim per distinct copy. The chat list never depends on this (it checks content), it only makes the hints current.
-   */
-  async refreshOwnClaim(chat: string): Promise<'written' | 'skipped'> {
-    const mine = (await this.copies(chat)).find((c) => c.writer === this.#self);
-    if (!mine) return 'skipped';
-    const entries = await this.#d.ctl.entries(chat);
-    const own = entries.filter((e) => e.body?.kind === 'claim' && toHex(e.entry.device) === this.#self).map((e) => e.body as ClaimBody);
-    if (own.length === 0) return 'skipped';                       // nothing claimed yet: rule 9 / claimOwnCopy decide whether to claim at all
-    const h = await this.linesOf(mine);
-    if (h.lines === 0 || own.some((c) => c.head.hash === h.hash)) return 'skipped';
-    // the newest own claim still describes a prefix of the copy: it only grew
-    const last = own.reduce((m, c) => (c.head.lines >= m.head.lines ? c : m));
-    const at = await this.#d.store.hashAt(mine.local, 0, last.head.lines);
-    if (at !== null && at === last.head.hash) return 'skipped';
-    const combine = await combineHeadFor(chat, this.source(mine));
-    await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, ...(combine ? { combine } : {}) });
-    return 'written';
   }
 }

@@ -25,6 +25,7 @@ const Row = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshDev
 const Notices = lazy(() => import('./DeviceNotices'));
 const Chip = lazy(() => import('./WatchChat').then((m) => ({ default: m.DeviceChip })));
 const Strip = lazy(() => import('./WatchChat').then((m) => ({ default: m.WatchStrip })));
+const Ask = lazy(() => import('./ContinueAsk'));
 const CopyStrip = lazy(() => import('./ProjectCopyStrip').then((m) => ({ default: m.ProjectCopyStrip })));
 const CopySwitcher = lazy(() => import('./ProjectCopySwitcher'));
 const Offer = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshStaleOffer })));
@@ -79,6 +80,12 @@ export function MeshNoticeGate() {
 export function MeshDeviceChipGate({ sessionId }: { sessionId: string | null }) {
   const on = useOn(true);
   return on ? <Suspense fallback={null}><Chip sessionId={sessionId} /></Suspense> : null;
+}
+
+/** "Continue this chat here?" for an open chat that takes nothing. Loads nothing unless the Mesh is on. */
+export function MeshContinueAskGate() {
+  const on = useOn(true);
+  return on ? <Suspense fallback={null}><Ask /></Suspense> : null;
 }
 
 /** The band above the message box for a chat another device runs (Destin, watching deck W-6..W-9). Draws nothing, and loads nothing, unless the Mesh is on. */

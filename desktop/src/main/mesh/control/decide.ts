@@ -1,7 +1,7 @@
 // decide: the host-change rules of design 5.4 (Phase 5), as ONE pure function.
 //
 //   decide(chat, entries, roster) -> who hosts the chat, whether a takeover is settled or pending, which version is "the chat" and which are
-//   "second versions", who still owes what tail, whether the chat is deleted, and the chat-list row (fold.ts) with the host fields overridden.
+//   whether the chat is deleted, and the chat-list row (fold.ts) with the host fields overridden.
 //
 // PURE: no clock, no disk, no network. The same SET of entries and the same roster give the same answer on every device, in any arrival order and with
 // any duplication (decide.test.ts sorts and shuffles; decide-fuzz.test.ts runs the Phase 0 fuzzer against THIS function). An entry's `at` is never read.
@@ -25,7 +25,7 @@
 //    their body; null means the chat's main version. `restored` takes its version from the `deleted` entry it names.
 //  * Deliberate forks: a takeover with `knowing: true` marks the version(s) it leads to as `deliberate` (2.7 "Versions": both stay, no archive prompt).
 import { createHash } from 'node:crypto';
-import type { ClaimBody, DeletedBody, FormatBody, BoundBody, RelationBody, ReleasedBody, RestoredBody, TakeoverBody, TalkOnlyBody } from './entries';
+import type { ClaimBody, DeletedBody, FormatBody, BoundBody, RelationBody, RestoredBody, TakeoverBody, TalkOnlyBody } from './entries';
 import { acceptsCombineRelation, combineOf, orderPair } from './combine';
 import { close, fold, inPast, parseOrder, type ChatControl, type Closed, type ParsedEntry } from './fold';
 
@@ -33,7 +33,6 @@ const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 // WHY a separator and a label: version ids are hashes of strings built from other ids; the label keeps them from colliding with any other hash in the Mesh.
 export const rootVersionId = (chat: string, root: string): string => sha(`youcoded-mesh/v1/version\0${chat}\0v\0${root}`);
-export const tailVersionId = (chat: string, takeover: string): string => sha(`youcoded-mesh/v1/version\0${chat}\0${takeover}\0tail`);
 
 // ---------------------------------------------------------------------------------------------------------------- the roster, as decide needs it
 export interface DecideRoster {
@@ -65,34 +64,14 @@ export interface VersionInfo {
   passedOver?: boolean;
   /** Main version only: host entries that are settled by the order rule but not yet compared by a relation. */
   compare?: string[];
-  /** A version made out of a finished tail (rule 10). */
-  tail?: boolean;
-  rel?: string;
+  fromSplit?: string[];
+  /** Made by a `version` entry: the version it was made from, and at how many lines. */
   from?: string;
   atLines?: number;
-  upTo?: number | null;
-  fromSplit?: string[];
   deleted: boolean;
   talkOnly: boolean;
   /** Made by "Continue from here as a new version" (takeover `knowing`): both stay, no archive prompt (2.7). */
   deliberate: boolean;
-}
-export interface TailInfo {
-  /** The takeover (or losing host entry) the tail hangs on. */
-  entry: string;
-  /** The device that wrote the takeover (or losing claim) the tail hangs on, and which kind of entry it is. */
-  by: string;
-  kind: 'claim' | 'takeover';
-  /** Whose lines they are (device hex), or null when the takeover named no parent. */
-  owner: string | null;
-  /** True: the owner's own losing host entry (role `self`); false: lines beyond a takeover point (role `parent`). */
-  loser: boolean;
-  /** The entry is on the winning lineage of its version (the host entry or one of its ancestors). A takeover that is not never moved the chat, so no "continued on X" is shown for it. */
-  onLineage: boolean;
-  /** none: nothing to keep. waiting: the owner has not said yet. unfinished: only an unfinished reply (set aside). version: a finished reply, kept as a version. removed-with-version: the chat was deleted. */
-  fate: 'none' | 'waiting' | 'unfinished' | 'version' | 'removed-with-version';
-  version: string | null;
-  release: string | null;
 }
 export interface Decision {
   chat: string;
@@ -101,7 +80,6 @@ export interface Decision {
   versions: Record<string, VersionInfo>;
   /** Every root names its version for ever: SHA-256(chat, "v", root) -> the version that root belongs to now (rule 8). */
   aliases: Record<string, string>;
-  tails: TailInfo[];
   /** Host entries: `host` = winning, `loser` = absorbed by a copy it is a prefix of (or an identical, higher-ranked one). */
   status: Record<string, 'host' | 'loser'>;
   entryVersion: Record<string, string>;
@@ -255,9 +233,11 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     }
   };
 
-  // THE ORDER RULE (move rebuild step 5): for lines that split from the same entry (they share a root), the one holding a person's "Continue here" that the other
-  // lacks wins, at any length. A move (`chip`) never counts. "Holds a set of Continue-heres that strictly contains the other's" and nothing looser: a strict
-  // superset cannot go round in a circle, so every device reaches the same winner. The rule only picks which line is the chat; it drops nothing.
+  // THE ORDER RULE. A line holding a person's "Continue here" that the other lacks is the chat, at any length, in two cases:
+  //  * the two split from the same entry (they share a root) and it holds a strict superset of the other's presses;
+  //  * the other holds NO press at all, wherever it starts: what the app writes by itself (a claim, a move's or hand-over's entry on top of one) never
+  //    outranks a person. WHY not limited to a shared root: a claim names no parent, so every new one starts a root of its own.
+  // A move (`chip`) is not a press. Strict supersets cannot go round in a circle, so every device reaches the same winner. Nothing is dropped.
   const contMemo = new Map<string, Set<string>>();
   const continuesOf = (e: ParsedEntry): Set<string> => {
     let out = contMemo.get(e.idHex);
@@ -269,7 +249,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
   };
   const strictlyMore = (x: Set<string>, y: Set<string>): boolean => x.size > y.size && [...y].every((i) => x.has(i));
   const sharesRoot = (x: ParsedEntry, y: ParsedEntry): boolean => { const r = new Set(lineOf(x).roots); return lineOf(y).roots.some((i) => r.has(i)); };
-  const beats = (x: ParsedEntry, y: ParsedEntry): boolean => x !== y && strictlyMore(continuesOf(x), continuesOf(y)) && sharesRoot(x, y);
+  const beats = (x: ParsedEntry, y: ParsedEntry): boolean => x !== y && strictlyMore(continuesOf(x), continuesOf(y)) && (continuesOf(y).size === 0 || sharesRoot(x, y));
 
   type Resolved = { none: true } | { pending: true; M: ParsedEntry[]; lastKnown: string | null } | { clusters: Cluster[]; M: ParsedEntry[]; compare: string[]; passedOver: Set<Cluster> };
   const resolveHs = (Hs: ParsedEntry[]): Resolved => {
@@ -299,8 +279,12 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     // judged by counted lines too (a copy with extra invisible bookkeeping lines is not longer, it is the same chat; design 5.4 rule 5). Raw relations keep the raw order.
     const key = (e: ParsedEntry, combine: boolean): [number, number] => { if (combine) return [0, (combineOf(e) as { head: { lines: number } }).head.lines]; const h = headOf(e); return [h.segment, h.lines]; };
     const lt = (x: [number, number], y: [number, number]): boolean => x[0] < y[0] || (x[0] === y[0] && x[1] < y[1]);
-    const rank = (e: ParsedEntry): [number, string] => [e.body?.kind === 'claim' && e.body.ranHere !== null ? 0 : 1, e.idHex];
-    const better = (y: ParsedEntry, x: ParsedEntry): boolean => { const a = rank(y); const b = rank(x); return a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]); };
+    // WHY a claim that had seen another ranks after it: the first computer keeps the chat unless the joining one had it open and the first did not,
+    // so a claim arriving late never takes a chat over by the luck of its id
+    const joined = (e: ParsedEntry): number => (cv.some((o) => o !== e && o.body?.kind === 'claim' && before(o.idHex, e.idHex)) ? 1 : 0);
+    // (and a person's move or "Continue here" outranks any claim, which is the app's own note)
+    const rank = (e: ParsedEntry): [number, number, string] => [e.body?.kind === 'takeover' ? 0 : e.body?.kind === 'claim' && e.body.ranHere !== null ? 1 : 2, joined(e), e.idHex];
+    const better = (y: ParsedEntry, x: ParsedEntry): boolean => { const a = rank(y); const b = rank(x); return a[0] !== b[0] ? a[0] < b[0] : a[1] !== b[1] ? a[1] < b[1] : a[2] < b[2]; };
     const dom = (y: ParsedEntry, x: ParsedEntry): boolean => {
       // a line never takes in one that beats it, however much longer it is: the person said to carry on from the other
       if (y === x || beats(x, y)) return false;
@@ -328,7 +312,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     assignKeys(clusters);
     // The order rule over whole clusters (a cluster has every Continue-here of the lines it took in); a cluster that another beats is never the chat.
     const contOf = (cl: Cluster): Set<string> => new Set(cl.entries.flatMap((e) => [...continuesOf(e)]));
-    const passedOver = new Set(clusters.filter((x) => clusters.some((y) => strictlyMore(contOf(y), contOf(x)) && y.roots.some((r) => x.roots.includes(r)))));
+    const passedOver = new Set(clusters.filter((x) => clusters.some((y) => strictlyMore(contOf(y), contOf(x)) && (contOf(x).size === 0 || y.roots.some((r) => x.roots.includes(r))))));
     clusters.sort((a, b) => Number(passedOver.has(a)) - Number(passedOver.has(b)) || cmp(a.minRoot, b.minRoot) || cmp(a.minBranch, b.minBranch) || cmp(a.host.idHex, b.host.idHex));
     return { clusters, M, compare: [...compare].sort(), passedOver };
   };
@@ -393,7 +377,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
 
   // ---- attributes of a version ----
   // WHICH version(s) a `deleted` / `talk-only` / `restored` entry is about (review F2b). Never "main, whatever is main now":
-  //  * an explicit version id names that version (its `stableId`, an alias, or a tail id); one that does not resolve applies to nothing;
+  //  * an explicit version id names that version (its `stableId` or an alias); one that does not resolve applies to nothing;
   //  * no version (null) means the versions holding the host entries this entry's author had SEEN: the host entries in its own causal past that nothing
   //    else in that past names as parent (its tips), each mapped to the cluster that holds it (or, if that tip was extended since, every cluster descended
   //    from it). Those entries are fixed for ever, so the answer cannot drift as the log grows;
@@ -435,7 +419,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
   const verMemo = new Map<string, string[]>();
   const verSet = (e: ParsedEntry): string[] => {
     const b = e.body; let res: string[];
-    // WHY an explicit version is not memoised: a tail version is created while tails are computed, and a delete naming it is asked about earlier than that.
+    // WHY an explicit version is not memoised: it is cheap, and it follows `versions` and `aliases` as they stand.
     if ((b?.kind === 'deleted' || b?.kind === 'talk-only') && b.version !== null) { const x = b.version === chat || versions[b.version] ? b.version : aliases[b.version]; return x ? [x] : []; }
     const hit = verMemo.get(e.idHex); if (hit) return hit;
     // not memoised either: it follows the delete it names, which can name a version that does not exist yet
@@ -457,67 +441,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     return ds.some((d) => !undone.has(d.idHex));
   };
 
-  // ---- Rule 10: tails and who owes them ----
-  const tails: TailInfo[] = [];
-  const lineage = new Set<string>(); // host entries on the winning lineage of their version (filled below, before any tail is read)
-  const releasedAll = cv.filter((e) => e.body?.kind === 'released');
-  const addTail = (E: ParsedEntry, owner: string | null, isLoser: boolean): void => {
-    const ver = entryVersion[E.idHex] ?? chat;
-    // Rule 10c: `role` tells apart the two tails one device can owe for one takeover.
-    const role = isLoser ? 'self' : 'parent';
-    // Rule 10: keyed by (takeover, owner, role); another device may speak for an owner that is removed.
-    const rs = releasedAll.filter((r) => { const b = r.body as ReleasedBody; return b.takeover === E.idHex && b.role === role && b.owner === owner && (dev(r) === owner || (owner !== null && roster.isRemoved(owner))); });
-    let fate: TailInfo['fate']; let tv: string | null = null; let rel: ParsedEntry | null = null;
-    if (!rs.length) fate = (E.body?.kind === 'takeover' && E.body.reason === 'chip' && !isLoser) ? 'none' : 'waiting';
-    else {
-      // Of several valid releases for one key the longest tail wins, ties by lower id.
-      rs.sort((a, b) => (b.body as ReleasedBody).tailLines - (a.body as ReleasedBody).tailLines || cmp(a.idHex, b.idHex));
-      rel = rs[0]; const rb = rel.body as ReleasedBody;
-      fate = rb.tailLines === 0 ? 'none' : rb.lastReplyEndInTail === null ? 'unfinished' : 'version';
-      // Classification fails toward KEEPING (5.4 "Retention of tails"): if any valid release for this key says a reply finished, the tail is a version even when
-      // a longer release for the same key says no reply finished (the two disagree; a finished reply is never thrown away).
-      const finished = rs.filter((r) => { const b = r.body as ReleasedBody; return b.tailLines > 0 && b.lastReplyEndInTail !== null; });
-      if (fate === 'unfinished' && finished.length) { rel = finished.sort((a, b) => ((b.body as ReleasedBody).lastReplyEndInTail as number) - ((a.body as ReleasedBody).lastReplyEndInTail as number) || cmp(a.idHex, b.idHex))[0]; fate = 'version'; }
-    }
-    if (deletedOf(ver)) { if (fate !== 'none') fate = 'removed-with-version'; }
-    else if (fate === 'version' && rel) {
-      // A tail with a finished reply becomes a second version (never thrown away).
-      tv = tailVersionId(chat, E.idHex);
-      const prior = versions[tv];
-      versions[tv] = Object.assign(prior ?? ({} as VersionInfo), { id: tv, host: null, hostEntry: null, pending: false, deleted: false, talkOnly: false, deliberate: E.body?.kind === 'takeover' && E.body.knowing, tail: true, rel: rel.idHex, roots: [E.idHex], from: ver,
-        // WHY 0 for a takeover naming several lines: the one it did not carry on from may differ from the start, so its second version is the whole line
-        atLines: !isLoser && parentsOf(E).length > 1 ? 0 : headOf(E).lines, upTo: (rel.body as ReleasedBody).lastReplyEndInTail });
-    }
-    tails.push({ entry: E.idHex, onLineage: lineage.has(E.idHex), by: hostDev(E), kind: E.body?.kind === 'takeover' ? 'takeover' : 'claim', owner, loser: isLoser, fate, version: tv, release: rel ? rel.idHex : null });
-  };
-  // Rule 10a: a host entry owes a release when it is NOT on the winning lineage of its version, even if it was never a frontier loser. Per author
-  // only the latest such entry owes.
-  const loserSet = new Set(relVoid.keys());
-  {
-    const byId = new Map(hostEntries.map((h) => [h.idHex, h]));
-    for (const [id, st] of Object.entries(status)) if (st === 'host') { const st2: Array<ParsedEntry | undefined> = [byId.get(id)]; while (st2.length) { const x = st2.pop(); if (!x || lineage.has(x.idHex)) continue; lineage.add(x.idHex); for (const p of parentsOf(x)) st2.push(byId.get(p)); } }
-    const pendingV = new Set(Object.entries(versions).filter(([, v]) => v.pending).map(([k]) => k));
-    const off = hostEntries.filter((h) => !lineage.has(h.idHex) && !pendingV.has(entryVersion[h.idHex]));
-    const byAuthor = new Map<string, ParsedEntry[]>();
-    for (const h of off) { const a = hostDev(h); (byAuthor.get(a) ?? byAuthor.set(a, []).get(a)!).push(h); }
-    for (const es of byAuthor.values()) { const l = latest(es); if (l) loserSet.add(l.idHex); }
-  }
-  for (const E of hostEntries) {
-    // An absorbed entry the winner itself descends from (through another device's takeover) owes no `self` tail: the lines it wrote are the winner's
-    // own chain, and what lies past each takeover point is already owed as a `parent` tail (independent review D9).
-    const absorbedBy = relVoid.get(E.idHex); const winner = absorbedBy === undefined ? undefined : all.get(absorbedBy);
-    const winnerDescends = winner !== undefined && hostAncestors(winner.idHex).has(E.idHex);
-    if (loserSet.has(E.idHex) && !winnerDescends) addTail(E, hostDev(E), true);
-    // A takeover that itself LOST still ended its parent's hosting at its point: the parent's author still owes the tail beyond that point.
-    if (E.body?.kind === 'takeover') {
-      const ps = parentsOf(E);
-      if (!ps.length) addTail(E, null, false);
-      for (const pid of ps) { const P = all.get(pid); addTail(E, P && isHost(P) ? hostDev(P) : null, false); }
-    }
-  }
-  tails.sort((a, b) => cmp(a.entry, b.entry) || cmp(String(a.owner), String(b.owner)) || cmp(String(a.loser), String(b.loser)));
-
-  // ---- per-version attributes, once every version (tails included) exists ----
+  // ---- per-version attributes ----
   for (const v of Object.keys(versions)) {
     const tk = latest(lab<ParsedEntry>(v, 'talk-only'));
     versions[v].talkOnly = tk ? (tk.body as TalkOnlyBody).on : false;
@@ -525,7 +449,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     if (deliberateOf.has(v)) versions[v].deliberate = true;
   }
   // An older host entry that several versions continue from reads as belonging to a deleted one if any of them is deleted, so a delete never seems to have
-  // un-covered a line it covered while the chat was still one line (the version of such an entry is a label for display; tails keep the first owner).
+  // un-covered a line it covered while the chat was still one line (the version of such an entry is a label for display).
   for (const [h, owners] of sharedOwners) entryVersion[h] = owners.find((x) => versions[x]?.deleted) ?? owners[0];
 
   // Rule 14: `format` is the highest of all valid values; `bound` the latest.
@@ -534,7 +458,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
 
   // Round 15, C-10: a delete does not reach a version its author never saw; that version stays live and is labelled.
   const anyDeleted = Object.values(versions).some((v) => v.deleted);
-  const leftLive = anyDeleted ? Object.keys(versions).filter((k) => !versions[k].deleted && !versions[k].tail).sort() : [];
+  const leftLive = anyDeleted ? Object.keys(versions).filter((k) => !versions[k].deleted).sort() : [];
 
   const members: Record<string, 'member' | 'removed'> = {};
   for (const d of roster.devices().sort()) members[d] = roster.isRemoved(d) ? 'removed' : 'member';
@@ -548,10 +472,10 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
   const mainV = versions[chat];
   const rowHost = mainV.host === 'pending' ? mainV.lastKnownHost ?? null : mainV.host ?? (mainV.hostRemoved ?? null);
   control.host = rowHost; control.hostEntry = mainV.hostEntry;
-  control.hostConflict = mainV.pending || Object.values(versions).filter((v) => !v.tail).length > 1;
+  control.hostConflict = mainV.pending || Object.values(versions).length > 1;
 
   const out: Decision = {
-    chat, main: chat, versions, aliases, tails, status, entryVersion, relVoid: Object.fromEntries(relVoid), members, parked, takeover: anyPending ? 'pending' : anyTakeover ? 'settled' : 'none',
+    chat, main: chat, versions, aliases, status, entryVersion, relVoid: Object.fromEntries(relVoid), members, parked, takeover: anyPending ? 'pending' : anyTakeover ? 'settled' : 'none',
     minAppVersion: fm.length ? Math.max(...fm) : null, runtimeSessionId: bound ? (bound.body as BoundBody).runtimeSessionId : null, leftLive, control,
   };
   Object.defineProperty(out, 'isReady', { value: (id: string) => ready.has(id), enumerable: false });

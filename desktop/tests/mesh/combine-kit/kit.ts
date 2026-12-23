@@ -47,7 +47,6 @@ export class SimDev {
       claim: async (chat: string, a: { head: { segment: number; lines: number; hash: string }; ranHere?: boolean; combine?: { rule: number; lines: number; hash: string } }) =>
         me.write(chat, { kind: 'claim', host: me.id.deviceId, ranHere: a.ranHere ? me.id.deviceId : null, head: a.head, ...(a.combine ? { combine: a.combine } : {}) }),
       relation: async (chat: string, a: { a: string; b: string; prefix: boolean; basis?: 'combine' }) => me.write(chat, { kind: 'relation', ...a }),
-      released: async (chat: string, a: Record<string, unknown>) => me.write(chat, { kind: 'released', ...a } as NewEntry),
       takeover: async (chat: string, a: Record<string, unknown>) => me.write(chat, { kind: 'takeover', to: me.id.deviceId, ...a } as NewEntry),
       deleted: async (chat: string, v?: string | null) => me.write(chat, { kind: 'deleted', version: v }),
       restored: async (chat: string, d: string) => me.write(chat, { kind: 'restored', deleted: d }),
@@ -116,13 +115,15 @@ export class SimNet {
 
 /** The one unacceptable outcome, from one viewer's point of view: a copy the viewer holds that is NOT listed, yet holds a counted line that no listed copy holds.
  *  Returns the hidden-only lines (as hex keys) and, separately, hidden-only lines that the deny-list says do not count. */
+/** WHY exempt: a program writes its title line again as it closes, and a move must not leave a "second version" holding nothing else (the title itself travels in the control log). */
+const titleLine = (l: Uint8Array): boolean => Buffer.from(l).toString('utf8').startsWith('{"type":"custom-title"');
 export async function hiddenOnly(v: SimDev): Promise<{ counted: string[]; denied: string[]; listedWires: string[] }> {
   const rows = await v.list();
   const listed = new Set<string>(rows.flatMap((r: { versions: Array<{ version: string }> }) => r.versions.map((x) => x.version)));
   const have = new Map<string, Held>([...v.held.values()].map((h) => [wireOf(h.writer, h.gen).toString('hex'), h]));
   const shown = new Set<string>(); for (const w of listed) for (const l of have.get(w)?.lines ?? []) shown.add(bytesKey(l));
   const counted: string[] = []; const denied: string[] = [];
-  for (const [w, h] of have) if (!listed.has(w)) for (const l of h.lines) if (!shown.has(bytesKey(l))) (countsForCombine(l) ? counted : denied).push(bytesKey(l));
+  for (const [w, h] of have) if (!listed.has(w)) for (const l of h.lines) if (!shown.has(bytesKey(l))) (countsForCombine(l) && !titleLine(l) ? counted : denied).push(bytesKey(l));
   return { counted: [...new Set(counted)], denied: [...new Set(denied)], listedWires: [...listed] };
 }
 export { Log as EntryLog };

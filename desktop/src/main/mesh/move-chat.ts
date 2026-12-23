@@ -106,7 +106,7 @@ export type MoveOutcome =
 /** What the target's own device is asked to do. Both throw nothing: they answer by name. */
 export interface MoveTargetPort {
   /** Run this device's own take-over of the chat. `ok` also when the chat is ALREADY this device's (a repeat after a restart). Answers a named refusal otherwise. Nothing is left half done when it refuses. */
-  takeOver(chat: string, final?: FinalCopy): Promise<{ ok: true } | { ok: false; reason: MoveRefusal }>;
+  takeOver(chat: string, final?: FinalCopy, neverStarted?: boolean): Promise<{ ok: true } | { ok: false; reason: MoveRefusal }>;
   /** Is that device connected right now? */
   online?(deviceHex: string): Promise<boolean>;
   /** This device's own final transcript of a chat it runs (its newest version, the lines it holds and the chain value at that count), after anything written to the chat's file was copied into the store. Null: none to name. */
@@ -256,7 +256,7 @@ export class ChatMover {
   private async takeBack(chat: string, lease: string | undefined): Promise<void> {
     // without that entry here a take-back would read "already mine" and write nothing; the log then decides, and the chat opens on the device it names
     if (!(await this.heard(chat, lease))) return;
-    try { const r = await this.#o.port.takeOver(chat); if (!r.ok) this.#o.log?.('move-take-back-failed', { reason: r.reason }); } catch { this.#o.log?.('move-take-back-failed'); /* benign: the chat stays the other device's by the log and opens there */ }
+    try { const r = await this.#o.port.takeOver(chat, undefined, true); if (!r.ok) this.#o.log?.('move-take-back-failed', { reason: r.reason }); } catch { this.#o.log?.('move-take-back-failed'); /* benign: the chat stays the other device's by the log and opens there */ }
   }
 
   /** The first half of any hand-over of a chat TO `taker` (hex; this device for "Continue here"): the device the chat runs on now stops taking new messages FIRST, and only then is it asked whether a reply is running (so a reply cannot
@@ -502,7 +502,10 @@ export class ChatMover {
       this.#committing = ask.id;
       let r = await port.takeOver(ask.chat, finParse(ask.fin));
       // WHY the log is read again before "ok": two moves of one chat can both write a take-over entry, and the log alone picks the winner. A device whose entry lost must not tell its asker "moved".
-      if (r.ok && (await port.hostNow(ask.chat)) !== this.#o.self) r = { ok: false, reason: 'stale' };
+      // WHY waited out: 'pending' is not yet decided, not lost. Answering "not moved" then was false once it settled here.
+      let at = r.ok ? await port.hostNow(ask.chat) : null;
+      for (let waited = 0; at === 'pending' && waited < NEWS_WAIT_MS; waited += NEWS_STEP_MS) { await new Promise<void>((done) => { this.#o.setTimeout(done, NEWS_STEP_MS); }); at = await port.hostNow(ask.chat); }
+      if (r.ok && at !== this.#o.self && at !== 'pending') r = { ok: false, reason: 'stale' };
       // WHY the chat is started AFTER the answer is decided but before it is sent: the person's next message from the asking device must find a chat that runs.
       // WHY a failed start is not "yes" (and is not remembered, so asking again tries again): the chat is this device's by the control log but runs nowhere. The entry is named so the asker can take it back.
       if (r.ok && !this.#heldClosed.has(ask.ref) && !(await this.started(ask.chat, prov, picked))) {

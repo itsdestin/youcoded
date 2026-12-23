@@ -41,20 +41,15 @@ describe('hiding needs content held here', () => {
     expect((await hiddenOnly(A)).counted).toEqual([]);
   });
 
-  it('N2 the host\'s copy is rolled back below what it absorbed: the absorbed copy is LISTED again, and the host says what it holds now', async () => {
+  it('N2 the host\'s copy is rolled back below what it absorbed: the absorbed copy is LISTED again', async () => {
     const n = new SimNet(2); const [A, B] = n.devs;
     A.setOwn([u1, a1, u2, a2]); B.setOwn([u1, a1, u2]);
     await claimNow(A, true); n.syncAll(); await n.dutiesAll();
     A.own!.lines.splice(1); A.restart();
-    const claimsBefore = [...A.entries.values()].filter((e) => e.body?.kind === 'claim' && e.entry.device.equals(A.id.deviceId)).length;
     n.syncAll();                                                         // B's replica of A is the shorter copy now
     B.held.set(`${A.idx}:0`, { writer: A.idx, gen: 0, lines: [...A.own!.lines] });
     expect((await listedWriters(B)).includes(B.hex)).toBe(true);        // listed before anyone writes anything
     expect((await hiddenOnly(B)).counted).toEqual([]);
-    await A.duties();
-    const claimsAfter = [...A.entries.values()].filter((e) => e.body?.kind === 'claim' && e.entry.device.equals(A.id.deviceId)).length;
-    expect(claimsAfter).toBe(claimsBefore + 1);                          // the fresh, shorter claim (secondary: other devices' hints stay current)
-    await A.duties(); expect([...A.entries.values()].filter((e) => e.body?.kind === 'claim' && e.entry.device.equals(A.id.deviceId))).toHaveLength(claimsAfter);   // once
     n.syncEntries(A, B); await n.dutiesAll();
     for (const d of n.devs) expect((await hiddenOnly(d)).counted).toEqual([]);
   });
