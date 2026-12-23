@@ -1,4 +1,5 @@
 // The media runner (card 267 task 4): reserve, card, paid call, save, settle — with fake providers and no network.
+import { localDay } from '../src/main/media/format';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'fs';
 import * as os from 'os';
@@ -919,4 +920,9 @@ describe('the spending limit holds across closing and reopening the app', () => 
     await answer('decline'); await again;
     expect(providers.google.makePicture).not.toHaveBeenCalled();
   });
+});
+
+it('a made file is dated by this computer\'s day, not the day in London', () => {
+  expect(localDay(new Date(2026, 11, 13, 23, 30))).toBe('2026-12-13');
+  expect(localDay(new Date(2026, 0, 3, 0, 30))).toBe('2026-01-03');
 });

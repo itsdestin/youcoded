@@ -15,7 +15,7 @@ import { shortMakerName } from '../../shared/media-names';
 import { MediaAbortError, MediaProviderError, MediaKeyError } from './errors';
 import { DEFAULT_MAKER_ID, DEFAULT_SOUND_MAKER_ID, clampDuration, estimate, estimateSound, estimateVideo, getMaker, getSoundMaker, getVideoMaker, listMakers, listSoundMakers, listVideoMakers, makerIds, soundMakerIds, videoMakerIds, type Maker, type OrModel, type SoundMaker, type VideoMaker } from './catalog';
 import { choosePayingRow } from './account';
-import { formatUsd } from './format';
+import { formatUsd, localDay } from './format';
 import { readImageInfo } from './image-size';
 import type { PictureAspect, PictureRequest, PictureResult, SoundRequest, SoundResult, VideoJob, VideoProvider, VideoStartRequest } from './types';
 import type { MediaJobs } from './jobs';
@@ -292,7 +292,7 @@ export class MediaRunner {
     const svc = offer.maker.service;
     const row = {
       id: mediaId, chargeId, account: offer.row.id, estimate: offer.est.usd, chatKey, provider: (svc === 'google' ? 'google' : 'openrouter') as VideoProvider, jobId: '', model: offer.maker.model,
-      durationSec: offer.durationSec!, dir, stem: `${now.toISOString().slice(0, 10)} ${shortWords(args.prompt, 'video')}`, maker: offer.maker.label, service: svc, startedAt: now.getTime(),
+      durationSec: offer.durationSec!, dir, stem: `${localDay(now)} ${shortWords(args.prompt, 'video')}`, maker: offer.maker.label, service: svc, startedAt: now.getTime(),
     };
     // A row with no job id before the POST: if the app dies mid-call the next one still shows "may have been charged".
     try { await this.d.jobs.reserve(row); }
@@ -519,7 +519,7 @@ export class MediaRunner {
     // A chat in the home folder must not fill it.
     const dir = path.resolve(req.cwd) === home ? path.join(home, 'Pictures', 'YouCoded') : path.join(path.resolve(req.cwd), 'Generated Media');
     await fs.mkdir(dir, { recursive: true });
-    const stem = `${now.toISOString().slice(0, 10)} ${stemWords}`;
+    const stem = `${localDay(now)} ${stemWords}`;
     let name = '', file = '';
     for (let n = 1; n < 1000; n++) {
       name = `${stem}${n === 1 ? '' : ` (${n})`}.${ext}`;
