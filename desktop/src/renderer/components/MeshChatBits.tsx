@@ -56,6 +56,17 @@ export function resumeRoute(f: MeshChatFact | undefined): MeshResumeRoute {
 }
 
 /**
+ * What the preview says where the conversation would be, for a chat with nothing on this device to read.
+ * WHY the offline line for a chat that cannot move yet (Antigravity): "Resume this chat to read it" would be untrue while its device is off, since Resume can only say it is offline.
+ */
+export function meshPreviewWords(f: MeshChatFact): string {
+  if (f.contents === 'arriving') return 'You can read this chat once it arrives.';
+  if (f.contents === 'away') return "This chat isn't on this device yet.";
+  if (!f.isThisDevice && !f.deviceOnline && !canMove(f.runtime)) return watchWords.storedOffline(f.deviceName);
+  return 'Resume this chat to read it.';
+}
+
+/**
  * What the Resume screen does with the answer of `mesh.openChat` for a chat that runs on another device.
  * WHY a function: in "Welcome back" the single row's Resume used to call onClose() on success, which in that mode removes nothing, so the click looked dead
  * (the chat opened behind the panel). The bulk Resume marks its rows as launched; the single row must do exactly the same. In the normal Resume list the

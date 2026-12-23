@@ -44,7 +44,7 @@ import { reportContinueFailure } from './mesh/continue-failure';
 import { ProjectName } from './ProjectName';
 import { SignInHere } from './mesh/MoveChat';
 import { onWanted, takeWanted } from './mesh/resume-elsewhere';
-import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, type MeshPrompt } from './MeshChatBits';
+import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, meshPreviewWords, type MeshPrompt } from './MeshChatBits';
 import { reportFailure } from '../utils/report-failure';
 import { confirmStarted } from './mesh/confirm-started';
 import { usePreviewPanes } from './resume-browser/use-preview-panes';
@@ -1848,7 +1848,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                       // "Resume session" for a chat held by another device hit the message and did nothing. The message is only words; clicks must reach the button under it.
                       <div className="absolute inset-0 flex items-center justify-center px-8 pointer-events-none">
                         <ScreenMark name="chat/resume/preview" />
-                        <EmptyState message={s.mesh.contents === 'arriving' ? 'You can read this chat once it arrives.' : s.mesh.contents === 'away' ? "This chat isn't on this device yet." : 'Resume this chat to read it.'} />
+                        <EmptyState message={meshPreviewWords(s.mesh)} />
                       </div>
                     )}
                     {/* The header is the list's card drawn again, floating so older messages pass under it.
