@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ContextFile, ContextScope } from '../../../shared/project-context-types';
 import { ProjectDetailOverlay } from './ProjectDetailOverlay';
 import { useUnsavedGuard } from '../artifact-views/UnsavedChangesDialog';
+import { holdUnsavedEditor } from '../../state/unsaved-editors';
 import { DiskConflictNotice } from '../artifact-views/DiskConflictNotice';
 import MarkdownContent from '../MarkdownContent';
 import {
@@ -177,7 +178,17 @@ export function ContextEditorOverlay({ project, file, onClose, startEditing = fa
     },
     cancelEdit: handleCancelEdit,
   };
-  const { guard, dialog: unsavedDialog } = useUnsavedGuard(guardRef, file.absolutePath.split(/[\\/]/).pop() || file.label, true);
+  const fileName = file.absolutePath.split(/[\\/]/).pop() || file.label;
+  const { guard, dialog: unsavedDialog } = useUnsavedGuard(guardRef, fileName, true);
+
+  // The guard above covers moving around the app; a quit, window close or reload needs these, as in the file viewer.
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', handler);
+    const release = holdUnsavedEditor({ name: fileName, discard: () => guardRef.current.cancelEdit() });
+    return () => { window.removeEventListener('beforeunload', handler); release(); };
+  }, [dirty, fileName]);
   const close = () => guard(onClose);
 
   const handleReveal = () => {
