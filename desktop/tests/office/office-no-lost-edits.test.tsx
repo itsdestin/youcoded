@@ -543,7 +543,7 @@ describe('the kept, hidden Office view', () => {
     rerender(host(false));
     act(() => closeDoc(FILE.path));
     send({ yc: 'rpc', id: 2, cmd: 'save_file', args: { data: '' } });
-    expect(await screen.findByText("An Office document couldn't be saved.")).toBeInTheDocument();
+    expect(await screen.findByText("Office couldn't save plan.docx.")).toBeInTheDocument();
     expect(officeDocFor(FILE.path)).toMatchObject({ closing: false });
   });
 });

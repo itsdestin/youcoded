@@ -17,7 +17,7 @@ export function OfficeAlerts({ onReview }: { onReview: (path: string) => void })
     if (!closeFailed) return;
     const path = closeFailed;
     clearCloseFailed();
-    announce("An Office document couldn't be saved.", { action: { label: 'Open Office', onClick: () => onReview(path) }, untilClosed: true, tone: 'error' });
+    announce(`Office couldn't save ${path.split(/[\\/]/).pop()}.`, { action: { label: 'Open Office', onClick: () => onReview(path) }, untilClosed: true, tone: 'error' });
   }, [closeFailed, onReview]);
   return (
     <>

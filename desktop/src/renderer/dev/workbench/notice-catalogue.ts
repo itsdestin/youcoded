@@ -558,7 +558,7 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
  },
  {
   "id": "office-save-failed",
-  "text": "An Office document couldn't be saved.",
+  "text": "Office couldn't save Budget.xlsx.",
   "button": "Open Office",
   "untilClosed": true
  },
