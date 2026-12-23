@@ -1616,10 +1616,11 @@ export class MeshService {
     };
     const start = async (chat: string, from: string, wish: MoveWish): Promise<PortAnswer> => {
       await chosen(chat, wish);
-      const go = (): Promise<boolean> => this.startChatHere(chat, wish.talk ? { talkOnly: true, filesOn: this.deviceName(from) } : undefined);
+      let thrown: string | undefined;
+      const go = (): Promise<boolean> => this.startChatHere(chat, wish.talk ? { talkOnly: true, filesOn: this.deviceName(from) } : undefined).catch((e: unknown) => { thrown = e instanceof Error ? e.message : String(e); return false; });
       // WHY one second try and no more: what may pass by itself does; `ensureRunning` runs one start per chat at a time
       const ok = await go() || await go();
-      return ok ? { ok: true } : { ok: false, reason: 'cannot-start', detail: moveHost()?.startFailure?.(chat) ?? 'No session appeared on this device in time.' };
+      return ok ? { ok: true } : { ok: false, reason: 'cannot-start', detail: moveHost()?.startFailure?.(chat) ?? thrown ?? 'No session appeared on this device in time.' };
     };
     const refusalOf = (e: unknown): MoveRefusal => { const m = e instanceof Error ? e.message : ''; return m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : m.startsWith('claude-missing') ? 'claude-missing' : m.startsWith('signed-out') ? 'signed-out' : 'error'; };
     return {
