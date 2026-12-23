@@ -25,8 +25,10 @@ export function LimitResumeRow({ sessionId, visible }: { sessionId: string; visi
   // The countdown only has minutes, and only a chat on screen needs it redrawn.
   useEffect(() => {
     if (!visible || !phase || phase === 'missed') return;
-    const timer = setInterval(() => setMinute((n) => n + 1), 15_000);
-    return () => clearInterval(timer);
+    const redraw = () => { if (!document.hidden) setMinute((n) => n + 1); };
+    const timer = setInterval(redraw, 15_000);
+    document.addEventListener('visibilitychange', redraw); // back after hours: the number is right at once
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', redraw); };
   }, [visible, phase]);
 
   const act = (action: LimitResumeAction) => {
