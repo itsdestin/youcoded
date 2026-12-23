@@ -289,6 +289,9 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#grant-curl-redirect', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-grant-curl-redirect', latency: '150' }, open: ['Always allow'] },
   { ...chat('chat#grant-curl-redirect-site', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-grant-curl-redirect', latency: '150' }, open: ['Always allow', 'Always allow downloads from example.com only'] },
   ...['chain', 'chain-risky'].map((g) => ({ ...chat(`chat#grant-${g}`, 'view', 'approval'), session: 'wb-2', params: { seed: `bubbles-grant-${g}`, latency: '150' }, open: ['Always allow', 'Each part on its own'] })),
+  // A delete waiting for a Yes: the command and the warning are on the closed card.
+  { ...chat('chat#delete-ask', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-delete-ask', latency: '150' } },
+  { ...chat('chat#delete-ask-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-delete-ask', latency: '150' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat#edit-ask', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' } },
   { ...chat('chat#edit-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' }, open: ['Always allow', 'Files in src/components'] },
   { ...chat('chat#admin-approval', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' } },

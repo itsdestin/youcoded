@@ -1374,7 +1374,7 @@
     "usePhoneAbout": 1
   },
   "renderer/components/use-remote-access.tsx": {
-    "useRemoteAccess": 3
+    "useRemoteAccess": 2
   },
   "renderer/dev/workbench/CompareView.tsx": {
     "writePicks": 1
