@@ -25,6 +25,8 @@ import { showRoutineToast } from '../../state/floating-notices';
 import { announce, announceFailed } from '../../utils/announce';
 import { takeOpenRouterKeyRequest } from '../../openrouter-key-request';
 import { OPEN_TERMINAL_VIEW_EVENT } from '../../utils/open-terminal-view';
+import { SPECIALIST_SETTINGS_EVENT } from '../SpecialistModelUnavailable';
+import { takeOtherAgentsRequest } from '../linked-agents-nav';
 import type { SessionChatState } from '../../state/chat-types';
 import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
 import { withReason } from '../../utils/ipc-error';
@@ -158,6 +160,12 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     window.addEventListener('youcoded:open-model-providers', openProviders);
     return () => window.removeEventListener('youcoded:open-model-providers', openProviders);
   }, [openProviders]);
+  // A hire card's "Choose specialist models" and the model list's "Set up": Settings is the main window's.
+  useEffect(() => {
+    const open = () => { void window.claude.buddy?.openMain?.({ show: takeOtherAgentsRequest() ? 'agents' : 'specialists' }); };
+    window.addEventListener(SPECIALIST_SETTINGS_EVENT, open);
+    return () => window.removeEventListener(SPECIALIST_SETTINGS_EVENT, open);
+  }, []);
   // A card's "Open terminal view": there is no terminal here, so the main window opens it.
   useEffect(() => {
     const open = () => { void window.claude.buddy?.openMain?.({ show: 'terminal' }); };

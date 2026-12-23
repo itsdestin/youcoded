@@ -405,6 +405,12 @@ export function loadClaudeCodeDefinition(
   return { ok: true, value: { definition, warnings, fullDescription } };
 }
 
+/** The starter file as shipped (with or without the retired `stepCap` line) is documentation, not a helper the
+ *  person made: the roster neither lists nor offers it until it is edited. */
+export function isUntouchedStarter(raw: string): boolean {
+  return raw.replace(/\r\n?/g, '\n').replace(/^stepCap: 25\n/m, '') === STARTER_FILE_CONTENTS;
+}
+
 // --- Starter file ---
 // Written when the personal folder is first created. A working example with no
 // warnings, and the docs for every field (frontmatter has no comment syntax).

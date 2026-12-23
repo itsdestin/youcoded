@@ -73,6 +73,7 @@ const SAVE_AS_START_MS = 5_000;
 const SAVE_AS_END_MS = 2_000;
 /** The longest a Save As dialog may keep "not modified" from dropping changes. */
 const SAVE_AS_MAX_MS = 10 * 60_000;
+const UPDATED_OUTSIDE = 'Updated: this file was changed outside Office.';
 /** A restore landed while this editor still held unsaved typing (see onDocumentReplaced below). */
 const REPLACED_WHILE_EDITING = 'This file was restored while you had unsaved changes here. Save a copy to keep them.';
 /** The editor replayed changes a crash (or a window closed before its save) kept from it. */
@@ -520,6 +521,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     // Nothing here is unsaved, so its journal must not come back as "unsaved changes" over the new file.
     void officeBridge()?.invoke(token, 'recovery_discard', {}).catch((cause: unknown) => reportFailure({ what: 'clear the recovery copy', cause, where: 'EditorFrame.outsideChange', show: 'log-only' }));
     reopen();
+    // After reopen, which resets the strip: the words on screen changed, so say so.
+    markNote(file.path, UPDATED_OUTSIDE, { stay: true });
   };
   useEffect(() => {
     if (phase !== 'open' || !opened || !outsideWaitingRef.current) return;
@@ -755,6 +758,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         s.dirty = true;
         // Typing again: any Save As is over, and "not modified" is the editor's own again.
         s.saveAsUntil = 0;
+        // Their own typing now: the news that it was reloaded has been seen.
+        if (saveStateFor(file.path).note === UPDATED_OUTSIDE) clearNote(file.path);
         // The editor re-marks "modified" after its own failed save; counting that as typing
         // would retry a read-only file every 3 s. While failed, only Retry or a flush tries.
         if (!s.failed) {

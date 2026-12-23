@@ -1437,9 +1437,6 @@
   "renderer/hooks/useSessionTasks.ts": {
     "writeInactive": 1
   },
-  "renderer/hooks/useSpecialists.ts": {
-    "useDelegatedModels": 1
-  },
   "renderer/hooks/useVoiceInput.ts": {
     "useVoiceInput": 3,
     "undoHostStart": 1
