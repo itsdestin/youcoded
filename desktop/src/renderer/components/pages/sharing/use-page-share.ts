@@ -74,7 +74,7 @@ export function openAddress(url: string): void {
   if (sh?.openExternal) void sh.openExternal(url); else openTab(url);
 }
 
-type SaveResult = { ok: true } | { ok: false; cancelled?: boolean; message: string };
+type SaveResult = { ok: true; fileName: string } | { ok: false; cancelled?: boolean; message: string };
 
 /** "Save as a file": prepare a copy, then save it. The computer's own window asks where (its Save window); a phone's browser gets
  *  the bytes and downloads them. WHY discard in the end: a prepared copy is held in main until it is used or thrown away. */
@@ -86,7 +86,7 @@ export async function saveAsFile(pageId: string, includeEntries = false): Promis
     if (!p.ok) return { ok: false, message: p.message };
     try {
       const s = await b.saveFile(p.prepId, includeEntries);
-      if (s.ok) return { ok: true };
+      if (s.ok) return { ok: true, fileName: s.fileName };
       if (s.code === 'CANCELLED') return { ok: false, cancelled: true, message: s.message };
       if (s.code !== 'USE_PACKAGE_BYTES') return { ok: false, message: s.message };
       const bytes = await b.packageBytes(p.prepId);
@@ -95,7 +95,7 @@ export async function saveAsFile(pageId: string, includeEntries = false): Promis
       const url = URL.createObjectURL(new Blob([arr]));
       const a = document.createElement('a'); a.href = url; a.download = bytes.fileName; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      return { ok: true };
+      return { ok: true, fileName: bytes.fileName };
     } finally { void b.discard(p.prepId); }
   } catch {
     return { ok: false, message: 'Could not save the file. Try again.' };
