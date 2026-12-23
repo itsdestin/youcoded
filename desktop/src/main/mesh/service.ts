@@ -1468,8 +1468,8 @@ export class MeshService {
   private directNeedsAsk(): boolean { return (this.o.platform === 'win32' || this.o.platform === 'darwin') && !this.#directAsk; }
   /** Listen and announce? WHY not with only one device in the set: there is nobody to connect to, and someone who never pairs gets no open port and no firewall question. */
   private directWanted(): boolean { return this.#directChosen !== false && !this.directNeedsAsk() && this.roster.activeDevices().length > 1; }
-  /** Same-wifi setting: `enabled` is the saved choice, `available` is whether this build runs the path at all (direct/index.ts), `needsAsk` is true while Windows or macOS still waits for the person to answer the network-access window (nothing listens until then). */
-  directSetting(): { enabled: boolean; available: boolean; needsAsk?: true } { return { enabled: this.#directChosen !== false, available: this.#direct !== null, ...(this.directNeedsAsk() ? { needsAsk: true as const } : {}) }; }
+  /** Same-wifi setting: `enabled` is the saved choice, `available` is whether this build runs the path at all (direct/index.ts), `needsAsk` is true while Windows or macOS still waits for the person to answer the network-access window (nothing listens until then), and only once there is another device to find. */
+  directSetting(): { enabled: boolean; available: boolean; needsAsk?: true } { return { enabled: this.#directChosen !== false, available: this.#direct !== null, ...(this.directNeedsAsk() && this.roster.activeDevices().length > 1 ? { needsAsk: true as const } : {}) }; }
   directAskShown(): boolean { return this.#directAsk; }
   /** The window was answered (or not): remembered. Answered starts listening and discovery now when the setting is on; no restart. */
   async setDirectAskShown(shown: boolean): Promise<boolean> {

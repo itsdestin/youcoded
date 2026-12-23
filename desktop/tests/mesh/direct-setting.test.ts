@@ -21,6 +21,14 @@ async function pairOf(A: Awaited<ReturnType<typeof W.boot>>): Promise<void> {
 }
 
 describe('same-wifi setting', () => {
+  it('the network window is not asked for until there is a second device', async () => {
+    W = serviceWorld(['A', 'B'], { direct: true });
+    const A = await W.boot('A', { platform: 'darwin' }); await A.svc.createSet();
+    expect(A.svc.directSetting().needsAsk).toBeUndefined();
+    const B = await W.boot('B'); await W.pair('A', 'B');
+    await W.until(() => A.svc.directSetting().needsAsk === true, 'asked once paired', 60_000);
+    expect(B.svc.directSetting().needsAsk).toBeUndefined();   // (linux never asks)
+  }, 120_000);
   it('a device with no other device listens and announces nothing', async () => {
     const { c, d } = counting();
     W = serviceWorld(['A'], { direct: true });

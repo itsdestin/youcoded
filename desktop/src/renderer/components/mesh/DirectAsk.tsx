@@ -1,4 +1,4 @@
-// DirectAsk.tsx — the same-wifi network window, shown on its own the first time the engine says it is waiting for it (design-2 S-5; `direct.needsAsk`, Windows and Mac only).
+// DirectAsk.tsx — the same-wifi network window, shown on its own the first time the engine says it is waiting for it (once there is a second device) (design-2 S-5; `direct.needsAsk`, Windows and Mac only).
 // WHY: the setting starts ON, but nothing may listen on the network before the person has been told why their computer is about to ask. Continue lets listening start; Cancel also switches the setting OFF
 // (the switch in Devices can turn it on later, and shows this window again). Closing with the X answers nothing, so it is asked again at the next start.
 // WHY once per app start (a module flag): never over whatever the person is doing every time Devices is checked.
@@ -15,11 +15,17 @@ export function forgetDirectAsk(): void { askedThisStart = false; }
 export function DirectAsk() {
   const [open, setOpen] = useState(false);
   useEffect(() => {
-    if (askedThisStart) return undefined;
+    const mesh = window.claude?.mesh;
     let live = true;
-    void window.claude?.mesh?.state?.().then((s) => { if (live && s?.on && s.direct?.needsAsk && !askedThisStart) { askedThisStart = true; setOpen(true); } },
-      (cause) => console.warn("[mesh] couldn't check the same-wifi window:", cause instanceof Error ? cause.message : cause));
-    return () => { live = false; };
+    const check = (): void => {
+      if (askedThisStart) return;
+      void mesh?.state?.().then((s) => { if (live && s?.on && s.direct?.needsAsk && !askedThisStart) { askedThisStart = true; setOpen(true); } },
+        (cause) => console.warn("[mesh] couldn't check the same-wifi window:", cause instanceof Error ? cause.message : cause));
+    };
+    check();
+    // WHY asked again at each change: the engine waits for the answer only once there is a second device, so the window appears right after pairing
+    const off = mesh?.onNoticesChanged?.(check);
+    return () => { live = false; off?.(); };
   }, []);
   const answer = (keepOn: boolean) => {
     setOpen(false);
