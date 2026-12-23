@@ -108,6 +108,24 @@ describe('what a project file may not pull in', () => {
     expect(skipped(await prepareProjectInstructions(work, 20_000))).toEqual([['credentials', 'outside']]);
   });
 
+  it('does not read a code alias like @/components/Button.tsx as a refused file', async () => {
+    write(work, 'CLAUDE.md', 'Buttons come from @/components/Button.tsx');
+    expect(skipped(await prepareProjectInstructions(work, 20_000))).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('a dotfiles home reached through a link never counts as the project', async () => {
+    const link = path.join(tmp, 'home-link');
+    fs.symlinkSync(home, link);
+    process.env.HOME = link; process.env.USERPROFILE = link;
+    fs.mkdirSync(path.join(home, '.git'));
+    fs.rmSync(path.join(work, '.git'), { recursive: true });
+    write(home, 'private-notes.md', 'PRIVATE NOTES');
+    write(work, 'CLAUDE.md', 'x @../private-notes.md');
+    const files = await prepareProjectInstructions(work, 20_000);
+    expect(sent(files)).not.toContain('PRIVATE NOTES');
+    expect(skipped(files)).toEqual([['private-notes.md', 'outside']]);
+  });
+
   it('allows a file elsewhere in the same git project', async () => {
     write(work, 'packages/app/CLAUDE.md', 'app @../../docs/shared.md');
     write(work, 'docs/shared.md', 'SHARED DOC');

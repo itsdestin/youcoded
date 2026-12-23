@@ -239,7 +239,7 @@ describe('Read: image delivery', () => {
   // Card #368: the person is told the one button that fixes it, when there is one.
   it.each([
     [{ state: 'available', bytes: 931_000_000 }, '"Add vision (0.9 GB)"'],
-    [{ state: 'ready', bytes: 1 }, 'added after this chat started'],
+    [{ state: 'ready', bytes: 1 }, 'was started without vision'],
     [{ state: 'none', bytes: null }, 'no vision file was found'],
   ] as const)('says what a local model with vision %o can do about a picture', async (vision, words) => {
     const p = path.join(dir, 'shot4.png');

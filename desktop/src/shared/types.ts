@@ -605,7 +605,6 @@ export interface SessionContext {
   droppedMcpServers?: string[] | null;
 
   // ── Antigravity only (assembledBy 'antigravity'). All optional: older records and the other engines never carry them. ──
-
   /** What the engine itself reported: effort, mode, plan name and its own version, each in its own words. */
   engineFacts?: { effort?: string; mode?: string; plan?: string; version?: string };
   /** Offered commands no scanned folder explains. No claim of origin. */

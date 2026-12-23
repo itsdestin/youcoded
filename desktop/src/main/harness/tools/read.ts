@@ -15,8 +15,6 @@ import { formatBytes, formatMbWhole } from '../../../shared/format-bytes';
 
 const BINARY_SNIFF_BYTES = 8000;
 
-// Read runs in the Electron MAIN process: an unbounded readFileSync can OOM the whole app.
-// Refuse before reading.
 /** Why a local model was not shown a picture, and the one thing that fixes it (card #368). The settings row
  *  offers "Add vision (size)" only when the file is published and missing, so only then is it named. */
 async function localVisionWhy(ctx: ToolContext): Promise<string> {
@@ -26,11 +24,13 @@ async function localVisionWhy(ctx: ToolContext): Promise<string> {
     const size = vision.bytes ? ` (${formatGb(vision.bytes)})` : '';
     return `this local model's vision file has not been added. The user can add it in Assistant settings → Local models with the "Add vision${size}" button on this model, then start a new chat.`;
   }
-  if (vision?.state === 'ready') return 'vision was added after this chat started. The user can start a new chat to use it.';
+  if (vision?.state === 'ready') return 'this chat was started without vision, though the model\u2019s vision file is there now. The user can start a new chat to use it.';
   if (vision?.state === 'none') return 'this local model reads text only: no vision file was found for it. The user can switch to a model that sees images.';
   return `vision is not set up for this local model. The user can check Assistant settings → Local models ("Add vision" on the model, where offered).`;
 }
 
+// Read runs in the Electron MAIN process: an unbounded readFileSync can OOM the whole app.
+// Refuse before reading.
 export const MAX_READ_BYTES = 50 * 1024 * 1024; // 50 MB
 /** Cap on the numbered text one Read returns, before the context-window scale. */
 const MAX_CHARS = 50_000;

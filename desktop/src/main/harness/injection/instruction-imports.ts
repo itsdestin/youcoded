@@ -66,12 +66,14 @@ function inside(file: string, root: string): boolean {
 /** The git project holding `dir`, unless that is the home folder or above it (a dotfiles repo would
  *  otherwise make everything you own part of every project under it). */
 async function projectRoot(dir: string): Promise<string | null> {
-  const home = path.resolve(os.homedir());
-  for (let at = path.resolve(dir); at !== home && !inside(home, at); at = path.dirname(at)) {
+  const home = await realpathOr(path.resolve(os.homedir()));
+  for (let at = path.resolve(dir); ; at = path.dirname(at)) {
+    // Compared resolved: a home folder reached through a link must still stop the walk.
+    const real = await realpathOr(at);
+    if (real === home || inside(home, real)) return null;
     if (await fs.access(path.join(at, '.git')).then(() => true, () => false)) return at;
-    if (path.dirname(at) === at) break;
+    if (path.dirname(at) === at) return null;
   }
-  return null;
 }
 
 /** Where a project's instructions file may import from: the chat's folder, its own, and its git project.
@@ -123,8 +125,9 @@ async function look(raw: string, from: string, opts: ImportOptions, depth: numbe
   }
   const shown = resolve(trimmed);
   const outside = !opts.trusted && !opts.roots.some((root) => inside(shown, root));
-  // Only what was clearly meant as a file is reported: "@types/node", "@/lib/utils" and "@someone" are words.
-  const meant = /\.(md|mdc|markdown|txt)$/i.test(trimmed) || (outside && (/^(~\/|\.\.\/)/.test(trimmed) || (path.isAbsolute(trimmed) && path.extname(trimmed) !== '')));
+  // Only what was clearly meant as a file is reported: "@types/node", "@/components/Button.tsx" and "@someone" are words.
+  const meant = /\.(md|mdc|markdown|txt)$/i.test(trimmed)
+    || (outside && (/^(~\/|\.\.\/)/.test(trimmed) || (inside(shown, home) && path.isAbsolute(trimmed) && path.extname(trimmed) !== '')));
   return meant ? { file: shown, reason: outside ? 'outside' : 'missing' } : null;
 }
 
