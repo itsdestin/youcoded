@@ -53,7 +53,7 @@ export function ChatNoticeBubble({ tone, line, buttons, details, footer }: {
       </div>
       {details && (
         <FoldRow title="Details" flush>
-          <p className="text-2xs text-fg-2 font-mono break-all select-text">{details}</p>
+          <p className="text-2xs text-fg-2 font-mono whitespace-pre-wrap break-all select-text">{details}</p>
         </FoldRow>
       )}
       {details && row}
