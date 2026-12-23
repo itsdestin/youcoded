@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { claudeEngine, claudeToolsFor, RUN_SETTINGS, type ClaudeProcess } from '../src/main/automations/claude-engine';
+import { claudeEngine, claudeToolsFor, RUN_SETTINGS, windowsArgs, type ClaudeProcess } from '../src/main/automations/claude-engine';
 import type { EngineRun } from '../src/main/automations/automation-runner';
 import type { StoredAutomation } from '../src/main/automations/automation-store';
 
@@ -225,5 +225,39 @@ describe('claude engine', () => {
     f.close();
     await handle.done;
     expect(spent).toEqual([15, 15]);
+  });
+});
+
+describe('claude engine after Stop', () => {
+  // On Windows the kill reaches only the shell around `claude`, which can go on asking.
+  it('refuses every step, even one the automation always allows', async () => {
+    const f = fakeClaude();
+    const handle = engineWith(f)(runOf(job()));
+    handle.done.catch(() => {});
+    await started(f);
+    handle.stop();
+    f.print(ask('q1', 'Read', { file_path: path.join(tmpdir(), 'yc-claude-engine-folder', 'a.txt') }));
+    await expect.poll(() => answerTo(f, 'q1')).toBeTruthy();
+    expect(answerTo(f, 'q1')).toMatchObject({ behavior: 'deny' });
+  });
+
+  it('a write to a program that has just ended cannot take the app down', async () => {
+    const f = fakeClaude();
+    const stdin = Object.assign(new EventEmitter(), { write: () => true, end: () => {} });
+    const spawnClaude = (args: string[], opts: { cwd: string }) => Object.assign(f.spawnClaude(args, opts), { stdin });
+    const handle = engineWith({ ...f, spawnClaude })(runOf(job()));
+    handle.done.catch(() => {});
+    await expect.poll(() => f.seen.args).toBeTruthy();
+    // An 'error' event nobody listens for is thrown, which in the app is an uncaught exception.
+    expect(() => stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))).not.toThrow();
+    f.close();
+  });
+});
+
+describe('claude engine on Windows', () => {
+  it('quotes each argument, and refuses one that would break out of the quotes', () => {
+    expect(windowsArgs(['--add-dir', 'C:\\a & b'])).toEqual(['"--add-dir"', '"C:\\a & b"']);
+    expect(() => windowsArgs(['x" & echo "'])).toThrow();
+    expect(windowsArgs(['C:\\'])).toEqual(['"C:\\\\"']);
   });
 });

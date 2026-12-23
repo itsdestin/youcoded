@@ -43,6 +43,23 @@ describe('an automation run asking before each step', () => {
     expect((await decide('Read', path.join(home, 'Downloads', 'shortcut', 'tax.pdf'))).action).toBe('deny');
   });
 
+  it('a link to a file that does not exist yet is judged by where it leads', async (ctx) => {
+    try { symlinkSync(path.join(home, 'Secret', 'new.txt'), path.join(home, 'Downloads', 'later.txt')); }
+    catch { ctx.skip(); return; }
+    const decide = decideWith([tool({ kind: 'folder', exact: '~/Downloads', change: true })]);
+    expect((await decide('Write', path.join(home, 'Downloads', 'later.txt'))).action).toBe('deny');
+  });
+
+  it('follows a relative dangling link from where its folder really is', async (ctx) => {
+    try {
+      mkdirSync(path.join(home, 'Secret', 'deep'), { recursive: true });
+      symlinkSync(path.join(home, 'Secret', 'deep'), path.join(home, 'Downloads', 'in'));
+      symlinkSync('../new.txt', path.join(home, 'Secret', 'deep', 'later.txt'));
+    } catch { ctx.skip(); return; }
+    const decide = decideWith([tool({ kind: 'folder', exact: '~/Downloads', change: true })]);
+    expect((await decide('Write', path.join(home, 'Downloads', 'in', 'later.txt'))).action).toBe('deny');
+  });
+
   it('always lets the run use its own work folder, by a path written from inside it', async () => {
     const decide = decideWith([]);
     expect((await decide('Write', 'notes.md')).action).toBe('allow');

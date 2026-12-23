@@ -38,6 +38,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { siteKeyFor } from '../../shared/site-key';
+import { killTree } from '../agy/kill-tree';
 import { confirmStartOver, resumeMessage, type EngineHandle, type EngineRun, type RunEngine } from './automation-runner';
 import { automationProjectDir, claudeSessionFile, parseRunNote, READ_ONLY_TOOLS, removeClaudeSession, savedClaudeRun, type RunNote } from './automation-sessions';
 import { buildJobDecide } from './job-decide';
@@ -48,7 +49,7 @@ import { PAGES_MCP_SERVER_ID, PAGES_ROOTS_ENV } from '../claude-code-pages-mcp';
 
 /** The part of a child process this engine uses (so a test can stand in for `claude`). */
 export interface ClaudeProcess {
-  stdin: { write(text: string): unknown; end(): unknown };
+  stdin: { write(text: string): unknown; end(): unknown; on?(event: 'error', fn: (err: Error) => void): unknown };
   stdout: { on(event: 'data', fn: (chunk: Buffer | string) => void): unknown };
   stderr: { on(event: 'data', fn: (chunk: Buffer | string) => void): unknown };
   on(event: 'close', fn: (code: number | null) => void): unknown;
@@ -135,10 +136,18 @@ function defaultSpawn(args: string[], opts: { cwd: string }): ClaudeProcess {
   delete env.CLAUDECODE; delete env.CLAUDE_CODE_ENTRYPOINT;
   // WHY shell on Windows: there `claude` is a .cmd shim, which only a shell can start.
   if (process.platform !== 'win32') return spawn('claude', args, { cwd: opts.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] }) as unknown as ClaudeProcess;
-  // WHY each argument is quoted here: through a shell, a folder name with a space or an `&` would otherwise
-  // be split or read as a second command. (Not verified on a Windows machine.)
-  const quoted = args.map((a) => `"${a.replace(/"/g, '\\"')}"`);
-  return spawn('claude', quoted, { cwd: opts.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: true }) as unknown as ClaudeProcess;
+  const child = spawn('claude', windowsArgs(args), { cwd: opts.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: true });
+  // WHY the whole tree: kill() would end only the shell, and `claude` under it would carry on.
+  return { stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, on: child.on.bind(child), kill: () => killTree(child) } as unknown as ClaudeProcess;
+}
+
+/** WHY each argument is quoted: through a shell, a folder name with a space or an `&` would otherwise be split or
+ *  read as a second command. A quotation mark would end the quoting, and no Windows file name has one, so it is
+ *  refused. (Not verified on a Windows machine.) */
+export function windowsArgs(args: string[]): string[] {
+  if (args.some((a) => a.includes('"'))) throw new Error('A folder or model name in this automation has a quotation mark in it.');
+  // WHY the doubling: a backslash just before the closing quote (the folder `C:\`) would swallow that quote.
+  return args.map((a) => `"${a.replace(/\\+$/, '$&$&')}"`);
 }
 
 /** How many times a run is picked up after the app closed before it is given up on. */
@@ -271,12 +280,18 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
       const attempt = (argv: string[], text: string): Promise<{ result?: { ok: boolean; text: string }; progressed: boolean; errors: string; code: number | null }> => {
         const child = spawnClaude(argv, { cwd: workDir });
         proc = child;
+        // WHY: a write to a program that has just ended raises 'error' on the pipe; unheard, that is an uncaught
+        // exception in the app. The run's end is reported by 'close'.
+        child.stdin.on?.('error', () => {});
 
         const decide = buildJobDecide({ rules: run.current, workDir, home });
         /** Requests Claude Code took back before they were answered: a late answer to one is not sent. */
         const cancelled = new Set<string>();
         const reply = (requestId: string, response: Record<string, unknown>): void => {
           if (cancelled.has(requestId)) return;
+          // WHY: a stopped run does nothing more, however the automation's list reads (the program may outlive the
+          // kill for a moment, and on Windows did).
+          if (stopped && response.behavior === 'allow') response = { behavior: 'deny', message: 'This run has been stopped.' };
           try { child.stdin.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } })}\n`); }
           catch { /* benign: the process ended while the person was deciding */ }
         };
@@ -363,7 +378,10 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
           await confirmStartOver(run);
           if (stopped) throw new Error('stopped');
           startedOver = true;
-          ended = await attemptOrClean(await freshSession(), firstMessage(run.instruction, run.eventData));
+          const fresh = await freshSession();
+          // Stopped while the new session was being set up: there was no program yet for stop() to end.
+          if (stopped) { await removeSession(); throw new Error('stopped'); }
+          ended = await attemptOrClean(fresh, firstMessage(run.instruction, run.eventData));
         } else {
           for (const wait of deps.retryDelaysMs ?? [5_000, 30_000]) {
             if (stopped || deps.isQuitting?.() === true) break;

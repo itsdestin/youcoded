@@ -9,7 +9,7 @@ import { withGitInstalled } from './git-on-demand';
 import { pluginInstallDir } from './claude-code-registry';
 import { folderHash, keepCopy, readGitHead } from './plugin-files';
 import { copyAsOwnPlugin } from './plugin-own';
-import { abilityList, hasUpdate, type ItemUpdate } from '../shared/update-available';
+import { abilityList, hasUpdate, UPDATE_FIRST_MESSAGE, type ItemUpdate } from '../shared/update-available';
 import type { SkillUpdateResult } from '../shared/skills-types';
 import { PluginOffSwitch, BLOCKED_MESSAGE, turnedOffDir, detachPluginExtras } from './plugin-blocklist';
 import { reconcileHooks } from './hook-reconciler';
@@ -179,6 +179,9 @@ export class LocalSkillProvider {
     if (have && !have.parts) return { status: 'already_installed', via: 'YouCoded' };
     if (have) {
       // Adding a part refetches the plugin; a changed folder is kept as a copy by that same path.
+      // That is also an update, so new abilities are never accepted here: only the Update button asks about them.
+      const entry = (await this.fetchIndex()).find((e) => e.id === id);
+      if (entry && hasUpdate(entry, have) && (await this.needsOk(id, entry))?.abilities) return { status: 'failed', error: UPDATE_FIRST_MESSAGE };
       const r = await this.update(id, true, part === '*' ? '*' : [part]);
       return r.ok ? { status: 'installed', type: 'plugin', ...(r.keptCopy ? { keptCopy: r.keptCopy } : {}) } : { status: 'failed', error: r.error ?? 'Install failed' };
     }

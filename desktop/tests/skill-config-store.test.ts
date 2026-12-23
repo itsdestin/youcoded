@@ -154,6 +154,13 @@ describe('SkillConfigStore load failures', () => {
 });
 
 describe('saving quick chips over a settings file that cannot be read', () => {
+  it('a list of your own fails the same way', async () => {
+    const p = path.join(tmpHome, '.claude', 'youcoded-skills.json');
+    fs.mkdirSync(p, { recursive: true });
+    const { SkillConfigStore } = await import('../src/main/skill-config-store');
+    expect(() => new SkillConfigStore().setList('Mine', ['a'])).toThrow(/could not be read/);
+    fs.rmdirSync(p);
+  });
   it('fails instead of looking saved', async () => {
     // A folder where the file should be: reading it fails, and nothing may be written over it.
     const p = path.join(tmpHome, '.claude', 'youcoded-skills.json');
