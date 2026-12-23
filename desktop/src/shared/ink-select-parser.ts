@@ -666,6 +666,27 @@ function extractTitle(
 }
 
 /**
+ * The body rows, trimmed, with Claude Code's quoted block (rows starting "│ ", how 2.1.353+ draws a long folder path)
+ * joined back into one. A row as wide as the block was cut mid-word; otherwise it broke at a space, or before a slash.
+ */
+function joinQuotedRuns(lines: string[], from: number, to: number): string[] {
+  const rows: string[] = [];
+  // The block is drawn inside the dialog's rule, four columns narrower than it.
+  const rule = Math.max(0, ...lines.slice(0, to).map((l) => stripAnsi(l).trim()).filter((l) => /^─+$/.test(l)).map((l) => l.length));
+  const width = rule > 4 ? rule - 4 : Infinity;
+  let prevQuoted: string | null = null;
+  for (let i = from; i < to; i++) {
+    const clean = stripAnsi(lines[i]).trim();
+    const quoted = clean.startsWith('│ ') && !clean.endsWith('│') ? clean.slice(2) : null;
+    if (quoted === null) rows.push(clean);
+    else if (prevQuoted === null) rows.push(quoted);
+    else rows[rows.length - 1] += (prevQuoted.length >= width || /^[\\/]/.test(quoted) ? '' : ' ') + quoted;
+    prevQuoted = quoted;
+  }
+  return rows;
+}
+
+/**
  * Descriptive text between the box's top edge (`bodyStart`) and the first option. The bound is load-bearing: walking past
  * box borders puts the replayed transcript into the description.
  */
@@ -682,13 +703,14 @@ function extractDescription(
   let prev = '';
   let inPath = false;
 
-  for (let i = bodyStart; i < firstOptionLine; i++) {
-    const clean = stripAnsi(lines[i]).trim();
+  const body = joinQuotedRuns(lines, bodyStart, firstOptionLine);
+  for (const clean of body) {
     if (!clean) { if (descLines.length) breakNext = true; continue; }
     // Skip side borders and short decorative runs inside the box
     if (/^[─┌┐└┘│╭╮╯╰┬┴├┤┼╔╗╚╝║═━]+$/.test(clean)) continue;
     // Skip the line that became the title (avoid duplication)
-    if (clean.replace(/[:?]$/, '').trim() === title.replace(/[:?]$/, '').trim()) continue;
+    // Any capitals: CC writes "Trust this folder?" under the app's title "Trust This Folder?".
+    if (clean.replace(/[:?]$/, '').trim().toLowerCase() === title.replace(/[:?]$/, '').trim().toLowerCase()) continue;
     // Skip footer instructions (e.g., "Enter to confirm - Esc to cancel")
     if (/enter to confirm/i.test(clean)) continue;
     const isPathStart = /^(\/|~\/|[A-Za-z]:\\)/.test(clean);
