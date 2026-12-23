@@ -273,6 +273,30 @@ export class MeshDevicesUi {
     return facts.map((f) => { const placed = svc.placedSessionOf(f.chatId); const withPlaced = placed && placed !== f.sessionId ? { ...f, placedAs: placed } : f; const left = hide.get(f.chatId) ?? []; const withLeft = left.length > 0 ? { ...withPlaced, leftovers: left } : withPlaced; return f.isThisDevice && !svc.hasChatFile(f.chatId) ? { ...withLeft, noFileHere: true as const } : withLeft; });
   }
   /**
+   * Which stored copy of a chat the Resume preview (and the phone's previous chats) should read, when not this device's own file.
+   * Null = the file: the Mesh does not know the chat, or it runs here and has one. A chat that runs elsewhere is read from the Mesh even
+   * when a file of it is here, since that file is from before it moved away. `waiting` = not all here yet: never show part as the whole.
+   * `copy` names one version (a second version's read-only screen will need that); it must be a copy of this chat.
+   */
+  /** Lines [from, to) of one stored copy, for that preview. */
+  readonly copyLines = (version: string, from: number, to: number): Promise<Buffer[]> => this.#svc.chatLines(version, from, to);
+  async previewSource(kind: MeshChatKind, conversationId: string, hasFile: boolean, copy?: string): Promise<{ version: string; lines: number; project: string | null } | { waiting: 'arriving' | 'away' } | null> {
+    const svc = this.#svc;
+    if (!svc.inSet()) return null;
+    const chat = this.chatKeyFor(kind, conversationId);
+    const row = (await svc.chats(chat)).find((r) => r.chatId === chat);
+    if (!row) return null;
+    const self = svc.status().deviceId;
+    if (copy === undefined && hasFile && row.hostDevice === self) return null;
+    const version = copy !== undefined ? row.versions.find((v) => v.version === copy)
+      : row.versions.find((v) => v.version === row.mainVersion) ?? row.versions.find((v) => v.writer === row.hostDevice) ?? row.versions[0];
+    const fact = chatFacts([{ ...row, deleted: false }], { self, online: new Set(await svc.devicesOnline()), names: new Map() })[0];
+    if (copy === undefined && fact && fact.contents !== 'here') return { waiting: fact.contents };
+    // no lines of it here: nothing to read from the Mesh (a file, if there is one, is what there is)
+    if (!version || version.state === 'not-copied-yet' || version.lines === 0) return null;
+    return { version: version.version, lines: version.lines, project: row.project ? await svc.localProjectFolder(row.project) : null };
+  }
+  /**
    * Show a chat that runs on another device that is ON, in the window that asked (the app then selects it, like any chat it is told about). Named failure otherwise.
    * WHY it asks the facts again: the list may be minutes old; a chat whose device went off meanwhile must not be watched (the person is shown the offline popup instead, `device-offline`).
    */

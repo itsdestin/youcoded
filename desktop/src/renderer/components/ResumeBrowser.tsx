@@ -212,9 +212,9 @@ interface PastSession {
   mesh?: import('../../shared/mesh-devices-types').MeshChatFact;
 }
 
-/** A chat with nothing to read in the list's preview: its contents are not here yet, or only the mesh holds it (no transcript file on this device). */
-const meshNoPreview = (s: { mesh?: { contents: string; transcriptHere?: boolean } } | null | undefined): boolean =>
-  !!s?.mesh && (s.mesh.contents !== 'here' || s.mesh.transcriptHere === false);
+/** A chat with nothing to read in the list's preview: its contents are not all here yet. */
+const meshNoPreview = (s: { mesh?: { contents: string } } | null | undefined): boolean =>
+  !!s?.mesh && s.mesh.contents !== 'here';
 
 interface Props {
   open: boolean;
@@ -1842,7 +1842,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               }`}>
                 {s && (
                   <>
-                    {/* Mesh (chats-3 D-1/D-2): nothing to read on this device yet, said with the app's own empty state, no loose text. The sentences for "arriving" and "not here" are the ones in the drawings he answered; the third (the chat is held by the mesh with no transcript file here) is awaiting his confirmation. */}
+                    {/* Mesh (chats-3 D-1/D-2): a chat that is not all here yet, said with the app's own empty state (the sentences in the drawings he answered). Every other chat is read, from the Mesh when there is no file here. */}
                     {meshNoPreview(s) && s.mesh && (
                       // WHY pointer-events-none: this message box fills the whole sheet and sat ON TOP of the action card below the conversation (Model, Skip permissions, "Resume session"), so a click on
                       // "Resume session" for a chat held by another device hit the message and did nothing. The message is only words; clicks must reach the button under it.

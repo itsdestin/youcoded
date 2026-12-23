@@ -80,12 +80,12 @@ export interface ChatReadDeps { /** The control log through the host-change rule
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
 /** Every chat this device holds or has been told of, newest use first. */
-export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
+export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow[]> {
   const names = new Map(d.roster.activeDevices().map((x) => [toHex(x.deviceId), x.name]));
   const byChat = new Map<string, Array<{ announced: number; token: string | null; v: ChatVersionRow; runtime: MeshChatKind; title: string | null; cwd: string | null; model: string | null; lastMs: number | null; lineMs: number | null; /** the store id and raw head hash of the copy known here (null: not set up here yet); evicted = its line bodies are not on this device */ held: { local: Buffer; hash: string } | null }>>();
   for (const wire of d.rep.versions()) {
     const desc = d.rep.describe(wire);
-    if (!desc) continue;
+    if (!desc || (only !== undefined && desc.chatId !== only)) continue;   // (`only`: one chat's row, without reading every chat's summary)
     const writer = toHex(desc.writer);
     const base = { version: toHex(wire), writer, writerName: names.get(writer) ?? null, mine: desc.writer.equals(d.self) };
     let row: ChatVersionRow; let meta = { title: null as string | null, cwd: null as string | null, model: null as string | null, lastMs: null as number | null, lineMs: null as number | null };
@@ -113,7 +113,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
   // WHY the union with the control log's chats: a chat this device only knows from control entries (all of them parked, say a takeover by a device that was never
   // introduced) holds no copy here yet, but it must still be listed: nothing known to a device is ever absent from the list.
   const chatIds = new Set<string>(byChat.keys());
-  if (d.control) for (const c of await d.control.chats()) chatIds.add(c);
+  if (d.control) for (const c of await d.control.chats()) if (only === undefined || c === only) chatIds.add(c);
   for (const chatId of chatIds) {
     let list = byChat.get(chatId) ?? [];
     // hidden copy -> the listed copy that was shown to hold all of it (see `mainCopy` below)
