@@ -138,7 +138,7 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
   // A lone finished step keeps its short summary; running or refused, and inside the opened list, it says what it is.
   const refused = notRun === 'refused';
   const working = runIcon === 'spinner' || (runIcon === null && tool.status === 'running');
-  const ownWords = inGroup || isCommand(tool);
+  const ownWords = inGroup || ((working || refused || notRun === 'checked') && isCommand(tool));
   const step = inGroup && !isCompactSkill;
   const mark = working || !step || nestedAsk ? null : stepGlyph(tool);
 
@@ -180,7 +180,7 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
         )
       )}
       {runIcon === null && tool.status === 'failed' && (
-        notRun ? <StoppedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" /> : <><FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />{!ownWords && <span className="sr-only">Failed</span>}</>
+        notRun ? <StoppedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" /> : <><FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" /><span className="sr-only">Failed</span></>
       )}
       </>}
       {!step && <span aria-hidden="true" className="w-px h-3.5 bg-edge shrink-0" />}
@@ -197,8 +197,8 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
         : notRun === 'checked' ? <Pill tone="danger">Blocked</Pill>
         : notRun ? <Pill>Stopped</Pill>
         : (runIcon === 'stopped' || runIcon === 'ended') && endedTag(ccBg) ? <Pill>{capitalize(endedTag(ccBg))}</Pill>
-        : ownWords && (runIcon === 'fail' || (runIcon === null && tool.status === 'failed')) ? <Pill tone="danger">Failed</Pill>
-        : (step || working || ownWords) && !tool.preparing ? <StepEnd tool={tool} working={working} /> : null}
+        : step && (runIcon === 'fail' || (runIcon === null && tool.status === 'failed')) ? <Pill tone="danger">Failed</Pill>
+        : (step || working) && !tool.preparing ? <StepEnd tool={tool} working={working} /> : null}
       {!staticHeader && (
         <span data-testid="tool-card-chevron" className="shrink-0 inline-flex">
           <ChevronIcon className="w-3.5 h-3.5 text-fg-muted" expanded={expanded} />
@@ -208,7 +208,7 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
   );
 
   return (
-    <div className={step ? 'step-box' : `${cardBorder} rounded-lg overflow-hidden ${expanded && !staticHeader ? 'step-open' : ''}`} data-tool-use-id={tool.toolUseId}>
+    <div className={step ? 'step-box' : `${cardBorder} rounded-lg overflow-hidden`} data-tool-use-id={tool.toolUseId}>
       {/* Header */}
       {staticHeader ? (
         <div className={isCompactSkill ? headerClass : step ? 'step-head select-none' : 'w-full flex items-center gap-1.5 px-3 py-1.5 text-left select-none'}>{headerContent}</div>
@@ -241,7 +241,7 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
           Skill cards never render a body (the only response is the redundant
           "Launching skill: X" line). */}
       {!staticHeader && expanded && (
-        <div data-testid="tool-card-body">
+        <div data-testid="tool-card-body" className={step ? undefined : 'step-held'}>
           <ToolBody tool={tool} sessionId={sessionId} />
         </div>
       )}

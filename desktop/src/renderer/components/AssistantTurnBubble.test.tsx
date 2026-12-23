@@ -126,7 +126,7 @@ describe('AssistantTurnBubble — Skill extraction', () => {
     const { container } = renderTurn({ turn, toolGroups, toolCalls });
 
     const html = container.innerHTML;
-    const bashIdx = html.indexOf('data-tool-use-id="b1"');
+    const bashIdx = html.indexOf('git status');
     // Skill label is "Invoked skill: <bare-name>" — namespace is stripped.
     const skillIdx = html.indexOf('Invoked skill: brainstorming');
     expect(bashIdx).toBeGreaterThanOrEqual(0);
@@ -163,7 +163,8 @@ describe('AssistantTurnBubble — Skill extraction', () => {
     const { container } = renderTurn({ turn, toolGroups, toolCalls });
     const html = container.innerHTML;
     const stackedIdx = html.indexOf('Invoked 2 skills: one and two');
-    const bashIdx = html.indexOf('data-tool-use-id="b1"');
+    // 'ls -la /tmp' is distinctive — won't false-match on 'TooLs' etc.
+    const bashIdx = html.indexOf('ls -la /tmp');
     expect(bashIdx).toBeGreaterThanOrEqual(0);
     expect(stackedIdx).toBeGreaterThanOrEqual(0);
     expect(bashIdx).toBeLessThan(stackedIdx);

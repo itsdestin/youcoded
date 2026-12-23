@@ -56,8 +56,8 @@ describe('Deliverables card in the bubble', () => {
     expect(card.nextElementSibling?.matches('[data-reply-copy]')).toBe(true);
     expect(card.nextElementSibling?.nextElementSibling).toBeNull();
     expect(screen.queryByText(/Sent a file/)).toBeNull();        // no ToolCard was drawn for the call
-    expect(screen.getByText('Run a JavaScript script')).toBeInTheDocument();  // the Bash card still renders
-    expect(card.compareDocumentPosition(screen.getByText('Run a JavaScript script')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(screen.getByText(/perf\.mjs/)).toBeInTheDocument();  // the Bash card still renders
+    expect(card.compareDocumentPosition(screen.getByText(/perf\.mjs/)) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 
   it('a bubble holding only the card gets prose padding, not the tools-only padding', () => {

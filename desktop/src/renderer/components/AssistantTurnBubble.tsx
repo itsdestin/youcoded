@@ -103,9 +103,7 @@ export function CollapsedToolGroup({ tools, steps, sessionId, slim = false }: { 
   // or stopped. tool-group-summary.ts reads the same function, so icon, suffix and headline agree.
   const outcomes = tools.map(toolOutcome);
   const runningCount = outcomes.filter((o) => o === 'running').length;
-  // Exclusive buckets: a stopped Task also reads `failed`, but counts as stopped only.
-  const failedCount = outcomes.filter((o) => o === 'failed').length;
-  // The group icon shows the latest call; earlier failures are in the detail text.
+  // A failure shows as the icon when it is how the work ended; earlier ones are in the opened list.
   const latestToolFailed = outcomes.at(-1) === 'failed';
   const stoppedCount = outcomes.filter((o) => o === 'stopped').length;
   const refusedCount = outcomes.filter((o) => o === 'refused').length;
@@ -136,8 +134,6 @@ export function CollapsedToolGroup({ tools, steps, sessionId, slim = false }: { 
         {!slim && <span className="text-fg-faint text-xs select-none">|</span>}
         <span className={`text-xs text-fg-dim flex-1${slim ? ' truncate' : ''}`}>
           {headline}
-          {/* The headline already folds in failures while something runs; this suffix is for a settled group. */}
-          {runningCount === 0 && failedCount > 0 && ` — ${failedCount} failed`}
           {runningCount === 0 && stoppedCount > 0 && ` — ${stoppedCount} stopped`}
           {runningCount === 0 && refusedCount > 0 && (refusedCount === tools.length ? ' — you said no' : ` — you said no to ${refusedCount}`)}
           {runningCount === 0 && checkedCount > 0 && (checkedCount === tools.length ? ' — blocked' : ` — ${checkedCount} blocked`)}

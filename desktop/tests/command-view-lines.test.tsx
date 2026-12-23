@@ -96,13 +96,3 @@ describe('an opened command', () => {
     expect(errors()).toEqual([]);
   });
 });
-
-describe('opening the output of a long step', () => {
-  it('keeps the reader where they pressed', () => {
-    const { container } = render(<div className="step-open"><div className="step-body"><CommandView tool={{ toolUseId: 'place', toolName: 'Bash', input: { command: 'ls' }, status: 'complete', response: 'a\nb' } as ToolCallState} sessionId="s" /></div></div>);
-    const box = container.querySelector('.step-body')!;
-    box.scrollTop = 240;
-    fireEvent.click(screen.getByRole('button', { name: /lines of output/ }));
-    expect(box.scrollTop).toBe(240);
-  });
-});

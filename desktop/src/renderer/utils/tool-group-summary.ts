@@ -340,14 +340,14 @@ export function toolActionLabel(toolName: string, active: boolean, failed = fals
   return capitalize(active ? phrasing.active(1) : failed && phrasing.notDone ? phrasing.notDone(1) : phrasing.done(1));
 }
 
-// Same rule (tool-outcome.ts) as the group icon and "— N failed", so they never disagree.
+// Same rule (tool-outcome.ts) as the group icon, so they never disagree.
 const isRunning = (t: ToolCallState): boolean => toolOutcome(t) === 'running';
 const isDone = (t: ToolCallState): boolean => toolOutcome(t) === 'completed';
 
 /**
-* The group headline; CollapsedToolGroup adds the failed / waiting suffixes.
+* The group headline; CollapsedToolGroup adds the stopped / waiting suffixes.
 * Nothing running: the first 2 kinds with counts, then "(+N more)". Something running: every
-* running kind, then "(+N completed, M failed)".
+* running kind, then "(+N completed)".
 */
 export function buildToolGroupHeadline(tools: ToolCallState[], reasoned = false): string {
   const order: string[] = [];
@@ -374,9 +374,6 @@ export function buildToolGroupHeadline(tools: ToolCallState[], reasoned = false)
     const lead = capitalize(joinWithAnd(activePhrase)) || 'Working';
 
     const doneCount = tools.filter(isDone).length;
-    const failedCount = tools.filter((t) => toolOutcome(t) === 'failed').length;
-    // "(+1 failed)", never "(+0 completed, 1 failed)".
-    if (failedCount > 0) return doneCount > 0 ? `${lead} (+${doneCount} completed, ${failedCount} failed)` : `${lead} (+${failedCount} failed)`;
     if (doneCount > 0) return `${lead} (+${doneCount} completed)`;
     return lead;
   }

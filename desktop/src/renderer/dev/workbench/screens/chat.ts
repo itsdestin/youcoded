@@ -3,7 +3,7 @@ import type { ScreenEntry } from './types';
 
 const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['chat', ...tags] });
 
-const STEPS_ROW = 'Reasoned, edited 2 files and ran 5 commands (+1 more) — 1 failed';
+const STEPS_ROW = 'Reasoned, edited 2 files and ran 5 commands (+1 more)';
 
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
@@ -336,7 +336,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#steps-running', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-running' } },
   { ...chat('chat#steps-working', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-working' }, open: ['Running a command (+60 completed)'] },
   { ...chat('chat#steps-check-stopped', 'view'), session: 'wb-2', params: { seed: 'bubbles-check-stopped-step' }, open: ['Upload the budget spreadsheet Blocked'] },
-  { ...chat('chat#steps-single', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-single' }, open: ['Build the site and check its size Failed', '# 48 lines of output'] },
+  { ...chat('chat#steps-single', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-single' }, open: ['Failed Ran a command · "Build the site and check its size"', '# 48 lines of output'] },
   { ...chat('chat#steps-denied', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-denied' }, open: ['Delete dist Permission denied'] },
   { ...chat('chat#trust-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-trust-cc' } },
   { ...chat('chat#theme-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-theme-cc' } },
