@@ -380,6 +380,13 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   const oneAtATime = narrowViewport || tightPanel;
   const [findOpen, setFindOpen] = useState(false);     // Ctrl+F find-in-document
   const [sortBy, setSortBy] = useState<SortKey>('recent');
+  // Taking turns, an open list hides the content: anything opened from elsewhere (a chat pill, a row under
+  // "referenced", a panel dragged thin) must put it away. The maps, not the ids: re-opening the same file counts.
+  const activeMap = useArtifactSelector((s) => s.activeArtifactBySession);
+  const previewMap = useArtifactSelector((s) => s.activeSessionPreviewBySession);
+  useEffect(() => {
+    if (oneAtATime) setListOpen(false);
+  }, [oneAtATime, activeMap, previewMap]);
 
   // Sort and visibility toggles sit behind ONE trigger (FileFilterPopover). Click-outside is owned HERE: the
   // parent wraps trigger AND popover in one ref and closes on mousedown outside it.
@@ -951,7 +958,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
       {/* data-session-files-header, not border-b: the same tapered card-outline line as the file list's header and
           every shared popup (no full-width line in a popup or panel). */}
       <div data-session-files-header className="flex items-center gap-1 px-2 py-1.5 shrink-0">
-        {oneAtATime && active && !listOpen ? (
+        {oneAtATime && !listOpen ? (
           // Where the list is not beside the file, the way back is a labelled button.
           <Button variant="ghost" size="sm" className="shrink-0 px-1.5" onClick={() => setListOpen(true)} aria-label="Back to the file list">
             ‹ Files

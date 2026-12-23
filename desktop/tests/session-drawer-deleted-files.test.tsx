@@ -42,11 +42,12 @@ async function mount(artifacts: ArtifactRecord[], activeId?: string) {
     listSession: vi.fn().mockResolvedValue({ ok: true, artifacts }),
   } };
   const state = { ...initialArtifactState, sessionArtifacts: { sess: artifacts }, drawerOpenBySession: { sess: true }, activeArtifactBySession: { sess: activeId ?? null } };
-  const view = render(<ArtifactContext.Provider value={{ state, dispatch }}>
+  const tree = (value: typeof state) => <ArtifactContext.Provider value={{ state: value, dispatch }}>
     <SessionDrawer sessionId="sess" projectRoot="/home/u/proj" cwd="/home/u/proj" projectId="p" projectName="proj" />
-  </ArtifactContext.Provider>);
+  </ArtifactContext.Provider>;
+  const view = render(tree(state));
   await act(async () => {});
-  return view;
+  return { ...view, open: (next: object) => view.rerender(tree({ ...state, ...next })) };
 }
 
 describe('deleted files under a list that still has files', () => {
@@ -74,6 +75,19 @@ describe('a thin side panel', () => {
     row();
     expect(screen.getByRole('button', { name: 'Back to the file list' })).toBeInTheDocument();
     expect(body().className).not.toMatch(/(^| )hidden( |$)/);
+  });
+  it('puts the list away when something is opened from outside it', async () => {
+    width = 345;
+    const view = await mount([file('a', 'active'), file('b', 'active')], 'a');
+    const body = () => view.container.querySelector('.drawer-content') as HTMLElement;
+    const openList = () => fireEvent.click(screen.getByRole('button', { name: 'Back to the file list' }));
+    openList();
+    view.open({ activeArtifactBySession: { sess: 'a' } });   // the same file again, from a chat pill
+    expect(body().className).not.toMatch(/(^| )hidden( |$)/);
+    openList();
+    view.open({ activeArtifactBySession: { sess: null }, activeSessionPreviewBySession: { sess: { provider: 'claude', id: 'x', title: 'Old chat' } } });
+    expect(body().className).not.toMatch(/(^| )hidden( |$)/);
+    expect(screen.getByRole('button', { name: 'Back to the file list' })).toBeInTheDocument();
   });
   it('a wide panel keeps the list beside the file', async () => {
     const { container } = await mount([file('a', 'active')], 'a');
