@@ -683,6 +683,14 @@ export function ProjectView(props: ProjectViewProps) {
     if (paths.length) void offerImport(paths);
   };
 
+  // A file drag the Files view does not take, anywhere on this screen. Left alone, a browser opens the
+  // file in place of the app.
+  const refuseFiles = (e: React.DragEvent) => {
+    if (e.defaultPrevented || ownDrag.current || !e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'none';
+  };
+
   const runImport = async ({ mode, onCollision }: { mode: 'move' | 'copy'; onCollision: 'replace' | 'keep-both' | 'skip' }) => {
     if (!activeProject || !pendingImport) return;
     const destDir = importDestDir();
@@ -743,7 +751,7 @@ export function ProjectView(props: ProjectViewProps) {
 
   return (
     // The same band and framed pane as the page view.
-    <div className={`screen-view fixed inset-0 bg-panel z-40 flex flex-col${phonePage ? ' phone-page' : ''}`} data-screen-frame={workbenchScreenFrame()}>
+    <div className={`screen-view fixed inset-0 bg-panel z-40 flex flex-col${phonePage ? ' phone-page' : ''}`} data-screen-frame={workbenchScreenFrame()} onDragOver={refuseFiles} onDrop={refuseFiles}>
       <ScreenMark name="projects" />
       {phonePage && <WallpaperBackdrop />}
       <ScreenBand
