@@ -27,6 +27,18 @@ describe('Resume with nothing to show', () => {
     expect(await screen.findByRole('button', { name: 'Choose the .zip file' })).toBeTruthy();
   });
 
+  it('still says where imported chats are when a search finds only hidden finished chats', async () => {
+    mock(DESKTOP_WINDOW_CAPABILITIES, {
+      folders: { list: async () => [{ path: '/h/Imported chats', nickname: 'Imported chats' }] },
+      session: { browse: async () => [{ sessionId: 's1', name: 'tax notes', projectPath: '/p', projectSlug: 'p', lastModified: 1, size: 1, flags: { complete: true } }] },
+    });
+    render(<ResumeBrowser open onClose={() => {}} onResume={vi.fn()} />);
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'tax' } });
+    await screen.findByText(/completed session is hidden/);
+    expect(await screen.findByText('Chats you imported are in Projects, under Imported chats.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: BUTTON })).toBeNull();
+  });
+
   it('does not offer it over remote access', async () => {
     mock(REMOTE_SCREEN_CAPABILITIES);
     render(<ResumeBrowser open onClose={() => {}} onResume={vi.fn()} />);

@@ -209,7 +209,7 @@ interface PastSession {
 }
 
 /** Under an empty list: where imported chats are if there are some, else the way to import them. */
-function ImportedChatsHint({ searching }: { searching: boolean }) {
+function ImportedChatsHint({ searching, offerImport }: { searching: boolean; offerImport: boolean }) {
   const [has, setHas] = useState<boolean | null>(null);
   useEffect(() => {
     let alive = true;
@@ -220,7 +220,7 @@ function ImportedChatsHint({ searching }: { searching: boolean }) {
   }, []);
   if (has === null) return null;
   if (!has) {
-    if (!getCapabilities().openInOs) return null;
+    if (!offerImport || !getCapabilities().openInOs) return null;
     return (
       <ImportChatsButton>{(openImport) => (
         <div className="-mt-4 pb-6 flex justify-center">
@@ -1722,7 +1722,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                     action={emptyAction}
                   />
                   {/* Chats brought in from another app are files, not sessions, so this search never finds them. */}
-                  {!welcomeBack && !hiddenComplete && !filtersActive && <ImportedChatsHint searching={!!search.trim()} />}
+                  <ImportedChatsHint searching={!!search.trim()} offerImport={!welcomeBack && !hiddenComplete && !filtersActive} />
                 </>
               ) : (
                 // ONE list for both modes — grouped (project header + its rows,
