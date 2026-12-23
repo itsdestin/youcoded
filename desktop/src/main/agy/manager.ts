@@ -381,13 +381,15 @@ export class AgyManager {
     const effort = opts.effort ?? saved.effort;
     const create: AgyCreateOptions = { cwd, ...(modelId ? { modelId } : {}), ...(effort ? { effort } : {}), ...(saved.mode ? { mode: saved.mode } : {}) };
     const said = buildReseed(await store.readEvents(cwd, sessionId));
+    // (asked of the file that is really reopened: locate() reads too little of it to know whether the conversation is current)
+    const current = here ?? await store.readHeader(cwd, sessionId);
     // Comment tools are confined to the folder the chat really runs in.
     const host = this.makeHost(sessionId, create, await tools(cwd), said !== null);
     this.hosts.set(sessionId, host);
     this.cwds.set(sessionId, cwd);
     if (saved.title) this.namedBy.set(sessionId, '');
     try {
-      const via = await host.reopen(saved.acpSessionId ?? null);
+      const via = await host.reopen(current?.acpSessionId ?? null);
       if (this.hosts.get(sessionId) !== host) throw new AgyCreateError('start-failed', 'This Antigravity chat was closed while it was opening.');
       this.lastAcpId.set(sessionId, host.agySessionId);
       if (via === 'reseed' && host.agySessionId) await store.updateHeader(cwd, sessionId, { acpSessionId: host.agySessionId });

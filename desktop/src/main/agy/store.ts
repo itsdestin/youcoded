@@ -35,8 +35,8 @@ type HeaderPatch = Partial<Pick<AgySessionHeader, 'acpSessionId' | 'model' | 'ef
 export interface AgyStoreEntry extends AgySessionHeader { mtimeMs: number; sizeBytes: number; path: string }
 
 /** This device's record of a chat's agy conversation. `made` = the chat was made on this device; `from` = the mark of the older
- *  line 1 it replaced (lane-file.ts), if any. */
-interface AgyIdRecord { acpSessionId: string | null; made?: true; from?: string }
+ *  line 1 it replaced (lane-file.ts), if any; `last` = the newest turn (a message or a Clear) that conversation was part of. */
+interface AgyIdRecord { acpSessionId: string | null; made?: true; from?: string; last?: string }
 /** In AGY_ID_DIR: the chats an older app made here have been recorded. */
 const OLDER_RECORDED = '.older-chats-recorded';
 
@@ -55,6 +55,10 @@ function parseLaneLines(raw: string): unknown[] {
   }
   return out;
 }
+
+const isTurn = (e: { type?: unknown }): boolean => e.type === 'user-message' || e.type === 'context-clear';
+/** The newest turn a saved chat shows. */
+const lastTurn = (lines: unknown[]): string | undefined => laneEvents<{ type?: unknown; uuid?: string }>(lines.slice(1)).filter(isTurn).at(-1)?.uuid;
 
 function asHeader(value: unknown, sessionId?: string): AgySessionHeader | null {
   const h = value as Partial<AgySessionHeader> | null;
@@ -131,8 +135,8 @@ export class AgyStore {
     const unsaved = this.unsavedIds.get(sessionId);
     if (unsaved) return unsaved;
     try {
-      const saved = JSON.parse(await fs.promises.readFile(this.idFile(sessionId), 'utf8')) as { acpSessionId?: unknown; made?: unknown; from?: unknown };
-      return { acpSessionId: typeof saved.acpSessionId === 'string' ? saved.acpSessionId : null, ...(saved.made === true ? { made: true } : {}), ...(typeof saved.from === 'string' ? { from: saved.from } : {}) };
+      const saved = JSON.parse(await fs.promises.readFile(this.idFile(sessionId), 'utf8')) as { acpSessionId?: unknown; made?: unknown; from?: unknown; last?: unknown };
+      return { acpSessionId: typeof saved.acpSessionId === 'string' ? saved.acpSessionId : null, ...(saved.made === true ? { made: true } : {}), ...(typeof saved.from === 'string' ? { from: saved.from } : {}), ...(typeof saved.last === 'string' ? { last: saved.last } : {}) };
     } catch { return undefined; /* benign: no record (or an unreadable one): a resume then starts a new agy conversation from the saved copy */ }
   }
 
@@ -149,11 +153,13 @@ export class AgyStore {
       if (await fs.promises.access(done).then(() => true, () => false)) return;
       await fs.promises.mkdir(this.idDir, { recursive: true, mode: 0o700 });
       for (const { file, sessionId } of await this.files()) {
-        const first = (await this.parse(file).catch(() => [] as unknown[] /* benign: an unreadable chat resumes from its saved copy */))[0];
+        const lines = await this.parse(file).catch(() => [] as unknown[] /* benign: an unreadable chat resumes from its saved copy */);
+        const first = lines[0];
+        const last = lastTurn(lines);
         const header = asHeader(first, sessionId);
         const from = olderLine1(first);
         if (!header || !from) continue;
-        await fs.promises.writeFile(this.idFile(sessionId), JSON.stringify({ acpSessionId: header.acpSessionId, made: true, from }), { flag: 'wx', mode: 0o600 })
+        await fs.promises.writeFile(this.idFile(sessionId), JSON.stringify({ acpSessionId: header.acpSessionId, made: true, from, last }), { flag: 'wx', mode: 0o600 })
           .catch(() => undefined /* benign: already recorded, or unwritable: that chat resumes from its saved copy */);
       }
       await fs.promises.writeFile(done, '', { mode: 0o600 });
@@ -197,6 +203,13 @@ export class AgyStore {
     });
   }
 
+  /** The chat's agy conversation here has now been part of the turn `last`. A lost write only means a later resume starts afresh. */
+  private async stamp(sessionId: string, last: string | undefined): Promise<void> {
+    const saved = await this.readId(sessionId);
+    if (!saved || saved.last === last) return;
+    await this.writeId(sessionId, { ...saved, last }).catch(() => undefined /* benign: held in memory and tried again with the next line */);
+  }
+
   /** Streaming deltas of one part merge into one line. */
   append(cwd: string, event: TranscriptEvent): Promise<void> {
     const file = this.pathFor(cwd, event.sessionId);
@@ -216,7 +229,10 @@ export class AgyStore {
     }
     // Both enqueued synchronously, or a later flush slips in first.
     const flushed = this.flush(cwd, event.sessionId);
-    const written = this.enqueue(file, () => this.appendLines(file, [event]));
+    const written = this.enqueue(file, async () => {
+      await this.appendLines(file, [event]);
+      if (isTurn(event)) await this.stamp(event.sessionId, event.uuid);
+    });
     // `written` cannot go unhandled: enqueue already observes it (pinned in agy-store.test.ts).
     return flushed.then(() => written);
   }
@@ -250,7 +266,9 @@ export class AgyStore {
         // WHY the id first: stopping in between must forget a cleared conversation, never keep agy remembering it.
         if (patch.acpSessionId !== undefined && patch.acpSessionId !== header.acpSessionId) {
           const made = (await this.readId(sessionId))?.made;
-          await this.writeId(sessionId, { acpSessionId: patch.acpSessionId, ...(made ? { made } : {}), ...(mark ? { from: mark } : {}) }).catch((error) => { idFailure = error; });
+          // (a new conversation starts from the whole saved copy, or from nothing at a Clear: either way it is up to date)
+          const last = line?.uuid ?? lastTurn(lines);
+          await this.writeId(sessionId, { acpSessionId: patch.acpSessionId, ...(made ? { made } : {}), ...(mark ? { from: mark } : {}), ...(last ? { last } : {}) }).catch((error) => { idFailure = error; });
         }
         const set: AgySettings = {};
         for (const key of AGY_SETTINGS) if (patch[key] !== undefined && patch[key] !== header[key]) set[key] = patch[key];
@@ -274,6 +292,7 @@ export class AgyStore {
       const there = laneEvents<{ uuid?: unknown }>((await this.parse(file)).slice(1)).some((l) => l.uuid === uuid);
       if (!there) return false;
       await this.appendLines(file, [{ type: AGY_IGNORE, uuid, at: Date.now() }]);
+      await this.stamp(sessionId, lastTurn(await this.parse(file)));
       return true;
     });
   }
@@ -290,8 +309,18 @@ export class AgyStore {
     return laneEvents<TranscriptEvent>((await this.readLines(this.pathFor(cwd, sessionId))).slice(1));
   }
 
+  /**
+   * The header to reopen from. WHY the conversation id is withheld when the chat has turns that conversation never saw (it ran on
+   * another device and came back): agy would answer as if they never happened. A new one is then told the whole saved copy.
+   */
   async readHeader(cwd: string, sessionId: string): Promise<AgySessionHeader | null> {
-    return this.headerOf(await this.readLines(this.pathFor(cwd, sessionId)), sessionId);
+    const lines = await this.readLines(this.pathFor(cwd, sessionId));
+    const header = await this.headerOf(lines, sessionId);
+    if (!header?.acpSessionId) return header;
+    const saved = await this.readId(sessionId);
+    const turn = lastTurn(lines);
+    // (an id an older app wrote on line 1 is that app's own, newer than this record)
+    return saved?.acpSessionId === header.acpSessionId && turn && saved.last !== turn ? { ...header, acpSessionId: null } : header;
   }
 
   /**

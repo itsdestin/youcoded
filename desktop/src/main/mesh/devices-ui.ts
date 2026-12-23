@@ -22,7 +22,7 @@ import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
 import { moveHost } from './move-bridge';
 import { log } from '../logger';
-import { kindOfChatId, providerOfKind, type MeshChatKind, canMove } from '../../shared/mesh-chat-kind';
+import { kindOfChatId, providerOfKind, type MeshChatKind } from '../../shared/mesh-chat-kind';
 import { defaultProjectFolder } from './transcript-place';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -496,8 +496,6 @@ export class MeshDevicesUi {
       chatId = svc.chatOfVersion(version) ?? undefined;
     }
     if (!chatId) return fail('chat-not-found');
-    // WHY refused: an Antigravity chat does not move between devices yet, and no screen offers it. This is the lock behind that.
-    if (!canMove(kindOfChatId(chatId))) return fail('error');
     if (req.startedSession !== undefined) return this.confirmStart(chatId, req.startedSession);
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
     // WHY the project is looked at BEFORE anything moves (talk-only engine): a chat whose project folder is not on this device used to be taken over and then resumed in the home folder without a word.
@@ -656,7 +654,6 @@ export class MeshDevicesUi {
     if (!chat && req.version && /^[0-9a-f]{2,128}$/.test(req.version)) chat = svc.chatOfVersion(req.version);
     if (!chat && req.sessionId) chat = meshHost()?.chatIdForSession(req.sessionId);
     if (!chat) return { failure: { reason: 'chat-not-found' } };
-    if (!canMove(kindOfChatId(chat))) return { failure: { reason: 'error' } };   // (no screen offers it: see continueHereNow)
     const online = await svc.devicesOnline();
     const target = this.rows(new Set(online)).rows.find((r) => r.id === req.to);
     if (!target || (target.isThis && !allowSelf) || target.pending) return { failure: { reason: 'not-an-active-device' } };
@@ -684,7 +681,7 @@ export class MeshDevicesUi {
     // WHY a sign-in check when the chat would come HERE (DECISIONS §4: missing sign-in is one of the two stop-and-ask cases): taking the chat over without a working sign-in left it stuck at Claude's theme chooser (two-computer test, step 7). The engine's own start check already knows; only its "signed-out" answer is used here (the project and model cases have their own screens).
     if (!refuses && !replyRunning && t.target.isThis && row?.hostDevice !== this.#svc.status().deviceId && !projectMissingHere) {
       const why = await this.#svc.talkOnlyPreflight(t.chat).catch(() => null /* benign: a failed check claims nothing; the takeover's own checks still run */);
-      if (why === 'signed-out' || why === 'claude-missing') refuses = why;
+      if (why === 'signed-out' || why === 'claude-missing' || why?.startsWith('agy-')) refuses = why;
     }
     return { ok: true, facts: { chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
   }
@@ -868,7 +865,7 @@ function moveFailure(reason: string, detail?: string): MeshFailure {
     case 'offline': return { reason: 'device-offline' };
     case 'no-answer': return { reason: 'no-answer' };
     case 'busy': return { reason: 'target-busy' };
-    case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'claude-missing': return { reason };
+    case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'claude-missing': case 'agy-missing': case 'agy-signed-out': case 'agy-notice': return { reason };
     case 'cannot-start': return { reason, ...(detail ? { detail } : {}) };
     case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': case 'chat-arriving': return { reason };
     default: return { reason: 'error' };
