@@ -1,6 +1,8 @@
 import { canRunPrograms } from './headless/host-bridge';
 import { gitFromSnapshots } from './git-snapshot';
 import { STALLED_DOWNLOAD } from './fetch-idle';
+import { GIT_MISSING_MESSAGE } from './git-on-demand';
+import { gitWouldOpenInstallWindow } from './git/mac-git-stub';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -126,9 +128,10 @@ function runShell(command: string, cwd: string): Promise<{ ok: boolean; output: 
 
 const installsInProgress = new Set<string>();
 
-function runGit(...args: string[]): Promise<{ ok: boolean; output: string }> {
+async function runGit(...args: string[]): Promise<{ ok: boolean; output: string }> {
   // An iPhone cannot start git; git-snapshot.ts answers the same command lines from GitHub archives.
   if (!canRunPrograms()) return gitFromSnapshots(args);
+  if (await gitWouldOpenInstallWindow()) return { ok: false, output: GIT_MISSING_MESSAGE };
   return new Promise((resolve) => {
     execFile('git', args, { timeout: GIT_TIMEOUT, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
@@ -136,7 +139,7 @@ function runGit(...args: string[]): Promise<{ ok: boolean; output: string }> {
         const printed = `${stderr}\n${stdout}`.trim();
         // Setup can be finished without Git, so say that rather than "spawn git ENOENT".
         const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
-        resolve({ ok: false, output: printed || (missing ? 'Git is not installed on this computer. Install Git, then try again.' : err.message) });
+        resolve({ ok: false, output: printed || (missing ? GIT_MISSING_MESSAGE : err.message) });
       } else {
         resolve({ ok: true, output: stdout.trim() });
       }
