@@ -212,7 +212,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const recordingRef = useRef(false);
   const {
     voice, voiceTail, setVoiceTail, voiceBaseRef, startVoice, voiceListening, voiceListeningRef, voiceStopRef, voicePhaseRef, voiceCancelRef,
-    releaseSpaceHold, holdingSpace, onSpaceKeyDown, onOtherKeyDown, onSpaceKeyUp, endDictation,
+    releaseSpaceHold, holdingSpace, onSpaceKeyDown, onOtherKeyDown, onSpaceKeyUp, endDictation, dropHeldWrites,
   } = useComposerVoice({ setText, textRef, inputRef, recordingRef });
   // Where the listening feedback lives (see VoiceStyle).
   const voiceStyle = useContext(VoiceStyleContext);
@@ -273,6 +273,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // WHY: one box serves every chat, so dictation ends with the chat it was started in (the heard words are saved above).
     // Unconditional: cancel also calls off a mic that is still opening, and does nothing when idle.
     void voiceCancelRef.current();
+    dropHeldWrites();
     setVoiceTail('');
     voiceBaseRef.current = '';
     // WHY: this commit still holds the outgoing state. Do not journal it under the incoming id.
@@ -595,8 +596,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   // External "insert a reference token into the composer" entry point ('youcoded:compose-insert', e.g. "Ask
   // about this"). Appended at the END of the draft, never prepended.
-  const insertRefs = useCallback((refs: ComposeRef[]) => {
-    endDictation();
+  const insertRefs = useCallback((refs: ComposeRef[]) => endDictation(() => {
     // Display-sized tokens, not full markers — see compose-ref.ts "Draft tokens".
     const markers = refs.map(makeDraftToken).join(' ');
     setText((prev) => {
@@ -609,7 +609,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       el.focus();
       el.setSelectionRange(el.value.length, el.value.length);
     });
-  }, []);
+  }), []);
 
   // Chips point back at their source text on click and hover. The mirror layer sits UNDER the textarea with
   // pointer events off, so the pointer is hit-tested against the chips' own rects here.
@@ -681,19 +681,20 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const listener = (e: Event) => {
       const detail = (e as CustomEvent<{ lead?: string; refs?: ComposeRef[] }>).detail;
       if (!detail?.refs?.length) return;
-      endDictation();
-      // With a draft or attached files waiting, the comments chip is added and nothing is sent (sending would
-      // send the unfinished text too). Never replace the box's text. An empty box keeps the one-click send.
-      if ((inputRef.current?.value ?? '').trim() || attachmentsRef.current.length > 0) {
-        insertRefs(detail.refs);
-        return;
-      }
-      const markers = detail.refs.map(makeDraftToken).join(' ');
-      setText(`${detail.lead ?? ''} ${markers}`.trim());
-      // A React state update isn't visible to the DOM textarea until the next
-      // paint — send() deliberately reads inputRef.current.value (see its own
-      // WHY) to dodge stale-closure races, so it must run AFTER that paint.
-      requestAnimationFrame(() => sendRef.current(false));
+      endDictation(() => {
+        // With a draft or attached files waiting, the comments chip is added and nothing is sent (sending would
+        // send the unfinished text too). Never replace the box's text. An empty box keeps the one-click send.
+        if ((inputRef.current?.value ?? '').trim() || attachmentsRef.current.length > 0) {
+          insertRefs(detail.refs);
+          return;
+        }
+        const markers = detail.refs.map(makeDraftToken).join(' ');
+        setText(`${detail.lead ?? ''} ${markers}`.trim());
+        // A React state update isn't visible to the DOM textarea until the next
+        // paint — send() deliberately reads inputRef.current.value (see its own
+        // WHY) to dodge stale-closure races, so it must run AFTER that paint.
+        requestAnimationFrame(() => sendRef.current(false));
+      });
     };
     window.addEventListener('youcoded:compose-send-comments', listener);
     return () => window.removeEventListener('youcoded:compose-send-comments', listener);

@@ -118,12 +118,14 @@ describe('sending while a recording is being made', () => {
 
 describe('adding to the box while dictating', () => {
   let heard: Parameters<typeof voiceHook.useVoiceInput>[0];
+  let voicePhase: 'listening' | 'finishing' | 'idle' = 'listening';
   const cancel = vi.fn(async () => {});
   beforeEach(() => {
     cancel.mockClear();
+    voicePhase = 'listening';
     vi.spyOn(voiceHook, 'useVoiceInput').mockImplementation((o) => {
       heard = o;
-      return { supported: true, readiness: { state: 'ready' }, phase: 'listening', level: 0, seconds: 1, micSilent: false, cancel, stop: vi.fn(), start: vi.fn() } as any;
+      return { supported: true, readiness: { state: 'ready' }, phase: voicePhase, level: 0, seconds: 1, micSilent: false, cancel, stop: vi.fn(), start: vi.fn() } as any;
     });
   });
   const dictate = () => act(() => { heard.onPartial!('book the', 'hall'); });
@@ -146,6 +148,42 @@ describe('adding to the box while dictating', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add to end' }));
     expect(cancel).toHaveBeenCalled();
     expect(box().value).toBe('book the hall Check my inbox');
+  });
+
+  // The mic is stopped and the last pass is still running: cancelling now would throw those words away.
+  const lastWords = () => act(() => { voicePhase = 'idle'; heard.onFinal!('book the hall for Friday'); });
+
+  it('"Ask about this" while the last words are on their way waits for them', () => {
+    voicePhase = 'finishing';
+    render(bar());
+    act(() => { window.dispatchEvent(new CustomEvent('youcoded:compose-insert', { detail: { ref: { kind: 'text', text: 'a quoted line', label: 'quote' } } })); });
+    expect(cancel).not.toHaveBeenCalled();
+    expect(box().value).toBe('');
+    lastWords();
+    expect(box().value.startsWith('book the hall for Friday ')).toBe(true);
+    expect(box().value.length).toBeGreaterThan('book the hall for Friday '.length);
+  });
+
+  it('a quick chip waits too, then asks about the words that arrived', async () => {
+    (window as any).claude.skills.getChips = vi.fn().mockResolvedValue([{ label: 'Inbox', prompt: 'Check my inbox' }]);
+    voicePhase = 'finishing';
+    render(bar());
+    fireEvent.click(await screen.findByRole('button', { name: 'Inbox' }));
+    expect(box().value).toBe('');
+    lastWords();
+    fireEvent.click(screen.getByRole('button', { name: 'Add to end' }));
+    expect(cancel).not.toHaveBeenCalled();
+    expect(box().value).toBe('book the hall for Friday Check my inbox');
+  });
+
+  it('comments "Send to assistant" waits too, and adds to the words without sending them', () => {
+    voicePhase = 'finishing';
+    render(bar());
+    act(() => { window.dispatchEvent(new CustomEvent('youcoded:compose-send-comments', { detail: { lead: 'Please see', refs: [{ kind: 'text', text: 'a quoted line', label: 'quote' }] } })); });
+    lastWords();
+    expect(box().value.startsWith('book the hall for Friday ')).toBe(true);
+    expect(box().value.length).toBeGreaterThan('book the hall for Friday '.length);
+    expect(send).not.toHaveBeenCalled();
   });
 });
 
