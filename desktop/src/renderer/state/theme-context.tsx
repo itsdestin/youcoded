@@ -5,7 +5,7 @@ import { validateTheme } from '../themes/theme-validator';
 import { applyThemeToDom, applyThemeFont, buildBackgroundStyle, buildPatternStyle } from '../themes/theme-engine';
 import { getCapabilities } from '../platform';
 import type { ThemeDefinition, LoadedTheme } from '../themes/theme-types';
-import { resolveAllAssetPaths } from '../themes/theme-asset-resolver';
+import { bumpAssetVersion, resolveAllAssetPaths } from '../themes/theme-asset-resolver';
 import { defaultCycleFor, defaultThemeFor, guessThemeDefault, parseThemeDefault, THEME_DEFAULT_MIRROR_KEY, type ThemeDefaultKind } from '../../shared/theme-default';
 import { applyLookOverrides, parseLookOverrides, PAGES_SOLID_ATTR, type LookOverrides } from '../themes/look-overrides';
 import { clampDrawerWidth, applyDrawerWidthVar, DRAWER_WIDTH_KEY, DEFAULT_DRAWER_WIDTH,
@@ -595,6 +595,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         try {
           const theme = validateTheme(JSON.parse(raw));
           const source = (theme as any).source === 'community' ? 'community' as const : 'user' as const;
+          bumpAssetVersion(slug);
           const loaded: LoadedTheme = resolveAllAssetPaths({ ...theme, source });
           // Dir name and manifest slug must match, or the default theme shows silently.
           if (theme.slug !== slug) {
