@@ -39,6 +39,8 @@ import type { PageStartSessionRequest } from './PageCreateDialog';
 import { usePages, setPagePinned, refreshPages, publishPages } from './use-pages';
 import { pageChangeNotices } from './page-change-notices';
 import { copyUnsavedPageData, discardPageSave, flushPageSave, queuePageSave, retryPageSave, savePageNow, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
+import { useComputerLink } from './use-computer-link';
+import { CANT_REACH_COMPUTER } from '../ConnectionStrip';
 import { decidePageOpen, PAGE_FRAME_NAME } from '../../../shared/page-open-rule';
 import { getCapabilities, isAndroid } from '../../platform';
 import { usePageSockets } from './use-page-sockets';
@@ -372,6 +374,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const seeThrough = glass;
 
   const supersededSaves = usePageSaveSuperseded();
+  const link = useComputerLink();
   // The read the loaded document came from, so the effect below does not read the same page again at once.
   const freshReadRef = useRef<{ page: PageDocument; notices: number; superseded: number } | null>(null);
   // The document is built once per open or rewrite; later theme changes go by postMessage.
@@ -404,6 +407,13 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     });
     return () => { cancelled = true; };
   }, [open, pageId, htmlStamp, connSig, reloadTick, summary?.broken]);
+
+  // A page that failed while the computer was away opens by itself once it is back.
+  const wasDown = useRef(false);
+  useEffect(() => {
+    if (wasDown.current && !link.down && load.state === 'failed') setReloadTick((n) => n + 1);
+    wasDown.current = link.down;
+  }, [link.down, load.state]);
 
   // Messages from the page. Only THIS frame is heard (every sandboxed frame has origin
   // 'null', so check e.source). Saves are queued in page-saves. Fetches go to pages.fetch,
@@ -728,7 +738,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     if (pageId === null || !refusedKey) return;
     void pagesBridge()?.removeConnection?.(pageId, refusedKey.id).then(publishPages).catch((e: unknown) => announceFailed('ask for a new key', e));
   };
-  const frameInset = bannerInset + (saveProblem || blockedShown || refusedKey ? noticeHeight : 0);
+  const frameInset = bannerInset + (blockedShown || refusedKey ? noticeHeight : 0);
+  // The "not saved" box comes and goes by itself, so it takes its room from the bottom: the page never moves under a finger.
+  const unsavedInset = saveProblem ? noticeHeight : 0;
   // WHY a ref and only [chatOpen, page] as triggers: `open` changes with the chat's status, and re-running on that
   // would retry a failed start by itself, over and over; a failure waits for Try again.
   const openAssistantRef = useRef(assistant.open);
@@ -968,7 +980,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
             <div className="absolute inset-0"><AutomationsView visible={open && isAutomations} /></div>
           )}
           {open && <>
-          {saveProblem && <PageSaveNotice problem={saveProblem} top={bannerInset} onDiscard={discardSave} onHeight={setNoticeHeight} />}
+          {saveProblem && <PageSaveNotice problem={saveProblem} cantReach={link.down} onDiscard={discardSave} onHeight={setNoticeHeight} />}
           {blockedShown && <PageBlockedNotice words={blockedShown.words} top={bannerInset} onHeight={setNoticeHeight} onDismiss={() => setBlocked(null)}
             onFix={blockedShown.error !== undefined && chatAvailable ? () => askInChat(pageErrorDraft(blockedShown.error!)) : undefined} />}
           {refusedKey && (refusedKey.kind === 'key' || refusedKey.kind === 'device') && <PageKeyNotice service={refusedKey.service} top={bannerInset} onHeight={setNoticeHeight}
@@ -988,8 +1000,13 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               <div className="text-xs text-fg-muted">Pick one from the list, or add a page.</div>
             </div>
           )}
-          {load.state === 'loading' && <LoadingState what={title} verb="Opening" />}
-          {load.state === 'failed' && (
+          {link.unreachable && (load.state === 'loading' || load.state === 'failed') && (
+            <div className="p-6 max-w-xl mx-auto">
+              <ErrorState message={CANT_REACH_COMPUTER} onRetry={reload} />
+            </div>
+          )}
+          {!link.unreachable && load.state === 'loading' && <LoadingState what={title} verb="Opening" />}
+          {!link.unreachable && load.state === 'failed' && (
             <div className="p-6 max-w-xl mx-auto">
               <ErrorState message={failedKind === 'damaged-data' && chatAvailable ? `${load.failure.message} Start empty keeps a copy of the old file first.` : load.failure.message} onRetry={reload} moreActions={chatAvailable ? [
                 { label: 'Fix in chat', onClick: () => askInChat(failedKind === 'damaged-data'
@@ -1039,7 +1056,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               // pages by it, and refuses to let one navigate itself away (design §4).
               name={PAGE_FRAME_NAME}
               sandbox="allow-scripts allow-forms"
-              style={frameInset ? { top: frameInset, height: `calc(100% - ${frameInset}px)` } : undefined}
+              style={frameInset || unsavedInset ? { top: frameInset || undefined, height: `calc(100% - ${frameInset + unsavedInset}px)` } : undefined}
               className={`scroll-mask-frame absolute inset-0 w-full h-full border-0 ${seeThrough ? '' : 'bg-canvas'}`}
               title={title}
             />
@@ -1068,12 +1085,12 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               beforePutBack={beforePutBack} afterPutBack={afterPutBack}
               permission={chatSessionId ? chatPermission?.(chatSessionId) ?? null : null}
               className={`screen-pane screen-pane--panel page-chat-floating absolute right-3 bottom-3 z-10 rounded-xl bg-canvas${seeThrough ? ' panel-glass' : ''}`}
-              style={narrow ? { left: 12, height: '62%' } : { width: PAGE_CHAT_FLOAT_WIDTH, height: 'min(75%, 560px)' }} />
+              style={{ ...(narrow ? { left: 12, height: '62%' } : { width: PAGE_CHAT_FLOAT_WIDTH, height: 'min(75%, 560px)' }), ...(unsavedInset ? { bottom: unsavedInset } : {}) }} />
           )}
           {chatAvailable && !chatOpen && summary && (
             // WHY the place on a wrapper: the button's own classes are its primitive's (icon-lg); where it sits and
             // its lift over the page (page-chat.css) are the wrapper's.
-            <div className="page-chat-fab absolute right-4 bottom-4 z-10 rounded-full">
+            <div className="page-chat-fab absolute right-4 bottom-4 z-10 rounded-full" style={unsavedInset ? { bottom: unsavedInset + 16 } : undefined}>
               <Tooltip text="Chat about this page" placement="top">
                 <Button variant="primary" size="icon-lg" aria-label={`Chat about ${summary.name}`} onClick={() => setChatOpen(true)}>
                   <ChatIcon className="w-5 h-5" />
@@ -1116,12 +1133,12 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
 }
 
 /** Unsaved data: retrying, or (final) held until copied or discarded. */
-function PageSaveNotice({ problem, top, onDiscard, onHeight }: { problem: SaveProblem; top: number; onDiscard: (pageId: string) => void; onHeight: (px: number) => void }) {
-  const text = `Latest changes to “${problem.name}” are not saved. ${problem.message}`;
+function PageSaveNotice({ problem, cantReach, onDiscard, onHeight }: { problem: SaveProblem; cantReach: boolean; onDiscard: (pageId: string) => void; onHeight: (px: number) => void }) {
+  const text = `Latest changes to “${problem.name}” are not saved. ${cantReach && !problem.final ? CANT_REACH_COMPUTER : problem.message}`;
   const copy = { label: 'Copy unsaved data', onClick: () => copyUnsavedPageData(problem.pageId) };
   const boxRef = useNoticeHeight(onHeight);
   return (
-    <div ref={boxRef} className="absolute inset-x-0 z-10 p-3" style={{ top }}>
+    <div ref={boxRef} data-page-unsaved="" className="absolute inset-x-0 z-10 p-3" style={{ bottom: 0 }}>
       {/* Solid behind the see-through tint: it can still lie over a built-in screen. */}
       <div className="rounded-lg bg-panel">
         {problem.final ? (
