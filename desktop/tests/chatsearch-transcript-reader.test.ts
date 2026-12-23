@@ -1,7 +1,7 @@
 // The bounded reader behind the preview pane, both lanes: never reads outside the allowed folders,
 // never presents a subagent transcript as a conversation, never reads a whole large file for its last
 // page, and returns the same events as the chat's own pager (transcript-page.ts).
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -244,6 +244,24 @@ describe('readTranscriptSlice', () => {
     expect(first.ok).toBe(true);
     // The same object back is the proof nothing was re-read or re-parsed.
     expect(await readTranscriptSlice({ provider: 'claude', id: ID }, deps)).toBe(first);
+  });
+
+  it('does not remember a page whose file would not open', async () => {
+    const { local, space } = setup();
+    const p = path.join(space, `${ID}.jsonl`);
+    fs.writeFileSync(p, read('claude-session.jsonl'));
+    const deps = depsFor(local, space, { transcriptPath: p, tombstone: false }, null);
+    const real = fs.promises.open.bind(fs.promises);
+    // The first open reads the file's head; the second is the page itself.
+    let calls = 0;
+    const spy = vi.spyOn(fs.promises, 'open').mockImplementation(((...a: Parameters<typeof real>) => {
+      if (++calls === 2) return Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }));
+      return real(...a);
+    }) as typeof fs.promises.open);
+    await readTranscriptSlice({ provider: 'claude', id: ID }, deps);
+    spy.mockRestore();
+    const again = await readTranscriptSlice({ provider: 'claude', id: ID }, deps);
+    expect(again.ok && userTexts(again.events)).toHaveLength(2);
   });
 
   it('re-reads when the file has changed since it was cached', async () => {

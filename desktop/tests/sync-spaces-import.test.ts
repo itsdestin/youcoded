@@ -133,6 +133,20 @@ describe('checkImport', () => {
     expect(await checkImport(ctx())).toBeNull();
   });
 
+  // Running out of time says nothing about the folder's size.
+  it('says the check took too long, not that there are too many files, when a slow drive runs out the clock', async () => {
+    const c = ctx();
+    let now = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 60_000));
+    try {
+      const refusal = await checkImport(c);
+      expect(refusal).toMatch(/took too long/);
+      expect(refusal).not.toMatch(/too many files/);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('rejects a missing source', async () => {
     expect(await checkImport(ctx({ sourcePath: path.join(tmp, 'ghost') }))).toMatch(/no longer exists/);
   });
@@ -180,6 +194,28 @@ describe('checkImport', () => {
     expect(await checkImport({ ...c, liveCwds: [c.sourcePath] })).toMatch(/session is currently open/);
     expect(await checkImport({ ...c, liveCwds: [path.join(tmp, 'elsewhere')] })).toBeNull();
   });
+});
+
+// On Linux and Mac these codes are a permission refusal; closing programs never helps.
+describe('a folder the computer will not let move', () => {
+  it.each([['linux', 'EACCES', /did not allow/], ['darwin', 'EPERM', /did not allow/], ['linux', 'EBUSY', /Another program/], ['win32', 'EPERM', /Another program/]] as const)(
+    '%s %s', async (platform, code, words) => {
+      const youcodedRoot = path.join(tmp, 'YouCoded');
+      const projectsRoot = path.join(youcodedRoot, 'Projects');
+      fs.mkdirSync(projectsRoot, { recursive: true });
+      const source = path.join(tmp, 'locked');
+      fs.mkdirSync(source, { recursive: true });
+      const real = process.platform;
+      Object.defineProperty(process, 'platform', { value: platform });
+      const rename = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+      try {
+        const res = await importProjectFolder({ sourcePath: source, name: 'locked', projectsRoot, youcodedRoot, liveCwds: [], claudeDir: path.join(tmp, '.claude') });
+        expect(res).toMatchObject({ ok: false, error: expect.stringMatching(words) });
+      } finally {
+        rename.mockRestore();
+        Object.defineProperty(process, 'platform', { value: real });
+      }
+    });
 });
 
 describe('importProjectFolder', () => {
@@ -303,12 +339,12 @@ describe('importProjectFolder', () => {
     expect(fs.existsSync(s.source)).toBe(true);
   });
 
-  it('degrades a store-remap failure to ok:true + warning (corrupt central index)', async () => {
+  it('degrades a store-remap failure to ok:true + warning (an index it cannot use)', async () => {
     const s = await setup();
-    // Corrupt the index AFTER setup wrote a valid one: remapProjectPath's
-    // parseIndex (JSON.parse inside mutateFileUnderLock) throws on this, which
-    // must surface as a WARNING while the move itself still succeeds.
-    fs.writeFileSync(path.join(s.claudeDir, 'youcoded-projects-index.json'), '{not json');
+    // Spoil the index AFTER setup wrote a valid one: a format this version does not know makes
+    // remapProjectPath throw (merely damaged JSON is set aside and started fresh), which must
+    // surface as a WARNING while the move itself still succeeds.
+    fs.writeFileSync(path.join(s.claudeDir, 'youcoded-projects-index.json'), '{"newer":true}');
     const result = await importProjectFolder({
       sourcePath: s.source, name: 'budget-app',
       projectsRoot: s.projectsRoot, youcodedRoot: s.youcodedRoot,

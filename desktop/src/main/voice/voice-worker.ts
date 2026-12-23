@@ -484,7 +484,8 @@ export class VoiceWorkerCore {
     }, PASS_GAP_MS);
   }
 
-  /** After `stop`: exactly one `final`, never zero or two. */
+  /** After `stop`: exactly one `final`, never zero or two. A long recording is heard in
+   *  pieces no longer than a live stretch: one huge pass can outlast the stop deadline. */
   private runFinalPass(): void {
     this.stopping = false;
     if (!this.recognizer || this.length === 0) {
@@ -492,7 +493,9 @@ export class VoiceWorkerCore {
       return;
     }
     const generation = this.generation;
-    const samples = this.length;
+    const samples = this.openSeconds > HARD_CUT_SECONDS
+      ? hardCutSamples(this.frames.slice(0, HARD_CUT_SECONDS * 10), this.length)
+      : this.length;
     const segmentSeconds = samples / VOICE_SAMPLE_RATE;
     const audio = this.buffer.slice(0, samples);
     this.passRunning = true;
@@ -506,7 +509,8 @@ export class VoiceWorkerCore {
         if (generation !== this.generation) { this.maybeRunPass(); return; }
         this.deps.send({ type: 'pass-end', segmentSeconds, ms: this.deps.now() - started });
         this.segments.push(text.trim());
-        this.emitFinal();
+        this.dropSamples(samples);
+        if (this.length > 0) this.runFinalPass(); else this.emitFinal();
       },
       (err: unknown) => {
         this.passRunning = false;

@@ -64,10 +64,10 @@ function parseState(raw: string): WelcomeBackState {
   }
 }
 
-// First entry per conversationId wins.
+// The newest (last) entry per conversationId wins: an older leftover must not turn Skip permissions back on.
 function dedupeByConversationId(entries: WelcomeBackEntry[]): WelcomeBackEntry[] {
   const seen = new Map<string, WelcomeBackEntry>();
-  for (const entry of entries) if (!seen.has(entry.conversationId)) seen.set(entry.conversationId, entry);
+  for (const entry of entries) seen.set(entry.conversationId, entry);
   return [...seen.values()];
 }
 

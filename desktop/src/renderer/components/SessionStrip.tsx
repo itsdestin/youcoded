@@ -287,7 +287,7 @@ export default function SessionStrip({
   });
   const { handlePillContextMenu, pillMenuEntries, renameId, setRenameId, pillMenu, setPillMenu } = usePillMenu({ sessions, windowDirectory, myWindowId, viewer });
   const { expandArmed, displayPack, peekRoom } = usePackedRow({
-    sessions, activeSessionId, metrics, measurementsOf, pillBarRef, packRef, frozenPackRef, dragId, dragLeft, postDropHold,
+    sessions, activeSessionId, metrics, measurementsOf, pillBarRef, packRef, frozenPackRef, dragId, dragLeft, postDropHold, hoveredId,
   });
   dotIdsRef.current = new Set(displayPack.collapsed); // which pills are dots, for the drag's frame loop
 

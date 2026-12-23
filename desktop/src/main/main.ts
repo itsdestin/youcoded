@@ -35,7 +35,7 @@ import { RemoteConfig } from './remote-config';
 import { LocalSkillProvider } from './skill-provider';
 import { shouldAutoApprove, shouldAutoApproveDocComment } from './permission-auto-approve';
 import { trackOutsideComments, judgeCommentAsk } from './cc-outside-comments';
-import { getPermissionOverrides, setForgetSessionAttention } from './app-signals';
+import { getPermissionOverrides, setForgetSessionAttention, untrackClosedChat } from './app-signals';
 import { IPC, type SessionOwnershipAcquired } from '../shared/types';
 import { log, rotateLog } from './logger';
 import { applyWindowsUserToolsToEnv, userLocalToolsBinDir } from './prerequisite-installer';
@@ -49,6 +49,7 @@ import { setSyncService } from './sync-state';
 import {
   startCoreServices, runLaunchChores, startAnnouncements, startAccountServices,
   createConversationLeases, createChatGptAuth, createLateFirstRun, startBackgroundServices,
+  installBuiltInsWhenSetupEnds,
 } from './launch-chores';
 import { registerThemeProtocol } from './theme-protocol';
 import { safeOpenExternal } from './window-hardening';
@@ -294,6 +295,7 @@ function registerFirstRunIpc(
     } catch {}
   });
 
+  installBuiltInsWhenSetupEnds(firstRunManager, skillProvider);
   // Only signals completion; creating a session here would race the first-run screen's transition.
   firstRunManager.on('launch-wizard', () => {
     log('INFO', 'FirstRun', 'First-run complete, transitioning to normal app');
@@ -319,7 +321,7 @@ setForgetSessionAttention(attention.forgetSession); // ipc-handlers reaches it t
 function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
   // Ends the chats a closing window's person agreed to end.
   const endSessions = {
-    untrack: (sid: string) => welcomeBackStore?.untrack(sid),
+    untrack: (sid: string) => untrackClosedChat(sid),
     destroySession: (sid: string) => sessionManager.destroySession(sid),
     releaseSession: (sid: string) => windowRegistry.releaseSession(sid),
   };
@@ -465,6 +467,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
         manager.on('state-changed', (state) => {
           try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.FIRST_RUN_STATE, state); } catch { /* benign: the window is closing */ }
         });
+        installBuiltInsWhenSetupEnds(manager, skillProvider);
         manager.on('launch-wizard', () => {
           log('INFO', 'FirstRun', 'Late first-run complete, transitioning to normal app');
         });

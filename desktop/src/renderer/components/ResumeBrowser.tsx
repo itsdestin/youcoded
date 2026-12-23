@@ -739,8 +739,13 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // by sortDir; between-group order also follows sortDir. Search always stays
   // flat so results read as one ranked list.
   const filtersActive = selectedProjects.size > 0 || selectedTagIds.size > 0;
+  // Matches that only "Show complete" is holding back: without saying so, a finished chat looks deleted.
+  const hiddenComplete = !wb && !showComplete && filtered.length === 0
+    ? applyFilters(sessions, { search, showComplete: true, stickyComplete, selectedProjects, selectedTagIds, tagLabelById, contentHits: content.hits }).length
+    : 0;
   // The way out of an empty list names what emptied it (design guide G-18).
-  const emptyAction = search.trim() && filtersActive
+  const emptyAction = hiddenComplete ? { label: 'Show complete', onClick: () => setShowComplete(true) }
+    : search.trim() && filtersActive
     ? { label: 'Clear search and filters', onClick: () => { setSearch(''); setSelectedProjects(new Set()); setSelectedTagIds(new Set()); } }
     : search.trim() ? { label: 'Clear search', onClick: () => setSearch('') }
     : filtersActive ? { label: 'Clear filters', onClick: () => { setSelectedProjects(new Set()); setSelectedTagIds(new Set()); } }
@@ -1496,6 +1501,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         <Dialog screen="chat/resume/organize" open onClose={() => { setOrganizeId(null); setCloneOrganizeId(null); }} title="Session details" size="panel">
           <SessionDetails
             name={organizeTarget.name || 'Untitled'}
+            chat={{ sessionId: organizeTarget.sessionId, provider: organizeTarget.provider, projectSlug: organizeTarget.projectSlug }}
             // A phone has no hover, so the exact date lives here.
             lastActive={organizeTarget.lastModified}
             onRename={() => setRenameSession(organizeTarget)}
@@ -1678,7 +1684,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                 null
               ) : filtered.length === 0 ? (
                 <EmptyState
-                  message={search.trim() || filtersActive ? 'No matching sessions' : 'No previous sessions found'}
+                  message={hiddenComplete ? `${hiddenComplete} completed ${hiddenComplete === 1 ? 'session is' : 'sessions are'} hidden.`
+                    : search.trim() || filtersActive ? 'No matching sessions' : 'No previous sessions found'}
                   action={emptyAction}
                 />
               ) : (

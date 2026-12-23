@@ -13,7 +13,8 @@ export type ReadResolution =
 
 export type WriteResolution =
   | { ok: true; realPath: string }
-  | { ok: false; error: 'artifact-not-found' }
+  // `folderMissing`: the folder the file was in is not there, so the editor can say that.
+  | { ok: false; error: 'artifact-not-found'; folderMissing?: boolean }
   | { ok: false; error: 'protected-path' | 'needs-confirm'; path: string }
   | { ok: false; error: 'conflict' };
 
@@ -126,8 +127,8 @@ export async function authorizeArtifactWrite(args: {
     if (e.code !== 'ENOENT') throw e;
     try {
       realPath = path.join(await fs.promises.realpath(path.dirname(fullPath)), path.basename(fullPath));
-    } catch {
-      return { ok: false, error: 'artifact-not-found' };
+    } catch (parent: any) {
+      return { ok: false, error: 'artifact-not-found', ...(parent?.code === 'ENOENT' || parent?.code === 'ENOTDIR' ? { folderMissing: true } : {}) };
     }
   }
   if (mustStayInRoot && !(await inRealRoot(projectRoot, realPath))) {

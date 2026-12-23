@@ -6,7 +6,7 @@ import { DEVICE_EXPIRY_DAYS } from '../../shared/remote-close-codes';
 import SettingsExplainer, { InfoIconButton, type ExplainerSection } from './SettingsExplainer';
 import type { ReportContext } from './development/BugReportPopup';
 import { useScreenOpen } from '../shoot-mode';
-import { Button, CARD_LEVEL_1, CloseButton, LoadingState, SegmentedTabs, Dialog, SettingRow, RowStatus, Callout, FieldError, SectionLabel, FieldRow, Tooltip } from './ui';
+import { Button, CARD_LEVEL_1, CloseButton, LoadingState, SegmentedTabs, Dialog, SettingRow, RowStatus, Callout, FieldError, SectionLabel, FieldRow, Tooltip, ErrorState } from './ui';
 import { Toggle } from './settings-toggle';
 import { RemotePasswordFields } from './remote/RemotePasswordFields';
 import { renderPrerequisite, renderSetupProgress, plainReason } from './remote-access-setup';
@@ -80,7 +80,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
     enableError, setupStatus, setupError, setupDetails, setupCheck, saveNotices,
     toggleEnabled: onToggleEnabled, turnOn: onTurnOn, setKeepAwake: onSetKeepAwake, setPassword: onSetPassword,
     runSetup: onRunSetup, cancelSetup: onCancelSetup, confirmSetup: onConfirmSetup,
-    unpairDevice: onUnpairDevice, copyLink: onCopyLink,
+    unpairDevice: onUnpairDevice, copyLink: onCopyLink, unread, retryRead,
   } = useRemoteAccess(settingsOpen);
   const [open, setOpen] = useState(false);
   useScreenOpen('settings/remote', () => setOpen(true)); // photo-only build: `shoot` opens it by name
@@ -126,6 +126,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   const isFullyConnected = listening && tailscale?.installed && tailscale?.connected;
   const statusText = loading
     ? 'Loading...'
+    : unread ? 'Couldn’t load'
     : status?.state === 'failed'
       ? 'Not running'
       : !config?.enabled || status?.state === 'stopped'
@@ -183,6 +184,8 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
             <div className="space-y-4">
                 {loading ? (
                   <LoadingState what="remote access" />
+                ) : unread ? (
+                  <ErrorState mode="recoverable" variant="inline" message="Couldn’t read the remote access settings." onRetry={retryRead} />
                 ) : (
                   <>
                     {/* Setup banner while no device is connected, or while setup is under way. */}

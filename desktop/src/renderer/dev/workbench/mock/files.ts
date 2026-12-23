@@ -554,7 +554,7 @@ export function createFileMocks(ctx: MockContext) {
         hunks: [GIT_HUNK], counts: { added: 4, removed: 1 }, staged: gitStagedCount > 0,
         untracked: false, inHead: true, binary: false, conflicted: false,
       },
-      log: GIT_LOG, hasMore: false, stagedCount: gitStagedCount,
+      log: GIT_LOG, hasMore: false, stagedCount: gitStagedCount, unmerged: [], mergeReady: false,
     }),
     commitFileDiff: async (): Promise<GitCommitFileDiffResult> => ({ ok: true, hunks: [GIT_HUNK], binary: false }),
     stage: async (): Promise<GitOpResult> => { gitStagedCount = 1; gitFireChanged(); return { ok: true }; },

@@ -217,6 +217,20 @@ describe('createWelcomeBackStore', () => {
       expect(parsedNow().open).toEqual({});
     });
 
+    // A leftover entry must not bring a chat back with approvals skipped after it was last used with them on.
+    it('the newest entry for a conversation decides Skip permissions', async () => {
+      const skip = { conversationId: 'conv-1', provider: 'claude', skipPermissions: true };
+      const careful = { conversationId: 'conv-1', provider: 'claude' };
+      for (const seeded of [
+        { version: 1, offer: [skip], open: { 'desktop-2': careful } },
+        { version: 1, offer: [], open: { 'desktop-1': skip, 'desktop-2': careful } },
+      ]) {
+        const store = createWelcomeBackStore(FILE, createFakeFs(JSON.stringify(seeded)).fs);
+        await store.startup();
+        expect(store.offerEntries()).toEqual([{ id: 'conv-1', skipPermissions: false }]);
+      }
+    });
+
     it('startup persists before resolving, with no separate flush() needed', async () => {
       const { fs, calls } = createFakeFs();
       const store = createWelcomeBackStore(FILE, fs);

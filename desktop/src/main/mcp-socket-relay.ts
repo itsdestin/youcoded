@@ -188,11 +188,11 @@ export interface RelayCoreOptions {
   socketDir?: string;
 }
 
-/** Removes our socket files (`br-`/`md-<pid>-<hex>.sock`) left by dead app runs: a crash skips stop(). */
+/** Removes our socket files (`br-`/`md-`/`ck-<pid>-<hex>.sock`) left by dead app runs: a crash skips stop(). */
 async function sweepDeadSockets(dir: string): Promise<void> {
   try {
     for (const f of await fs.promises.readdir(dir)) {
-      const m = /^(?:br|md)-(\d+)-[0-9a-f]+\.sock$/.exec(f);
+      const m = /^(?:br|md|ck)-(\d+)-[0-9a-f]+\.sock$/.exec(f);
       if (!m) continue;
       const pid = Number(m[1]);
       if (pid === process.pid) continue;

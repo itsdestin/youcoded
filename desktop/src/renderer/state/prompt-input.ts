@@ -69,21 +69,29 @@ export async function sendPromptInput(sessionId: string, button: PromptButton): 
       if (lock === 'held') Promise.resolve().then(() => session.menuLock(sessionId, LOCK_HOLDER, 'release')).catch(() => {});
     }
   }
-  session.sendInput(sessionId, button.input);
+  return typeAnswer(sessionId, button) ? { ok: true } : UNREACHABLE;
+}
+
+const UNREACHABLE = { ok: false, reason: 'unreachable', typed: false } as const;
+
+/** Type a numbered answer. False when a phone's bridge says nothing left it (a desktop's answers nothing). */
+function typeAnswer(sessionId: string, button: PromptButton): boolean {
+  const session = window.claude.session;
+  if ((session.sendInput(sessionId, button.input) as unknown) === false) return false;
   if (button.submitInput) {
     const submit = button.submitInput;
     setTimeout(() => session.sendInput(sessionId, submit), PROMPT_SUBMIT_DELAY_MS);
   }
-  return { ok: true };
+  return true;
 }
 
-/** Answer a card, calling `complete` when it is true to say so: a digit at once; a verified
+/** Answer a card, calling `complete` when it is true to say so: a digit as soon as it is sent; a verified
  *  answer only on success, since Claude Code may never have received it. */
 export function answerPrompt(sessionId: string, button: PromptButton, complete: () => void): Promise<PromptAnswerResult> | undefined {
   if (button.pick) {
     return sendPromptInput(sessionId, button).then((r) => { if (r.ok) complete(); return r; });
   }
-  void sendPromptInput(sessionId, button);
+  if (!typeAnswer(sessionId, button)) return Promise.resolve(UNREACHABLE);
   complete();
   return undefined;
 }

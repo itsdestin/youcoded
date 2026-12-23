@@ -27,7 +27,7 @@ export default function UpdateAskDialog({ update, onUpdate, onClose }: { update:
         {update.changed && <p>You changed this one. Updating replaces it, and your copy is kept.</p>}
         {!!update.abilities?.length && (
           <div>
-            <p>The new version can:</p>
+            <p>The new version:</p>
             <ul className="list-disc pl-5 mt-1">{update.abilities.map((a) => <li key={a}>{a}</li>)}</ul>
           </div>
         )}
