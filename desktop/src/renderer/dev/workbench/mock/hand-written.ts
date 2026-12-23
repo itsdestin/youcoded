@@ -44,12 +44,13 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'native.submitAdminPassword',
   // So the context panel has file text without a filesystem.
   'native.sessionContextText', 'native.onSessionContext',
-  'fs.readHead',
+  'fs.readHead', 'fs.findFiles', 'fs.savePastedText',
   // Your assistants, held in memory.
   'assistants.list', 'assistants.save', 'assistants.remove',
   // Specialists, served as fixtures.
   'specialists.list', 'specialists.getDelegatedModels', 'specialists.setDelegatedModel',
   'specialists.steer', 'specialists.interrupt', 'on.specialistEvent',
+  'linkedAgents.list', 'linkedAgents.setEnabled', 'linkedAgents.add', 'linkedAgents.remove',
   'specialists.read', 'specialists.save', 'specialists.delete',
   // Voice prompting.
   'voice.status', 'voice.download', 'voice.start', 'voice.stop', 'voice.cancel', 'voice.onEvent',

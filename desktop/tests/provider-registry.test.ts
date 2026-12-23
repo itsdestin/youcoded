@@ -262,6 +262,26 @@ describe('ProviderRegistry', () => {
       await reg.upsert({ id, type: 'openai-compatible', label: 'Renamed', baseUrl: 'https://API.good.example/v2', enabled: true });
       expect(await reg.endpointKey(id)).toBe('sk-secret-1');
     });
+    // Rows written by an earlier version: a custom service switched to a direct one kept its old address.
+    it('renaming or switching off a direct service that still carries an old address keeps its key', async () => {
+      const id = await mk();
+      await new NativeHome(root).mutateJson('providers.json', (cur: any) => {
+        cur.providers.find((p: any) => p.id === id).type = 'anthropic';
+        return cur;
+      });
+      await reg.upsert({ id, type: 'anthropic', label: 'Renamed', enabled: false });
+      expect(await reg.endpointKey(id)).toBe('sk-secret-1');
+      expect((await reg.list()).find((p) => p.id === id)).toMatchObject({ hasKey: true, label: 'Renamed' });
+    });
+    it('changing the service drops the saved key, so one company never receives another\'s', async () => {
+      const custom = await mk();
+      await reg.upsert({ id: custom, type: 'anthropic', label: 'Mine', enabled: true });
+      expect(await reg.endpointKey(custom)).toBeUndefined();
+      expect((await reg.list()).find((p) => p.id === custom)!.baseUrl).toBeUndefined();
+      await reg.setKey(custom, 'sk-ant');
+      await reg.upsert({ id: custom, type: 'openai', label: 'Mine', enabled: true });
+      expect(await reg.endpointKey(custom)).toBeUndefined();
+    });
     it('a caller cannot point a row at another row\'s key through secretRef', async () => {
       const victim = await mk();
       const victimRef = (await reg.list()).find((p) => p.id === victim)!.secretRef!;
@@ -816,7 +836,7 @@ describe('saved key checks for direct keys and custom endpoints', () => {
     const id = await reg.upsert({ type: 'anthropic', label: 'Anthropic', enabled: true });
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
     const r = await reg.testConnection(id, 'sk-ant-x');
-    expect(r).toMatchObject({ ok: false, verdict: 'unchecked', message: 'Could not reach Anthropic: nothing answered.' });
+    expect(r).toMatchObject({ ok: false, verdict: 'unchecked', message: "Couldn't reach Anthropic. Check your internet connection." });
   });
   it('a key that cannot be sent is refused, not mistaken for being offline', async () => {
     const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
@@ -851,6 +871,24 @@ describe('saved key checks for direct keys and custom endpoints', () => {
     const r = await reg.testConnection(id);
     expect(r.verdict).toBeUndefined();
     expect((await reg.list()).find((p) => p.id === id)!.health).toBeUndefined();
+  });
+  it('says in words what a check could not do', async () => {
+    const custom = await reg.upsert({ type: 'openai-compatible', label: 'Mine', baseUrl: 'https://x.example.com/v1', enabled: true });
+    answer(429);
+    expect((await reg.testConnection(custom)).message).toBe("Mine couldn't be checked just now (HTTP 429). Try again in a moment.");
+    answer(404);
+    expect((await reg.testConnection(custom)).message).toBe('Mine returned no model list (HTTP 404). Check the address.');
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
+    expect((await reg.testConnection(custom)).message).toBe("Couldn't reach Mine. Check that it is running and the address is right.");
+    const openai = await reg.upsert({ type: 'openai', label: 'OpenAI', enabled: true });
+    await reg.setKey(openai, 'k');
+    expect((await reg.testConnection(openai)).message).toBe("Couldn't reach OpenAI. Check your internet connection.");
+  });
+  it("Google's 400 for a wrong key reads as a rejected key", async () => {
+    const id = await reg.upsert({ type: 'google', label: 'Google', enabled: true });
+    await reg.setKey(id, 'typo');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid.', details: [{ reason: 'API_KEY_INVALID' }] } }), { status: 400 })));
+    expect(await reg.testConnection(id)).toMatchObject({ ok: false, verdict: 'rejected', message: 'The API key was rejected — check it and try again.' });
   });
   it('a keyless custom endpoint records nothing', async () => {
     const id = await reg.upsert({ type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', enabled: true });

@@ -52,8 +52,8 @@ export function usePreset({ active, cwd }: { active: boolean; cwd: string }): {
 // Runtime selector and native binding logic, shared by both new-session forms (SessionStrip
 // dropdown and welcome screen) so they cannot drift. The parent owns `runtime`.
 
-// 'antigravity' runs Antigravity's own agent; the form carries no binding for it.
-export type Runtime = 'claude' | 'native' | 'antigravity';
+// 'antigravity' runs Antigravity's own agent; the form carries no binding for it. 'shell' is a plain terminal.
+export type Runtime = 'claude' | 'native' | 'antigravity' | 'shell';
 export interface Binding { providerId: string; modelId: string }
 
 interface ProviderRow { id: string; type: string; label: string; ready: boolean }

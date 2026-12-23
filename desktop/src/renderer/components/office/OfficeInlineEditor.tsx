@@ -11,6 +11,7 @@ import { CommandGlyph } from './office-icons';
 import { flushOffice, holdInline, markCopied, noteInlineCopy, officeDocFor, openDoc, registerFlush, registerInlineReveal, useSaveState } from './office-store';
 import { OfficeSaveFailed } from './OfficeSaveFailed';
 import { OfficeRecoverOffer } from './OfficeRecoverOffer';
+import { OfficeNote } from './OfficeNote';
 import { useArtifactDispatch } from '../../state/ArtifactContext';
 import { OFFICE_PAGE_ID } from '../../../shared/pages-types';
 
@@ -105,7 +106,10 @@ export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: A
       {/* Save As / Export: where the separate file went, or why it could not. */}
       {/* Edits kept for a file that changed since: the person chooses. */}
       <OfficeRecoverOffer path={file.path} frame={frame} className="shrink-0 px-3 py-1.5 border-b border-edge-dim" />
-      {saveState.phase !== 'failed' && saveState.note && (
+      {saveState.noteFailed && saveState.phase !== 'failed' && (
+        <div className="shrink-0 p-2 border-b border-edge-dim"><OfficeNote path={file.path} state={saveState} /></div>
+      )}
+      {saveState.phase !== 'failed' && saveState.note && !saveState.noteFailed && (
         <div className="shrink-0 px-3 py-1.5 text-2xs text-fg-muted border-b border-edge-dim" role="status">
           {saveState.note}
         </div>
@@ -117,7 +121,7 @@ export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: A
       )}
       {saveState.phase === 'failed' && (
         <div className="shrink-0 p-2 border-b border-edge-dim">
-          <OfficeSaveFailed path={file.path} message={saveState.message ?? "Office couldn't save this file."} frame={frame} retry={!saveState.keptAfterRestore} onCloseWithoutSaving={() => cancelRef.current?.()} />
+          <OfficeSaveFailed key={file.path} path={file.path} message={saveState.message ?? "Office couldn't save this file."} frame={frame} retry={!saveState.keptAfterRestore} onCloseWithoutSaving={() => cancelRef.current?.()} />
         </div>
       )}
       <div className="relative flex-1 min-h-0">

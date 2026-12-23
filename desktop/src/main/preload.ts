@@ -1100,6 +1100,7 @@ contextBridge.exposeInMainWorld('claude', {
   // "Always allow" rules, keyed by PROJECT SLUG (the cwd cannot be recovered from it).
   permissions: shared.permissions,
   assistants: shared.assistants,
+  linkedAgents: shared.linkedAgents,
   specialists: {
     ...shared.specialists,
     list: (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => ipcRenderer.invoke('specialists:list', opts),
@@ -1284,7 +1285,7 @@ contextBridge.exposeInMainWorld('claude', {
   office: {
     ...shared.office,
     // After a restore, the editor holding the token reopens its file (EditorFrame).
-    onChanged: (cb: (p: { path: string; token: string }) => void) => officePush(IPC.OFFICE_CHANGED, cb),
+    onChanged: (cb: (p: { path: string; token: string; outside?: boolean }) => void) => officePush(IPC.OFFICE_CHANGED, cb),
     // Before its window closes, its editors journal their newest edits (main/office/office-journal-sync.ts) — desktop only.
     onJournalRequest: (cb: (id: string) => void) => officePush(IPC.OFFICE_JOURNAL_REQUEST, cb),
     journalDone: (id: string) => ipcRenderer.send(IPC.OFFICE_JOURNAL_DONE, { id }),

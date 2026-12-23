@@ -56,6 +56,7 @@ export function bridgeMethods(wire: BridgeWire) {
       setNote: (sessionId: string, note: string) => call('session:set-note', { sessionId, note }),
       getMeta: (sessionId: string): Promise<SessionMetaResult> => call('session:get-meta', { sessionId }),
       // Welcome back: conversation ids open at the last shutdown. Only the computer's own window shows that screen.
+      terminalPrograms: (): Promise<Array<{ id: string; name: string }>> => call('session:terminal-programs'),
       reopenList: (): Promise<ReopenEntry[]> => call('session:reopen-list'),
       forgetReopen: (ids: string[]): Promise<{ ok: boolean }> => call('session:forget-reopen', { ids }),
     },
@@ -290,6 +291,7 @@ export function bridgeMethods(wire: BridgeWire) {
       checkMyChrome: () => call('browser:check-my-chrome'),
       open: (req: Req<'browser:open'>) => call('browser:open', req),
       selection: (sessionId: string) => call('browser:selection', { sessionId }),
+      capture: (sessionId: string, picture: boolean) => call('browser:capture', { sessionId, picture }),
     },
     // Computer alerts (Settings → Notifications). Screens offer them only when capabilities.systemAlerts.
     alerts: {
@@ -375,6 +377,8 @@ export function bridgeMethods(wire: BridgeWire) {
     },
     fs: {
       readHead: (filePath: string, maxBytes?: number) => call('fs:read-head', { filePath, maxBytes }),
+      findFiles: (folder: string, query: string) => call('fs:find-files', { folder, query }),
+      savePastedText: (text: string) => call('fs:save-pasted-text', { text }),
     },
     arcade: {
       status: () => call('arcade:status'),
@@ -403,6 +407,12 @@ export function bridgeMethods(wire: BridgeWire) {
       read: (id: string, cwd?: string) => call('specialists:read', { id, cwd }),
       save: (request: Req<'specialists:save'>) => call('specialists:save', request),
       delete: (id: string, cwd?: string) => call('specialists:delete', { id, cwd }),
+    },
+    linkedAgents: {
+      list: () => call('linked-agents:list'),
+      setEnabled: (id: string, enabled: boolean) => call('linked-agents:set-enabled', { id, enabled }),
+      add: (name: string, command: string) => call('linked-agents:add', { name, command }),
+      remove: (id: string) => call('linked-agents:remove', { id }),
     },
     engine: {
       status: (): Promise<unknown> => call('engine:status'),

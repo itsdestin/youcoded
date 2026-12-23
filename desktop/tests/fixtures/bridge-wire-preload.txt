@@ -171,6 +171,9 @@ browser.answer#0 | invoke browser:answer {"sessionId":"<undefined>","promptId":"
 browser.answer#1 | invoke browser:answer {"sessionId":"s0","promptId":"s1","answer":"s2"} | = | = | =
 browser.answer#2 | invoke browser:answer {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"promptId":{"raw":true},"answer":3} | = | = | =
 browser.cancelDownload | invoke browser:cancel-download  | = | = | =
+browser.capture#0 | invoke browser:capture {"sessionId":"<undefined>","picture":"<undefined>"} | = | = | =
+browser.capture#1 | invoke browser:capture {"sessionId":"s0","picture":"s1"} | = | = | =
+browser.capture#2 | invoke browser:capture {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"picture":{"raw":true}} | = | = | =
 browser.checkMyChrome | invoke browser:check-my-chrome  | = | = | =
 browser.clearSignins | invoke browser:clear-signins  | = | = | =
 browser.closeSession#0 | invoke browser:close-session {"sessionId":"<undefined>"} | = | = | =
@@ -418,9 +421,15 @@ folders.rename#2 | invoke folders:rename {"folderPath":{"sessionId":"s","id":"i"
 folders.setDescription#0 | invoke folders:set-description {"folderPath":"<undefined>","description":"<undefined>"} | = | = | =
 folders.setDescription#1 | invoke folders:set-description {"folderPath":"s0","description":"s1"} | = | = | =
 folders.setDescription#2 | invoke folders:set-description {"folderPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"description":{"raw":true}} | = | = | =
+fs.findFiles#0 | invoke fs:find-files {"folder":"<undefined>","query":"<undefined>"} | = | = | =
+fs.findFiles#1 | invoke fs:find-files {"folder":"s0","query":"s1"} | = | = | =
+fs.findFiles#2 | invoke fs:find-files {"folder":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"query":{"raw":true}} | = | = | =
 fs.readHead#0 | invoke fs:read-head {"filePath":"<undefined>","maxBytes":"<undefined>"} | = | = | =
 fs.readHead#1 | invoke fs:read-head {"filePath":"s0","maxBytes":"s1"} | = | = | =
 fs.readHead#2 | invoke fs:read-head {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"maxBytes":{"raw":true}} | = | = | =
+fs.savePastedText#0 | invoke fs:save-pasted-text {"text":"<undefined>"} | = | = | =
+fs.savePastedText#1 | invoke fs:save-pasted-text {"text":"s0"} | = | = | =
+fs.savePastedText#2 | invoke fs:save-pasted-text {"text":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 getFavorites | invoke favorites:get  | = | = | =
 getIncognito | invoke game:getIncognito  | = | = | =
 getPlatform | invoke platform:get  | = | = | =
@@ -474,6 +483,16 @@ integrations.status#2 | invoke integrations:status {"slug":{"sessionId":"s","id"
 integrations.uninstall#0 | invoke integrations:uninstall {"slug":"<undefined>"} | = | = | =
 integrations.uninstall#1 | invoke integrations:uninstall {"slug":"s0"} | = | = | =
 integrations.uninstall#2 | invoke integrations:uninstall {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+linkedAgents.add#0 | invoke linked-agents:add {"name":"<undefined>","command":"<undefined>"} | = | = | =
+linkedAgents.add#1 | invoke linked-agents:add {"name":"s0","command":"s1"} | = | = | =
+linkedAgents.add#2 | invoke linked-agents:add {"name":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"command":{"raw":true}} | = | = | =
+linkedAgents.list | invoke linked-agents:list  | = | = | =
+linkedAgents.remove#0 | invoke linked-agents:remove {"id":"<undefined>"} | = | = | =
+linkedAgents.remove#1 | invoke linked-agents:remove {"id":"s0"} | = | = | =
+linkedAgents.remove#2 | invoke linked-agents:remove {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+linkedAgents.setEnabled#0 | invoke linked-agents:set-enabled {"id":"<undefined>","enabled":"<undefined>"} | = | = | =
+linkedAgents.setEnabled#1 | invoke linked-agents:set-enabled {"id":"s0","enabled":"s1"} | = | = | =
+linkedAgents.setEnabled#2 | invoke linked-agents:set-enabled {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"enabled":{"raw":true}} | = | = | =
 marketplace.getPackages | invoke marketplace:get-packages  | = | = | =
 marketplace.readComponent#0 | invoke marketplace:read-component  | = | = | =
 marketplace.readComponent#1 | invoke marketplace:read-component "s0" | = | = | =
@@ -1051,6 +1070,7 @@ session.stopWorkflow#2 | invoke session:workflow-stop {"sessionId":{"sessionId":
 session.switch#0 | invoke session:switch {"sessionId":"<undefined>"} | = | = | =
 session.switch#1 | invoke session:switch {"sessionId":"s0"} | = | = | =
 session.switch#2 | invoke session:switch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+session.terminalPrograms | invoke session:terminal-programs  | = | = | =
 session.unwatch#0 | invoke session:unwatch {"sessionId":"<undefined>"} | = | = | =
 session.unwatch#1 | invoke session:unwatch {"sessionId":"s0"} | = | = | =
 session.unwatch#2 | invoke session:unwatch {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =

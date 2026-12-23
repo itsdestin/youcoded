@@ -5,6 +5,7 @@ import { unavailableReason, useAvailabilityData } from '../model/availability';
 import { RECOMMENDED_MODELS_HIDDEN_KEY } from '../../../shared/recommended-models';
 import PermissionsSection from '../PermissionsSection';
 import SpecialistsSection, { SPECIALISTS_EXPLAINER_INTRO, SPECIALISTS_EXPLAINER_SECTIONS } from '../SpecialistsSection';
+import LinkedAgentsSection from '../LinkedAgentsSection';
 import { PERMISSIONS_EXPLAINER_INTRO, PERMISSIONS_EXPLAINER_SECTIONS } from '../permissions/permissions-explainer';
 import type { ExplainerSection } from '../SettingsExplainer';
 import {
@@ -311,7 +312,7 @@ export const PAGES: PageDef[] = [
     label: 'Specialists',
     explainer: { intro: SPECIALISTS_EXPLAINER_INTRO, sections: SPECIALISTS_EXPLAINER_SECTIONS },
     icon: <Icon><circle cx="9" cy="8" r="3.2" /><path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5" /><path d="M16 5.5a3 3 0 0 1 0 5.6" /><path d="M17.5 14.5c2 .6 3.5 2.4 3.5 4.5" /></Icon>,
-    render: (ctx) => <SpecialistsSection cwd={ctx.cwd} />,
+    render: (ctx) => <div className="space-y-4"><SpecialistsSection cwd={ctx.cwd} /><LinkedAgentsSection /></div>,
   },
   {
     id: 'browser',

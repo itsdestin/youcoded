@@ -5,6 +5,7 @@
 import { rememberAttachmentPreview } from './utils/remote-attachment-previews';
 import { decodeBinaryFrame } from '../shared/binary-frame';
 import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-limits';
+import { PASTED_TEXT_PREFIX } from '../shared/pasted-text';
 import type { VoiceReadiness } from '../shared/voice-types';
 import { isAndroidAppPage } from './android-page';
 import { isConnectionAllowed, TAILSCALE_ONLY_MESSAGE } from '../shared/cleartext-hosts';
@@ -2330,11 +2331,17 @@ export function installShim(): void {
     search: shared.search,
     // Object payloads (payload.slug / payload.rule). Not gated on native.supported.
     // The read-head below takes payload.filePath / maxBytes, with desktop's clamp and deny list.
-    fs: shared.fs,
+    fs: {
+      ...shared.fs,
+      // A phone or browser cannot write the computer's paste folder: the text goes up as an attachment.
+      savePastedText: async (text: string): Promise<string | null> =>
+        uploadFileToDesktop(new File([text], `${PASTED_TEXT_PREFIX}.txt`, { type: 'text/plain' })),
+    },
     arcade: shared.arcade,
     permissions: shared.permissions,
     assistants: shared.assistants,
     // Object payloads; preload is positional.
+    linkedAgents: shared.linkedAgents,
     specialists: {
       ...shared.specialists,
       list: (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => invoke('specialists:list', opts ?? {}),
