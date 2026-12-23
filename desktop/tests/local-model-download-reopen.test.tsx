@@ -68,6 +68,20 @@ describe('a download the server refuses before any data', () => {
   });
 });
 
+describe('two versions with the same quality tag', () => {
+  it('keeps the installed one as it is while its sibling downloads', async () => {
+    const base = { quant: 'Q4_K_M', quantDescription: null, parts: 1, repo: 'o/M-GGUF' };
+    claude([
+      { ...base, id: 'M-Q4_K_M', sizeBytes: 5e9, status: 'complete', partsPresent: 1, totalSizeBytes: null },
+      { ...base, id: 'M-long-Q4_K_M', sizeBytes: 4e9, status: 'unfinished', partsPresent: 0, totalSizeBytes: 5e9,
+        download: { ...progress, state: 'downloading', modelId: 'M-long-Q4_K_M' } },
+    ]);
+    render(<LocalModelBrowser />);
+    await waitFor(() => expect(screen.getAllByText('Pause')).toHaveLength(1));
+    expect(screen.getAllByText('Delete')).toHaveLength(1);
+  });
+});
+
 describe('a model already on this computer', () => {
   const row = { id: 'M-Q4_K_M', sizeBytes: 5e9, quant: 'Q4_K_M', quantDescription: null, parts: 1, status: 'complete', partsPresent: 1, totalSizeBytes: null, repo: 'o/M-GGUF' };
   const option = (files: string[], variant?: string) => ({ quant: 'Q4_K_M', ...(variant ? { variant } : {}), description: '', files, totalSizeBytes: 5e9, sha256ByFile: {}, fit: { fit: 'fits', label: 'ok' } });

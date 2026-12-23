@@ -98,6 +98,8 @@ export interface DownloadProgress {
   downloadId: string;
   repo: string;
   quant: string;
+  /** The model being downloaded (its first file's name): two versions can share repo and quant. Absent from an older host. */
+  modelId?: string;
   /** The option's `variant`, so a progress row finds ITS option when two share a quant. */
   variant?: string;
   state: DownloadState;

@@ -123,7 +123,7 @@ export class ModelDownloader {
     // complete split set). Counted only for the progress shown.
     const parts = quant.files.length + (vision ? 1 : 0);
     const base: Omit<DownloadProgress, 'state' | 'receivedBytes' | 'currentPart'> = {
-      downloadId, repo, quant: quant.quant, ...(quant.variant ? { variant: quant.variant } : {}), parts,
+      downloadId, repo, modelId: path.basename(quant.files[0]).replace(/\.gguf$/i, ''), quant: quant.quant, ...(quant.variant ? { variant: quant.variant } : {}), parts,
       totalBytes: quant.totalSizeBytes + (vision?.size ?? 0),
     };
     let doneBytes = 0; // completed parts

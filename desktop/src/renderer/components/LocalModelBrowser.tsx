@@ -137,12 +137,12 @@ function ModelBrowser({
   const matches = (...fields: (string | null | undefined)[]) => matchesQuery(q, ...fields);
 
   const installedFiltered = (installed ?? []).filter((m) => matches(m.id, m.quant, m.quantDescription));
-  // A download and its disk row are one row (repo + quant). Complete rows match too: a vision
-  // file downloads after the weights.
+  // A download and its disk row are one row (repo + model; quant from a host that names no model). Complete
+  // rows match too: a vision file downloads after the weights.
   const progressFor = (m: InstalledLocalModel): DownloadProgress | undefined =>
     m.repo
       ? Object.values(downloads)
-        .filter((d) => d.repo === m.repo && d.quant === m.quant)
+        .filter((d) => d.repo === m.repo && (d.modelId ? d.modelId === m.id : d.quant === m.quant))
         .sort((a, b) => (a.downloadId < b.downloadId ? 1 : -1))[0]
       : undefined;
 
