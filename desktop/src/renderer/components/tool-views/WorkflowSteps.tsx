@@ -5,7 +5,7 @@ import { memo, useState } from 'react';
 import { Button, ErrorState, Pill } from '../ui';
 import BrailleSpinner from '../BrailleSpinner';
 import { CheckIcon, FailIcon, StoppedIcon } from '../Icons';
-import { useElapsed } from './ToolBody';
+import { useElapsed } from '../../hooks/useElapsed';
 import { friendlyToolDisplay } from '../tool-card/tool-display';
 import type { ShownHelper, ShownStep, StepState } from '../../../shared/workflow-plan';
 import type { ToolCallState } from '../../../shared/types';

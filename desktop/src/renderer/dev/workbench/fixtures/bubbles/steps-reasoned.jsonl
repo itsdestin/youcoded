@@ -1,0 +1,4 @@
+{"type": "user_message", "text": "make the recipe search faster and make sure nothing else broke"}
+{"type": "assistant_reasoning", "text": "They want the search faster. I should measure it before I change anything."}
+{"type": "assistant_text", "partId": "a", "text": "I’ll measure it first."}
+{"type": "turn_complete"}

@@ -9,6 +9,8 @@ import { buildToolGroupHeadline } from '../utils/tool-group-summary';
 import MarkdownContent from './MarkdownContent';
 import { SessionRefsEnabled } from './session-refs-context';
 import ToolCard, { StackedSkillsCard } from './ToolCard';
+import { isWaitingAsk } from './ToolAskCard';
+import { StepList, type ReasoningStep, type Step } from './tool-card/StepList';
 import { DeliverablesCard, FilesGlyph, isMadeDocument, isSentFilesTool, isSentLinksTool, SENT_FILES_TOOL } from './DeliverablesCard';
 import { isSendUserLinkToolName } from '../../shared/send-user-link';
 import { isNotifyUserToolName } from '../../shared/notify-user';
@@ -45,29 +47,6 @@ interface Props {
   latest?: boolean;
   /** The Keep going line below already says why this turn stopped (ChatView), so no note here. */
   noteOnRow?: boolean;
-}
-
-// The model's reasoning, collapsed by default so it does not dominate the chat.
-function ReasoningSection({ content, id }: { content: string; id: string }) {
-  const [expanded, toggle] = useCardOpen(`reasoning:${id}`);
-  return (
-    <div className="mb-2">
-      <Tooltip text="Show the model's reasoning">
-        <button
-          onClick={toggle}
-          className="flex items-center gap-1 text-2xs text-fg-muted hover:text-fg-dim select-none"
-        >
-          <ChevronIcon className="w-3 h-3" expanded={expanded} />
-          <span className="italic">{expanded ? 'Hide reasoning' : 'Show reasoning'}</span>
-        </button>
-      </Tooltip>
-      {expanded && (
-        <div className="mt-1 pl-2 border-l-2 border-edge-dim text-xs text-fg-dim">
-          <MarkdownContent content={content} incremental />
-        </div>
-      )}
-    </div>
-  );
 }
 
 function StopReasonFooter({ reason, provider, spentUsd }: { reason: string; provider: SessionProvider | undefined; spentUsd?: number }) {
@@ -113,10 +92,12 @@ function TurnMetadataStrip({ turn }: { turn: AssistantTurn }) {
   );
 }
 
-/** Collapsed summary for 2+ tools. Exported for the workbench tool gallery. */
-export function CollapsedToolGroup({ tools, sessionId, slim = false }: { tools: ToolCallState[]; sessionId: string; slim?: boolean }) {
+/** Collapsed summary for 2+ steps, or for reasoning alone. Exported for the workbench tool gallery. */
+export function CollapsedToolGroup({ tools, steps, sessionId, slim = false }: { tools: ToolCallState[]; /** The same calls with the reasoning between them. */ steps?: readonly Step[]; sessionId: string; slim?: boolean }) {
+  const reasoning = (steps ?? []).flatMap((s) => s.reasoning ?? []);
   // Named by the first call: a group keeps its identity as later calls join it.
-  const [expanded, toggle] = useCardOpen(`group:${sessionId}:${tools[0]?.toolUseId}`);
+  const [expanded, toggle] = useCardOpen(`group:${sessionId}:${tools[0]?.toolUseId ?? reasoning[0]?.id}`);
+  const thinking = reasoning.some((r) => r.live);
 
   // The work's own record (toolOutcome), not the launch receipt's `status`, says whether a helper is running, failed
   // or stopped. tool-group-summary.ts reads the same function, so icon, suffix and headline agree.
@@ -129,7 +110,7 @@ export function CollapsedToolGroup({ tools, sessionId, slim = false }: { tools: 
   const stoppedCount = outcomes.filter((o) => o === 'stopped').length;
   const refusedCount = outcomes.filter((o) => o === 'refused').length;
   const askingCount = tools.filter(hasNestedAsk).length;
-  const headline = buildToolGroupHeadline(tools);
+  const headline = tools.length === 0 ? (thinking ? 'Reasoning' : 'Reasoned') : buildToolGroupHeadline(tools, reasoning.length > 0);
 
   return (
     // slim: the buddy's small window draws the group as one borderless line.
@@ -140,7 +121,7 @@ export function CollapsedToolGroup({ tools, sessionId, slim = false }: { tools: 
       >
         {askingCount > 0 ? (
           <QuestionIcon className="w-3.5 h-3.5 shrink-0 text-warning-fg" />
-        ) : runningCount > 0 ? (
+        ) : runningCount > 0 || thinking ? (
           <BrailleSpinner size="sm" />
         ) : latestToolFailed ? (
           <FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
@@ -163,14 +144,10 @@ export function CollapsedToolGroup({ tools, sessionId, slim = false }: { tools: 
         </span>
         <ChevronIcon className="w-3.5 h-3.5 shrink-0 text-fg-muted" expanded={expanded} />
       </button>
-      {expanded && (
-        // No bg, so header and body share the bubble colour; each ToolCard carries its own bg-inset.
-        <div className="px-2 pb-1.5 space-y-0.5 rounded-b-lg">
-          {tools.map((tool) => (
-            <ToolCard key={tool.toolUseId} tool={tool} sessionId={sessionId} inGroup />
-          ))}
-        </div>
-      )}
+      {expanded && (tools.length === 0
+        // Reasoning alone: its words, with no list of one to open again.
+        ? <><div className="tapered-rule" /><div className="px-3 py-2 text-xs text-fg-2"><MarkdownContent content={reasoning.map((r) => r.content).join('\n\n')} incremental /></div></>
+        : <StepList steps={steps ?? tools.map((tool) => ({ tool }))} sessionId={sessionId} working={runningCount > 0 || thinking} />)}
     </div>
   );
 }
@@ -217,10 +194,10 @@ function collectBubbleMedia(
 // Exported for test.
 export interface VisualBubble {
   key: string;
-  /** Every reasoning segment, joined, keyed by the first messageId. */
-  reasoning?: { content: string; messageId: string };
+  /** Pieces of reasoning in order; `at` is how many of the bubble's tool groups came before. */
+  reasoning: Array<{ content: string; messageId: string; at: number }>;
   text?: { content: string; messageId: string; findIndex: number; apiError?: string };
-  plan?: { content: string; messageId: string; planFilePath?: string; allowedPrompts?: unknown };
+  plan?: { content: string; messageId: string; toolUseId?: string; planFilePath?: string; allowedPrompts?: unknown };
   /** All of the bubble's tool groups, drawn as ONE. */
   toolGroupIds: string[];
 }
@@ -232,7 +209,7 @@ export function splitIntoBubbles(turn: Pick<AssistantTurn, 'segments'>): VisualB
   let textIndex = 0;
   const spoken = () => !!(current && (current.text || current.plan));
   const open = (key: string): VisualBubble => {
-    current = { key, toolGroupIds: [] };
+    current = { key, reasoning: [], toolGroupIds: [] };
     return current;
   };
 
@@ -240,9 +217,10 @@ export function splitIntoBubbles(turn: Pick<AssistantTurn, 'segments'>): VisualB
     if (seg.type === 'reasoning') {
       if (spoken()) { bubbles.push(current!); current = null; }
       const bubble = current ?? open(`reasoning-${seg.messageId}`);
-      bubble.reasoning = bubble.reasoning
-        ? { ...bubble.reasoning, content: `${bubble.reasoning.content}\n\n${seg.content}` }
-        : { content: seg.content, messageId: seg.messageId };
+      const at = bubble.toolGroupIds.length;
+      const last = bubble.reasoning.at(-1);
+      if (last?.at === at) bubble.reasoning[bubble.reasoning.length - 1] = { ...last, content: `${last.content}\n\n${seg.content}` };
+      else bubble.reasoning.push({ content: seg.content, messageId: seg.messageId, at });
     } else if (seg.type === 'text') {
       if (spoken()) { bubbles.push(current!); current = null; }
       const bubble = current ?? open(seg.messageId);
@@ -251,7 +229,7 @@ export function splitIntoBubbles(turn: Pick<AssistantTurn, 'segments'>): VisualB
       // A plan counts as speech.
       if (spoken()) { bubbles.push(current!); current = null; }
       const bubble = current ?? open(seg.messageId);
-      bubble.plan = { content: seg.content, messageId: seg.messageId, planFilePath: seg.planFilePath, allowedPrompts: seg.allowedPrompts };
+      bubble.plan = { content: seg.content, messageId: seg.messageId, toolUseId: seg.toolUseId, planFilePath: seg.planFilePath, allowedPrompts: seg.allowedPrompts };
     } else if (seg.type === 'tool-group') {
       // A tool never splits a bubble.
       const bubble = current ?? open(`tools-${seg.groupId}`);
@@ -264,6 +242,12 @@ export function splitIntoBubbles(turn: Pick<AssistantTurn, 'segments'>): VisualB
   return bubbles;
 }
 
+/** A plan still waiting for its answer is on the card below, in full. */
+const planShown = (bubble: VisualBubble, toolCalls: Map<string, ToolCallState>): boolean => {
+  const asked = bubble.plan?.toolUseId ? toolCalls.get(bubble.plan.toolUseId) : undefined;
+  return !!bubble.plan && !(asked && isWaitingAsk(asked));
+};
+
 /**
  * Would this bubble paint anything? Skills, sent files and awaiting-approval tools are drawn elsewhere and do not
  * count. Mirrors the filters in ToolGroupInline; keep the two in step. Pinned by tests/bubble-grouping-scenarios.test.tsx.
@@ -274,13 +258,13 @@ function bubblePaintsSomething(
   toolCalls: Map<string, ToolCallState>,
   sentFilesCount: number,
 ): boolean {
-  if (bubble.plan || sentFilesCount > 0) return true;
+  if (planShown(bubble, toolCalls) || sentFilesCount > 0) return true;
   // The bubble paints made media itself.
   for (const groupId of bubble.toolGroupIds) {
     for (const id of toolGroups.get(groupId)?.toolIds ?? []) if (drawsAsMediaResult(toolCalls.get(id))) return true;
   }
   if (bubble.text && bubble.text.content.trim() !== '') return true;
-  if (bubble.reasoning && bubble.reasoning.content.trim() !== '') return true;
+  if (bubble.reasoning.some((r) => r.content.trim() !== '')) return true;
   for (const groupId of bubble.toolGroupIds) {
     const group = toolGroups.get(groupId);
     if (!group) continue;
@@ -366,7 +350,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
   let shown = withFiles.filter(({ bubble, sentFiles, media }) =>
     bubblePaintsSomething(bubble, toolGroups, toolCalls, sentFiles.length + media.length)
     // 'hidden' draws text only.
-    && (toolMode !== 'hidden' || !!(bubble.text || bubble.plan || bubble.reasoning)));
+    && (toolMode !== 'hidden' || !!(bubble.text || planShown(bubble, toolCalls))));
   if (shown.length === 0 && turnSkills.length > 0 && toolMode !== 'hidden') shown = withFiles.slice(-1);
 
   // The copy button waits for the reply to finish; a reply of tool work only has no words to copy.
@@ -456,7 +440,8 @@ function replyBlockPropsAreEqual(prev: ReplyBlockProps, next: ReplyBlockProps): 
     && a.text?.content === b.text?.content
     && a.text?.apiError === b.text?.apiError
     && a.text?.findIndex === b.text?.findIndex
-    && a.reasoning?.content === b.reasoning?.content
+    && a.reasoning.length === b.reasoning.length
+    && a.reasoning.every((r, i) => r.content === b.reasoning[i].content && r.at === b.reasoning[i].at)
     && a.plan?.content === b.plan?.content
     && a.plan?.planFilePath === b.plan?.planFilePath
     && a.plan?.allowedPrompts === b.plan?.allowedPrompts
@@ -488,13 +473,15 @@ const ReplyBlock = React.memo(function ReplyBlock({ bubble, sentFiles, media, to
   // A notifications-only group draws nothing, so it must not change spacing.
   const hasTools = bubble.toolGroupIds.some((g) => toolGroups.get(g)?.toolIds.some((id) => !isNotifyUserToolName(toolCalls.get(id)?.toolName ?? '')) ?? true);
   // A sent-files card counts as content (prose padding).
-  const hasContent = !!(bubble.text || bubble.plan || sentFiles.length || media.length);
-  const hasReasoning = !!bubble.reasoning;
-  const toolsOnly = hasTools && !hasContent && !hasReasoning;
-  const reasoningOnly = hasReasoning && !hasContent && !hasTools;
+  const showPlan = planShown(bubble, toolCalls);
+  const hasContent = !!(bubble.text || showPlan || sentFiles.length || media.length);
+  const reasoning = bubbleReasoning(bubble, !!streaming && isLastBubble && !bubble.text && !bubble.plan);
+  const hasSteps = hasTools || reasoning.length > 0;
+  const stepsOnly = hasSteps && !hasContent;
   const extras = (<>
-    {hasTools && (
+    {hasSteps && (
       <ToolGroupInline
+        reasoning={reasoning}
         groupIds={bubble.toolGroupIds}
         toolGroups={toolGroups}
         toolCalls={toolCalls}
@@ -529,10 +516,7 @@ const ReplyBlock = React.memo(function ReplyBlock({ bubble, sentFiles, media, to
   const failed = !!latest && isLastBubble && !hasTools && !!apiError && apiError !== 'rate_limit' && !/^you.ve hit your\b/i.test(bubble.text!.content);
   const reply = (errorCard: boolean) => (
     <div className="flex justify-start px-4 py-0.5">
-      <ReadAloudShell bubbleKey={bubble.key} sessionId={sessionId} readable={!!bubble.text && !errorCard} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${errorCard ? `${NOTICE_RING.danger} ` : ''}${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
-        {bubble.reasoning && (
-          <ReasoningSection id={`${sessionId}:${bubble.key}`} content={bubble.reasoning.content} />
-        )}
+      <ReadAloudShell bubbleKey={bubble.key} sessionId={sessionId} readable={!!bubble.text && !errorCard} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${errorCard ? `${NOTICE_RING.danger} ` : ''}${stepsOnly ? 'py-2.5' : hasSteps ? 'pt-4 pb-3' : 'py-3.5'}`}>
         {errorCard && <ClaudeErrorNotice sessionId={sessionId} words={bubble.text!.content} findIndex={bubble.text!.findIndex} />}
         {bubble.text && !errorCard && (
           // This is the ONE place a `conversations` fence becomes live Preview/Resume rows; elsewhere the ids could be from
@@ -544,7 +528,7 @@ const ReplyBlock = React.memo(function ReplyBlock({ bubble, sentFiles, media, to
             </span>
           </SessionRefsEnabled.Provider>
         )}
-        {bubble.plan && (
+        {showPlan && bubble.plan && (
           <PlanBubbleContent
             id={`${sessionId}:${bubble.key}`}
             content={bubble.plan.content}
@@ -553,7 +537,7 @@ const ReplyBlock = React.memo(function ReplyBlock({ bubble, sentFiles, media, to
           />
         )}
         {toolMode === 'summary'
-          ? <ReplySteps id={`${sessionId}:${bubble.key}`} steps={bubbleSteps(bubble.toolGroupIds, toolGroups, toolCalls)} fileCount={sentFiles.length} skillCount={turnSkills.length}>{extras}</ReplySteps>
+          ? <ReplySteps id={`${sessionId}:${bubble.key}`} steps={bubbleSteps(bubble.toolGroupIds, toolGroups, toolCalls)} reasoned={reasoning.length > 0} fileCount={sentFiles.length} skillCount={turnSkills.length}>{extras}</ReplySteps>
           : toolMode !== 'hidden' && extras}
         {turn && showTurnMetadata && <TurnMetadataStrip turn={turn} />}
         {turn && !noteOnRow && abnormalStopReason(turn.stopReason) && <StopReasonFooter reason={turn.stopReason!} provider={provider} spentUsd={turn.usage?.spendPausedUsd} />}
@@ -575,6 +559,14 @@ const ReplyBlock = React.memo(function ReplyBlock({ bubble, sentFiles, media, to
     : card;
 }, replyBlockPropsAreEqual);
 
+type BubbleReasoning = ReasoningStep & { at: number };
+
+/** `live`: the assistant is still thinking, so its newest piece is unfinished. */
+function bubbleReasoning(bubble: VisualBubble, live: boolean): BubbleReasoning[] {
+  return bubble.reasoning.filter((r) => r.content.trim() !== '')
+    .map((r) => ({ id: r.messageId, content: r.content, at: r.at, live: live && r.at === bubble.toolGroupIds.length }));
+}
+
 /** Same filter as ToolGroupInline. */
 function bubbleSteps(groupIds: string[], toolGroups: Map<string, ToolGroupState>, toolCalls: Map<string, ToolCallState>): ToolCallState[] {
   const out: ToolCallState[] = [];
@@ -589,23 +581,23 @@ function bubbleSteps(groupIds: string[], toolGroups: Map<string, ToolGroupState>
 }
 
 /** The buddy's 'summary' mode: a reply's steps as ONE status-pill-styled row that opens the usual cards in place. */
-function ReplySteps({ id, steps, fileCount, skillCount, children }: { id: string; steps: ToolCallState[]; fileCount: number; skillCount: number; children: React.ReactNode }) {
+function ReplySteps({ id, steps, reasoned, fileCount, skillCount, children }: { id: string; steps: ToolCallState[]; reasoned: boolean; fileCount: number; skillCount: number; children: React.ReactNode }) {
   const [open, toggle] = useRememberedOpen(`steps:${id}`);
   const toolCount = steps.length;
-  if (!toolCount && !fileCount && !skillCount) return null;
+  if (!toolCount && !fileCount && !skillCount && !reasoned) return null;
   const outcomes = steps.map(toolOutcome);
   const status = outcomes.includes('running')
     ? <BrailleSpinner size="sm" />
     : outcomes.at(-1) === 'failed' ? <FailIcon className="w-3 h-3 shrink-0 text-fg-dim" />
     : outcomes.at(-1) === 'stopped' || outcomes.at(-1) === 'refused' ? <span data-testid="reply-steps-stopped"><StoppedIcon className="w-3 h-3 shrink-0 text-fg-dim" /></span>
     : outcomes.includes('ended') ? <EndedIcon className="w-3 h-3 shrink-0 text-fg-dim" />
-    : toolCount ? <CheckIcon className="w-3 h-3 shrink-0 text-fg-dim" />
+    : toolCount || !fileCount ? <CheckIcon className="w-3 h-3 shrink-0 text-fg-dim" />
     : <FilesGlyph className="w-3 h-3 shrink-0 text-fg-dim" />;
   const words = [
     toolCount ? `${toolCount} step${toolCount === 1 ? '' : 's'}` : '',
     fileCount ? `${fileCount} file${fileCount === 1 ? '' : 's'}` : '',
     skillCount ? `${skillCount} skill${skillCount === 1 ? '' : 's'}` : '',
-  ].filter(Boolean).join(' · ');
+  ].filter(Boolean).join(' · ') || 'Reasoned';
   return (
     <div className="mt-1.5">
       <button
@@ -676,6 +668,7 @@ function PlanBubbleContent({
 /** A bubble's tool groups as ONE group, in call order. */
 function ToolGroupInline({
   groupIds,
+  reasoning,
   toolGroups,
   toolCalls,
   sessionId,
@@ -684,31 +677,35 @@ function ToolGroupInline({
 }: {
   slim?: boolean;
   groupIds: string[];
+  reasoning: readonly BubbleReasoning[];
   toolGroups: Map<string, ToolGroupState>;
   toolCalls: Map<string, ToolCallState>;
   sessionId: string;
   afterText?: boolean;
 }) {
-  const toolIds = groupIds.flatMap((gid) => toolGroups.get(gid)?.toolIds ?? []);
-  if (toolIds.length === 0) return null;
-
-  const tools = toolIds
-    .map((id) => toolCalls.get(id))
-    // Skills, sent files and notifications are drawn elsewhere (or not at all).
-    .filter((t): t is ToolCallState => t !== undefined && t.toolName !== 'Skill' && !isNotifyUserToolName(t.toolName) && !isSentFilesTool(t) && !isSentLinksTool(t) && !drawsAsMediaResult(t));
-
-  if (tools.length === 0) return null;
-
-  // Awaiting-approval tools draw at the bottom of the timeline. A Task whose HELPER asks stays put.
-  const restTools = tools.filter((t) => t.status !== 'awaiting-approval');
-  if (restTools.length === 0) return null;
+  const steps: Step[] = [];
+  const tools: ToolCallState[] = [];
+  groupIds.forEach((gid, i) => {
+    for (const r of reasoning) if (r.at === i) steps.push({ reasoning: r });
+    for (const id of toolGroups.get(gid)?.toolIds ?? []) {
+      const t = toolCalls.get(id);
+      // Awaiting-approval tools draw at the bottom of the timeline. A Task whose HELPER asks stays put.
+      if (!t || t.status === 'awaiting-approval') continue;
+      // Skills, sent files and notifications are drawn elsewhere (or not at all).
+      if (t.toolName === 'Skill' || isNotifyUserToolName(t.toolName) || isSentFilesTool(t) || isSentLinksTool(t) || drawsAsMediaResult(t)) continue;
+      steps.push({ tool: t });
+      tools.push(t);
+    }
+  });
+  for (const r of reasoning) if (r.at >= groupIds.length) steps.push({ reasoning: r });
+  if (steps.length === 0) return null;
 
   return (
     <div className={`my-0.5 space-y-0.5 ${afterText ? 'mt-1.5' : ''}`}>
-      {restTools.length === 1 && !slim ? (
-        <ToolCard tool={restTools[0]} sessionId={sessionId} />
+      {steps.length === 1 && tools.length === 1 && !slim ? (
+        <ToolCard tool={tools[0]} sessionId={sessionId} />
       ) : (
-        <CollapsedToolGroup tools={restTools} sessionId={sessionId} slim={slim} />
+        <CollapsedToolGroup tools={tools} steps={steps} sessionId={sessionId} slim={slim} />
       )}
     </div>
   );

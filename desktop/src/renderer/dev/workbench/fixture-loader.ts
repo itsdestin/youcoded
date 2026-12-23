@@ -218,6 +218,7 @@ export function loadFixture(
           isError: parsed.is_error === true,
           // Only a line that states its own time is stamped.
           ...(typeof parsed.elapsedMs === 'number' || typeof parsed.timestamp === 'number' ? { timestamp: fixtureTime(parsed, actions.length) } : {}),
+          ...(Array.isArray(parsed.structured_patch) ? { structuredPatch: parsed.structured_patch } : {}),
           // Claude Code's background receipts, as transcript-watcher.ts reads them off `toolUseResult`.
           ...(typeof parsed.background_task_id === 'string' ? { backgroundTaskId: parsed.background_task_id } : {}),
           ...(parsed.background_persistent === true ? { backgroundPersistent: true } : {}),

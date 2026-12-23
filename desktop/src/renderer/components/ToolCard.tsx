@@ -19,6 +19,9 @@ import { ToolAskCard, isWaitingAsk } from './ToolAskCard';
 import { endedTag } from '../utils/tool-outcome';
 import { notRunKind } from '../../shared/tool-result-words';
 import { shellEndKind } from '../state/native-run-facts';
+import { KindIcon } from './ask-card/glyphs';
+import { isCommand, stepCount, stepGlyph, stepWords } from './tool-card/step-words';
+import { useElapsed } from '../hooks/useElapsed';
 import { friendlyToolDisplay, skillBareName, joinSkillNames } from './tool-card/tool-display';
 
 /**
@@ -62,6 +65,18 @@ interface Props {
 export default React.memo(function ToolCard(props: Props) {
   return isWaitingAsk(props.tool) ? <ToolAskCard tool={props.tool} sessionId={props.sessionId} /> : <ToolRow {...props} />;
 });
+
+const capitalize = (s: string) => s.replace(/^./, (c) => c.toUpperCase());
+
+/** The label at the end of a step: how long it has run, else what it came to. */
+function StepEnd({ tool, working }: { tool: ToolCallState; working: boolean }) {
+  // A background command's own record, not its launch receipt, says when it ran.
+  const started = tool.shellRun?.startedAt || (tool.ccBackground && !working ? undefined : tool.startedAt);
+  const ended = tool.shellRun ? tool.shellRun.endedAt : tool.endedAt;
+  const elapsed = useElapsed(working || ended != null ? started : undefined, working ? undefined : ended);
+  const text = (!working && stepCount(tool)) || (elapsed === '0s' ? '' : elapsed);
+  return text ? <Pill className="tabular-nums">{text}</Pill> : null;
+}
 
 const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }: Props) {
   // Starts as Ctrl+O or the person last left it (useCardOpen), else collapsed, chatsearch cards like any other. A
@@ -119,16 +134,28 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
   // Same helper the header label and the body use, so all three agree.
   const isChatsearch = !!describeChatsearchCall(tool);
 
+  // A lone finished step keeps its short summary; running or refused, and inside the opened list, it says what it is.
+  const refused = notRun === 'refused';
+  const working = runIcon === 'spinner' || (runIcon === null && tool.status === 'running');
+  const ownWords = inGroup || ((working || refused) && isCommand(tool));
+  const step = inGroup && !isCompactSkill;
+  const mark = working || !step || nestedAsk ? null : stepGlyph(tool);
+
   const cardBorder = isCompactSkill
     ? 'border border-dashed border-edge-dim/60'
     : 'border border-edge';
   // select-none: the title row is chrome. The compact-skill header is a <div>, so globals.css's <button> rule
   // does not cover it. The body stays selectable.
-  const headerClass = isCompactSkill
+  const headerClass = step
+    ? 'step-head hover:bg-inset/50 transition-colors select-none'
+    : isCompactSkill
     ? 'w-full flex items-center gap-1.5 px-3 py-1.5 text-left select-none'
     : 'w-full flex items-center gap-1.5 px-3 py-1.5 text-left hover:bg-inset/50 transition-colors select-none';
   const headerContent = (
     <>
+      {step && nestedAsk && <QuestionIcon className="w-3.5 h-3.5 shrink-0 text-warning-fg" />}
+      {mark && <KindIcon name={mark} className="w-3.5 h-3.5 text-fg-muted" />}
+      {!mark && !(step && nestedAsk) && <>
       {/* Status indicator — a Task card with a run record shows the RUN's
           state (see runIcon); every other card shows the tool's. */}
       {runIcon === 'spinner' && <BrailleSpinner size="sm" />}
@@ -156,24 +183,22 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
       {runIcon === null && tool.status === 'failed' && (
         notRun ? <StoppedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" /> : <FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
       )}
-      {/* P-18: a real 1px divider instead of a typed "|" — takes the theme's
-          edge colour and is silent to screen readers. */}
-      <span aria-hidden="true" className="w-px h-3.5 bg-edge shrink-0" />
-      <span className="text-xs font-medium text-fg-2">
-        {display.label}
-      </span>
-      {display.detail && (
+      </>}
+      {!step && <span aria-hidden="true" className="w-px h-3.5 bg-edge shrink-0" />}
+      {ownWords && !isCompactSkill
+        ? <span className={`text-xs text-fg-2 truncate flex-1 min-w-0 ${step ? '' : 'font-medium'}`}>{stepWords(tool, display)}</span>
+        : <span className="text-xs font-medium text-fg-2">{display.label}</span>}
+      {!(ownWords && !isCompactSkill) && display.detail && (
         <span className="text-xs text-fg-muted truncate flex-1 min-w-0">{display.detail}</span>
       )}
       {run?.stale && run.status === 'running' && (
         <Tooltip text="No activity for a while — may be stuck"><span className="shrink-0"><Pill tone="warning">May be stuck</Pill></span></Tooltip>
       )}
-      {(runIcon === 'stopped' || runIcon === 'ended') && endedTag(ccBg) && (
-        <span className="text-4xs uppercase tracking-wide text-fg-muted shrink-0">{endedTag(ccBg)}</span>
-      )}
-      {notRun && (
-        <span className="text-4xs uppercase tracking-wide text-fg-muted shrink-0">{notRun === 'refused' ? 'you said no' : 'stopped'}</span>
-      )}
+      {refused ? <Pill tone="danger">Permission denied</Pill>
+        : notRun ? <Pill>Stopped</Pill>
+        : (runIcon === 'stopped' || runIcon === 'ended') && endedTag(ccBg) ? <Pill>{capitalize(endedTag(ccBg))}</Pill>
+        : step && (runIcon === 'fail' || (runIcon === null && tool.status === 'failed')) ? <Pill tone="danger">Failed</Pill>
+        : (step || working) && !tool.preparing ? <StepEnd tool={tool} working={working} /> : null}
       {!staticHeader && (
         <span data-testid="tool-card-chevron" className="shrink-0 inline-flex">
           <ChevronIcon className="w-3.5 h-3.5 text-fg-muted" expanded={expanded} />
@@ -183,12 +208,12 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
   );
 
   return (
-    <div className={`${cardBorder} rounded-lg overflow-hidden ${inGroup ? 'bg-inset' : ''}`} data-tool-use-id={tool.toolUseId}>
+    <div className={step ? 'step-box' : `${cardBorder} rounded-lg overflow-hidden`} data-tool-use-id={tool.toolUseId}>
       {/* Header */}
       {staticHeader ? (
-        <div className={isCompactSkill ? headerClass : 'w-full flex items-center gap-1.5 px-3 py-1.5 text-left select-none'}>{headerContent}</div>
+        <div className={isCompactSkill ? headerClass : step ? 'step-head select-none' : 'w-full flex items-center gap-1.5 px-3 py-1.5 text-left select-none'}>{headerContent}</div>
       ) : (
-        <button onClick={toggleExpanded} className={headerClass}>
+        <button onClick={toggleExpanded} aria-expanded={expanded} className={headerClass}>
           {headerContent}
         </button>
       )}

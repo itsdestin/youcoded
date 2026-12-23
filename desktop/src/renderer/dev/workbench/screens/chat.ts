@@ -3,6 +3,8 @@ import type { ScreenEntry } from './types';
 
 const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['chat', ...tags] });
 
+const STEPS_ROW = 'Reasoned, edited 2 files and ran 5 commands (+1 more) — 1 failed';
+
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
   // The copy button on a finished reply: under the pointer on a computer, always there (faint) on a phone.
@@ -310,6 +312,15 @@ export const CHAT: readonly ScreenEntry[] = [
       ...(phase === 'ready' ? {} : { mark: `chat/native-startup-${phase}` }) },
   ]),
   { ...chat('chat#questions-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-questions-native' } },
+  // A reply's steps: the closed row, the opened list, one opened step, and a list still being added to.
+  ...([['', []], ['-open', [STEPS_ROW, 'Build the site and check its size Failed']], ['-command', [STEPS_ROW, 'Build the site and check its size Failed', '# 48 lines of output']], ['-service', [STEPS_ROW, 'Calendar: Create Event · Recipe site review 1s', 'Details']]] as Array<[string, string[]]>).flatMap(([k, open]) => [false, true].map((phone) => ({
+    ...chat(`chat#steps${k}${phone ? '-phone' : ''}`, 'view', ...(phone ? ['narrow'] : [])), session: 'wb-2', open,
+    ...(phone ? { viewport: { width: 390, height: 844 } } : {}), params: { seed: 'bubbles-steps', ...(phone ? { platform: 'android' } : {}) } as Record<string, string>,
+  }))),
+  { ...chat('chat#steps-reasoned', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-reasoned' }, open: ['Reasoned'] },
+  { ...chat('chat#steps-running', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-running' } },
+  { ...chat('chat#steps-working', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-working' }, open: ['Running a command (+60 completed)'] },
+  { ...chat('chat#steps-denied', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-denied' }, open: ['Delete dist Permission denied'] },
   // Proposed chat cards (mockups/CardLooks.tsx), removed once the design is built.
   ...['ask-count', 'ask-menu', 'ask-no', 'startup-colors', 'steps-list', 'steps-problems', 'steps-kinds', 'steps-fold', 'steps-outline', 'long-closed', 'long-open', 'task-today', 'question-top', 'question-bar', 'question-base', 'question-entry', 'startup-snug', 'startup-stack', 'startup-tiles', 'steps-rowpanel', 'steps-rowrail', 'steps-rowresults', 'steps-rowcommand', 'steps-thinktoday', 'steps-thinkcard', 'steps-thinklist', 'more-plan', 'more-helper', 'more-outside', 'more-delete', 'more-running', 'more-saidno', 'more-short', 'more-signin', 'steps-linespanel', 'steps-linesruled', 'steps-cmdparts', 'steps-cmdfirst', 'steps-cmdterminal', 'more-risknotice', 'more-riskpill', 'more-risktint', 'more-handchips', 'more-handfacts', 'more-planmessage', 'more-plancard', 'more-planmenu', 'more-running2', 'more-saidno2', 'more-signin2', 'steps-lineboxes', 'steps-linefade', 'steps-linetiles', 'steps-linetwo', 'steps-looksoft', 'steps-lookdark', 'steps-looktabs', 'more-risktile', 'more-riskband', 'more-riskblock', 'more-riskaction', 'more-planbox', 'more-denied', 'steps-outrow', 'steps-outrowopen', 'more-riskhead', 'more-risktop', 'more-risklabel', 'more-riskwhole', 'more-moneyfacts', 'more-moneylabel', 'more-moneybutton', 'steps-outplain', 'steps-outplainopen', 'more-icontriangle', 'more-iconcircle', 'more-iconshield', 'more-lastconfirm', 'more-lastoutside', 'more-lastpassword', 'more-lastloop', 'more-lastsite', 'more-lastcomments', 'more-lastlimit', 'more-ruleconfirm', 'more-ruleloop', 'more-rulesite', 'more-rulecomments', 'more-rulelimit', 'more-ruletrust', 'steps-hash', 'steps-hashopen', 'steps-rowtoday', 'steps-rowwords', 'steps-rowpills', 'steps-backstep', 'steps-backrow', 'more-finalmenu', 'more-finalcount', 'steps-finalthink'].flatMap((cards) => [false, true].map((phone) => ({
     ...chat(`chat#look-${cards}${phone ? '-phone' : ''}`, 'view'), session: 'wb-2', viewport: phone ? { width: 390, height: 844 } : { width: 680, height: 760 },

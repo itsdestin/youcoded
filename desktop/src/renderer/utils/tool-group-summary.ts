@@ -349,7 +349,7 @@ const isDone = (t: ToolCallState): boolean => toolOutcome(t) === 'completed';
 * Nothing running: the first 2 kinds with counts, then "(+N more)". Something running: every
 * running kind, then "(+N completed, M failed)".
 */
-export function buildToolGroupHeadline(tools: ToolCallState[]): string {
+export function buildToolGroupHeadline(tools: ToolCallState[], reasoned = false): string {
   const order: string[] = [];
   const buckets = new Map<string, ToolCallState[]>();
   for (const t of tools) {
@@ -393,6 +393,6 @@ export function buildToolGroupHeadline(tools: ToolCallState[]): string {
     const through = items.filter((t) => !didNotHappen(t, phrasing, k));
     return through.length ? done(through) : none(items.length);
   });
-  const lead = capitalize(joinWithAnd(namedPhrase)) || 'Did some work';
+  const lead = capitalize(joinWithAnd(reasoned ? ['reasoned', ...namedPhrase] : namedPhrase)) || 'Did some work';
   return restKinds.length > 0 ? `${lead} (+${restKinds.length} more)` : lead;
 }

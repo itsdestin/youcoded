@@ -20,7 +20,7 @@
 }
 .ask-well { border-radius: var(--radius-control); background: var(--canvas); overflow: hidden; font-size: 12.5px; line-height: 1.6; }
 .ask-panel { border-radius: var(--radius-control); background: color-mix(in srgb, var(--canvas) 70%, transparent); font-size: 13px; line-height: 1.45; }
-.ask-panel .tapered-rule, .step-box .tapered-rule { margin: 0 10px; }
+.ask-panel .tapered-rule, .step-box .tapered-rule { margin: 0 10px; flex-shrink: 0; }
 
 .ask-foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
 /* No and Yes wrap together, so they keep their places when a long third button takes a line of its own. */
@@ -51,6 +51,19 @@
 /* The opened list of steps: about ten rows, then it scrolls. */
 .step-list { max-height: 330px; overflow-y: auto; overscroll-behavior: auto; }
 .step-box { border-radius: var(--radius-control); background: color-mix(in srgb, var(--canvas) 70%, transparent); overflow: hidden; }
+.step-head { display: flex; width: 100%; min-height: 28px; align-items: center; gap: 8px; padding: 0 10px; text-align: left; }
+@media (pointer: coarse) { .step-head { min-height: 40px; } }
+.step-gutter { width: 1.25rem; flex-shrink: 0; text-align: right; }
+/* The box's own padding is taken back, so a red line reaches both edges. */
+.step-output { position: relative; max-height: 220px; margin: 0 -10px; }
+.step-output-line { padding: 0 10px 0 calc(1.25rem + 20px); }
+.step-output-line[data-error] { background: color-mix(in srgb, var(--destructive) 15%, transparent); }
+.shell-text.hljs { padding: 0; background: none; color: inherit; font: inherit; white-space: inherit; }
+/* A command on a row of its own sits in a box; inside the opened list the step is already one. */
+.step-code { padding: 8px 10px; border-radius: var(--radius-control); background: var(--canvas); overflow: hidden; }
+.command-rule { display: none; }
+.step-box .command-rule { display: block; }
+.step-box .step-code { padding: 0; background: none; border-radius: 0; overflow: visible; }
 .step-code { font-family: var(--font-mono); font-size: 11.5px; line-height: 1.7; }
 .ask-lead { display: flex; flex: 1 1 auto; }
 .ask-lead > div { flex: 1 1 auto; }
