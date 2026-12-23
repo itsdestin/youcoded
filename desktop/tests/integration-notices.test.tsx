@@ -151,14 +151,18 @@ describe('finishing an integration\'s setup', () => {
 });
 
 describe('Uninstall on an integration page', () => {
-  it.each([false, true])('takes two presses (connected: %s)', async (connected) => {
+  it.each([false, true])('asks first, and Cancel backs out (connected: %s)', async (connected) => {
     claude({ state: { installed: true, connected } });
     const uninstall = (window as any).claude.integrations.uninstall;
+    const press = async (name: string) => { fireEvent.click(await screen.findByRole('button', { name })); await settle(); };
     await openGmail();
-    fireEvent.click(await screen.findByRole('button', { name: 'Uninstall' }));
-    await settle();
+    await press('Uninstall');
+    expect(screen.getByText(/Uninstall "Gmail"\?/)).toBeInTheDocument();
+    await press('Cancel');
+    expect(screen.queryByText(/Uninstall "Gmail"\?/)).toBeNull();
     expect(uninstall).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Really remove?' }));
+    await press('Uninstall');
+    await press('Uninstall');
     await vi.waitFor(() => expect(uninstall).toHaveBeenCalledWith('gmail'));
   });
 });

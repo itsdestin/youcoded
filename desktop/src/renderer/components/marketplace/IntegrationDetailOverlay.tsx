@@ -6,7 +6,7 @@ import type { IntegrationEntry, IntegrationState } from "../../../shared/types";
 import { platformListDisplay } from "../../../shared/platform-display";
 import { Button, Callout, Chip, Pill, SettingRow } from "../ui";
 import type { PillTone } from "../ui/Pill";
-import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSection } from "./DetailPage";
+import { DetailActions, DetailIdentity, DetailPage, InstallFailed, RemoveConfirm, type DetailSection } from "./DetailPage";
 import { useOfflineInstall } from './InstallFavoriteCorner';
 
 export type IntegrationCardItem = IntegrationEntry & { state: IntegrationState };
@@ -43,15 +43,19 @@ export function IntegrationDetailOverlay({
   const finishes = !!item.setup.postInstallCommand;
   // No "one step left": nothing records that setup finished, so this stays after it has.
   const finishNote = finishes && s.installed && !s.connected && !unavailable;
-  // Twice: removing takes one press otherwise, and there is no undo.
-  const [removing, setRemoving] = useState(false);
-  const uninstall = (
-    <Button variant="secondary" size="lg" onClick={() => { if (removing) { setRemoving(false); void onUninstall(); } else setRemoving(true); }}>
-      {removing ? 'Really remove?' : 'Uninstall'}
-    </Button>
-  );
+  const [confirming, setConfirming] = useState(false);
+  const uninstall = <Button variant="secondary" size="lg" onClick={() => setConfirming(true)}>Uninstall</Button>;
   if (!unavailable) {
-    if (!s.installed) {
+    if (confirming && s.installed) {
+      actions = (
+        <RemoveConfirm
+          message={`Uninstall "${item.displayName}"? You can install it again from the Marketplace.`}
+          label="Uninstall"
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => { setConfirming(false); void onUninstall(); }}
+        />
+      );
+    } else if (!s.installed) {
       // While failed, the notice below carries Try again.
       if (!s.error) actions = <DetailActions><Button size="lg" onClick={() => { void onInstall(); }} {...offlineInstall}>Install</Button></DetailActions>;
     } else if (!s.connected) {
