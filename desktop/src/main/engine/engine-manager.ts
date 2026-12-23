@@ -168,6 +168,7 @@ export class EngineManager extends EventEmitter {
   ) {
     super();
     this.folderIndex = opts.folderIndex ?? new ModelFolderIndex();
+    this.swapWait = { pollMs: opts.configApplyPollMs ?? 1_000, maxMs: opts.configApplyMaxWaitMs ?? 10 * 60_000 };
     this.settingsApply = new SettingsApply({
       busy: () => this.supervisor?.busy() ?? false,
       // Per model: busy() is engine-wide, and a chat tab holds its model open without any request.
@@ -190,6 +191,7 @@ export class EngineManager extends EventEmitter {
   // The index is IN MEMORY. Hot paths (preset writer, the 10 s model poll, spawnConfig) read it synchronously
   // and never touch a drive; only refreshFolders() does: single-flight, per-folder time-boxed, capped per caller.
   private readonly folderIndex: ModelFolderIndex;
+  private readonly swapWait: { pollMs: number; maxMs: number };
   /** External sections the preset file was last written with; ensureServable rewrites only when they differ. */
   private writtenExternalSig = '[]';
 
@@ -865,6 +867,7 @@ export class EngineManager extends EventEmitter {
     const preexisting = fs.existsSync(path.join(dir, '.complete'));
     const installed = await this.acquisition.install(asset, onProgress, { beforeReveal });
     try {
+      await this.waitForReplyBeforeSwap(installed, onProgress);
       await this.verifyBoot(installed);
       return installed;
     } catch (bootErr) {
@@ -940,6 +943,16 @@ export class EngineManager extends EventEmitter {
       await fs.promises.mkdir(path.dirname(this.autoFailuresFile()), { recursive: true });
       await fs.promises.writeFile(this.autoFailuresFile(), JSON.stringify({ version: ENGINE_VERSION, count }));
     } catch { /* benign: losing the count only means one more background try */ }
+  }
+
+  /** Booting a different binary stops the running engine, so let a streaming reply finish first. Bounded like a
+   *  saved setting (settings-apply.ts): a stream that never releases its hold cannot block the install for good. */
+  private async waitForReplyBeforeSwap(installed: InstalledEngine, onProgress: (p: EngineInstallProgress) => void): Promise<void> {
+    const busy = (): boolean => this.supervisorBinary !== installed.binaryPath && (this.supervisor?.busy() ?? false);
+    if (!busy()) return;
+    onProgress({ kind: 'waiting' });
+    const deadline = Date.now() + this.swapWait.maxMs;
+    while (busy() && Date.now() < deadline) await new Promise((r) => setTimeout(r, this.swapWait.pollMs));
   }
 
   /** Boot once and wait for /health. The engine is LEFT RUNNING (idle shutdown reaps it). */
@@ -1033,6 +1046,9 @@ export class EngineManager extends EventEmitter {
   /** `fromInstaller` is the install's own test boot, which runs INSIDE the swap and must not wait on it. */
   private async rebuildSupervisor(installed: InstalledEngine, fromInstaller = false): Promise<void> {
     if (fromInstaller) return this.rebuildSupervisorNow(installed);
+    // An update or graphics switch has revealed its build but is waiting out a reply: everyone else (model list,
+    // the next local request) keeps the running engine, or they would stop it for the installer.
+    if (this.installing && this.supervisor?.busy()) return;
     // Counted until one macrotask AFTER resolving: callers call ensureRunning() next, and until then the
     // supervisor reads 'stopped', so a background update could swap the binary under this start.
     this.startsPending++;
@@ -1380,6 +1396,7 @@ export class EngineManager extends EventEmitter {
     }
 
     // 2. It boots.
+    await this.waitForReplyBeforeSwap(installed, onProgress);
     try {
       await this.verifyBoot(installed);
     } catch (bootErr) {

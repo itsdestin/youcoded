@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { draftFromProposal, PROPOSE_AUTOMATION_INPUT_SCHEMA, type ProposalContext } from '../src/shared/propose-automation';
 import { pageNamed, watchProposals } from '../src/main/automations/propose';
 import { ProposeAutomationTool } from '../src/main/harness/tools/propose-automation';
-import type { PageSummary } from '../src/shared/pages-types';
+import { AUTOMATIONS_PAGE_SUMMARY, type PageSummary } from '../src/shared/pages-types';
 import type { AutomationSummary } from '../src/shared/automation-types';
 import type { TranscriptEvent } from '../src/shared/types';
 
@@ -78,7 +78,7 @@ describe('a proposed automation', () => {
 });
 
 describe('who sees a proposal', () => {
-  const pages = [{ id: 'personal:money', name: 'Money', icon: 'money' }, { id: 'project:Work:board', name: 'Work board', icon: 'list' }] as unknown as PageSummary[];
+  const pages = [{ id: 'personal:money', name: 'Money', icon: 'money', home: { kind: 'personal' } }, { id: 'project:Work:board', name: 'Work board', icon: 'list', home: { kind: 'project' } }] as unknown as PageSummary[];
   const ev = (toolName: string, toolUseId: string, toolInput: unknown): TranscriptEvent => ({ type: 'tool-use', sessionId: 's1', uuid: toolUseId, timestamp: 1, data: { toolUseId, toolName, toolInput } } as unknown as TranscriptEvent);
 
   it('finds the page by the app’s id, by the page tools’ shorter id, or by its name', () => {
@@ -87,6 +87,15 @@ describe('who sees a proposal', () => {
     expect(pageNamed(pages, 'project:board')?.id).toBe('project:Work:board');
     expect(pageNamed(pages, 'Work board')?.id).toBe('project:Work:board');
     expect(pageNamed(pages, 'nope')).toBeUndefined();
+  });
+
+  // The app's list carries its own pages too, ahead of the person's: a proposal is never linked to one.
+  it('never links the app’s own Automations page', () => {
+    const own = { id: 'personal:automations', name: 'Automations', home: { kind: 'personal' } } as PageSummary;
+    const all = [AUTOMATIONS_PAGE_SUMMARY, own];
+    expect(pageNamed(all, 'automations')?.id).toBe('personal:automations');
+    expect(pageNamed(all, 'Automations')?.id).toBe('personal:automations');
+    expect(pageNamed([AUTOMATIONS_PAGE_SUMMARY], 'Automations')).toBeUndefined();
   });
 
   it('shows a proposal from either kind of chat once, on the model that chat runs on', async () => {

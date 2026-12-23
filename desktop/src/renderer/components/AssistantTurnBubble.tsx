@@ -49,6 +49,8 @@ function stopReasonCopy(reason: string, provider: SessionProvider | undefined, s
     max_tokens: `Response truncated — ${name} hit the output token limit.`,
     stop_sequence: 'Response stopped at a configured stop sequence.',
     refusal: `${name} declined to respond.`,
+    // The provider flagged its own reply as failed, with no reason given.
+    error: 'The answer stopped partway.',
     pause_turn: 'Extended thinking paused mid-turn.',
     interrupted: 'Interrupted.',
     // A dismissed question otherwise looks the same as a session that silently died.

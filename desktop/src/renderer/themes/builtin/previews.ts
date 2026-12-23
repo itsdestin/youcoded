@@ -1,11 +1,11 @@
 // Built-in themes' previews (workspace scripts/ui-review/theme-previews.py), bundled because built-ins have no
 // folder on disk.
-import midnight from './previews/midnight.png';
-import dark from './previews/dark.png';
-import light from './previews/light.png';
-import creme from './previews/creme.png';
-import youcoded from './previews/youcoded.png';
-import youcodedNight from './previews/youcoded-night.png';
+import midnight from './previews/midnight.webp';
+import dark from './previews/dark.webp';
+import light from './previews/light.webp';
+import creme from './previews/creme.webp';
+import youcoded from './previews/youcoded.webp';
+import youcodedNight from './previews/youcoded-night.webp';
 import type { LoadedTheme } from '../theme-types';
 
 const BUILTIN_PREVIEWS: Record<string, string> = { midnight, dark, light, creme, youcoded, 'youcoded-night': youcodedNight };

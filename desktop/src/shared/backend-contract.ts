@@ -949,7 +949,7 @@ export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChan
   'settings:set': { request: { field: string; value: unknown }; response: boolean };
   'settings:repair-notice': { request: void; response: DamagedFileNotice | null };
   'modes:get': { request: void; response: ModelModes };
-  'modes:set': { request: Partial<ModelModes>; response: ModelModes | null };
+  'modes:set': { request: Partial<ModelModes>; response: ModelModes };
   'analytics:get-opt-in': { request: void; response: boolean };
   'analytics:set-opt-in': { request: { enabled: boolean }; response: void };
   // dev:*. log-tail stays a bare number on the wire: Android reads it that way.
@@ -1174,7 +1174,7 @@ interface ClaudeApi {
     setTrafficLightPosition: (pos: { x: number; y: number } | null) => Promise<any>;
     onFullscreenChanged: Push<boolean>;
     getId: () => Promise<number>;
-    onCloseRequest: Push<{ requestId: string; sessions: number; reason?: 'update' }>;
+    onCloseRequest: Push<{ requestId: string; sessions: number; reason?: 'update' | 'restart' }>;
     answerClose: (answer: { requestId: string; close: boolean; reopen?: boolean }) => Promise<any>;
     onCloseRequestCancelled: Push<{ requestId: string }>;
   };
