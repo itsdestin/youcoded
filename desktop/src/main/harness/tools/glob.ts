@@ -79,11 +79,18 @@ export const GlobTool = defineTool({
     if (args.pattern.length > MAX_GLOB_PATTERN) {
       return { text: `Glob rejected: the pattern is ${args.pattern.length} characters long and this tool reads up to ${MAX_GLOB_PATTERN}. Use a shorter pattern.`, isError: true };
     }
+    // Paths are matched relative to the search folder, so a full path could only ever answer "No files matched".
+    // Not re-rooted here: the permission check reads `path` alone.
+    if (path.isAbsolute(args.pattern) || args.pattern.startsWith('~/')) {
+      return { text: `Glob rejected: "${args.pattern}" is a full path. Put the folder in \`path\` and keep \`pattern\` relative to it (e.g. path "src", pattern "*.ts").`, isError: true };
+    }
     const root = resolveP(args.path ?? '.', ctx.cwd);
     // A missing root must not read as "No files matched.". Name it, and suggest the Bash-cwd
     // path only if that exists. Other stat errors fall through to walk().
     try {
-      await fs.promises.stat(root);
+      if ((await fs.promises.stat(root)).isFile()) {
+        return { text: `Glob failed: ${root} is a file, not a folder. Pass its folder as \`path\` and its name as the pattern, or Read it.`, isError: true };
+      }
     } catch (err: any) {
       if (err?.code === 'ENOENT') {
         const hint = shellCwdMissHint(args.path ?? '.', ctx, (p) => {
@@ -102,7 +109,9 @@ export const GlobTool = defineTool({
       }
     }
     // Matcher and hidden-name list come from the SAME widened pattern.
-    const pattern = widenBarePattern(args.pattern);
+    // A leading "./" means "from here": kept as written after it is dropped, never widened to every folder.
+    const fromHere = args.pattern.replace(/^(?:\.\/)+/, '');
+    const pattern = fromHere === args.pattern ? widenBarePattern(args.pattern) : fromHere;
     const matches = fileGlobMatcher(pattern);
     let pausedAt = cost.steps;
     const admitHidden = hiddenAdmitters(pattern);
