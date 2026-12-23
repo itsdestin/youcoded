@@ -4,18 +4,22 @@ import { useChatDispatch } from '../state/chat-context';
 import { type FirstPageLoader } from '../state/first-page-loader';
 import type { SessionRegistry } from './useSessionRegistry';
 
-export function useWindowOwnershipFeed({ registry, firstPages, setSessionId, setMyWindowId, setWindowDirectory, setLeaderWindowId, onChatLeft }: {
+export function useWindowOwnershipFeed({ registry, firstPages, setSessionId, setMyWindowId, setWindowDirectory, setLeaderWindowId, onChatLeft, onWordsArrived }: {
   registry: SessionRegistry;
   firstPages: FirstPageLoader;
   setSessionId: React.Dispatch<React.SetStateAction<string | null>>;
   setMyWindowId: (id: number) => void;
   setWindowDirectory: (directory: any) => void;
   setLeaderWindowId: (id: number) => void;
-  onChatLeft: (sessionId: string) => void;
+  onChatLeft: (sessionId: string, draftMoved: boolean) => void;
+  /** Put a chat's unsent words in its box or saved draft. */
+  onWordsArrived: (sessionId: string, words: string, paths: string[]) => void;
 }) {
   const dispatch = useChatDispatch();
   const onChatLeftRef = useRef(onChatLeft);
   onChatLeftRef.current = onChatLeft;
+  const onWordsArrivedRef = useRef(onWordsArrived);
+  onWordsArrivedRef.current = onWordsArrived;
   // A chat handed to this window is filled from the computer's record.
   useEffect(() => {
     const det = window.claude?.detach;
@@ -48,11 +52,19 @@ export function useWindowOwnershipFeed({ registry, firstPages, setSessionId, set
         setSessionId(sid);
         return;
       }
+      // WHY: only a new window opens the chat, and only an opened chat's box reads what arrived on its record.
+      // Elsewhere the words go to the chat's saved draft now, where a second move or a reload still finds them.
+      let info = sessionInfo;
+      if (!freshWindow && 'initialAttachments' in info) {
+        const { initialInput, initialAttachments, ...rest } = info;
+        info = rest;
+        onWordsArrivedRef.current(sid, initialInput ?? '', initialAttachments ?? []);
+      }
       // A boot-time list can race the ownership payload: keep the transferred draft.
-      if (registry.has(sid) && 'initialAttachments' in sessionInfo) registry.dispatch({ type: 'patch', id: sid,
-        patch: { initialInput: sessionInfo.initialInput, initialAttachments: sessionInfo.initialAttachments } });
+      if (registry.has(sid) && 'initialAttachments' in info) registry.dispatch({ type: 'patch', id: sid,
+        patch: { initialInput: info.initialInput, initialAttachments: info.initialAttachments } });
       // A transfer fires no session:created; a started one gets no "Initializing" cover.
-      registry.dispatch({ type: 'add', arriving: [arriving(sessionInfo, { started: !sessionInfo.awaitingStart })] });
+      registry.dispatch({ type: 'add', arriving: [arriving(info, { started: !info.awaitingStart })] });
       dispatch({ type: 'SESSION_INIT', sessionId: sid });
       if (freshWindow) setSessionId(sid);
       // Always `refill`: main holds this window's pushes until it answers.
@@ -75,7 +87,7 @@ export function useWindowOwnershipFeed({ registry, firstPages, setSessionId, set
         return remaining.length > 0 ? remaining[remaining.length - 1].id : null;
       });
       // A pending model-switch check would otherwise wait forever.
-      onChatLeftRef.current(sid);
+      onChatLeftRef.current(sid, payload.draftMoved === true);
       // SESSION_REMOVE, not PROCESS_EXITED: the session lives on in another window.
       dispatch({ type: 'SESSION_REMOVE', sessionId: sid });
     });

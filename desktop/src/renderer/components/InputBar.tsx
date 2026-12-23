@@ -58,7 +58,7 @@ import { sendToClaudeCode, sendToNative, retainFailedOutgoing, typeIntoTerminal,
 import { sendClaudeCommand } from '../state/claude-control';
 import { AGY_COMMAND_EVENT } from '../state/agy-side-feed';
 import { clearRecoveryDraft } from '../state/draft-recovery';
-import { joinDrafts, readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
+import { joinDrafts, offerMovingDraft, readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
 import { optimisticScreen, connected } from '../state/pending-action';
 import { NOT_CONNECTED_DRAFT_KEPT } from '../state/not-connected';
 import { reportSendFailure } from '../state/native-send-copy';
@@ -96,6 +96,8 @@ export interface InputBarHandle {
   readDraftPayload: (sessionId?: string) => { text: string; attachments: string[] };
   /** Carry text and attachments to an admitted session without submitting either. Joined with what is already in that box. */
   transferDraft: (fromId: string, toId: string) => void;
+  /** The chat left for another window. `moved`: its unsent words went with it, so this box forgets them. */
+  releaseDraft: (sessionId: string, moved: boolean) => void;
   /** Put a message that could not go out back in this chat's box, ahead of anything typed there since; the chat need not be on screen. */
   returnToDraft: (sessionId: string, text: string, files: string[]) => void;
   /** Add what another app shared, after anything already typed there. No focus: a phone would raise its keyboard. */
@@ -328,14 +330,16 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       const oldest = consumedPrefillIds.current.values().next().value;
       if (oldest !== undefined) consumedPrefillIds.current.delete(oldest);
     }
-    setText(initialInput ?? '');
+    // A moved draft carries chips as reference markers.
+    const shown = tokenizeComposeRefs(initialInput ?? '');
+    setText(shown);
     // WHY: detach transfers only file paths, not stale window-local objects;
     // rebuild the same attachment chips without turning them into a send.
     if (initialAttachments?.length) setAttachments(initialAttachments.map((path) =>
       ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })));
     // Focus so the user can edit or submit immediately. A message a page wrote gets the caret at its START
     // (a long one shows its beginning); every other prefill keeps it at the end.
-    const caret = takeCaretAtStart(initialInput ?? '') ? 0 : (initialInput ?? '').length;
+    const caret = takeCaretAtStart(initialInput ?? '') ? 0 : shown.length;
     requestAnimationFrame(() => {
       if (inputRef.current) {
         inputRef.current.focus();
@@ -369,6 +373,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     draftsRef.current.set(id, { text: draft.text, attachments: chipsFor(draft.attachments) });
     writeComposerDraft(`composer:${id}`, draft);
   };
+  // The compact boxes (a page's chat pane) sit beside the main one and do not speak for the window.
+  const draftOfRef = useRef(draftOf);
+  draftOfRef.current = draftOf;
+  useEffect(() => (compact ? undefined : offerMovingDraft((id) => draftOfRef.current(id))), [compact]);
   // Through a ref: a send that fails later must write by where the person is NOW, not where they were at Send.
   const returnToDraftRef = useRef<InputBarHandle['returnToDraft']>(() => {});
   returnToDraftRef.current = (id, words, files) => putDraft(id, joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftOf(id)));
@@ -427,6 +435,15 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // on screen it would wait, and swallow that chat's next draft.
       if (fromId === sessionId) movedDraftFromRef.current = fromId;
       draftsRef.current.delete(fromId);
+    },
+    releaseDraft: (id, moved) => {
+      // WHY: a chat that comes back is filled again from what it brings, not from what was left here.
+      consumedPrefillIds.current.delete(id);
+      const draft = draftOf(id);
+      if (!moved && (draft.text.trim() || draft.attachments.length)) return;
+      draftsRef.current.delete(id);
+      clearRecoveryDraft(`composer:${id}`);
+      if (id === sessionId) movedDraftFromRef.current = id;
     },
     returnToDraft: (id, words, files) => returnToDraftRef.current(id, words, files),
     addShared: (id, words, files) => {
