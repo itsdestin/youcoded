@@ -125,7 +125,10 @@ export function AddFlow({ onClose, onCreate, onAdded, screens, start, layer }: {
       if (!r.ok) { fail(r.code, r.message, () => { void add(); }); return; }
       // WHY refresh then close: the new page must be in the list behind this popup the moment it goes.
       await refreshPages();
-      onAdded?.(insp.name);
+      // A caller with its own "added" words stays where it is; everyone else lands on the new page, which can look
+      // exactly like one they already had.
+      if (onAdded) onAdded(insp.name);
+      else dispatch({ type: 'PAGE_OPENED', pageId: r.pageId });
       onClose();
     } catch {
       setError({ message: 'Could not add this page. Try again.', again: () => { void add(); } });

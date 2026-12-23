@@ -358,6 +358,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const lastTurn = lastEntry?.kind === 'assistant-turn' ? state.assistantTurns.get(lastEntry.turnId) : undefined;
   const stoppedTurn = native && !state.isThinking && !unfinished && canKeepGoing(lastTurn?.stopReason)
     && !['error', 'session-died', 'stalled'].includes(state.attentionState) ? lastTurn : undefined;
+  // The newest reply's own note waits while the error card or the unfinished row is already saying why it stopped.
+  const spokenForId = stoppedTurn?.id ?? (state.attentionState === 'error' || unfinished ? lastTurn?.id : undefined);
 
   const archiveBoundary = useMemo(() => findArchiveBoundary(presentation.timeline), [presentation.timeline]);
   // Phone only: which messages keep their time (state/message-time-marks.ts). Null on a computer, so no row's
@@ -1002,7 +1004,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                     // chunks only while that is true (MarkdownContent `live`).
                     streaming={isAssistant && !!turn && streamingTurnId === turn.id}
                     latest={isAssistant && idx === lastAssistantIdx}
-                    noteOnRow={isAssistant && entry.turnId === stoppedTurn?.id}
+                    noteOnRow={isAssistant && entry.turnId === spokenForId}
                     archived={lastArchiveIdx >= 0 && idx < lastArchiveIdx}
                     archiveKind={archiveKind}
                     foldHeight={foldHeight}

@@ -19,6 +19,7 @@ import ImportChatsButton from './ImportChatsButton';
 import SessionPreviewPane from './SessionPreviewPane';
 import { previewLaneFor, type ChatsearchProvider } from '../../shared/chatsearch-refs';
 import { IMPORTED_CHATS_FOLDER } from '../../shared/chat-import-types';
+import { showProject } from '../state/show-project';
 import { ResumeFilterPopover } from './ResumeFilterPopover';
 import {
   applyFilters,
@@ -46,6 +47,7 @@ import { Tooltip } from './ui';
 import { usePreviewPanes } from './resume-browser/use-preview-panes';
 import { useContentSearch } from './resume-browser/use-content-search';
 import { SearchSnippet } from './resume-browser/SearchSnippet';
+import { useHoldGuide } from './guide/guide-hold';
 
 // ── The conversation preview panel ──────────────────────────────────────────
 // The list keeps its cards and never collapses or hides (the right half stays one line of text until a row is
@@ -213,17 +215,18 @@ interface PastSession {
 }
 
 /** Under an empty list: where imported chats are if there are some, else the way to import them. */
-function ImportedChatsHint({ searching, offerImport }: { searching: boolean; offerImport: boolean }) {
-  const [has, setHas] = useState<boolean | null>(null);
+function ImportedChatsHint({ searching, offerImport, canLeave }: { searching: boolean; offerImport: boolean; canLeave: boolean }) {
+  // The imported chats' folder, '' when there is none, null while unknown.
+  const [folder, setFolder] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
     Promise.resolve(window.claude?.folders?.list?.())
-      .then((rows) => { if (alive) setHas(Array.isArray(rows) && rows.some((r) => r?.nickname === IMPORTED_CHATS_FOLDER && r.exists !== false)); })
-      .catch(() => { if (alive) setHas(false); }); // benign: not known, so nothing is claimed
+      .then((rows) => { if (alive) setFolder((Array.isArray(rows) && rows.find((r) => r?.nickname === IMPORTED_CHATS_FOLDER && r.exists !== false)?.path) || ''); })
+      .catch(() => { if (alive) setFolder(''); }); // benign: not known, so nothing is claimed
     return () => { alive = false; };
   }, []);
-  if (has === null) return null;
-  if (!has) {
+  if (folder === null) return null;
+  if (!folder) {
     if (!offerImport || !getCapabilities().openInOs) return null;
     return (
       <ImportChatsButton>{(openImport) => (
@@ -234,7 +237,13 @@ function ImportedChatsHint({ searching, offerImport }: { searching: boolean; off
     );
   }
   if (!searching) return null;
-  return <p className="px-4 -mt-4 pb-6 text-center text-xs text-fg-muted">Chats you imported are in Projects, under Imported chats.</p>;
+  return (
+    <div className="px-4 -mt-4 pb-6 flex flex-col items-center gap-2">
+      <p className="text-center text-xs text-fg-muted">Chats you imported are in Projects, under Imported chats.</p>
+      {/* Welcome back cannot be left by opening another screen. */}
+      {canLeave && <Button variant="secondary" size="sm" onClick={() => showProject(folder)}>Open imported chats</Button>}
+    </div>
+  );
 }
 
 interface Props {
@@ -333,6 +342,7 @@ const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, pro
 
 function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaultSkipPermissions, welcomeBack, notice, onNoticeDismiss }: Props) {
   const wb = welcomeBack;
+  useHoldGuide(open && !!welcomeBack, 'tips'); // a buddy tip would sit over the window
   // Welcome back: which rows are ticked, and which already launched from this
   // screen (they leave the list — they are open tabs now).
   const [ticked, setTicked] = useState<Set<string>>(new Set());
@@ -1744,7 +1754,7 @@ function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaul
                     action={emptyAction}
                   />
                   {/* Chats brought in from another app are files, not sessions, so this search never finds them. */}
-                  <ImportedChatsHint searching={!!search.trim()} offerImport={!welcomeBack && !hiddenComplete && !filtersActive} />
+                  <ImportedChatsHint searching={!!search.trim()} offerImport={!welcomeBack && !hiddenComplete && !filtersActive} canLeave={!welcomeBack} />
                 </>
               ) : (
                 // ONE list for both modes — grouped (project header + its rows,

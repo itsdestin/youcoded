@@ -18,7 +18,7 @@ export function endedTag(bg: CcBackgroundRun | undefined): string {
 
 /** The answers that mean the call never ran: no such tool here (switched off, or made up), a rule or a
 *  person said no, or its arguments (a helper's brief among them) were turned back. Anything else DID run, or tried to. */
-const NEVER_RAN = /^(Unknown tool |The \S+ call was blocked by a permission rule|The \S+ tool is not available to this specialist|Invalid arguments for \S+: |That prompt (is too short|looks like an unexpanded placeholder)|Unknown specialist "|Starting a new specialist needs )/;
+const NEVER_RAN = /^(Unknown tool |The \S+ call was blocked by a permission rule|The \S+ tool is switched off |The \S+ tool is not available to this specialist|Invalid arguments for \S+: |That prompt (is too short|looks like an unexpanded placeholder)|Unknown specialist "|Starting a new specialist needs )/;
 
 export function didNotRun(t: Pick<ToolCallState, 'status' | 'error'>): boolean {
   return t.status === 'failed' && (['refused', 'checked'].includes(notRunKind(t.error) ?? '') || NEVER_RAN.test(t.error ?? ''));

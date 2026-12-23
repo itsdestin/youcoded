@@ -12,7 +12,9 @@ function mb(bytes: number): string {
  * Edit pill would take. It floats outside the scroll container: a partial view must never look
  * complete. The size is information, not a reason for refusing.
  */
-export function PartialFileBanner({ sizeBytes, onLoadFull, onOpenExternally }: {
+export function PartialFileBanner({ sizeBytes, onLoadFull, onOpenExternally, barRef }: {
+  /** The drawer stands its floating buttons on the bar's measured height. */
+  barRef?: (el: HTMLDivElement | null) => void;
   sizeBytes: number;
   onLoadFull: () => void;
   onOpenExternally: () => void;
@@ -27,17 +29,17 @@ export function PartialFileBanner({ sizeBytes, onLoadFull, onOpenExternally }: {
       : null;
 
   return (
-    <div className="absolute bottom-4 left-4 right-4 z-20 flex items-center gap-3
-                    rounded-full bg-panel border border-edge shadow-lg
+    // Wraps: on a phone the button drops under the sentence rather than cutting the size off.
+    <div ref={barRef} data-file-bar className="absolute bottom-4 left-4 right-4 z-20 flex flex-wrap items-center gap-x-3 gap-y-1
+                    rounded-3xl bg-panel border border-edge shadow-lg
                     pl-4 pr-1.5 py-1.5">
-      {/* Terse: the sentence shares a narrow pane with a button. */}
-      <span className="flex-1 min-w-0 truncate text-sm text-fg-2">
+      <span className="flex-auto text-sm text-fg-2">
         <span className="font-semibold text-fg">Large file</span>
         {' — '}Showing {mb(EDIT_MAX_BYTES)}/{mb(sizeBytes)} MB
       </span>
       {action && (
         // rounded-full matches the floating Edit/Save pills this bar stands in for.
-        <Button size="md" onClick={action.onClick} className="shrink-0 rounded-full">
+        <Button size="md" onClick={action.onClick} className="ml-auto shrink-0 rounded-full">
           {action.label}
         </Button>
       )}
@@ -47,10 +49,10 @@ export function PartialFileBanner({ sizeBytes, onLoadFull, onOpenExternally }: {
 
 /** A file that is not UTF-8 (many Excel CSV exports): readable, with no Edit button. Same spot
  *  and shape as the bar above, which explains why the button is missing. */
-export function OlderEncodingBanner() {
+export function OlderEncodingBanner({ barRef }: { barRef?: (el: HTMLDivElement | null) => void }) {
   return (
-    <div className="absolute bottom-4 left-4 right-4 z-20 rounded-full bg-panel border border-edge shadow-lg px-4 py-2
-                    text-sm text-fg-2 truncate">
+    <div ref={barRef} data-file-bar className="absolute bottom-4 left-4 right-4 z-20 rounded-3xl bg-panel border border-edge shadow-lg px-4 py-2
+                    text-sm text-fg-2">
       <span className="font-semibold text-fg">View only</span>
       {' — '}saved in an older text format
     </div>

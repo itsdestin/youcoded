@@ -8,7 +8,7 @@ import { CHATGPT_MANAGE_USAGE_LINK, CHATGPT_UPGRADE_URL, isChatGptAppLimitMessag
 import { OPENROUTER_CREDITS_URL } from '../../shared/provider-types';
 import { useSecondsTick } from '../hooks/useSecondsTick';
 import { deviceNoun } from '../platform';
-import { errorCardCopy, billingUrl, type ErrorCardAction } from './error-card-copy';
+import { errorCardCopy, billingUrl, providerName, type ErrorCardAction } from './error-card-copy';
 import { BugReportPopup } from './development/BugReportPopup';
 import { EndedReport } from './MovedGate';
 import { ChatNoticeBubble, ChatNoticeShell, NOTICE_RING } from './ChatNoticeBubble';
@@ -90,18 +90,20 @@ function isProviderConfigError(message: string | null | undefined): boolean {
 
 const openPage = (url: string) => () => { void window.claude.shell.openExternal(url); };
 
-const COPY: Record<Props['state'], string> = {
+const COPY: Record<Exclude<Props['state'], 'stalled'>, string> = {
   'stuck': 'Still waiting on your assistant — check Terminal view if this persists.',
   'session-died': 'Session ended unexpectedly.',
   // 'error' is native-runtime only; the provider's detailed message rides the 'session-error' event, so this
   // copy stays generic.
   'error': 'The model provider returned an error, so this reply stopped.',
-  // Deliberately non-committal: a hung upstream and a dead socket are
-  // indistinguishable from inside the app and always will be, so the copy
-  // states the observation and pairs it with two actions rather than guessing
-  // a cause (docs/error-message-standards.md).
-  'stalled': 'The model provider may have stopped responding',
 };
+
+// Deliberately non-committal: a hung upstream and a dead socket are indistinguishable from inside the app, so the
+// copy states the observation and pairs it with two actions rather than guessing a cause
+// (docs/error-message-standards.md).
+function stalledLine(providerType: string | null | undefined): string {
+  return `${providerName(providerType)} may have stopped responding`;
+}
 
 // A native session has no Terminal view, so the Claude Code pointer above would be wrong. No button: a
 // native 'stuck' always moves on by itself within ~15s (harness-session.ts armWatchdog).
@@ -159,7 +161,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
 
   const destructive = DESTRUCTIVE.includes(state);
   // attention-bubble: a hook for the buddy's small window, which wraps the buttons under the sentence (buddy.css).
-  const bubbleBase = 'attention-bubble flex items-center gap-2';
+  const bubbleBase = 'attention-bubble flex flex-wrap items-center gap-2';
   const bubbleClasses = destructive
     ? `${bubbleBase} ${NOTICE_RING.danger}`
     : bubbleBase;
@@ -180,8 +182,8 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   // field comment above for the serialization/skew note.
   const line = state === 'error' && errorMessage
     ? errorMessage
-    : state === 'stalled' && stalledSince != null
-      ? `${COPY.stalled} — no response for ${elapsedLabel(now - stalledSince)}`
+    : state === 'stalled'
+      ? stalledLine(providerType) + (stalledSince != null ? ` — no response for ${elapsedLabel(now - stalledSince)}` : '')
       : state === 'stuck' && provider === 'native'
         ? NATIVE_STUCK_COPY
         : COPY[state];
@@ -220,7 +222,8 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
       </div>
     )}>
       {showSpinner && <BrailleSpinner size="base" />}
-      <span className={textClasses}>{line}</span>
+      {/* beside the spinner the sentence shrinks; without this it drops under it on a narrow screen */}
+      <span className={showSpinner ? `${textClasses} flex-1 min-w-40` : textClasses}>{line}</span>
       {showRetry && !planLimit && (
         <button
           type="button"
@@ -244,7 +247,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
         // "retry" are the hopeful answers and this is the one that gives up —
         // but it is a real button, because against a dead provider Retry as
         // the only option costs a full conversation re-send per press.
-        <Button size="sm" variant="secondary" onClick={onStop} className="shrink-0">
+        <Button size="sm" variant="secondary" onClick={onStop} className={showStalledRetry ? 'shrink-0' : 'ml-auto shrink-0'}>
           Stop
         </Button>
       )}
@@ -262,7 +265,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
       )}
       {showSwitch && (
         // Opens the model picker so the choice is the user's. Stays the primary action, right of Upgrade plan.
-        <Button size="sm" onClick={onSwitchProviders} className="shrink-0">
+        <Button size="sm" onClick={onSwitchProviders} className={showUpgrade || showManageUsage ? 'shrink-0' : 'ml-auto shrink-0'}>
           Switch providers
         </Button>
       )}

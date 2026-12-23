@@ -34,6 +34,8 @@ export interface DoctrineOpts {
 const APP_PLACES = 'To add a connected service (MCP server), send the user to Settings → Assistant settings → Connections → Add connection; do not write ~/.youcoded/mcp.json yourself. A skill of the user\'s own is ~/.claude/skills/<name>/SKILL.md, opening with `name` and `description` between --- lines.';
 // Word for word in both sizes, and short: a small model's budget pays for each one.
 const APP_OWN = 'New assistant: Settings → Assistant settings → Your assistants. Never edit the installed app; app bugs/requests: Settings → Help & feedback.';
+// Large-model rules only: the small-model set is held to under half their length.
+const APP_IMPORT = 'To bring in ChatGPT or Claude chats from an export .zip, send them to Settings → Import chats.';
 // A citation in plain text is not clickable, and a link without #page opens page 1.
 const PAGE_LINK = 'Link PDF pages: [p. 3](</full/path.pdf#page=3>).';
 const NO_CROSS_CHAT = 'You cannot send a message to the user\'s other chats, or read what they are doing now. If asked to tell another chat something, say so and give them the text to paste there.';
@@ -68,7 +70,7 @@ const WORK_FULL = (o: DoctrineOpts) => [
   o.audience === 'user'
     ? `When you name a file in a reply, give its full absolute path, so the user can open it. ${PAGE_LINK}`
     : null,
-  o.audience === 'user' ? `${APP_PLACES} ${APP_OWN}` : null,
+  o.audience === 'user' ? `${APP_PLACES} ${APP_OWN} ${APP_IMPORT}` : null,
   // No tool does this; without saying so, the line above sends the model hunting for a way.
   o.audience === 'user' ? NO_CROSS_CHAT : null,
   o.notify ? NOTIFY_INSTRUCTION : null,

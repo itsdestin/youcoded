@@ -10,7 +10,7 @@ import { buildTasksByIdShared, TASK_LIFECYCLE, TaskState, TaskStatus } from '../
 import { SubagentTimeline } from './SubagentTimeline';
 import { AgentStepDetails, LinkedRunError } from './LinkedAgentViews';
 import { linkedAgentName, stripAgentFrame } from '../../../shared/linked-agents';
-import { checkStopReason, notRunKind } from '../../../shared/tool-result-words';
+import { checkStopReason, notRunKind, withoutToolList } from '../../../shared/tool-result-words';
 import { specialistFailureText } from '../../utils/specialist-failure';
 import { ChevronIcon } from '../Icons';
 import { useExpandAllToggle, getInitialExpanded, isExpandModeActive } from '../../hooks/useExpandAllToggle';
@@ -259,7 +259,7 @@ function ErrorBlock({ error }: { error: string }) {
       {/* A frame around the scroller, as above: the fade mask must not fade the fill and border. */}
       <div className="bg-destructive/10 border border-destructive/30 rounded-sm overflow-hidden">
         <pre className="scroll-mask-y text-xs text-fg-2 p-2 overflow-auto max-h-48 whitespace-pre-wrap">
-          {error}
+          {withoutToolList(error)}
         </pre>
       </div>
     </div>

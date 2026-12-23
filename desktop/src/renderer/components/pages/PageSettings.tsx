@@ -108,7 +108,7 @@ function PageSettingsBody({ page, onConnect, onEdit, onOpenOnPhone, sharing }: {
           <div className="text-base font-semibold text-fg leading-snug break-words">{page.name}</div>
           <div className="flex items-center gap-1.5 overflow-x-auto scroll-mask-x">
             <Chip>{homeWords(page)}</Chip>
-            {!page.broken && <Chip>{list.length === 0 ? 'Reaches nothing outside' : list.length === 1 ? 'Reaches 1 thing' : `Reaches ${list.length} things`}</Chip>}
+            {!page.broken && <Chip>{list.length === 0 ? (files.length > 0 ? 'Uses your files' : 'Reaches nothing outside') : list.length === 1 ? 'Reaches 1 thing' : `Reaches ${list.length} things`}</Chip>}
           </div>
           {page.description && <div className="text-xs text-fg-muted leading-relaxed">{page.description}</div>}
         </div>
@@ -137,7 +137,7 @@ function PageSettingsBody({ page, onConnect, onEdit, onOpenOnPhone, sharing }: {
               {page.unreadLines === 1 ? 'One permission line' : `${page.unreadLines} permission lines`} in page.json {page.unreadLines === 1 ? 'wasn’t' : 'weren’t'} understood, so {page.unreadLines === 1 ? 'it is' : 'they are'} off. Ask your assistant to fix {page.unreadLines === 1 ? 'it' : 'them'}.
             </Callout>
           )}
-          {list.length === 0 && !page.unreadLines && <div className="text-xs text-fg-muted">This page reaches nothing outside itself.</div>}
+          {list.length === 0 && !page.unreadLines && <div className="text-xs text-fg-muted">{files.length > 0 ? 'Only your files, listed below.' : 'This page reaches nothing outside itself.'}</div>}
           {list.map((c) => <ReachRow key={c.id} page={page} c={c} onConnect={onConnect} />)}
           <CombinedRisk connections={all} openSites={sites} />
           {list.length > 0 && (

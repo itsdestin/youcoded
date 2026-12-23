@@ -67,7 +67,7 @@ describe('computeSetupDownloadStatus', () => {
 
   it('says stopped for a half-downloaded model after a restart (Q-7)', () => {
     const s = computeSetupDownloadStatus({ runner: ok, record, otherUsable: false, live: null, installed: [row({})], now: 0 });
-    expect(s).toEqual({ state: 'stopped', modelLabel: 'Qwen3.5 9B', percent: 40, minutesLeft: null });
+    expect(s).toEqual({ state: 'stopped', modelLabel: 'Qwen3.5 9B', percent: 40, minutesLeft: null, modelId: 'm' });
   });
 
   it('says done once the model is complete', () => {

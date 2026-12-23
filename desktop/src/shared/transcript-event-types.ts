@@ -193,6 +193,8 @@ interface AssistantThinkingData extends SubagentStamp, StreamPart {
   /** Native only: the watchdog gave up and the turn is PARKED until a chunk or Retry/Stop. A bare `true`: the renderer
    *  stamps its own clock, so a remote client inherits no skew. */
   stalled?: true;
+  /** With `stalled`: how long the stream had been silent. A duration, since a phone's clock may differ. */
+  silentMs?: number;
   /** Native only: discard these streaming parts before a manual Retry, or the re-run APPENDS to the same bubble. The session
    *  store persists it as a tombstone. */
   dropPart?: { partIds: string[] };

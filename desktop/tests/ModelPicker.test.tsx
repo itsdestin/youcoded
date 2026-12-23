@@ -424,7 +424,6 @@ describe('ModelPicker selectable-first ordering', () => {
         includeClaude={false}
         defaultOpen
         layout="inline"
-        pinSelectedToTop
       />,
     );
 
@@ -1128,7 +1127,8 @@ describe('ModelPicker — a model that is still downloading', () => {
 });
 
 describe('ModelPicker — the model you were just using, and programs by name', () => {
-  const providers = [{ id: 'mine', type: 'openai-compatible', label: 'Mine', ready: true }];
+  // A curated catalogue, so only recent use can list the other row.
+  const providers = [{ id: 'mine', type: 'openrouter', label: 'Mine', ready: true }];
   const catalog = [{ id: 'small', providerId: 'mine', label: 'Small One' }, { id: 'big', providerId: 'mine', label: 'Big One' }];
   beforeEach(() => {
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: queueBrowserStorage() });

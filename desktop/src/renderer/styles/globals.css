@@ -1107,6 +1107,10 @@ html[data-term-layout="phone"] {
    keeps exactly a reply's own classes, which notice cards share (tests/chat-notice-bubbles.test.tsx). */
 .assistant-bubble:has(> [data-reply-copy]) { position: relative; }
 .assistant-bubble:hover > [data-reply-copy] { opacity: 1; }
+/* A touch screen always shows that button: under a last card, with no time line to sit beside, it gets its own. */
+@media (hover: none) {
+  .assistant-bubble:has(> [data-reply-copy="card"]):not(:has(> .bubble-timestamp)) { padding-bottom: 2rem; }
+}
 
 /* Hover lift only behind (hover: hover): a tap leaves :hover stuck on Android. transform, not `scale`, which the
    transition would not animate. */

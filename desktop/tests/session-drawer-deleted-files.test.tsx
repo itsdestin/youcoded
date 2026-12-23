@@ -132,3 +132,18 @@ describe('a thin side panel', () => {
     expect((container.querySelector('.drawer-content') as HTMLElement).className).not.toMatch(/(^| )hidden( |$)/);
   });
 });
+
+describe('a thin side panel\'s file actions', () => {
+  it('folds them behind More, so the name has room', async () => {
+    width = 300;
+    await mount([file('a', 'active')], 'a');
+    expect(screen.queryByRole('button', { name: 'Copy path' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByRole('menuitem', { name: 'Copy path' })).toBeInTheDocument();
+  });
+  it('keeps the icons where there is room', async () => {
+    await mount([file('a', 'active')], 'a');
+    expect(screen.getByRole('button', { name: 'Copy path' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'More' })).toBeNull();
+  });
+});

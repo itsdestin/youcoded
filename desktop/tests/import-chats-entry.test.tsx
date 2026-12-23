@@ -47,6 +47,20 @@ describe('Resume with nothing to show', () => {
   });
 });
 
+describe('a search with imported chats', () => {
+  it('has a button that opens that project', async () => {
+    mock(DESKTOP_WINDOW_CAPABILITIES, { folders: { list: async () => [{ path: '/h/Imported chats', nickname: 'Imported chats' }] } });
+    const shown = vi.fn();
+    window.addEventListener(SHOW_PROJECT_EVENT, shown);
+    render(<ResumeBrowser open onClose={() => {}} onResume={vi.fn()} />);
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'bread' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Open imported chats' }));
+    expect(shown).toHaveBeenCalled();
+    expect(takeRequestedProject()).toBe('/h/Imported chats');
+    window.removeEventListener(SHOW_PROJECT_EVENT, shown);
+  });
+});
+
 describe('after importing', () => {
   it('asks the app to show the imported folder', async () => {
     const counts = { source: 'claude', found: 1, already: 0, unreadable: 0, empty: 0 };
