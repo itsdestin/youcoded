@@ -428,6 +428,9 @@ table.yc-table td { padding: 8px; border-bottom: 1px solid var(--edge-dim); }
   .yc-section > summary + * { margin-top: 4px; }
   .yc-section > :last-child:not(summary) { margin-bottom: 12px; }
 }
+/* The app's round chat button sits over the bottom right corner of a page: room after the last row, so a phone can
+   scroll it clear. ::after and not padding: the body is one screen tall and long content runs past it. */
+@media (max-width: 639.98px) { body::after { content: ''; display: block; flex: none; height: 72px; } }
 
 /* The scroll fade — the app's ONE fade (styles/scroll-mask.css), mirrored rule for rule: the
    content fades to see-through at an edge only while more is hidden that way, followed by the
