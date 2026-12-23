@@ -209,6 +209,15 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
   });
 
+  it('names the step that failed: a setup that stopped after the download is not a download that stopped', async () => {
+    const setupWorkspace = vi.fn().mockResolvedValue({ ok: false, error: 'bash setup.sh exited with code 1', step: 'setup' });
+    Object.assign(window, { claude: { dev: { setupWorkspace, setupStatus: idle } } });
+    render(<ContributePopup open onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Download YouCoded’s code' }));
+    expect(await screen.findByText(/setting it up didn’t finish/)).toBeTruthy();
+    expect(screen.queryByText(/The download didn’t finish/)).toBeNull();
+  });
+
   it('says a conversation that would not open in plain words, with the raw reason folded away', async () => {
     const setupStatus = vi.fn().mockResolvedValue({ state: 'ready', path: '/home/you/YouCoded/Development/w' });
     const openSessionIn = vi.fn().mockRejectedValue(new Error('spawn claude ENOENT'));
