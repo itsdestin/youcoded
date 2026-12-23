@@ -1020,6 +1020,9 @@ export class EngineManager extends EventEmitter {
   /** `fromInstaller` is the install's own test boot, which runs INSIDE the swap and must not wait on it. */
   private async rebuildSupervisor(installed: InstalledEngine, fromInstaller = false): Promise<void> {
     if (fromInstaller) return this.rebuildSupervisorNow(installed);
+    // An update or graphics switch has revealed its build but is waiting out a reply: everyone else (model list,
+    // the next local request) keeps the running engine, or they would stop it for the installer.
+    if (this.installing && this.supervisor?.busy()) return;
     // Counted until one macrotask AFTER resolving: callers call ensureRunning() next, and until then the
     // supervisor reads 'stopped', so a background update could swap the binary under this start.
     this.startsPending++;

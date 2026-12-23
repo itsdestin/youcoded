@@ -981,6 +981,28 @@ describe('EngineManager — on a temp home', () => {
       await done;
     });
 
+    it('while an update waits for a reply, the model list and local requests keep the running engine', async () => {
+      // The revealed build is already what currentInstall() names, so any ordinary caller used to stop the busy one.
+      plantInstall('vulkan');
+      const mgr = new EngineManager(home, userData, 9999, { configApplyPollMs: 5 });
+      stubDownload(mgr, { devices: [ROCM_DEVICE] });
+      stubBoots(mgr);
+      let streaming = true;
+      const stop = vi.fn(async () => {});
+      (mgr as any).supervisor = { busy: () => streaming, stop, status: () => 'running', listModels: async () => [], ensureRunning: async () => 'url' };
+      (mgr as any).supervisorBinary = 'the-old-build';
+      const seen: string[] = [];
+      mgr.on('install-progress', (p: { kind: string }) => seen.push(p.kind));
+      const done = mgr.install().catch(() => {});
+      await vi.waitFor(() => expect(seen).toContain('waiting'));
+      await mgr.liveModels();
+      await mgr.catalogModels();
+      await mgr.registryHook().ensureRunning();
+      expect(stop).not.toHaveBeenCalled();
+      streaming = false;
+      await done;
+    });
+
     it('a build that lists no matching device is thrown away, and the sentence names what it DID report', async () => {
       plantInstall('vulkan');
       const mgr = new EngineManager(home, userData, 9999);
