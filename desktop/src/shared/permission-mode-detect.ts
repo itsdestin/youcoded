@@ -8,8 +8,9 @@ import type { PermissionMode } from './types';
  * Do not prepend a carry-over tail without `newFrom`: with on-before-off priority a stale "plan mode on" would outrank a
  * fresh "plan mode off".
  */
-const MAYBE_MODE_RE = /(?:bypass permissions|auto mode|accept edits|plan mode) o(?:n|ff)/i;
-const PHRASES_RE = /(bypass permissions|auto mode|accept edits|plan mode) o(n|ff)/gi;
+// "manual mode" is the ask-first mode's footer from Claude Code 2.1.357; it matches none below, so it reads as normal.
+const MAYBE_MODE_RE = /(?:bypass permissions|auto mode|accept edits|plan mode|manual mode) o(?:n|ff)/i;
+const PHRASES_RE = /(bypass permissions|auto mode|accept edits|plan mode|manual mode) o(n|ff)/gi;
 
 /**
  * Is this the footer, not words in a reply? CC draws a glyph before the phrase on one line, or "(shift+tab" after it.

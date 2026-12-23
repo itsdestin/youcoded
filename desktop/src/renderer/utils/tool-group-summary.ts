@@ -3,6 +3,7 @@ import { ToolCallState } from '../../shared/types';
 import { toolOutcome } from './tool-outcome';
 import { isSessionMessage } from '../components/management-labels';
 import { appToolOf } from './app-tool-words';
+import { wasDeclined } from '../../shared/declined-result';
 
 // Plain-language headline for a collapsed tool group (2+ calls in one bubble), e.g.
 // "created 2 files and ran 3 commands".
@@ -14,6 +15,8 @@ interface KindPhrasing {
   active: (count: number) => string;
   /** Every item failed or was refused; only kinds whose done words claim a change need it. */
   notDone?: (count: number) => string;
+  /** The person said No, so nothing ran. Kinds with `notDone` use that instead. */
+  refused?: (count: number) => string;
 }
 
 // Friendly MCP server names; unlisted slugs are title-cased.
@@ -34,10 +37,12 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
   Bash: {
     done: (n) => (n === 1 ? 'ran a command' : `ran ${n} commands`),
     active: (n) => (n === 1 ? 'running a command' : `running ${n} commands`),
+    refused: (n) => (n === 1 ? "didn't run a command" : `didn't run ${n} commands`),
   },
   Read: {
     done: (n) => (n === 1 ? 'read a file' : `read ${n} files`),
     active: (n) => (n === 1 ? 'reading a file' : `reading ${n} files`),
+    refused: (n) => (n === 1 ? "didn't read a file" : `didn't read ${n} files`),
   },
   // Antigravity reading its own files: not work on the person's files, so no count.
   [OWN_FILES]: { done: () => 'looked in its own files', active: () => 'looking in its own files' },
@@ -68,10 +73,12 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
   WebSearch: {
     done: (n) => (n === 1 ? 'searched the web' : `ran ${n} web searches`),
     active: (n) => (n === 1 ? 'searching the web' : `running ${n} web searches`),
+    refused: () => "didn't search the web",
   },
   WebFetch: {
     done: (n) => (n === 1 ? 'opened a webpage' : `opened ${n} webpages`),
     active: (n) => (n === 1 ? 'opening a webpage' : `opening ${n} webpages`),
+    refused: (n) => (n === 1 ? "didn't open a webpage" : `didn't open ${n} webpages`),
   },
   Task: {
     done: (n) => (n === 1 ? 'brought in a specialist' : `brought in ${n} specialists`),
@@ -263,9 +270,10 @@ function capitalize(s: string): string {
 
 /** The group's verb for a single card ("Ran a command" / "Running a command"); the detail
 *  belongs in the card's detail line. */
-export function toolActionLabel(toolName: string, active: boolean, failed = false): string {
+export function toolActionLabel(toolName: string, active: boolean, failed = false, declined = false): string {
   const phrasing = phrasingFor(toolName);
-  return capitalize(active ? phrasing.active(1) : failed && phrasing.notDone ? phrasing.notDone(1) : phrasing.done(1));
+  const refused = declined ? phrasing.refused : undefined;
+  return capitalize(active ? phrasing.active(1) : refused ? refused(1) : failed && phrasing.notDone ? phrasing.notDone(1) : phrasing.done(1));
 }
 
 // Same rule (tool-outcome.ts) as the group icon and "— N failed", so they never disagree.
@@ -314,7 +322,11 @@ export function buildToolGroupHeadline(tools: ToolCallState[]): string {
   const namedPhrase = namedKinds.map((k) => {
     const items = buckets.get(k)!;
     const phrasing = phrasingFor(items[0].toolName, k);
-    if (!phrasing.notDone) return phrasing.done(items.length);
+    if (!phrasing.notDone) {
+      // A refused call never ran, so it is not counted among those that did.
+      const ran = items.filter((t) => !wasDeclined(t)).length;
+      return ran || !phrasing.refused ? phrasing.done(ran || items.length) : phrasing.refused(items.length);
+    }
     // A file kind counts only what went through.
     const through = items.filter((t) => toolOutcome(t) !== 'failed').length;
     return through ? phrasing.done(through) : phrasing.notDone(items.length);

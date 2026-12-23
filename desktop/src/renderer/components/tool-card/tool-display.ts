@@ -1,4 +1,5 @@
 // The words a tool card's header shows: a label and a short detail per tool.
+import { wasDeclined } from '../../../shared/declined-result';
 import { browserToolOf } from '../../../shared/browser-types';
 import { browserToolDisplay } from '../browser/browser-tool-display';
 import { ToolCallState } from '../../../shared/types';
@@ -145,7 +146,7 @@ export function friendlyToolDisplay(
         : tool.ccBackground
           ? (tool.ccBackground.status === 'running' ? ' ⟳' : '')
           : (input.run_in_background ? ' ⟳' : '');
-      const label = toolActionLabel('Bash', active) + bg;
+      const label = toolActionLabel('Bash', active, failed, wasDeclined(tool)) + bg;
       // The model's own description reads better quoted than the raw shell
       // command — fall back to the command itself when there's no description.
       const detail = desc ? `· "${truncate(desc, 60)}"` : cmd ? `· ${truncate(cmd, 80)}` : '';
@@ -155,7 +156,7 @@ export function friendlyToolDisplay(
     // File names only: raw device paths are long; the expanded card has the full path.
     case 'Read': {
       const fp = asString(input.file_path);
-      const label = toolActionLabel('Read', active);
+      const label = toolActionLabel('Read', active, failed, wasDeclined(tool));
       let detail = fp ? `· ${basename(fp)}` : '';
       const offset = typeof input.offset === 'number' ? input.offset : undefined;
       const limit = typeof input.limit === 'number' ? input.limit : undefined;
@@ -328,7 +329,7 @@ export function friendlyToolDisplay(
     case 'WebSearch': {
       const query = asString(input.query);
       return {
-        label: toolActionLabel('WebSearch', active),
+        label: toolActionLabel('WebSearch', active, failed, wasDeclined(tool)),
         detail: query ? `· ${query}` : '',
       };
     }
@@ -344,7 +345,7 @@ export function friendlyToolDisplay(
         }
       }
       return {
-        label: toolActionLabel('WebFetch', active),
+        label: toolActionLabel('WebFetch', active, failed, wasDeclined(tool)),
         detail: domain ? `· ${domain}` : '',
       };
     }
