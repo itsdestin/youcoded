@@ -25,6 +25,9 @@ export function isDotenvBasename(base: string): boolean {
   return base === '.env' || base === '.envrc' || base.startsWith('.env.');
 }
 
+/** `.env.example` and the like: a form to fill in, holding no secret. */
+export const DOTENV_TEMPLATE = /^\.env(rc)?(\..+)?\.(example|sample|template|dist|tpl)$/i;
+
 // Never editable: .git/hooks + .git/config run code; .youcoded is the sidecar whose absolutePath the tracked save
 // trusts. Matches a `.git` FILE too (worktree).
 const DENIED_SEGMENTS = new Set(['.git', '.youcoded']);

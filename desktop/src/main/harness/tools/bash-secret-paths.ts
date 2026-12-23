@@ -25,7 +25,7 @@ import { CREDENTIAL_PLACES } from './credential-paths';
 import { foldersAfter, onTheWayTo, wildcardPaths, type Place, type WildcardPlaces } from './wildcard-path';
 import { namePiecesMatch, readPieces } from '../../../shared/wildcard-match';
 import { once, spend, withinLimit } from '../../../shared/work-limit';
-import { SENSITIVE_BASENAMES, SENSITIVE_SEGMENTS, SENSITIVE_SUBPATHS } from '../../../shared/artifacts/editable-path-policy';
+import { DOTENV_TEMPLATE, SENSITIVE_BASENAMES, SENSITIVE_SEGMENTS, SENSITIVE_SUBPATHS } from '../../../shared/artifacts/editable-path-policy';
 import {
   readingsOf, tooHardToRead, wordTail, FIND_EXEC, type Reading,
   tokenize, expandHome, commandIndex, splitHeredocs, fromHere, INPUT_RUNNERS, inlineShellScript, windowsScript, inlineInterpreterScript, baseName, readAs,
@@ -58,7 +58,6 @@ const TEXT_VALUE_FLAGS = new Set([
   '-m', '--message', '-name', '-iname', '-path', '-ipath', '-wholename', '-iwholename', '-regex', '-iregex',
   '--exclude', '--include', '--exclude-dir', '--include-dir', '--exclude-from', '--ignore', '--glob', '--iglob', '-g',
 ]);
-const DOTENV_TEMPLATE = /^\.env(rc)?(\..+)?\.(example|sample|template|dist|tpl)$/i;
 /** `>`, `>>`, `2>`, `&>`, `>|` — what follows is written. */
 const WRITE_REDIRECT = /^(\d*|&)(>>?|>\|)&?/;
 /** `<` — what follows is read. (`<<`/`<<<` are heredoc text, handled apart.) */

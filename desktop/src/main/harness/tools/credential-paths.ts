@@ -8,6 +8,8 @@
 // this list. Matching is case-insensitive and mostly anchored to home, so a
 // project file that shares a basename is unaffected.
 
+import { DOTENV_TEMPLATE, isDotenvBasename } from '../../../shared/artifacts/editable-path-policy';
+
 /** exact home-relative paths (lowercase). */
 const HOME_FILES = [
   '.git-credentials',
@@ -120,8 +122,7 @@ export function isCredentialPath(canonical: string, home: string): boolean {
 // Extends isCredentialPath with names matched ANYWHERE; app secret files and key
 // names are shared with the assistant. The phone alone also refuses `.git/`, shell
 // histories, `.gitconfig`, `*.key`.
-// `.env` is deliberately NOT here: artifacts:get serves it (the human escape
-// hatch); read-binary, fs:read-head and search already refuse it.
+// `.env` files are refused to a phone too; at the computer they still open and edit.
 // Compared lowercase on the RESOLVED path, so symlinks, `..` and case can't dodge.
 
 /** Directory names whose whole subtree a phone never reads, at any depth. */
@@ -167,6 +168,7 @@ export function isPhoneDeniedPath(canonical: string, home: string): boolean {
   const base = parts[parts.length - 1] ?? '';
   if (parts.some((seg) => PHONE_DENY_SEGMENTS.has(seg))) return true;
   if (PHONE_DENY_BASENAMES.has(base)) return true;
+  if (isDotenvBasename(base) && !DOTENV_TEMPLATE.test(base)) return true;
   if (!base.endsWith('.pub') && PHONE_DENY_KEY_PREFIXES.some((k) => base.startsWith(k))) return true;
   if (PHONE_DENY_EXTENSIONS.some((ext) => base.endsWith(ext))) return true;
   if (PHONE_DENY_PATTERNS.some((re) => re.test(base))) return true;

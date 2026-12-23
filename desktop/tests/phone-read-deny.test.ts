@@ -141,8 +141,8 @@ describe('the deny list itself', () => {
     '/home/u/.vault-token', '/home/u/.aws/credentials', '/home/u/.config/gh/hosts.yml', '/home/u/p/.docker/config.json', '/home/u/.kube/config',
     '/home/u/p/id_rsa_work', '/home/u/p/id_ed25519.bak', '/home/u/p/ID_RSA',
   ])('refuses %s', (p) => { expect(isPhoneDeniedPath(p, '/home/u')).toBe(true); });
-  it.each(['/home/u/p/notes.md', '/home/u/p/.env', '/home/u/p/src/keys.ts', '/home/u/p/id_rsa.pub', '/home/u/p/id_ed25519_work.pub', '/home/u/p/.github/workflows/a.yml', '/home/u/p/gitconfig.md'])(
-    'serves %s (.env stays readable by design: artifacts:get serves it as the editing escape hatch)', (p) => { expect(isPhoneDeniedPath(p, '/home/u')).toBe(false); });
+  it.each(['/home/u/p/notes.md', '/home/u/p/.env.example', '/home/u/p/.environment', '/home/u/p/src/keys.ts', '/home/u/p/id_rsa.pub', '/home/u/p/id_ed25519_work.pub', '/home/u/p/.github/workflows/a.yml', '/home/u/p/gitconfig.md'])(
+    'serves %s', (p) => { expect(isPhoneDeniedPath(p, '/home/u')).toBe(false); });
 });
 
 describe('artifacts:get', () => {
@@ -166,12 +166,16 @@ describe('artifacts:get', () => {
     expect(JSON.stringify(viaPhone)).not.toContain('ghp_HOME');
     expect(viaPhone.ok).toBe(false);
   });
-  it('an ordinary file is still served to a phone; .env stays readable as before', async () => {
+  it('an ordinary file is still served to a phone; .env is kept, and still opens at the computer', async () => {
     const r = await phone('artifacts:get', { projectRoot: project, artifactId: 'notes.md' });
     expect(r.ok).toBe(true);
     expect(r.content).toContain('TOKEN-ORDINARY');
     fs.writeFileSync(path.join(project, '.env'), 'A=1\n');
-    expect((await phone('artifacts:get', { projectRoot: project, artifactId: '.env' })).ok).toBe(true);
+    expect(await phone('artifacts:get', { projectRoot: project, artifactId: '.env' })).toMatchObject({ ok: false, error: KEPT });
+    expect((await computer('artifacts:get', { projectRoot: project, artifactId: '.env' })).ok).toBe(true);
+    expect(isPhoneDeniedPath('/home/u/p/.env.local', '/home/u')).toBe(true);
+    expect(isPhoneDeniedPath('/home/u/p/.envrc', '/home/u')).toBe(true);
+    expect(isCredentialPath('/home/u/p/.env', '/home/u')).toBe(false);
   });
 });
 
