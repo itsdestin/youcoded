@@ -15,7 +15,7 @@ import fs from 'fs';
 export const FIRE_GRACE_MS = 30_000;
 /** Later than this past the reset means the computer was asleep or the app shut: show a button instead. */
 export const LATE_MS = 5 * 60_000;
-export const TICK_MS = 5_000;
+const TICK_MS = 5_000;
 /** How long to wait for the numbers that carry the reset time to catch up with the refusal. */
 const FIND_RESET_MS = 60_000;
 /** A saved wait this far past its reset is forgotten. */
