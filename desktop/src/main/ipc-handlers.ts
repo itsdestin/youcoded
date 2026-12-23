@@ -52,7 +52,7 @@ import { FirstStarts } from './first-start';
 import { adoptChatModes, launchModesOf, rememberChatMode } from './chat-modes';
 import { SessionModeTrust } from './persisted-mode';
 import { prepareFastSettings } from './launch-fast-settings';
-import { lastChatMode, resolveResumeMode } from './carried-start';
+import { lastChatMode, resolveResumeMode, sharesWithDevices } from './carried-start';
 import { previewResumeSkip, resumeModeSources } from './resume-mode-sources';
 import { isClaudeMode, isNativeMode } from './mesh/carried-mode';
 import { claudeModels, nativeModels } from './host-models';
@@ -397,14 +397,14 @@ export function registerIpcHandlers(
     let afterStart: (() => Promise<void>) | undefined;
     // WHY (mesh move rebuild, step 2): THE one gate. Every resume a window or phone asks for comes through here (Resume list, Try again, Welcome back, search, model picker); a chat another device has is never started a second time.
     // The window answers this refusal by opening the chat where it runs (components/mesh/resume-elsewhere.ts). The Mesh's own starts are gated in move-follow.ts.
-    const resumed = opts.resumeSessionId && !opts.meshStart && !opts.talkOnly && opts.provider !== 'shell' ? { kind: opts.provider === 'native' ? 'native' as const : 'claude-code' as const, id: opts.resumeSessionId } : null;
+    const resumed = opts.resumeSessionId && !opts.meshStart && !opts.talkOnly && sharesWithDevices(opts.provider) ? { kind: opts.provider === 'native' ? 'native' as const : 'claude-code' as const, id: opts.resumeSessionId } : null;
     if (resumed) {
       await meshSettled(10_000);   // WHY: just after launch the log is not loaded yet (the window shows its ordinary "Resuming" meanwhile)
       const elsewhere = await activeMeshUi()?.chatElsewhere(resumed.kind, resumed.id);
       checkWindow();
       if (elsewhere) throw new Error(`mesh-chat-elsewhere:${elsewhere}`);
     }
-    if (opts.resumeSessionId && !opts.talkOnly && !opts.meshStart && !opts.contextNote && opts.provider !== 'shell' && opts.cwd) {
+    if (opts.resumeSessionId && !opts.talkOnly && !opts.meshStart && !opts.contextNote && sharesWithDevices(opts.provider) && opts.cwd) {
       // WHY the alias first: the chat records the folder as the other device has it; a project copied to this device lives at this device's own place for it (and the chat resumes THERE)
       const local = (await activeMeshUi()?.localFolder(opts.cwd)) ?? opts.cwd;
       const here = await fs.promises.stat(local).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */);
@@ -442,7 +442,7 @@ export function registerIpcHandlers(
       checkWindow();
     }
     // WHY (Destin, 2026-12-18, effort and Fast mode are per chat; 2026-12-19 at launch, not typed): a chat that starts again is launched with its own effort and Fast mode (chat-modes.ts launchModesOf)
-    if (opts.provider !== 'native' && opts.provider !== 'shell' && opts.resumeSessionId) {
+    if (isClaudeCode(opts.provider) && opts.resumeSessionId) {
       try {
         const conv = (activeMeshUi()?.chatKeyFor('claude-code', opts.resumeSessionId) ?? `claude-code:${opts.resumeSessionId}`).slice('claude-code:'.length);   // the chat's id, not a placed file's (see chatKeysFor)
         const own = await launchModesOf(conv);
@@ -460,7 +460,7 @@ export function registerIpcHandlers(
     // WHY (re-review N2): when the chat's mode could not be read, what this start uses is only the device's default and is never saved as the chat's
     let modeUnread = false;
     // WHY here (Destin, 2026-12-21, "always reopen with same permissions settings"): every resume door comes through this function, so the chat's own permission mode is decided once, before anything is launched (carried-start.ts).
-    if (opts.resumeSessionId && opts.provider !== 'shell') {
+    if (opts.resumeSessionId && sharesWithDevices(opts.provider)) {
       try {
         const native = opts.provider === 'native'; const ui = activeMeshUi();
         const from = resumeModeSources({
@@ -486,7 +486,7 @@ export function registerIpcHandlers(
     const info = sessionManager.createSession(opts);
     if (info.provider === 'claude' && opts.resumeSessionId) firstStarts.expect(info.id, opts.resumeSessionId);
     if (opts.talkOnly) chatOnlyModes.set(info.id, keptMode); else chatOnlyModes.delete(info.id);   // WHY the delete: an assistant chat keeps its id across reopens
-    if (info.provider !== 'native' && info.provider !== 'shell') {
+    if (isClaudeCode(info.provider)) {
       modeTrust.start(info.id, info.permissionMode ?? null, !!info.skipPermissions || info.permissionMode === 'bypass', modeUnread);
       // WHY at the start (review F4): a session killed before Claude Code writes anything must still reopen as it was launched, e.g. with Skip permissions just turned off
       const launched = opts.talkOnly ? keptMode : modeTrust.current(info.id);

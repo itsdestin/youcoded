@@ -32,7 +32,9 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
   // another device has no record here: its row takes them from the Mesh. The shared record holds tags as flags (`tag:<id>`), so those become tag ids here and never leak into `flags`.
   const reserved = (f: MeshChatFact): PastSession['flags'] => { const o: NonNullable<PastSession['flags']> = {}; if (f.flags?.priority !== undefined) o.priority = f.flags.priority; if (f.flags?.complete !== undefined) o.complete = f.flags.complete; return o; };
   const tagsOf = (f: MeshChatFact): string[] => Object.entries(f.flags ?? {}).filter(([k, v]) => k.startsWith('tag:') && v).map(([k]) => k.slice(4));
-  const out: PastSession[] = rows.filter((s) => !older.has(s.sessionId)).map((s) => { have.add(s.sessionId); const f = byId.get(s.sessionId) ?? localFact(s); 
+  const out: PastSession[] = rows.filter((s) => !older.has(s.sessionId)).map((s) => { have.add(s.sessionId);
+    if (s.provider === 'antigravity') return s;   // stays on this device (Destin): its row is exactly what it is with the Mesh off
+    const f = byId.get(s.sessionId) ?? localFact(s); 
     // WHY the time is the message's own time (review S4), never when the lines reached this device: a freshly paired device would list every chat as just used. Size is the held bytes scaled by the lines still to come (an estimate: other devices announce lines, not bytes).
     // WHY the figures come from the facts when the chat runs on ANOTHER device (live run 13): this device's own file for it is a leftover (an older, shorter or longer copy), and the row would show different numbers here than on the device that runs it. The row says what Resume
     // would continue (the running device's copy); a chat that runs here keeps the figures of its own file.
