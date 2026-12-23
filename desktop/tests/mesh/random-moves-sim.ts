@@ -128,7 +128,7 @@ export function tagDevices(): void {
   vi.spyOn(Virtual.prototype, 'setTimeout').mockImplementation(function (this: Virtual, fn: () => void, ms: number) { return timer.call(this, AsyncResource.bind(fn), ms); });
 }
 
-interface App { /** what its window's tab of the chat shows */ tab?: 'run' | 'watch' | null; /** it had the chat open and its person has not closed it */ wants?: boolean; open: boolean; replying: boolean; file: string | null; fault: Fault | null; waiting?: boolean; /** its program is in the middle of exiting */ closing?: boolean }
+interface App { wasStuck?: boolean; /** what its window's tab of the chat shows */ tab?: 'run' | 'watch' | null; /** it had the chat open and its person has not closed it */ wants?: boolean; open: boolean; replying: boolean; file: string | null; fault: Fault | null; waiting?: boolean; /** its program is in the middle of exiting */ closing?: boolean }
 interface Mark { id: string; on: string }
 export class Broken extends Error { after: string[] = []; constructor(readonly kind: string, detail: string) { super(`${kind}: ${detail}`); } }
 /** THE PROMISES TODAY'S CODE BREAKS, by name, and what mends each (docs/active/plans/2026-12-22-mesh-move-rebuild.md). Each build step must shorten this list: delete the line, and the sweep holds the code to it.
@@ -252,11 +252,14 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       const d = who.getStore()!; const a = app[d]; const file = a?.file;
       // 'old-stuck' goes on failing until everyone is back (that clears the fault)
       if (a?.fault === 'old-wont-end') { a.fault = null; throw new Error('the session would not end'); }
-      if (a?.fault === 'old-stuck') throw new Error('the session would not end');
+      // (ended later by the app's own retries, its tab stays with "moved, Open chat" and is not turned into the watched view by itself)
+      if (a?.fault === 'old-stuck') { a.wasStuck = true; throw new Error('the session would not end'); }
       const fault = a?.fault;
       if (fault === 'slow-exit') { a.fault = null; a.closing = true; await vsleep(20_000 + 50_000 * (n % 2)); if (a.open && file) { await lastWords(d, file); await dev[d].svc.chatFeedPoke(); } a.closing = false; }
+      // (a copy left open from pairing is not the chat's program: what it holds is that device's own version)
+      const spare = extra.has(d);
       emptied(d);
-      if (file) exited = { d, marks: given(d, file) };
+      if (file && !spare) exited = { d, marks: given(d, file) };
       if (fault === 'late-write' && file) { a.fault = null; W.clock.setTimeout(() => { const from = written.length; void lastWords(d, file).then(() => dev[d].svc.chatFeedPoke()); for (const m of written.slice(from)) afterExit.add(m.id); }, 3_000); }
       if (fault === 'old-drops') drop(d);
       return { windowId: 1, sessionId: native ? SESSION : `app-${d}` };
@@ -404,7 +407,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     if (live().every(online) && new Set(lists).size > 1) breaksNow('lists-differ', `the versions differ between devices: ${lists.join('  |  ')}`);
     for (const m of marksOf(mains[0] ?? '')) inMain.add(m);
     // (the app keeps asking a computer it could not reach, with pauses: waited for before judging)
-    const bare = (): string[] => live().filter((d) => app[d].wants && !app[d].tab && online(d) && !extra.has(d));
+    const bare = (): string[] => live().filter((d) => app[d].wants && !app[d].tab && !app[d].wasStuck && online(d) && !extra.has(d));
     const host = live().length ? await hostOf(live()[0]) : null;
     if (host && live().includes(host) && online(host) && app[host].open && bare().length) await W.until(() => bare().length === 0, 'the tabs show the chat again', 130_000, 2_000).catch(() => undefined);
     if (host && live().includes(host) && online(host) && app[host].open) for (const d of bare()) breaksNow('tab-lost', `${d} had the chat open and now shows nothing (the chat runs on ${host})`);
