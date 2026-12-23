@@ -96,7 +96,7 @@ export interface CreateRuntimeDeps {
   /** The session list, read for names only (title checks). Structural so this file needs
    *  no import of session-manager (which pulls in Electron). */
   sessionManager: {
-    getSession(id: string): Pick<SessionInfo, 'name'> | undefined | null;
+    getSession(id: string): Pick<SessionInfo, 'name' | 'provider'> | undefined | null;
     /** Optional so test fakes need not provide it; the askpass socket repair hooks in here. */
     on?(event: 'session-created', cb: () => void): unknown;
   };
@@ -418,7 +418,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // becomes identifiable once a hook event has told us its Claude id.
   // isNative (in memory), not isNativeSessionId: asked on every streamed event, and the latter walks
   // the whole native sessions folder.
-  const namingIdentity = createNamingIdentity({ sessionIdMap: sessionState.sessionIdMap, isLiveNative: (id) => nativeHost.isNative(id) });
+  const namingIdentity = createNamingIdentity({ sessionIdMap: sessionState.sessionIdMap, isLiveNative: (id) => nativeHost.isNative(id), isLiveAgy: (id) => sessionManager.getSession(id)?.provider === 'antigravity' });
 
   // Serializes title projections with manual renames; not the cross-process sidecar lock.
   const queueTitle = createTitleQueue();
