@@ -8,22 +8,18 @@ import { jumpToCard } from './SpecialistsChip';
 import { useScreenOpen } from '../shoot-mode';
 
 /**
- * The Workflow chip in the status bar and its popup (deck cc-workflows-messaging A-5, W-2 "its own chip", approved
- * 2026-12-08). Beside the Subagents chip, in its shape: one state icon, then words.
- *   - one running: "Workflow · step N of M"; two or more: "2 workflows" (C-6);
- *   - none running: "Workflow done" (or stopped / failed) until the chat ends (C-5);
- *   - the popup shows each workflow's steps list, with Stop, the same as its chat card.
- * Workflow helpers are not counted in the Subagents chip (C-10): they live in a folder that chip never reads.
- * Data: useWorkflowRuns — only workflows this screen saw run, so a reopened chat shows no chip.
+ * Status bar Workflow chip and popup. Shows only workflows this screen saw run; their helpers are not counted in
+ * the Subagents chip.
  */
 export default function WorkflowChip({ sessionId }: { sessionId: string | null | undefined }) {
   const runs = useWorkflowRuns(sessionId);
   const [open, setOpen] = useState(false);
-  useScreenOpen('chat/workflow', () => setOpen(true)); // photo-only build: `shoot` opens it by name
+  useScreenOpen('chat/workflow', () => setOpen(true));
   if (runs.length === 0) return null;
   const running = runs.filter((r) => r.state === 'running');
   const last = runs[runs.length - 1];
   const label = running.length > 1 ? `${running.length} workflows`
+    : running.length === 1 && running[0].cardNotLoaded ? '1 workflow' // step total unknown
     : running.length === 1 ? `Workflow · step ${running[0].stepNumber} of ${Math.max(1, running[0].steps.length)}`
     : last.state === 'failed' ? 'Workflow failed'
     : last.state === 'stopped' ? 'Workflow stopped'
@@ -59,7 +55,6 @@ function subtitleOf(r: WorkflowRunView): string {
 }
 
 function WorkflowPopup({ runs, sessionId, onClose }: { runs: WorkflowRunView[]; sessionId?: string; onClose: () => void }) {
-  // Newest first: what is running now, or just ended, is what you came to see.
   const shown = [...runs].reverse();
   const single = shown.length === 1 ? shown[0] : null;
   const jump = (id: string) => { jumpToCard(id); onClose(); };
@@ -82,7 +77,8 @@ function WorkflowPopup({ runs, sessionId, onClose }: { runs: WorkflowRunView[]; 
             )}
             <div className={single ? '' : `${CARD_LEVEL_1} px-4 py-3`}>
               <WorkflowStepsList steps={r.steps} />
-              {r.state === 'running' && <div className="pt-2"><WorkflowStop sessionId={sessionId} name={r.name} /></div>}
+              {/* Stop finds a workflow by name; without one it could stop another. */}
+              {r.state === 'running' && !r.cardNotLoaded && <div className="pt-2"><WorkflowStop sessionId={sessionId} name={r.name} /></div>}
             </div>
           </section>
         ))}

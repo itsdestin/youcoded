@@ -30,10 +30,7 @@ describe('Select popover tier (z-index)', () => {
   });
 
   it('renders the menu at POPOVER_Z when escapeHost is set (z-9000 host)', () => {
-    // Pins the SessionStrip new-session fix: the provider/model Selects live in
-    // the z-9000 SessionStrip dropdown, so their menus must escape above it or
-    // they render behind the host and are unclickable. If this regresses, the
-    // dropdowns silently vanish again.
+    // Selects inside the z-9000 SessionStrip dropdown need escapeHost, or their menus render behind it.
     const { getByRole } = render(
       <Select options={OPTIONS} value="a" onChange={() => {}} aria-label="Hosted" escapeHost />,
     );
@@ -46,9 +43,7 @@ describe('Select popover tier (z-index)', () => {
 
 describe('Select menu geometry', () => {
   it('matches the field width and centers the menu under the field', () => {
-    // Pins Destin's ask: menu is exactly the trigger's width, centered under it
-    // (equal widths → centers align), clamped to the viewport. jsdom reports
-    // all rects as 0, so we stub the trigger's bounding rect to a known box.
+    // Menu is the trigger's width, centred under it, clamped to the viewport. jsdom rects are 0: stub one.
     const { getByRole } = render(
       <Select options={OPTIONS} value="a" onChange={() => {}} aria-label="Geom" />,
     );
@@ -111,10 +106,7 @@ describe('Select cross-portal mousedown tolerance', () => {
 });
 
 describe('Select trigger width', () => {
-  // WHY (games-social friction, proposal 11): the trigger's own `w-full` and a caller's
-  // `w-32` both reached the class list, so Tailwind's CSS source order picked `w-full` and
-  // the dropdown silently filled its row — in round 2 it covered the friends card's summary
-  // line. A caller's width now REPLACES the default, the same conflict-group rule Button uses.
+  // A caller's width must REPLACE the trigger's `w-full`, or CSS source order picks `w-full`.
   it('is full width by default', () => {
     const { getByRole } = render(<Select options={OPTIONS} value="a" onChange={() => {}} aria-label="Default" />);
     expect(getByRole('button', { name: 'Default' }).className.split(/\s+/)).toContain('w-full');

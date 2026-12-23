@@ -1,11 +1,7 @@
 // chatgpt.ts — "Sign in with ChatGPT": status and the three verbs, one table entry each.
 //
-// WHY (2026-09-30 one-core R3-6): written twice. `ctx.runtime.chatgptAuth` is already the account with the
-// YOUCODED_CHATGPT=0 kill switch applied (null = off: signed-out / false), exactly as both old copies read it.
-// WHAT A PHONE SEES, before -> now: the same. status, cancel and sign-out are real; sign-in is REFUSED with
-// `false` (declared here as the phone's policy, where it was a bare `case`) because the browser tab and the
-// 127.0.0.1:1455 listener it needs live on the computer. signIn() THROWS its two verbatim sentences (port in
-// use, keychain unavailable); the computer's window shows them, a phone's page gets them as an error.
+// `ctx.runtime.chatgptAuth` already has the kill switch applied (null = off). A phone is refused sign-in, whose
+// browser tab and 127.0.0.1:1455 listener live on the computer. signIn() throws sentences shown as written.
 import { IPC } from '../../shared/backend-contract';
 import { defineChannel, type MainChannelDef } from './channel-def';
 

@@ -1,0 +1,66 @@
+{
+  "start": {
+    "scenario": "default",
+    "screen": null,
+    "width": 1440,
+    "height": 900,
+    "theme": "meadow-mist",
+    "latency": 0,
+    "params": ""
+  },
+  "steps": [
+    {
+      "do": "right-click",
+      "target": {
+        "role": "button",
+        "label": "Speak your message",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "control": {
+        "role": "menuitem",
+        "label": "Attach a recording"
+      }
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "menuitem",
+        "label": "Attach a recording",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "control": {
+        "role": "button",
+        "label": "Cancel"
+      }
+    },
+    {
+      "do": "expect",
+      "control": {
+        "role": "button",
+        "label": "Stop"
+      }
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Cancel",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "control": {
+        "role": "button",
+        "label": "Cancel"
+      },
+      "not": true
+    }
+  ]
+}

@@ -4,29 +4,11 @@ import { BuddyNewSessionForm } from './BuddyNewSessionForm';
 import { BuddyResumeList } from './BuddyResumeList';
 
 /**
- * Buddy empty-state — mirrors the main app's no-active-session screen
- * ("No active session" + New session/Resume buttons — deliberately NO
- * mascot here: the buddy floater right next to this window IS the mascot,
- * a second one read as clutter — Destin 2026-07-16).
- *
- * Both buttons now open something. New session swaps the CTA cluster for the
- * shared BuddyNewSessionForm (also used by PageCreateDialog); Resume session
- * swaps it for BuddyResumeList.
- *
- * WHY RESUME CHANGED (Destin, 2026-09-10). Resume used to set an error string —
- * "Open Resume from the main window for now" — and do nothing else: a July
- * placeholder that read as a button and behaved as a label. Asked whether to
- * point it at the main window or build a short list in the floater, Destin
- * chose the list. See BuddyResumeList for what it deliberately leaves out.
- *
- * The buttons are the shared <Button>, not hand-styled inline ones. The
- * hand-styled pair carried a literal `background: 'var(--accent)'` block that
- * duplicated primary/secondary badly enough that no theme pack could restyle
- * them — the same drift that made this whole screen stale.
+ * The buddy's no-session screen: New session and Resume, each opening in place
+ * (BuddyNewSessionForm, BuddyResumeList). No mascot: the floater beside it is the mascot.
  */
 interface Props {
-  /** Called with the session id so BuddyChat can subscribe + set view. Fires for
-   *  a freshly-created session AND for a resumed one — both are new live ids. */
+  /** Fires for a new AND a resumed session. */
   onSessionCreated: (sessionId: string) => void;
 }
 
@@ -41,8 +23,7 @@ export function BuddyWelcome({ onSessionCreated }: Props) {
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
-        // The two open panes need the full height (the resume list scrolls);
-        // only the collapsed CTA cluster is vertically centred.
+        // Open panes need the full height.
         justifyContent: pane === 'buttons' ? 'center' : 'flex-start',
         height: '100%',
         gap: 10,
@@ -53,9 +34,7 @@ export function BuddyWelcome({ onSessionCreated }: Props) {
         <>
           <p style={{ fontSize: 14, color: 'var(--fg-muted)', margin: 0 }}>No active session</p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%', marginTop: 4 }}>
-            {/* panel-glass is a deliberate className override, not a leftover:
-                it re-tiers translucency from bubble→panel on wallpaper themes,
-                exactly as the main welcome screen's pair does (decision 69). */}
+            {/* panel-glass: panel translucency on wallpaper themes, like the main welcome screen. */}
             <Button
               variant="primary"
               size="lg"

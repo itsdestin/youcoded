@@ -1,18 +1,7 @@
 // @vitest-environment jsdom
-// desktop/tests/run-over-card.test.tsx
-//
-// Destin, 2026-08-31: "single-player/high-score games should have a clear
-// end/failure screen with a retry button."
-//
-// WHY these are worth pinning: Flappy and 2048 had each grown their own end
-// overlay and they had ALREADY drifted — Flappy celebrated a new best, 2048
-// silently did not. Same achievement, different reward, for no reason anyone
-// chose. The card is now shared; these hold it that way.
-//
-// WHY the source scans are gone (Plan B, 2026-09-16): "every solo game renders
-// the card with a keyboard retry" and "endRun never stops play / the shell
-// passes onExit" are the ast-grep rules solo-game-uses-run-over-card and
-// arcade-end-run-keeps-playing (workspace scripts/ast-grep/rules/).
+// The shared end-of-run card: Flappy and 2048 behave alike (both celebrate a new best). That every solo
+// game uses it, and that endRun never stops play, are ast-grep rules (solo-game-uses-run-over-card,
+// arcade-end-run-keeps-playing).
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

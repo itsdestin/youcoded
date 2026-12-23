@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# build-backend.sh <outDir> — the desktop backend, packed for the Android app as <outDir>/backend.tgz.
-#
-# WHY (2026-10-14, Android clean rebuild): the phone runs the desktop's own backend
-# (desktop/src/main/headless/headless-main.ts) on the bundled Node. This packs exactly what it loads,
-# laid out the way it expects relative to its own files (dist/main, dist/shared, the skill registry,
-# hook-scripts and scripts/install-hooks.js, package.json for the version) plus production
-# dependencies with other platforms' native builds removed. node-pty's native part is not in here: it
-# is built for the phone by build-runtime.sh and copied in by RuntimeInstaller.kt.
-# Needs: node + npm (the desktop's toolchain), tar.
+# build-backend.sh <outDir>: the desktop's headless backend as <outDir>/backend.tgz, in the layout it
+# expects (dist/, hook-scripts, install-hooks.js, package.json, production dependencies). node-pty's
+# native part is built by build-runtime.sh and copied in by RuntimeInstaller.kt.
 set -euo pipefail
 
 OUT="${1:?output dir}"
@@ -24,13 +18,17 @@ say "compiling the backend"
 # dist/renderer, and tsc's output there would ride along into the app.
 TSC="$OUT/tsc"
 rm -rf "$TSC"
-(cd "$DESKTOP" && node scripts/generate-preload-channels.mjs >/dev/null && npx tsc -p . --outDir "$TSC" >/dev/null)
+(cd "$DESKTOP" && npx tsc -p . --outDir "$TSC" >/dev/null)
 cp "$DESKTOP/src/main/pty-worker.js" "$TSC/main/pty-worker.js"
+# tsc emits every renderer source; only what the backend require()s is kept.
+node "$DESKTOP/scripts/prune-renderer-tsc.mjs" "$TSC" >/dev/null
 
 rm -rf "$STAGE"; mkdir -p "$STAGE/dist/renderer/data" "$STAGE/scripts"
 cp "$DESKTOP/package.json" "$STAGE/"
 cp -r "$TSC/main" "$TSC/shared" "$STAGE/dist/"
-# A few renderer modules are shared with the backend (the marketplace client, types).
+# The harness evaluator is developer tooling; nothing the phone runs imports it.
+rm -rf "$STAGE/dist/main/harness/eval"
+# A few renderer modules are shared with the backend.
 cp -r "$TSC/renderer/." "$STAGE/dist/renderer/"
 cp "$DESKTOP/src/renderer/data/skill-registry.json" "$STAGE/dist/renderer/data/"
 cp -r "$DESKTOP/hook-scripts" "$STAGE/"
@@ -64,12 +62,9 @@ find "$NM" \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.c
 
 python3 -I "$HERE/preserve-npm-legal.py" --mark-retained "$NM" "$STAGE/legal"
 
-# --- pack --- (test_backend_licenses.py runs the trim section above this line on a fake tree)
-# WHY a fingerprint first and the dependencies last (2026-11-01 phone test: "Unpacking…" took ~11 s after every update):
-# node_modules + legal are ~15,400 of the backend's ~17,000 files and only change when the dependencies do. The phone
-# (RuntimeInstaller.installBackend) reads ./.deps-stamp first; when it matches the copy it already has, it keeps that
-# copy and stops reading the archive at the first dependency entry, so an ordinary update writes only the app's own
-# ~1,600 files. The order is: stamp, then everything else, then ./legal and ./node_modules — keep it that way.
+# --- pack --- (test_backend_licenses.py runs the trim section above this line)
+# RuntimeInstaller reads ./.deps-stamp first and keeps its dependencies when it matches, so the order
+# must stay: stamp, everything else, then ./legal and ./node_modules.
 STAMP="$( (cd "$STAGE" && find node_modules legal -type f -print0 | LC_ALL=C sort -z \
   | xargs -0 sha256sum; cd "$STAGE" && find node_modules legal -type l -printf '%p -> %l\n' | LC_ALL=C sort) | sha256sum | cut -c1-64)"
 printf '%s\n' "$STAMP" > "$STAGE/.deps-stamp"

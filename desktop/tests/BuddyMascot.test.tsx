@@ -76,17 +76,8 @@ describe('a docked rig across attention changes', () => {
 
 // ─── Attention while docked ──────────────────────────────────────────────────
 
-// Pins how a docked buddy treats "something needs attention". Attention (the
-// notification pose) and the dock (pushed separately by main) are two inputs,
-// and main can leave the dock at 'peeking' while attention is on — the
-// notification broadcast lands before main's pop-out, and a buddy dragged onto
-// an edge while something already needs you stays tucked in.
-//
-// 2026-09-11: both poses drew at once ("I can see both the docked pose and the
-// notification pose overlapping"). The first fix let attention win, which made
-// the buddy impossible to tuck away while a notification was pending. 2026-09-16
-// (Destin: "i want it to dock still and drop the notification pose when
-// docked"): tucked in wins, and the notification pose shows only while he's out.
+// Docked vs attention: they are separate inputs, and main can leave the dock at 'peeking' while attention
+// is on. Docked wins; the notification pose shows only while he is out, so the two poses never overlap.
 
 describe('a docked buddy that needs attention', () => {
   // jsdom has no layout, so getBBox is missing and PeekHands would never draw its
@@ -168,10 +159,8 @@ describe('a docked buddy that needs attention', () => {
 
 // ─── Hitbox ─────────────────────────────────────────────────────────────────
 
-// Destin 2026-10-02: "he sometimes catches clicks above/to the side that
-// should've passed through". On Windows/macOS only his drawn body counts: a press on the
-// empty part of his window does nothing, and main is told when the pointer is
-// on him so that part can be click-through (Windows/macOS).
+// On Windows/macOS only his drawn body takes clicks: the empty part of his window does nothing, and main
+// is told when the pointer is on him so the rest can be click-through.
 describe('only his drawn body catches the pointer', () => {
   const realFromPoint = (document as { elementFromPoint?: unknown }).elementFromPoint;
   const hits: boolean[] = [];
@@ -203,8 +192,7 @@ describe('only his drawn body catches the pointer', () => {
     expect(toggleChat).not.toHaveBeenCalled();
   });
 
-  // Destin 2026-10-03: Linux can't pass clicks through, so a body-only check
-  // there made clicks beside him vanish. The whole square stays him on Linux.
+  // Linux cannot pass clicks through, so the whole square stays him there.
   it.each(['linux', null])('keeps the whole window as his hit area on %s', (platform) => {
     state.platform = platform;
     withBridge();

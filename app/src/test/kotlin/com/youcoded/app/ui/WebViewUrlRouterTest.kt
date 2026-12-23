@@ -8,19 +8,8 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Remote access batch 3, design test 12 — the Android app's WebView downloads
- * (technical design 2026-09-10 §10, Android column; contract rows R9, R20).
- *
- * The phone's page is file://, and the Download button opens
- * http://<paired computer>/download/<43-char token>/<name>. Before T8, every URL
- * that was not local went to ACTION_VIEW, so a Download landed in Chrome as a
- * page. The decision is a pure function so it can be driven here without a
- * device; the framework call (DownloadManager) is not.
- *
- * Hardened after two T8 reviews: a download needs the EXACT token shape AND a
- * host:port the phone has paired with; only the bundled page loads in place
- * (any other file:// address is refused); and the saved name cannot hide what
- * the file is.
+ * Downloads in the WebView, as a pure decision: exact token shape AND a paired host:port; other file://
+ * addresses refused; a saved name cannot hide the file type.
  */
 class WebViewUrlRouterTest {
 
@@ -68,7 +57,7 @@ class WebViewUrlRouterTest {
         }
     }
 
-    // 2026-10-30 audit A1: a plain-http download token may only cross Tailscale, even from a computer the phone is paired with.
+    // A plain-http download token may only cross Tailscale, even from a paired computer.
     @Test fun `a plain download from a paired computer outside Tailscale is not saved`() {
         for (url in listOf(
             "http://192.168.1.20:9900/download/$token/report.pdf",
@@ -114,9 +103,7 @@ class WebViewUrlRouterTest {
         assertEquals(UrlDecision.LOAD, decide("https://appassets.androidplatform.net/assets/web/index.html", devServersInApp = false))
     }
 
-    // A downloaded .html in the phone's storage, tapped, used to load AS the
-    // app's own page — sharing its storage (which holds the pairing credential)
-    // and its file access (T8 re-review, finding 1).
+    // A tapped downloaded .html must not load as the app's page, with its storage.
     @Test fun `no other file address loads in the app, or leaves it`() {
         for (url in listOf(
             "file:///storage/emulated/0/Download/report.html",
@@ -169,7 +156,7 @@ class WebViewUrlRouterTest {
         }
     }
 
-    // 2026-10-30 security audit A3: only web and mail links may start another app.
+    // Only web and mail links may start another app.
     @Test fun `links that are not web or mail addresses are refused, not handed to Android`() {
         for (url in listOf(
             "intent://scan/#Intent;scheme=zxing;end",
@@ -231,9 +218,7 @@ class WebViewUrlRouterTest {
         assertEquals("invoice_fdp.apk", name("invoice%E2%80%AEfdp.apk"))
         assertEquals("a_b.txt", name("a%C2%85b.txt"))
         assertEquals("a_b.txt", name("a%E2%80%8Fb.txt"))
-        // A line or paragraph separator, or a run of spaces, used to push ".apk"
-        // out of sight after "invoice.pdf" (T8 re-review, finding 2): each shows
-        // as one ordinary space, so the whole name stays in view.
+        // Separators and runs of spaces must not push ".apk" out of sight.
         assertEquals("invoice.pdf .apk", name("invoice.pdf%E2%80%A8.apk"))
         assertEquals("invoice.pdf .apk", name("invoice.pdf%E2%80%A9%E2%80%A9.apk"))
         assertEquals("invoice.pdf .apk", name("invoice.pdf" + "%20".repeat(60) + ".apk"))
@@ -242,8 +227,7 @@ class WebViewUrlRouterTest {
         assertEquals("invoice.pdf.apk", name("invoice.pdf%E3%85%A4%E3%85%A4%E1%85%9F%E2%A0%80%CD%8F.apk"))
     }
 
-    // A name that starts with a dot would be saved as a hidden file the person
-    // cannot see in Downloads (T8 re-review, finding 7).
+    // A leading dot would hide the file.
     @Test fun `a saved file is never hidden`() {
         assertEquals("_gitignore", name(".gitignore"))
         assertEquals("_x.txt", name("...x.txt"))
@@ -287,10 +271,7 @@ class WebViewUrlRouterTest {
         assertFalse(PairedDeviceStore.matches("""[{"port":9900}]""", "", 9900))
     }
 
-    // Remove edits only the encrypted list; the old unencrypted list is read
-    // only when no encrypted list exists yet, exactly when the app would
-    // migrate it. Reading it always kept a removed computer trusted for good
-    // (T8 re-review, finding 3).
+    // The old plain list is read only when no encrypted one exists, or a removed computer stays trusted.
     @Test fun `the old unencrypted list counts only until an encrypted one exists`() {
         val legacy = """[{"host":"100.64.0.9","port":9900}]"""
         assertEquals(legacy, PairedDeviceStore.effectiveDevicesJson(null) { legacy })
@@ -321,13 +302,8 @@ class WebViewUrlRouterTest {
     }
 
     /**
-     * Both framework entry points must feed the router. A source check, because
-     * the WebView itself cannot be constructed in a JVM test. Comments are
-     * stripped (never the `//` inside "file://"). The override's body must be
-     * exactly the delegation, so "call the router, then return false" (which
-     * would download AND load) fails, and the paired lookup is looked for inside
-     * the router's own construction, not anywhere later in the file.
-     * Gradle runs unit tests from the module directory (app/).
+     * A source check (no WebView in JVM tests): both entry points delegate to the router. Comments are
+     * stripped, but not the // in "file://". Runs from app/.
      */
     @Test fun `AppWebView drives the router from both the override and the download listener`() {
         val src = File("src/main/kotlin/com/youcoded/app/ui/AppWebView.kt").readText()

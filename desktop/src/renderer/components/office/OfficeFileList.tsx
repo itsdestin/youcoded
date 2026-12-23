@@ -1,11 +1,5 @@
-// The Office start screen's file rows and what you can do with each (design stage, 2026-11-14,
-// card #143 — Destin picked: Rename, View in folder, Ask about this, Make a copy, Remove from
-// Recent, a right-click menu, a search box and "Show all").
-//
-// References the rows follow (named on the review deck): the session strip's right-click menu
-// (SessionStrip.tsx — the shared ContextMenu), the file drawer's inline rename (SessionDrawer.tsx)
-// and the comment cards' hover buttons (CommentActions.tsx). Wording is the chat file menu's own
-// ("View in folder", "Ask about this", "Copy as path" — context-menu/build-menu.ts).
+// The Office start screen's file rows and their actions (right-click menu, rename). Menu wording
+// matches the chat file menu (context-menu/build-menu.ts).
 import React, { memo, useEffect, useRef, useState } from 'react';
 import type { OfficeFile } from '../../../shared/office-types';
 import { getCapabilities } from '../../platform';
@@ -27,7 +21,7 @@ export interface OfficeRowActions {
   forget?(f: OfficeFile): void;
 }
 
-/** "Ask about this": the file goes into the chat box as a pill, like a quote does (build-menu.ts). */
+/** "Ask about this": the file goes into the chat box as a pill, as a quote does. */
 function askAbout(f: OfficeFile): void {
   window.dispatchEvent(new CustomEvent('youcoded:compose-insert', {
     detail: { ref: { id: genRefId(), kind: 'doc', path: f.path, fileName: f.name, label: f.name } },
@@ -56,24 +50,20 @@ function menuFor(f: OfficeFile, actions: OfficeRowActions, startRename: () => vo
     { type: 'sep' },
     { type: 'item', id: 'rename', label: 'Rename', icon: 'rename', run: startRename },
     { type: 'item', id: 'copy', label: 'Make a copy', icon: 'copy', run: () => actions.duplicate(f) },
-    // WHY only where the screen has a file manager (openInOs): on a phone or a remote browser the
-    // shell call does nothing, so the item would be a click with no result (build-menu.ts does the same).
+        // Only where there is a file manager: on a phone or remote browser the call does nothing.
     ...(inOs ? [{ type: 'item' as const, id: 'reveal', label: 'View in folder', icon: 'folder' as const, run: () => viewInFolder(f) }] : []),
     { type: 'item', id: 'copy-path', label: 'Copy as path', icon: 'path', run: () => copyPath(f) },
     ...(actions.forget ? [{ type: 'sep' as const }, { type: 'item' as const, id: 'forget', label: 'Remove from Recent', icon: 'remove' as const, run: () => actions.forget!(f) }] : []),
   ];
 }
 
-// WHY a fill step on hover, not only a colour nudge (design guide §2.4 "Hover, press and focus").
+// A fill step on hover, not only a colour nudge (design guide §2.4).
 const ROW_BUTTON =
   'shrink-0 w-7 h-7 rounded-md inline-flex items-center justify-center text-fg-muted hover:text-fg hover:bg-well active:bg-edge ' +
   'focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse-hit cursor-pointer';
 
-// WHY one right-hand slot shared by the time and the buttons (Destin, review 1 R-2: "fully right
-// aligned and replace the changed/opened … text while on hover", with a polished fade): the time
-// fades out as the buttons fade and slide in, in the same place, so the row never reflows. Only
-// opacity and transform move (performance rule 6); motion-reduce keeps the swap but drops the
-// slide. On touch (no hover) the buttons stay and the time gives way to them (narrow-viewport rule).
+// The time and the row buttons share one right-hand slot, cross-fading so the row never reflows.
+// Only opacity and transform move; on touch (no hover) the buttons stay.
 const SLOT_FADE = 'transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none';
 const TIME_CLASS =
   `absolute inset-y-0 right-0 flex items-center whitespace-nowrap text-2xs text-fg-muted ${SLOT_FADE} ` +
@@ -158,9 +148,7 @@ export const OfficeFileRow = memo(function OfficeFileRow({ f, verb, when, action
       >
         <OfficeKindGlyph kind={f.kind} className="w-4 h-4 shrink-0 text-fg-2" />
         <div className="min-w-0 flex-1">
-          {/* WHY the pencil right after the name, always showing (Destin, review 2 R2-4): the same
-              icon and place as renaming a session in the switcher (SessionStrip.tsx) and the
-              Resume Browser, so "rename" looks the same everywhere. */}
+          {/* The same pencil, in the same place, as renaming a session in the switcher. */}
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="text-sm text-fg truncate">{f.name}</span>
             <button
@@ -175,9 +163,9 @@ export const OfficeFileRow = memo(function OfficeFileRow({ f, verb, when, action
           </div>
           <div className="text-2xs text-fg-muted truncate">{f.folder}</div>
         </div>
-        {/* The time and the buttons share this one slot, right-aligned (see SLOT_FADE). */}
+        {/* One shared slot for the time and the buttons (see SLOT_FADE). */}
         <div className="relative shrink-0 w-32 h-7">
-          {/* Says WHICH time it is: Recent shows when you opened it, the project list when it changed (U3). */}
+          {/* Says WHICH time it is: Recent shows opened, the project list shows changed. */}
           <span className={`${TIME_CLASS} ${pointed ? '!opacity-0' : ''}`}>{verb} {when}</span>
           <div className={`${BUTTONS_CLASS} ${pointed ? '!opacity-100 !translate-x-0' : ''}`}>
             <RowButton label="Ask about this" onClick={() => askAbout(f)}><MenuIcon name="ask" /></RowButton>
@@ -190,16 +178,14 @@ export const OfficeFileRow = memo(function OfficeFileRow({ f, verb, when, action
         <ContextMenu x={menu.x} y={menu.y} anchor={rowRef.current ?? undefined}
           entries={menuFor(f, actions, () => setRenaming(true))} onClose={() => setMenu(null)} />
       )}
-      {/* WHY outside the row: the popup is portalled, but React still bubbles its clicks up the
-          component tree — inside the row, every click in it would also open the file. */}
+      {/* Outside the row: React bubbles a portal's clicks up the tree, which would open the file. */}
       {renaming && <RenameFileDialog f={f} actions={actions} onClose={() => { setRenaming(false); rowRef.current?.focus(); }} />}
     </>
   );
 });
 
-/** Rename, as a session is renamed (Destin, review 1 R-2/R-4: "more like session renaming";
- *  SessionRenameDialog.tsx): a small popup with the name field, Save over Cancel. Only the name
- *  before the ending is typed — .docx stays, so the file keeps opening in Office. */
+/** Rename popup, like renaming a session. Only the name before the ending is typed, so the file
+ *  keeps opening in Office. */
 function RenameFileDialog({ f, actions, onClose }: { f: OfficeFile; actions: OfficeRowActions; onClose: () => void }) {
   const [draft, setDraft] = useState(stem(f.name));
   const [error, setError] = useState<string | null>(null);
@@ -215,8 +201,7 @@ function RenameFileDialog({ f, actions, onClose }: { f: OfficeFile; actions: Off
     const why = await actions.rename(f, `${next}${ending}`);
     if (!alive.current) return;
     setSaving(false);
-    // WHY the popup stays on a refusal: the typed name is kept and the reason shows above it,
-    // so a rename never silently does nothing.
+    // Stays open on a refusal, so a rename never silently does nothing.
     if (why) { setError(why); return; }
     onClose();
   };
@@ -230,10 +215,8 @@ function RenameFileDialog({ f, actions, onClose }: { f: OfficeFile; actions: Off
         </>}>
           <div>
             <OneJobLabel htmlFor="office-file-name">File name</OneJobLabel>
-            {/* WHY a faint ending right after the typed name, not a line of explanation under it
-                (Destin, review 2 R2-3): the name reads as the whole file name, and the ending
-                visibly isn't part of what you type. A copy of the typed text, invisible, pushes it
-                into place; it uses the field's own size and padding (field.ts, md). */}
+            {/* The faint ending sits after the typed text: an invisible copy of that text pushes it
+                into place, using the field's own size and padding. */}
             <div className="relative">
               <TextInput id="office-file-name" value={draft} disabled={saving} onChange={(e) => { setDraft(e.target.value); setError(null); }}
                 autoFocus onFocus={(e) => e.currentTarget.select()} maxLength={200} className="w-full" />

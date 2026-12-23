@@ -1,13 +1,8 @@
 // voice.ts — voice typing: voice:status / download / start / stop / cancel / mic-access, and voice:audio (the stream of
 // microphone slices). The computer's own microphone and speech engine only.
 //
-// WHY (2026-10-01 one-core R3-8): seven ipcMain registrations in voice/voice-handlers.ts. A phone's page has no access to the
-// computer's microphone (the shim refuses every voice call per call), so the table refuses all seven for a phone from the
-// entries with the "not available over remote access" answer the old default gave.
-//
-// WHY the microphone permission prompt lives HERE and not in the renderer: on macOS, Chromium does not raise the system prompt
-// for us — an Electron app that touches the microphone without having asked is KILLED by the operating system, with no dialog
-// and no error the user can read. So `voice:start` asks first, waits for the answer, and only then lets the microphone open.
+// The microphone prompt lives HERE: on macOS an Electron app that touches the microphone without asking is killed,
+// with no dialog, so `voice:start` asks first.
 import { systemPreferences } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import { getVoiceService, getVoiceVocabularyStore } from '../voice/voice-handlers';
@@ -26,24 +21,20 @@ export const voiceChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.VOICE_START, kind: 'handle', desktopOnly: true,
     handler: async (_p, ctx) => {
-      // R21's "the system prompt comes first" half. On macOS this raises the one-time microphone dialog and waits for the
-      // person to answer it; on every other platform it is skipped, because there is no such call.
+      // macOS only: raises the one-time microphone dialog and waits.
       if (process.platform === 'darwin') {
         const granted = await systemPreferences.askForMediaAccess('microphone');
-        // The refusal is worded exactly once, in voice-service.ts, so this sentence and the renderer's cannot drift apart.
         if (!granted) throw new Error(MIC_REFUSED_SENTENCE);
       }
-      // WHY: only the next recording sees saved changes. Read asynchronously
-      // here, then service.start copies and reserves ownership without yielding.
+      // Read here; service.start then copies and reserves ownership without yielding.
       const phrases = await getVoiceVocabularyStore().read();
       await service().start(senderId(ctx), phrases);
     },
   }),
   defineChannel({ name: IPC.VOICE_STOP, kind: 'handle', desktopOnly: true, handler: () => { service().stop(); } }),
   defineChannel({ name: IPC.VOICE_CANCEL, kind: 'handle', desktopOnly: true, handler: () => { service().cancel(); } }),
-  // What the operating system says about the microphone. Meaningful on macOS AND on Windows, whose global privacy switch
-  // otherwise looks exactly like "this computer has no microphone". Linux has no such API, so the honest answer there is
-  // "unknown" and the renderer falls back to asking the browser layer for the device list.
+  // macOS and Windows: Windows' privacy switch otherwise looks like "no microphone". Linux has no such API, so
+  // "unknown" and the renderer asks the browser layer for devices.
   defineChannel({
     name: IPC.VOICE_MIC_ACCESS, kind: 'handle', desktopOnly: true,
     handler: () => {

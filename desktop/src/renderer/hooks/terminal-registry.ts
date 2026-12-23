@@ -9,12 +9,8 @@ const bufferReadyListeners = new Set<BufferReadyCallback>();
 
 export function onBufferReady(cb: BufferReadyCallback): () => void {
   bufferReadyListeners.add(cb);
-  // Fire immediately for all existing terminals so the new subscriber can
-  // read any content already in the buffer. This handles the race where
-  // TerminalView's signalReady flushes buffered PTY output (triggering
-  // notifyBufferReady) before the prompt detector subscribes — React runs
-  // child effects before parent effects, so the child's flush fires with
-  // zero listeners. This catch-up ensures nothing is missed.
+  // Fire for existing terminals: child effects run first, so a terminal can flush its buffered
+  // output before the detector subscribes.
   if (terminals.size > 0) {
     queueMicrotask(() => {
       for (const sessionId of terminals.keys()) {
@@ -25,10 +21,7 @@ export function onBufferReady(cb: BufferReadyCallback): () => void {
   return () => bufferReadyListeners.delete(cb);
 }
 
-// Batch buffer-ready notifications via requestAnimationFrame — during heavy PTY
-// output, xterm.write completions fire many times per frame.  Without batching,
-// each completion triggers a full terminal-buffer scan in the prompt detector
-// and a TERMINAL_ACTIVITY dispatch, overwhelming the main thread.
+// Batched per frame: writes complete many times a frame, each costing a buffer scan.
 const dirtySessions = new Set<string>();
 let rafPending = false;
 
@@ -49,21 +42,15 @@ export function notifyBufferReady(sessionId: string) {
   }
 }
 
-// WHY (2026-09-10): rig instrument; the heal costs every open terminal a
-// re-rasterize, so the rig counts clears per switch. TerminalView's glyph-atlas
-// heal clears the texture atlas SHARED by every open terminal, and nothing
-// measured how often that happens. The perf rig
-// (youcoded-dev scripts/perf-lab/scenario-terminal.mjs) reads this through
-// window.__terminalRegistry.atlasClears before and after each session switch.
-// A plain module counter: no timers, no allocation, no effect on rendering.
+// Rig counter (perf-lab scenario-terminal): clearing the SHARED glyph atlas re-rasterizes
+// every terminal.
 let atlasClears = 0;
 
-/** Record one clearTextureAtlas() call. Called from BOTH heal sites in TerminalView. */
+/** Call at BOTH heal sites in TerminalView. */
 export function noteAtlasClear(): void {
   atlasClears++;
 }
 
-/** How many times any terminal has cleared the shared glyph atlas since load. */
 export function getAtlasClears(): number {
   return atlasClears;
 }
@@ -77,16 +64,14 @@ export function unregisterTerminal(sessionId: string) {
 }
 
 /**
- * Serialize the terminal buffer to text, joining wrapped lines. The reading itself is shared/terminal-screen-text.ts (also used by the computer's
- * own headless copy of the terminal, one-core R5-4b), so every reader sees a screen the same way.
- *
- * @param tailRows When set, only the last `tailRows` buffer rows are serialized (see screenTextOf). Omit for the full buffer.
- */
-/** Rig instrument (perf-lab `cut` leg): the terminal's sticky modes, so a test can prove they survive a cut backlog. */
+* The buffer as text, wrapped lines joined (shared/terminal-screen-text.ts, also used by
+* main's headless copy). `tailRows` limits it to the last rows.
+*/
+/** Rig instrument (perf-lab `cut`): sticky modes, to prove they survive a cut backlog. */
 export function getTerminalModes(sessionId: string): { bracketedPaste: boolean; appCursorKeys: boolean; cursorHidden: boolean | null } | null {
   const t = terminals.get(sessionId);
   if (!t) return null;
-  // cursorHidden has no public API in xterm 6; read the core service, tolerating its absence.
+  // No public API in xterm 6; tolerate its absence.
   const hidden = (t as unknown as { _core?: { coreService?: { isCursorHidden?: boolean } } })._core?.coreService?.isCursorHidden;
   return { bracketedPaste: t.modes.bracketedPasteMode, appCursorKeys: t.modes.applicationCursorKeysMode, cursorHidden: typeof hidden === 'boolean' ? hidden : null };
 }
@@ -95,7 +80,7 @@ export function getScreenText(sessionId: string, tailRows?: number): string | nu
   const terminal = terminals.get(sessionId);
   if (!terminal) return null;
 
-  // Guard against accessing a disposed terminal's buffer
+  // The terminal may be disposed.
   let buf;
   try {
     buf = terminal.buffer.active;
@@ -106,11 +91,8 @@ export function getScreenText(sessionId: string, tailRows?: number): string | nu
 }
 
 /**
- * The visible screen (plus a wrap-join margin) — the cheap read for hot
- * callers. Ink menus render at the bottom of the screen, so the prompt
- * detector never needs scrollback; feeding it less than the full buffer also
- * stops menus that scrolled AWAY from shadowing a live one.
- */
+* The visible screen plus a wrap margin: cheap, and scrolled-away menus cannot shadow a live one.
+*/
 export function getVisibleScreenText(sessionId: string): string | null {
   const terminal = terminals.get(sessionId);
   if (!terminal) return null;

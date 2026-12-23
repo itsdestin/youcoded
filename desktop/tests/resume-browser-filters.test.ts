@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
-// resume-browser-filters.test.ts
-// Pure-function tests for the Resume Browser filter pipeline:
-// applyFilters (search + Show complete + project + tag),
-// sortSessions (priority pin + asc/desc),
-// groupSessions (within-group + between-group ordering),
-// getAvailableProjects (distinct paths + counts).
+// The Resume Browser filter pipeline: applyFilters, sortSessions, groupSessions, getAvailableProjects.
 
 import { describe, it, expect } from 'vitest';
 import {

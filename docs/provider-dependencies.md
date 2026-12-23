@@ -1,7 +1,8 @@
 # Provider Coupling Registry (cloud APIs + AI SDK)
 
 Tracks YouCoded's couplings to external model-provider APIs and the Vercel
-AI SDK, mirroring `cc-dependencies.md`. Populated starting Phase 1 (ADR 006
+AI SDK, mirroring `cc-dependencies.md`. Antigravity chats are a session provider of
+their own, not a model provider; their CLI coupling is in `agy-dependencies.md`. Populated starting Phase 1 (ADR 006
 in the youcoded-dev workspace).
 
 ## Pinned versions

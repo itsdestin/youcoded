@@ -8,13 +8,9 @@ import { createHash } from 'node:crypto';
 import { ChatStore } from './store';
 import { FaultFs } from '../../../../tests/mesh/support/store/fault-fs';
 import { realFs, type Fs, type FileLike } from './fsio';
-import { readCheckpoint, readCheckpointState, writeCheckpoint, CHECKPOINT_SLOT } from './checkpoint';
+import { readCheckpoint, readCheckpointState, CHECKPOINT_SLOT } from './checkpoint';
 import { CHAT, V, openWith, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 import { cc } from '../../../../tests/mesh/support/store/fixtures';
-import { encodeSide } from './sidefile';
-import { readMarksState } from './marks';
-import { frameLines } from './records';
-import { versionTag } from './chain';
 
 const rows = (n: number, tag = 'g'): Buffer[] => Array.from({ length: n }, (_, i) => cc.user(`${tag} ${i} ${'z'.repeat(20)}`));
 const vdir = (root: string) => path.join(root, 'versions', V(1).toString('hex'));

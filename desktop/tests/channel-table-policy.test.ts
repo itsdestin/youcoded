@@ -1,8 +1,6 @@
-// The last channels to enter the table: document comments, themes and appearance, favourites and the arcade, zoom, the small
-// phone singles, the shell pieces, windows / detach / buddy, integrations, remote-access administration, voice, social and the
-// transcript replays. The generic checks (channel-table-families.test.ts) already prove every entry runs ONE handler for both doors;
-// channel-table-complete.test.ts proves nothing hand-written is left. This file pins what those cannot see: exactly who may call
-// what, the refusals a phone gets (byte for byte), and the places the two doors legitimately differ.
+// The channel table's remaining families. Generic checks live in channel-table-families.test.ts and
+// channel-table-complete.test.ts; this file pins who may call what, the refusals a phone gets (byte
+// for byte), and where the two doors legitimately differ.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -34,6 +32,7 @@ import { bindWindow } from '../src/main/ipc/window';
 import { bindUi } from '../src/main/ipc/ui';
 import { bindAppearance } from '../src/main/ipc/appearance';
 import { bindBuddy } from '../src/main/ipc/buddy';
+import { bindApp } from '../src/main/ipc/app';
 
 const NEW_FAMILY = /^(docComments|theme|appearance|favorites|game|arcade|zoom|platform|commands|ui|system|terminal|app|performance|attention|shell|dialog|clipboard|window|detach|buddy|integrations|remote|voice|social):|^(session:(detach|drag|drop|replay)|transcript:replay)/;
 const NEW_NAMES = ['ui:action', 'remote:attention-changed'];
@@ -49,26 +48,36 @@ const phone = (name: string, payload: unknown, ctx: any = phoneCtx()) => serveRe
 
 beforeEach(() => { windows.length = 0; });
 
+describe('attention:presence', () => {
+  it('names the screen itself, never what the message claims, and drops anything malformed', async () => {
+    const presence = vi.fn();
+    bindApp({ presence });
+    await phone('attention:presence', { sessionId: 's', front: true, input: true, id: 99 }, phoneCtx({ audienceId: -4 }));
+    expect(presence).toHaveBeenLastCalledWith('remote', -4, { sessionId: 's', front: true, input: true, hello: false });
+    await phone('attention:presence', { sessionId: 'x'.repeat(300), front: 'yes' }, phoneCtx({ audienceId: -4 }));
+    expect(presence).toHaveBeenLastCalledWith('remote', -4, { sessionId: null, front: false, input: false, hello: false });
+    await phone('attention:presence', { sessionId: 's', front: true }); // no screen behind it
+    expect(presence).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('which of the last channels a phone may call: exactly what it could before', () => {
   it('the table holds every channel of the group', () => {
-    // 12 docComments + 3 theme + 5 appearance + 2 favorites + 2 game + 4 arcade + 4 zoom + platform + commands + 2 ui action + system +
-    // terminal + app:restart + 2 performance + 3 attention + 5 shell (the fifth is the picture right-click, card #143 a) + 3 dialog + clipboard + 10 window (minimize maximize close
-    // traffic-light icon get-id get-directory answer-close open-detached focus-and-switch) + detach:claim-pending + 8 detach/drag
-    // + 16 buddy (buddy:mascot-hit joined with the taskbar-icon buddy, 2026-10-02; the buddy rebuild 2026-10-26 removed
-    // subscribe/unsubscribe and added toggle-chat-size) + 6 integrations + 12 remote admin + 9 voice (two desktop-only vocabulary channels) + 14 social
-    expect(entries.length).toBe(130);
+    expect(entries.length).toBe(131);
   });
 
   it('exactly these are open to a phone; everything else is refused from the table', () => {
     expect(entries.filter(phoneOpen).map((d) => d.name).sort()).toEqual([
       'appearance:broadcast', 'appearance:get', 'appearance:get-favorite-themes', 'appearance:set',
       'arcade:leaderboard', 'arcade:records', 'arcade:room-ticket', 'arcade:status', 'arcade:submit-score',
+      // A phone says what it shows, so a reply read there is read everywhere.
+      'attention:presence',
       'commands:list',
       'docComments:add', 'docComments:delete', 'docComments:delete-reply', 'docComments:edit', 'docComments:edit-reply', 'docComments:list',
       'docComments:move', 'docComments:reopen', 'docComments:reply', 'docComments:resolve', 'docComments:unwatch', 'docComments:watch',
       'favorites:get', 'favorites:set', 'game:getIncognito', 'game:setIncognito',
       'platform:get',
-      'remote:detect-tailscale', 'remote:devices:list', 'remote:get-client-count', 'remote:get-client-list', 'remote:get-config', 'remote:status',
+      'remote:detect-tailscale', 'remote:devices:list', 'remote:get-client-count', 'remote:get-config', 'remote:status',
       'theme:list', 'theme:read-file',
       'ui:action',
       'zoom:get', 'zoom:in', 'zoom:out', 'zoom:reset',
@@ -142,13 +151,13 @@ describe('window, detach, buddy, voice, social and the rest are the computer\'s 
     const computerOnly = entries.filter((d) => !phoneOpen(d) && !d.refusal).map((d) => d.name);
     for (const name of ['window:minimize', 'window:get-id', 'detach:claim-pending', 'session:detach-live', 'session:drop-resolve', 'buddy:show', 'buddy:capture-desktop', 'buddy:install-helper', 'dialog:open-file', 'shell:open-external', 'shell:picture-action', 'clipboard:save-image',
       'integrations:install', 'voice:start', 'voice:audio', 'social:list-friends', 'social:presence-send', 'performance:set-config', 'app:restart',
-      'attention:report', 'terminal:get-screen-text', 'system:notify-stack-state', 'ui:action:broadcast']) {
+      'attention:report', 'system:notify-stack-state', 'ui:action:broadcast']) {
       expect(computerOnly, name).toContain(name);
     }
   });
 
   it('the on/handle shape of the hot drag and pointer channels is unchanged', () => {
-    for (const name of ['session:drag-window-move', 'session:drag-started', 'session:drag-ended', 'session:drag-dropped', 'session:drag-adopt',
+    for (const name of ['session:drag-window-move', 'session:drag-started', 'session:drag-ended', 'session:drag-dropped', 'session:drag-adopt', 'session:drag-release-stuck',
       'buddy:move-mascot', 'buddy:drag-ended', 'buddy:mascot-hit', 'voice:audio', 'attention:report', 'window:open-detached', 'window:focus-and-switch', 'appearance:broadcast']) {
       expect(findChannel(name)?.kind, name).toBe('on');
     }

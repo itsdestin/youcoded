@@ -1,8 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { detectLinuxInstallKind, type LinuxInstallKind } from '../src/main/linux-install-kind';
 
-// The question the updater asks before it downloads anything. Getting it wrong
-// cost an Arch user a 180 MB AppImage that could not be applied (2026-09-20).
+// Asked before the updater downloads anything: a wrong answer downloads an AppImage that cannot be applied.
 
 const EXEC = '/opt/YouCoded/youcoded';
 

@@ -10,7 +10,7 @@ const FALLBACK_STATUS: Record<keyof typeof STATUS_CLASSES, RGB> = {
 };
 const PROPS = ['--wallpaper-header-ink', ...Object.keys(STATUS_CLASSES).map(key => `--wallpaper-status-${key}`)];
 
-/** Browser's color engine handles rgb(), oklch() and color(srgb); hex theme tokens avoid a canvas round trip. */
+/** The browser parses rgb/oklch/color(); hex skips the canvas. */
 function parseColor(value: string, context: CanvasRenderingContext2D): RGB | null {
   const text = value.trim();
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(text);
@@ -20,7 +20,7 @@ function parseColor(value: string, context: CanvasRenderingContext2D): RGB | nul
   }
   if (!/^(rgb\(|rgba\(|oklch\(|color\()/i.test(text)) return null;
   try {
-    // WHY: canvas silently keeps its previous fillStyle when CSS is invalid.
+    // Canvas silently keeps its old fillStyle for invalid CSS.
     context.fillStyle = '#010203';
     context.fillStyle = text;
     if (context.fillStyle === '#010203' && text.toLowerCase() !== '#010203') return null;
@@ -44,19 +44,16 @@ function statusColors(context: CanvasRenderingContext2D) {
   } finally { swatch.remove(); }
 }
 
-/** When no tuned ink reads everywhere under a control, the better of the
- *  theme's own dark and light text for that spot — never an off-palette colour. */
+/** When no tuned ink reads everywhere, the theme's better dark or light text. */
 function readableOf(a: RGB, b: RGB, pixels: readonly RGB[]): string {
   const worst = (c: RGB) => Math.min(...pixels.map(p => contrastRatio(c, p)));
   const pick = worst(a) >= worst(b) ? a : b;
   return `rgb(${pick.join(' ')})`;
 }
 
-/** CSS overrides belong to the header, not the theme tokens or the global status palette.
- *  `inkBottom: false` — for a header that does not own the chat's bottom controls
- *  (ScreenBand over Projects/Pages). WHY: every instance clears what it wrote on
- *  unmount, so a second instance inking the SAME bottom controls would strip the
- *  chat header's ink when the screen closed. */
+/** CSS overrides on the header only. `inkBottom: false` for a header that does not own the
+*  chat's bottom controls (ScreenBand): each instance clears what it wrote on unmount and
+*  would strip the chat header's ink. */
 export function useWallpaperHeaderInk(headerRef: RefObject<HTMLDivElement | null>, { inkBottom = true }: { inkBottom?: boolean } = {}) {
   const { activeTheme, themeApplied } = useTheme();
   const background = activeTheme.background;
@@ -71,13 +68,9 @@ export function useWallpaperHeaderInk(headerRef: RefObject<HTMLDivElement | null
     let tintedControls: HTMLElement[] = [];
     let tintedDots: HTMLElement[] = [];
     let inkedBottom: HTMLElement[] = [];
-    // True once this instance has written anything, so clear() and the triggers
-    // below cost nothing for a theme or chrome style that never sampled.
+    // So clear() and triggers cost nothing for themes that never sampled.
     let applied = false;
-    // WHY cached (code review 2026-09-24, F3/F4): every trigger re-decoded the
-    // wallpaper and re-read the whole viewport. The decode is kept per effect run
-    // (the effect re-runs when the theme or its image changes); the pixel strips
-    // are kept until the window size or the controls' band moves.
+    // Cached per effect run (re-runs on theme change); strips kept until size or band moves.
     let decoded: Promise<HTMLImageElement> | null = null;
     let strips: { key: string; top: Uint8ClampedArray; topEnd: number; bottom: Uint8ClampedArray; bottomStart: number } | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -102,17 +95,15 @@ export function useWallpaperHeaderInk(headerRef: RefObject<HTMLDivElement | null
       }
       inkedBottom = [];
     };
-    // WHY: only the float chrome style is see-through enough to need this; every
-    // other theme and chrome style never runs the sampler at all.
+    // Only float chrome is see-through enough to need this.
     const eligible = () => !!src && document.body.dataset.chromeStyle === 'float';
-    // WHY (F1): the chat header stays mounted but `visibility: hidden` under a
-    // Projects/Pages screen, where ScreenBand samples for itself. A hidden header
-    // keeps its last ink and resamples when the screen closes (see `screens`).
+    // The chat header stays mounted but hidden under Projects/Pages; it keeps its ink and
+    // resamples when the screen closes.
     const hidden = () => getComputedStyle(header).visibility === 'hidden';
     const decode = () => {
       decoded ??= (async () => {
         const image = new Image();
-        // WHY: an image can paint successfully while a cross-origin canvas read is forbidden.
+        // A cross-origin image can paint yet forbid canvas reads.
         image.crossOrigin = 'anonymous';
         image.src = src!;
         await image.decode();
@@ -122,11 +113,10 @@ export function useWallpaperHeaderInk(headerRef: RefObject<HTMLDivElement | null
     };
     const sample = () => {
       const version = ++generation;
-      // WHY: same-theme resize/session changes keep the last calibrated ink while
-      // decode runs; leaving float must drop it immediately instead.
+      // Keep the last ink while decoding; leaving float drops it now.
       if (!eligible()) { clear(); return; }
       if (hidden()) return;
-      // decode may throw or reject on a missing/CORS-blocked image.
+      // Missing or CORS-blocked images reject.
       let decoding: Promise<HTMLImageElement>;
       try { decoding = decode(); } catch { return; }
       void decoding.then(image => {
@@ -134,15 +124,11 @@ export function useWallpaperHeaderInk(headerRef: RefObject<HTMLDivElement | null
         try {
           const width = Math.max(1, Math.ceil(window.innerWidth));
           const height = Math.max(1, window.innerHeight);
-          // WHY: the glass behind a narrow icon mixes nearby wallpaper; the
-          // center pixel alone can pick dark ink for a visibly dark blurred patch.
-          // Cap the blur footprint and sample a bounded grid per control/dot.
+          // Glass mixes nearby wallpaper, so sample a bounded grid over the blur footprint.
           const blur = /blur\(([\d.]+)px\)/.exec(getComputedStyle(header).backdropFilter);
           const radius = blur ? Math.min(36, Math.max(0, Number(blur[1]) || 0)) : 0;
           const stripHeight = height;
-          // Only two bands are read (F3): the header's, and — for the instance
-          // that inks them — the bottom controls'. The wallpaper there can differ
-          // entirely from the top, so both are real reads, not one full screen.
+          // Only two bands are read: the header's and (when inked) the bottom controls'.
           const bottomControls = inkBottom
             ? [...document.querySelectorAll<HTMLElement>('.quick-chip, .quick-chip-edit, .status-bar > button, .status-bar .status-chip, .input-bar-container form')]
             : [];
@@ -156,8 +142,7 @@ export function useWallpaperHeaderInk(headerRef: RefObject<HTMLDivElement | null
             canvas.height = height;
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
             if (!ctx) return;
-            // Same viewport-fixed center/cover projection as #theme-bg, extending
-            // below the header so a blurred icon near its bottom can read its neighbors.
+            // Same cover projection as #theme-bg.
             const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
             const paintedWidth = image.naturalWidth * scale;
             const paintedHeight = image.naturalHeight * scale;
@@ -174,8 +159,7 @@ export function useWallpaperHeaderInk(headerRef: RefObject<HTMLDivElement | null
           const at = (x: number, y: number): RGB => {
             const column = Math.max(0, Math.min(width - 1, Math.round(x)));
             const row = Math.max(0, Math.min(stripHeight - 1, Math.round(y)));
-            // A read between the bands (a blur footprint reaching past one)
-            // clamps to the nearer band's edge row.
+            // Between the bands, clamp to the nearer edge row.
             const inBottom = band.bottom.length > 0 && row >= (band.topEnd + band.bottomStart) / 2;
             const data = inBottom ? band.bottom : band.top;
             const local = inBottom ? Math.max(0, row - band.bottomStart) : Math.min(band.topEnd - 1, row);
@@ -186,7 +170,7 @@ export function useWallpaperHeaderInk(headerRef: RefObject<HTMLDivElement | null
             if (!radius) return at(x, y);
             const sums = [0, 0, 0];
             let count = 0;
-            // At most 13 x 13 reads per element, independent of viewport size.
+            // At most 13 x 13 reads per element.
             const step = Math.max(3, Math.ceil(radius / 6));
             for (let dy = -radius; dy <= radius; dy += step) {
               for (let dx = -radius; dx <= radius; dx += step) {
@@ -197,7 +181,7 @@ export function useWallpaperHeaderInk(headerRef: RefObject<HTMLDivElement | null
             }
             return sums.map(sum => Math.round(sum / count)) as unknown as RGB;
           };
-          // WHY: Mac traffic lights are a preceding decorative sibling, not the left cluster.
+          // Mac traffic lights are a preceding decorative sibling, not the left cluster.
           const controls = header.querySelectorAll<HTMLElement>('.header-controls-left > button, .header-controls-left > div:not(.wide-view-toggle) > button, .header-controls-right > button, .header-controls-right > div > button, .wide-view-toggle > button');
           const center = (element: Element) => {
             const r = element.getBoundingClientRect();
@@ -215,10 +199,8 @@ export function useWallpaperHeaderInk(headerRef: RefObject<HTMLDivElement | null
           const surface = parseColor(panel, painter);
           if (!foreground || !surface) return;
           const palette = statusColors(painter);
-          // WHY: the approved design has ONE theme-derived icon tint across the
-          // header. The central session-strip sample follows wallpaper/viewport
-          // changes without making adjacent buttons alternate light and dark.
-          // Status dots still need their own local semantic contrast.
+          // ONE icon tint for the whole header, from the central strip sample; status dots solve
+          // locally.
           const solve = (pixel: RGB) => deriveWallpaperHeaderInk({ controlPixels: [pixel], dotPixels: [pixel], fg2: foreground, panel: surface, statusColors: palette });
           const stripPixel = strip && strip.width > 0 ? neighborhood(strip.left + strip.width / 2, strip.top + strip.height / 2) : controlPixels[Math.floor(controlPixels.length / 2)];
           const stripResult = stripPixel && solve(stripPixel);
@@ -226,8 +208,7 @@ export function useWallpaperHeaderInk(headerRef: RefObject<HTMLDivElement | null
             .filter((entry): entry is { dot: HTMLElement; pixel: RGB } => !!entry.pixel)
             .map(({ dot, pixel }) => ({ dot, result: solve(pixel) }));
           if (version !== generation || !eligible()) return;
-          // WHY: replace as one synchronous commit only after the entire new crop
-          // has been read and solved. Failed reads leave the stable sample intact.
+          // Replace in one commit, only after the whole crop was read; failures keep the old ink.
           if (!stripResult && !localDots.some(entry => entry.result)) return;
           clear();
           applied = true;
@@ -236,15 +217,12 @@ export function useWallpaperHeaderInk(headerRef: RefObject<HTMLDivElement | null
             for (const [key, value] of Object.entries(stripResult.statuses)) header.style.setProperty(`--wallpaper-status-${key}`, value);
           }
           if (stripResult || localDots.some(entry => entry.result)) header.dataset.wallpaperInk = 'true';
-          // WHY: Destin chose see-through bottom controls (2026-09-23); their
-          // theme text is tuned for a solid panel and vanished over wallpaper.
-          // Each control gets its OWN ink: one shared ink found no answer on a
-          // wallpaper that is dark on one side and bright on the other (Golden
-          // Sunbreak), and the text fell back to invisible theme gold.
+          // Each see-through bottom control gets its OWN ink: one shared ink finds no answer on a
+          // wallpaper dark on one side and bright on the other.
           for (const element of bottomControls) {
             const r = element.getBoundingClientRect();
             if (!r.width || !r.height) continue;
-            // A wide composer crosses several wallpaper areas: sample across it.
+            // A wide composer spans several wallpaper areas.
             const xs = r.width > 200 ? [.1, .3, .5, .7, .9] : [.5];
             const pixels = xs.map(f => neighborhood(r.left + r.width * f, r.top + r.height / 2));
             const solved = deriveWallpaperHeaderInk({ controlPixels: pixels, dotPixels: [pixels[0]], fg2: foreground, panel: surface, statusColors: palette });
@@ -265,26 +243,23 @@ export function useWallpaperHeaderInk(headerRef: RefObject<HTMLDivElement | null
         } catch { /* Canvas taint or unreadable colors: keep the last valid same-theme calibration. */ }
       }).catch(() => { decoded = null; /* Decode failed: retry next time; only a theme/eligibility change clears the old calibration. */ });
     };
-    // WHY coalesced (F2): a window resize fires both `resize` and the header's
-    // ResizeObserver, many times a second while dragging an edge. One sample
-    // after the burst settles; the ink holds its last value meanwhile.
+    // A window resize fires resize and ResizeObserver rapidly: sample once after it settles.
     const schedule = (delay: number) => {
       clearTimeout(timer);
       timer = setTimeout(sample, delay);
     };
     const resize = () => schedule(120);
     const observer = new ResizeObserver(resize);
-    // WHY: session dots can mount after image decode without resizing the header.
-    // Observe only strip membership; our own style/marker writes are attributes.
+    // Session dots can mount after decode without resizing the header (our own writes are
+    // attributes, so childList only).
     const sessions = new MutationObserver(records => {
       if (records.some(record => (record.target as Element).closest?.('.session-strip')
         || [...record.addedNodes, ...record.removedNodes].some(node => node instanceof Element
           && (node.matches('.session-strip') || !!node.querySelector('.session-strip'))))) schedule(16);
     });
-    // A Projects/Pages screen opening or closing hides or shows this header.
+    // A Projects/Pages screen hides or shows this header.
     const screens = new MutationObserver(() => schedule(16));
-    // WHY (F5): the triggers exist only while float is on; every other style
-    // keeps just the one attribute watch that notices float being turned on.
+    // Triggers only while float is on; otherwise just the attribute watch.
     let attached = false;
     const attach = (on: boolean) => {
       if (on === attached) return;
@@ -303,7 +278,6 @@ export function useWallpaperHeaderInk(headerRef: RefObject<HTMLDivElement | null
     };
     const modeChanged = () => {
       attach(eligible());
-      // Leaving float drops the ink at once (sample() clears when ineligible).
       clearTimeout(timer);
       sample();
     };

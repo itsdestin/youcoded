@@ -1,13 +1,10 @@
-// permission-answer.ts — the chat state's side of an instant permission answer on a phone (one-core R6-2).
+// permission-answer.ts: the chat state's side of an instant permission answer on a phone.
 //
-// WHY (Destin, 2026-09-24 plan): pressing Yes / No / Always allow on a phone used to leave the card on screen, buttons greyed, until the
-// computer's reply came back (a tailnet round trip). Now the card is drawn as answered at once and carries `answerPending` until the computer
-// confirms. Three things must hold, and each is a rule below:
-//   1. the answer is drawn once: while it is on its way, the computer's re-announce of the same ask (it repeats every open ask on a beat, and one
-//      sent before our answer landed is still in the air) must NOT draw the card again;
-//   2. if the computer refuses, or the answer got no reply and the record still lists the ask as open, the card goes back exactly as it was;
-//   3. a record that no longer lists the ask confirms the answer (nothing to draw: the card is already answered).
-// Pure functions over the tool map, called by the chat reducer; they return the same map when nothing changed.
+// Instant permission answer on a phone: the card draws as answered with `answerPending`.
+//   1. while the answer is on its way, a re-announce of the ask must not redraw the card;
+//   2. refused, or no reply and the record still lists the ask: the card goes back;
+//   3. a record that no longer lists it confirms the answer.
+// Pure; returns the same map when nothing changed.
 import type { ToolCallState } from '../../shared/types';
 
 type Tools = Map<string, ToolCallState>;
@@ -15,24 +12,24 @@ const isBudgetGate = (t: ToolCallState) => t.toolName === 'max_steps' || t.toolN
 
 /** The id of the card holding this pending answer, or null. */
 function holder(tools: Tools, requestId: string): string | null {
-  // (A request id is required: an ask announced with none must never match a card that holds no pending answer.)
+  // An ask with no request id must never match.
   for (const [id, t] of tools) if (t.answerPending && t.answerPending.requestId === requestId) return id;
   return null;
 }
 
-/** Draw the answer: the awaiting card becomes an answered (running) one, keeping the id for an undo. */
+/** Draw the answer, keeping the id for an undo. */
 function answerPending(tools: Tools, requestId: string): Tools | null {
   for (const [id, t] of tools) {
     if (t.status !== 'awaiting-approval' || t.requestId !== requestId) continue;
     const next = new Map(tools);
-    // Same as PERMISSION_RESPONDED: a budget gate has no tool behind it, so no result will ever close it.
+    // As PERMISSION_RESPONDED: a budget gate has no tool, so no result will close it.
     next.set(id, { ...t, status: isBudgetGate(t) ? 'complete' : 'running', requestId: undefined, answerPending: { requestId, inFlight: true }, answerUnconfirmed: undefined });
     return next;
   }
   return null;
 }
 
-/** The answer's reply was lost (a drop, a timeout): it is no longer "on its way", so a re-announce of the ask is evidence the computer still has it open. */
+/** The reply was lost: a re-announce is now evidence the ask is still open. */
 function answerWaiting(tools: Tools, requestId: string): Tools | null {
   const id = holder(tools, requestId);
   if (!id) return null;
@@ -41,7 +38,7 @@ function answerWaiting(tools: Tools, requestId: string): Tools | null {
   return new Map(tools).set(id, { ...t, answerPending: { requestId, inFlight: false } });
 }
 
-/** The computer confirmed: drop the mark; the card stays answered. */
+/** Confirmed: drop the mark. */
 function answerSettled(tools: Tools, requestId: string): Tools | null {
   const id = holder(tools, requestId);
   if (!id) return null;
@@ -49,10 +46,7 @@ function answerSettled(tools: Tools, requestId: string): Tools | null {
   return new Map(tools).set(id, rest);
 }
 
-/**
- * Put the card back: the computer refused, or its record still shows the ask open. Only a card that is still just "answered, not yet run"
- * comes back: a tool whose result already arrived proves the computer got the answer, and is left alone.
- */
+/** Put the card back, unless a result already proves the computer got the answer. */
 function answerUndone(tools: Tools, requestId: string, unconfirmed: boolean): Tools | null {
   const id = holder(tools, requestId);
   if (!id) return null;
@@ -64,11 +58,8 @@ function answerUndone(tools: Tools, requestId: string, unconfirmed: boolean): To
 }
 
 /**
- * The computer announced this ask (a live beat, or a fill's list of asks still open) while the screen holds an answer for it.
- *   - `ignore`: our answer is still on its way, so this announcement is older than it: change nothing (the card must not come back);
- *   - a map: the answer is no longer on its way and the computer STILL lists the ask: it never got the answer. The card comes back, and says it
- *     could not confirm the answer (the same sentence the computer's own card says);
- *   - null: this screen holds no answer for that ask (the ordinary path).
+ * The computer announced this ask while the screen holds an answer. `ignore`: the answer is
+ * still on its way. A map: it never got there, card back. null: no answer held.
  */
 export function reannounced(tools: Tools, requestId: string): 'ignore' | Tools | null {
   const id = holder(tools, requestId);
@@ -77,7 +68,7 @@ export function reannounced(tools: Tools, requestId: string): 'ignore' | Tools |
   return answerUndone(tools, requestId, true);
 }
 
-/** One step of an answer's life (the chat reducer's PERMISSION_ANSWER): the new tool map, or null when nothing changes. */
+/** The reducer's PERMISSION_ANSWER step; null when nothing changes. */
 export function answerStep(tools: Tools, a: { requestId: string; step: 'pending' | 'waiting' | 'settled' | 'undone'; unconfirmed?: boolean }): Tools | null {
   return a.step === 'pending' ? answerPending(tools, a.requestId)
     : a.step === 'waiting' ? answerWaiting(tools, a.requestId)
@@ -86,9 +77,8 @@ export function answerStep(tools: Tools, a: { requestId: string; step: 'pending'
 }
 
 /**
- * The computer's list of asks still open arrived (the end of a fill). Every answer this screen drew whose reply is NOT still on its way is settled by that
- * list: still listed = the computer never got the answer, so the card goes back, answerable, saying so; not listed = the ask is closed, so the card stays
- * answered. An answer whose reply is still on its way is left to that reply. Consent rule: a card is never left "allowed" because nothing contradicted it.
+ * A fill listed the open asks. Each answer not on its way: listed = never received, card back;
+ * not listed = closed, stays answered. A card is never left "allowed" unconfirmed.
  */
 export function reconcileAnswers(tools: Tools, open: ReadonlySet<string>): Tools | null {
   let next: Tools | null = null;

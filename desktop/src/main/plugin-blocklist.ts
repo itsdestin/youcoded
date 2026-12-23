@@ -1,10 +1,6 @@
-// The plugin off-switch list: which installed plugins YouCoded must turn off because they were
-// found to be unsafe (security runbook §5; UI approved 2026-11-05). The server half is
-// wecoded-marketplace/worker/src/security/blocked-plugins.ts — a reviewed list in code.
-//
-// Top half: fetch, check and remember the list. Bottom half (PluginOffSwitch): what "turned off"
-// means — hooks and connected tools removed, unhooked from Claude Code, folder moved aside,
-// settings kept. skill-provider.ts asks it what is blocked; main.ts / headless-boot.ts schedule it.
+// The plugin off-switch: plugins found unsafe are turned off. The list is served by
+// wecoded-marketplace/worker/src/security/blocked-plugins.ts. Turned off means hooks and connected tools removed,
+// unregistered from Claude Code, folder moved aside, settings kept.
 import { promises as fsp } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -17,8 +13,7 @@ import type { SkillConfigStore } from './skill-config-store';
 interface BlockedPlugin { id: string; reason?: string }
 export type Blocklist = Map<string, BlockedPlugin>;
 
-// WHY caps: the answer comes over the network. A broken or hostile reply must not make the app
-// hold an unbounded list or show an essay as a reason.
+// Security: caps on a network reply.
 const MAX_ENTRIES = 1000;
 const MAX_ID = 128;
 const MAX_REASON = 500;
@@ -54,12 +49,8 @@ async function readSavedBlocklist(file: string): Promise<Blocklist> {
 }
 
 /**
- * Ask the server for the current list. On success it is saved and returned. On ANY failure
- * (offline, server down, garbled reply) the last saved list is returned instead.
- *
- * WHY never fall back to "empty": a plugin that was turned off must stay off while the server
- * can't be reached — otherwise simply cutting the network (or the server having a bad hour) would
- * quietly switch a harmful plugin back on. Only a real, well-formed answer can shorten the list.
+ * Fetch and save the list; on ANY failure return the last saved one. Never fall back to empty:
+ * that would switch a harmful plugin back on when the network is cut.
  */
 export async function fetchBlocklist(
   url: string,
@@ -82,18 +73,14 @@ export async function fetchBlocklist(
 async function saveBlocklist(file: string, list: Blocklist): Promise<void> {
   try {
     await fsp.mkdir(path.dirname(file), { recursive: true });
-    // Temp file then rename, so a crash mid-write can't leave half a list that reads as empty.
+    // Atomic: a half-written list would read as empty.
     const tmp = `${file}.${process.pid}.tmp`;
     await fsp.writeFile(tmp, JSON.stringify({ blocked: [...list.values()] }), 'utf8');
     await fsp.rename(tmp, file);
   } catch { /* best effort: the in-memory list still applies this run */ }
 }
 
-/**
- * Apply the off-switch now and then every hour. `onChanged` runs when a plugin was turned off
- * or put back (the caller asks open chats to reload their plugins). Shared by main.ts and the
- * Android backend (headless-boot.ts) so both platforms run the identical schedule.
- */
+/** Apply the off-switch now and hourly. `onChanged` runs when a plugin was turned off or put back. */
 export function startPluginOffSwitch(
   provider: { enforceBlocklist: () => Promise<{ turnedOff: string[]; turnedOn: string[] }> },
   onChanged: () => void,
@@ -111,17 +98,14 @@ export function startPluginOffSwitch(
 /** What install and update say for a plugin on the off-switch list. */
 export const BLOCKED_MESSAGE = 'This plugin was turned off because it was found to be unsafe.';
 
-/** Where a turned-off plugin's folder is held. WHY outside the plugins folder: everything that
- *  loads plugins (Claude Code, the hook and connected-tool reconcilers, YouCoded's own assistant)
- *  looks there, so a folder moved out is a folder nothing can run — and it is still whole if the
- *  plugin is later taken off the list. Read at call time so tests that move the home folder work. */
+/** Holds a turned-off plugin's folder OUTSIDE the plugins folder, so nothing can load it, yet it can
+ *  come back whole. Read at call time so tests can move the home folder. */
 export function turnedOffDir(id: string): string {
   return path.join(os.homedir(), '.claude', 'youcoded-turned-off-plugins', id);
 }
 
-/** Remove a plugin's own hooks and connected tools while its folder still says which are its
- *  own. The reconcilers only clean up after plugins whose folder exists, so without this they
- *  outlive Uninstall — a connected online service kept being started. Best effort, logged. */
+/** Remove a plugin's hooks and connected tools while its folder still exists: the reconcilers
+ *  cannot clean up after a missing folder. Best effort. */
 export async function detachPluginExtras(dir: string): Promise<void> {
   await removePluginHooks(dir).catch((e) => log('ERROR', 'plugin-off-switch', 'could not remove plugin hooks', { dir, error: String(e) }));
   await removePluginMcpServers(dir).catch((e) => log('ERROR', 'plugin-off-switch', 'could not remove plugin connected tools', { dir, error: String(e) }));
@@ -155,8 +139,7 @@ export class PluginOffSwitch {
     return list.has(id) || (parent !== undefined && list.has(parent));
   }
 
-  /** WHY (at most 3 s): at launch the screen's first request can arrive while the check is still
-   *  running; without the wait the "Turned off" card and its notice would only show next launch. */
+  /** Bounded wait: without it the launch screen can miss the "Turned off" card until next launch. */
   async waitForLaunchCheck(): Promise<void> {
     if (!this.running) return;
     let timer: NodeJS.Timeout | undefined;
@@ -179,15 +162,13 @@ export class PluginOffSwitch {
     this.list = list;
     const turnedOff: string[] = [];
     const turnedOn: string[] = [];
-    // WHY: ~/.claude is shared with the live app; a run-dev.sh copy must never rewrite the real
-    // install (same guard as reconcileBundledPlugins). The dev copy still SHOWS the list.
+    // ~/.claude is shared with the live app: a dev copy shows the list but never rewrites the install.
     const devCopy = Boolean(process.env.YOUCODED_PROFILE) && process.env.YOUCODED_BUNDLED_UPGRADE !== '1';
     if (!devCopy) {
       for (const [id, pkg] of Object.entries(this.store.getInstalledPlugins()) as Array<[string, { turnedOff?: boolean; version?: string }]>) {
         try {
           if (list.has(id)) {
-            // Every time, not only the first: if anything put it back (a sync from another
-            // computer, a hand-copied folder), it goes off again.
+            // Every time: a sync or hand copy can put it back.
             if (await this.turnOff(id) && !pkg.turnedOff) turnedOff.push(id);
             this.store.setPackageTurnedOff(id, true);
           } else if (pkg.turnedOff) {
@@ -222,8 +203,7 @@ export class PluginOffSwitch {
     try {
       await fsp.rename(dir, held);
     } catch (e) {
-      // WHY delete rather than leave it: a folder left in place is loaded again at the next
-      // launch (its hooks re-added). Safety beats keeping a copy; the settings live elsewhere.
+      // Security: a folder left in place loads again next launch; settings live elsewhere.
       log('ERROR', 'plugin-off-switch', 'could not move the plugin aside; deleting it instead', { id, error: String(e) });
       await fsp.rm(dir, { recursive: true, force: true });
     }
@@ -235,9 +215,7 @@ export class PluginOffSwitch {
     const held = turnedOffDir(id);
     const dir = pluginInstallDir(id);
     if (!(await isDir(held))) {
-      // WHY: an earlier run may have moved the folder back but failed to register it (the
-      // "turned off" flag stays set then). Register the folder that is already in place so
-      // the retry finishes the job instead of silently clearing the flag.
+      // An earlier run may have moved the folder back but failed to register it: finish that.
       if (!(await isDir(dir))) return false; // removed meanwhile: the Library then offers a fresh install
       await registerPluginInstall({ id, installPath: dir, version });
       return true;

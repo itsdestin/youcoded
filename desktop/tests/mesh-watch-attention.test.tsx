@@ -48,7 +48,7 @@ describe('a waiting question in a chat another device runs', () => {
     vi.resetModules(); vi.doMock('../src/renderer/utils/sounds', () => ({ playSound: (c: string) => { played.push(c); } }));
     const { useAttentionSound } = await import('../src/renderer/hooks/useAttentionSound');
     const sessions = [{ id: SID }];
-    const { rerender } = renderHook(({ s }) => useAttentionSound(sessions, s, false), { initialProps: { s: new Map([[SID, 'green']]) } });
+    const { rerender } = renderHook(({ s }) => useAttentionSound(sessions, s, false, null), { initialProps: { s: new Map([[SID, 'green']]) } });
     rerender({ s: new Map([[SID, 'red']]) });
     rerender({ s: new Map([[SID, 'red']]) });          // the same colour again: no second sound
     expect(played).toEqual(['attention']);

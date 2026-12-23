@@ -1,22 +1,12 @@
 #!/usr/bin/env bash
-# build-runtime.sh <applicationId> <outDir> — the programs the Android app ships: Node, bash, git, ripgrep
-# and Claude Code, built for an app sandbox.
-#
-# WHY (2026-10-14, Android clean rebuild; every step proved on a real phone, see
-# youcoded-dev docs/active/plans/2026-10-14-android-clean-rebuild-plan.md → A0 results):
-#  - Programs are Alpine Linux (musl) packages, unmodified except for paths. They ship as
-#    jniLibs/arm64-v8a/lib<name>.so because an app may only execute files Android unpacked into its
-#    native-library folder (useLegacyPackaging), never files in its own data folder.
-#  - Each executable's interpreter is rewritten to /data/data/<appId>/files/usr/lib/ld-musl-aarch64.so.1
-#    and its library path to /data/data/<appId>/files/usr/lib; the app fills that folder with symlinks
-#    into the native-library folder at startup (RuntimeInstaller.kt). The path names the package, so each
-#    build variant (.dev and the release) gets its own build of this folder.
-#  - musl is built from source: Alpine's own patches first (vendored in alpine-musl-patches/, so the phone's
-#    libc carries the same security fixes as Alpine's package), then patch-musl.py (name lookups read
-#    $YOUCODED_ETC/resolv.conf).
-#  - ycshim.c is linked FIRST into every executable: io_uring, #! scripts, /bin/sh, /etc.
-#  - Claude Code is its official musl build, byte-for-byte; claude-launch.c starts it through the loader.
-# Needs: bash, curl, tar, python3, clang + lld (any recent LLVM). Downloads are cached in $CACHE.
+# build-runtime.sh <applicationId> <outDir>: Node, bash, git, ripgrep and Claude Code for Android.
+# - Alpine (musl) packages, shipped as jniLibs lib<name>.so: an app may only execute files from its
+#   native-library folder.
+# - Interpreter and library paths are rewritten into files/usr/lib (symlinks made by
+#   RuntimeInstaller.kt), so each application id needs its own build.
+# - musl is built from source: Alpine's patches, then patch-musl.py. ycshim.c is linked first into
+#   every executable. Claude Code ships byte-for-byte, started by claude-launch.c.
+# Needs: bash, curl, tar, python3, clang + lld. Downloads are cached in $CACHE.
 set -euo pipefail
 
 APP_ID="${1:?applicationId}"
@@ -74,46 +64,18 @@ MUSL_SO="$CACHE/musl-$MUSL_VERSION/lib/libc.so"
 MUSL_TGZ="$CACHE/musl-$MUSL_VERSION.tar.gz"
 # Retain the original input, including for caches created before provenance was recorded.
 [ -s "$MUSL_TGZ" ] || curl -fsSL -o "$MUSL_TGZ" "https://musl.libc.org/releases/musl-$MUSL_VERSION.tar.gz"
-# WHY: sources/COPYRIGHT are required by finalize even on an experimental hit.
-# Never trust a prior directory or a compiled file included in a source archive.
+# WHY: never trust a prior directory or a compiled file included in a source archive.
 rm -rf "$CACHE/musl-$MUSL_VERSION"
 say "musl $MUSL_VERSION"
 tar xzf "$MUSL_TGZ" -C "$CACHE"
-# WHY (2026-11-10, card #219): Alpine ships this same musl version with its own security patches on top
-# (1.2.6-r3 carried three CVE fixes); the plain upstream download left them out of the phone's libc.
-# Alpine's patches (vendored in alpine-musl-patches/, refreshed by `alpine-musl-patches.py refresh`) go
-# first, ours after — fails closed on a checksum mismatch, an apply error or a musl version that differs.
+# Alpine's security patches first (alpine-musl-patches/, `alpine-musl-patches.py refresh`), then ours.
+# Fails closed on a mismatch.
 python3 -I "$HERE/alpine-musl-patches.py" apply "$CACHE/musl-$MUSL_VERSION" "$MUSL_VERSION"
 python3 -I "$HERE/patch-musl.py" "$CACHE/musl-$MUSL_VERSION"
 rm -f "$MUSL_SO"
 CRT="$(find "$SR" -name 'libclang_rt.builtins-aarch64.a' | head -1)"
-MUSL_KEY=""
-# Opt-in benchmark only: the workflow supplies a fresh RUNNER_TEMP namespace.
-# Source-collection builds intentionally retain fresh compilation in this trial.
-if [ -n "${YOUCODED_COMMON_NATIVE_CACHE:-}" ] && [ "${YOUCODED_COLLECT_SOURCES:-0}" != 1 ]; then
-  MUSL_KEY="$(python3 -I "$HERE/native-cache.py" key \
-    --input "archive=$MUSL_TGZ" --input "patch=$HERE/patch-musl.py" \
-    --input "alpine-patches=$HERE/alpine-musl-patches/manifest.json" --input "alpine-patcher=$HERE/alpine-musl-patches.py" \
-    --input "build=$HERE/build-runtime.sh" --input "helper=$HERE/native-cache.py" \
-    --input "pins=$HERE/pins.env" --input "sysroot=$OUT/evidence/sysroot/inputs.json" --input "crt=$CRT" \
-    --value "clang=$(clang --version)" --value "linker=$(ld.lld --version)" --value "host=$(uname -m)" \
-    --value "flags=--target=aarch64-linux-musl -fuse-ld=lld --prefix=/ --syslibdir=/lib" \
-    --value "CFLAGS=${CFLAGS:-}" --value "CPPFLAGS=${CPPFLAGS:-}" --value "LDFLAGS=${LDFLAGS:-}" \
-    --value "SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-}" --value "jobs=$(nproc)")"
-  if python3 -I "$HERE/native-cache.py" restore "$YOUCODED_COMMON_NATIVE_CACHE" "$MUSL_KEY" "$MUSL_SO"; then
-    say "musl verified run-local cache hit"
-  else
-    say "musl cache miss; compiling exact inputs"
-  fi
-fi
-if [ ! -s "$MUSL_SO" ]; then
-  say "musl compilation"
-  (cd "$CACHE/musl-$MUSL_VERSION" && CC="clang --target=aarch64-linux-musl -fuse-ld=lld" \
-    ./configure --target=aarch64-linux-musl --prefix=/ --syslibdir=/lib LIBCC="$CRT" >/dev/null && make -j"$(nproc)" lib/libc.so >/dev/null)
-  if [ -n "$MUSL_KEY" ]; then
-    python3 -I "$HERE/native-cache.py" store "$YOUCODED_COMMON_NATIVE_CACHE" "$MUSL_KEY" "$MUSL_SO"
-  fi
-fi
+(cd "$CACHE/musl-$MUSL_VERSION" && CC="clang --target=aarch64-linux-musl -fuse-ld=lld" \
+  ./configure --target=aarch64-linux-musl --prefix=/ --syslibdir=/lib LIBCC="$CRT" >/dev/null && make -j"$(nproc)" lib/libc.so >/dev/null)
 cp "$MUSL_SO" "$JNI/libldmusl.so"
 python3 -I "$HERE/runtime-redistribution.py" record "$OUT/evidence/sysroot" "$SR" "$CRT" "$JNI/libldmusl.so"
 
@@ -185,11 +147,8 @@ echo "$CLAUDE_CODE_VERSION" > "$ASSETS/claude-code-version.txt"
 
 # --- data files ----------------------------------------------------------------------------------
 cp "$R/etc/ssl/certs/ca-certificates.crt" "$ASSETS/ca-certificates.crt"
-# terminfo for bash/readline, git's templates, ICU data: small trees the app unpacks into files/usr/share.
-# WHY icu: Alpine's Node ships only a stub libicudata; without icu/<ver>/icudt<ver>l.dat, number/date
-# formatting (toLocaleString) throws "Icu error" and the backend dies at boot. RuntimeInstaller sets NODE_ICU_DATA.
-# WHY (2026-11-09 final review): a missing icu folder used to be skipped without a word, which would ship an
-# app that crashes at startup on every phone. Stop the build instead.
+# Node's ICU data is a stub without icu/<ver>/*.dat and the backend dies at boot, so a missing
+# folder stops the build.
 ls "$R"/usr/share/icu/*/icudt*.dat >/dev/null 2>&1 || { echo "[build-runtime] FAILED: no ICU data file under $R/usr/share/icu (is the icu-data-full package in pins?). The app would crash at startup without it." >&2; exit 1; }
 (cd "$R/usr/share" && tar czf "$ASSETS/share.tgz" $(for d in terminfo git-core icu; do [ -d "$d" ] && echo "$d"; done))
 [ -d "$R/etc/terminfo" ] && (cd "$R/etc" && tar czf "$ASSETS/etc-terminfo.tgz" terminfo) || true

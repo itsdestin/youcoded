@@ -23,8 +23,7 @@ export interface SpecialistModelUnavailableProps {
   workDir?: string;
 }
 
-/** A recoverable Task refusal: the app stopped before an automatic fallback
- * could silently spend the conversation's expensive model. */
+/** A recoverable Task refusal: stopped before a fallback could silently spend the expensive model. */
 export default function SpecialistModelUnavailable({
   sessionId,
   tier,
@@ -41,18 +40,15 @@ export default function SpecialistModelUnavailable({
     if (!sessionId || retryStatus === 'sending' || retryStatus === 'resumed') return;
     setRetryStatus('sending');
     try {
-      // WHY this is a new visible turn: the failed tool call has already
-      // returned to its model; replaying execution behind that model's back
-      // would create a specialist run the transcript never requested.
+      // A new visible turn: replaying the failed call behind the model's back would
+      // run a specialist the transcript never requested.
       const result = await window.claude.native.send(
         sessionId,
         `Try the ${agent} specialist again using the ${tier} specialist model. Original task: ${description}. Work folder: ${workDir || 'the current conversation folder'}. Brief: ${prompt}`,
       );
       setRetryStatus(result.status === 'sent' ? 'resumed' : result.status);
     } catch {
-      // A rejected remote invoke does not prove whether the send ran. Do not
-      // offer one-click retry: it could duplicate a turn accepted before the
-      // acknowledgement was lost.
+      // A rejected remote invoke may still have been sent: no one-click retry.
       setRetryStatus('unknown');
     }
   }, [agent, description, prompt, retryStatus, sessionId, tier, workDir]);
@@ -60,8 +56,7 @@ export default function SpecialistModelUnavailable({
   useEffect(() => {
     const changed = (event: Event) => {
       const changedTier = (event as CustomEvent<{ tier?: string }>).detail?.tier;
-      // WHY ownership is renderer-global: opening card B must disarm card A,
-      // even though both components remain mounted in the transcript.
+      // Renderer-global: opening card B must disarm card A.
       if (awaitingSelection && activeRecoveryOwner === owner.current
           && (!changedTier || changedTier === tier)) {
         activeRecoveryOwner = null;
@@ -80,8 +75,7 @@ export default function SpecialistModelUnavailable({
   const openSettings = () => {
     activeRecoveryOwner = owner.current;
     setAwaitingSelection(true);
-    // WHY a window event: the card is six component layers below App, while
-    // Assistant settings already supports page deep-links at the App boundary.
+    // A window event: the card is many layers below App.
     window.dispatchEvent(new CustomEvent(SPECIALIST_SETTINGS_EVENT));
   };
 
@@ -91,9 +85,6 @@ export default function SpecialistModelUnavailable({
     <Button size="sm" onClick={openSettings}>Choose specialist models</Button>
   ) : undefined;
 
-  // WHY these sentences (small-fixes-1): the "Retry" → "Try again" sweep (38efb4786) turned
-  // "retry turn" into "the new try" — words nobody says. Each line now says what actually
-  // happens: Resume sends the assistant a message asking it to start the specialist again.
   return (
     <div role="alert">
       <StatusStrip

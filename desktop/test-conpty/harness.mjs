@@ -1,19 +1,7 @@
 #!/usr/bin/env node
-// Empirical test of whether Windows ConPTY preserves bracketed-paste byte
-// sequences (\x1b[200~ ... \x1b[201~) on the INPUT side of a node-pty session.
-//
-// Why this matters: the chat→PTY submit path in YouCoded currently relies on
-// a 600 ms gap between body bytes and \r (Ink's PASTE_TIMEOUT bypass). That
-// gap only exists at the worker's WRITE time; when Claude Code is busy, the
-// child reads body+\r together and Ink treats \r as paste content (newline
-// instead of submit). Bracketed-paste markers would disambiguate — IF the
-// markers actually reach the child intact through ConPTY.
-//
-// Commit e54faa3 tried markers, commit 5788110 reverted 47 minutes later
-// "likely due to Windows ConPTY interfering with escape sequences." That was
-// never actually verified. This harness verifies it directly.
-//
-// Usage:   cd youcoded/desktop && node test-conpty/harness.mjs
+// Does Windows ConPTY pass bracketed-paste markers through to the child's input? When Claude Code is
+// busy, body and \r arrive together and \r becomes a newline; markers would prevent that.
+//   node test-conpty/harness.mjs
 
 import pty from 'node-pty';
 import path from 'node:path';
@@ -40,9 +28,7 @@ async function runScenario(name, opts) {
   // about what the child READ.
   child.onData(() => {});
 
-  // Give the child a moment to attach its stdin listener + enter raw mode.
-  // If the child is in SLOW mode, we wait longer so our writes land during
-  // the busy-spin window (which is exactly what "Claude mid-render" reproduces).
+  // Let the child attach and enter raw mode; wait longer in SLOW mode so writes land while it is busy.
   await sleep(100);
 
   await opts.write(child);
@@ -67,20 +53,13 @@ async function main() {
     write: (c) => c.write('\x1b[200~hello\x1b[201~\r'),
   });
 
-  // B: Atomic write, same bytes, child busy-spins at startup. This is the
-  // analog of the real YouCoded bug: worker writes everything, child reads
-  // nothing for 2s, then drains in one batch. If ConPTY preserves markers,
-  // the child reads intact \x1b[200~hello\x1b[201~\r and Ink would commit.
-  // If ConPTY mangles markers, the child sees something garbled and Ink
-  // falls back to the PASTE_TIMEOUT heuristic (which would fail here too).
+  // B: one write, busy child.
   await runScenario('B-atomic-busy', {
     slow: true,
     write: (c) => c.write('\x1b[200~hello\x1b[201~\r'),
   });
 
-  // C: Split writes with inter-write delays, child busy. Mirrors the planned
-  // worker logic: markers as tiny separate writes + chunked body + trailing
-  // \r. Verifies that each small write survives ConPTY on its own.
+  // C: split writes, busy child.
   await runScenario('C-split-busy', {
     slow: true,
     write: async (c) => {
@@ -94,10 +73,7 @@ async function main() {
     },
   });
 
-  // D: Baseline bug repro — no markers, 600 ms gap, busy child. Matches the
-  // current production code path. Expect: child reads body + \r together
-  // (gap collapsed by backpressure). This is the failure mode we're trying
-  // to escape.
+  // D: the failure itself: no markers, 600ms gap, busy child.
   await runScenario('D-body-cr-busy', {
     slow: true,
     write: async (c) => {
@@ -107,11 +83,7 @@ async function main() {
     },
   });
 
-  // E: Long body with markers, busy child. Tests whether marker ordering
-  // survives when body exceeds one ConPTY write capacity. If ConPTY
-  // truncates a big single write, \x1b[201~ could get lost — which is
-  // the scenario that killed e54faa3. Body is 300 chars to push past the
-  // old single-write threshold.
+  // E: a 300-character body with markers: truncation could lose the end marker.
   const longBody = 'x'.repeat(300);
   await runScenario('E-atomic-long-busy', {
     slow: true,

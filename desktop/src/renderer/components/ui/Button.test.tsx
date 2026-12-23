@@ -1,16 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { mergeClasses, buttonClasses } from './Button';
 
-// WHY: mergeClasses is a hand-rolled stand-in for tailwind-merge (see the long
-// comment above CONFLICT_GROUPS in Button.tsx). A 2026-07-20 bug had its single
-// padding group treating px- and py- as interchangeable, so the welcome CTAs
-// (`<Button size="lg" className="px-8 ...">`) silently rendered with NO vertical
-// padding — buttons collapsed to text height in the beta build even though the
-// size token said py-2. These tests pin the per-axis independence that fix
-// restored, plus the p-N shorthand's cross-axis behavior.
-//
-// Assertions compare whole tokens (split + toContain), never substrings —
-// "py-2" is a substring of "py-2.5" and substring checks false-positive on it.
+// mergeClasses is a hand-rolled tailwind-merge (see CONFLICT_GROUPS in Button.tsx): px- and py- must stay
+// independent (or buttons lose vertical padding), and p-N crosses both axes.
+// Compare whole tokens: "py-2" is a substring of "py-2.5".
 
 function tokens(s: string): string[] {
   return s.split(/\s+/).filter(Boolean);
@@ -107,12 +100,8 @@ describe('sizes that carry their own shape (2026-09-16)', () => {
 });
 
 describe('disabled is never a fill (UI audit 2026-08-25, P-12 decision)', () => {
-  // The dark built-ins are monochrome by design: "selected/primary" is signalled
-  // by the accent FILL, "disabled" by dimming with no fill. That only stays
-  // unambiguous while the disabled treatment never paints a background — the
-  // moment it does, a disabled control and a primary one become the same grey
-  // block. Destin rejected adding an accent colour to fix this (2026-08-25); the
-  // baseline convention is the rule, and this pins it.
+  // The dark built-ins are monochrome: selected is the accent FILL, disabled is dimming with no fill. A
+  // disabled background would make disabled and primary the same grey block.
   it('Button disables by opacity only — no disabled:bg-* utility', () => {
     const classes = buttonClasses('primary', 'md');
     expect(classes).toMatch(/\bdisabled:opacity-\d+\b/);
@@ -121,10 +110,8 @@ describe('disabled is never a fill (UI audit 2026-08-25, P-12 decision)', () => 
 });
 
 describe('display conflict group (ROADMAP L173)', () => {
-  // Tailwind resolves competing utilities by CSS source order, and v4 emits
-  // `.hidden` before `.inline-flex` — so without a display group the base
-  // `inline-flex` beat every caller's `hidden` and "hidden sm:inline-flex"
-  // buttons rendered at phone width too (LibraryScreen / ProjectView exits).
+  // Tailwind v4 emits `.hidden` before `.inline-flex`, so without a display group the base `inline-flex`
+  // beats a caller's `hidden`.
   it('a caller hidden replaces the base inline-flex and keeps the sm: variant', () => {
     const t = tokens(buttonClasses('ghost', 'md', 'hidden sm:inline-flex text-sm'));
     expect(t).toContain('hidden');

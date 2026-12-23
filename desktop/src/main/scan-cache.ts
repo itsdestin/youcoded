@@ -1,16 +1,7 @@
 // A remembered answer per conversation file, kept across app restarts.
-//
-// WHY (2026-09-26): every Resume open read the head of every conversation file —
-// 1,018 native session files and 1,096 Claude Code transcripts on a big history —
-// and nothing survived a restart, so the FIRST open after launch (the one people
-// notice) always paid in full: measured 3–4 s. A file whose size and modified time
-// are unchanged holds the same answer, so the answer is kept on disk beside the
-// app's other private state and reused until the file changes.
-//
-// It is only ever a cache: a missing, corrupt or foreign-version file is ignored
-// and rebuilt; two app copies sharing one home (the dev instance and the built
-// app) may overwrite each other's copy, which costs a re-read, never a wrong row,
-// because every entry is checked against the file's CURRENT size and time.
+// So the first Resume open after launch does not re-read every conversation file.
+// Only a cache: a bad file is rebuilt, and every entry is checked against the file's current size and
+// time, so app copies overwriting each other cost a re-read, never a wrong row.
 import fs from 'fs';
 import path from 'path';
 
@@ -52,9 +43,7 @@ export function createScanCache<V>(file: string, schema: number): ScanCache<V> {
     // tmp + rename: a reader (another app copy) never sees a half-written file.
     const tmp = `${file}.${process.pid}.tmp`;
     try {
-      // Only the cache folder itself is created — never its parents. The app's
-      // private home always exists; a home that has gone (a finished test's
-      // temp folder) must not be recreated by a late save.
+      // Never create parents: a late save must not recreate a home that is gone.
       await fs.promises.mkdir(path.dirname(file)).catch((e) => { if (e?.code !== 'EEXIST') throw e; });
       await fs.promises.writeFile(tmp, JSON.stringify(body));
       await fs.promises.rename(tmp, file);

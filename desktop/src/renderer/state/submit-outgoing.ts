@@ -1,14 +1,15 @@
-// submit-outgoing.ts — put a built chat message on its way, and draw its bubble (one-core R5-4b).
+// submit-outgoing.ts — put a built chat message on its way, and draw its bubble.
 //
 // WHY this is its own file: the composer and "Send again" must send in EXACTLY the same way (same bubble, same id, same file spacing), and "Send again"
 // has no composer to borrow from. The composer keeps what is its own — the draft, the toasts, the slash commands — and hands the transport here.
 //
 // Every send carries an id the screen makes up (`newSendId`). The computer's record notes the ids it received, so a screen that loses its connection
 // mid-send can ask afterwards whether the message arrived (state/send-reconcile.ts) instead of guessing. It is NEVER resent by itself.
+import { noteSendFailed } from './chat-notice-store';
 import type { ChatAction, SessionChatState } from './chat-types';
-import type { NativeSendResult } from '../../shared/types';
+import type { NativeSendResult, SessionProvider } from '../../shared/types';
 import type { ConversationQueueReply } from '../../shared/conversation-queue-channel-types';
-import { sendChatMessage } from '../components/native-send';
+import { sendNativeMessage } from '../components/native-send';
 import { newSendId } from './send-ids';
 import { SEND_CHECK_EVENT } from './send-reconcile';
 import { runPending, optimisticScreen } from './pending-action';
@@ -26,13 +27,15 @@ import { onLateDelivered } from './watch-state';
 import { noteNotSent, clearNotSent } from './watch-not-sent';
 import { noteSendRefused } from './send-refusal-log';
 import { rememberMySend } from './take-back';
+import { isClaudeCode, sendsThroughNativeChannel } from '../../shared/session-capabilities';
 
 /** The gap between attached-file paths sent to Claude Code: longer than Ink's 500 ms paste window, so each path is its own paste (verified on a 4-image send). */
 const FILE_GAP_MS = 600;
 
 export interface OutgoingSend {
   sessionId: string;
-  provider: 'claude' | 'native' | undefined;
+  // WHY the real SessionProvider (was claude|native): sendToNative carries native AND antigravity sends (both answer native:send); callers pick the arm.
+  provider: SessionProvider | undefined;
   /** The sanitized text (`buildOutgoingMessage(...).ptyText`). */
   ptyText: string;
   originalText?: string;
@@ -41,7 +44,7 @@ export interface OutgoingSend {
   /** Exact attached-file paths. */
   paths: string[];
   dispatch: (action: ChatAction) => void;
-  /** Native only (one-core R6-2): draw the bubble BEFORE the computer answers. The caller says yes only on a phone whose conversation is idle, where the
+  /** Native only: draw the bubble BEFORE the computer answers. The caller says yes only on a phone whose conversation is idle, where the
    *  computer would draw the very same bubble: a send that finds a turn running is queued by the computer and drawn from its queue, never as a bubble here. */
   instant?: boolean;
   /** A recoverable old bubble is replaced only once the new request is accepted/uncertain. */
@@ -51,13 +54,16 @@ export interface OutgoingSend {
   sendId?: string;
   /** Claude Code queue: this screen's copy says the conversation is idle (canDrawSendNow), so the bubble goes up at once. */
   drawNow?: boolean;
+  /** Antigravity only: a turn is running on this screen's copy. The message then waits in the queue strip until the agent takes it (the recorded
+   *  line draws the bubble), instead of drawing a bubble now. */
+  midTurn?: boolean;
 }
 
 /**
  * May a native send be drawn before the computer answers? Only when this screen's own copy of the record says nothing is going on: no turn, no tool, no
  * waiting message. A busy conversation makes the computer QUEUE the message and draw it in its own queue strip (rows with Cancel and Send-now that only the
  * computer's queue can honour), so nothing is drawn here for it; and a screen that is a moment behind a turn that started elsewhere must not flash a bubble
- * that the strip then replaces. Anything this does not clear waits for the answer, exactly as before.
+ * that the strip then replaces. Anything this does not clear waits for the answer.
  */
 export function canDrawSendNow(session: Pick<SessionChatState, 'isThinking' | 'currentTurnId' | 'activeTurnToolIds' | 'queuedMessages'> | undefined): boolean {
   return !!session && !session.isThinking && !session.currentTurnId && session.activeTurnToolIds.size === 0 && session.queuedMessages.length === 0;
@@ -84,10 +90,8 @@ const QUEUE_READY_WAIT_MS = 10000;
 const QUEUE_READY_RETRY_MS = 1000;
 /**
  * Ask whether the conversation's queue can take a message, asking again for a short while when it says it is only not
- * ready YET (`retryable`). WHY (2026-11-07, "Queue identity is not ready"): that is usually a moment — the helper inside
- * Claude Code catching up after the computer wakes, or the conversation being linked — and the computer now repairs both
- * by itself; answering the first "not yet" with a failure turned that moment into a refused message. A lasting refusal is
- * answered at once. Sends pressed during the wait share it (and go out in order), so they never start parallel loops.
+ * ready YET (`retryable`): usually a moment (Claude Code's helper catching up after the computer wakes, or the
+ * conversation being linked) that the computer repairs itself. A lasting refusal is answered at once. Sends pressed during the wait share it (and go out in order), so they never start parallel loops.
  * Nothing is sent while asking.
  */
 const identityWaits = new Map<string, Promise<ConversationQueueReply>>();
@@ -117,13 +121,12 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
   const undraw=()=>{if(drawnSendId){o.dispatch({type:'SEND_DISCARD',sessionId:o.sessionId,sendId:drawnSendId});drawnSendId=undefined;}};
   try {
     // The same draft resumes its saved send (same sendId: the queue cannot take it twice). A different draft is never held
-    // back by an older unconfirmed one any more; that one is settled by asking the queue once this send is on its way.
+    // back by an older unconfirmed one; that one is settled by asking the queue once this send is on its way.
     // WHY (run 19, rig F7: Enter on the old tab after its session had ended, before the watch tab was named, lost the words): a tab the engine has ended has no session to take a message. The ordinary "no queue, use the terminal" fallback below would write to a session
     // that no longer exists, and the bubble would say sent. It is refused like any send in a chat that is moving: the words go back in the box (they follow the tab to its replacement) with the usual sentence.
     if (isGone(o.sessionId)) throw new QueueSendNotice(CHAT_COULDNT_TAKE_MESSAGE, false, true);
     request=pendingQueueSend(o.sessionId,o.originalText??o.ptyText,o.paths,inFlightQueueSends);
-    // WHY draw now (Destin, 2026-10-22: "the message should appear when i send it"): before the queue, the terminal path drew
-    // the bubble at Send; the queue path drew nothing until Claude Code recorded the line. Only an idle conversation gets one
+    // Drawn at Send, not when Claude Code records the line. Only an idle conversation gets one
     // (a busy one shows the message in the queue strip instead), never a slash command (it may get no echo), and the
     // 'queue' transport keeps the terminal's retry Enter away from it. Confirmed by identity (QUEUE_SYNCED `bound`).
     if(o.drawNow&&!(o.originalText??o.ptyText).trimStart().startsWith('/')){drawnSendId=request?.payload.sendId??sendId;o.dispatch({type:'USER_PROMPT',sessionId:o.sessionId,content:o.content,timestamp:Date.now(),attachments:o.paths,sendId:drawnSendId,sendTransport:'queue'});}
@@ -133,8 +136,8 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
      allowLegacyFallback=false;
      if (identity.status === 'unavailable') { undraw(); sendToClaudeLegacy(o,sendId); return; }
      if (identity.status !== 'identity') {
-      // WHY plain words, and the computer's own reason in the log: its reasons are written for diagnosis ("Stale send
-      // epoch"), and one fixed sentence for every cause had made a stuck chat impossible to tell apart.
+      // Plain words on screen; the computer's own reason (written for diagnosis) goes to the log, or stuck chats
+      // cannot be told apart.
       console.warn('[queue] not ready:', identity);
       noteIfNotSent(o.sessionId, identity);
       throw new QueueSendNotice('retryable' in identity && identity.retryable
@@ -174,7 +177,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
       const { announce } = await import('../utils/announce');
       announce(error.message);
     } else {
-      // WHY the console: anything that is not one of our own sentences is the computer's or the connection's technical text (A5).
+      // WHY the console: anything that is not one of our own sentences is the computer's or the connection's technical text.
       if (!(error instanceof QueueSendNotice)) console.warn('[queue] send ended unclearly:', error);
       raiseNotice(tabShowing(o.sessionId), 'warn', 'send-unconfirmed', MESSAGE_UNSURE, { leave: 'resolved' });
     }
@@ -210,12 +213,13 @@ function sendToClaudeLegacy(o: OutgoingSend, sendId: string): string {
     void requestClaudeControl(o.sessionId, { kind: 'send-text', text: o.ptyText, sendId }).then((result) => {
       if (result.status === 'unavailable') {
         // The transport has positively proved no operation was dispatched. Recheck focus after the round trip.
-        if (screenInputBlock(o.sessionId)) { o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: 'not-sent' }); return; }
+        if (screenInputBlock(o.sessionId)) { o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: 'not-sent' }); noteSendFailed(o.sessionId); return; }
         o.dispatch({ type: 'SEND_TRANSPORT', sessionId: o.sessionId, sendId, transport: 'pty' });
         window.claude.session.sendInput(o.sessionId, o.ptyText + '\r', undefined, sendId);
       } else if (result.status === 'unknown' || result.status === 'rejected') {
         noteIfNotSent(o.sessionId, result);
         o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: result.status === 'unknown' ? 'unsure' : 'not-sent' });
+        if (result.status === 'rejected') noteSendFailed(o.sessionId);
       }
     });
     if (optimisticScreen()) setTimeout(() => window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT)), CC_SEND_CHECK_MS);
@@ -226,7 +230,7 @@ function sendToClaudeLegacy(o: OutgoingSend, sendId: string): string {
   });
   // The pty worker splits text + \r with a gap so Enter is not swallowed by Ink's paste buffer. An attachments-only send is just "\r".
   setTimeout(() => { window.claude.session.sendInput(o.sessionId, o.ptyText + '\r', undefined, sendId); }, o.paths.length * FILE_GAP_MS);
-  // One-core R6-2: the bubble is already up (instant); a phone also checks once, a few seconds on, that the computer's terminal took the write. A bubble the echo
+  // The bubble is already up; a phone also checks once, a few seconds on, that the computer's terminal took the write. A bubble the echo
   // has confirmed by then costs nothing (nothing is asked); one it has not gets the computer's answer on it ("This didn't send" + Send again). Nothing is resent.
   if (optimisticScreen()) setTimeout(() => window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT)), o.paths.length * FILE_GAP_MS + CC_SEND_CHECK_MS);
   return sendId;
@@ -244,17 +248,24 @@ export type NativeOutcome =
   | { status: 'failed'; result: NativeSendResult | undefined; sendId: string }
   | { status: 'unsure'; sendId: string };
 
+/** WHY: a Claude Code or shell send must never reach native:send (they have their own transports). */
+function assertNativeChannel(provider: SessionProvider | undefined): void {
+  if (!sendsThroughNativeChannel(provider)) throw new Error(`sendToNative: ${String(provider)} has no native:send transport`);
+}
+
 export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   const sendId = o.sendId ?? newSendId();
   if (nativeStartupBlocked(getNativeStartup(o.sessionId))) return { status: 'failed', result: { status: 'failed', reason: 'initializing' }, sendId };
   // WHY (native chats, same gap as Claude Code chats: a tab the engine has ended while the chat moves has no session to take a message): refused as moving, nothing is written, the caller puts the words back. Same rule as sendViaHostQueue.
   if (isGone(o.sessionId)) return { status: 'failed', result: { status: 'failed', reason: 'moving' }, sendId };
+  if (o.provider === 'antigravity') return sendToAntigravity(o, sendId);
   if (o.instant && !o.replaceSendId) return sendToNativeNow(o, sendId);
   const replaceOld = () => { if (o.replaceSendId) o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId: o.replaceSendId }); };
   let result: NativeSendResult | undefined;
   let unknown = false;
   try {
-    result = await sendChatMessage('native', o.sessionId, o.ptyText, o.paths, sendId);
+    assertNativeChannel(o.provider);
+    result = await sendNativeMessage(o.sessionId, o.ptyText, o.paths, sendId);
   } catch (err) {
     console.error('native send invoke rejected:', err);
     unknown = !!(err as { outcomeUnknown?: boolean } | null)?.outcomeUnknown;
@@ -280,8 +291,50 @@ export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
 }
 
 /**
+ * An Antigravity send. WHY its own path (not the native one): main stamps the user's line when it WRITES the request to agy (before agy answers),
+ * so drawing the bubble only after the answer (native's way) would draw it twice. Here the bubble goes up FIRST, pending, and the recorded line confirms
+ * it by content - the Claude Code way. If agy then refuses, main retracts that line (`message-undelivered`, state/agy-side-feed.ts) and the answer
+ * says 'failed', so the caller keeps the draft: the words are never lost and never shown twice.
+ * A message sent while a turn runs draws NO bubble at first: a row waits in the existing queue strip until the recorded line removes it and draws the
+ * bubble where the transcript puts it. The line normally arrives BEFORE the send's answer, but the answer is what proves delivery, so when it lands
+ * first the row is turned into the pending bubble right then (QUEUED_MESSAGE_SETTLED): a steered message never vanishes without a bubble.
+ *   sent   -> bubble stays / the row becomes (or already became) the bubble;
+ *   failed -> bubble (or row) comes down, the caller keeps the draft;
+ *   unsure -> the message MAY have arrived: a bubble with "Not sure this was sent" and the record is asked; nothing is resent.
+ */
+async function sendToAntigravity(o: OutgoingSend, sendId: string): Promise<NativeOutcome> {
+  if (o.replaceSendId) o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId: o.replaceSendId });
+  if (!o.midTurn || o.replaceSendId) return sendToNativeNow({ ...o, replaceSendId: undefined }, sendId);
+  // The same join native:send makes, so the recorded line matches the row by content.
+  const content = [...o.paths, o.ptyText].filter(Boolean).join(' ');
+  const queueId = `agy-${sendId}`;
+  const dropRow = () => o.dispatch({ type: 'QUEUED_MESSAGE_REMOVED', sessionId: o.sessionId, queueId });
+  o.dispatch({ type: 'QUEUED_MESSAGE_ADDED', sessionId: o.sessionId, queueId, content, timestamp: Date.now(), attachments: o.paths });
+  let result: NativeSendResult | undefined;
+  try {
+    result = await sendNativeMessage(o.sessionId, o.ptyText, o.paths, sendId);
+  } catch (err) {
+    // WHY failed-without-an-answer for a plain rejection: main throws for "uncertain" (agy may have seen it), which the composer words as "can't tell"
+    // and keeps the draft (retainFailedOutgoing, note 'unsure'); only a LOST connection (outcomeUnknown) is drawn here as a bubble with the note.
+    if (!(err as { outcomeUnknown?: boolean } | null)?.outcomeUnknown) { dropRow(); console.error('antigravity send invoke rejected:', err); return { status: 'failed', result: undefined, sendId }; }
+    // WHY settle, not drop + USER_PROMPT: the recorded line may already have replaced the row with the confirmed bubble; a fresh USER_PROMPT
+    // (new sendId) could never match it and would draw a second, forever-pending copy. Settling turns a row that is still there into the
+    // pending bubble and does nothing when the line already took it; SEND_NOTE then marks whichever bubble this send owns.
+    o.dispatch({ type: 'QUEUED_MESSAGE_SETTLED', sessionId: o.sessionId, queueId, sendId, content: o.content, timestamp: Date.now(), attachments: o.paths });
+    o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: 'unsure' });
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT));
+    return { status: 'unsure', sendId };
+  }
+  if (!result || result.status === 'failed') { dropRow(); return { status: 'failed', result, sendId }; }
+  // WHY settle, not drop: dropping on the answer left NO bubble if the recorded line had not been drawn yet (batched, or a slow remote screen).
+  // If the line already took the row this is a no-op; if not, the row becomes the pending bubble and the line confirms it when it arrives.
+  o.dispatch({ type: 'QUEUED_MESSAGE_SETTLED', sessionId: o.sessionId, queueId, sendId, content: o.content, timestamp: Date.now(), attachments: o.paths });
+  return { status: 'sent', sendId };
+}
+
+/**
  * The instant native send (phone, idle conversation): the bubble goes up first, then the computer answers.
- *   sent   -> the bubble stays (pending until the transcript echoes it, as ever);
+ *   sent   -> the bubble stays (pending until the transcript echoes it);
  *   queued -> the computer found a turn running after all: it holds the message and draws its own queue strip, so the bubble comes down;
  *   failed -> the bubble comes down and the caller (the composer) says so and keeps the draft;
  *   no answer -> the bubble stays with "Not sure this was sent" and the record is asked (state/send-reconcile.ts); nothing is resent.
@@ -296,7 +349,8 @@ async function sendToNativeNow(o: OutgoingSend, sendId: string): Promise<NativeO
     async send() {
       let result: NativeSendResult | undefined;
       try {
-        result = await sendChatMessage('native', o.sessionId, o.ptyText, o.paths, sendId);
+        assertNativeChannel(o.provider);
+        result = await sendNativeMessage(o.sessionId, o.ptyText, o.paths, sendId);
       } catch (err) {
         if ((err as { outcomeUnknown?: boolean } | null)?.outcomeUnknown) throw err;
         console.error('native send invoke rejected:', err);
@@ -321,6 +375,7 @@ export function retainFailedOutgoing(o: OutgoingSend, out: Extract<NativeOutcome
   // WHY a recoverable note: never overwrite a newer draft or silently discard the earlier text/files.
   o.dispatch({ type: 'UNSENT_RETAINED', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths,
     sendId: out.sendId, note: out.result ? 'not-sent' : 'unsure' });
+  if (out.result) noteSendFailed(o.sessionId);
   if (!out.result && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT));
 }
 
@@ -356,7 +411,7 @@ class QueueSendNotice extends Error {
 let settling: Promise<void> | null = null;
 
 /**
- * Settle the saved Claude Code sends whose answer never came (2026-10-22 phone reliability, cause 4): ask the conversation's
+ * Settle the saved Claude Code sends whose answer never came: ask the conversation's
  * queue whether it ever accepted each one. Accepted: forget it. Not accepted, or the queue can no longer tell: its words go
  * back into that conversation's empty message box and it is forgotten; if the box is not empty (or not on screen) it waits for
  * the next check. A conversation that no longer exists is forgotten. No answer at all (no connection): nothing changes.
@@ -377,7 +432,7 @@ export function settleSavedQueueSends(onlySessionId?: string): Promise<void> {
         clearPendingQueueSend(sessionId, request);
         continue;
       }
-      // WHY keep on any other answer (branch review F1/F6): 'unavailable' is also what a conversation whose queue the computer has
+      // WHY keep on any other answer: 'unavailable' is also what a conversation whose queue the computer has
       // not set up again yet says, and a computer older than `lookup` answers 'rejected'. Neither says whether the words arrived,
       // so the saved send stays — the same words sent again still reuse its id, which is what stops a double delivery.
       if (reply?.status !== 'lookup') continue;
@@ -422,7 +477,7 @@ const pendingRetries = new Set<string>();
 export function sendAgain(args: {
   sessionId: string;
   sendId: string;
-  provider: 'claude' | 'native' | undefined;
+  provider: SessionProvider | undefined;
   content: string;
   attachments: readonly string[] | undefined;
   dispatch: (action: ChatAction) => void;
@@ -432,17 +487,23 @@ export function sendAgain(args: {
   if (window.claude.session.canSend?.() === false) { notify('Not connected — the original message is still here.'); return; }
   const { ptyText, paths } = splitSentContent(args.content, args.attachments);
   const base: OutgoingSend = { sessionId: args.sessionId, provider: args.provider, ptyText, content: args.content, paths, dispatch: args.dispatch, replaceSendId: args.sendId };
-  if (args.provider === 'native') {
+  if (sendsThroughNativeChannel(args.provider)) {
     const key = JSON.stringify([args.sessionId, args.sendId]);
     if (pendingRetries.has(key)) return;
     pendingRetries.add(key);
     void sendToNative(base)
-      .then(out => { if (out.status === 'failed') reportSendFailure(args.sessionId, out.result, notify); })
+      .then(out => {
+        if (out.status !== 'failed') return;
+        // WHY retained for Antigravity: its retry takes the old bubble down first, so a refusal must leave the words somewhere (a not-sent bubble with Discard / Send again).
+        if (args.provider === 'antigravity') retainFailedOutgoing(base, out);
+        reportSendFailure(args.sessionId, out.result, notify);
+      })
       .finally(() => { pendingRetries.delete(key); });
-  } else {
+  } else if (isClaudeCode(args.provider)) {
     args.dispatch({ type: 'SEND_DISCARD', sessionId: args.sessionId, sendId: args.sendId });
     sendToClaudeCode(base);
   }
+  // WHY nothing for a shell: it has no chat sends to repeat (never type them into the user's shell).
 }
 
 // ---------------------------------------------------------------- Destin, watching deck W-13, 2026-12-07: full parity

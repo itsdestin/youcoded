@@ -6,16 +6,11 @@ import { ReadTool } from '../src/main/harness/tools/read';
 import { parsePagesArg, MAX_PDF_PAGES_PER_CALL, DEFAULT_PDF_PAGES } from '../src/main/harness/pdf-text';
 import type { ToolContext } from '../src/main/harness/tools/types';
 
-// Ledger G-6: Read extracts a PDF's text layer page by page. These cases pin the
-// honesty rules (scanned pages are NAMED, never silently dropped; pdf.js's own
-// error wording surfaces; the "binary file" refusal never fires for a PDF) and
-// the paging contract (10 pages by default, 20 max per call, `pages` param).
+// Read extracts a PDF's text layer page by page: scanned pages are NAMED, pdf.js's error wording
+// surfaces, the "binary file" refusal never fires, and paging is 10 by default, 20 max (`pages`).
 
-/** Hand-written PDF writer — one page per entry; an empty string yields a page
- *  with NO text (what a scanned page looks like to a text extractor). Kept
- *  deliberately tiny: Helvetica, no parentheses in the text. Every text page
- *  also carries a line of body filler so it clears the "no text layer"
- *  threshold the way a real page does (a bare heading alone would not). */
+/** Hand-written PDF writer, one page per entry; '' yields a page with NO text (a scanned page). Text
+*  pages carry filler so they clear the "no text layer" threshold. No parentheses in the text. */
 const FILLER = 'Body text follows the heading, as it does on any real page of a document.';
 function makePdf(pageTexts: string[], filler = true): string {
   const objs: string[] = [];
@@ -65,12 +60,7 @@ function writePdf(name: string, pageTexts: string[], filler = true): string {
   return p;
 }
 
-// WHY warm pdf.js here: the app loads it lazily on the first PDF read, so the
-// first extraction test used to pay the whole cold import inside its own 30s
-// budget — ~3s normally, but past 30s on a loaded Windows runner (beta.85
-// build, 2026-09-19). The module cache is shared, so the tool's own
-// import() resolves instantly after this. The hook gets its own budget,
-// measured from that ~3s norm with room for a 10x-slow runner.
+// Warm the lazy pdf.js import under its own budget: cold load can pass 30s on a loaded Windows runner.
 const PDFJS_COLD_LOAD_BUDGET_MS = 90_000;
 beforeAll(async () => {
   await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -138,8 +128,7 @@ describe('Read: PDF text layer (ledger G-6)', () => {
   it('records the read in readRegistry exactly as a text read does', async () => {
     const p = writePdf('notes.pdf', ['Some notes text here']);
     await ReadTool.execute({ file_path: 'notes.pdf' }, ctx);
-    // Since 2026-09-16 the registry holds a content fingerprint, not an mtime —
-    // the same one a text Read of the same bytes would record.
+    // The registry holds a content fingerprint, the one a text Read of the same bytes records.
     const { fingerprintFile } = await import('../src/main/harness/tools/file-fingerprint');
     expect([...ctx.readRegistry.values()]).toContain(await fingerprintFile(p)); // async since 2026-09-16 (C4)
   });
@@ -226,9 +215,8 @@ describe('Read: PDF text layer (ledger G-6)', () => {
   });
 
   it('serializes concurrent extractions instead of parsing several files at once', async () => {
-    // The 2026-08-27 OOM was N simultaneous parses; two Reads fired together
-    // must both succeed AND never overlap. We can only observe the outcome here
-    // (both correct), the ordering pin lives in pdf-text's module chain.
+    // Two Reads fired together must both succeed and never overlap (parallel parses ran out of memory); only
+    // the outcome is observable here, the ordering lives in pdf-text's module chain.
     writePdf('a.pdf', ['Alpha document text']);
     writePdf('b.pdf', ['Bravo document text']);
     const [a, b] = await Promise.all([
@@ -253,22 +241,15 @@ describe('Read: PDF text layer (ledger G-6)', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// pdf.js "factory url" contract (Windows regression, 2026-08-28)
-// ---------------------------------------------------------------------------
+// ── pdf.js "factory url" contract (a Windows break) ──
 describe('pdfjsAssetDirs — pdf.js factory-url contract', () => {
   it('ends both asset dirs with a FORWARD slash, on every platform', async () => {
-    // pdf.js validates these inside getDocument():
-    //   if (val.endsWith("/")) return val;
-    //   throw new Error(`Invalid factory url: "${val}" must include trailing slash.`)
-    // so a backslash tail makes EVERY PDF read throw before any parsing.
+    // pdf.js getDocument() throws unless a factory url ends with "/", so a backslash tail breaks EVERY read.
     const { pdfjsAssetDirs } = await import('../src/main/harness/pdf-text');
     const dirs = pdfjsAssetDirs();
     expect(dirs.standardFontDataUrl?.endsWith('/')).toBe(true);
     expect(dirs.cMapUrl?.endsWith('/')).toBe(true);
   });
-  // WHY no source scan here any more: on Linux and macOS `path.sep` IS '/', so the
-  // case above passes whether the bug is present or not. The "never path.sep"
-  // half is the ast-grep rule pdfjs-asset-dirs-no-path-sep (youcoded-dev
-  // scripts/ast-grep/), which fails on the developer's own machine (Plan B, 2026-09-16).
+  // On Linux and macOS `path.sep` IS '/', so this passes either way; the ast-grep rule
+  // pdfjs-asset-dirs-no-path-sep is the other half.
 });

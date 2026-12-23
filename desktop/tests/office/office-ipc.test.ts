@@ -517,8 +517,8 @@ describe('the editor asks for a file dialog (Insert → Picture)', () => {
     expect(pick).not.toHaveBeenCalled();
   });
 
-  // Task 2 fix round 1: Ctrl+O (the editor's own Open) asks this same dialog for documents; its
-  // answer made the editor reload the file and drop unsaved edits. Only pictures are answered.
+  // Ctrl+O asks this same dialog for documents, and answering it reloads the editor and drops unsaved
+  // edits, so only picture requests are answered.
   it('shows no dialog for anything but pictures (the editor\'s own Open asks for documents)', async () => {
     const pick = withPicker([path.join(dir, 'other.docx')]);
     const { token } = (await call('office:open', win1, await aDocx())) as { token: string };
@@ -531,8 +531,7 @@ describe('the editor asks for a file dialog (Insert → Picture)', () => {
   });
 });
 
-// Save As / Download as / Export to PDF (finish plan Task 2): the editor's dialog.save becomes
-// save_dialog, and its answer comes back in save_file_as.
+// The editor's dialog.save becomes save_dialog; its answer comes back in save_file_as.
 describe('the editor asks for a save dialog (Save As, Export)', () => {
   const fakeDoc = async (_r: string, _f: string, to: string) => { await writeFile(to, 'PK\x03\x04doc'); };
   /** Re-registers with a fake save dialog answering `answer`, and a translator that writes a zip. */
@@ -614,7 +613,7 @@ describe('the editor asks for a save dialog (Save As, Export)', () => {
   });
 });
 
-// Print (finish plan Task 3): bridge.js's Print sends write_editor_bin, then print_document.
+// bridge.js's Print sends write_editor_bin, then print_document.
 describe('the editor asks to print', () => {
   type Outcome = 'printed' | 'cancelled' | { failed: 'no-printer' | 'not-loaded' | 'other' };
   interface Rig { printed: Array<{ file: string; bytes: string; beside: boolean }>; offers: string[]; pick: ReturnType<typeof vi.fn>; convert: ReturnType<typeof vi.fn> }
@@ -850,8 +849,8 @@ describe('office versions and restore', () => {
     expect(list[0].bytes).toBe(doc('second').length);
   });
 
-  // Card #34 (Destin, deck answer Q-6): another program (or the assistant) changes the file while it is open here;
-  // the next autosave used to write over it, and only kept it if 10 minutes had passed since the last kept copy.
+  // Another program (or the assistant) changes the file while it is open: the next autosave must keep
+  // that version before writing over it.
   it('keeps the file as another program left it, at once, when an autosave is about to write over it', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const t0 = new Date(2026, 8, 28, 9, 0).getTime();
@@ -1027,7 +1026,7 @@ describe.skipIf(!HAS_ADDON)('a copy from kept typing after a restore, with the b
   });
 });
 
-// Office Home's row actions (card #143): rename, make a copy, remove from Recent.
+// Office Home's row actions: rename, make a copy, remove from Recent.
 describe('Home row actions', () => {
   const recentOf = async () => (await call('office:status', win1, null) as { recent: OfficeFile[] }).recent;
   /** Open a file (so it is in Recent and has a kept version), then close it so it can be renamed. */

@@ -47,9 +47,7 @@ describe('reply-script', () => {
     expect(transcript.length).toBe(0);
   });
 
-  // A typo in a fixture's `type` field used to fall through the switch with no
-  // default and vanish silently — the beat just never played, with nothing in
-  // the console pointing at why. It must warn loudly instead of being dropped.
+  // A typo in a fixture's `type` must warn, not vanish.
   it('warns once and keeps playing when a line has an unknown type', async () => {
     vi.useFakeTimers();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

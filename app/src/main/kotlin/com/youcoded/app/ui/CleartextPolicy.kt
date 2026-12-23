@@ -1,17 +1,8 @@
 package com.youcoded.app.ui
 
 /**
- * Which hosts the app may reach WITHOUT encryption (http:// and ws://).
- *
- * WHY (2026-10-30 security audit A1, Destin: "Tailscale only"): plain connections used to be allowed to every address, so the
- * pairing password and conversations could cross a shared Wi-Fi in the open. Tailscale already encrypts everything between the two
- * devices, so plain traffic is acceptable ONLY to the phone itself (its own backend) and to Tailscale addresses
- * (100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net). Android's network-security-config cannot name an address range, so the rule lives here
- * in code. Same rule as desktop/src/shared/cleartext-hosts.ts (the page checks before it dials; this guards saving a computer,
- * download links and the WebView's own requests). Pure Kotlin, no android.* — unit tested (CleartextPolicyTest).
- *
- * This copy is deliberately a little stricter than the page's: it does no address normalisation, so odd spellings such as
- * "0x64.0x40.1.1" are refused rather than interpreted.
+ * Plain http/ws only to this phone and Tailscale (which encrypts); network-security-config cannot name
+ * a range. Same rule as shared/cleartext-hosts.ts, but stricter: odd address spellings are refused.
  */
 object CleartextPolicy {
     private val IPV4 = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")

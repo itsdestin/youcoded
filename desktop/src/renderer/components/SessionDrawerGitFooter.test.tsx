@@ -30,8 +30,7 @@ describe('GitFooterEntry', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  // 2026-07-22 bug: unmerged files vanished from the footer (parser dropped
-  // `u` lines) — mid-merge the entry must show an honest Conflict word.
+  // Unmerged files (`u` lines) must stay in the footer, labelled Conflict.
   it('renders a Conflict label (plus counts and the button) for a conflicted file', () => {
     render(<GitFooterEntry counts={{ added: 4, removed: 0 }} show conflicted onOpenReview={() => {}} />);
     expect(screen.getByText('Conflict')).toBeInTheDocument();

@@ -130,7 +130,7 @@ describe('removal-target floor: ordinary removals are left alone', () => {
   });
 });
 
-// Re-review (2026-09-23): scripts run by a shell, comments, heredocs.
+// Scripts run by a shell, comments, heredocs.
 describe('removal-target floor: scripts, comments and heredocs', () => {
   it.each([
     ["bash -c 'rm -rf ~'", 'home folder'],

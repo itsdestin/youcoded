@@ -1,10 +1,6 @@
 // debounced-json-writer.ts — save a small JSON file after a burst of changes settles, off the main thread.
-//
-// WHY (2026-10-22 freeze hunt): the buddy window saved its position with a writeFileSync on EVERY
-// move event while being dragged — dozens of blocking disk writes a second, each able to stall the
-// whole app for seconds on a nearly-full btrfs disk. Now a burst of moves schedules ONE async,
-// atomic write ~500 ms after the last one, and `flush()` (called on quit) writes any pending change
-// immediately so the last position is never lost.
+// A burst (e.g. window drag events) becomes one async atomic write; blocking writes per event can
+// stall the app. flush() on quit keeps the last value.
 import { atomicWrite } from './atomic-write';
 
 export interface DebouncedJsonWriter {
@@ -27,7 +23,7 @@ export function createDebouncedJsonWriter(opts: {
   file: string;
   getValue: () => unknown;
   delayMs?: number;
-  /** Serializer; defaults to compact JSON (the buddy file's existing on-disk shape). */
+  /** Defaults to compact JSON. */
   serialize?: (v: unknown) => string;
 }): DebouncedJsonWriter {
   const delay = opts.delayMs ?? 500;
@@ -41,7 +37,7 @@ export function createDebouncedJsonWriter(opts: {
     timer = null;
     if (!dirty) return inFlight;
     dirty = false;
-    // Capture the text now (sync, cheap) so the file matches the moment we decided to write.
+    // Serialize now so the file matches the moment we decided to write.
     const text = serialize(opts.getValue());
     inFlight = inFlight.then(() => atomicWrite(opts.file, text)).catch(() => { /* best effort, as before */ });
     return inFlight;

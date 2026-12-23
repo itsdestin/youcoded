@@ -25,7 +25,6 @@ function block(selector: string) {
 }
 const cssBrand = (sel: string) =>
   Object.fromEntries([...block(sel).matchAll(/--brand-([a-z]+):\s*(#[0-9A-Fa-f]{6});/g)].map((m) => [m[1], m[2].toUpperCase()]));
-const token = (sel: string, name: string) => block(sel).match(new RegExp(`--${name}:\\s*(#[0-9A-Fa-f]{6})`))![1];
 
 describe('brand colour adjustment', () => {
   it('keeps the engine tables identical to globals.css', () => {

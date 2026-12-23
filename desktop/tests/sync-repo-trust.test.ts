@@ -1,6 +1,5 @@
-// desktop/tests/sync-repo-trust.test.ts
-// Pins the security hardening of the hidden sync repo (2026-10-30): a project folder that
-// ships its own .youcoded/sync.git must not get to run programs or receive the GitHub token.
+// A project folder that ships its own .youcoded/sync.git must not run programs or receive
+// the GitHub token.
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import os from 'os';

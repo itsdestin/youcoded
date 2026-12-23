@@ -1,13 +1,7 @@
-// SheetGrid — the spreadsheet-style grid CsvView and XlsxView share, drawing only the cells that can be seen.
-//
-// WHY (2026-10-04, performance-gap-review 4c/4d): both viewers used to draw every cell of a 2,000 x 100 sheet.
-// Now the page holds the visible rows and columns plus a margin (sheet-window.ts), and blank spacer space of the
-// right size stands in for the rest, so the scrollbar, the sticky column letters and row numbers, merged cells
-// and every cell's position are exactly what a fully drawn sheet gave. Opening, clicking, scrolling and closing
-// cost the same for a 200,000-cell sheet as for a small one (renderer-lists.md: draw only what can be seen).
-//
-// Still a real <table>: dragging across cells and copying still pastes as tab-separated rows, and the viewers'
-// existing hooks (comment highlighting finds `[data-cell]`, the right-click menu reads the <td>) are unchanged.
+// The spreadsheet grid CsvView and XlsxView share. It draws only the visible rows and columns
+// plus a margin (sheet-window.ts), with blank spacers of exact size for the rest, so
+// scrollbar, sticky headers and merges match a fully drawn sheet. Still a real <table>:
+// comment highlighting finds `[data-cell]` and the right-click menu reads the <td>.
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { colLetter } from './exceljs-cell';
 import { GRID, GUTTER_BG, GUTTER_FG, SEL } from './sheet-theme';
@@ -148,10 +142,8 @@ export const SheetGrid = forwardRef<SheetGridHandle, Props>(function SheetGrid(
   const scrollerRef = useRef<HTMLDivElement>(null);
   const { rowCount, colCount, colWidths, merges } = model;
 
-  // Wrapped rows: the height the sheet's text estimate gave is only a minimum. After drawing, a row that came out
-  // taller is measured and the measured height is used for the offsets too, so blank space and drawn rows can
-  // never disagree (review fix 5: no scroll jump from a wrong estimate).
-  // Kept WITH the model it was measured for, so a different sheet starts clean without an effect to reset it.
+  // A row's estimated height is only a guess for wrapped text: the measured height feeds the
+  // offsets too. Kept with its model, so another sheet starts clean.
   const [fixed, setFixed] = useState<{ model: SheetGridModel; map: ReadonlyMap<number, number> }>({ model, map: NO_FIX });
   const fix = fixed.model === model ? fixed.map : NO_FIX;
   const setFix = useCallback((map: ReadonlyMap<number, number>) => setFixed({ model, map }), [model]);
@@ -160,42 +152,39 @@ export const SheetGrid = forwardRef<SheetGridHandle, Props>(function SheetGrid(
     [model, fix],
   );
 
-  // Heavy but only when the sheet itself changes (a different file or tab): positions and merge lookups.
+  // Only when the sheet itself changes: positions and merge lookups.
   const geo = useMemo(() => ({
     rowOffsets: prefixSums(rowHeights),
     colOffsets: prefixSums(colWidths),
     mergeIndex: indexMerges(merges) as MergeIndex,
   }), [rowHeights, colWidths, merges]);
 
-  // The viewport size is measured by a ResizeObserver (no layout reads while scrolling); the scroll position is
-  // read in the scroll handler. Until both are known the fallback size draws a screenful.
+  // ResizeObserver for the viewport size, so scrolling does no layout reads.
   const view = useRef({ w: FALLBACK_VIEW.w, h: FALLBACK_VIEW.h });
   const [win, setWin] = useState<Win>(() => windowFor(geo.rowOffsets, geo.colOffsets, 0, 0, FALLBACK_VIEW.h, FALLBACK_VIEW.w));
 
   const recompute = useCallback(() => {
     const el = scrollerRef.current;
     const next = windowFor(geo.rowOffsets, geo.colOffsets, el?.scrollTop ?? 0, el?.scrollLeft ?? 0, view.current.h, view.current.w);
-    // Same window -> same state object -> no redraw. The window only moves in steps (sheet-window.ts).
+    // Same window → same state → no redraw.
     setWin((prev) => (sameWin(prev, next) ? prev : next));
   }, [geo]);
 
-  // A different sheet (new file, new tab) re-reads the position; a tab switch can leave the scroller further
-  // down than the new, shorter sheet reaches.
+  // A tab switch can leave the scroller below the end of a shorter sheet.
   useLayoutEffect(() => { recompute(); }, [recompute]);
 
   useLayoutEffect(() => {
     const el = scrollerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
     const ro = new ResizeObserver(() => {
-      // A hidden (display:none) pane reports 0 x 0: keep the last real size rather than drawing nothing.
+      // A display:none pane reports 0 × 0: keep the last real size.
       if (el.clientHeight > 0 && el.clientWidth > 0) { view.current = { w: el.clientWidth, h: el.clientHeight }; recompute(); }
     });
     ro.observe(el);
     return () => ro.disconnect();
   }, [recompute]);
 
-  // WHY the clamp: for one render after a different sheet arrives, `win` still belongs to the previous (possibly
-  // bigger) sheet; the layout effect above corrects it before paint, but this render must not index past the end.
+  // For one render after a sheet swap `win` is the old sheet's; do not index past the end.
   const drawn = useMemo(() => {
     const w = expandForMerges(win, merges);
     const r1 = Math.min(w.r1, rowCount - 1), c1 = Math.min(w.c1, colCount - 1);
@@ -207,16 +196,13 @@ export const SheetGrid = forwardRef<SheetGridHandle, Props>(function SheetGrid(
   );
   const header = useMemo(() => headerItems(drawn, colCount), [drawn, colCount]);
 
-  // Measure every row that holds a wrapped cell (only those carry data-tall, so a handful of reads): its natural
-  // height is read with the row's own height released, and used for the offsets too — taller OR shorter than the
-  // estimate, so a wrongly estimated row never leaves a gap or clips text. Measuring the natural height (not the
-  // forced one) is what keeps this from oscillating: a second pass reads the same number.
+  // Measure wrapped rows with their height released (so a second pass reads the same number
+  // and cannot oscillate).
   useLayoutEffect(() => {
     const el = scrollerRef.current;
     if (!el) return;
     let next: Map<number, number> | null = null;
-    // Three passes so the browser lays the table out ONCE: release every wrapped row, then read them all, then put
-    // the heights back (writing and reading row by row would force a layout per row).
+    // Release all, read all, restore all: one layout, not one per row.
     const rows = [...el.querySelectorAll<HTMLElement>('tr[data-tall]')];
     const kept = rows.map((tr) => tr.style.height);
     for (const tr of rows) tr.style.height = 'auto';
@@ -227,14 +213,12 @@ export const SheetGrid = forwardRef<SheetGridHandle, Props>(function SheetGrid(
       if (Math.abs(natural[i] - rowHeights[r]) > 1) (next ??= new Map(fix)).set(r, natural[i]);
     });
     if (next) setFix(next);
-    // the drawn cells changed: the find bar re-marks its matches (artifact-find-bridge.ts)
+    // The find bar re-marks its matches (artifact-find-bridge.ts).
     notifySheetDrawn();
   }, [pieces, rowHeights, fix, setFix]);
 
-  // ── Selection: a clicked cell (owned by the viewer, drawn as a ring) and a dragged / shift-clicked / select-all
-  // rectangle (owned here). WHY by cell index and not the browser's own text selection: the cells a drag started
-  // from can scroll out of the page and be removed, which would collapse a browser selection (review fix 2).
-  // Kept WITH its model, so a different sheet never shows the previous sheet's range for even one frame.
+  // The cell-range selection is by index, not the browser's text selection: cells a drag
+  // started from can leave the page. Kept with its model, so a new sheet never shows it.
   const [ranged, setRanged] = useState<{ model: SheetGridModel; range: CellRange | null }>({ model, range: null });
   const range = ranged.model === model ? ranged.range : null;
   const setRange = useCallback((r: CellRange | null) => setRanged({ model, range: r }), [model]);
@@ -243,7 +227,7 @@ export const SheetGrid = forwardRef<SheetGridHandle, Props>(function SheetGrid(
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
 
-  // The scroller's on-screen box, read ONCE when a drag starts and reused (a forced layout per frame otherwise).
+  // The scroller's box is read once per drag.
   const cellAtPoint = useCallback((box: DOMRect, clientX: number, clientY: number): { r: number; c: number } | null => {
     const el = scrollerRef.current;
     if (!el) return null;
@@ -279,7 +263,7 @@ export const SheetGrid = forwardRef<SheetGridHandle, Props>(function SheetGrid(
       if (!at) return;
       if (!d.moved && at.r === d.anchor.r && at.c === d.anchor.c) return;
       if (!d.moved) {
-        // the pointer left the first cell: this is a rectangle drag now, not text selection inside one cell
+        // Left the first cell: a rectangle drag now, not text selection.
         d.moved = true;
         onSelectRef.current(d.anchor.r, d.anchor.c);
         window.getSelection()?.removeAllRanges();
@@ -287,8 +271,7 @@ export const SheetGrid = forwardRef<SheetGridHandle, Props>(function SheetGrid(
       }
       setRange({ r0: Math.min(d.anchor.r, at.r), c0: Math.min(d.anchor.c, at.c), r1: Math.max(d.anchor.r, at.r), c1: Math.max(d.anchor.c, at.c) });
     };
-    // Scrolling while the pointer is held near or past an edge (the browser's own drag-scroll stops once the
-    // text selection is cancelled above, and cells it started from may be gone anyway).
+    // Own edge-scrolling: the browser's stops once text selection is cancelled.
     const tick = () => {
       d.raf = null;
       const edge = 36;
@@ -301,8 +284,7 @@ export const SheetGrid = forwardRef<SheetGridHandle, Props>(function SheetGrid(
       }
       d.raf = requestAnimationFrame(tick);
     };
-    // A drag ends on mouse-up, on the window losing focus, and when a move arrives with no button held (the
-    // mouse-up happened somewhere the page never saw: alt-tab, a context menu) — else it would stay live.
+    // Also stop on blur or a buttonless move: a mouse-up the page never saw.
     const stop = () => {
       window.removeEventListener('mousemove', move);
       window.removeEventListener('mouseup', stop);
@@ -332,8 +314,7 @@ export const SheetGrid = forwardRef<SheetGridHandle, Props>(function SheetGrid(
   }, [model, geo]);
 
   const copy = useCallback((e: React.ClipboardEvent) => {
-    // Text the user selected themselves (part of a cell, the formula bar, anywhere) always wins over a range
-    // left over from an earlier click or drag.
+    // The user's own text selection wins over an older range.
     if (window.getSelection()?.toString()) return;
     const text = copyText();
     if (text == null) return;
@@ -341,7 +322,7 @@ export const SheetGrid = forwardRef<SheetGridHandle, Props>(function SheetGrid(
     e.preventDefault();
   }, [copyText]);
 
-  // The right-click menu's Copy asks for the green range's text (context-menu/build-menu.ts, artifactMenu).
+  // The right-click Copy (build-menu.ts) asks for the range's text.
   useEffect(() => {
     if (!range) return undefined;
     return registerSheetSelection(() => rangeToTsv(model, (r, c) => geo.mergeIndex.covered.has(keyOf(r, c)), range.r0, range.c0, range.r1, range.c1));
@@ -356,7 +337,7 @@ export const SheetGrid = forwardRef<SheetGridHandle, Props>(function SheetGrid(
     }
   }, [model]);
 
-  // ── Find: scroll to a cell and hand back its drawn <td> (artifact-find-bridge.ts).
+  // Find: scroll to a cell and hand back its <td> (artifact-find-bridge.ts).
   useImperativeHandle(handleRef, () => ({
     reveal: (r, c) => {
       const el = scrollerRef.current;
@@ -376,8 +357,7 @@ export const SheetGrid = forwardRef<SheetGridHandle, Props>(function SheetGrid(
     },
   }), [geo, rowHeights, colWidths, recompute]);
 
-  // One click handler for the whole table instead of one closure per cell: stable props keep the memoised rows
-  // memoised, and a 200,000-cell sheet does not carry 200,000 handlers.
+  // One delegated handler keeps the memoised rows' props stable.
   const pick = useCallback((e: React.MouseEvent) => {
     const td = (e.target as Element).closest?.('td[data-r]');
     if (!td) return;
@@ -388,10 +368,7 @@ export const SheetGrid = forwardRef<SheetGridHandle, Props>(function SheetGrid(
 
   return (
     <div
-      // WHY the over/start insets (2026-10-15, the one scroll fade): the column letters and row
-      // numbers STICK to the top and left edges, so a plain edge fade would fade the headers
-      // themselves. The insets keep them solid and start the fade just past them, where the
-      // cells actually slide out of view.
+      // The insets keep the sticky headers solid: the fade starts just past them.
       className="scroll-mask flex-1 overflow-auto" ref={scrollerRef} onScroll={recompute} tabIndex={0}
       onKeyDown={onKeyDown} onCopy={copy} style={SCROLLER_STYLE} {...scrollerProps}
     >

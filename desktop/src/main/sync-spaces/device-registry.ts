@@ -1,26 +1,8 @@
 // desktop/src/main/sync-spaces/device-registry.ts
-// Per-device registry that stores a friendly, editable name for each device
-//. One JSON file per device, synced INSIDE the
-// always-present Personal space so every device sees the same "Your devices"
-// list (surfaced in Task 12).
-//
-// Layout mirrors the Conversation Store + Project Registry
-// (Personal/<Kind>/<id>.json): a VISIBLE per-file folder under Personal. That
-// convention sidesteps the reserved `.youcoded/` basename (the transport's
-// hidden git dir AND a DEFAULT_IGNORES entry — anything under it never syncs).
-//
-// The filename is `<deviceId>.json` where `deviceId` is a UUID (Task 3's device
-// identity). Because a UUID can NEVER contain the " (from " substring, this is
-// exactly the Conversation Store's situation — we can use isConflictCopyName /
-// extractConflictBase DIRECTLY and do NOT need Project Registry's
-// canonicalBaseFor precedence hack (that existed only because project filenames
-// are user-chosen folder names that may contain parentheses).
-//
-// Records are MUTABLE (a device can be renamed on any device), so this is a
-// convergent record set: per-file, fail-soft parse, locked read-modify-write,
-// and fold-on-read that resolves the transport's conflict copies. Since each
-// device normally writes only its OWN file, conflicts arise only from
-// cross-device renames of the same device — healed by fold-on-read.
+// Friendly, editable name per device: one `<deviceId>.json` under Personal/Devices (never
+// under `.youcoded/`, which does not sync). A UUID cannot contain " (from ", so the
+// conflict-copy helpers apply directly. Records are mutable: per-file, fail-soft parse,
+// locked read-modify-write, and fold-on-read over the transport's conflict copies.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -29,22 +11,19 @@ import { laterOf, isConflictCopyName, extractConflictBase } from '../conversatio
 
 export const DEVICE_REGISTRY_SCHEMA = 1;
 
-/** The name this device goes by in "Your devices", sync messages and conflict copies.
- *  WHY (2026-11-01 phone test): on Android the backend runs inside a small bundled Linux,
- *  whose hostname is always "localhost", so the phone listed itself as "localhost · Linux".
- *  The Android app passes the phone's own name (RuntimeInstaller → YOUCODED_DEVICE_NAME). */
+/** This device's name in "Your devices", sync messages and conflict copies. On Android the
+ *  backend's hostname is always "localhost", so the app passes YOUCODED_DEVICE_NAME. */
 export function selfDeviceName(): string {
   return process.env.YOUCODED_DEVICE_NAME?.trim() || os.hostname();
 }
 
-/** The default name a phone used to register under before selfDeviceName existed. A row
- *  still carrying it was never named by a person, so a better default may replace it. */
+/** A row still carrying this default was never named by a person and may be replaced. */
 const OLD_PHONE_DEFAULT_NAME = 'localhost';
 
 export interface DeviceRecord {
   schemaVersion: number;
   id: string;        // stable device id (UUID) — the immutable filename identity
-  name: string;      // synced, user-editable friendly label; defaults to os.hostname()
+  name: string;      // synced, user-editable label; defaults to selfDeviceName()
   platform: string;  // process.platform of the device (win32 / darwin / linux / ...)
   lastSeen: number;  // ms epoch — last heartbeat; merges as MAX
   updatedAt: number; // ms epoch — last NAME edit; drives last-writer-wins for name
@@ -54,10 +33,8 @@ function registryDir(personalRoot: string): string {
   return path.join(personalRoot, 'Devices');
 }
 
-// FAIL-SOFT parse: corrupt / partial / unknown-schema files return null so a bad
-// file damages exactly one device row, never the whole list (dev instance + built
-// app share the tree). `id` and `name` are the core identity — a record missing
-// either is treated as invalid.
+// FAIL-SOFT: a bad file damages one device row, never the list. A record without `id` or
+// `name` is invalid.
 function parseEntry(json: string): DeviceRecord | null {
   let raw: any;
   try { raw = JSON.parse(json); } catch { return null; }
@@ -75,13 +52,8 @@ function parseEntry(json: string): DeviceRecord | null {
   };
 }
 
-// PURE. Field-wise merge. Commutative + associative (a lattice join), so a plain
-// reduce over any copy order converges:
-//   - name  : last-writer-wins by updatedAt (content-tiebroken via laterOf so two
-//             devices resolve an exact-updatedAt tie identically → merge(a,b)===merge(b,a)).
-//   - platform : rides with the name-winner (deterministic; for one device they match anyway).
-//   - lastSeen : MAX (the most recent heartbeat from any copy).
-//   - updatedAt: MAX (equals the name-winner's updatedAt).
+// PURE, commutative + associative, so any copy order converges. name: last-writer-wins by
+// updatedAt (laterOf breaks ties by content); platform follows it; lastSeen/updatedAt: MAX.
 export function mergeDeviceEntries(a: DeviceRecord, b: DeviceRecord): DeviceRecord {
   const winner = laterOf(a, b, a.updatedAt, b.updatedAt); // name + platform LWW winner
   return {
@@ -98,11 +70,8 @@ export function foldDeviceEntries(entries: DeviceRecord[]): DeviceRecord {
   return entries.reduce((acc, e) => mergeDeviceEntries(acc, e));
 }
 
-/** Read + fold every device record. FAIL-SOFT: corrupt / partial / unknown-schema
- *  files are skipped, never thrown. Conflict copies are folded into their
- *  canonical `<id>.json` in memory (fold-on-read is load-bearing — a cross-device
- *  rename left as a transport copy must not lose to the stale canonical). Copy
- *  files are left on disk (rare, inert). */
+/** Read + fold every device record, skipping corrupt files. Fold-on-read is load-bearing: a
+ *  rename left in a conflict copy must not lose to the stale canonical. Copies stay on disk. */
 export function readDevices(personalRoot: string): DeviceRecord[] {
   const dir = registryDir(personalRoot);
   let names: string[];
@@ -115,12 +84,9 @@ export function readDevices(personalRoot: string): DeviceRecord[] {
     try { if (fs.lstatSync(full).isFile()) e = parseEntry(fs.readFileSync(full, 'utf8')); }
     catch { /* corrupt / vanished — skip */ }
     if (!e) continue;
-    // Group by the canonical `<id>.json`. A UUID id can't contain " (from ", so
-    // this grouping is unambiguous (unlike Project Registry's paren-able names).
+    // Group by the canonical `<id>.json`.
     const base = isConflictCopyName(n) ? extractConflictBase(n) : n;
-    // Guard: the filename must map to the record's own id. Rejects a hand-mangled
-    // file whose name doesn't match its content — keeps a stray file from folding
-    // into the wrong device.
+    // The filename must match the record's own id, so a stray file folds nowhere.
     if (!base || base !== `${e.id}.json`) continue;
     const arr = groups.get(base) ?? [];
     arr.push(e);
@@ -131,11 +97,8 @@ export function readDevices(personalRoot: string): DeviceRecord[] {
   return out;
 }
 
-// Locked read-modify-write on the CANONICAL `<id>.json`. The lock
-// (mutateFileUnderLock) guards the SAME-DEVICE race (dev instance + built app
-// writing this file concurrently) where there is no git conflict copy to fold.
-// The callback may return null to SKIP the write (no-op — avoids watcher churn +
-// a redundant push).
+// Locked read-modify-write on the canonical file: guards dev instance + built app on this
+// device, where there is no git conflict copy to fold. Callback returns null to skip.
 async function mutateCanonical(
   personalRoot: string, id: string,
   fn: (cur: DeviceRecord | null) => DeviceRecord | null,
@@ -152,11 +115,9 @@ async function mutateCanonical(
   if (!committed) throw new Error(`device-registry: could not write ${id} (lock timeout)`);
 }
 
-/** Heartbeat + create-if-absent for THIS device's own file. Absent → create with
- *  `name = name ?? os.hostname()` (a friendly default). Present → ALWAYS bump
- *  lastSeen, but only change `name` + bump `updatedAt` when a `name` arg is given
- *  AND actually differs — so a bare heartbeat never clobbers a newer synced name
- *  from another device nor churns updatedAt. `platform` is kept fresh from the arg. */
+/** Heartbeat + create-if-absent for THIS device. lastSeen always advances; `name` and
+ *  `updatedAt` change only for a different `name`, so a bare heartbeat never clobbers a name
+ *  synced from another device. */
 export function upsertSelf(
   personalRoot: string, input: { id: string; name?: string; platform: string },
 ): Promise<void> {
@@ -172,9 +133,7 @@ export function upsertSelf(
         updatedAt: now,
       };
     }
-    // Only a provided-and-different name is a real rename.
-    // A phone row still named "localhost" (registered before selfDeviceName) takes the
-    // phone's real name once — it was never chosen by a person, so nothing is overwritten.
+    // A phone row still named "localhost" takes the phone's real name once.
     const healedName = input.name ?? (cur.name === OLD_PHONE_DEFAULT_NAME && selfDeviceName() !== OLD_PHONE_DEFAULT_NAME ? selfDeviceName() : undefined);
     const nameChanged = healedName !== undefined && healedName !== cur.name;
     const next: DeviceRecord = {
@@ -197,8 +156,7 @@ export function upsertSelf(
  *  somehow absent. Skips the write when the name already matches (no churn). */
 export function renameDevice(personalRoot: string, id: string, name: string): Promise<void> {
   return mutateCanonical(personalRoot, id, (cur) => {
-    // Refuse an empty name: empty names are rejected on read (parseEntry requires
-    // a non-empty name), so writing one would silently disappear on the next read.
+    // parseEntry rejects an empty name, so writing one would make the row vanish.
     if (!name.trim()) return null;
     if (cur && cur.name === name) return null; // no change — skip
     const now = Date.now();
@@ -213,39 +171,21 @@ export function renameDevice(personalRoot: string, id: string, name: string): Pr
   });
 }
 
-/** Remove a device row entirely: the canonical `<id>.json` AND every conflict copy
- *  that folds into it.
- *
- *  Deleting the conflict copies is load-bearing, not tidiness: readDevices groups
- *  by extractConflictBase and only checks that the base matches the record's own
- *  id — it does NOT require the canonical file to exist. Leaving a copy behind
- *  keeps the device listed after a "remove".
- *
- *  Deliberately a plain delete, not a tombstone (unlike the Project Registry's
- *  stopped-dominates state). "Remove" means "forget this device"; a device that
- *  is still alive re-registering on its next launch is CORRECT. Only a device
- *  that never comes back — the case this exists for — stays gone.
- *
- *  Fail-soft: an unknown id or a missing dir is a silent no-op.
- *  Known race, accepted: a rename of this device on ANOTHER machine in the same
- *  sync window survives as a conflict copy created by a LATER merge (after this
- *  delete ran), which resurrects the row. Pressing Remove again heals it.
- *  Same-machine variant, also accepted: this deliberately does NOT take the
- *  mutateFileUnderLock lock, so a concurrent local write in flight (dev instance +
- *  built app) can re-create the file after we delete it — benign for the same
- *  reason, and it heals the same way. */
+/** Remove a device row: the canonical file AND every conflict copy (readDevices does not
+ *  require the canonical, so a surviving copy keeps it listed). A plain delete, not a
+ *  tombstone: a device that is still alive re-registering is correct. Accepted races: a
+ *  concurrent rename elsewhere, or an in-flight local write (no lock taken), can bring the row
+ *  back; Remove again heals it. */
 export async function removeDevice(personalRoot: string, id: string): Promise<void> {
-  // Guard the empty id: `${''}.json` would match nothing here, but an empty id is
-  // always a caller bug — surface it rather than silently no-op.
+  // An empty id is a caller bug.
   if (!id || typeof id !== 'string') throw new Error(`device-registry: invalid id '${id}'`);
   const dir = registryDir(personalRoot);
   let names: string[];
   try { names = await fs.promises.readdir(dir); } catch { return; } // no dir — nothing to remove
   const targets = names.filter((n) => n.endsWith('.json')
     && (isConflictCopyName(n) ? extractConflictBase(n) : n) === `${id}.json`);
-  // WHY: one surviving copy keeps the device listed, so a locked file (Windows
-  // antivirus, a second app process) used to leave a "removed" device on
-  // screen. Retry once, then fail honestly so the UI does not claim success.
+  // One surviving copy keeps the device listed (Windows antivirus or a second app can lock
+  // it): retry once, then fail so the UI does not claim success.
   let left: string[] = targets;
   for (let attempt = 0; attempt < 2 && left.length; attempt++) {
     const failed: string[] = [];

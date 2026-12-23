@@ -1,27 +1,16 @@
-// DocumentTabs — a strip of open documents, each closable, like browser tabs.
-//
-// WHY a new primitive (guide G-1): SegmentedTabs is for 2–5 short exclusive
-// options and has no close control; Office needs any number of open files
-// (office-questions#Q-tabs: "tabs in one page"). Rows are the same rounded
-// pills as the page panel's rows, so the strip reads as part of that family:
-// current = inset fill, rest = fg-2 with the one-step hover (guide §2.4).
-//
-// A tab can be ASLEEP (office-questions#Q-sleep): its editor was closed to save
-// memory and comes back where it was when chosen. It stays in the strip, dimmer,
-// with a moon, and says so on hover — the tab never disappears on its own.
+// A strip of open documents, each closable (SegmentedTabs has no close). A tab can be ASLEEP
+// (editor closed to save memory): dimmer with a moon, never removed on its own.
 import React from 'react';
 import { Tooltip } from './Tooltip';
 
 export interface DocumentTab {
   id: string;
   label: string;
-  /** 16px glyph before the label (the file type). */
   icon?: React.ReactNode;
   asleep?: boolean;
-  /** false for a tab that cannot be closed (Office's Home). Default true. */
+  /** e.g. Office's Home. */
   closable?: boolean;
-  /** Set while the tab cannot close for a moment (Office: a copy is being written). The ✕ is
-   *  shown disabled with this as its tooltip, so pressing it is never a silent no-op. */
+  /** The ✕ stays visible, disabled, with this tooltip. */
   closeNote?: string;
 }
 
@@ -30,15 +19,11 @@ export interface DocumentTabsProps {
   activeId: string;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
-  /** Accessible name of the strip. */
   label: string;
   className?: string;
-  /** Tabs narrow to share a crowded strip, like Chrome's, instead of scrolling
-   *  out of sight (the Browser panel puts them in its top row beside buttons). */
+  /** Shrink to share the strip instead of scrolling. */
   shrink?: boolean;
-  /** Each tab drawn as its own outlined button (the Browser, Destin 2026-10-14:
-   *  "tabs should more clearly be buttons"). There the current tab's plain inset
-   *  fill matched the panel behind it, so no tab looked pressable. */
+  /** Outlined buttons, where the inset fill matches the panel behind (the Browser). */
   boxed?: boolean;
 }
 
@@ -75,8 +60,6 @@ export function DocumentTabs({ tabs, activeId, onSelect, onClose, label, classNa
                 aria-label={t.closeNote ? `Close ${t.label}: ${t.closeNote}` : `Close ${t.label}`}
                 aria-disabled={t.closeNote ? true : undefined}
                 onClick={() => { if (!t.closeNote) onClose(t.id); }}
-                // Visible on the current tab; on the others it appears with
-                // hover or focus, and always on touch (.touch-reveal).
                 className={`coarse-hit mr-1 w-5 h-5 shrink-0 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-edge focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   current ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 touch-reveal'
                 }`}
@@ -96,7 +79,7 @@ export function DocumentTabs({ tabs, activeId, onSelect, onClose, label, classNa
   );
 }
 
-/** The ✕ with its tooltip while it cannot close (an aria-disabled button still takes hover). */
+/** aria-disabled still takes hover. */
 function withNote(note: string | undefined, button: React.ReactElement<Record<string, unknown>>): React.ReactNode {
   return note ? <Tooltip text={note} placement="bottom">{button}</Tooltip> : button;
 }

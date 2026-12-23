@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import { ccProjectSlug, nativeStoreSlug, ccHash, CC_SLUG_MAX } from '../src/main/slug-encoding';
+import { ccProjectSlug, nativeStoreSlug, ccHash } from '../src/main/slug-encoding';
 
 const fixture = JSON.parse(
   fs.readFileSync(path.join(__dirname, 'fixtures', 'cc-slug-pairs.json'), 'utf8'),
@@ -17,9 +17,7 @@ describe('ccProjectSlug — anchored to directories CC itself created', () => {
   it('caps at 200 and hashes the ORIGINAL argument, not the slug', () => {
     const long = '/x/' + 'b'.repeat(300);
     const out = ccProjectSlug(long);
-    // '98hajq' was computed with an INDEPENDENT hash reimplementation at
-    // review-fix time (2026-08-12) — never with this module's own ccHash
-    // (spec §2: expected values must not come from the code under test).
+    // '98hajq' was computed by an INDEPENDENT hash implementation, never this module's ccHash.
     expect(out).toBe('-x-' + 'b'.repeat(197) + '-98hajq');
     expect(out.length).toBe(207);
   });

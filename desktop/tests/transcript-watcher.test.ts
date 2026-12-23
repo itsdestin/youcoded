@@ -11,19 +11,12 @@ import {
 import { ccProjectSlug } from '../src/main/slug-encoding';
 import { looseData, type TranscriptEvent } from '../src/shared/types';
 
-/** Poll ceilings as tries counts, sized to ~15s at each loop's own interval —
- *  same reasoning as POLL_TRIES in native-session-host.test.ts: these loops wait
- *  on a real condition (`events.length > 0`), and only the ceiling was a guess.
- *  Note the one loop in this file WITHOUT a break condition keeps a small fixed
- *  count instead — see its own comment. */
+/** ~15 s poll ceilings as try counts at each loop's interval; they wait on a real condition. */
 const POLL_TRIES_100MS = 150;
 
 
-// Fixed sleep. ONLY valid before a NEGATIVE assertion ("nothing emitted yet") or
-// as a settle that lets a WRONG extra event land before asserting it didn't —
-// a too-short sleep there fails safe. NEVER sleep before a POSITIVE assertion:
-// reads are async and fs.watch delivery is load-dependent, so a fixed budget is
-// a bet that loses as the machine gets busy. Use `vi.waitFor(...)` to poll.
+// Fixed sleep, ONLY valid before a NEGATIVE assertion or as a settle that lets a wrong extra
+// event land. Before a positive one use vi.waitFor.
 const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 // Generous ceilings — they only bound the FAILURE case; a passing assertion
@@ -31,12 +24,7 @@ const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 const SETTLE_MS = 5_000;   // in-process: watcher read + emit
 const WATCH_MS = 15_000;   // fs.watch/stat-poll delivery of an external write
 
-// ...and the second knob, without which the ceilings above are fiction: a file
-// with no vi.setConfig inherits vitest's DEFAULT 5000ms testTimeout, so a
-// 15_000ms vi.waitFor can never actually wait 15s — the test dies at 5s first.
-// Same gap that kept sync-spaces-engine.test.ts flaking on macOS after PR #180
-// raised its poll ceiling and nothing else. One bounds the poll, one bounds the
-// test; both are required.
+// Also raise testTimeout: the default 5 s would kill a test before a longer vi.waitFor.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 // ---------------------------------------------------------------------------
@@ -384,9 +372,8 @@ describe('TranscriptWatcher', () => {
   });
 
   it('startWatching on an existing file starts at EOF and emits nothing for old content', async () => {
-    // Perf cycle 2: history is the page reader's job (transcript-page.ts). The
-    // tailer used to start at byte 0, re-reading and re-emitting the WHOLE file
-    // on every resume/re-dock — the double-delivery this pins shut.
+    // History is the page reader's job (transcript-page.ts); the tailer must not start at byte 0
+    // and re-emit the whole file.
     const desktopSessionId = 'desktop-eof';
     const claudeSessionId = 'claude-session-eof';
     const cwd = 'C:\\Users\\alice';
@@ -405,12 +392,8 @@ describe('TranscriptWatcher', () => {
     watcher.on('transcript-event', (ev: TranscriptEvent) => events.push(ev));
     watcher.startWatching(desktopSessionId, claudeSessionId, cwd, jsonlPath);
 
-    // Negative assertion: give the read every chance to fire, then require silence.
-    // DELIBERATELY a small fixed count, NOT a poll ceiling: this loop has no
-    // break condition — it is "wait a bounded while and confirm nothing arrived",
-    // so every iteration is paid on every run. Sizing it like the wait-for-success
-    // loops below turned a 250ms pause into 15s and made this file 6x slower for
-    // no added confidence (caught 2026-08-28 by measuring, before it was pushed).
+    // Negative assertion. A small fixed count, NOT a poll ceiling: there is no break, so every
+    // iteration is paid on every run.
     for (let i = 0; i < 5; i++) {
       await new Promise((r) => setTimeout(r, 50));
       watcher.readNewLinesForSession(desktopSessionId);
@@ -465,11 +448,8 @@ describe('TranscriptWatcher', () => {
     // readNewLines is async — poll for the initial read rather than betting on a
     // fixed 100ms, which lost under vitest's parallel pool.
     await vi.waitFor(() => expect(events.length).toBeGreaterThanOrEqual(1), { timeout: SETTLE_MS });
-    // Settle before the dedup assertion: both lines were written before the
-    // watch started so they arrive in ONE read, but waiting only for "length is
-    // 1" would let a regression that DOES emit the dup pass at the instant the
-    // count first hits 1.
-    // settle (negative assertion): the duplicate must not be emitted (see the comment above).
+    // Settle first: waiting for length 1 would pass at the instant before a duplicate is emitted.
+    // settle (negative assertion): the duplicate must not be emitted.
     await wait(50);
 
     // Only the first occurrence should be emitted (second uuid-dup is deduplicated)
@@ -606,10 +586,8 @@ describe('TranscriptWatcher', () => {
     expect(looseData(events[0]).text).toBe('From polling');
   });
 
-  // Regression: if a listener threw mid-batch, session.offset had already
-  // advanced past the un-emitted chunks, permanently stranding them. A later
-  // file growth couldn't recover them because readNewLines reads from the new
-  // (advanced) offset forward. Fix: emits must not abort the batch loop.
+  // A listener that throws must not abort the batch: the offset has already advanced, so the
+  // remaining events would be lost.
   it('continues emitting remaining events when a listener throws on one', async () => {
     const desktopSessionId = 'desktop-throw';
     const claudeSessionId = 'claude-session-throw';
@@ -658,10 +636,8 @@ describe('TranscriptWatcher', () => {
     }, { timeout: SETTLE_MS });
   });
 
-  // WHY live, not replay (2026-09-24, B1): TranscriptWatcher.getHistory — the
-  // whole-transcript replay this test used to read — was removed as dead. The
-  // correlation it pinned is the LIVE path's: a parent Agent tool_use the
-  // tailer reads binds the helper file, whose events come out stamped.
+  // The live correlation: a parent Agent tool_use binds the helper file, whose events come out
+  // stamped.
   it('records Agent tool_use in SubagentIndex for correlation', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-agent-'));
     const slug = 'C--tmp-project';
@@ -677,8 +653,7 @@ describe('TranscriptWatcher', () => {
       path.join(subagentsDir, 'agent-abc.meta.json'),
       JSON.stringify({ description: 'Find bug', agentType: 'Explore' }),
     );
-    // WHY empty at start (2026-10-22): existing helper files are no longer replayed when watching starts
-    // (their history comes from the page reader); the helper's line arrives after, as it does live.
+    // Empty at start: existing helper files are not replayed, so the line arrives afterwards.
     const subagentJsonl = path.join(subagentsDir, 'agent-abc.jsonl');
     fs.writeFileSync(subagentJsonl, '');
     const subagentLine = JSON.stringify({
@@ -734,7 +709,7 @@ function agentToolUseLine(uuid: string, toolUseId: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Read serialization, UTF-8 boundary safety, replay dedup (2026-07-10 review)
+// Read serialization, UTF-8 boundary safety, replay dedup
 // ---------------------------------------------------------------------------
 describe('TranscriptWatcher read integrity', () => {
   let watcher: TranscriptWatcher;
@@ -770,6 +745,29 @@ describe('TranscriptWatcher read integrity', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it('still delivers the last lines of a read in flight when the chat ends', async () => {
+    const jsonlPath = setupSession('desktop-exit', 'claude-exit');
+    await new Promise((r) => setTimeout(r, 200)); // the initial read of the empty file
+    const events: TranscriptEvent[] = [];
+    watcher.on('transcript-event', (ev: TranscriptEvent) => events.push(ev));
+    fs.appendFileSync(jsonlPath, userLine('uuid-last', 'last words') + '\n');
+    watcher.readNewLinesForSession('desktop-exit');
+    watcher.stopWatching('desktop-exit');
+    await vi.waitFor(() => expect(events).toHaveLength(1), { timeout: SETTLE_MS });
+  });
+
+  it('emits nothing from an old read once a new conversation is watched under the same chat', async () => {
+    const jsonlPath = setupSession('desktop-stop', 'claude-stop');
+    await new Promise((r) => setTimeout(r, 200)); // the initial read of the empty file
+    const events: TranscriptEvent[] = [];
+    watcher.on('transcript-event', (ev: TranscriptEvent) => events.push(ev));
+    fs.appendFileSync(jsonlPath, userLine('uuid-old', 'from the old conversation') + '\n');
+    watcher.readNewLinesForSession('desktop-stop');
+    setupSession('desktop-stop', 'claude-after-clear');
+    await wait(200); // settle (negative assertion)
+    expect(events).toEqual([]);
+  });
+
   it('does not double-emit when two reads are triggered concurrently', async () => {
     const jsonlPath = setupSession('desktop-race', 'claude-race');
     // Let the startWatching initial read settle on the empty file.
@@ -780,10 +778,8 @@ describe('TranscriptWatcher read integrity', () => {
 
     fs.appendFileSync(jsonlPath, userLine('uuid-race-1', 'hello once') + '\n');
 
-    // Two synchronous triggers — without per-session serialization both stat
-    // the same file size before either advances session.offset, so both read
-    // and emit the same byte range (user-message is deliberately re-emitted
-    // on repeated uuids, so uuid dedup does not mask the race).
+    // Two synchronous triggers: unserialized, both read the same byte range (user-message is
+    // re-emitted on repeated uuids, so dedup would not mask it).
     watcher.readNewLinesForSession('desktop-race');
     watcher.readNewLinesForSession('desktop-race');
 
@@ -827,10 +823,8 @@ describe('TranscriptWatcher read integrity', () => {
     expect(msg!.data.text).not.toContain('�');
   });
 
-  // 300 assistant-text lines of ~10 KB each ≈ 3 MB written in ONE fs write —
-  // simulates a /compact rewrite, a huge pasted tool result, or a transcript
-  // that grew while the app was suspended: all arrive as a single delta that
-  // must still deliver every line, whatever the per-read byte cap is.
+  // ~3 MB in ONE write (/compact rewrite, huge paste): every line must arrive whatever the
+  // per-read cap.
   const bigBurstLine = (i: number) =>
     JSON.stringify({
       uuid: `u${i}`,
@@ -839,12 +833,8 @@ describe('TranscriptWatcher read integrity', () => {
       timestamp: new Date().toISOString(),
     }) + '\n';
 
-  // WHY a session with NO fs.watch: the cap/drain tests below must prove the
-  // watcher drains a multi-pass burst ON ITS OWN from one trigger. startWatching
-  // attaches fs.watch only when the file already exists, so creating the file
-  // AFTERWARDS leaves no watch attached; the describe's 60s poll interval is far
-  // longer than any waitFor here. The only read that can happen is the one the
-  // test triggers — nothing external can do the draining for it.
+  // No fs.watch (the file is created after startWatching) and a long poll, so the test's one
+  // trigger is the only read and the watcher must drain the burst itself.
   function setupUnwatchedSession(desktopId: string, claudeId: string) {
     const projectDir = path.join(tmpDir, 'proj');
     fs.mkdirSync(projectDir, { recursive: true });
@@ -881,11 +871,7 @@ describe('TranscriptWatcher read integrity', () => {
 
     const sizes: number[] = [];
     const orig = Buffer.alloc.bind(Buffer);
-    // Narrow to allocations that could plausibly be a tail-read buffer (>= 64
-    // KiB) — Buffer.alloc is a common global utility (e.g. the shrink-reset
-    // `partialBytes = Buffer.alloc(0)` a few lines away), and recording every
-    // call would make this spy flaky against unrelated callers rather than
-    // proving anything about the read cap.
+    // Only >= 64 KiB allocations: unrelated Buffer.alloc calls would make the spy flaky.
     const spy = vi.spyOn(Buffer, 'alloc').mockImplementation((n: number, ...rest: any[]) => {
       if (n >= 64 * 1024) sizes.push(n);
       return orig(n, ...rest);
@@ -908,11 +894,8 @@ describe('TranscriptWatcher read integrity', () => {
   });
 
   it('does not spin retrying when opening the transcript keeps failing', async () => {
-    // WHY: a failed open makes no progress, so it must wait for the next watch
-    // event or poll tick — never rerun at once. An immediate rerun loops
-    // stat+open as fast as libuv's 4-thread pool allows for as long as the error
-    // lasts (EMFILE, a Windows sharing violation during an antivirus scan),
-    // starving lease writes, transcript copies and other reads.
+    // A failed open makes no progress, so it waits for the next event or poll tick: an immediate
+    // rerun would loop and starve libuv's pool (EMFILE, antivirus lock).
     const jsonlPath = setupUnwatchedSession('desktop-open-fail', 'claude-open-fail');
     // Larger than one read cap, so a pass that asked for a rerun before opening
     // (the regression) would have a reason to ask.
@@ -933,23 +916,17 @@ describe('TranscriptWatcher read integrity', () => {
       openSpy.mockRestore();
     }
   });
-  // (The replay-side dedup test that lived here moved to transcript-page.test.ts
-  //  with the removal of TranscriptWatcher.getHistory — B1, 2026-09-24.)
 });
 
 // ---------------------------------------------------------------------------
-// startWatching path source (spec §5.0): hook-supplied transcript_path wins,
-// slug derivation is fallback-only.
+// startWatching path source: the hook's transcript_path wins, slug derivation is fallback.
 // ---------------------------------------------------------------------------
 describe('startWatching path source', () => {
   let watcher: TranscriptWatcher;
   let tmpDir: string;
 
   beforeEach(() => {
-    // Canonicalize: on macOS, FSEvents reports the RESOLVED path (os.tmpdir()
-    // is a symlink, /var/folders/... -> /private/var/folders/...), so a raw
-    // mkdtemp path here can silently diverge from what the watcher actually
-    // sees fire.
+    // Canonicalize: macOS FSEvents reports the resolved path.
     tmpDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'tw-pathsource-')));
     watcher = new TranscriptWatcher(tmpDir);
   });
@@ -988,15 +965,8 @@ describe('startWatching path source', () => {
     await vi.waitFor(() => expect(events.length).toBeGreaterThan(0), { timeout: WATCH_MS });
   });
 
-  // WHY: fallback tests can't distinguish dirname-based from slug-based
-  // subagentsDir — this divergent path can. Under the 3-arg fallback,
-  // path.dirname(jsonlPath) and path.join(claudeConfigDir, ccProjectSlug(cwd))
-  // are the SAME directory, so a regression that reverted subagentsDir to
-  // slug-derivation would still pass every other test in this file (including
-  // the line-~599 "records Agent tool_use" test, which is 3-arg/fallback).
-  // Here cwd's slug ("C--tmp-project") and the hook-supplied transcript
-  // directory are deliberately different strings — subagentsDir can only be
-  // computed correctly by riding jsonlPath's own dirname.
+  // The only case where dirname(jsonlPath) and slug(cwd) differ, so only it catches
+  // subagentsDir reverting to slug derivation.
   it('subagentsDir follows the hook-supplied transcript path, not slug(cwd)', async () => {
     const cwd = 'C:/tmp/project'; // slug(cwd) === 'C--tmp-project' — must NOT appear below
     const divergentDir = path.join(tmpDir, 'not a slug CC would ever produce');
@@ -1012,7 +982,7 @@ describe('startWatching path source', () => {
       path.join(subagentsDir, 'agent-hook.meta.json'),
       JSON.stringify({ description: 'Find bug', agentType: 'Explore' }),
     );
-    // Empty at start: existing helper files are not replayed (2026-10-22); the line arrives after watching starts.
+    // Empty at start: existing helper files are not replayed.
     const hookSubagentJsonl = path.join(subagentsDir, 'agent-hook.jsonl');
     fs.writeFileSync(hookSubagentJsonl, '');
     const hookSubagentLine = JSON.stringify({
@@ -1024,11 +994,7 @@ describe('startWatching path source', () => {
         },
       }) + '\n';
 
-    // 4-arg: transcriptPath (parentJsonl, inside divergentDir) wins over any
-    // cwd-derived slug. If subagentsDir regressed to slug-derivation, it would
-    // look under tmpDir/C--tmp-project/sess-hook/subagents instead — a
-    // directory that was never created — and the subagent tool_use below
-    // would never be found.
+    // transcriptPath wins over the cwd slug; the slug-derived directory is never created.
     const history: TranscriptEvent[] = [];
     watcher.on('transcript-event', (ev: TranscriptEvent) => history.push(ev));
     watcher.startWatching('desktop-hook-1', sessionId, cwd, parentJsonl);
@@ -1070,15 +1036,8 @@ describe('parseTranscriptLine — recordedAt on tool results', () => {
 });
 
 // ---------------------------------------------------------------------------
-// A turn is MANY requests, and until 2026-09-03 only the last one was counted.
-//
-// Claude Code writes one assistant line per API request; every tool call is
-// another round trip, and only the final line of a turn carries a stop_reason
-// other than `tool_use`. The parser reported that final line's usage as the
-// turn's, so the app was recording a few percent of the truth. Measured across
-// six of Destin's real transcripts: turn-complete lines are 4-17% of the
-// assistant lines that carry usage, and one 42-hour session's Out: chip read
-// 713 output tokens against a true 124,912.
+// A turn is MANY requests (one assistant line each, only the last with a non-`tool_use`
+// stop_reason): usage must be summed, or most of it is lost.
 // ---------------------------------------------------------------------------
 describe('parseTranscriptLine — a turn is summed across all its requests', () => {
   const assistantLine = (
@@ -1155,24 +1114,16 @@ describe('parseTranscriptLine — a turn is summed across all its requests', () 
   });
 
   it('stamps inputTokens as the WHOLE prompt, the way both other sources do', () => {
-    // The native runtime's inputTokens is the whole prompt, and so is the
-    // statusline's context_window.total_input_tokens (it is literally built as
-    // input + cache_creation + cache_read). Raw Anthropic input_tokens — the
-    // uncached remainder — is the odd one out, so it is converted here rather
-    // than leaving every downstream reader to guess which it got.
+    // Native and statusline input tokens are the whole prompt; raw Anthropic input_tokens is the
+    // uncached remainder, so it is converted here.
     const tally = emptyTurnUsageTally();
     const events = parseTranscriptLine(assistantLine('e1', 'end_turn', req(7, 1, 900, 93)), 's1', tally);
     expect(usageOf(events)!.inputTokens).toBe(1_000);
   });
 });
 
-// Destin, 2026-09-11, phone pass: "still having issues with messages not always appearing in the
-// same order on the desktop and the remote client". Two kinds of message Claude Code records
-// outside an ordinary user line were dropped here, so the device that typed them kept an
-// unconfirmed bubble pinned to the bottom while every other device never showed them. Measured
-// on the 400 newest transcripts on this machine: 84 queued typed messages (82 from a person, 2
-// sent in by another Claude Code session), 1,218 queued background-task notices, and no
-// ordinary user line repeating a queued message within three lines.
+// Queued messages and task notices are recorded outside an ordinary user line; dropping them
+// left the typing device's bubble unconfirmed and hid it everywhere else.
 describe('messages recorded outside an ordinary user line', () => {
   const queued = (prompt: string, commandMode: string, origin?: unknown) => JSON.stringify({
     type: 'attachment', uuid: 'q1', timestamp: '2026-09-11T10:00:00.000Z',
@@ -1257,10 +1208,8 @@ describe('messages recorded outside an ordinary user line', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The safety-net poll (simplification audit W7). It used to tick every 2 s for
-// every open session on every platform beside a working fs.watch. Only Windows
-// drops notifications after the watch is armed, so off Windows the poll now
-// stops once the watch is attached, and comes back only when a watch fails.
+// The safety-net poll: only Windows drops notifications from an armed watch, so elsewhere it
+// stops once the watch is attached and returns only if a watch fails.
 // ---------------------------------------------------------------------------
 describe('TranscriptWatcher safety-net poll', () => {
   let watcher: TranscriptWatcher;
@@ -1430,9 +1379,8 @@ describe('parseTranscriptLine — control messages written as user lines', () =>
       ]);
     });
 
-    // WHY (Destin, 2026-11-23): resuming after a PC restart showed Claude Code's own
-    // "No response requested." placeholder as a reply bubble. It means the last turn
-    // was cut off, so it reads as an interrupt: no bubble, no stop-sequence footer.
+    // CC's "No response requested." on resume means the last turn was cut off: no bubble, read as
+    // an interrupt.
     function makeResumePlaceholderLine(overrides: Record<string, unknown> = {}, text = 'No response requested.'): string {
       return JSON.stringify({
         type: 'assistant',
@@ -1476,9 +1424,7 @@ describe('parseTranscriptLine — control messages written as user lines', () =>
       expect(events[0]).toEqual(expect.objectContaining({ type: 'assistant-text' }));
     });
 
-    // WHY (Destin, 2026-12-09): after a background helper reports back, lines tagged with the real
-    // model carry the same words. Claude Code's terminal hides them; the chat hides them too, but
-    // still ends the turn (no "Interrupted.", since nothing was cut off).
+    // The same words under the real model are hidden too, but end the turn without "Interrupted."
     function makeModelTaggedLine(text: string | object[] = 'No response requested.'): string {
       const line = JSON.parse(makeResumePlaceholderLine());
       line.message.model = 'claude-opus-5-5';
@@ -1518,14 +1464,8 @@ describe('parseTranscriptLine — control messages written as user lines', () =>
     });
   });
 
-  // Regression tests for the post-/compact bugs:
-  //   (1) a "Compacted (ctrl+o to see full summary)" user bubble appearing
-  //       after every /compact, and
-  //   (2) chat view permanently stuck in "thinking" state after every /compact.
-  // Both stemmed from the parser UNWRAPPING <local-command-stdout>, which let CC's
-  // dimmed stdout echo of /compact reach the reducer's TRANSCRIPT_USER_MESSAGE
-  // "no pending match" path — appending a fake user bubble AND setting
-  // isThinking:true with no transcript turn to ever clear it.
+  // After /compact, CC's <local-command-stdout> echo must not be unwrapped: it made a fake user
+  // bubble and left the chat stuck "thinking".
   describe('transcript-watcher local-command-stdout suppression', () => {
     it('emits NO events for the dimmed "Compacted (...)" stdout echo after /compact', () => {
       const line = JSON.stringify({
@@ -1588,11 +1528,29 @@ describe('parseTranscriptLine — control messages written as user lines', () =>
       expect(events[0].type).toBe('compact-summary');
       expect(events[0].data).toEqual({ sourceTimestamp: 0 });
     });
+
+    it('dates a summary written before its boundary by the boundary, once', () => {
+      const tally = emptyTurnUsageTally();
+      const boundary = JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'b', timestamp: '2026-12-11T10:12:54.000Z' });
+      const summary = (uuid: string, timestamp: string) => JSON.stringify({ type: 'user', isCompactSummary: true, uuid, timestamp, message: { role: 'user', content: 'S' } });
+      expect(parseTranscriptLine(boundary, 'sess-1', tally)).toEqual([]);
+      const [first] = parseTranscriptLine(summary('s1', '2026-12-11T10:06:32.000Z'), 'sess-1', tally);
+      expect(first).toMatchObject({ timestamp: Date.parse('2026-12-11T10:12:54.000Z'), data: { sourceTimestamp: Date.parse('2026-12-11T10:12:54.000Z') } });
+      // The boundary belongs to one summary: a later one with no boundary of its own keeps its own time.
+      const [second] = parseTranscriptLine(summary('s2', '2026-12-11T09:00:00.000Z'), 'sess-1', tally);
+      expect(second).toMatchObject({ data: { sourceTimestamp: Date.parse('2026-12-11T09:00:00.000Z') } });
+    });
+
+    it('keeps a summary\'s own time when it was written after its boundary', () => {
+      const tally = emptyTurnUsageTally();
+      parseTranscriptLine(JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'b', timestamp: '2026-12-11T10:00:00.000Z' }), 'sess-1', tally);
+      const [ev] = parseTranscriptLine(JSON.stringify({ type: 'user', isCompactSummary: true, uuid: 's', timestamp: '2026-12-11T10:01:30.000Z', message: { role: 'user', content: 'S' } }), 'sess-1', tally);
+      expect(ev).toMatchObject({ data: { sourceTimestamp: Date.parse('2026-12-11T10:01:30.000Z') } });
+    });
   });
 });
 
-// Destin, 2026-10-22: one "wyd" sent from the phone showed as two bubbles. Claude Code had written the prompt twice — the second
-// line after a stalled request, with the same parent entry and the same text — and its terminal showed one.
+// CC can write one prompt twice (after a stalled request: same parent, same text); show one.
 describe('a prompt Claude Code wrote twice', () => {
   const line = (uuid: string, parentUuid: string, text: string, ts: string) => JSON.stringify({
     parentUuid, type: 'user', message: { role: 'user', content: text }, uuid, promptId: `p-${uuid}`, timestamp: ts,

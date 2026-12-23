@@ -6,6 +6,7 @@ import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import { NativeHome } from '../src/main/native-home';
 import { SessionStore } from '../src/main/harness/session-store';
 import { NativeSessionHost } from '../src/main/harness/native-session-host';
+import { ChatModelSettings } from '../src/main/harness/chat-model-settings';
 import { ModelCatalog } from '../src/main/providers/model-catalog';
 import type { ContextMode, ContextPreferences } from '../src/shared/context-preferences';
 import { ContextSizeStore } from '../src/main/harness/context-size-store';
@@ -85,6 +86,22 @@ describe('saved cloud budgets in native session lifecycle', () => {
     expect(await windowAfterTurn('old')).toBe(500000);
   });
 
+  it('a chat closed while its size is still being saved reopens at its own size, not the default', async () => {
+    // Slow only the size save, so the close always arrives first.
+    const mutate = NativeHome.prototype.mutateJson;
+    const slow = vi.spyOn(NativeHome.prototype, 'mutateJson').mockImplementation(async function (this: NativeHome, ...args: any[]) {
+      if (args[0] === 'context-sizes.json') await new Promise((resolve) => setTimeout(resolve, 200));
+      return (mutate as any).apply(this, args);
+    });
+    try {
+      await host.create({ sessionId: 'quick', cwd: root, binding });
+      await host.destroy('quick');
+      preferences = { ...preferences, chatgpt: 'long' };
+      expect(await host.resume('quick', root)).toBe(true);
+      expect(await windowAfterTurn('quick')).toBe(272000);
+    } finally { slow.mockRestore(); }
+  });
+
   it('switching model keeps the chat\'s size, whatever the default is now', async () => {
     await host.create({ sessionId: 'switch', cwd: root, binding });
     expect(await windowAfterTurn('switch')).toBe(272000);
@@ -120,14 +137,19 @@ describe('saved cloud budgets in native session lifecycle', () => {
   });
 });
 
+function settingsAt(mode: 'long') {
+  const settings = new ChatModelSettings(undefined, () => true, async () => null);
+  settings.holdContextMode('s', mode);
+  return settings;
+}
+
 /** A host with only the pieces setContextSize touches. */
 function fakeSizeHost(fit: 'fits' | 'needs-summary' | 'too-small', compactResult: any = { ok: true }, providerType = 'chatgpt') {
   const entry = { session: { fitForWindow: vi.fn(() => fit), binding, profileSnapshot: { providerType } } };
   const host: any = {
     entryReady: (NativeSessionHost.prototype as any).entryReady,
-    rememberContextMode: vi.fn(),
     live: new Map([['s', entry]]),
-    contextModeFor: new Map([['s', 'long']]),
+    settings: settingsAt('long'),
     resolveContextAndProfile: vi.fn(async () => ({ contextLength: 272_000 })),
     compact: vi.fn(async () => compactResult),
     setBinding: vi.fn(async () => true),
@@ -142,7 +164,7 @@ describe('NativeSessionHost.setContextSize', () => {
     expect(await call()).toEqual({ status: 'needs-summary' });
     expect(host.compact).not.toHaveBeenCalled();
     expect(host.setBinding).not.toHaveBeenCalled();
-    expect(host.contextModeFor.get('s')).toBe('long');
+    expect(host.settings.contextMode('s')).toBe('long');
   });
 
   it('Summarize runs the summary sized for the new size, then changes it', async () => {
@@ -150,14 +172,14 @@ describe('NativeSessionHost.setContextSize', () => {
     expect(await call(true)).toEqual({ status: 'changed', summarized: true });
     expect(host.compact).toHaveBeenCalledWith('s', undefined, 272_000);
     expect(host.compact.mock.invocationCallOrder[0]).toBeLessThan(host.setBinding.mock.invocationCallOrder[0]);
-    expect(host.contextModeFor.get('s')).toBe('standard');
+    expect(host.settings.contextMode('s')).toBe('standard');
   });
 
   it.each(['turn-in-flight', 'interrupted', 'summary-failed'])('a %s summary keeps the old size', async (reason) => {
     const { host, call } = fakeSizeHost('needs-summary', { ok: false, reason });
     expect(await call(true)).toEqual({ status: 'failed', reason });
     expect(host.setBinding).not.toHaveBeenCalled();
-    expect(host.contextModeFor.get('s')).toBe('long');
+    expect(host.settings.contextMode('s')).toBe('long');
   });
 
   it('the size the chat already has is not re-applied', async () => {

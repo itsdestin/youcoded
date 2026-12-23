@@ -1,5 +1,5 @@
-// The computer's log lines for how long a phone waited (src/main/remote-timings.ts), and the phone's report that feeds them
-// (src/renderer/remote-timings.ts). Destin's phone felt slow and nothing measured it.
+// The computer's log lines for how long a phone waited (main/remote-timings.ts) and the phone's report
+// that feeds them (renderer/remote-timings.ts).
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { describePhoneTimings, describeAnswer } from '../src/main/remote-timings';
 

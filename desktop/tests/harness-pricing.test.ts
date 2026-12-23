@@ -1,12 +1,6 @@
-// Tokens → dollars, in the one place that does it (spec §5).
-//
-// The zero-rate case is the reason this file also reaches into ModelCatalog:
-// OpenRouter publishes its `:free` models with a price of the STRING "0",
-// which the catalog mapper faithfully turns into a real rate of 0. Left
-// alone, that would make a free model report a priced session cost of exactly
-// $0.00 — the false zero docs/error-message-standards.md forbids. The
-// end-to-end test below pins the decision made here: an all-zero rate card is
-// FREE, not priced.
+// Tokens → dollars. OpenRouter prices `:free` models with the STRING "0"; an
+// all-zero rate card must read as FREE, not as a priced $0.00 session
+// (docs/error-message-standards.md).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os';
 import { costForUsage, isFreePricing } from '../src/main/harness/pricing';
@@ -25,15 +19,8 @@ describe('costForUsage', () => {
     expect(costForUsage(u, { in: 3, out: 15, cacheRead: 0.3 })).toBeCloseTo(0.3 + 0.27, 10);
   });
 
-  // Fix 2026-09-16. This test used to be titled "…on top of the prompt" and
-  // expected 3 + 1.875 = $4.875 — i.e. the whole 1M prompt at the input rate AND
-  // the 500k written tokens again at the write rate, billing 1.5M tokens for a
-  // 1M-token prompt. It rested on `inputTokens` meaning "the prompt excluding
-  // cache writes", which is not what the SDK reports: `inputTokens` is
-  // `inputTokens.total` = noCache + cacheRead + cacheWrite (ai/dist/index.js →
-  // asLanguageModelUsage, over @ai-sdk/anthropic's convertAnthropicUsage). The
-  // written tokens must therefore come OUT of the prompt bucket before the write
-  // premium is applied, exactly as cached reads do in the test above.
+  // The SDK's `inputTokens` is the whole prompt (noCache + cacheRead +
+  // cacheWrite), so written tokens come OUT of it before the write premium.
   it('charges cache writes at the write rate INSTEAD of the input rate, not on top of it', () => {
     const u = { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 500_000 };
     // 500k uncached at $3/M + 500k written at $3.75/M
@@ -58,15 +45,9 @@ describe('costForUsage', () => {
     expect(costForUsage(u, { in: 3, out: 15 })).toBeCloseTo(3, 10);
   });
 
-  // Review finding 2026-09-16: this used to assert only `>= 0`, which
-  // `costForUsage`'s own trailing `Math.max(0, cost)` guarantees whatever the
-  // clamps do — so it could not go red and pinned nothing. Both halves of the
-  // clamp are asserted by exact value instead.
+  // Exact values: `>= 0` is guaranteed by costForUsage's trailing Math.max alone.
   it('bounds a malformed cache report by the prompt, on BOTH the subtraction and the charge', () => {
-    // 5,000 written tokens claimed against a 1,000-token prompt. Only 1,000 can
-    // come out of the prompt, so only 1,000 may go back in at the write rate:
-    // charging the raw 5,000 would bill tokens the prompt was never credited
-    // with, and would exceed the whole prompt priced at the dearest rate.
+    // Only the 1,000 that came out of the prompt may be billed at the write rate.
     const u = { inputTokens: 1_000, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 5_000 };
     const cost = costForUsage(u, { in: 3, out: 15, cacheWrite: 3.75 })!;
     expect(cost).toBeCloseTo((1_000 / 1e6) * 3.75, 10);          // 0.00375, not 0.01875
@@ -95,12 +76,8 @@ describe('costForUsage', () => {
     expect(costForUsage(u, { in: 3, out: 15, cacheRead: 0.3 })).toBeGreaterThanOrEqual(0);
   });
 
-  // The clamp itself, not just its sign. The test above is satisfied by the
-  // trailing Math.max(0, ...) alone, so the clamp could be deleted and stay
-  // green — this pins the FIGURE. A provider can only have served from cache
-  // what it was actually sent: 100 prompt tokens means at most 100 cached
-  // reads, whatever the 5,000 it reported. Billing the raw number here is
-  // $0.0015 instead of $0.00003 — 50x the real cost, and still positive.
+  // Pins the figure: the trailing Math.max(0, …) would keep a sign-only check
+  // green with the clamp deleted.
   it('bills at most the prompt size when a provider reports more cached reads than prompt tokens', () => {
     const u = { inputTokens: 100, outputTokens: 0, cacheReadTokens: 5_000, cacheCreationTokens: 0 };
     expect(costForUsage(u, { in: 3, out: 15, cacheRead: 0.3 })).toBeCloseTo(100 / 1e6 * 0.3, 10);

@@ -1,7 +1,5 @@
-// Pins removeTempTree: the drift check's cleanup must never crash the run.
-// WHY: on its first CI run (2026-09-24) the daily startup-dialog drift check
-// captured everything correctly, then died with ENOTEMPTY removing its temp
-// HOME because Claude Code's background marketplace clone was still writing.
+// removeTempTree: the drift check's cleanup must never crash the run (Claude Code's background marketplace
+// clone can still be writing into the temp HOME: ENOTEMPTY).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';

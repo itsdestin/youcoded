@@ -10,9 +10,12 @@ import { Broken, describeStep, EXPECTED, kindOf, run, sequence, shorten, tagDevi
 // and the name leaves EXPECTED and this list together.
 type Move = Extract<Step, { k: 'move' }>;
 const move = (by: number, to: number, fault: Move['fault'] = null): Step => ({ k: 'move', by, to, fault, settle: true });
-const step = (k: 'say' | 'begin' | 'stopped' | 'queue' | 'offline' | 'online' | 'continue' | 'remove' | 'bare', d = -1, settle = true): Step => ({ k, d, settle });
+const step = (k: 'say' | 'begin' | 'close' | 'stopped' | 'queue' | 'offline' | 'online' | 'continue' | 'remove' | 'bare', d = -1, settle = true): Step => ({ k, d, settle });
 const seq = (devices: number, steps: Step[], skew?: number[]): Sequence => ({ seed: 0, devices, steps, skew });
 const KEPT: Array<[string, Sequence]> = [
+  ['removing the device that runs a chat keeps what was moved to it', seq(3, [move(-1, 1), step('say'), step('remove', 1)])],
+  ['removing the device that just continued a chat still leaves a main chat', seq(4, [step('close', -1), step('continue', 1, false), step('offline', 3, false), step('remove', -1, false)])],
+  ['a hand-over made by a device that had not heard of a "Continue here" does not undo it', seq(4, [step('offline', 3), step('continue', 3), move(-1, 2)])],
   ['"Continue here" takes nothing while an old session here will not end', seq(3, [{ k: 'move', by: 0, to: 1, fault: 'old-stuck', settle: false }, step('continue', 0), step('say')])],
   ['a device that continued here offline stops running a chat that moved on', seq(4, [step('offline', 3, false), step('continue', 3), move(-1, 2)])],
   ['a stopped message comes along to the device that continues here', seq(3, [step('say'), step('stopped'), step('offline', 0), step('continue', 2)])],
@@ -24,11 +27,9 @@ const KEPT: Array<[string, Sequence]> = [
 ];
 const KNOWN: Array<[string, Sequence]> = [
   ['failed-move-left-on-target', seq(4, [{ k: 'move', by: 3, to: 1, fault: null, settle: false }, { k: 'kill', d: 1, after: 12, settle: true }, move(1, 0, 'start')])],
-  ['continue-beaten', seq(4, [step('offline', 3), step('continue', 3), move(-1, 2)])],
   ['started-before-old-exited', seq(2, [move(-1, 1)])],
   ['closing-lines-left-behind', seq(2, [move(-1, 1, 'slow-exit')])],
   ['moves-refused-by-clock', seq(2, [step('say'), move(-1, 1)], [0, 2 * 86_400_000])],
-  ['left-main-after-removal', seq(3, [move(-1, 1), step('say'), step('remove', 1)])],
 ];
 
 // The stand-ins (random-moves-sim.ts): file operations answer at once, on the same real files in the same order; signatures are a hash of the public key and the message.

@@ -131,10 +131,8 @@ describe('PermissionStore', () => {
   // ── Task 11: specialist-keyed identity (one axis of sameRule's QUINT) ──────
 
   it('does NOT dedupe a specialist-keyed rule against the root session\'s identical rule', async () => {
-    // Same (tool, pattern, action) as the root grant below, but scoped to the
-    // 'worker' specialist — one axis of sameRule's identity. If dedupe only
-    // compared the triple, this would silently vanish into the root grant,
-    // which is exactly the widening this task exists to prevent.
+    // Same (tool, pattern, action) as the root grant but scoped to the 'worker' specialist: dedupe on the
+    // triple alone would fold it into the root grant and widen it.
     await store.remember('/p', { tool: 'Bash', pattern: 'npm test*', action: 'allow' });
     await store.remember('/p', { tool: 'Bash', pattern: 'npm test*', action: 'allow', specialist: 'worker' });
     const rules = await store.rulesFor('/p');
@@ -233,11 +231,9 @@ describe('PermissionStore — legacy normalization and sameRule identity', () =>
     expect(after[0].grantedAt).toBe(first);
   });
 
-  // ── The cross-project bucket (D2, 2026-08-26) ──────────────────────────────
-  // A grant on a specialist defined in a folder the USER owns was promised —
-  // by the card, by describeRule and by the docs — to apply "in every project".
-  // Before this bucket it was filed under whichever folder happened to be open,
-  // so the next project asked again and the promise was simply false.
+  // ── The cross-project bucket ──
+  // A grant on a specialist defined in a folder the USER owns applies "in every project", as the card
+  // promises.
 
   // The Task subject IS the grant width (tools/task.ts), so these two shapes are
   // the whole discriminator and each test below uses the real ones.

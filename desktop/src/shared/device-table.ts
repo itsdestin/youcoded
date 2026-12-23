@@ -1,13 +1,7 @@
-// device-table.ts — what works, what is hidden and what is not built yet, on each of the three places YouCoded runs.
+// What works, what is hidden and what is not built yet on each of the three places YouCoded runs, on one page as data.
+// Only the check (tests/device-table.test.ts) and the voice-words editor (renderer/feature-gate.ts) read it so far.
 //
-// WHY (Destin, 2026-11-18, review item R-5): which feature shows where was decided in about 83 separate spots in the
-// screen code, each one guessing ("am I on a phone?"), so nobody could look at one page and see the answer, and a wrong
-// guess became a button that does nothing or an error naming an internal word. This file is that one page, as data.
-// Phases 1-2 only: the table and the check (tests/device-table.test.ts). NO screen reads it yet except the voice-words
-// editor (V-2); moving the rest of the screens onto it is phase 3 and waits for Destin's decisions.
-//
-// Keep this file DATA ONLY (no imports, literal values), like capabilities.ts: a script renders it as the readable page
-// (docs for Destin) and the renderer reads it through renderer/feature-gate.ts.
+// Keep this file DATA ONLY (no imports, literal values): a script renders it as a readable page.
 
 /** The three places. computer = the desktop app's own window. phoneApp = the Android app running its OWN backend on the
  *  phone. remote = any browser, or the Android app paired to a computer, talking to that computer (it holds no backend
@@ -21,7 +15,7 @@ type DoorState = 'works' | 'hidden' | 'not-yet';
 export interface DeviceRow {
   /** Stable key; screens ask featureWorks('<id>'). */
   id: string;
-  /** Plain words, as Destin would say it. */
+  /** Plain words, as the owner would say it. */
   name: string;
   /** Which part of the app, for the readable page only. */
   group: string;
@@ -32,12 +26,11 @@ export interface DeviceRow {
    *  work" scan. Left empty when a namespace is shared by rows that behave differently. */
   apis: string[];
   /** The matching yes/no in shared/capabilities.ts, when there is one; the test keeps the two from contradicting. */
-  capability?: 'nativeWindows' | 'openInOs' | 'openExternal' | 'git' | 'themePictures' | 'themeRigs' | 'terminalScreenRead'
+  capability?: 'nativeWindows' | 'openInOs' | 'openExternal' | 'git' | 'themePictures' | 'themeRigs'
     | 'nativeSessions' | 'chatgptAccount' | 'buddy' | 'projectWrites' | 'contentSearch' | 'liveHandoff' | 'assistantBrowser';
   doors: Record<Door, DoorState>;
-  /** What a device that cannot do it shows (Destin, V-1, 2026-11-18, "mixed"): 'gone' = nothing at all (it makes no sense
-   *  there); 'greyed' = a setup thing, shown greyed with "Set this up on your computer". Only read where a door is not
-   *  'works'. Used by phase 3, not by any screen yet. */
+  /** What a device that cannot do it shows: 'gone' = nothing; 'greyed' = a setup item with "Set this up on your computer".
+   *  Read only where a door is not 'works'. */
   whenNotWorking: 'gone' | 'greyed';
   /** true = every cell was settled from facts in the code (the channel flags and the capability sets). false = at least
    *  one cell is a judgement nobody has tried on a device; those are the cells to check first. */
@@ -56,7 +49,9 @@ export const INTERNAL_CHANNELS: Array<{ channel: string; why: string }> = [
   { channel: 'session:note-send-refused', why: 'A window notes in this computer\'s log why a send was refused.' },
   { channel: 'ui:action:broadcast', why: 'The computer tells its own windows an action happened.' },
   { channel: 'system:notify-stack-state', why: 'The computer tells its own windows about stacked notices.' },
-  { channel: 'attention:', why: 'Reports that the computer\'s windows send to each other about a chat needing attention.' },
+  { channel: 'attention:', why: 'Reports about a chat needing attention, and which chat each window or phone has in front.' },
+  { channel: 'provider:agy-skills-status', why: 'The computer\'s own window reads which skills the last Antigravity import brought across; nothing draws it yet, and a phone is answered "nothing".' },
+  { channel: 'provider:agy-refresh-usage', why: 'A window asks for newer Antigravity plan limits when the usage card opens. A phone is answered too: inside the minute with the last numbers at once, and the newer ones follow in the status push.' },
   // WHY these are plumbing: only one of the person's OTHER paired computers or phones watching a chat asks them (a closed call the device running the chat answers for itself); a phone app's own screens and a browser never do, so there is no feature to show or hide.
   { channel: 'mode:cycle', why: 'A device watching a chat asks the device running it to step Claude Code\'s permission mode.' },
   { channel: 'mode:set', why: 'A device watching a chat asks the device running it to change Fast mode or the effort level.' },
@@ -83,6 +78,9 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'openrouter-sign-in', name: 'Sign in with OpenRouter', group: 'Accounts and sign-in',
     channels: ['openrouter:'], apis: [], capability: 'openExternal', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: true,
     note: 'Same reason as ChatGPT: the sign-in opens the device\'s own browser.' },
+  { id: 'antigravity-sign-in', name: 'Sign in to Antigravity, or sign it out', group: 'Accounts and sign-in',
+    channels: ['antigravity:'], apis: ['antigravity'], capability: 'openExternal', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
+    note: 'The Google page opens on the computer running YouCoded. Antigravity does not run on the phone app yet, so that cell is a judgement.' },
   { id: 'claude-code-setup', name: 'Install and sign in to Claude Code', group: 'Accounts and sign-in',
     channels: ['claude-code:'], apis: ['claudeCode'], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'The phone app\'s cell has not been tried on a phone.' },
@@ -119,9 +117,6 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'git-review', name: 'See and commit a file\'s Git changes', group: 'Chat, files and projects',
     channels: ['git:'], apis: ['git'], capability: 'git', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: '' },
-  { id: 'terminal-read', name: 'The "is Claude stuck?" check that reads the terminal\'s screen', group: 'Chat, files and projects',
-    channels: ['terminal:get-screen-text'], apis: [], capability: 'terminalScreenRead', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
-    note: 'A browser has no terminal of its own to read; the computer reports when a chat needs attention instead.' },
   { id: 'reopen-closed-chats', name: 'Reopen a chat you closed', group: 'Chat, files and projects',
     channels: ['session:reopen-list', 'session:forget-reopen'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone-app cell is a guess; the phone may be able to do this and nobody has tried.' },
@@ -140,6 +135,21 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'voice-words', name: 'Custom words for voice typing (right-click the microphone)', group: 'Voice',
     channels: ['voice:vocabulary'], apis: ['voiceVocabulary'], doors: { computer: 'works', phoneApp: 'not-yet', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: 'Destin, 2026-11-18 (V-2): hidden on the phone app until the phone\'s own speech engine can use it; kept here as not-yet so it stays on the to-do list.' },
+
+  // ── Making pictures, sound and video, and Read aloud ───────────────────────────────────────────────────────
+  // Every channel a phone or browser is refused must belong to a row. The cells follow the `mediaOwner` capability.
+  { id: 'media-files', name: 'Open, show in folder or save a made picture, sound or video, and the making preferences', group: 'Making pictures, sound and video',
+    channels: ['media:open-file', 'media:reveal-file', 'media:save-as', 'media:prefs-get', 'media:prefs-set'], apis: [],
+    doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    note: 'The files live on the computer or the phone that made them. On the phone app, Show in folder is not offered (the Files app cannot see the app\'s private folder). Not tried on a phone.' },
+  { id: 'recordings', name: 'Keep or delete the recordings saved with a chat', group: 'Making pictures, sound and video',
+    channels: ['recording:save', 'recording:delete'], apis: [],
+    doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    note: 'Recordings are stored on the device that holds the chat; a paired phone or browser is a visitor and is not offered them.' },
+  { id: 'read-aloud-voice', name: 'Get the YouCoded voice for Read aloud', group: 'Voice',
+    channels: ['tts:download', 'tts:ack'], apis: [],
+    doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    note: 'Downloads the voice file onto the computer. The phone app reads aloud with the phone\'s own voice, and a browser or paired phone only uses cloud voices, so neither is offered the download.' },
 
   // ── Windows and desktop extras ────────────────────────────────────────────────────────────────────────────────────
   { id: 'detach-windows', name: 'Pop a chat into its own window or drag it between windows', group: 'Windows and desktop extras',
@@ -183,7 +193,7 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['dev:log-tail', 'dev:diagnostics', 'dev:summarize-issue', 'dev:submit-issue'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'The phone-app cell has not been tried on a phone.' },
   { id: 'dev-workspace', name: 'Developer workspace setup', group: 'Setup and settings',
-    channels: ['dev:install-workspace', 'dev:setup-', 'dev:open-session-in'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    channels: ['dev:setup-', 'dev:open-session-in'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone-app cell is a guess.' },
   { id: 'restart-and-speed', name: 'Restart the app and speed settings', group: 'Setup and settings',
     channels: ['app:restart', 'performance:'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
@@ -201,10 +211,10 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['mesh:'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'Only shown while the Mesh switch is on. A browser visiting a computer is refused: devices are added and removed at the device itself. The phone-app cell has not been tried on a phone.' },
   { id: 'skills-install', name: 'Install or remove skills', group: 'Setup and settings',
-    channels: ['skills:install', 'skills:install-many', 'skills:uninstall', 'skills:update'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: false,
+    channels: ['skills:install', 'skills:uninstall', 'skills:update'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: false,
     note: 'Today a paired browser CAN do this. Whether it should is open (review item R-5, question D-3); this row records what is true now.' },
   { id: 'marketplace-refresh', name: 'Refresh the skill store and read a skill\'s files', group: 'Setup and settings',
-    channels: ['marketplace:invalidate-cache', 'marketplace:read-component'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    channels: ['marketplace:read-component'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone-app cell has not been tried on a phone.' },
   { id: 'theme-edit', name: 'Edit and save a theme, mark favourite themes', group: 'Setup and settings',
     channels: ['theme:write-file', 'appearance:favorite-theme'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,

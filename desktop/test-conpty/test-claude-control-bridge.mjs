@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-// No-account actual-CLI smoke. Linux/bubblewrap required; never copies auth or types controls.
-// --cached-model permits ONE explicit legacy-user ESC to dismiss native cost confirmation.
-// Usage: node test-conpty/test-claude-control-bridge.mjs --no-auth [--out NEW_DIRECTORY]
-// Add --cached-model to verify pending native cost confirmation, explicit ESC cancellation and recovery.
+// No-account smoke of the real CLI (Linux, bubblewrap).
+//   node test-conpty/test-claude-control-bridge.mjs --no-auth [--out <new dir>] [--cached-model]
+// --cached-model also dismisses the cost confirmation with one ESC and checks recovery.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';

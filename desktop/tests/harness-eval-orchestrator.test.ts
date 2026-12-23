@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -17,32 +17,23 @@ const COMPILED_PATHS = path.join(DESKTOP, 'dist/main/harness/eval/paths.js');
 const CLI = path.join(DESKTOP, 'test-engine/harness-eval.mjs');
 const requireCjs = createRequire(import.meta.url);
 
-// EVERY assertion in this file that is not pure parsing SPAWNS A REAL NODE
-// PROCESS — `runCliStubbed` and the bare `execFileSync` calls run
-// test-engine/harness-eval.mjs for real, and several tests spawn two. Process
-// startup and module loading scale with how busy the machine is, not with the
-// code under test, so a wall-clock per-test budget here is a machine-load
-// detector wearing a correctness test's clothes.
-//
-// Measured 2026-09-02 on this tree: the suite passed 11/11 runs alone, 6-way
-// concurrent, and 4-way pinned to 4 cores. With EIGHT full suites at once, this
-// file took 138s (vs ~17s alone) and `does not advertise models a --only run
-// will not touch` — which spawns two CLIs and has no explicit budget — timed out
-// at exactly 30,000ms in 3 of 8 runs. Most tests here already pass an explicit
-// `}, 60_000)`; that one did not, which is the whole bug. Setting the budget for
-// the file removes the requirement to remember.
-//
-// 120s is a HANG detector, not a performance assertion. Nothing in this file has
-// ever been caught by a timeout that was not simply a busy machine.
-// WHY no per-test budgets below (2026-11-18): 17 tests still ended with `}, 15_000)` / `30_000` / `60_000`, which
-// OVERRIDES this file-wide 120s and puts the wall-clock detector back. Two of them (15s, spawning a worker) failed at
-// load 58-149 while passing alone. Every test in this file now takes the one budget above.
+// Every temp folder goes through tmpDir for one teardown (suite runs otherwise pile them up in the OS temp
+// dir); retries because a CLI child may still be writing.
+const TEMP_DIRS: string[] = [];
+function tmpDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  TEMP_DIRS.push(dir);
+  return dir;
+}
+afterAll(() => {
+  for (const dir of TEMP_DIRS) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+});
+
+// Most tests here SPAWN real node processes, so a per-test wall-clock budget measures machine load. 120s is a
+// hang detector; no per-test budget below, since one would override it.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
-/**
- * Every grader-side module the orchestrator loads from its OWN dist. If any is
- * missing the CLI cannot even print a grid, so the whole suite depends on them.
- */
+/** Every grader module the orchestrator loads from its OWN dist. */
 const REQUIRED_DIST_MODULES = [
   COMPILED_PATHS,
   path.join(DESKTOP, 'dist/main/harness/eval/matrix.js'),
@@ -51,42 +42,28 @@ const REQUIRED_DIST_MODULES = [
 ];
 
 /**
- * Build dist/ when the tree has not been built.
- *
- * BUILD DEPENDENCY — and why this BUILDS instead of skipping.
- * Fix (review round 2, IMPORTANT 1): the grader-isolation assertions need the
- * COMPILED module (see that describe), and .github/workflows/desktop-ci.yml
- * runs `npm ci` (line 48) -> `npm test` (51) -> knip -> lint -> `npm run build`
- * (92, Linux only). `npm test` is bare `vitest` with no pretest hook and dist/
- * is gitignored, so dist/ NEVER exists when CI runs this file, and Windows
- * never builds at all. Skipping would mean the invariant that stops a
- * branch-vs-master eval from silently comparing two GRADERS as well as two
- * harnesses is checked on no platform, ever.
- *
- * Fix (Task 8 Step 0, 2026-08-12): this used to compile paths.ts ALONE, which
- * was faithful only while paths.ts was the orchestrator's single dist import.
- * The integration made it load matrix.js, cases/index.js and battery.js from
- * the same dist, and cases/index.js transitively pulls in run-case.ts and the
- * whole harness — not a single-file compile any more. So run the project's own
- * build instead of a hand-rolled tsc invocation, which also removes the risk of
- * this helper's flags drifting from what `npm run build:main` produces.
- * Measured at ~11s on a cold tree; an already-built tree pays nothing.
+ * Build dist/ when it is not built. CI runs tests before any build and Windows never builds, so skipping would
+ * leave grader isolation checked nowhere. Builds only what the CLI and worker import, from the project's
+ * tsconfig with `--noCheck` (type errors are verify.sh's job; output matches `build:main`), into a temp folder
+ * then renamed into dist/ so no one loads a half-written file.
  */
 function ensureBuiltGraders(): void {
   const missing = REQUIRED_DIST_MODULES.filter((file) => !fs.existsSync(file));
   if (missing.length === 0) return;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-dist-'));
   try {
-    execFileSync(process.execPath, [requireCjs.resolve('typescript/bin/tsc'), '-p', 'tsconfig.json'], {
-      cwd: DESKTOP,
-      stdio: 'pipe',
-    });
+    const tsconfig = path.join(tmp, 'tsconfig.json');
+    fs.writeFileSync(tsconfig, JSON.stringify({
+      extends: path.join(DESKTOP, 'tsconfig.json'),
+      files: graderEntrySources(),
+      include: [],
+    }));
+    execFileSync(process.execPath, [
+      requireCjs.resolve('typescript/bin/tsc'), '-p', tsconfig, '--noCheck', '--outDir', path.join(tmp, 'out'),
+    ], { cwd: DESKTOP, stdio: 'pipe' });
+    publishInto(path.join(tmp, 'out'), path.join(DESKTOP, 'dist'));
   } catch (err) {
-    // Fix (review round 3, MINOR 4): stdio 'pipe' means tsc's diagnostics land
-    // on err.stdout and execFileSync's own message is only
-    // "Command failed: .../tsc ...". Re-thrown WITH the real output attached —
-    // the workspace rule against replacing a real error with a summary of it
-    // applies to test harnesses too, and this is a hook a non-developer will
-    // hit on a fresh checkout.
+    // stdio 'pipe' puts tsc's diagnostics on err.stdout, so re-throw WITH them.
     const e = err as { message?: string; stdout?: Buffer | string; stderr?: Buffer | string };
     throw new Error([
       `Could not build dist/ for the harness-eval tests (they need ${missing.join(', ')}).`,
@@ -94,6 +71,8 @@ function ensureBuiltGraders(): void {
       String(e.stdout ?? '').trim(),
       String(e.stderr ?? '').trim(),
     ].filter(Boolean).join('\n'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
   }
   const stillMissing = REQUIRED_DIST_MODULES.filter((file) => !fs.existsSync(file));
   if (stillMissing.length) {
@@ -101,7 +80,49 @@ function ensureBuiltGraders(): void {
   }
 }
 
-// The build is a whole-project tsc, so give the hook room; the default 10s
+/** The source of every dist module the CLI and its worker import, read off
+ *  their own `main/harness/….js` strings — so a grader added to the CLI is
+ *  built here without anyone remembering to list it. */
+function graderEntrySources(): string[] {
+  const rels = new Set<string>();
+  for (const file of ['test-engine/harness-eval.mjs', 'test-engine/harness-eval-worker.mjs']) {
+    const text = fs.readFileSync(path.join(DESKTOP, file), 'utf8');
+    for (const m of text.matchAll(/main\/harness\/[\w/.-]+?\.js/g)) rels.add(m[0]);
+  }
+  const sources = [...rels].map((rel) => path.join(DESKTOP, 'src', rel.replace(/\.js$/, '.ts')));
+  const absent = sources.filter((s) => !fs.existsSync(s));
+  if (absent.length) throw new Error(`harness-eval names dist modules with no source: ${absent.join(', ')}`);
+  return sources;
+}
+
+/** Move a compiled tree into dist/, each changed file by one rename (never an
+ *  in-place write), identical files untouched. */
+function publishInto(from: string, to: string): void {
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    const src = path.join(from, entry.name);
+    const dest = path.join(to, entry.name);
+    if (entry.isDirectory()) {
+      fs.mkdirSync(dest, { recursive: true });
+      publishInto(src, dest);
+      continue;
+    }
+    const bytes = fs.readFileSync(src);
+    if (fs.existsSync(dest) && fs.readFileSync(dest).equals(bytes)) continue;
+    const staged = `${dest}.${process.pid}.tmp`;
+    fs.writeFileSync(staged, bytes);
+    try {
+      fs.renameSync(staged, dest);
+    } catch (err) {
+      // Windows refuses to rename over a file another process holds open; a copy
+      // there is what the old in-place build did anyway.
+      fs.rmSync(staged, { force: true });
+      if ((err as NodeJS.ErrnoException).code !== 'EPERM' && (err as NodeJS.ErrnoException).code !== 'EACCES') throw err;
+      fs.copyFileSync(src, dest);
+    }
+  }
+}
+
+// The build is a tsc run, so give the hook room; the default 10s
 // hook timeout would fail on a cold tree for no reason but the clock.
 const BUILD_TIMEOUT_MS = 300_000;
 
@@ -123,17 +144,8 @@ function runNode(source: string): { status: number | null; stdout: string; stder
 const q = (p: string) => JSON.stringify(p);
 
 /**
- * Asserts MODULE IDENTITY for every grader the orchestrator loads: the exact
- * function object `loadGraders()` hands back must be the one `require()`
- * produces from `<desktop>/dist`. Prints "grader identity OK" and exits 0, or
- * names every mismatched module and exits 1.
- *
- * WHY identity and not content (fix pass 1, 2026-08-12 review, IMPORTANT 1):
- * a cell's `dist` is ANOTHER CHECKOUT OF THIS SAME REPO. It has the same case
- * ids, the same matrix, the same roster file — so "the registry contains
- * harness-battery" and "the roster contains Claude Opus 5", which is what this
- * test used to assert, pass identically whichever root the graders came from.
- * The one thing that differs between two roots is the module OBJECT.
+ * Asserts MODULE IDENTITY for every grader: `loadGraders()` must hand back the very object `require()` gets
+ * from `<desktop>/dist`. Content proves nothing, since a cell's `dist` is another checkout of this same repo.
  */
 const GRADER_IDENTITY_PROBE = `
 import { createRequire } from 'module';
@@ -181,12 +193,7 @@ console.log('grader identity OK');
 `;
 
 describe('grader isolation', () => {
-  // WHY the COMPILED module and not just the TypeScript source: paths.ts
-  // resolves its answer from `__dirname`, so the source answers
-  // `<desktop>/src/...` under vitest and the compiled copy answers
-  // `<desktop>/dist` — only the latter is what production actually produces. A
-  // test that only imports the source cannot observe the value the orchestrator
-  // will use. The build-on-demand rationale lives on ensureBuiltGraders().
+  // WHY the COMPILED module: paths.ts answers from `__dirname`, so only the dist copy gives production's value.
   let compiled: { graderRoot: (c: { dist: string }) => string; harnessRoot: (c: { dist: string }) => string };
 
   beforeAll(() => {
@@ -209,45 +216,16 @@ describe('grader isolation', () => {
 
   it('ignores its argument entirely (two different dists, one answer)', () => {
     expect(compiled.graderRoot({ dist: '/a/dist' })).toBe(compiled.graderRoot({ dist: '/b/dist' }));
-    // The source module is held to the same invariant, so that a future edit to
-    // paths.ts fails here even before anything is rebuilt. (Its exact value
-    // differs from the compiled copy's — src/ vs dist/ — which is precisely why
-    // the assertions above have to run against the compiled module.)
+    // The source module keeps the same invariant, failing before any rebuild (its value differs: src/ vs
+    // dist/).
     expect(srcGraderRoot({ dist: '/a/dist' })).toBe(srcGraderRoot({ dist: '/b/dist' }));
     expect(srcHarnessRoot({ dist: '/a/dist' })).toBe('/a/dist');
   });
 
   it('loads the case registry and the matrix from its own dist, not a cell dist', async () => {
-    // Regression pin (Task 8 Step 0): the orchestrator imports matrix.js,
-    // cases/index.js and battery.js at run time. Every one of them must come
-    // from graderRoot() — a grader loaded from the cell's dist would make a
-    // branch-vs-master run compare two graders as well as two harnesses, which
-    // is a silently uninterpretable diff rather than a crash.
-    //
-    // Fix pass 1 (2026-08-12 review, IMPORTANT 1): this test used to assert
-    // CONTENT — that the registry answers "harness-battery" and the roster
-    // answers "Claude Opus 5". Those assertions could not fail for the reason
-    // they claimed: a cell's `dist` is ANOTHER CHECKOUT OF THIS SAME REPO, so
-    // it holds the same case ids, the same matrix and the same roster file, and
-    // every content-shaped assertion passes identically whichever root was
-    // used. What differs between the two roots is the module OBJECT, so that is
-    // what is asserted now. Node keys its module cache by resolved path and
-    // shares it between `require()` and `import()` of a CommonJS file, so a
-    // function loaded from any other root can never be `===` to this one.
-    // WHY the identity check runs in a SPAWNED plain-node process instead of
-    // here: vitest USED TO serve `harness-eval.mjs` through vite's module
-    // runner, so the dynamic `import()` inside it was intercepted and returned
-    // a DIFFERENT module instance than `createRequire()` does — measured, the
-    // in-process version of this assertion failed with "expected [Function
-    // validatePlan] to be [Function validatePlan] // Object.is equality" on a
-    // correct tree. Since 2026-08-16 vitest.config.ts externalizes
-    // test-engine/*.mjs (native Node load — the fix for the Windows file://
-    // import failure), which also makes the identities agree in-process; the
-    // spawned probe stays because it measures the CLI exactly as it ships.
-    // The CLI runs under plain node, where Node's module cache is keyed by
-    // resolved path and shared between require() and import() of a CommonJS
-    // file, so identity is exactly the right instrument — it just has to be
-    // measured in the environment the invariant lives in.
+    // Every grader must come from graderRoot(), or a branch-vs-master run compares two graders too. Node shares
+    // its module cache between require() and import() of CommonJS, so identity is the instrument. Spawned in
+    // plain node to measure the CLI as it ships.
     const { status, stdout, stderr } = runNode(GRADER_IDENTITY_PROBE);
     expect(`${stdout}${stderr}`.trim()).toContain('grader identity OK');
     expect(status).toBe(0);
@@ -264,19 +242,16 @@ describe('grader isolation', () => {
 // ---------------------------------------------------------------------------
 
 function writePlan(plan: unknown): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-plan-'));
+  const dir = tmpDir('harness-eval-plan-');
   const file = path.join(dir, 'plan.json');
   fs.writeFileSync(file, JSON.stringify(plan));
   return file;
 }
 
-/** Same as writePlan, but also seeds sibling files NEXT TO the plan (Task 8c).
- *  Instruction arm paths are resolved against the plan file's own directory, so
- *  a fixture that needs a real `instructions/*.md` has to put it there and
- *  nowhere else — which is also what makes the resolution testable: a loader
- *  that resolved against the cwd would find nothing at all. */
+/** writePlan plus sibling files NEXT TO the plan: instruction paths resolve against the plan's directory, not
+ *  the cwd. */
 function writePlanWithFiles(plan: unknown, files: Record<string, string>): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-plan-'));
+  const dir = tmpDir('harness-eval-plan-');
   for (const [rel, content] of Object.entries(files)) {
     const abs = path.join(dir, rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
@@ -287,11 +262,7 @@ function writePlanWithFiles(plan: unknown, files: Record<string, string>): strin
   return file;
 }
 
-// Fix (Task 8 Step 0): REAL ids. `validatePlan` cross-checks `cases` against
-// the case registry and `models` against the roster's labels, which is the
-// entire reason the orchestrator's own throwaway validator was deleted — so a
-// fixture plan full of invented ids ("case-a", "vendor/model-1") would now be
-// rejected before reaching the rule each test is actually about.
+// REAL ids: `validatePlan` cross-checks cases against the registry and models against roster labels.
 const BASE_PLAN = {
   name: 'unit-test-plan',
   cases: ['harness-battery'],
@@ -299,11 +270,7 @@ const BASE_PLAN = {
   models: ['Claude Opus 5'],
 };
 
-// Defect 1 fix: report.md/run-summary.json are now named after the plan (see
-// matrix.ts's planFilenameSlug), so the real CLI writes `report-<slug>.md` and
-// `run-summary-<slug>.json` instead of the bare names. Every real-CLI test
-// below builds its plan from BASE_PLAN and none of them overrides `name`, so
-// the slug is this one constant string throughout the whole file.
+// Report and summary files are named after the plan (planFilenameSlug); every CLI test uses BASE_PLAN's name.
 const REPORT_FILENAME = 'report-unit-test-plan.md';
 const SUMMARY_FILENAME = 'run-summary-unit-test-plan.json';
 
@@ -312,17 +279,8 @@ describe('plan validation goes through matrix.ts validatePlan', () => {
 
   it('rejects a case id that is not in the registry — which the deleted local validator never did', async () => {
     const { readPlanFile } = await import('../test-engine/harness-eval.mjs');
-    // The reason Step 0 exists at all: two validators had merged cleanly and the
-    // orchestrator's own one never looked at case ids or roster labels, so a
-    // plan naming a case that does not exist expanded happily and would have
-    // been billed as a real matrix.
-    // The known-ids list is alphabetical, so this matches harness-battery
-    // ANYWHERE in it rather than pinning it to first place — the assertion is
-    // "the bad id is named and the valid set is printed", which is what the
-    // deleted local validator failed to do. Pinning the position instead made
-    // this test fail the moment a case sorting before "harness-battery" was
-    // registered, which is a fact about the alphabet, not about validation.
-    // Same shape the roster-label assertion below already used (`.*Claude Opus 5`).
+    // A plan naming an unknown case must be refused with the valid set printed, not billed. Matched anywhere in
+    // the list, so a new case sorting earlier does not break it.
     await expect(readPlanFile(writePlan({ ...BASE_PLAN, cases: ['confgi-investigation'] })))
       .rejects.toThrow(/Unknown case id "confgi-investigation"\. Known case ids: .*harness-battery/);
   });
@@ -345,19 +303,13 @@ describe('plan validation goes through matrix.ts validatePlan', () => {
       ...BASE_PLAN,
       builds: [{ id: 'current', dist: '/a/dist' }, { id: 'master' }],
     });
-    // Regression pin: this plan used to expand and exit 0, with the "master"
-    // arm silently running this checkout's own build.
+    // Otherwise the "master" arm silently runs this checkout's build.
     await expect(readPlanFile(file)).rejects.toThrow(/Build arm "master" has an invalid "dist"/);
   });
 
   it('accepts build arms that all name a dist', async () => {
     const { readPlanFile, expandPlanFile } = await import('../test-engine/harness-eval.mjs');
-    // path.resolve, not the literal '/a/dist': the invariant is "a fully
-    // absolute dist passes through untouched", and on Windows '/a/dist' is
-    // only drive-RELATIVE, so the orchestrator (correctly) fills in the plan
-    // file's drive and the literal came back as 'C:\a\dist' — the one red
-    // test left on Windows CI (2026-08-16). resolve() yields '/a/dist' on
-    // POSIX and 'D:\a\dist' on Windows: absolute on both, unchanged on both.
+    // path.resolve, not a literal: '/a/dist' is only drive-relative on Windows.
     const A = path.resolve('/a/dist');
     const B = path.resolve('/b/dist');
     const file = writePlan({
@@ -369,11 +321,8 @@ describe('plan validation goes through matrix.ts validatePlan', () => {
   });
 
   it('resolves a relative build dist against the plan file, not the cwd', async () => {
-    // Fix (Task 8 Step 0): matrix.ts is a pure module, so its default build arm
-    // is the RELATIVE `dist: '.'`. A relative dist reaching the worker resolves
-    // against whatever cwd that worker inherits, i.e. "which harness am I
-    // testing" would depend on where you were standing when you typed the
-    // command. Resolution happens once, in the orchestrator, against the plan.
+    // A relative dist would resolve against the worker's cwd, so the orchestrator resolves it once, against the
+    // plan.
     const { readPlanFile, expandPlanFile } = await import('../test-engine/harness-eval.mjs');
     const file = writePlan({ ...BASE_PLAN, builds: [{ id: 'master', dist: 'sibling/dist' }] });
     const cells = await expandPlanFile(await readPlanFile(file));
@@ -395,29 +344,19 @@ describe('plan validation goes through matrix.ts validatePlan', () => {
 
   it('rejects an instruction arm that omits "file", naming the arm', async () => {
     const { readPlanFile } = await import('../test-engine/harness-eval.mjs');
-    // Regression pin (review round 3, IMPORTANT 2): `[{id:'baseline'},{id:'terse'}]`
-    // — one forgotten key — used to expand into two arms that were byte-identical
-    // to a legitimate baseline. Both downstream guards stay silent for it (there
-    // is no unresolved file to complain about), so N paid runs of ONE task got
-    // reported as an instructions comparison.
+    // An arm that forgot `file` would be identical to a baseline and billed as a comparison.
     const file = writePlan({
       ...BASE_PLAN,
       instructions: [{ id: 'baseline', file: null }, { id: 'terse' }],
     });
     await expect(readPlanFile(file)).rejects.toThrow(/Instruction arm "terse" has no "file" key/);
-    // Fix pass 1 (2026-08-12 review, MINOR 1): the REASON is the part a
-    // non-developer needs, and it was lost when this rule moved into matrix.ts.
-    // Pinned so a future message rewrite cannot quietly drop it again.
+    // The REASON is what a non-developer needs.
     await expect(readPlanFile(file)).rejects.toThrow(/cannot be told apart from a deliberate null baseline/);
   });
 
   it('rejects a plan where EVERY arm forgot "file", not just one of them', async () => {
     const { readPlanFile } = await import('../test-engine/harness-eval.mjs');
-    // Fix pass 1 (2026-08-12 review, MINOR 1): the original scenario. When the
-    // test above was repointed at matrix.ts's validator its fixture gained an
-    // explicit `file: null` on the first arm, so "the author never learned the
-    // key exists" — the case where NO arm has it, and the whole instructions
-    // axis is therefore one task repeated — stopped being exercised at all.
+    // No arm has the key: the whole instructions axis would be one task repeated.
     const file = writePlan({
       ...BASE_PLAN,
       instructions: [{ id: 'baseline' }, { id: 'terse' }],
@@ -427,10 +366,7 @@ describe('plan validation goes through matrix.ts validatePlan', () => {
 
   it('rejects an instruction arm whose "file" is neither a path nor null', async () => {
     const { readPlanFile } = await import('../test-engine/harness-eval.mjs');
-    // '' would be carried as a falsy instructionsFile, i.e. treated downstream
-    // as "baseline, nothing to resolve" — the same silent collapse by another
-    // route. matrix.ts's validator accepted '' until Step 0 carried this rule
-    // over from the deleted local one (`typeof '' === 'string'` passed).
+    // '' would be carried as a falsy instructionsFile, collapsing into the baseline.
     const file = writePlan({
       ...BASE_PLAN,
       instructions: [{ id: 'baseline', file: null }, { id: 'terse', file: '' }],
@@ -452,10 +388,7 @@ describe('plan validation goes through matrix.ts validatePlan', () => {
 
   it('rejects a non-string entry in cases or models', async () => {
     const { readPlanFile } = await import('../test-engine/harness-eval.mjs');
-    // Regression pin (review round 3, MINOR 5): only array-non-emptiness was
-    // checked, so `cases: [null]` produced a cell id reading "null|baseline|...".
-    // validatePlan catches the same class through membership: a non-string can
-    // never be a known case id or roster label.
+    // `cases: [null]` must be caught by membership, not only non-emptiness.
     await expect(readPlanFile(writePlan({ ...BASE_PLAN, cases: [null] })))
       .rejects.toThrow(/Unknown case id null/);
     await expect(readPlanFile(writePlan({ ...BASE_PLAN, models: ['Claude Opus 5', 7] })))
@@ -491,9 +424,7 @@ describe('CLI flag parsing', () => {
   });
 
   it('rejects a flag given no value instead of eating the next flag', () => {
-    // Regression pin (review round 2, MINOR 2): `--plan --dry-run` used to set
-    // planPath = "--dry-run" and fail with `could not read plan "--dry-run"`,
-    // naming a flag as if it were a filename the user had typed.
+    // `--plan --dry-run` must not take "--dry-run" as the plan path.
     const { status, stderr } = run(['--plan', '--dry-run']);
     expect(status).toBe(2);
     expect(stderr).toContain('--plan needs a value, but the next argument is the flag "--dry-run"');
@@ -507,14 +438,7 @@ describe('CLI flag parsing', () => {
   });
 
   it('does not advertise models a --only run will not touch', () => {
-    // Regression pin (review round 3, MINOR 6): printGrid read its axis lines
-    // off the PLAN while main() filtered the CELLS, so a one-cell run printed
-    // "Models: m1, m2" above a single row.
-    //
-    // The discriminating axis is MODELS rather than cases (Task 8 Step 0):
-    // validatePlan now requires every case id to be in the registry, and the
-    // registry currently holds exactly one case, so a two-case plan is no
-    // longer constructible. Two roster labels are.
+    // The grid's axis lines must reflect the FILTERED cells. MODELS is the axis: the registry has one case.
     const file = writePlan({ ...BASE_PLAN, models: ['Claude Opus 5', 'Grok 4.5'] });
     const out = execFileSync(
       process.execPath,
@@ -566,10 +490,7 @@ describe('every path derived from a cell goes through cellFilename', () => {
   });
 
   it('is the path the CLI actually prints, not just an unused helper', () => {
-    // WHY this one exists on top of the unit test above: a helper nothing calls
-    // proves nothing about the orchestrator. This asserts the example filename
-    // in the CLI's own output — the end-to-end route from plan file, through
-    // matrix.js's expandPlan, to a filesystem name.
+    // Asserts the filename in the CLI's own output: a helper nothing calls proves nothing.
     const file = writePlan({ ...BASE_PLAN, models: ['Claude Opus 5'] });
     const out = execFileSync(process.execPath, [CLI, '--plan', file, '--dry-run'], { encoding: 'utf8' });
     const line = out.split('\n').find((l) => l.trim().startsWith('e.g. '));
@@ -581,10 +502,7 @@ describe('every path derived from a cell goes through cellFilename', () => {
 });
 
 describe('runCell refuses to run a cell it cannot run honestly', () => {
-  // runCell() imports its graders from dist/ before it spawns, so this suite
-  // has the same build dependency the grader-isolation one declares. It used to
-  // have it silently: on an unbuilt tree it only passed because the FIRST
-  // describe's hook had already compiled the file. See ensureBuiltGraders().
+  // runCell() imports graders from dist/ before spawning, so this suite has the same build dependency.
   beforeAll(ensureBuiltGraders, BUILD_TIMEOUT_MS);
 
   // A real case id and a real roster label (Task 8 Step 0): runCell now looks
@@ -603,14 +521,8 @@ describe('runCell refuses to run a cell it cannot run honestly', () => {
 
   it('throws when the cell names a case that is not in the registry', async () => {
     const { runCell } = await import('../test-engine/harness-eval.mjs');
-    // Regression pin, rewired: the case body used to be a caller-supplied
-    // argument and an absent one made runCase() fall back to the harness-review
-    // battery, so every cell in the matrix ran the same task under a different
-    // label. The body now comes from the registry, so the hole closes one level
-    // up — an unknown caseId cannot produce a body at all, and says so by name.
-    // `.*harness-battery` for the same alphabetical reason as the plan-validation
-    // test above: the assertion is that the unknown id is named and the valid set
-    // is printed with it, not that harness-battery happens to sort first.
+    // The case body comes from the registry, so an unknown caseId must be refused by name, not run some default
+    // task.
     await expect(runCell({ ...cell, caseId: 'nope' }, { apiKey: 'sk-fake' }))
       .rejects.toThrow(/Unknown case "nope"\. Known cases: .*harness-battery/);
   });
@@ -623,38 +535,22 @@ describe('runCell refuses to run a cell it cannot run honestly', () => {
 
   it.each(['.', 'dist', './dist', '../other/dist'])('refuses a RELATIVE dist (%s) before spawning anything', async (dist) => {
     const { runCell } = await import('../test-engine/harness-eval.mjs');
-    // Fix pass 1 (2026-08-12 review, IMPORTANT 2): the money-boundary guard
-    // rejected only a FALSY dist, and the value that actually reached here was
-    // `'.'` — matrix.ts's old default build arm, which is truthy. So a relative
-    // dist sailed through to a paid spawn and the worker resolved the harness
-    // under test against whatever cwd it inherited: the run would silently test
-    // whichever build the cwd pointed at while the report named build
-    // "current".
-    //
-    // WHY `rejects` is itself the proof that nothing was spawned: every path
-    // that reaches the child process RESOLVES with a result object (see the
-    // worker-stderr suite below, where a bad dist comes back as
-    // `result.error`). Only the pre-flight guards reject.
+    // A relative dist is truthy, so a falsy check would let it through to a paid spawn resolved against the
+    // cwd. `rejects` proves nothing spawned: every path that reaches the child RESOLVES with a result.
     await expect(runCell({ ...cell, dist }, { apiKey: 'sk-fake' }))
       .rejects.toThrow(/has a RELATIVE "dist"/);
   });
 
   it('throws when the cell names a model that is not a roster label', async () => {
     const { runCell } = await import('../test-engine/harness-eval.mjs');
-    // A plan's `models` are roster LABELS; OpenRouter needs the model ID. This
-    // orchestrator used to send `cell.model` straight through as `modelId`, so
-    // after the switch to a label-validated plan the provider would have
-    // rejected "Claude Opus 5" as unknown — AFTER the fixture was seeded.
+    // Plan `models` are roster LABELS; OpenRouter needs the model ID.
     await expect(runCell({ ...cell, model: 'Claude Opus 9' }, { apiKey: 'sk-fake' }))
       .rejects.toThrow(/names model "Claude Opus 9", which is not a label in .*review-roster\.json/);
   });
 
   it('throws when an instruction arm names a file nobody resolved, naming the arm', async () => {
     const { runCell } = await import('../test-engine/harness-eval.mjs');
-    // Regression pin (review round 2): the case axis was guarded and the
-    // instructions axis was not, so two arms produced byte-identical configs
-    // differing only in the cell id — N paid runs of one task, reported as a
-    // matrix.
+    // The instructions axis is guarded like the case axis, or arms are identical and billed as a matrix.
     await expect(runCell(
       { ...cell, instructionsId: 'terse', instructionsFile: 'instructions/terse.md' },
       { apiKey: 'sk-fake' },
@@ -663,32 +559,9 @@ describe('runCell refuses to run a cell it cannot run honestly', () => {
 
   it('does not throw for the baseline arm, and delivers the config over stdin', async () => {
     const { runCell } = await import('../test-engine/harness-eval.mjs');
-    // Two things at once, and the SECOND one is why this assertion is worded
-    // the way it is.
-    //
-    // 1. `file: null` has nothing to resolve, so it must NOT be blocked — the
-    //    guard has to be about an unread file, not about instructions being
-    //    absent. It still fails, but on the worker side, which proves it got
-    //    past the pre-flight checks rather than being refused by them.
-    //
-    // 2. Fix (review round 3, IMPORTANT 1): this is the ONLY regression pin on
-    //    the stdin config channel (the detector that verified that fix was a
-    //    throwaway script, deliberately kept out of the repo). It used to assert
-    //    `result.error === 'worker exited 1 (see its stderr above)'` — and exit
-    //    1 is what the worker returns for EVERY guard path, including "stdin
-    //    closed without a config". So deleting `child.stdin.end(config)` would
-    //    have left this test green while the channel was dead. Measured: with
-    //    the payload dropped the worker said "stdin closed without a config"
-    //    and the old assertion still passed.
-    //
-    //    "could not load the harness under test from /a/dist" is a message ONLY
-    //    a DELIVERED config can produce: the worker reaches the dist import only
-    //    after reading stdin to EOF, parsing the JSON, and passing every
-    //    required-field check — and the path it names is one that exists
-    //    nowhere but inside the config this call wrote. (runCell pipes and
-    //    captures the worker's stderr now; with stdio[2]: 'inherit' the caller
-    //    could not see WHICH error occurred, which is what made the weak
-    //    assertion the only one available.)
+    // 1. `file: null` must NOT be blocked: the guard is about an unread file. It fails on the worker side.
+    // 2. The ONLY pin on the stdin config channel: exit 1 alone also covers "stdin closed without a config",
+    //    while "could not load the harness under test from /a/dist" needs a DELIVERED config.
     const result = await runCell({ ...cell, instructionsFile: null }, { apiKey: 'sk-fake' });
     expect(result.error).toContain('could not load the harness under test from "/a/dist"');
     // The non-delivery messages, named explicitly so this test fails loudly
@@ -727,10 +600,7 @@ describe('loadInstructionTexts — the instructions axis actually reads its file
 
   it('reads each arm\'s file relative to the PLAN FILE, not the cwd', async () => {
     const { readPlanFile, loadInstructionTexts } = await import('../test-engine/harness-eval.mjs');
-    // The file exists ONLY beside the plan, in a temp dir that has nothing to do
-    // with the working directory vitest runs in. If resolution were cwd-relative
-    // this call would fail with ENOENT instead of returning the text — which is
-    // the whole discrimination: same base as readPlanFile uses for build.dist.
+    // The file exists ONLY beside the plan, so cwd-relative resolution would fail.
     const planFile = writePlanWithFiles(
       twoArms('instructions/draft.md'),
       { 'instructions/draft.md': '# Draft rules\n\nAlways say banana.\n' },
@@ -773,10 +643,7 @@ describe('loadInstructionTexts — the instructions axis actually reads its file
 
   it('rejects two arms whose files hold the SAME text — that is one arm run twice', async () => {
     const { readPlanFile, loadInstructionTexts } = await import('../test-engine/harness-eval.mjs');
-    // validatePlan cannot catch this: it sees two different PATHS and has no
-    // filesystem. Duplicating a file and forgetting to edit the copy is the
-    // ordinary way this happens, and it bills a full matrix for a comparison
-    // between identical arms.
+    // validatePlan sees only paths; a copied, unedited file would bill a matrix of identical arms.
     const body = '# Rules\n\nBe terse.\n';
     const planFile = writePlanWithFiles({
       ...BASE_PLAN,
@@ -802,12 +669,7 @@ describe('loadInstructionTexts — the instructions axis actually reads its file
 
   it('rejects an arm whose file is empty or whitespace-only — the same condition as the null baseline', async () => {
     const { readPlanFile, loadInstructionTexts } = await import('../test-engine/harness-eval.mjs');
-    // THE null-VS-EMPTY CASE. `baseline` has no instructions; `draft` names a
-    // file that contains none. Those are the same condition wearing two names,
-    // and paying to compare them is the exact failure this tool exists to
-    // prevent — but neither validatePlan (which sees a path, not its contents)
-    // nor runCell (whose message would blame "no text supplied", which is not
-    // what went wrong) can say so.
+    // An empty instructions file is the baseline under another name; only the loader can see that.
     const planFile = writePlanWithFiles(twoArms('draft.md'), { 'draft.md': '\n \t\n' });
     const plan = await readPlanFile(planFile);
     expect(() => loadInstructionTexts(plan, planFile))
@@ -835,19 +697,9 @@ describe('loadInstructionTexts — the instructions axis actually reads its file
 describe('two instruction arms produce two different CLAUDE.md bodies reaching the session', () => {
   beforeAll(ensureBuiltGraders, BUILD_TIMEOUT_MS);
 
-  // WHY this test and not the shape guard that already exists: the Task 7 guard
-  // proves an arm DECLARED a file. This one follows the whole chain the tool is
-  // built on — plan file on disk → loadInstructionTexts → runCase's
-  // `instructions` option → a real CLAUDE.md in the disposable fixture →
-  // assembleSystemPrompt's <project-instructions> block → the system prompt the
-  // model is actually handed (captured by capturingFactory, which keeps its
-  // doStream argument because the system prompt never reaches the model
-  // FACTORY). If the loader returned one text for both arms, or null for both,
-  // the two captured prompts would be identical and this fails.
-  //
-  // The one hop it does not cover is runCell's subprocess. That is covered
-  // end-to-end through the real CLI further down ("both arms reach the worker
-  // with their OWN text"), which reads the two per-cell result files off disk.
+  // Follows the whole chain: plan file → loadInstructionTexts → runCase `instructions` → CLAUDE.md in the
+  // fixture → the system prompt the model is handed (capturingFactory). runCell's subprocess hop is covered
+  // through the real CLI below.
   it('carries each arm\'s own file into its own project-instructions block', async () => {
     const { readPlanFile, loadInstructionTexts } = await import('../test-engine/harness-eval.mjs');
     const planFile = writePlanWithFiles({
@@ -885,13 +737,8 @@ describe('two instruction arms produce two different CLAUDE.md bodies reaching t
 describe('worker stderr is redacted before it can reach a transcript', () => {
   beforeAll(ensureBuiltGraders, BUILD_TIMEOUT_MS);
 
-  // Regression pin (review round 4): runCell captures the worker's stderr tail
-  // verbatim into `result.error`, and `result` is what the caller writes to disk
-  // as a transcript. That is a FOURTH channel in this branch's long-running
-  // credential-leak story (argv, then the environment, then /proc/environ one
-  // process up). No current failure path prints the key, so this guards the
-  // future: an uncaught throw or a provider-SDK warning would otherwise be filed
-  // verbatim.
+  // runCell saves the worker's stderr tail into `result.error`, which is written to disk: a fourth channel for
+  // the key to leak through.
   it('replaces every occurrence of the key, anywhere in the text', async () => {
     const { redactKey } = await import('../test-engine/harness-eval.mjs');
     const key = 'sk-or-v1-CANARY';
@@ -901,16 +748,8 @@ describe('worker stderr is redacted before it can reach a transcript', () => {
   });
 
   it('scrubs a real worker run, not just the helper in isolation', async () => {
-    // WHY this one exists on top of the unit tests above: those pin redactKey
-    // itself, and a first draft of them passed with the call site DELETED —
-    // exactly the tautological-test shape this branch's reviews have caught
-    // twice. This exercises the wiring instead.
-    //
-    // The trick is getting the key into real worker stderr without any code
-    // that prints it: the worker's dist-load failure interpolates the `dist`
-    // path it was given, so a path CONTAINING the canary makes the worker emit
-    // the canary in its own words, through the same stderr -> result.error ->
-    // transcript route a provider-SDK warning would take.
+    // Tests the wiring, not just redactKey: the worker's dist-load failure prints the `dist` path, so a path
+    // containing the canary makes it emit the key through stderr → result.error.
     const { runCell } = await import('../test-engine/harness-eval.mjs');
     const key = 'sk-or-v1-CANARY-IN-A-PATH';
     const result = await runCell(
@@ -951,10 +790,8 @@ describe('worker stderr is redacted before it can reach a transcript', () => {
 describe('the worker environment is an allowlist, not the operator shell', () => {
   it('drops unrelated credentials and keeps what the harness needs', async () => {
     const { workerEnv } = await import('../test-engine/harness-eval.mjs');
-    // Regression pin (review round 2, MINOR 1): the worker used to get
-    // `{ ...process.env }`, and the model's Bash tool spawns ITS children from
-    // that same env — so every secret in the operator's shell reached a tool
-    // subprocess and, via run.events, a saved transcript on disk.
+    // The worker must not get `{ ...process.env }`: the model's Bash children inherit it, and their output is
+    // saved.
     const saved = { ...process.env };
     try {
       process.env.ANTHROPIC_API_KEY = 'canary-anthropic';
@@ -993,15 +830,14 @@ describe('the worker refuses a config on argv', () => {
 });
 
 // ===========================================================================
-// Task 8 — the credential channel, the estimate gate, the spend cap, and the
-// per-cell timeout.
+// The credential channel, estimate gate, spend cap and per-cell timeout.
 // ===========================================================================
 
 describe('the credential never arrives in an environment variable', () => {
   beforeAll(ensureBuiltGraders, BUILD_TIMEOUT_MS);
 
   function keyFileWith(contents: string): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-key-'));
+    const dir = tmpDir('harness-eval-key-');
     const file = path.join(dir, 'key');
     fs.writeFileSync(file, contents, { mode: 0o600 });
     return file;
@@ -1009,11 +845,8 @@ describe('the credential never arrives in an environment variable', () => {
 
   it('refuses to run when OPENROUTER_API_KEY is in the environment, and says why', async () => {
     const { loadApiKey } = await import('../test-engine/harness-eval.mjs');
-    // The mechanism, in one assertion: `delete process.env.X` is unsetenv, which
-    // edits the in-heap array and never rewrites /proc/<pid>/environ. By the time
-    // this process is running, an inherited key has ALREADY leaked to every
-    // descendant — including the Bash tool the model under test drives. There is
-    // no fix at this point, so the only honest response is to refuse.
+    // `delete process.env.X` never rewrites /proc/<pid>/environ, so an inherited key has already leaked to
+    // descendants: the only honest response is to refuse.
     expect(() => loadApiKey({ env: { OPENROUTER_API_KEY: 'sk-or-v1-CANARY' } }))
       .toThrow(/refusing to run/);
     expect(() => loadApiKey({ env: { OPENROUTER_API_KEY: 'sk-or-v1-CANARY' } }))
@@ -1118,10 +951,8 @@ describe('the credential never arrives in an environment variable', () => {
   });
 });
 
-// WHY: runMatrix is untyped JS, so TypeScript infers `onResult` as REQUIRED and
-// its result lists as unknown[] — but the code guards it with `if (onResult)`, and
-// the spend-cap tests below deliberately omit it. This loose wrapper keeps the
-// calls unchanged while stating that.
+// WHY: runMatrix is untyped JS, so TypeScript infers `onResult` as required; this loose wrapper lets the tests
+// omit it.
 type LooseMatrixResult = { results: Array<{ cellId: string }>; skipped: Array<{ id: string }>; stopReason?: string };
 async function loadRunMatrix(): Promise<(cells: unknown[], opts: Record<string, unknown>) => Promise<LooseMatrixResult>> {
   const { runMatrix } = await import('../test-engine/harness-eval.mjs');
@@ -1230,10 +1061,8 @@ describe('the spend cap', () => {
   });
 
   it('turns a runOne THROW into a stopReason instead of losing the whole matrix', async () => {
-    // Fix pass 1 (2026-08-12 review, CRITICAL). runCell throws — rather than
-    // resolving with an `error` field — for four per-cell conditions, all of them
-    // reachable on cell N after cells 1..N-1 have been billed. That rejection used
-    // to escape runMatrix, taking `results` and `skipped` with it.
+    // runCell THROWS for some per-cell conditions, possibly after earlier cells were billed; runMatrix must
+    // keep their results.
     const runMatrix = await loadRunMatrix();
     const ran: string[] = [];
     const out = await runMatrix(cells, {
@@ -1314,20 +1143,9 @@ describe('the spend cap', () => {
 });
 
 /**
- * END-TO-END THROUGH THE REAL CLI, with only `fetch` faked.
- *
- * WHY this block exists (fix pass 1, 2026-08-12 review, CRITICAL + IMPORTANT 3).
- * Every test above injects `runOne` / `readUsage` / `maxSpendUsd` straight into
- * `runMatrix`, so all of them keep passing if the CLI stops passing `maxSpendUsd`
- * at all — the cap would be inert in the shipped tool and nothing would notice.
- * That is the same shape as the three credential rounds that were each certified
- * one level below the behaviour they claimed to guard. These spawn the real
- * `harness-eval.mjs`, with a real plan, a real worker subprocess, and a real
- * `run-summary.json` on disk.
- *
- * NOTHING IS SPENT AND NO KEY IS USED: `--import` preloads a stub that replaces
- * `globalThis.fetch`, and the build arm points at a fake dist whose `runCase`
- * returns immediately without touching a network or a model.
+ * END-TO-END THROUGH THE REAL CLI, with only `fetch` faked: injected-`runOne` tests would pass even if the CLI
+ * stopped passing `maxSpendUsd`. Real plan, worker subprocess and run-summary.json.
+ * NOTHING IS SPENT: `--import` preloads a fetch stub and the build arm is a fake dist.
  */
 describe('the real CLI, end to end (fetch faked, no key, no spend)', () => {
   beforeAll(ensureBuiltGraders, BUILD_TIMEOUT_MS);
@@ -1336,7 +1154,7 @@ describe('the real CLI, end to end (fetch faked, no key, no spend)', () => {
    *  run-case.js / openrouter-factory.js from the CELL's dist, so this is a
    *  complete stand-in for a paid model run. */
   function fastDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-fast-'));
+    const root = tmpDir('harness-eval-fast-');
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
     fs.mkdirSync(dir, { recursive: true });
@@ -1351,13 +1169,9 @@ describe('the real CLI, end to end (fetch faked, no key, no spend)', () => {
     return root;
   }
 
-  /** Like fastDist(), but the fake runCase ECHOES the `instructions` it was
-   *  handed back out through the result. That is the only observable end of the
-   *  orchestrator→worker hop that does not cost money: the real runCase would
-   *  write this exact string into the fixture as CLAUDE.md (see the
-   *  project-instructions suite above, which pins the rest of the chain). */
+  /** fastDist() whose runCase ECHOES `instructions`, the only free view of the orchestrator→worker hop. */
   function echoingDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-echo-'));
+    const root = tmpDir('harness-eval-echo-');
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
     fs.mkdirSync(dir, { recursive: true });
@@ -1373,15 +1187,10 @@ describe('the real CLI, end to end (fetch faked, no key, no spend)', () => {
     return root;
   }
 
-  /** A preload module that replaces `fetch`. `usage` is the sequence
-   *  GET /api/v1/key hands back, one per call; a `null` entry answers with a
-   *  non-numeric `data.usage` (a changed API shape), which fetchKeyUsage
-   *  refuses to read as "$0 spent". The catalog defaults to empty, so every
-   *  model comes back `unpriced` (which also pins the null-estimate branch);
-   *  `catalog` seeds real `/api/v1/models` rows for the tests that need a
-   *  PRICED model — the judge disclosure quotes the judge's own rate. */
+  /** A preload module replacing `fetch`. `usage` answers GET /api/v1/key per call; `null` is a non-numeric
+   *  usage, which must not read as "$0 spent". `catalog` seeds priced models. */
   function fetchStub(usage: (number | null)[], catalog: unknown[] = []): string {
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-stub-')), 'stub.mjs');
+    const file = path.join(tmpDir('harness-eval-stub-'), 'stub.mjs');
     fs.writeFileSync(file, `
 const usage = ${JSON.stringify(usage)};
 const catalog = ${JSON.stringify(catalog)};
@@ -1404,19 +1213,14 @@ globalThis.fetch = async (url) => {
   /** A key file holding an obvious canary. It is never sent anywhere — `fetch`
    *  is stubbed and the fake dist's runCase ignores its model factory. */
   function canaryKeyFile(): string {
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-key-')), 'key');
+    const file = path.join(tmpDir('harness-eval-key-'), 'key');
     fs.writeFileSync(file, 'sk-or-v1-CANARY-NEVER-SENT');
     fs.chmodSync(file, 0o600); // keeps the group-readable warning out of stderr
     return file;
   }
 
-  // Every CLI invocation in this file writes its results HERE, not into the
-  // developer's real workspace. Before the YOUCODED_EVAL_RUNS_DIR override
-  // existed, resolveRunsDir walked up to youcoded-dev and wrote into
-  // docs/active/investigations/harness-eval-runs/<date>/ for real — see that
-  // function's comment for what that cost. One directory for the whole file is
-  // enough: it is unique per process, so concurrent suites cannot meet in it.
-  const RUNS_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-runs-'));
+  // CLI results go HERE (YOUCODED_EVAL_RUNS_DIR), not into the developer's real workspace.
+  const RUNS_ROOT = tmpDir('harness-eval-runs-');
 
   function runCliStubbed(stub: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
     const env: NodeJS.ProcessEnv = { ...process.env, YOUCODED_EVAL_RUNS_DIR: RUNS_ROOT };
@@ -1435,31 +1239,8 @@ globalThis.fetch = async (url) => {
   }
 
   /**
-   * The CLI writes into the workspace's `docs/active/investigations/...` by
-   * design (resolveRunsDir), which is a REAL directory on a developer's machine
-   * — so remember what was there and put it back. Anything the run created is
-   * removed; anything that was already there is restored to what it was,
-   * content and all.
-   *
-   * WHY content, not just presence (Defect 3, found by the coordinator running
-   * this suite against the real workspace): `report.md` and `run-summary.json`
-   * used to have no plan identifier, so a bare-bones "remove anything new"
-   * guard was wrong by construction the moment the CLI under test wrote into
-   * an entry that ALREADY EXISTED — it deleted only additions, so an in-place
-   * overwrite of a real, committed experiment report sailed through
-   * untouched. Defect 1's per-plan filenames make an accidental name collision
-   * far less likely going forward, but this guard's whole job is protecting a
-   * developer's real data from this test suite, so it has to hold even if a
-   * future plan happens to share a name with a real one — the directory is
-   * restored to its true prior state, not to "whatever names existed before".
-   *
-   * Snapshotting is eager (read now, not lazily) and shallow (top-level FILES
-   * only, no recursion into subdirectories): every entry this directory has
-   * ever held — report*.md, run-summary*.json, and per-cell
-   * *.json/*.grades.json — is a flat file directly inside it, never a nested
-   * tree, so there is nothing to recurse into. That keeps this cheap even
-   * though individual transcripts can run several hundred KB: it is at most
-   * one read per pre-existing file, once, before the run starts.
+   * Guards a REAL directory the CLI can write into: snapshots top-level files' CONTENT, not just names (an
+   * in-place overwrite adds nothing), and restores afterwards. The directory is flat.
    */
   function runsDirGuard(dir: string): { restore: () => void; createdEntries: () => string[] } {
     const existed = fs.existsSync(dir);
@@ -1475,20 +1256,9 @@ globalThis.fetch = async (url) => {
     // the tests leave an empty directory behind in the workspace every time.
     const parent = path.dirname(dir);
     const parentExisted = fs.existsSync(parent);
-    // Every test in this file that needs to know "what did THIS run write"
-    // must go through this instead of `fs.readdirSync(dir)` directly — a raw
-    // listing includes whatever the developer's real workspace already had in
-    // it (see Defect 2: two tests hit exactly this before they were fixed).
+    // What did THIS run write: a raw listing includes the developer's existing files.
     const createdEntries = (): string[] => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((e) => !before.has(e)) : []);
-    // Writes `name` back to its snapshotted bytes ONLY if it is currently
-    // missing or different. Measured while building this fix: writing back
-    // unconditionally put the right BYTES back but still bumped mtime/ctime on
-    // every pre-existing file on every guarded run, including the ~40+ real,
-    // untouched multi-hundred-KB transcripts already in a developer's real
-    // `harness-eval-runs` directory — needless I/O and a false "recently
-    // modified" signal on files this run never went near. A real file this
-    // test suite corrupted through repeated dry-fire cycles, caught and
-    // described in the final report rather than silently re-corrupted further.
+    // Write only if missing or different, or untouched files get a new mtime on every run.
     const restoreFile = (name: string, content: Buffer) => {
       const full = path.join(dir, name);
       const current = fs.existsSync(full) && fs.statSync(full).isFile() ? fs.readFileSync(full) : null;
@@ -1500,18 +1270,13 @@ globalThis.fetch = async (url) => {
           for (const entry of fs.readdirSync(dir)) {
             if (!before.has(entry)) fs.rmSync(path.join(dir, entry), { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
           }
-          // Put back every pre-existing file's ORIGINAL bytes. A file the run
-          // never touched round-trips to itself and restoreFile skips the
-          // write entirely in that case (see its own comment for why that
-          // matters, not just why it's allowed).
+          // Put back every pre-existing file's original bytes.
           for (const [name, content] of beforeContent) restoreFile(name, content);
         } else {
           fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
         }
       } else if (existed) {
-        // The run deleted the directory outright. Recreate it and restore
-        // every pre-existing file, not just leave an empty directory where a
-        // developer's real data used to be.
+        // The run deleted the directory: recreate it and restore the files.
         fs.mkdirSync(dir, { recursive: true });
         for (const [name, content] of beforeContent) restoreFile(name, content);
       }
@@ -1532,32 +1297,10 @@ globalThis.fetch = async (url) => {
   }
 
   it('a MID-MATRIX stop still writes the summary, names the cells that never ran, and never claims nothing was spent', () => {
-    // THE REPRODUCTION, as the review described it: a guidance-vs-baseline plan.
-    // expandPlan emits the baseline cell first; it runs and (in a real run) is
-    // BILLED. Something then stops the matrix on the guidance cell. The operator
-    // used to be told "NOTHING WAS SPENT", handed exit 2 (usage error), and
-    // given no run-summary.json at all.
-    //
-    // WHAT CHANGED IN TASK 8c, and why the trigger is not the original one: the
-    // original stopper was the guidance arm's UNRESOLVED file — runCell threw on
-    // cell 2 because nothing had read `guide.md`. That can no longer happen
-    // through the CLI: main() resolves every arm's file before the first cell
-    // (and a missing one now exits 2 having spawned nothing — pinned by the
-    // "refuses a plan whose instruction file cannot be read" test below), so
-    // none of runCell's four throws is reachable GIVEN THE CURRENT CASE
-    // REGISTRY. That qualifier is load-bearing and was added after review:
-    // `validatePlan` checks case-id MEMBERSHIP only, never prompt CONTENT, so
-    // the empty-prompt throw is unreachable purely because the registry holds
-    // one case whose prompt is non-empty. Register a second case with an empty
-    // prompt and it becomes CLI-reachable again — which would silently
-    // invalidate the reason this test was repointed rather than deleted.
-    // The mid-matrix stop is therefore driven by the other CLI-reachable
-    // after-the-first-cell failure: the between-cells usage read coming back in
-    // a shape fetchKeyUsage refuses to read as "$0 spent". Everything this test
-    // asserts about the SUMMARY is unchanged; only the cause is. The
-    // runOne-throws-mid-matrix path itself is still pinned directly, one level
-    // down, by 'turns a runOne THROW into a stopReason instead of losing the
-    // whole matrix'.
+    // A stop after the first (billed) cell must still write the summary, name the cells not run and never say
+    // nothing was spent. The trigger is an unreadable between-cells usage response: runCell's own throws cannot
+    // happen from the CLI with the current case registry (unresolved instruction files are refused up front).
+    // A runOne throw is pinned directly by 'turns a runOne THROW into a stopReason…'.
     const stub = fetchStub([0, null]);
     const plan = writePlanWithFiles({
       ...BASE_PLAN,
@@ -1602,10 +1345,7 @@ globalThis.fetch = async (url) => {
   });
 
   it('--max-spend actually reaches runMatrix — the flag stops a real run, not just an injected one', () => {
-    // Fix pass 1 (2026-08-12 review, IMPORTANT 3). Delete `maxSpendUsd` from the
-    // options object main() passes to runMatrix and every OTHER cap test still
-    // passes; this one does not. Two cells, and the stub reports $1000 billed
-    // after the first, so the cap must trip between them.
+    // Pins that main() passes `maxSpendUsd` to runMatrix: the stub bills $1000 after cell one.
     const stub = fetchStub([0, 1000]);
     const plan = writePlan({
       ...BASE_PLAN,
@@ -1639,13 +1379,8 @@ globalThis.fetch = async (url) => {
   });
 
   it('both arms reach the worker with their OWN instructions text', () => {
-    // Task 8c, end to end through the real CLI: plan file → loadInstructionTexts
-    // → runCell → the config on the worker's stdin → runCase's `instructions`
-    // option. The fake dist echoes what runCase was handed, and the two per-cell
-    // result files on disk are read back and compared. Delete `instructionsText`
-    // from main()'s runOne and this fails two ways at once: the guided cell
-    // throws (runCell's backstop), and the file that would have carried the text
-    // is never written.
+    // Plan file → loadInstructionTexts → runCell → worker stdin → runCase's `instructions`: the fake dist
+    // echoes it into each cell's result file.
     const stub = fetchStub([0]);
     const plan = writePlanWithFiles({
       ...BASE_PLAN,
@@ -1663,10 +1398,7 @@ globalThis.fetch = async (url) => {
       expect(status).toBe(0);
 
       const seen = new Map<string, string | null>();
-      // Defect 2 fix: scoped to entries THIS run created, not the whole real
-      // directory listing — a developer's real runs dir can hold results whose
-      // shape differs (no `.run.instructionsSeen`), which threw a TypeError here
-      // before this was scoped.
+      // Only entries THIS run created: a real runs dir holds differently shaped results.
       for (const name of createdEntries()) {
         if (name === SUMMARY_FILENAME || !name.endsWith('.json')) continue;
         const result = JSON.parse(fs.readFileSync(path.join(runsDir, name), 'utf8'));
@@ -1688,7 +1420,7 @@ globalThis.fetch = async (url) => {
    *  GRADED: real metrics, a written answer, and a tool list that makes the
    *  battery's three checks land on three different states. */
   function gradableDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-gradable-'));
+    const root = tmpDir('harness-eval-gradable-');
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
     fs.mkdirSync(dir, { recursive: true });
@@ -1706,12 +1438,7 @@ export const runCase = async (c) => ({
   }
 
   it('writes a report.md that shows all three check states, next to the transcripts', () => {
-    // Task 11 end to end: the CLI runs a cell, writes its transcript, grades it
-    // with THIS checkout's checks, and renders the report. The battery's three
-    // checks land on three different states for this run (no events at all →
-    // the fixture-jail check never runs; a non-empty answer → passed; no Grep in
-    // toolsUsed → failed), so one report exercises the whole three-state rule
-    // that a passing/failing pair would not.
+    // The three checks land on three different states here (never-ran, passed, failed).
     const stub = fetchStub([0]);
     const plan = writePlan({ ...BASE_PLAN, builds: [{ id: 'fake', dist: gradableDist() }] });
     const runsDir = runsDirOf(stub, plan);
@@ -1732,12 +1459,7 @@ export const runCase = async (c) => ({
       expect(report).toContain('ANSWER_MARKER — I read the loader before changing anything.');
       // No judge in this plan: an empty grade column must SAY it was not graded.
       expect(report).toContain('NOT GRADED');
-      // Fix pass 1 (2026-08-12 review, IMPORTANT 3), asserted on the REAL path
-      // rather than on a hand-written CellResult: judgeRun's no-judge return
-      // used to be indistinguishable from "a judge answered and returned
-      // nothing", so this page said "the judge returned no grades for this run"
-      // about a call that was never made. Scoped to the grades block — the
-      // header and the limits paragraph both mention judging on every report.
+      // No judge must not read as "a judge returned nothing". Scoped to the grades block.
       const grades = report.slice(report.indexOf('**Grades**'), report.indexOf('**The answer, verbatim**'));
       expect(grades).toMatch(/no judge was configured for this plan/);
       expect(grades).not.toMatch(/the judge returned no grades/);
@@ -1754,14 +1476,8 @@ export const runCase = async (c) => ({
   });
 
   it('writes the transcript BEFORE grading, and a grading failure neither stops the run nor loses the conversation', () => {
-    // fastDist's run has no `metrics`, so collectRunFacts throws inside the
-    // grading step — a real failure of exactly the kind that must not cost a
-    // paid conversation. Two cells, so "did the matrix keep going" is testable.
-    //
-    // THE ORDERING ASSERTION IS THE STDOUT ORDER: the transcript write prints
-    // "ok → <file>.json" and the grading failure prints "not graded: …". Swap
-    // the two steps in main()'s onResult and this test fails on the order,
-    // which is the only observable difference a passing run has.
+    // fastDist's run has no `metrics`, so grading throws: that must not cost a paid conversation. The ORDER is
+    // the stdout order, "ok → <file>.json" before "not graded".
     const stub = fetchStub([0]);
     const plan = writePlan({ ...BASE_PLAN, builds: [{ id: 'fake', dist: fastDist() }], repeats: 2 });
     const runsDir = runsDirOf(stub, plan);
@@ -1780,10 +1496,7 @@ export const runCase = async (c) => ({
       expect(stdout).toContain('[2/2]');
       expect(stdout).toContain('2 of 2 cells ran');
 
-      // The conversations survived...
-      // Defect 2 fix: scoped to entries THIS run created — the raw directory
-      // listing picked up 46 pre-existing real-run transcripts instead of the
-      // 2 this test actually produced.
+      // The conversations survived (only files THIS run created).
       const transcripts = createdEntries().filter((f) => f.endsWith('.json') && f !== SUMMARY_FILENAME);
       expect(transcripts).toHaveLength(2);
       // ...and the report carries the grading failure in the words of whatever
@@ -1793,11 +1506,7 @@ export const runCase = async (c) => ({
       const report = fs.readFileSync(path.join(runsDir, REPORT_FILENAME), 'utf8');
       expect(report).toContain(realError);
 
-      // Fix pass 1 (2026-08-12 review, IMPORTANT 4). collectRunFacts throws on
-      // this run, and gradeCell used to assign `facts` BEFORE `checks` — so the
-      // throw left `checks` undefined and this page printed "This case declares
-      // no mechanical checks." for a case that declares three. Checks are
-      // recorded first now, and the renderer no longer reads absent as empty.
+      // A grading failure must still record the checks, or the report claims the case declares none.
       const checkBlock = report.slice(report.indexOf('**Checks**'), report.indexOf('**Grades**'));
       expect(checkBlock).not.toMatch(/declares no mechanical checks/);
       expect(checkBlock).toContain('stayed-inside-test-folder');
@@ -1809,11 +1518,7 @@ export const runCase = async (c) => ({
   });
 
   it('prints the judge calls the estimate does not price, with the figure and not after it', () => {
-    // Fix pass 1 (2026-08-12 review, IMPORTANT 1). printEstimate prices CELLS —
-    // one model run each — and grading adds a second paid call per graded cell
-    // that the printed total never counted. The operator answers "Spend up to
-    // $X?" against that number, and without --max-spend it is the only bound
-    // there is.
+    // Judge calls are a second paid call per graded cell, outside the printed estimate the operator approves.
     const stub = fetchStub([0], [
       { id: 'x-ai/grok-4.5', pricing: { prompt: '0.0000005', completion: '0.000002' } },
     ]);
@@ -1863,9 +1568,7 @@ export const runCase = async (c) => ({
   });
 
   it('--dry-run validates the instruction files too, with no key anywhere', () => {
-    // A dry run's whole job is "tell me what this would do". Reporting a clean
-    // grid and a dollar figure for a plan whose instruction files do not exist
-    // would be the tool answering the one question it was asked, wrongly.
+    // A dry run must not report a clean grid for instruction files that do not exist.
     const stub = fetchStub([0]);
     const plan = writePlanWithFiles({
       ...BASE_PLAN,
@@ -1891,36 +1594,16 @@ export const runCase = async (c) => ({
   });
 
   it('restores a pre-existing file the run OVERWRITES, not just entries it created', () => {
-    // Defect 3 (coordinator-flagged, 2026-08-13): running this suite against
-    // the REAL workspace replaced a real, committed experiment report —
-    // docs/active/investigations/harness-eval-runs/2026-08-13/report.md — with
-    // this test file's own unit-test-plan output. Root cause: the old guard
-    // snapshotted only which NAMES existed before the run, and on restore
-    // deleted whatever wasn't in that set. A name that existed before AND
-    // got overwritten in place round-tripped through that check untouched —
-    // it was never new, so nothing flagged it for cleanup, and its new
-    // (wrong) content just stayed.
-    //
-    // Reproduced directly, without depending on any other test's plan name:
-    // plant a sentinel at the EXACT path this run's own report will land on
-    // (BASE_PLAN's name is fixed across this file — see REPORT_FILENAME),
-    // with content the CLI could not possibly produce, run the real CLI
-    // against it, and check restore() puts the sentinel back byte-for-byte —
-    // not just that the path still exists.
+    // A guard that only tracks names would miss an in-place overwrite. A sentinel is planted at this run's own
+    // report path and must be restored byte for byte.
     const stub = fetchStub([0]);
     const plan = writePlan({ ...BASE_PLAN, builds: [{ id: 'fake', dist: gradableDist() }] });
     const runsDir = runsDirOf(stub, plan);
     fs.mkdirSync(runsDir, { recursive: true });
     const sentinelPath = path.join(runsDir, REPORT_FILENAME);
     const sentinelContent = 'SENTINEL — a real developer report that must survive this test run\n';
-    // Remember what was ACTUALLY there before this test plants its sentinel —
-    // this test is itself a guest in the real workspace, exactly like the CLI
-    // run it is testing. Restoring only to "the sentinel" and stopping there
-    // would leave the sentinel behind as a permanent fixture at this path,
-    // which every LATER run of this very test (and every other test that
-    // writes REPORT_FILENAME) would then treat as legitimately pre-existing —
-    // this test would quietly start protecting its own leftover instead of a
-    // developer's real file.
+    // This test is a guest in the real workspace too: remember what was there, or the sentinel would become a
+    // permanent "pre-existing" file.
     const trulyExisted = fs.existsSync(sentinelPath);
     const trulyOriginal = trulyExisted ? fs.readFileSync(sentinelPath) : null;
     fs.writeFileSync(sentinelPath, sentinelContent);
@@ -1986,21 +1669,15 @@ describe('fetchKeyUsage never reports an unreadable answer as zero spend', () =>
 describe('a wedged worker is killed and labelled, not left to hang', () => {
   beforeAll(ensureBuiltGraders, BUILD_TIMEOUT_MS);
 
-  /** A minimal "dist under test" whose runCase() never resolves. The worker
-   *  imports run-case.js / openrouter-factory.js from the cell's dist, so this
-   *  reproduces a genuinely wedged model run — a provider that accepts the
-   *  connection and never streams — without a network or a key. */
+  /** A dist whose runCase() never resolves: a wedged provider with no network. */
   function hangingDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-hang-'));
+    const root = tmpDir('harness-eval-hang-');
     // Nearest package.json decides CJS-vs-ESM for the .js files below.
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
     fs.mkdirSync(dir, { recursive: true });
-    // The setInterval is load-bearing: a promise that merely never resolves
-    // leaves Node's event loop EMPTY, so the worker exits 13 with "Detected
-    // unsettled top-level await" — measured, and a hang is exactly what this
-    // test needs to reproduce. A live handle is also what a real wedge looks
-    // like (an open socket waiting on bytes that never come).
+    // The setInterval is load-bearing: a never-resolving promise alone leaves the event loop empty and node
+    // exits 13.
     fs.writeFileSync(
       path.join(dir, 'run-case.js'),
       'export const runCase = () => new Promise(() => { setInterval(() => {}, 1000); });\n',

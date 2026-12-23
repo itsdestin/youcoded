@@ -1,60 +1,6 @@
-// The docx/xlsx pending-mutation queue's MAIN-PROCESS half — T9b of the
-// doc-comments build (docs/active/specs/2026-09-26-doc-comments-build-
-// design.md §9.2). The Claude Code MCP script (T9a,
-// claude-code-doc-comments-mcp.ts) "never touches a .docx/.xlsx file
-// directly" (§1.6): for any of the six tools against a Word/Excel target,
-// including a plain read, it writes a `PendingMutationRequest` under
-// `.youcoded/comments/.pending/<id>.json` and polls for a matching
-// `<id>.result.json`. This module is the OTHER end: a chokidar watcher on
-// that directory that applies a request through the real
-// docx-comments.ts/xlsx-comments.ts code (via doc-comments-dispatch.ts —
-// the SAME dispatch functions the desktop IPC surface and native tools use,
-// never a second copy) and writes the result back.
-//
-// WHY this is its OWN watcher, not a reuse of doc-comments-watcher.ts's
-// existing per-project instance (§1.5's UI-facing `docComments:watch`/
-// `:unwatch`): that one is refcounted by RENDERER subscribers — it only runs
-// while some window's comments pane is open for that project. The assistant
-// must be able to add/reply/resolve a Word/Excel comment with NO comments
-// pane open anywhere, so this queue is instead tied to CLAUDE CODE SESSION
-// lifecycle (wired in ipc-handlers.ts, listening for session-manager.ts's
-// `doc-comments-mcp-attached` event) — refcounted the same way, so two
-// sessions sharing one project share ONE watcher, and it closes once the
-// last such session ends. doc-comments-watcher.ts's own instance separately
-// ignores `**/.pending/**` (review 2, F20) specifically so its UI-facing
-// debounced push is never confused by this queue's own create-then-delete
-// file churn.
-//
-// --- Authorization (adversarial review 2026-09-27, finding #1 — CRITICAL) ---
-//
-// `.pending/` is a plain, filesystem-level drop box: ANYTHING with ordinary
-// write access to the project folder can place a file there — another tool
-// call in the same session, a malicious skill, a compromised dependency, or
-// a file already sitting in a cloned/downloaded project before this app ever
-// opened it. Two independent defenses close this, neither alone sufficient:
-//
-// 1. **The applier never trusts a request's own `projectRoot` field.** Every
-//    dispatch call below resolves against `entry.realRoot` — the SAME
-//    realpathed root `startPendingMutationQueue` verified when the watcher
-//    started (gated through `refuseUnknownProjectRoot`, the SAME authority
-//    every other doc-comments surface uses) — never `req.projectRoot`, which
-//    is advisory-only self-reported data from an untrusted file (see
-//    `PendingMutationRequest.projectRoot`'s own doc comment,
-//    shared/doc-comments-types.ts).
-// 2. **Every request must carry this session's own per-deployment secret**
-//    (`req.token`, compared in CONSTANT TIME against every session
-//    currently sharing this entry's `refs` map) — a value generated fresh at
-//    THIS session's own spawn time (`deployClaudeCodeDocCommentsMcp`), which
-//    nothing planted before the session existed, and no OTHER tool running
-//    in the same session (Bash, Write — unrelated to this feature's own
-//    gate) has any reason to know, can possibly supply.
-//
-// A third, purely defense-in-depth check (`isFreshEnough`) refuses to
-// process a request file whose own mtime predates the watcher's start —
-// this is EXPLICITLY WEAK on its own (a `git clone` commonly stamps a
-// planted file's mtime as "now," at checkout time, not at the original
-// commit time — the review's own named attack scenario), so it is never
-// relied on alone; the token check above is the real boundary.
+// The app's end of the Claude Code script's Word/Excel requests: `.youcoded/comments/.pending/<id>.json`
+// in, `<id>.result.json` out. Tied to the chat's lifetime, not to any open comments pane.
+// Security: anything can drop a file there, so only the watcher's verified root and the chat's secret count.
 import chokidar, { FSWatcher } from 'chokidar';
 import { promises as fs } from 'fs';
 import { timingSafeEqual } from 'crypto';
@@ -64,18 +10,8 @@ import { mutateFileUnderLock } from '../artifacts/cas-write';
 import { refuseUnknownProjectRoot } from './doc-comments-gate';
 import {
   listNativeComments,
-  addNativeDocxComment,
-  replyToNativeDocxComment,
-  resolveNativeDocxComment,
-  reopenNativeDocxComment,
-  moveNativeDocxComment,
-  addNativeXlsxComment,
-  replyToNativeXlsxComment,
-  resolveNativeXlsxComment,
-  reopenNativeXlsxComment,
-  moveNativeXlsxComment,
+  nativeComments,
   OUTSIDE_FILE_APPROVED,
-  type NativeFormat,
   type OutsideApproval,
 } from './doc-comments-dispatch';
 import { resolveSourceFilePath } from './doc-comments-store';
@@ -88,31 +24,13 @@ import type {
 
 const PENDING_SUBDIR = '.pending';
 
-/** Same 500ms non-default value doc-comments-watcher.ts uses for the SAME
- *  reason (review 2, F13): chokidar's own 2000ms default
- *  `awaitWriteFinish.stabilityThreshold` alone would consume most of the MCP
- *  script's poll budget before this watcher even reacted. The MCP script's
- *  own request write is a single atomic rename (never a partial write this
- *  watcher could observe mid-flight), so this could in principle be 0 — a
- *  small threshold is kept anyway as cheap insurance against a future
- *  request-writer that isn't purely atomic, at a cost the poll budget (8s
- *  default, benchmarked — claude-code-doc-comments-mcp.ts) comfortably
- *  affords. */
+/** Small on purpose: the script writes by atomic rename and gives up after 8 s. */
 const STABILITY_THRESHOLD_MS = 200;
 
-/** Defense-in-depth margin for the pre-existing-file check (see this file's
- *  own header, finding #1) — generous on purpose: the token check is the
- *  real boundary, so this only needs to catch an OBVIOUSLY stale file
- *  without false-refusing a genuine near-simultaneous write at session
- *  start. */
+/** Backup check only: a clone stamps planted files "now", so the token is the real boundary. */
 const FRESHNESS_MARGIN_MS = 5000;
 
-/** How long an orphaned `.result.json` may sit before a sweep removes it
- *  (finding #4) — the MCP script's own poll bound is 8s by default, so
- *  anything still here minutes later was never going to be read by a live
- *  script; mirrors `cas-write.ts`'s own `sweepStaleTmp`/`STALE_TMP_MS`
- *  precedent (an hour, comfortably longer than any real wait) rather than
- *  inventing a new number. */
+/** A result nobody read (the script gave up or was killed) is swept after this long. */
 const STALE_RESULT_MS = 60 * 60 * 1000;
 
 interface Entry {
@@ -136,12 +54,7 @@ function requestIdFromPath(absPath: string): string {
   return path.basename(absPath, '.json');
 }
 
-/** Constant-time string compare via `crypto.timingSafeEqual` — both sides
- *  are fixed-length hex tokens (`deployClaudeCodeDocCommentsMcp` mints
- *  32-hex-char values), but a forged or malformed request's `token` field
- *  could be any length or type, so length/type are checked BEFORE calling
- *  `timingSafeEqual` (which throws on a length mismatch) rather than after —
- *  the length itself is not secret, only the token's content is. */
+/** Constant-time. Length and type are checked first because `timingSafeEqual` throws on a mismatch. */
 function tokensMatch(a: unknown, b: string): boolean {
   if (typeof a !== 'string' || a.length !== b.length) return false;
   return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
@@ -157,24 +70,11 @@ function tokenOwner(entry: Entry, req: PendingMutationRequest): string | null {
   return null;
 }
 
-/** Applies one request through the SAME dispatch functions the desktop IPC
- *  surface and native tools use — never a second, queue-specific copy of
- *  "how to write a docx/xlsx comment." `trustedProjectRoot` is ALWAYS the
- *  watcher's own verified `entry.realRoot` — see this file's own header,
- *  finding #1: `req.projectRoot` (self-reported, unauthenticated) is never
- *  used for authorization, and is not even read here. */
-/** Finish plan Task 6: the file is open in Office and its editor could not take the change yet
- *  (still opening, or busy); the change is kept and made as soon as it can be (live-comments.ts).
- *  The assistant is told so (claude-code-doc-comments-mcp.ts) rather than told it failed. */
+/** Kept for an Office editor that cannot take it yet: the assistant is told "queued", not "failed". */
 const isQueued = (r: object): boolean => 'queued' in r && (r as { queued?: unknown }).queued === true;
 
-/** Card #207: an absolute path whose real location is outside the project
- *  is a Word/Excel file in another folder (decided by the SAME realpath
- *  containment the helper script used to route it here). The chat's secret
- *  alone is not enough for one — the assistant could read it — so the app's
- *  own record of the person's answer must cover this file too
- *  (cc-outside-comments.ts claimOutsideApproval); then it is applied with the
- *  card's approval instead of the project root. */
+/** An outside-project Word/Excel file needs the app's own record of the person's approval: the chat's
+ *  secret alone is not enough, because the assistant can read it. */
 async function targetScope(reqPath: string, trustedProjectRoot: string, sessionId: string): Promise<{ path: string; projectRoot?: string; outsideApproval?: OutsideApproval } | { refused: string }> {
   if (path.isAbsolute(reqPath)) {
     const inside = await resolveSourceFilePath({ path: reqPath, projectRoot: trustedProjectRoot });
@@ -188,7 +88,7 @@ async function targetScope(reqPath: string, trustedProjectRoot: string, sessionI
 }
 
 async function applyRequest(req: PendingMutationRequest, trustedProjectRoot: string, sessionId: string): Promise<PendingMutationResult> {
-  const format: NativeFormat = req.format;
+  const format = req.format;
   const base = await targetScope(req.path, trustedProjectRoot, sessionId);
   if ('refused' in base) return { ok: false, error: base.refused };
   if (req.kind === 'list') {
@@ -197,83 +97,49 @@ async function applyRequest(req: PendingMutationRequest, trustedProjectRoot: str
   }
   if (req.kind === 'add') {
     const args = { ...base, selector: req.selector!, text: req.text ?? '', author: req.author ?? 'assistant' };
-    const result = format === 'docx' ? await addNativeDocxComment(args) : await addNativeXlsxComment(args);
+    const result = await nativeComments.add(format, args);
     if (isQueued(result)) return { ok: true, queued: true };
     return result.ok ? { ok: true, id: (result as { id: string }).id } : { ok: false, error: result.error };
   }
   if (req.kind === 'reply') {
     const args = { ...base, id: req.commentId!, text: req.text ?? '', author: req.author ?? 'assistant' };
-    const result = format === 'docx' ? await replyToNativeDocxComment(args) : await replyToNativeXlsxComment(args);
+    const result = await nativeComments.reply(format, args);
     if (isQueued(result)) return { ok: true, queued: true };
     if (!result.ok) return { ok: false, error: result.error };
-    // Design commit 6c612cb9 (§1.5/§1.6/§7): a reply's ordinal id can't be
-    // pre-computed client-side, so the persisted CommentReply is meant to
-    // ride the response once docx-comments.ts's/xlsx-comments.ts's own reply
-    // function is enriched to return it (T3's own row owns that upstream
-    // change, not this one). `result` doesn't declare a `reply` field today
-    // (it still returns a bare `{ok:true}`) — this narrow, well-scoped cast
-    // is how this queue forwards it the moment it DOES appear, without
-    // needing a second edit here when that upstream change lands, and is a
-    // no-op today (`reply` reads `undefined`, so this returns plain
-    // `{ok:true}` exactly as before).
-    const reply = (result as { ok: true; reply?: CommentReply }).reply;
+    // A reply's ordinal id cannot be predicted by the caller, so the reply rides the answer.
+    const reply = (result as { reply?: CommentReply }).reply;
     return reply !== undefined ? { ok: true, reply } : { ok: true };
   }
   if (req.kind === 'resolve') {
     const args = { ...base, id: req.commentId!, by: req.author ?? 'assistant' };
-    const result = format === 'docx' ? await resolveNativeDocxComment(args) : await resolveNativeXlsxComment(args);
+    const result = await nativeComments.resolve(format, args);
     if (isQueued(result)) return { ok: true, queued: true };
     return result.ok ? { ok: true } : { ok: false, error: result.error };
   }
   if (req.kind === 'reopen') {
     const args = { ...base, id: req.commentId!, by: req.author ?? 'assistant' };
-    const result = format === 'docx' ? await reopenNativeDocxComment(args) : await reopenNativeXlsxComment(args);
+    const result = await nativeComments.reopen(format, args);
     if (isQueued(result)) return { ok: true, queued: true };
     return result.ok ? { ok: true } : { ok: false, error: result.error };
   }
   if (req.kind === 'move') {
     const args = { ...base, id: req.commentId!, newSelector: req.newSelector! };
-    const result = format === 'docx' ? await moveNativeDocxComment(args) : await moveNativeXlsxComment(args);
+    const result = await nativeComments.move(format, args);
     if (isQueued(result)) return { ok: true, queued: true };
     if (!result.ok) return { ok: false, error: result.error };
-    // Code review 2026-09-27, desktop F1: an xlsx move's OWN id changes (its
-    // old id's embedded-cell hint goes stale the instant the comment moves —
-    // xlsx-comments.ts's own WHY on `moveNativeXlsxComment`'s return type),
-    // and this queue is one of only two real callers of that function
-    // (the other is MoveCommentTool.execute, fixed alongside this). Before
-    // this fix, the fresh id was computed and then silently dropped right
-    // here, so a follow-up Reply/Resolve on the same comment always paid for
-    // the full-workbook fallback scan the fix existed to avoid — the
-    // optimization was dead at both of its call sites. `moveNativeDocxComment`
-    // never sets `id` (a docx comment's id doesn't embed position, so it
-    // never changes), so the narrow cast below reads `undefined` there and
-    // this returns plain `{ok:true}` exactly as before — same no-op-when-
-    // absent shape as the adjacent 'reply' branch's own `result.reply` cast.
-    const id = (result as { ok: true; id?: string }).id;
+    // An Excel move changes the id: pass it on so a follow-up call need not scan the whole workbook.
+    const id = (result as { id?: string }).id;
     return id !== undefined ? { ok: true, id } : { ok: true };
   }
-  // Adversarial review 2026-09-27, finding #3: an unrecognized or malformed
-  // `kind` (a bug in a future caller, a truncated/corrupted write racing the
-  // rename, or a forged request that didn't even bother with a real kind)
-  // gets an honest, typed refusal — never silently falls through into the
-  // `move` path with `req.commentId`/`req.newSelector` as `undefined`.
+  // A malformed or forged `kind` must not fall through into `move`.
   return { ok: false, error: 'unknown-mutation-kind' };
 }
 
-/** Writes the result via the SAME mkdir-lock-plus-atomic-rename primitive
- *  every other write in this feature uses — no real contention exists on a
- *  freshly-and-uniquely-named result file, but reusing the shared primitive
- *  (rather than a bespoke `fs.writeFile`) keeps this one file fsync'd and
- *  torn-write-free the same way every sidecar write already is. */
 async function writeResult(resultPath: string, result: PendingMutationResult): Promise<void> {
   await mutateFileUnderLock(resultPath, () => JSON.stringify(result));
 }
 
-/** Adversarial review 2026-09-27, finding #4: `.result.json` is otherwise
- *  only ever deleted by the MCP script's OWN successful poll — if that
- *  script gave up (its own timeout) or its whole process was killed (the
- *  session ended) before reading a slow request's result, nothing else ever
- *  removes the file. Best-effort, never blocks or fails request handling. */
+/** Best-effort: results, requests and claims left behind by a script or app that died. */
 async function sweepStaleResults(pendingDir: string): Promise<void> {
   let names: string[];
   try {
@@ -283,9 +149,7 @@ async function sweepStaleResults(pendingDir: string): Promise<void> {
   }
   const now = Date.now();
   await Promise.all(names
-    // Also leftover requests (a session killed mid-wait) and claims (the app
-    // killed mid-apply, or a malformed request set aside) — an hour old is
-    // never still wanted, and they otherwise pile up in the project folder.
+    // Also leftover requests and claims from a killed session or app.
     .filter((name) => name.endsWith('.json') || name.endsWith('.claimed'))
     .map(async (name) => {
       const full = path.join(pendingDir, name);
@@ -293,14 +157,11 @@ async function sweepStaleResults(pendingDir: string): Promise<void> {
         const stat = await fs.stat(full);
         if (now - stat.mtimeMs > STALE_RESULT_MS) await fs.unlink(full);
       } catch {
-        // vanished, or a races-with-someone-else's-unlink — nothing to sweep
+        // vanished already: nothing to sweep
       }
     }));
 }
 
-/** Finding #1's defense-in-depth freshness check — see this file's own
- *  header for why this is weak ALONE (git-checkout mtimes) and why the token
- *  check above it is the real boundary. */
 async function isFreshEnough(entry: Entry, absPath: string): Promise<boolean> {
   try {
     const stat = await fs.stat(absPath);
@@ -316,20 +177,11 @@ async function handleNewRequest(entry: Entry, absPath: string): Promise<void> {
   entry.inFlight.add(id);
   try {
     if (!(await isFreshEnough(entry, absPath))) {
-      // Pre-existing at watcher start (or vanished) — never processed, and
-      // left in place rather than guessed at: a legitimate cold-start race
-      // is covered by FRESHNESS_MARGIN_MS; anything older is either a
-      // planted file (finding #1) or genuinely stale litter a future sweep
-      // handles. Deleting it here would be indistinguishable, from a
-      // security standpoint, from silently applying a stale one.
+      // Planted or stale. Left in place: deleting it would look the same as having applied it.
       return;
     }
-    // Claim before acting (2026-09-28 PR review): renaming `<id>.json` to
-    // `<id>.claimed` is atomic, so exactly one side wins. When the MCP script
-    // times out it withdraws its request by deleting `<id>.json`; if that
-    // happened first, this rename fails and nothing is applied. Before, a
-    // slow request was applied AFTER the assistant had been told it failed,
-    // so its retry posted the same comment or reply twice.
+    // Claim by rename before acting: a script that times out deletes its request, so exactly one side wins
+    // and a slow request is never applied after the assistant was told it failed (then retried).
     const claimedPath = path.join(entry.pendingDir, `${id}.claimed`);
     try {
       await fs.rename(absPath, claimedPath);
@@ -346,19 +198,12 @@ async function handleNewRequest(entry: Entry, absPath: string): Promise<void> {
     try {
       req = JSON.parse(raw);
     } catch {
-      // Malformed request: no `id` we can trust to build a result path from
-      // safely, so this is a silent drop rather than a guessed response — the
-      // MCP script's own poll times out and reports an honest, generic
-      // failure rather than hanging forever.
+      // No trustworthy id to name a result after: drop it, and the script's poll times out.
       await fs.unlink(claimedPath).catch(() => { /* already gone */ });
       return;
     }
-    // WHY: the body is untrusted. `null` or a non-string id would throw out of
-    // this async function (unhandled rejection), and an id like "../../x"
-    // would make the refusal/result get written outside .pending. The real
-    // sender always uses its own request id as the file name, so an id that
-    // differs from the file name is not a genuine request: drop it quietly,
-    // same as malformed JSON.
+    // Security: the body is untrusted. An id that differs from the file name (such as "../../x") would
+    // write the answer outside `.pending`.
     if (!req || typeof req !== 'object' || typeof req.id !== 'string' || req.id !== id) {
       await fs.unlink(claimedPath).catch(() => { /* benign: the request file is already gone, which is what we wanted */ });
       return;
@@ -367,13 +212,7 @@ async function handleNewRequest(entry: Entry, absPath: string): Promise<void> {
     let result: PendingMutationResult;
     const owner = tokenOwner(entry, req);
     if (owner === null) {
-      // Finding #1: the REAL authorization boundary. A mismatched or
-      // missing token means this file did not come from a session this
-      // queue is currently serving — refuse honestly (a live, legitimate
-      // caller whose token somehow mismatched due to a real bug gets an
-      // informative error instead of a silent hang; a forged request's
-      // author already had filesystem write access to the project, so a
-      // typed refusal here reveals nothing they didn't already have).
+      // Security: the authorization boundary. No valid token, not from a chat this queue serves.
       result = { ok: false, error: 'invalid-request-token' };
     } else {
       try {
@@ -390,16 +229,7 @@ async function handleNewRequest(entry: Entry, absPath: string): Promise<void> {
   }
 }
 
-/**
- * Start (or add a ref to) the pending-mutation watcher for `projectRoot` —
- * called once per Claude Code session that gets a doc-comments MCP server
- * (ipc-handlers.ts, on session-manager.ts's `doc-comments-mcp-attached`
- * event), keyed on `sessionId` so `stop` below can drop exactly this
- * session's ref without needing its caller to track a refcount itself.
- * `token` is that session's own request-authentication secret (finding #1),
- * added to `entry.refs` so a request carrying it is accepted for as long as
- * ANY session sharing this root is still alive.
- */
+/** One ref per chat on a shared per-project watcher; the request must carry that chat's `token`. */
 export async function startPendingMutationQueue(sessionId: string, projectRoot: string, token: string): Promise<void> {
   let realRoot: string;
   try {
@@ -407,28 +237,10 @@ export async function startPendingMutationQueue(sessionId: string, projectRoot: 
   } catch {
     return; // the project directory vanished before this could start — nothing to watch
   }
-  // Never watch the bare OS temp directory itself as a "project" — no real
-  // project ever legitimately IS `os.tmpdir()` (a real one always lives in
-  // some subdirectory of it, at worst), and several test suites use the bare
-  // temp dir as a stand-in "some real, existing directory" for an unrelated
-  // session's `cwd` (e.g. ipc-handlers-create-ownership.test.ts's `/tmp`).
-  // Without this guard those tests would leave a real, permanent
-  // `.youcoded/comments/.pending/` under the machine's actual shared temp
-  // root — harmless in content, but exactly the "real output touches a
-  // shared, non-disposable directory" class this codebase's test-suite
-  // hygiene rule warns against. A genuine Claude Code session's cwd is never
-  // literally the temp root either (SessionManager falls back to the user's
-  // HOME directory, not the temp dir, when a requested cwd doesn't exist).
+  // Never treat the bare temp directory as a project: tests use it as a stand-in cwd, and a real
+  // `.youcoded/` would be left in the shared temp root.
   if (realRoot === (await fs.realpath(os.tmpdir()).catch(() => os.tmpdir()))) return;
-  // Adversarial review 2026-09-27, finding #1: reuse the SAME allowlist
-  // authority every other doc-comments surface gates on, rather than a
-  // fourth independently-invented check — mirrors doc-comments-tools.ts's
-  // own `gateProjectRoot` (native T8), which passes a session's own live cwd
-  // as BOTH the root being checked and its own sole extra allowed root for
-  // the identical reason (design §1.4's `useActiveProject.ts` fallback: the
-  // assistant must be able to act on the project it is actually running in,
-  // registered or not). This is intentionally the SAME shape, not a
-  // deeper check invented for this call site.
+  // The same known-folder gate as every other comment surface; the chat's own cwd counts.
   const gated = await refuseUnknownProjectRoot(realRoot, [realRoot]);
   if (gated) return;
   const existing = entries.get(realRoot);
@@ -449,27 +261,15 @@ export async function startPendingMutationQueue(sessionId: string, projectRoot: 
   };
   entries.set(realRoot, entry);
   try { await fs.mkdir(pendingDir, { recursive: true }); } catch { /* best-effort, mirrors doc-comments-watcher.ts */ }
-  void sweepStaleResults(pendingDir); // opportunistic, on every watcher start (finding #4)
+  void sweepStaleResults(pendingDir); // opportunistic, on every watcher start
   try {
     const watcher = chokidar.watch(pendingDir, {
-      // Catches a request written a moment before this watcher starts (the
-      // MCP script and this queue race to be first at session start) — a
-      // fresh session's very first Word/Excel comment must not be missed.
-      // `isFreshEnough`'s own margin (above) is what keeps this from also
-      // re-processing a genuinely pre-existing, planted file.
+      // A request written just before the watcher starts must not be missed.
       ignoreInitial: false,
       followSymlinks: false,
       awaitWriteFinish: { stabilityThreshold: STABILITY_THRESHOLD_MS, pollInterval: 50 },
     });
-    // WHY registered BEFORE awaiting 'ready' (bug found while testing this
-    // review's own cold-start-race fix): with `ignoreInitial: false`,
-    // chokidar fires 'add' for every file already present DURING its
-    // initial scan — which happens BEFORE 'ready'. The previous code
-    // registered this listener AFTER awaiting 'ready', so a request that won
-    // the exact race this option exists to catch was silently dropped (its
-    // own event fired into an EventEmitter with no 'add' listener yet) —
-    // that race is the ordinary "session just started, assistant's first
-    // Word/Excel comment" case, not an edge case.
+    // Registered before 'ready': files found by the initial scan fire 'add' before it.
     watcher.on('add', (absPath: string) => {
       if (isRequestFile(absPath)) void handleNewRequest(entry, absPath);
     });
@@ -488,15 +288,8 @@ export async function startPendingMutationQueue(sessionId: string, projectRoot: 
   }
 }
 
-// WHY (macOS CI, 2026-10-01): on macOS chokidar's watch is FSEvents-backed and
-// starts delivering a moment AFTER 'ready'. A request the assistant's tool
-// wrote in that moment produced no 'add', so it was never applied and the
-// tool timed out — the session's first Word/Excel comment failed. A few
-// one-shot directory rescans across that window pick such requests up.
-// A file is only taken once it has been still for longer than chokidar's own
-// write-settle window, so a half-written request is never read; a later pass
-// (or chokidar itself) gets it once it settles. handleNewRequest's in-flight
-// set and its atomic claim already make a double pickup harmless.
+// macOS starts delivering events a moment after 'ready', so a request written then fires no 'add':
+// rescan a few times. Only files that have stopped changing are taken.
 const GAP_RESCAN_DELAYS_MS = [300, 1_000, 2_500, 5_000];
 const GAP_RESCAN_SETTLED_MS = STABILITY_THRESHOLD_MS * 2;
 

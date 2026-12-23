@@ -1,9 +1,8 @@
-// A running Claude Code workflow's progress (deck cc-workflows-messaging A-4, A-5). The computer reads it from Claude Code's
-// own record and publishes it (session:live `workflow`); the chat card and the Workflow chip read it from here. Kept in its own
-// file, applied by chatReducer's wrapper, like browser-ask-fact.ts.
-import type { ChatAction, ChatState } from './chat-types';
+// A running Claude Code workflow's progress (session:live `workflow`), for the chat card and
+// the Workflow chip.
+import type { ChatAction, ChatState, SessionChatState } from './chat-types';
 
-/** Most workflows' progress kept per conversation (the host keeps the same number). */
+/** Workflows kept per conversation (the host keeps the same number). */
 const WORKFLOW_RUNS_KEPT = 8;
 
 /** Returns the new state for WORKFLOW_PROGRESS, or null for any other action. */
@@ -19,4 +18,16 @@ export function applyWorkflowProgress(state: ChatState, action: ChatAction): Cha
   const next = new Map(state);
   next.set(action.sessionId, { ...session, workflowRuns });
   return next;
+}
+
+/** "Running" workflows with no loaded card and not in the live list are over, or their chip
+ *  would spin forever. Same object when nothing changed. */
+export function endUnloadedWorkflows(session: SessionChatState, running?: ReadonlySet<string>): SessionChatState['workflowRuns'] {
+  let runs = session.workflowRuns;
+  for (const [id, p] of Object.entries(runs ?? {})) {
+    if (p.over || session.toolCalls.has(id) || running?.has(id)) continue;
+    if (runs === session.workflowRuns) runs = { ...runs };
+    runs![id] = { ...p, over: true, status: 'killed' };
+  }
+  return runs;
 }

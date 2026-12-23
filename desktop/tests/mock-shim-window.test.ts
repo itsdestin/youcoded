@@ -1,36 +1,29 @@
 // @vitest-environment jsdom
-// mock-shim.ts — the UI Workbench's fake backend — in the parts that need a
-// browser window: scenarios read off the URL (engine states) and the voice fake's
-// window timers (mock contract). Everything else is in mock-shim.test.ts (node).
+// The parts of mock-shim.ts needing a window: URL scenarios (engine states) and the voice fake's timers. The rest is in
+// mock-shim.test.ts.
+import { seedSitePages } from '../src/renderer/dev/workbench/fixtures/site-pages';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { join } from 'node:path';
 import { createStore } from '../src/renderer/dev/workbench/mock-store';
 import { createMockShim, setLatency, HAND_WRITTEN, createVoiceMock } from '../src/renderer/dev/workbench/mock-shim';
 import { SCENARIO_IDS, type ScenarioId } from '../src/renderer/dev/workbench/scenarios';
 import { MOCK_ONLY } from '../src/renderer/dev/workbench/mock-only';
-import { fakeHomeAssistantReset } from '../src/renderer/dev/workbench/fixtures/fake-home-assistant';
+import { createMapleHouse } from '../src/renderer/dev/workbench/fixtures/home-page';
 import type { VoiceEvent } from '../src/shared/voice-types';
 import { readSource } from './helpers/guard-scope';
+import { bootPreload } from './helpers/preload-vm';
+import { bridgeMethods } from '../src/shared/bridge-methods';
 
 setLatency(0);
 
-// The local-engine states the WORKBENCH must be able to show.
-//
-// WHY THIS SECTION EXISTS. Destin signs UI off in the workbench, so a state the
-// fake cannot produce is a state nobody ever looks at. Nothing noticed when one
-// quietly disappeared: removing the advice line from the fake's quants,
-// removing the reason under `refused`, and putting `onStatusChanged` back to a
-// no-op stub all left the whole suite green — and each of those blanks out one
-// of the five things T23 drew.
-//
-// These assert the FAKE, deliberately. The real backend has its own guards; the
-// hazard here is the mock silently drifting away from it.
+// The local-engine states the workbench must be able to show: UI is signed off there, so a state the fake cannot
+// produce is never looked at. These assert the FAKE on purpose.
 describe('site pages', () => {
   function pagesFor(scenario: 'site' | 'default' = 'site') {
     window.history.replaceState({}, '', `/?scenario=${scenario}`);
     return createMockShim(createStore(scenario)).pages as Required<NonNullable<Window['claude']['pages']>>;
   }
-  afterEach(() => { fakeHomeAssistantReset(); vi.useRealTimers(); vi.unstubAllGlobals(); window.history.replaceState({}, '', '/'); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); window.history.replaceState({}, '', '/'); });
 
   it('uses everyday conversation shortcuts for public website visitors only', async () => {
     window.history.replaceState({}, '', '/?scenario=site');
@@ -67,7 +60,7 @@ describe('site pages', () => {
     }
   });
 
-  it('starts connected to a fictional house and operates fake controls without network access', async () => {
+  it('starts connected to a made-up house and operates its controls without network access', async () => {
     vi.useFakeTimers();
     const outbound = vi.fn(() => { throw new Error('Network must not be used'); });
     vi.stubGlobal('fetch', outbound);
@@ -76,41 +69,29 @@ describe('site pages', () => {
     expect(home.ok).toBe(true);
     if (!home.ok) return;
     expect(home.page.connections?.[0]).toMatchObject({ approved: true, savedKey: true, address: 'home.demo.invalid:8123' });
-    const read = async () => {
-      const answer = pages.fetch('page-home', { url: 'http://home.demo.invalid:8123/api/template', method: 'POST', body: JSON.stringify({ template: 'namespace(rooms=[])' }) });
+    const ask = async (change?: object) => {
+      const answer = pages.fetch('page-home', { url: 'http://home.demo.invalid:8123/api/house', ...(change ? { method: 'POST', body: JSON.stringify(change) } : {}) });
       await vi.advanceTimersByTimeAsync(150);
       const result = await answer;
       expect(result.ok).toBe(true);
-      return result.ok ? JSON.parse(result.body) : [];
+      return result.ok ? JSON.parse(result.body) : null;
     };
-    const rooms = await read();
-    expect(rooms.find((r: any) => r.id === 'destins_room').name).toBe('Study');
-    expect(rooms.flatMap((r: any) => r.items).some((t: any) => t.id.startsWith('camera.'))).toBe(false);
-    expect(JSON.stringify(rooms.map((r: any) => [r.name, r.items.map((t: any) => t.name), r.scenes?.map((s: any) => s.name)]))).not.toMatch(/Destin|Grandma/i);
-    const toggle = pages.fetch('page-home', { url: 'http://home.demo.invalid:8123/api/services/light/turn_on', method: 'POST', body: JSON.stringify({ entity_id: 'light.kitchen_pendants' }) });
-    await vi.advanceTimersByTimeAsync(150);
-    expect((await toggle).ok).toBe(true);
-    expect((await read()).flatMap((r: any) => r.items).find((t: any) => t.id === 'light.kitchen_pendants').state).toBe('on');
-    for (const op of ['connect', 'reconnect', 'sync', 'status'] as const) expect((await pages.plaid('page-money', { op } as any)).ok).toBe(false);
+    const lamp = (house: any) => house.rooms.flatMap((r: any) => r.lights).find((l: any) => l.id === 'shelf');
+    expect(lamp(await ask()).on).toBe(false);
+    await ask({ what: 'light', id: 'shelf' });
+    expect(lamp(await ask()).on).toBe(true);
     expect((await pages.fetch('page-home', { url: 'https://example.com' })).ok).toBe(false);
-    expect((await pages.fetch('page-home', { url: 'http://home.demo.invalid:8123/api/camera_proxy/camera.garage_pi' })).ok).toBe(false);
-    expect((await pages.videoStart({ page: 'page-home', frame: 'f', connection: 'ha', target: 'camera.garage_pi', offer: 'v=0' })).ok).toBe(false);
-    const heard: any[] = [];
-    const off = pages.onSocketEvent((e) => heard.push(e));
     const call = { page: 'page-home', frame: 'f' };
-    const opened = await pages.socketOpen({ ...call, url: 'http://home.demo.invalid:8123/api/websocket' });
-    expect(opened.ok).toBe(true);
-    if (opened.ok) {
-      await pages.socketSend({ ...call, socket: opened.socket, text: JSON.stringify({ id: 1, type: 'config/area_registry/list' }) });
-      await pages.socketSend({ ...call, socket: opened.socket, text: JSON.stringify({ id: 2, type: 'subscribe_entities' }) });
-      await vi.advanceTimersByTimeAsync(40);
-      const messages = heard.flatMap((e) => e.texts ?? []).map((s: string) => JSON.parse(s));
-      expect(messages.find((m: any) => m.id === 1).result[0].name).toBe('Study');
-      expect(JSON.stringify(messages)).not.toMatch(/Destin|Grandma|camera\./);
-      await pages.socketClose({ ...call, socket: opened.socket });
-    }
-    off();
+    expect((await pages.socketOpen({ ...call, url: 'http://home.demo.invalid:8123/api/websocket' })).ok).toBe(false);
+    expect((await pages.videoStart({ ...call, connection: 'hub', target: 'camera.any', offer: 'v=0' })).ok).toBe(false);
+    for (const op of ['connect', 'reconnect', 'sync', 'status'] as const) expect((await pages.plaid('page-money', { op } as any)).ok).toBe(false);
     expect(outbound).not.toHaveBeenCalled();
+  });
+
+  it('serves a public demo with no person name and no private address', () => {
+    const house = createMapleHouse()({ url: 'http://home.demo.invalid:8123/api/house' });
+    const served = JSON.stringify([seedSitePages().map(({ html: _html, ...page }) => page), house]);
+    expect(served).not.toMatch(/destin|grandma|\b(100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])|192\.168|10\.\d+)\.\d+\.\d+/i);
   });
 
   it('keeps Finance edits in memory and resets without changing default fixtures', async () => {
@@ -120,7 +101,7 @@ describe('site pages', () => {
     if (!finance.ok) return;
     const data = finance.page.data as any;
     expect(data.accounts[0]).toMatchObject({ institution: 'Demo Community Bank', name: 'Everyday checking' });
-    expect(JSON.stringify(data)).not.toMatch(/Capital One|American Express|Robinhood|Synchrony|Wells Fargo|Earnest|MOHELA|Destin/);
+    expect(data.accounts.filter((a: any) => !a.institution.startsWith('Demo '))).toEqual([]);
     await pages.setData('page-money', { ...data, settings: { ...data.settings, warnPct: 45 } });
     const edited = await pages.get('page-money');
     expect(edited.ok && (edited.page.data as any).settings.warnPct).toBe(45);
@@ -129,7 +110,7 @@ describe('site pages', () => {
     const normal = pagesFor('default');
     const money = await normal.get('page-money'), home = await normal.get('page-home');
     expect(money.ok && money.page.name).toBe('Money');
-    expect(money.ok && (money.page.data as any).accounts[0].institution).toBe('Capital One');
+    expect(money.ok && (money.page.data as any).accounts[0].institution).toBe('Demo Community Bank');
     expect(home.ok && home.page.connections?.[0].approved).toBe(false);
     expect((await normal.list()).filter((p) => p.pinned).map((p) => p.id)).toEqual(['page-money', 'page-analytics', 'page-paint']);
   });
@@ -232,13 +213,9 @@ describe('engine states', () => {
   });
 });
 
-// jsdom (rather than this suite's default `node`) because the voice-fake block below
-// RUNS the workbench's voice fake, which schedules its scripted words with
-// `window.setTimeout`. Every other test in this section is a static scan.
-// WHY (small-fixes-1): the practice backend's openExternal called window.open, so a practice
-// screen pressing "Continue in GitHub" opened a real github.com sign-in page inside the
-// screenshot browser, which hid the app's tab and hung the screens after it. The practice app
-// must never open an outside page; it only remembers the address.
+// jsdom because the voice fake below schedules with window.setTimeout.
+// The practice app must never open an outside page (window.open would hang the screenshot browser); it only remembers
+// the address.
 describe('outside pages', () => {
   afterEach(() => { vi.restoreAllMocks(); delete (globalThis as any).__workbenchOpenedUrls; });
 
@@ -253,43 +230,16 @@ describe('outside pages', () => {
 });
 
 describe('mock contract', () => {
-  // WHY the channel checks below still read preload.ts and remote-shim.ts as text
-  // (Plan B source-grep sweep, 2026-09-16, row "channel parity stays"): they compare
-  // the mock's RUN-TIME lists (HAND_WRITTEN, MOCK_ONLY) with what the two real
-  // bridges declare — a cross-file check against values built at run time, which no
-  // ast-grep rule or type can express. readSource strips Windows line endings first.
-  const preload = readSource(join(__dirname, '../src/main/preload.ts'));
-  // remote-shim is the OTHER real implementation of window.claude — a handful of
-  // channels can exist only there (a remote-only push). "Mirrors something real" has to mean
-  // either file, or the mock would be forced to declare a real channel MOCK_ONLY.
+  // Reads preload.ts and remote-shim.ts as text: the mock's run-time lists (HAND_WRITTEN, MOCK_ONLY) are checked against
+  // what the real bridges declare. A channel may exist only in remote-shim, so either file counts as real.
   const remoteShim = readSource(join(__dirname, '../src/renderer/remote-shim.ts'));
   const mockOnly = new Set(MOCK_ONLY.map((m) => m.channel));
 
-  // WHY namespace-scoped and not a bare `\blist\s*:` over the whole file: `list:`
-  // exists under session, tags, providers, theme and more, so a file-wide regex
-  // matches a channel that lives in a DIFFERENT namespace than the one the mock
-  // claims. The test would read green while proving nothing — worse than absent,
-  // because it is cited as the thing keeping the mock honest.
-  //
-  // preload.ts's exposed object puts namespaces at indent 2 (`  session: {`) and
-  // their members at indent 4, so scoping is a brace scan rather than a guess.
-  function namespaceBlock(ns: string): string | null {
-    const start = preload.search(new RegExp(`^  ${ns}: \\{`, 'm'));
-    if (start < 0) return null;
-    const end = preload.indexOf('\n  },', start);
-    return end < 0 ? preload.slice(start) : preload.slice(start, end);
-  }
-
-  /** `'session.list'` -> is there a `list` inside preload's `session` block?
-   *  A dotless path like `'getPlatform'` is a top-level bridge member (indent 2). */
-  function existsInPreload(path: string): boolean {
-    const parts = path.split('.');
-    if (parts.length === 1) {
-      return new RegExp(`^  ${parts[0]}\\s*[:(]`, 'm').test(preload);
-    }
-    const block = namespaceBlock(parts[0]);
-    return !!block && new RegExp(`^    ${parts[1]}\\s*[:(]`, 'm').test(block);
-  }
+  // `'session.list'` -> a `list` inside `session`, on the preload as a window boots it or in the shared member table.
+  const has = (root: any, p: string) => p.split('.').reduce((o, k) => (o == null ? undefined : o[k]), root) !== undefined;
+  const booted = bootPreload().claude;
+  const sharedMembers = bridgeMethods({ call: async () => undefined });
+  const existsInPreload = (p: string) => has(booted, p);
 
   // remote-shim nests its namespaces one level deeper than preload (indent 4, with
   // members at indent 6), so it needs its own brace scan rather than reusing
@@ -301,16 +251,10 @@ describe('mock contract', () => {
     return end < 0 ? remoteShim.slice(start) : remoteShim.slice(start, end);
   }
 
-  /** `'on.something'` -> is there a `something` inside remote-shim's `on` block?
-   *
-   *  WHY namespace-scoped and not a bare leaf match (which is what this was until
-   *  2026-08-11): a leaf regex reports `permissions.list` as REAL because some
-   *  other namespace happens to have a `list:`. That false positive made the
-   *  MOCK_ONLY staleness check below fail the moment MOCK_ONLY got its first
-   *  entries — the check would have kept firing for any future `*.list` or
-   *  `*.remove` channel too. Scoping is strictly stronger; `on.something`, the
-   *  one channel that legitimately relies on this fallback, still resolves. */
+    /** `'on.something'`: is there a `something` in remote-shim's `on` block? Namespace-scoped, because a bare leaf match
+     *  calls `permissions.list` real when any namespace has `list:`. */
   function existsInRemoteShim(path: string): boolean {
+    if (has(sharedMembers, path)) return true;
     const parts = path.split('.');
     if (parts.length === 1) {
       return new RegExp(`\\b${parts[0]}\\s*:`).test(remoteShim);
@@ -324,12 +268,8 @@ describe('mock contract', () => {
   }
 
   describe('workbench mock contract', () => {
-    // What this protects: the namespace scoping every parity case below relies on.
-    // It pins product facts about preload.ts — session.list, the top-level
-    // getPlatform and theme.readFile are exposed; memoryCheck lives under
-    // `models`, not `session` — and that a channel in the wrong namespace does not
-    // resolve. If preload is reformatted so the scan finds nothing, the parity
-    // cases would pass vacuously; this fails instead.
+    // Pins the namespace scoping of the preload scan: a scan that finds nothing would let the parity cases pass
+    // vacuously.
     it('the preload scan actually resolves known channels', () => {
       expect(existsInPreload('session.list')).toBe(true);
       expect(existsInPreload('getPlatform')).toBe(true);
@@ -341,22 +281,12 @@ describe('mock contract', () => {
       expect(existsInPreload('models.memoryCheck')).toBe(true);
     });
 
-    // What this protects: remote-shim's namespace scoping, which the fallback and
-    // MOCK_ONLY staleness cases below rely on. It pins product facts about
-    // remote-shim.ts — session.open (both bridges), providers.list and
-    // permissions.list are exposed; there is no notifications namespace — so a
-    // scan that resolved nothing, or matched a leaf in the wrong namespace, fails
-    // here instead of letting those cases pass vacuously.
+    // The same for the remote-shim scan.
     it('the remote-shim scan actually resolves known channels', () => {
       expect(existsInRemoteShim('session.open')).toBe(true);
       expect(existsInRemoteShim('providers.list')).toBe(true);
       expect(existsInRemoteShim('on.thisDoesNotExist')).toBe(false);
-      // The false positive that scoping exists to kill. This probe used to be
-      // `permissions.list` / `permissions.remove`, which stopped proving anything
-      // the moment permissions gained a real remote-shim namespace (M5 2a) — a
-      // probe has to name something that genuinely does NOT exist. `notifications`
-      // has no namespace in the shim, while `list:` and `remove:` are real leaves
-      // elsewhere in the file, so an unscoped leaf match would resolve these.
+      // Probe something that does NOT exist: `notifications` has no namespace, while `list:`/`remove:` are real leaves.
       expect(existsInRemoteShim('notifications.list')).toBe(false);
       expect(existsInRemoteShim('notifications.remove')).toBe(false);
       // ...and permissions, which DID gain one, must now resolve.
@@ -388,34 +318,21 @@ describe('mock contract', () => {
       expect(MOCK_ONLY.filter((m) => !m.feature.trim())).toEqual([]);
     });
 
-    // DERIVED from preload.ts rather than hand-listed, because a hand-list is
-    // exactly what failed: the mock's top-level members were enumerated from
-    // useIpc.ts, which omits getIncognito — and `window.claude?.getIncognito is
-    // not a function` took the app down at boot. A new top-level callable in
-    // preload now fails this test instead of the workbench.
+    // Derived from preload.ts: a hand list once missed a top-level callable and the app crashed at boot.
     it('implements every top-level callable preload exposes', () => {
-      const exposed = preload.slice(preload.indexOf("exposeInMainWorld('claude'"));
-      // Filter in JS, not with a lookahead: `(?!\{)` after `\s*` backtracks the
-      // whitespace to zero-width and then passes, so namespaces match too.
-      const topLevel = [...exposed.matchAll(/^ {2}([a-zA-Z_]\w*):(.*)$/gm)]
-        .filter(([, , rest]) => !rest.trim().startsWith('{'))
-        .map(([, name]) => name);
+      const topLevel = Object.keys(booted).filter((k) => !booted[k] || typeof booted[k] !== 'object'); // members, not namespaces
 
       // Sanity: if this scan returns nothing the assertion below is vacuous.
       expect(topLevel).toContain('getIncognito');
-      expect(topLevel.length).toBeGreaterThanOrEqual(10);
+      expect(topLevel.length).toBeGreaterThanOrEqual(9);
 
       const written = new Set(HAND_WRITTEN);
       expect(topLevel.filter((m) => !written.has(m))).toEqual([]);
     });
   });
 
-  // The workbench fake is the surface the voice UI is actually designed against,
-  // so it has to obey the same event contract as the real host (voice-types.ts):
-  // `cancel` emits nothing, `stop` emits exactly one `final`. The fake used to
-  // answer a cancel with an empty `final` — which reads as "the mic closed and
-  // heard nothing", i.e. a finished utterance — so a composer that trusts the
-  // contract would have cleared text on cancel that the real app keeps.
+  // The fake follows the voice event contract (voice-types.ts): `cancel` emits nothing, `stop` emits exactly one
+  // `final`; a composer trusting it would otherwise clear text the real app keeps.
   describe('the workbench voice fake', () => {
     /** Start the fake, let it "hear" a few seconds of its scripted sentence, and
      *  hand back the recorder so the caller can clear it and watch what one more
@@ -433,12 +350,7 @@ describe('mock contract', () => {
       return { voice, seen };
     }
 
-    // WHY these two exist: reviewing T1 (2026-09-05) both of the behaviours below were
-    // MUTATED — the split reverted to the old hard-coded "grey the last two words", and
-    // the heartbeat emit deleted — and the whole suite stayed green. A guard that cannot
-    // fail on the exact regression it was written for is not a guard. The two-word split
-    // is what made the reviewed behaviour and the shipped behaviour two different things,
-    // which is the reason this task existed at all.
+    // Guards the sentence-based greying and the heartbeat; deleting either left the suite green.
     it("the fake greys by sentence, not by a fixed number of words", async () => {
       vi.useFakeTimers();
       try {
@@ -472,18 +384,14 @@ describe('mock contract', () => {
         const partials = seen.filter((e) => e.type === 'partial').length;
         const beats = seen.filter((e) => e.type === 'heartbeat').length;
         expect(partials).toBeGreaterThan(0);
-        // The composer's watchdog arms when heartbeats STOP, so a fake that never
-        // sends them would make the watchdog fire during every workbench review.
+        // The composer's watchdog arms when heartbeats STOP, so the fake must send them.
         expect(beats).toBe(partials);
       } finally {
         vi.useRealTimers();
       }
     });
 
-    // The silence stop fires on its own once the script runs out. A `stop()` after
-    // that used to emit a SECOND `final` — and a composer that trusts the contract
-    // ("never zero and never two") would paste the whole utterance twice. Reachable
-    // in a review pane by holding Space longer than the ~13 s script.
+    // After the silence stop, a later stop() must not emit a second `final`: the composer would paste twice.
     it('a stop after the fake has already closed itself emits no second final', async () => {
       vi.useFakeTimers();
       try {
@@ -528,9 +436,7 @@ describe('mock contract', () => {
 
     it('the fake offers the two desktop-only members the composer gates on', async () => {
       const voice = createVoiceMock(null);
-      // The composer decides "does this computer capture its own audio?" by
-      // testing for these; a fake without them sends every review pane down the
-      // Android path, which opens no microphone and composes no readiness.
+      // Without these the composer takes the Android path (no microphone).
       expect(typeof voice.sendAudio).toBe('function');
       expect(typeof voice.micAccess).toBe('function');
       await expect(voice.micAccess!()).resolves.toBe('granted');
@@ -553,26 +459,5 @@ describe('mock contract', () => {
         vi.useRealTimers();
       }
     });
-  });
-});
-
-// The Home page's "first answer" hold (2026-10-05 review F1/F2): only a page that will ask the house holds the shoot tool, and it says how long.
-describe('the Home page first-answer hold while shooting', () => {
-  const w = window as unknown as { __shootInflight?: number; __shootHoldUntil?: number };
-  afterEach(() => { delete w.__shootInflight; delete w.__shootHoldUntil; vi.useRealTimers(); window.history.replaceState({}, '', '/'); });
-  const shim = (query: string) => { window.history.replaceState({}, '', query); return (createMockShim(createStore('default')) as any).pages; };
-
-  it('holds, and publishes a deadline the shoot tool waits for, once the page has an approved device connection', async () => {
-    w.__shootInflight = 0;
-    await shim('/?pagesHome=connected').get('page-home');
-    expect(w.__shootInflight).toBe(1);
-    expect(w.__shootHoldUntil).toBeGreaterThan(performance.now());
-  });
-
-  it('takes no hold on the approval screen, where no request is ever made', async () => {
-    w.__shootInflight = 0;
-    await shim('/').get('page-home');
-    expect(w.__shootInflight).toBe(0);
-    expect(w.__shootHoldUntil).toBeUndefined();
   });
 });

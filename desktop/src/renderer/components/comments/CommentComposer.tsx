@@ -1,21 +1,12 @@
-// CommentComposer — the ONE text box with a round send arrow inside it, used
-// for a reply (ReplyField), a new comment in the panel (CommentCard's draft)
-// and a new comment in the floating box (NewCommentPopover).
-//
-// WHY one component (Destin, 2026-09-28: "the cursor/text/box/send button
-// alignment is all very off in the comment box"): the three boxes were built
-// separately — the reply box through InputGroup.Field (padded), the two
-// new-comment boxes as bare textareas with NO left padding, so the caret and
-// text sat against the border and the arrow landed at a different height in
-// each. Sharing one box makes them identical by construction.
+// The one text box with a send arrow inside it, for replies and new comments (panel draft and
+// floating box), so caret, text and arrow line up identically in all three.
 import React from 'react';
 import { Button } from '../ui/Button';
 import { InputGroup } from '../ui/InputGroup';
 import { FIELD_SIZE, FIELD_TEXT } from '../ui/field';
 
-// Starts one line tall like the reply box always was, grows with what's typed
-// up to a cap, then scrolls. CSS `field-sizing: content` does the growing
-// with no script measuring the box per keystroke (performance.md rule 6).
+// Starts one line tall, grows to a cap, then scrolls. CSS `field-sizing` avoids measuring per
+// keystroke (performance.md rule 6).
 const GROW_STYLE = { fieldSizing: 'content', maxHeight: '14em', overflowY: 'auto' } as React.CSSProperties;
 
 interface Props {
@@ -58,19 +49,12 @@ export function CommentComposer({
         }}
         onFocus={onFocus}
         onBlur={onBlur}
-        // Bare like InputGroup.Field (the wrapper carries the border), with
-        // the SAME text and padding tokens, so the caret lines up with the
-        // reply box's. data-edit-menu: real cut/copy/paste on right-click
-        // (build-menu.ts) — Electron ships no default context menu.
-        // scroll-mask: once the text passes the cap and scrolls, the lines out of view fade like
-        // every other scroll area (2026-10-15). The class's scroll padding keeps the caret's line
-        // clear of the fade, so what is being typed is never dimmed.
+        // Bare (the wrapper has the border), same tokens as InputGroup.Field. data-edit-menu: our
+        // cut/copy/paste menu (Electron has none). scroll-mask fades overflow past the cap.
         className={`scroll-mask flex-1 min-w-0 bg-transparent border-0 outline-none resize-none leading-snug ${FIELD_TEXT} ${FIELD_SIZE.sm}`}
         data-edit-menu
       />
-      {/* self-end + mb-1: on one line the arrow sits centred beside the text
-          (the same place it always sat in the reply box); as the text grows
-          it stays pinned beside the LAST line instead of floating mid-box. */}
+      {/* self-end: stays beside the last line as the text grows. */}
       <Button
         size="icon-xs"
         aria-label={sendLabel}

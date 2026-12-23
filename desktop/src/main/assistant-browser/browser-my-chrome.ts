@@ -1,16 +1,7 @@
-// Finding the person's own running Chrome for "My Chrome" (Experimental).
-//
-// HOW (verified against Chrome's own docs, 2026-10): since Chrome 136, Chrome
-// ignores --remote-debugging-port on its default profile; the sanctioned route
-// is the person turning on "remote debugging" at chrome://inspect/#remote-debugging.
-// Chrome then writes DevToolsActivePort (port on line 1, browser path on line 2)
-// into its user-data folder, and shows its own "Allow?" question when something
-// connects. We read that file — the same thing Chrome's DevTools agent tooling
-// does — and never start or restart the person's Chrome ourselves.
-//
-// UNVERIFIED here (said in the hand-back): the real toggle on Destin's own
-// Chrome. Tests run against a separately launched Chrome that writes the same
-// file.
+// Finding the person's running Chrome for "My Chrome" (Experimental). Chrome 136+ ignores
+// --remote-debugging-port on the default profile: the person turns on remote debugging at
+// chrome://inspect, Chrome writes DevToolsActivePort into its user-data folder and asks "Allow?" on
+// connect. We read that file and never start or restart their Chrome.
 import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
@@ -23,8 +14,7 @@ function chromeUserDataDir(platform: NodeJS.Platform = process.platform, env: No
   return path.join(os.homedir(), '.config', 'google-chrome');
 }
 
-// WHY no quoted switch label: Chrome's exact wording on that page varies by
-// version and we could not verify it here; the address is the stable part.
+// No quoted switch label: Chrome's wording varies; the address is stable.
 const TURN_ON = 'In Chrome, open chrome://inspect/#remote-debugging and turn remote debugging on, then try again.';
 
 function portOpen(port: number): Promise<boolean> {

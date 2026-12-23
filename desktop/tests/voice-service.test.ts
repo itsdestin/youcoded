@@ -1,20 +1,6 @@
-// The one promise voice-service.ts makes: EXACTLY ONE ENDING PER START.
-//
-// In plain words — every tap of the microphone finishes in precisely one of two
-// ways: your words arrive (`final`), or a sentence explaining what went wrong
-// arrives (`error`). Zero endings leaves the composer listening forever with a
-// dead send button; two endings pastes your sentence in twice. Cancel is the
-// deliberate exception: it ends the session and says nothing at all, because
-// cancelling means the words are thrown away.
-//
-// There are seven ways a session can end and this file walks all seven, plus the
-// refusal when a second window tries to open the same microphone. The seventh —
-// an engine that neither crashes nor answers — is the one that was lost twice in
-// design review, and it is the reason the engine has to tell us how much audio
-// each pass is chewing on: without that number there is nothing to hold it to.
-//
-// Nothing here loads a speech engine. The worker is a fake, which is the only
-// way to stage "it wedged" without shipping something that wedges.
+// voice-service.ts: EXACTLY ONE ENDING PER START, `final` or `error` (cancel says nothing).
+// All seven endings are walked, including an engine that neither crashes nor answers, plus
+// the second-window refusal. The worker is a fake, so it can be wedged.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -456,10 +442,8 @@ describe('voice-service: exactly one ending per start', () => {
     expect(h.endings()).toEqual([{ type: 'final', text: 'still mine' }]);
   });
 
-  // WHY (2026-09-30): a window's composer only asks to start when it believes
-  // nothing is listening, so a session still held for that window is one it lost
-  // (composer taken off screen, page reloaded). No sound reaches it and nothing
-  // ended it, and refusing broke voice in that window until the app restarted.
+  // A composer only asks to start when it believes nothing is listening, so a held session for
+  // the same window is one it lost: replace it.
   it('8b. the SAME window asking again replaces its own leftover session', async () => {
     const h = harness();
     await h.service.start(1);
@@ -473,9 +457,7 @@ describe('voice-service: exactly one ending per start', () => {
     expect(h.endings()).toEqual([{ type: 'final', text: 'the new one' }]);
   });
 
-  // WHY (2026-09-30): the worker now holds a stop until its engine has loaded
-  // (it used to answer empty at once). The 20-second "return your words" clock
-  // must not count that load, or a slow first load would kill a healthy engine.
+  // The worker holds a stop until its engine loads; the 20 s words clock must not count that.
   it('7d. a stop during the load waits on the load clock, then the words clock', async () => {
     const h = harness();
     await h.service.start(1);
@@ -489,9 +471,7 @@ describe('voice-service: exactly one ending per start', () => {
     expect((h.endings()[0] as { message: string }).message).toContain('did not return your words');
   });
 
-  // WHY (2026-09-30 review): a cancel during the load cleared the load clock and
-  // nothing re-armed it, so tap → cancel → tap → stop on a load that hung waited
-  // on "Finishing…" forever, with no clock left to end it.
+  // A cancel during the load must not leave the next stop with no clock at all.
   it('7e. a second tap during the same load gets the load clock back', async () => {
     const h = harness();
     await h.service.start(1);
@@ -545,14 +525,9 @@ describe('voice-service: exactly one ending per start', () => {
   });
 });
 
-// ── The wiring, which no other test can see ──────────────────────────────────
-// Everything above proves the state machine behaves. None of it would run in
-// the real app if main.ts never called the register function: the six channels
-// would exist in preload.ts with nobody answering them, so tapping the
-// microphone would hang forever and every test here would still be green. That
-// is the "feature ships dead" failure, and this is the only thing that catches
-// it. Source text rather than behaviour, because main.ts cannot be imported in
-// a test (it builds windows at module load).
+// ── The wiring ───
+// If main.ts never registers the channels the feature is dead and every other test passes.
+// Source text, because main.ts cannot be imported in a test.
 describe('voice: the wiring from main.ts', () => {
   const read = (rel: string) =>
     fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
@@ -578,14 +553,8 @@ describe('voice: the wiring from main.ts', () => {
   });
 });
 
-// WHY this exists: a killed engine's `exit` can arrive after the user has tapped
-// the mic again — and a wedged native decode loop is exactly the process that does
-// not die promptly. Without an "is this still our worker?" check on the callbacks,
-// the dead one ended the NEW session with "the speech engine closed unexpectedly"
-// (an invented cause for a process we killed on purpose) AND set worker to null
-// while the new engine was alive, orphaning it: stop and cancel then reached
-// nothing and the next tap spawned a third 1.14 GB engine. Found reviewing T5,
-// 2026-09-05.
+// A killed engine's `exit` can arrive after a new tap; its callbacks must not end the new
+// session or orphan the new worker.
 describe('a dead worker cannot end a live session', () => {
   it('ignores the exit, the words and the error output of a worker we already replaced', async () => {
     const h = harness();
@@ -613,19 +582,9 @@ describe('a dead worker cannot end a live session', () => {
   });
 });
 
-// The silence stop: two quiet seconds AFTER you have spoken close the mic.
-//
-// Why the "after you have spoken" half matters more than it looks. If quiet
-// alone closed the microphone, tapping the mic and then thinking for three
-// seconds before starting would shut it in your face — and the deck answer
-// (Q-3) is that the mic stays open until you stop TALKING, not until the room
-// goes quiet. So a session that has heard nothing yet is never closed by
-// silence, however long it lasts.
-//
-// The loudness is measured once, in the audio worklet in the browser layer, and
-// travels to the main process as the second argument of `sendAudio(chunk, rms)`.
-// This section drives that same path: 100 ms slices, ten a second, exactly as the
-// worklet produces them.
+// The silence stop: two quiet seconds close the mic only AFTER something was said, so
+// pausing before speaking is fine. Loudness is `sendAudio(chunk, rms)`'s second argument,
+// in 100 ms slices.
 describe('the silence stop, driven by 100 ms loudness slices', () => {
   const INSTALLED = {
     voiceRoot: '/fake/voice',
@@ -738,10 +697,7 @@ describe('the silence stop, driven by 100 ms loudness slices', () => {
   });
 
   describe('the numbers the contract promises', () => {
-    // Guard for whole-branch review F11. Every test here was written AGAINST the
-    // constants, so changing "two quiet seconds" to ten kept them all green and
-    // nothing but a human on a review deck would ever have noticed. A promise made
-    // to Destin as a number gets a test that names the number.
+    // The number is a promise: pin it literally, not through the constant.
     it('closes the mic after two quiet seconds (R3)', () => {
       expect(SILENCE_STOP_MS).toBe(2_000);
     });

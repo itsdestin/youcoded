@@ -1,10 +1,5 @@
-// Terminal view on a touch device: the input bar and its key row (Esc, Tab,
-// Enter, Space…) must paint ABOVE the frame glass. As a plain static block it
-// sat under .chrome-glass (z-10) in framed themes — present, clickable in
-// theory, invisible in practice — so a startup dialog sent to terminal view
-// could not be answered on a phone (found in the dev instance, 2026-09-24).
-// WHY a source-text guard: it couples a CSS rule to a JSX class (a CSS↔TSX
-// pairing an ast-grep rule cannot express), and no test can mount App.
+// On touch, the terminal input bar and key row must paint ABOVE the frame glass (.chrome-glass,
+// z-10). A source check: it couples a CSS rule to a JSX class and no test can mount App.
 import { describe, it, expect } from 'vitest';
 import path from 'path';
 import { readSource } from './helpers/guard-scope';

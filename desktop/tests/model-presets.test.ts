@@ -1,30 +1,9 @@
-// Guards for the router's per-model settings file (design §C2).
-//
-// READ THIS BEFORE DELETING A GUARD THAT "LOOKS REDUNDANT". These assertions
-// were broken deliberately and watched go red, 2026-09-05 — 47 mutations of the
-// source and 5 of probe-presets.mjs. The exact tally, because a vague one is
-// worse than none:
-//
-//   * 44 of the 47 turn this suite red on their own.
-//   * TWO behaviours are defended TWICE, so breaking either half alone leaves
-//     the suite green: a NaN context length is stopped by `Number.isFinite` AND
-//     again by `> 0`, and the alias table's prototype hazard by its null
-//     prototype AND again by a `typeof === 'string'` check. Break both halves
-//     before concluding a guard is dead code — green here is not evidence.
-//     (`lookupSettings`'s `hasOwnProperty` is NOT one of these: it reddens on
-//     its own, against the inherited-settings fixture below.)
-//   * ONE mutation cannot be caught and is documented at its site: the `claimed`
-//     set in `modelSectionEntries` is unreachable while reserved names are
-//     refused earlier. It stays because it is what keeps "the controls win" true
-//     by construction. The `INI_KEY_RE` branch in `parseExtraFlags` is the same
-//     shape, and the alias-shape test below is what its comment rests on.
-//
-// Everything asserted here about llama.cpp's INI grammar was MEASURED against
-// the pinned binary (b10665) on 2026-09-05 and cross-read against its own
-// `common/preset.cpp`; test-engine/probe-presets.mjs is the half that re-proves
-// it on a real engine. The stakes are why the hostile cases are so many: a
-// defect in this file is not a per-model failure, it is llama-server exiting 1
-// at startup with every local model gone and nothing on screen to explain it.
+// Guards for the router's per-model settings file. A defect here is llama-server exiting 1 at startup, with every local
+// model gone and no explanation, hence the many hostile cases.
+// Before deleting a guard that "looks redundant": NaN context length and the alias table's prototype hazard are each
+// defended TWICE, so breaking one half stays green; the `claimed` set in `modelSectionEntries` and the `INI_KEY_RE`
+// branch are unreachable by test.
+// The INI grammar was measured on the pinned llama.cpp; test-engine/probe-presets.mjs re-proves it on a real engine.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
@@ -241,10 +220,7 @@ describe('model-presets — alias normalisation and the reserved list', () => {
   });
 
   it('keeps the whole reserved list accounted for, by reason', () => {
-    // A count, so the list cannot quietly shrink. Every one of these 45 is
-    // verified to be a REAL llama-server option by probe-presets.mjs — a
-    // phantom entry would refuse a flag that never existed and would mean the
-    // real option's name had moved out from under the guard.
+    // A count so the list cannot shrink; probe-presets.mjs verifies each is a real llama-server option.
     const byReason = new Map<string, number>();
     for (const key of RESERVED_KEYS) {
       const reason = reservedReason(key);
@@ -277,11 +253,7 @@ describe('model-presets — alias normalisation and the reserved list', () => {
       ['--m /tmp/x.gguf', 'set by YouCoded and cannot be changed here'],
       ['--alias x', 'set by YouCoded and cannot be changed here'],
       ['--host 0.0.0.0', 'set by YouCoded and cannot be changed here'],
-      // …and the two the app sets for EVERY model say so, because the mechanism
-      // is different: llama.cpp merges the router's command line over every
-      // preset, so a per-model value here is read and then silently overridden.
-      // "cannot be changed here" would be a half-truth; "would have no effect"
-      // is the thing the user needs to know. Alias too — `--ctk` is the same option.
+      // The router's command line overrides every preset for these two, so say "would have no effect"; `--ctk` is an alias.
       ['--cache-type-k f16', 'for every model at once, so setting it for one model here would have no effect'],
       ['--ctk f16', 'for every model at once, so setting it for one model here would have no effect'],
       ['--cache-type-v f16', 'for every model at once, so setting it for one model here would have no effect'],
@@ -293,10 +265,7 @@ describe('model-presets — alias normalisation and the reserved list', () => {
   });
 
   it('never describes a NEGATED spelling as doing what its positive does', () => {
-    // `--no-agent` turns OFF the built-in tools; telling the user it "would let
-    // the engine start other programs" is the reverse of what they typed, and a
-    // message that describes the opposite is worse than no message at all.
-    // The distinction the message rests on, asserted directly.
+    // `--no-agent` turns tools OFF, so its message must not say it lets the engine start programs.
     expect(reservedMatch('agent')).toEqual({ reason: 'runs', viaNegation: false });
     expect(reservedMatch('no-agent')).toEqual({ reason: 'runs', viaNegation: true });
     expect(reservedMatch('no-mmproj-auto')).toBeNull();
@@ -312,10 +281,7 @@ describe('model-presets — alias normalisation and the reserved list', () => {
   });
 
   it('refuses every option that would make the engine reach the network, the disk or another program', () => {
-    // The list is 43 keys, all verified to be real options on b10665 by
-    // probe-presets.mjs. These are one per REASON, with the sentence the user
-    // reads — the sentence must describe what the option does, never guess at
-    // why they typed it.
+    // One key per REASON; the sentence describes what the option does, never guesses intent.
     const cases: Array<[string, string]> = [
       ['--hf-repo unsloth/x-GGUF', 'fetch files from the internet'],
       ['--hfd unsloth/x-GGUF', 'fetch files from the internet'],          // through an alias
@@ -327,11 +293,7 @@ describe('model-presets — alias normalisation and the reserved list', () => {
       ['--media-path /home/me', 'read or reach files through the engine'],
       ['--api-key-file /tmp/keys', 'how YouCoded connects to this model'],
       ['--api-prefix /x', 'how YouCoded connects to this model'],
-      // The most network-exposing option llama.cpp has: --rpc offloads the
-      // weights AND the computation to another machine over TCP, on a backend
-      // upstream itself calls "fragile and insecure". Its own sentence, because
-      // "downloads from the internet" is not what happens — the user's own work
-      // leaves the computer.
+      // --rpc sends weights and computation to another machine: it needs its own sentence.
       ['--rpc 10.0.0.5:50052', 'to another computer over the network'],
     ];
     for (const [raw, expected] of cases) {
@@ -470,12 +432,8 @@ describe('model-presets — asking the binary whether a flag is real', () => {
   });
 
   it('accepts the INSTANT the engine says it is listening — not when the timeout runs out', async () => {
-    // The timeout is 10 s here and the assertion is SYNCHRONOUS: right after the
-    // "listening" line, the child must already have been signalled. Only the
-    // early-accept branch can do that. With a short timeout both paths return an
-    // identical {ok:true}, so deleting that branch — or llama.cpp rewording
-    // "listening on" — would leave this green while every settings save with an
-    // extra flag stalled the dialog for the full timeout.
+    // Synchronous assert right after "listening": only the early-accept branch can signal by then. Both paths return
+    // {ok:true}, so a long timeout would hide its loss.
     const { promise, child, spawned } = run(
       (c) => c.stderr.emit('data', '0.00.045.005 I srv  llama_server: listening on http://127.0.0.1:9317\n'),
       { timeoutMs: 10_000 }

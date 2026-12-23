@@ -1,18 +1,11 @@
 // @vitest-environment jsdom
-// WHY its own file: it mocks use-narrow-viewport file-wide, while
-// ResumeBrowser.test.tsx drives the real hook through window.matchMedia.
-// Resume browser filter row — the behaviours the decks and reviews promised
-// (feature resume-filter-chips, 2026-09-10) that only a mounted browser can show:
-//
-//   * At phone width the chips live behind the search pill's filter button, in a
-//     panel; opening it must not loop. The grader caught "Maximum update depth
-//     exceeded" on the branch: a layout effect depended on a position object it
-//     rewrote on every run (contract R12).
-//   * A dropdown opened from a chip inside the panel keeps the panel open (R13).
-//   * A tap outside an open menu closes only that menu; the browser and its
-//     filters stay (UX review 2, U2 → contract R21).
+// Its own file: it mocks use-narrow-viewport file-wide, while ResumeBrowser.test.tsx uses the real hook.
+// Resume browser filter row:
+//   * At phone width the chips sit in a panel; opening it must not loop (a layout effect depending on a
+//     position object it rewrites does).
+//   * A dropdown opened from a chip keeps the panel open.
+//   * A tap outside an open menu closes only that menu.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import React from 'react';
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 

@@ -12,8 +12,8 @@ function references(event: TextEvent): Reference[] {
   if (!Array.isArray(refs)) return [];
   let end = 0;
   const seen = new Set<string>();
-  // WHY: disk witnesses are untrusted. Only a complete, contiguous UUID/offset
-  // proof can reconcile coalesced text with live deltas; partId alone repeats.
+  // Disk witnesses are untrusted: only a complete, contiguous uuid/offset proof reconciles
+  // coalesced text with live deltas (partId alone repeats).
   for (const ref of refs) {
     if (!ref || typeof ref.eventUuid !== 'string' || !ref.eventUuid || seen.has(ref.eventUuid) || ref.start !== end
       || !Number.isSafeInteger(ref.end) || ref.end < end || ref.end > event.data.text.length) return [];
@@ -23,7 +23,7 @@ function references(event: TextEvent): Reference[] {
   return refs[0]?.eventUuid === event.uuid && end === event.data.text.length ? refs : [];
 }
 
-/** Page-only work: recover exact source parts without copying growing per-word maps. */
+/** Recovers exact source parts from a page. */
 export function reconcilePageSources(session: SessionChatState, events: TranscriptEvent[]): {
   session: SessionChatState; events: TranscriptEvent[];
 } {
@@ -40,12 +40,11 @@ export function reconcilePageSources(session: SessionChatState, events: Transcri
       const last = endpoints.get(segment.lastSourceUuid);
       if (!first || !last || first.index > last.index) return [segment];
       const sources = texts.slice(first.index, last.index + 1);
-      // WHY: reasoning and answer parts can reuse IDs, but are not one stream.
+      // Reasoning and answer parts can share ids but are separate streams.
       if (sources.some(source => source.type !== (segment.type === 'text' ? 'assistant-text' : 'assistant-thinking'))) return [segment];
       if (sources.length === 1 && first.ref.start === 0 && sources[0].data.text === segment.content) {
-        // WHY: the host's fill tail coalesces words under the FIRST UUID too.
-        // Exact whole-part content plus its persisted witness proves the other
-        // delta UUIDs are already displayed, even if the tail never sent them.
+        // The host also coalesces under the first uuid: exact content plus witness proves the other
+        // delta uuids are already shown.
         const refs = witnesses[first.index];
         refs.forEach(ref => session.seenUuids.add(ref.eventUuid));
         const lastUuid = refs.at(-1)!.eventUuid;
@@ -74,8 +73,7 @@ export function reconcilePageSources(session: SessionChatState, events: Transcri
       turns.set(id, { ...turn, segments });
     }
   }
-  // Page-first replay records every witnessed delta UUID too, so later live
-  // fragments do not append a second copy of an already persisted whole part.
+  // Record every witnessed delta uuid, so later live fragments do not append a second copy.
   const expanded = events.flatMap<TranscriptEvent>((event): TranscriptEvent[] => {
     if (!isSourceText(event)) return [event];
     const refs = references(event);

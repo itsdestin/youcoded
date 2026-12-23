@@ -4,9 +4,8 @@ import os from 'os';
 import path from 'path';
 import { createRequire } from 'module';
 
-// The launch chores that touch ~/.claude/settings.json (2026-09-16 audit
-// W3/W4/D5): hook scripts staged once per build, hook entries written once,
-// and the three later chores landing in one write. Temp home throughout.
+// Launch chores on ~/.claude/settings.json: hooks staged once per build, entries written once, later chores in one
+// write. Temp home throughout.
 
 let pluginDirsForTest: string[] = [];
 vi.mock('../src/main/claude-code-registry', () => ({
@@ -225,10 +224,8 @@ describe('the three settings chores after install-hooks', () => {
   });
 });
 
-// Card #11 (b): another program holding settings.json's lock for more than the
-// shared 3 s used to make the launch edits skip silently. The launch attempt is
-// unchanged (it runs before the window appears); one background retry later
-// waits up to ~10 s for THIS file only.
+// Another program holding settings.json's lock past the shared 3 s must not silently skip the launch edits: one
+// background retry waits up to ~10 s.
 describe('a launch edit refused for the lock is retried once, later, with a longer wait', () => {
   afterEach(() => { vi.useRealTimers(); });
 
@@ -269,10 +266,7 @@ describe('a launch edit refused for the lock is retried once, later, with a long
     expect(d.log).toHaveBeenCalledWith('WARN', expect.stringMatching(/still not written/), expect.anything());
   });
 
-  // The retry runs from a timer after the window is up, where the main process
-  // must never block (performance rule 1). At launch, a lock refusal comes AFTER
-  // the scripts were staged and BEFORE the CLAUDE.md step, both of which ran
-  // anyway (neither needs the lock), so the retry redoes only the locked write.
+  // The retry runs after the window is up, where main must never block, so it redoes only the locked write.
   it('the retry rewrites only the hook entries: no staging, no CLAUDE.md step, no copying', async () => {
     const ih = createRequire(__filename)(path.join(__dirname, '..', 'scripts', 'install-hooks.js'));
     await runInstallHooksChore(BUILD);                  // the launch attempt: stages, writes, CLAUDE.md

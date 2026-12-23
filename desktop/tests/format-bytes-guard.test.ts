@@ -3,8 +3,8 @@ import { readdirSync, readFileSync, statSync } from 'fs';
 import { join, relative } from 'path';
 import { stripComments } from './helpers/guard-scope';
 
-// Card #143 (Destin 2026-11-12): sizes are 1000-based and come from shared/format-bytes.ts.
-// This fails when a new line turns bytes into KB/MB/GB words with its own 1024 arithmetic.
+// Sizes are 1000-based and come from shared/format-bytes.ts; this fails on new hand-made 1024 arithmetic into
+// KB/MB/GB.
 const SRC = join(__dirname, '..', 'src');
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -26,7 +26,7 @@ const LIMIT_SENTENCE_FILES = new Set([
   'main/sync-spaces/git-transport.ts',     // "a file over the 50 MB limit"
   'main/harness/image-support.ts',         // per-image limit
   'main/harness/image-prepare.ts',         // per-image limit
-  'main/harness/harness-session.ts',       // per-image / per-turn limits
+  'main/harness/tool-images.ts',           // per-image / per-turn limits
   'main/image-resize-worker.ts',           // developer smoke-test line, never shown
   'main/hitch-recorder.ts',                // diagnostics numbers, not text
 ]);

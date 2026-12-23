@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import { z } from 'zod';
 import { structuredPatch } from 'diff';
 import { defineTool } from './registry';
-import { canonicalize, resolveP, lunaPathRefused } from './guards';
+import { canonicalize, resolveP } from './guards';
 import { fingerprintOf } from './file-fingerprint';
 import { withPathLock } from './path-lock';
 import type { ToolContext, ToolResultPayload } from './types';
@@ -10,7 +10,28 @@ import type { StructuredPatchHunk } from '../../../shared/types';
 
 /** jsdiff → the reducer's StructuredPatchHunk shape (same fields; keep explicit). */
 export function toHunks(oldText: string, newText: string, filePath: string): StructuredPatchHunk[] {
-  return structuredPatch(filePath, filePath, oldText, newText).hunks.map((h) => ({
+  return plainHunks(structuredPatch(filePath, filePath, oldText, newText).hunks);
+}
+
+/** The same, or null past either limit: big unlike files take minutes, and long
+ *  runs of equal lines cost much with few changes. */
+export function toHunksWithin(oldText: string, newText: string, filePath: string, limits: { changed: number; compared: number }): StructuredPatchHunk[] | null {
+  let left = limits.compared;
+  const over = new Error('over the limit');
+  const comparator = (a: string, b: string): boolean => { if (left-- <= 0) throw over; return a === b; };
+  // The library honours `comparator` for lines too, though its types say only lists (agy-tool-cards.test.tsx pins it).
+  const options = { maxEditLength: limits.changed, comparator };
+  try {
+    const patch = structuredPatch(filePath, filePath, oldText, newText, undefined, undefined, options);
+    return patch ? plainHunks(patch.hunks) : null;
+  } catch (error) {
+    if (error === over) return null;
+    throw error;
+  }
+}
+
+function plainHunks(hunks: StructuredPatchHunk[]): StructuredPatchHunk[] {
+  return hunks.map((h) => ({
     oldStart: h.oldStart,
     oldLines: h.oldLines,
     newStart: h.newStart,
@@ -19,52 +40,36 @@ export function toHunks(oldText: string, newText: string, filePath: string): Str
   }));
 }
 
-/** Detect and preserve line endings + BOM (Windows repos — spec §2.3).
- *  Exported (D-5, 2026-08-26) so Write's overwrite path applies the SAME rule —
- *  before that a Write over a CRLF file silently converted it to LF. */
+/** Preserve the original line endings and BOM. Write's overwrite uses the same rule. */
 export function preserveFormat(original: string, edited: string): string {
   const hasBom = original.charCodeAt(0) === 0xfeff;
   const crlf = original.includes('\r\n');
   let out = edited;
-  // A CRLF file stays UNIFORMLY CRLF regardless of what the model puts in
-  // new_string. We normalize any \r\n back to \n first, then expand every \n —
-  // so a new_string that itself contains \r\n (or one that's pure \n) both land
-  // as clean CRLF. The old `!out.includes('\r\n')` guard skipped re-expansion
-  // whenever new_string carried even one \r\n, leaving the unchanged lines as LF
-  // (a mixed, corrupted file). Matching already happens in LF space (see execute).
+  // A CRLF file stays uniformly CRLF: normalize to LF first, then expand, so a
+  // new_string carrying \r\n cannot leave mixed endings.
   if (crlf) out = out.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n');
   if (hasBom && out.charCodeAt(0) !== 0xfeff) out = '﻿' + out;
   return out;
 }
 
-// ── Normalised fallback for "old_string not found" (card #66 item c) ────────
-// Small models loop on "not found" when the file holds curly quotes, Unicode
-// dashes, non-breaking spaces or trailing spaces where they typed plain ones
-// (or the reverse). Both sides are folded the same way: these characters map
-// to their plain form, and spaces/tabs at a line's end are dropped. A match is
-// accepted only if it is the ONLY place the folded old_string occurs (overlaps
-// counted), and it is mapped back to the exact original characters it covers.
+// ── Normalised fallback for "old_string not found" ────────────────────────
+// Small models loop on "not found" over curly quotes, Unicode dashes, NBSPs or
+// trailing spaces. Both sides are folded the same way; a match counts only if it
+// is the ONLY one (overlaps counted), and maps back to the exact original span.
 const FOLD: Record<string, string> = {
   '‘': "'", '’': "'", '‚': "'", '‛': "'", '′': "'",
   '“': '"', '”': '"', '„': '"', '‟': '"', '″': '"',
   '‐': '-', '‑': '-', '‒': '-', '–': '-', '—': '-', '―': '-', '−': '-',
   ' ': ' ', ' ': ' ', ' ': ' ',
 };
-/** Above this many characters (~2 MB of text) the fallback is skipped and Edit
- *  answers a plain "not found", exactly as before the fallback existed. WHY: the
- *  fold runs on the main process once per failed Edit; measured ~5 ms per MB
- *  (the first version's per-character arrays took ~60 ms per MB, ~440 ms at
- *  10 MB), so the cap keeps the worst case near 10-15 ms. Files this big are
- *  generated, minified or logs, where a typed-quote mismatch is not the likely miss. */
+/** Above this the fallback is skipped: the fold runs on the main process once per
+ *  failed Edit (~5 ms per MB). */
 export const MAX_FOLD_CHARS = 2_000_000;
 const isLineSpace = (c: number) => c === 0x20 || c === 0x09 || c === 0xa0 || c === 0x2007 || c === 0x202f;
 
-/** Folds `text` and records, for each folded character, its index in `text`.
- *  Spaces/tabs immediately before a newline are dropped; at the very end of
- *  the text only when `dropAtEnd` (the file's last line ends there, but the
- *  END of an old_string is mid-line as often as not, so its spaces are kept).
- *  WHY slices and a typed array: unchanged stretches are copied whole and the
- *  index map is one allocation, not a growing per-character array. */
+/** Folds `text`, recording each folded character's original index. Spaces before a
+ *  newline are dropped; at end of text only when `dropAtEnd` (an old_string often
+ *  ends mid-line). Slices and a typed array keep it cheap. */
 function foldForMatch(text: string, dropAtEnd: boolean): { text: string; at: Int32Array } {
   const n = text.length;
   const at = new Int32Array(n);
@@ -106,25 +111,17 @@ function findNormalisedSpan(body: string, oldString: string): { start: number; e
   return { start: hay.at[first], end: hay.at[first + needle.length - 1] + 1 };
 }
 
-/** Appended to a successful normalised edit so the model knows the file's real
- *  characters differ from what it typed (and does not keep typing the same). */
+/** Tells the model the file's characters differ from what it typed. */
 const NORMALISED_MATCH_NOTE =
   'Note: old_string did not match exactly. It was matched after treating curly quotes, Unicode dashes and '
   + 'non-breaking spaces as plain ones and ignoring spaces at line ends, so the file\'s real characters differ '
   + 'from what you typed. new_string was inserted exactly as you wrote it.';
 
-// G-4 (2026-08-26 tools investigation): these were bare. Every peer harness
-// describes them, and the two rules that matter most live on old_string —
-// Read prints a `%6d\t` line-number prefix that a small model copies verbatim
-// into old_string and then gets "not found" with no hint why; and a huge
-// old_string wastes output tokens for no extra precision.
-// Hoisted out of defineTool so editLocked (below) can be typed from it.
+// Declared outside defineTool so editLocked can be typed from it.
 const EDIT_INPUT = z.object({
   file_path: z.string().describe('Absolute or workspace-relative path of the file to edit'),
-  // WHY .min(1) (2026-12-07 harness review): an EMPTY old_string with replace_all
-  // made `split('')` match between every character, so "abc" became "aXbXc" and
-  // the file was silently destroyed while the result said "Edited". Creating or
-  // overwriting a file whole is Write's job.
+  // min(1): an empty old_string with replace_all inserts new_string between every
+  // character and destroys the file.
   old_string: z.string().min(1, 'old_string must not be empty; use Write to create or replace a whole file').describe(
     'The exact text to replace. Must match exactly once in the file (or pass replace_all). '
     + 'Do NOT include the line-number prefix that Read prints (the number and the tab after it) — '
@@ -132,38 +129,23 @@ const EDIT_INPUT = z.object({
   ),
   new_string: z.string().describe('The replacement text (inserted literally, whitespace preserved)'),
   replace_all: z.boolean().optional().describe('Replace every occurrence instead of requiring a unique match'),
-}).strict(); // .strict(): an unknown parameter is an error the model can fix, never silently dropped (ledger D-2)
+}).strict(); // .strict(): an unknown parameter is an error the model can fix, never silently dropped
 
 export const EditTool = defineTool({
   name: 'Edit',
-  // WHY the gate is spelled out rather than stated as a rule (2026-08-11 review
-  // round 8): four of six reviewing models misdiagnosed this gate, and each
-  // blamed something different — "Edit doesn't enforce read-first" (it had
-  // Written the file, which counts), "the gate is Grep-transparent" (it had Read
-  // the file earlier), "enforcement is inconsistent — priority fix" (it had Read
-  // a slice, which counts). The gate was correct every time; its STATE is
-  // invisible, so a model cannot predict whether an Edit will be accepted and
-  // guesses at why one was refused. Naming what satisfies it — and that a
-  // `cat` does not, because the stamp is a content fingerprint and only the
-  // tools record one — is the whole fix.
+  // The description names what satisfies the read gate (and that `cat` does not):
+  // its state is invisible, so models guess wrong at why an Edit was refused.
   description:
     'Replace an exact string in a file. old_string must match exactly once (or pass replace_all). '
     + 'This file must have been Read or Written by you in this session first, and not have changed on '
     + 'disk since — those tools record the file\'s contents, which is what detects a stale edit. '
     + 'Viewing the file another way (cat, grep) does not count: it records nothing.',
-  // Compact form for small local models (simplified presentation, spec §4.2).
+  // Compact form for small local models.
   shortDescription: 'Replace an exact string in a file with new text.',
-  // G-4 (2026-08-26 tools investigation): these were bare. Every peer harness
-  // describes them, and the two rules that matter most live on old_string —
-  // Read prints a `%6d\t` line-number prefix that a small model copies verbatim
-  // into old_string and then gets "not found" with no hint why; and a huge
-  // old_string wastes output tokens for no extra precision.
   inputSchema: EDIT_INPUT,
   permissionSubject: (a) => a.file_path,
   async execute(args, ctx) {
-    if (lunaPathRefused(resolveP(args.file_path, ctx.cwd))) return { text: 'Edit rejected: path is outside the Luna experiment fixture.', isError: true };
-    // Serialised per file (2026-09-16 C4): the read-check-write below is async
-    // now, so two parallel Edits of ONE file must queue — see path-lock.ts.
+    // Serialised per file: the async read-check-write would race (path-lock.ts).
     return withPathLock(canonicalize(args.file_path, ctx.cwd), () => editLocked(args, ctx));
   },
 });
@@ -175,12 +157,8 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
     // Read-before-edit gate: the single rule that prevents blind overwrites.
     const readFingerprint = ctx.readRegistry.get(canonical);
     if (readFingerprint === undefined) {
-      // Says WHICH tools satisfy the gate and why a shell view doesn't — the
-      // old message named only Read, and a model that had `cat`'d the file read
-      // the refusal as arbitrary. See the WHY above the description.
-      // D-4: the registry RESETS on resume (types.ts readRegistry), so this is
-      // also the first thing a model sees after resuming a session where it
-      // genuinely did Read the file — say so, or it argues instead of re-reading.
+      // Name the tools that satisfy the gate, and that it resets on resume, or a
+      // model that did Read the file argues instead of re-reading.
       return {
         text: `Edit rejected: ${args.file_path} has not been Read or Written by you in this session `
           + '(this also happens after a session resume — earlier reads are forgotten). '
@@ -189,11 +167,7 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
         isError: true,
       };
     }
-    // Fingerprinted from the raw bytes, BEFORE decoding: Read fingerprints the
-    // buffer it got from disk, so a file that is not valid UTF-8 must be
-    // compared the same way or the decode→encode round trip would read as a
-    // change that never happened. See tools/file-fingerprint.ts for why the
-    // gate compares contents rather than modification times (2026-09-16).
+    // Fingerprint the raw bytes before decoding, as Read does (file-fingerprint.ts).
     const originalBuf = await fs.promises.readFile(abs); // off the main thread (C4)
     if (fingerprintOf(originalBuf) !== readFingerprint) {
       return {
@@ -203,11 +177,8 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
         isError: true,
       };
     }
-    // WHY: decoding non-UTF-8 bytes (Latin-1, Windows-1252, Shift-JIS) as UTF-8
-    // swaps every bad byte for U+FFFD, and we write the decoded text back — so
-    // an edit to one line silently destroyed accented characters all over the
-    // file. We can't edit such a file faithfully as text, so refuse and leave
-    // it untouched.
+    // Decoding non-UTF-8 as UTF-8 turns every bad byte into U+FFFD and we write it
+    // back, destroying characters file-wide. Refuse instead.
     let original: string;
     try {
       original = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(originalBuf);
@@ -220,31 +191,20 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
     }
     // Strip a BOM for matching so old_string anchors don't mysteriously miss at byte 0.
     const body = original.charCodeAt(0) === 0xfeff ? original.slice(1) : original;
-    // Fix (CRLF defect): match in LF space. Read output shows LF only — the model
-    // literally cannot see (and so cannot reproduce) the invisible \r in a CRLF
-    // file, so a multi-line old_string with \n would ALWAYS miss a \r\n file and
-    // fail "old_string not found". We normalize the body to LF for matching +
-    // replacement (old_string/new_string stay literal); preserveFormat(original,…)
-    // then re-expands the all-LF result back to the file's real endings and
-    // restores the BOM. Caveat: a MIXED-endings file that still contains a \r\n
-    // after editing skips re-expansion (preserveFormat's `!out.includes('\r\n')`
-    // guard), leaving the edited region LF — acceptable, mixed files are already broken.
+    // Match in LF space: Read shows no \r, so a multi-line old_string would never
+    // match a CRLF file. preserveFormat restores endings and BOM. A mixed-endings
+    // file may keep LF in the edited region.
     const lfBody = body.replace(/\r\n/g, '\n');
     const count = lfBody.split(args.old_string).length - 1;
     if (count === 0) {
-      // Card #66 (c): one normalised retry, ONLY here and never for
-      // replace_all (an exact-match edit and every replace_all are untouched).
+      // One normalised retry, never for replace_all.
       const span = args.replace_all ? null : findNormalisedSpan(lfBody, args.old_string);
       if (!span)
         return {
           text: 'Edit failed: old_string not found. Re-Read the file and copy the exact text, including whitespace.',
           isError: true,
         };
-      // Exactly the ORIGINAL span is replaced; every other character of the
-      // file stays as it was. new_string goes in exactly as the model wrote it
-      // — if the file used curly quotes and the model typed straight ones, we
-      // do not guess which the model meant for the new text (it may be fixing
-      // them), and the result says the file's characters differ so it can look.
+      // Only the original span is replaced; new_string goes in as written.
       const edited = lfBody.slice(0, span.start) + args.new_string + lfBody.slice(span.end);
       const hunks = toHunks(lfBody, edited, args.file_path);
       if (hunks.length === 0) {
@@ -264,23 +224,14 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
         isError: true,
       };
     }
-    // Fix (flagged bug): split/join for replace_all AND a REPLACER FUNCTION for the
-    // single-replace path — String.prototype.replace treats `$&`/`$1`/`$$` in the
-    // replacement string as special patterns, which would corrupt new_string. A
-    // function replacer (and split/join) inserts new_string literally.
+    // Function replacer (and split/join): String.replace would expand `$&`/`$1` in
+    // new_string and corrupt it.
     const edited = args.replace_all
       ? lfBody.split(args.old_string).join(args.new_string)
       : lfBody.replace(args.old_string, () => args.new_string);
     // Diff the LF pair so hunks show only the real change, not a whole-file \r\n churn.
     const hunks = toHunks(lfBody, edited, args.file_path);
-    // WHY (2026-08-10 review, Claim 6): old_string === new_string (or any
-    // replacement that happens to produce byte-identical output) used to write
-    // the file anyway and return the same generic "Edited X." text a real edit
-    // gets -- Grok hit this exact shape (old_string: 'shared token', new_string:
-    // 'shared token', replace_all: true) and got no signal anything was wrong.
-    // `hunks` already carries the true empty-diff signal (structuredPatch), but
-    // that's a side-channel the model doesn't read as prose. Surface it in the
-    // text explicitly instead, and skip the pointless identical-bytes rewrite.
+    // A no-op edit (identical output) says so in the text and skips the write.
     if (hunks.length === 0) {
       return {
         text: `Edited ${args.file_path}: 0 replacements — old_string and new_string are identical, nothing changed.`,

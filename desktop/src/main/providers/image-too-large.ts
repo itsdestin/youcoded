@@ -3,17 +3,13 @@
 // from a bare 400 or from prose that merely mentions images. Provider-agnostic
 // on purpose: OpenRouter relays the upstream message verbatim, so the body, not
 // the provider id, is the evidence.
-// WHY three envelopes: the OpenAI sentence was read off a screenshot of the
-// ChatGPT route (2026-10-06); the live error OBJECT was never captured. OpenAI's
-// JSON API puts it in error.message; the Codex route answers refusals with a
-// `detail` field (chatgpt-oauth.ts ~661 reads json.detail); a proxy may flatten
-// it to a top-level message. All three are accepted; any other shape is not.
+// Three envelopes, since the live error object was never captured: error.message, the Codex route's
+// `detail`, or a proxy's top-level message.
 export interface ImageTooLarge { requiredPatches: number; limitPatches: number }
 
 const PATCHES_RE = /requires (\d+) patches after processing, exceeding the limit of (\d+)/;
-// Anthropic's many-image rejection (2026-10-20, it bricked a conversation):
-// "messages.21.content.91.image.source.base64.data: At least one of the image
-// dimensions exceed max allowed size for many-image requests: 2000 pixels".
+// Anthropic's many-image rejection: "... At least one of the image dimensions exceed max allowed size
+// for many-image requests: 2000 pixels".
 const MANY_IMAGE_EDGE_RE = /exceed max allowed size for many-image requests: (\d+) pixels/;
 
 /** The provider's message strings from a 400, in any of the three envelopes. */

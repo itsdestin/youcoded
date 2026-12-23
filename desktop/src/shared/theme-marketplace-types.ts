@@ -33,26 +33,19 @@ export interface ThemeRegistryEntry {
   manifestUrl: string;
   /** Map of relative asset path → download URL */
   assetUrls?: Record<string, string>;
-  // SHA-256 (hex) of every downloadable file, keyed like assetUrls plus "manifest.json". Written by
-  // wecoded-themes' build-registry.py; the installer refuses a file that does not match (2026-11).
-  // Absent on registries built before then, which install as before.
+  // SHA-256 of every downloadable file, keyed like assetUrls plus "manifest.json" (from wecoded-themes'
+  // build-registry.py); the installer refuses a mismatch. Older registries have none.
   fileHashes?: Record<string, string>;
   /**
-   * sha256v2:<hex> (or, for themes published before 2026-12, the older sha256:<hex>; see
-   * main/theme-content-hash.ts) of the theme's manifest + assets (excluding preview.png and
-   * ephemeral fields). Used to detect drift between a published registry entry
-   * and its local source. Optional — entries published before this field
-   * existed are treated as matching by the resolver.
+   * sha256v2:<hex> (older themes sha256:<hex>; main/theme-content-hash.ts) of manifest + assets (not preview.png or
+   * ephemeral fields), to detect drift from the local source. Entries without it are treated as matching.
    */
   contentHash?: string;
 }
 
 /**
- * Discriminated union describing where a user-authored theme stands relative
- * to the marketplace. Derived fresh on every theme-detail open from three
- * authoritative sources (registry entry, open/recently-merged PR, local
- * content hash) — never persisted, so it self-heals after reinstalls, PR
- * rejections, and cross-device publishes.
+ * Where a user-authored theme stands relative to the marketplace. Derived fresh on every detail open (registry, PR,
+ * local hash), never persisted, so it self-heals.
  */
 export type PublishState =
   | { kind: 'draft' }
@@ -78,14 +71,9 @@ export interface ThemeMarketplaceFilters {
 /** Result returned to the renderer with installation status annotated */
 export type ThemeRegistryEntryWithStatus = ThemeRegistryEntry & {
   installed: boolean;
-  /** True for entries synthesized from a locally-built user theme that has no
-   * marketplace registry entry. Drives the "Local" badge + tooltip in
-   * MarketplaceCard, and the permanent-deletion confirmation copy. Distinct
-   * from `installed: true` which means "manifest.json exists on disk" — a
-   * marketplace theme can be installed but not local. */
+  /** A locally-built theme with no registry entry: drives the "Local" badge and permanent-delete copy. Not the same as
+   *  `installed` (manifest.json on disk). */
   isLocal?: boolean;
-  /** True for a theme that ships inside the app (Light, Dark, Midnight, Crème, the
-   *  YouCoded pair). Always installed; it cannot be uninstalled, updated or liked —
-   *  it has no catalog row. Added by the renderer, never by the main process. */
+  /** Ships inside the app: always installed, no uninstall/update/like. Added by the renderer, never main. */
   isBuiltin?: boolean;
 };

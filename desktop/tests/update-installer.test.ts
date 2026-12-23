@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { validateDownloadUrl, deriveDownloadFilename, createUpdateInstaller, cleanupStaleDownloads, findCachedDownload, makeLaunchInstaller, isAllowedUpdateHost } from '../src/main/update-installer';
-import type { UpdateLaunchResult } from '../src/shared/update-install-types';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -90,10 +89,7 @@ describe('deriveDownloadFilename', () => {
 // Instead, inject a fake `httpsGet` into the installer factory so tests
 // can drive the request/response by hand. This is a deliberate seam.
 
-// The installer only uses standard EventEmitter events on the request/response
-// (`on('data')`, `on('end')`, `on('error')`), so a plain EventEmitter is a more
-// reliable fake than Readable: avoids backpressure / flowing-mode quirks that
-// hung on Windows when synchronously pushing many chunks.
+// A plain EventEmitter fake: Readable's backpressure hung on Windows.
 function makeFakeHttpsGet(scripts: Map<string, Buffer | Error>) {
   return (url: string, cb: (res: any) => void) => {
     const reqEmitter = new EventEmitter() as any;
@@ -247,7 +243,7 @@ describe('createUpdateInstaller download engine', () => {
     });
 
     const downloadPromise = installer.startDownload(url);
-    // WHY waited for, not slept (final review F55): the job exists once the first chunk is in.
+    // The job exists once the first chunk is in.
     await vi.waitFor(() => expect(installer.getActiveJobId()).toBeTruthy());
     const jobId = installer.getActiveJobId();
     installer.cancelDownload(jobId!);
@@ -570,9 +566,7 @@ describe('launchInstaller', () => {
     expect(opened).toEqual(['https://github.com/itsdestin/youcoded/releases/download/v1/YouCoded.AppImage']);
   });
 
-  // A system package (pacman/deb/rpm) is installed over the running app through
-  // pkexec — the desktop's own password dialog. Before 2026-09-20 a .deb only
-  // opened a web page, and .pacman/.rpm were never even downloaded.
+  // A system package (pacman/deb/rpm) is installed over the running app through pkexec.
   describe('Linux system packages', () => {
     const PACKAGES: Array<{ file: string; argv: string[]; manual: RegExp }> = [
       { file: 'youcoded-1.3.0.pacman', argv: ['pacman', '-U', '--noconfirm'], manual: /^sudo pacman -U / },
@@ -612,8 +606,7 @@ describe('launchInstaller', () => {
     }
 
     it('never downloads to the AppImage self-replace path', async () => {
-      // The 2026-09-20 report: a pacman install took the AppImage branch, found
-      // no running AppImage, and opened a web page after a 180 MB download.
+      // A pacman install must not take the AppImage branch.
       const filePath = path.join(tmpDir, 'youcoded-1.3.0.pacman');
       fs.writeFileSync(filePath, 'x');
       const opened: string[] = [];
@@ -626,16 +619,8 @@ describe('launchInstaller', () => {
     it('with no pkexec, hands back the one command to run, and keeps the download', async () => {
       const realPath = path.join(tmpDir, 'youcoded-1.3.0.pacman');
       fs.writeFileSync(realPath, 'x');
-      // WHY forward slashes: this block simulates Linux (platform: 'linux' below), where a
-      // path can never contain a backslash. On the Windows CI runner, `tmpDir` is a REAL
-      // Windows path (e.g. "C:\Users\...") because it comes from the actual os.tmpdir(),
-      // and shellQuote() in update-installer.ts correctly single-quotes any path holding a
-      // backslash (it's a POSIX shell escape character) — so this test's unquoted
-      // expectation was only ever true on Linux/macOS runners. Normalizing to forward
-      // slashes makes the fixture match what a real Linux path looks like on every OS the
-      // suite runs on; Windows' fs APIs accept forward slashes too, so `filePath` below
-      // still resolves to the real file written above. Root-caused 2026-09-23: 6/6 Windows
-      // CI failures on this exact assertion.
+      // Forward slashes: this simulates Linux, and on a Windows runner tmpDir has backslashes,
+      // which shellQuote() correctly quotes. Windows fs still accepts the path.
       const filePath = realPath.split(path.sep).join('/');
       const spawned: string[] = [];
       const launch = linuxLaunch({

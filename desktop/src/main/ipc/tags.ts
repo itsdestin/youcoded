@@ -1,10 +1,4 @@
 // tags.ts — the tag registry channels (tags:list / create / update / delete), one body for both doors.
-//
-// WHY (2026-09-30 one-core R3-1): these were written twice, in ipc-handlers.ts and as `case`s in
-// remote-server.ts, and the phone's copy had drifted (see the R3-1 report's phone list): it
-// passed a phone's raw label/patch to the registry, told only OTHER PHONES that the registry
-// changed (the computer's own windows stayed stale), and never refreshed the search index's
-// copy of tag labels after a rename or delete. The desktop body is the one kept.
 import { IPC } from '../../shared/backend-contract';
 import { isTagColor, type TagColor } from '../../shared/tags';
 import { getTagRegistry, listTagsForHost } from '../conversations/tag-registry-service';
@@ -47,8 +41,7 @@ export const tagsChannels: MainChannelDef[] = [
       try {
         const tag = await reg.update(String(payload?.id), clean);
         ctx.broadcast(IPC.TAGS_CHANGED, {});
-        // The chatsearch metadata snapshot denormalizes tag LABELS at build time (meta-builder.ts),
-        // so a rename must also refresh the index, or it keeps serving the OLD label.
+        // The chatsearch index copies tag labels (meta-builder.ts), so a rename must refresh it.
         emitConversationMetaChanged();
         return { ok: true as const, tag };
       } catch (e) { return failure(e); }
@@ -63,7 +56,7 @@ export const tagsChannels: MainChannelDef[] = [
       try {
         await reg.delete(String(payload?.id));
         ctx.broadcast(IPC.TAGS_CHANGED, {});
-        // Same gap as TAGS_UPDATE: a deleted tag's label must drop out of the index too.
+        // A deleted tag's label must drop out of the index too.
         emitConversationMetaChanged();
         return { ok: true as const };
       } catch (e) { return failure(e); }

@@ -1,11 +1,7 @@
 // Ticking a markdown task list (`- [ ] item`) in the file viewer.
 //
-// WHY positions in the SOURCE, matched to checkboxes by order: the rendered page
-// shows one <input type=checkbox> per task item, in document order, and the
-// source has one `[ ]`/`[x]` marker per task item in the same order. Counting
-// markers (skipping code fences, where the renderer draws no checkbox) lets a
-// tick on the Nth checkbox edit exactly the Nth marker, without touching the
-// markdown renderer.
+// The Nth rendered task checkbox is the Nth `[ ]`/`[x]` in the source (code fences skipped),
+// so a tick edits that marker without touching the markdown renderer.
 
 const FENCE_RE = /^\s{0,3}(```+|~~~+)/;
 // A list marker, then [ ] / [x] / [X]. Block-quote prefixes ("> - [ ]") are allowed.

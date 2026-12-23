@@ -1,8 +1,6 @@
-// A restart goes through the ordinary quit: the quit gate asks first about unsaved files, and the
-// app starts again only once the quit is really happening — a held quit cancels the restart, and a
-// cancelled quit never relaunches later. Every quit after teardown is refused
-// on the spot if a responsive window has unsaved text edits (and says so each time); otherwise
-// it arms a 10 s watchdog that lets a still-open (hung) window go.
+// A restart goes through the ordinary quit: the gate asks first about unsaved files, the app relaunches only
+// once the quit is really happening, and a held or cancelled quit cancels it. A quit is refused while a
+// responsive window has unsaved edits; otherwise a 10 s watchdog lets a hung window go.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QUIT_WATCHDOG_MS, currentExitAction, gatedQuit, onWillQuit, quitAfterTeardown, registerInstallExit, requestInstallRestart, requestRestart, resetRestartForTests, shutdownStep, takeUntrackForTeardown } from '../src/main/app-restart';
 import { internalAppQuit } from '../src/main/internal-quit';

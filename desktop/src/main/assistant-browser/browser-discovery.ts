@@ -1,15 +1,6 @@
-// Which Chromium-family browser the assistant browser drives
-// (spec docs/archive/specs/2026-10-13-assistant-browser-design.md §2).
-//
-// WHY the user's own installed browser and not a bundled one: a bundled
-// Chromium is ~150 MB per platform in every installer, and Google's sign-in
-// treats a stock "Chrome for Testing" build as less trustworthy than real
-// Chrome. Nearly every desktop already has one of these (Windows always ships
-// Edge), so "works out of the box" means FINDING it; the download is the
-// fallback for the rest (browser-installer.ts).
-//
-// WHY async fs only: discovery runs from an IPC handler and from the first tool
-// call — performance rule 1 bans blocking fs on any path a click reaches.
+// Which Chromium-family browser the assistant drives. The person's installed one first (a bundled
+// Chromium adds ~150 MB per installer and Google sign-in trusts it less); downloading is the fallback.
+// Async fs only: this runs from a click.
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -74,10 +65,8 @@ export function candidatePaths(kind: Exclude<BrowserKind, 'downloaded'>, platfor
   const names: Record<typeof kind, string[]> = {
     chrome: ['/usr/bin/google-chrome-stable', '/usr/bin/google-chrome', '/opt/google/chrome/chrome'],
     edge: ['/usr/bin/microsoft-edge-stable', '/usr/bin/microsoft-edge', '/opt/microsoft/msedge/msedge'],
-    // WHY no /snap/bin/chromium: a snap-confined Chromium cannot open a profile
-    // folder under the app's hidden data directory, so it would be "found" and
-    // then fail to start (design review 1 #11). Ubuntu's /usr/bin/chromium-browser
-    // is a snap wrapper too — it is tried last and a start failure says so.
+    // No /snap/bin/chromium: snap confinement cannot open our profile folder. Ubuntu's chromium-browser is
+    // a snap wrapper too, so it is tried last.
     chromium: ['/usr/bin/chromium', '/usr/lib/chromium/chromium', '/usr/bin/chromium-browser'],
     brave: ['/usr/bin/brave-browser', '/usr/bin/brave', '/opt/brave.com/brave/brave'],
   };

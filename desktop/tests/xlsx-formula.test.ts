@@ -47,10 +47,7 @@ describe('evalFormula', () => {
     expect(() => evalFormula('=VLOOKUP(A1,B:C,2)', resolve)).toThrow();
   });
   it('IF short-circuits — unsupported function in the UNTAKEN branch is fine', () => {
-    // Real Excel only evaluates the taken branch. B4=5 so cond is true and the
-    // VLOOKUP in the else-branch must never run (previously it threw and the
-    // whole cell went blank). (Args must still TOKENIZE — column ranges like
-    // B:C fail at the lexer, before short-circuiting can help.)
+    // Only the taken branch is evaluated. Arguments must still tokenize (B:C fails at the lexer).
     expect(evalFormula('=IF(B4>3,SUM(B2:B6),VLOOKUP(A1,B2,2))', resolve)).toBe(59);
     expect(evalFormula('=IF(B4>99,VLOOKUP(A1,B2,2),SUM(B2:B6))', resolve)).toBe(59);
   });

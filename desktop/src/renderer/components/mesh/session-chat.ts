@@ -6,7 +6,7 @@ import { boundChat, useCopyVersion } from '../../state/project-copy';
 export interface SessionChatInfo { id: string; provider?: string; resumeSessionId?: string; projectNotHere?: string; cwd?: string; awaitingStart?: boolean; status?: string }
 /** The Mesh's chat id for a tab (`claude-code:<id>` or `native:<id>`), or null for a tab that is no resumed chat. */
 export function chatIdOf(s: Pick<SessionChatInfo, 'provider' | 'resumeSessionId'> | undefined): string | null {
-  if (!s?.resumeSessionId) return null;
+  if (!s?.resumeSessionId || s.provider === 'antigravity') return null;   // Antigravity chats stay on one device (Destin)
   return `${s.provider === 'native' ? 'native' : 'claude-code'}:${s.resumeSessionId}`;
 }
 /** The live tab list, once. */

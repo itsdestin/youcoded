@@ -1,11 +1,6 @@
-// artifact-find-bridge — lets the spreadsheet viewers take part in Ctrl+F find-in-document.
-//
-// WHY (Fix 2 + review fix 3, 2026-10-04): the find bar (ContentFindBar) searches the page's own text, which was
-// every cell of a sheet. Sheets now draw only the visible cells, so a match far down is not in the page. A sheet
-// viewer registers a FIND ADAPTER here: the bar asks it for the TRUE number of matching cells (searched in the
-// sheet's data, never in what happens to be drawn, so the answer does not depend on scrolling), and for
-// "match number N" the sheet scrolls there and hands back the drawn cell. Every other viewer registers nothing and
-// the bar behaves exactly as before.
+// Lets spreadsheet viewers take part in Ctrl+F. ContentFindBar searches page text, but a sheet
+// draws only its visible cells: a sheet registers an adapter that counts matches in its DATA
+// and scrolls to match N. Other viewers register nothing.
 
 export interface SheetFindAdapter {
   /** How many cells contain `query` (case-insensitive), in reading order. Same query, same answer, always. */
@@ -39,14 +34,12 @@ export function onFindRewalk(l: () => void): () => void {
   return () => { rewalkListeners.delete(l); };
 }
 
-// ── Re-marking after the drawn cells change (scrolling mounts new rows): the sheet says "drawn cells changed" and
-// the bar re-marks its matches. Listeners coalesce on their side (one animation frame).
+// The sheet says "drawn cells changed" after scrolling; the bar re-marks its matches.
 const drawnListeners = new Set<() => void>();
 export function notifySheetDrawn(): void { drawnListeners.forEach((l) => l()); }
 export function onSheetDrawn(l: () => void): () => void { drawnListeners.add(l); return () => { drawnListeners.delete(l); }; }
 
-// ── The sheet's green selection, for the right-click menu's Copy (it cannot read a selection that is not in the
-// page). Registered only while a range exists.
+// The sheet's green selection, for the right-click Copy (it may not be in the page).
 let selectionText: (() => string) | null = null;
 export function registerSheetSelection(f: () => string): () => void {
   selectionText = f;

@@ -1,8 +1,6 @@
 import { fingerSized } from '../device';
-import React from 'react';
 import { Tooltip } from './ui';
 
-// Pencil SVG icon — matches the one used in StatusBar.tsx
 export function PencilIcon({ size = 10 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
@@ -11,18 +9,12 @@ export function PencilIcon({ size = 10 }: { size?: number }) {
   );
 }
 
-/** The small square pencil button the quick-chips row uses to open its editor.
- *  WHY shared (Destin, 2026-09-28 Send now review: "re-use the edit element
- *  used for the status bar, quick chips menu"): one component, so the waiting-
- *  message strip's Edit and the quick chips' edit cannot drift apart.
- *  `className` adds hooks only (QuickChips passes `quick-chip-edit`, which float
- *  chrome uses to give it the chips' own surface); the look lives here. */
+/** The small pencil button, shared by the quick chips and the waiting-message strip.
+ *  `className` adds hooks only (float chrome styles `quick-chip-edit`). */
 export function EditPencilButton({ label, onClick, className = '', plain = false, small = false }: { label: string; onClick: () => void; className?: string; plain?: boolean; small?: boolean }) {
-  // `small`: the quick chips' compact phone row (round 6) keeps the chips' 24px height.
+  // `small`: the quick chips' compact phone row keeps 24px height.
   const android = fingerSized() && !small;
-  // `plain` (Destin, 2026-09-28: "no background on the edit button" in the
-  // waiting-message strip): the same pencil and size with no box, so it sits
-  // like the plain trash icon beside it. The quick chips keep their box.
+  // `plain`: no box, to sit like the trash icon beside it.
   const surface = plain ? 'rounded-md text-fg-dim hover:text-fg' : 'rounded-md bg-well border border-edge-dim text-fg-muted hover:bg-inset hover:text-fg';
   return (
     <Tooltip text={label}>
@@ -32,7 +24,6 @@ export function EditPencilButton({ label, onClick, className = '', plain = false
         onClick={onClick}
         className={`${className} shrink-0 ${android ? 'w-8 h-8' : 'w-6 h-6'} ${surface} transition-colors flex items-center justify-center`}
       >
-        {/* Plain: the trash icon's size beside it (14px), per Destin's "bigger". */}
         <PencilIcon size={plain ? (android ? 16 : 14) : (android ? 12 : 10)} />
       </button>
     </Tooltip>

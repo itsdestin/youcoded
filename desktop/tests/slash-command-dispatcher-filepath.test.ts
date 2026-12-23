@@ -1,12 +1,5 @@
-// A pasted absolute filepath is not a slash command. Destin, 2026-08-10:
-// pasting a bare path into the input box toasted "skill not found" and DELETED
-// the input — the dispatcher read `/home` as the command word, fell to the
-// /skill-name branch, and the native route reported the result as consumed.
-//
-// The discriminator is the COMMAND WORD (text before the first space): a real
-// command never contains a second '/'. Verified against the app's own
-// inventories — cc-builtin-commands.ts and youcoded-commands.ts hold 30 names,
-// none with a slash — and skill ids namespace with ':' (plugin:skill), not '/'.
+// A pasted absolute path is not a slash command (it must not be consumed as "skill not found"). The
+// discriminator is the COMMAND WORD: no real command contains a second '/' (skill ids namespace with ':').
 import { describe, it, expect } from 'vitest';
 import { dispatchSlashCommand } from '../src/renderer/state/slash-command-dispatcher';
 

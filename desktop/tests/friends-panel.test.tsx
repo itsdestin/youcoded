@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// The friends panel signed out (redesign backlog row 11): the sign-in banner moved
-// to the TOP of the Games list as one card with Destin's sentence and a filled
-// Sign in. Signed-in behaviour (add, accept, block) is in friends-screen.test.tsx.
+// The friends panel signed out: one sign-in card at the TOP of the Games list. Signed-in behaviour is in
+// friends-screen.test.tsx.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

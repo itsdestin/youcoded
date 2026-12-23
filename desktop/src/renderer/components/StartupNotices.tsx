@@ -1,9 +1,10 @@
 import PluginTurnedOffNotice from './PluginTurnedOffNotice';
 import SettingsRepairNotice from './SettingsRepairNotice';
 import { MeshCopySwitchGate, MeshNoticeGate } from './mesh/mesh-gate';
+import { LighterEffectsOffer } from './LighterEffectsOffer';
 
-// The one-time heads-ups raised at start-up, mounted together so App.tsx stays under its line budget.
-// Each renders nothing itself; it raises a toast once (plugin turned off, damaged settings file replaced, a device added or removed by another of your devices: that one only with the Mesh on).
+// One-time start-up heads-ups, mounted together; each renders nothing and raises a toast once.
+// MeshNoticeGate / MeshCopySwitchGate speak only with the Mesh on (a device added or removed elsewhere).
 export default function StartupNotices() {
-  return <><PluginTurnedOffNotice /><SettingsRepairNotice /><MeshNoticeGate /><MeshCopySwitchGate /></>;
+  return <><PluginTurnedOffNotice /><SettingsRepairNotice /><LighterEffectsOffer /><MeshNoticeGate /><MeshCopySwitchGate /></>;
 }

@@ -62,8 +62,7 @@ describe('signed out, solo still plays', () => {
     const flappy = screen.getByText('Flappy').closest('button')!;
     const chess = screen.getByText('Chess').closest('button')!;
     expect(flappy).not.toBeDisabled();
-    // Redesign backlog row 11 (Destin: "grey/disable unplayable games"): a
-    // versus game signed out is disabled — and still says why in words.
+    // A versus game signed out is disabled and says why in words.
     expect(chess).toBeDisabled();
     expect(screen.getAllByText('Sign in to play').length).toBeGreaterThan(0);
   });
@@ -135,12 +134,8 @@ describe('the leaderboard', () => {
   });
 
   it('labels the column with the game\'s own scoring word', () => {
-    // "Score" is wrong for Flappy and right for 2048 — the registry decides.
-    // WHY no more `.toContain('uppercase')` (labels batch, guide: no spaced
-    // capitals — decisions H-3/L-1…L-4): G-7's eyebrow is now the shared
-    // SectionLabel primitive, normal case, no letter-spacing. The arcade
-    // lobby/leaderboard menus are NOT exempt from the guide (only game
-    // boards are), so this label moved like every other real site.
+    // The registry names the score column ("Score" is wrong for Flappy); the label is the shared SectionLabel,
+    // normal case.
     render(<Leaderboard game={FLAPPY} rows={rows} />);
     const eyebrow = screen.getByText(FLAPPY.scoring!.label);
     expect(eyebrow).toBeInTheDocument();

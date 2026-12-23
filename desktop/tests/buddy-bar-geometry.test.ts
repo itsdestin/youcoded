@@ -10,8 +10,7 @@ import {
 const wa = { x: 0, y: 0, width: 1920, height: 1080 };
 const mascot = (x: number, y: number) => ({ x, y, width: 112, height: 112 });
 
-/** Destin's actual workspace: a 2880×1800 panel at 200% scale, minus taskbar.
- *  Short enough that the chat cannot always fit above or below the mascot. */
+/** A 2880×1800 panel at 200% minus taskbar: the chat cannot always fit above or below the mascot. */
 const SHORT_WA = { x: 0, y: 0, width: 1440, height: 852 };
 
 const rectsOverlap = (
@@ -29,9 +28,8 @@ describe('computeBarContentRect', () => {
   });
 
   it('never flips sides — it is always to the mascot\'s right', () => {
-    // Destin 2026-07-17: the bar only exists alongside an open chat, and an
-    // open chat pins the mascot where the chat (which reaches further right
-    // than the bar) fits. So the flip was unreachable and only added jump.
+    // The bar exists only beside an open chat, which already pins the mascot where the wider chat fits, so no
+    // flip.
     for (const x of [0, 500, 1820, 5000]) {
       expect(computeBarContentRect(mascot(x, 300)).x).toBe(x + 112 + BAR_GAP_PX);
     }
@@ -111,8 +109,7 @@ describe('computeGroupLayout', () => {
     expect(inkGap(l)).toBe(CHAT_GAP_PX);
   });
 
-  // Destin 2026-07-17: the gap looked ~2x wider above him than below, because
-  // the rig's viewBox carries 5 units of headroom and only 2 of footroom.
+  // The rig's viewBox has more headroom than footroom, so the gaps must compensate.
   it('reads the same distance from his artwork above and below', () => {
     const below = computeGroupLayout(mascot(600, 100), wa);
     const above = computeGroupLayout(mascot(600, 900), wa);
@@ -128,10 +125,8 @@ describe('computeGroupLayout', () => {
     expect(above.chat.y + CHAT_SIZE.height).toBeLessThan(ink.y);
   });
 
-  // The 2026-07-16 regression: on Destin's short workArea the mascot sat at
-  // y=370, where neither slot fits. Clamping put the chat at y=0 — right on top
-  // of a mascot spanning 370..482 — so the buddy could not be clicked to close
-  // the chat he had just opened.
+  // Where neither slot fits, clamping the chat to y=0 covers the mascot, which then cannot be clicked to
+  // close it.
   it('never lets the chat cover the mascot, anywhere on a short workArea', () => {
     for (let y = 0; y <= SHORT_WA.height - MASCOT_SIZE.height; y += 1) {
       const l = computeGroupLayout(mascot(700, y), SHORT_WA);
@@ -156,7 +151,6 @@ describe('computeGroupLayout', () => {
   });
 
   it('holds the pinned gap exactly when it has to push the mascot', () => {
-    // y=370 is inside the homeless band on Destin's workArea.
     const l = computeGroupLayout(mascot(1025, 370), SHORT_WA);
     expect(l.mascot.y).not.toBe(370); // he got pushed
     expect(inkGap(l)).toBe(CHAT_GAP_PX);
@@ -172,8 +166,7 @@ describe('computeGroupLayout', () => {
   });
 
   it('keeps the chat pinned horizontally — it never goes beside the mascot', () => {
-    // Regression: an earlier fix put the chat BESIDE the buddy in the band,
-    // which broke the pinned horizontal relationship Destin asked for.
+    // The chat must not go BESIDE the buddy: the horizontal relationship is pinned.
     for (let y = 0; y <= SHORT_WA.height - MASCOT_SIZE.height; y += 20) {
       const l = computeGroupLayout(mascot(700, y), SHORT_WA);
       const overlapsHorizontally = l.chat.x < l.mascot.x + MASCOT_SIZE.width
@@ -200,8 +193,7 @@ describe('computeGroupLayout', () => {
     expect(rectsOverlap(l.chat, CHAT_SIZE, ink, ink)).toBe(false);
   });
 
-  // Destin 2026-07-17: the mascot stops when the chat's right edge hits the
-  // screen's right edge — the offset never stretches to keep the chat on screen.
+  // The mascot stops when the chat hits the screen's right edge; the offset never stretches.
   it('pushes the mascot left rather than sliding the chat off the right edge', () => {
     const far = computeGroupLayout(mascot(SHORT_WA.width - 112, 100), SHORT_WA);
     expect(far.mascot.x).toBeLessThan(SHORT_WA.width - 112); // he got stopped

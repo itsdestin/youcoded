@@ -40,27 +40,25 @@ describe('isNeverDialIp', () => {
     'fe80::1', 'FE80::1%eth0', 'febf::1', 'fd00:ec2::254', 'fd00:0ec2::254', 'FD00:EC2:0:0:0:0:0:254', 'ff02::fb',
   ])('%s is never dialled', (ip) => expect(isNeverDialIp(ip)).toBe(true));
   it.each([
-    '192.168.4.9', '10.0.0.5', '172.16.0.2', '100.100.100.201', '8.8.8.8', '223.255.255.255',
-    '::ffff:192.168.4.9', '::ffff:c0a8:409', '0:0:0:0:0:ffff:c0a8:409', 'fd12:3456::9', 'fd00:ec3::254', 'fec0::1', '2001:db8::1',
+    '192.168.0.60', '10.0.0.5', '172.16.0.2', '100.100.100.201', '8.8.8.8', '223.255.255.255',
+    '::ffff:192.168.0.60', '::ffff:c0a8:3c', '0:0:0:0:0:ffff:c0a8:3c', 'fd12:3456::9', 'fd00:ec3::254', 'fec0::1', '2001:db8::1',
     'camera.local', '127.1', '',                       // names and non-literals are not this function's business
   ])('%s is allowed', (ip) => expect(isNeverDialIp(ip)).toBe(false));
 });
 
-// The home-address guard (page device connections) compares an IPv4 literal
-// only AFTER `new URL` has rewritten it, so shorthand / hex / octal / decimal
-// spellings arrive dotted and IPv6 literals are refused outright. Pinned here
-// because a bypass was feared; none exists, and this keeps it that way.
+// The home-address guard compares IPv4 literals only after `new URL` rewrites them, so shorthand,
+// hex, octal and decimal spellings arrive dotted; IPv6 literals are refused outright.
 describe('assertHomeHttpUrl: other spellings of an outside address stay refused', () => {
   const none = async () => { throw new Error('no dns'); };
   it.each([
     'http://127.1/', 'http://0x7f.1/', 'http://2130706433/', 'http://0177.0.0.1/', 'http://017700000001/',
     'http://169.254.169.254/', 'http://0xa9fea9fe/', 'http://2852039166/',
-    'http://[::1]/', 'http://[0:0:0:0:0:0:0:1]/', 'http://[::ffff:127.0.0.1]/', 'http://[::ffff:c0a8:409]/', 'http://[fd00:ec2::254]/',
+    'http://[::1]/', 'http://[0:0:0:0:0:0:0:1]/', 'http://[::ffff:127.0.0.1]/', 'http://[::ffff:c0a8:3c]/', 'http://[fd00:ec2::254]/',
     'http://8.8.8.8/', 'http://0x08080808/',
   ])('refuses %s', async (u) => {
     await expect(assertHomeHttpUrl(u, none)).rejects.toBeInstanceOf(NetGuardError);
   });
-  it.each(['http://0xc0.0xa8.4.9/', 'http://3232236553/', 'http://0300.0250.4.9/'])('still accepts %s (192.168.4.9 spelled another way)', async (u) => {
+  it.each(['http://0xc0.0xa8.0.60/', 'http://3232235580/', 'http://0300.0250.0.074/'])('still accepts %s (192.168.0.60 spelled another way)', async (u) => {
     await expect(assertHomeHttpUrl(u, none)).resolves.toBeInstanceOf(URL);
   });
 });
@@ -268,9 +266,8 @@ describe('guardedFetch', () => {
     expect(finalUrl).toBe('https://example.com/final');
   });
 
-  // The redirect hole design review 1 (finding 4) found: the guard used to
-  // spread the caller's headers into EVERY hop and re-check only that the hop
-  // was public, so one 302 handed a page's API key to whatever host answered.
+  // The caller's headers must not follow a redirect to another host, or one 302 hands a page's API key
+  // to whoever answers.
   describe('a credential does not walk to a redirect target', () => {
     const redirectThen200 = (location: string) => vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location } }))
@@ -370,7 +367,7 @@ describe('guardedFetch', () => {
   });
 });
 
-// Review 2026-11-13: ranges that are never a public website.
+// Ranges that are never a public website.
 describe('isPrivateIp: multicast, benchmark and reserved ranges', () => {
   it.each(['224.0.0.1', '239.255.255.250', '240.0.0.1', '255.255.255.255', '198.18.0.1', '198.19.255.254', 'ff02::1', 'ff00::', '::ffff:224.0.0.1'])('%s is refused', (ip) => {
     expect(isPrivateIp(ip)).toBe(true);

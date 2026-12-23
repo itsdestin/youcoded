@@ -68,12 +68,7 @@ describe('adaptForWire', () => {
   });
 
   it('split path: an image part that is NOT last in output.value still renders in source order (positional flatten, not append-at-the-end)', () => {
-    // Every other image-bearing fixture in this file puts the `file` part
-    // LAST, so a flatten that collects files and texts into two separately
-    // ordered lists and appends the image note at the end would pass every
-    // other test unnoticed. This fixture puts the image FIRST, so an
-    // append-at-the-end flatten and a positional (source-order) flatten
-    // produce different, distinguishable output.
+    // Image FIRST, so appending image notes at the end differs from source order.
     const leadingImageMsg = {
       role: 'tool',
       content: [{ type: 'tool-result', toolCallId: 't7', toolName: 'Fetch', output: { type: 'content', value: [img('x'), { type: 'text', text: 'trailing' }] } }],
@@ -86,11 +81,7 @@ describe('adaptForWire', () => {
   });
 
   it('split path: a non-"data" file variant (url) with a filename passes its data through unchanged and labels by filename', () => {
-    // Regression guard for the safe-unwrap fix: the only image fixture above
-    // (`img()`) always sets data:{type:'data',...} and never sets `filename`,
-    // so it can't tell a correct unwrap from `.data.data` reverted — both
-    // pass. This fixture uses the `url` variant (the unwrap's `else` branch)
-    // AND a filename, to exercise both.
+    // The `url` variant plus a filename: img() cannot tell a correct unwrap from `.data.data`.
     const urlImg = {
       type: 'file',
       mediaType: 'image/png',
@@ -151,11 +142,7 @@ describe('adaptForWire', () => {
   });
 
   it('non-vision model: two images in one tool result each get their own NAMED placeholder line (not one unnamed trailing line)', () => {
-    // The single-image non-vision fixture above can't distinguish "one line
-    // per image, named by filename ?? toolName" from the old behavior (one
-    // unnamed trailing line, regardless of image count) — both satisfy a
-    // toContain('[image omitted') check on a 1-image fixture. Two images
-    // with distinct filenames pins both properties at once.
+    // Two images with distinct filenames: one note per image, named.
     const twoFileMsg = {
       role: 'tool',
       content: [{

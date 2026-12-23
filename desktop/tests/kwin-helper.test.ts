@@ -4,52 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import {
-  KwinHelper, type KwinHelperIo, helperStatus, syncHelperOnLaunch,
-  installHelper, removeHelper, setExperimentKwinDisabled,
+  KwinHelper, type KwinHelperIo,
 } from '../src/main/kwin-helper';
 import type { KdeSession } from '../src/main/kde-dbus';
 
-// ---------------------------------------------------------------------------
-// Part 1 — the script that runs INSIDE KWin.
-//
-// The helper is plain JavaScript, so the real shipped file is loaded into a
-// sandbox with a fake `workspace` and fake windows and exercised directly.
-// These tests are the identity gate: they are the reason a web page cannot
-// name itself "YC:mascot@0,0" and get always-on-top plus arbitrary
-// repositioning out of the compositor.
-// ---------------------------------------------------------------------------
-
-describe('Luna experiment compositor isolation', () => {
-  it('enables the no-compositor gate before the profile is selected', () => {
-    const main = fs.readFileSync(path.resolve(__dirname, '../src/main/main.ts'), 'utf8');
-    const gate = main.indexOf('setExperimentKwinDisabled(Boolean(LUNA_REQUEST_GUARD))');
-    expect(gate).toBeGreaterThan(0);
-    expect(gate).toBeLessThan(main.indexOf("app.setPath('userData'"));
-  });
-
-  it('does not call any helper lifecycle or status path', async () => {
-    // All potentially live KWin operations are mocked before invoking the
-    // module facade, even for the intentionally failing pre-fix test.
-    const touched = vi.fn(async () => { throw new Error('COMPOSITOR_CALLED'); });
-    const spies = [
-      vi.spyOn(KwinHelper.prototype, 'syncOnLaunch').mockImplementation(touched),
-      vi.spyOn(KwinHelper.prototype, 'status').mockImplementation(touched),
-      vi.spyOn(KwinHelper.prototype, 'install').mockImplementation(touched),
-      vi.spyOn(KwinHelper.prototype, 'remove').mockImplementation(touched),
-    ];
-    try {
-      setExperimentKwinDisabled?.(true);
-      await expect(syncHelperOnLaunch()).resolves.toBeUndefined();
-      await expect(helperStatus()).resolves.toEqual({ needed: false, supported: false, installed: false });
-      await expect(installHelper()).resolves.toMatchObject({ ok: false });
-      await expect(removeHelper()).resolves.toMatchObject({ ok: false });
-      expect(touched).not.toHaveBeenCalled();
-    } finally {
-      setExperimentKwinDisabled?.(false);
-      for (const spy of spies) spy.mockRestore();
-    }
-  });
-});
+// Part 1: the script that runs INSIDE KWin, the real file in a sandbox with a fake `workspace`. These are the identity
+// gate that stops a web page naming itself "YC:mascot@0,0" to get always-on-top and repositioning.
 
 const HELPER_MAIN = path.resolve(__dirname, '../assets/kwin-helper/contents/code/main.js');
 const BUNDLED_DIR = path.resolve(__dirname, '../assets/kwin-helper');
@@ -127,8 +87,7 @@ describe('the KWin helper script — identity', () => {
   });
 
   it('REFUSES a foreign resourceClass even with a perfect caption', () => {
-    // R1-2: a browser puts the PAGE's own title in its caption, so a web page
-    // could name itself correctly. It cannot change firefox's WM_CLASS.
+    // A browser's caption is the page title, but a page cannot change firefox's WM_CLASS.
     const kwin = bootHelper();
     const hostile = kwin.add(new FakeWindow('YC:mascot@300,200', 'firefox'));
     expect(hostile.position).toBe('0,0');
@@ -227,11 +186,7 @@ describe('the KWin helper script — identity', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Part 2 — the installer lifecycle.
-//
-// Everything that touches DBus, kwriteconfig6 or the user's config is injected,
-// so the whole lifecycle runs with no compositor anywhere. The filesystem is
-// real, in a throwaway directory.
+// Part 2 — the installer lifecycle. DBus, kwriteconfig6 and config are injected (no compositor); the filesystem is real.
 // ---------------------------------------------------------------------------
 
 type LoggedCall = {
@@ -380,13 +335,8 @@ describe('helperStatus', () => {
   });
 
   it('still reports installed truthfully on Linux when no helper is needed', async () => {
-    // §4's second row, and it exists because of an R10 violation. Install on
-    // Wayland, then log into X11 (or get an XWayland build after an update):
-    // the script is STILL installed and STILL loaded in KWin, but `needed` is
-    // now false. If status claimed installed:false there, the Remove helper
-    // action would vanish and R10's "you can remove it again any time, from the
-    // buddy's own settings" would be unkeepable — hand-editing kwinrc is the
-    // only way out, and this user cannot do that.
+    // Installed on Wayland, then on X11: `needed` is false but the script is still loaded, so status must still say
+    // installed, or the Remove helper action vanishes.
     const r = rig({ ozonePlatform: 'x11' });
     expect(await r.helper.status()).toEqual({ needed: false, supported: true, installed: true });
   });
@@ -419,11 +369,7 @@ describe('helperStatus', () => {
   });
 
   it('still reports an installed helper on a real KDE X11 session', async () => {
-    // R10, and the case §4's second row was actually written for. KWin answers
-    // on X11 and says Operation Mode: X11, so `supported` is false — but the
-    // script the user installed on Wayland is STILL in ~/.local/share/kwin and
-    // still enabled. Forcing installed:false here made the Remove helper action
-    // unreachable, leaving hand-editing kwinrc as the only way out.
+    // KWin on X11 reports unsupported, yet the Wayland-installed script is still enabled: it must stay removable.
     const r = rig({
       ozonePlatform: 'x11',
       readKdeSession: () => Promise.resolve({ kwinMajor: 6, wayland: false, screens: [] }),
@@ -477,10 +423,7 @@ describe('install', () => {
   });
 
   it('emits unloadScript BEFORE reconfigure', async () => {
-    // Probe Round 4 U1: overwriting a loaded script's files and calling
-    // reconfigure does NOT reload it — KWin keeps running the copy it parsed.
-    // Get this order wrong and "updates replace the helper quietly" silently
-    // becomes "at your next login".
+    // Overwriting a loaded script and reconfiguring does NOT reload it: the order matters.
     const r = rig();
     await r.helper.install();
     const trace = r.trace();
@@ -496,13 +439,9 @@ describe('install', () => {
     expect(r.settings().helperLoadedVersion).toBe(r.helper.bundledVersion());
   });
 
-  // ── the load wait ───────────────────────────────────────────────────────
-  // MEASURED on KWin 6.7.3, 2026-09-04: `reconfigure` returns void immediately
-  // and isScriptLoaded stays false for ~200ms (199/199/205 over three runs).
-  // Without a wait, install reported success while the script was not running,
-  // so the settings screen turned the buddy on and the app refused it in the
-  // same breath — "goes back to disabled and says the helper isn't active"
-  // (Destin, 2026-09-04), working only on a second try.
+    // ── the load wait ───────────────────────────────────────────────────────
+    // KWin's `reconfigure` returns at once; isScriptLoaded stays false ~200ms. Without a wait, install reports success
+    // while the buddy is refused.
 
   it('waits for KWin to actually start the script before reporting success', async () => {
     const r = rig();
@@ -804,12 +743,8 @@ describe('the bundled package itself', () => {
 
 describe('the shipped KWin script stays inside the engine subset KWin accepts', () => {
   it('parses as ES5', async () => {
-    // WHY this is a test and not a style note: KWin's script engine does not
-    // warn about syntax it dislikes — the whole script silently never loads,
-    // the buddy stops moving, `installed` reads false, and pressing Add helper
-    // changes nothing. No error reaches any surface. The unit tests above load
-    // this file into Node, which accepts arrow functions, template literals,
-    // Map/Set, spread and optional chaining, so they cannot catch it.
+    // KWin silently never loads a script with syntax it dislikes. Node accepts arrows, Map/Set etc., so parse with
+    // acorn.
     const { parse } = await import('acorn');
     const src = fs.readFileSync(HELPER_MAIN, 'utf8');
     expect(() => parse(src, { ecmaVersion: 5 })).not.toThrow();
@@ -829,13 +764,8 @@ describe('orphan sweep', () => {
   }
 
   it('never touches a package whose owning profile still exists', async () => {
-    // THE LIVE-APP FAILURE THIS PREVENTS. A dev instance gets its own userData
-    // directory (main.ts:286, from YOUCODED_PROFILE, which run-dev.sh always
-    // exports), so its plugin id differs from production's — and without this
-    // check production's helper looks exactly like an orphan. Launching a dev
-    // instance would unload it from KWin and delete its files, the real app's
-    // buddy would stop moving mid-session with no message, and it would never
-    // repair itself (syncOnLaunch bails when its own package is missing).
+    // A dev instance's plugin id differs, so production's helper looks like an orphan: it must not be unloaded or
+    // deleted, or the live buddy stops and never repairs itself.
     const r = rig();
     const liveProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-live-profile-'));
     plant(r.scriptsDir, LIVE, liveProfile);

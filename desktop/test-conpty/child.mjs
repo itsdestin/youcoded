@@ -1,10 +1,6 @@
 #!/usr/bin/env node
-// PTY child used by harness.mjs. Reads stdin in raw mode and appends every
-// chunk it receives to LOG_FILE, stamped with ms-since-start. When SLOW=1,
-// blocks the event loop for 2s at startup to simulate a backpressured TUI
-// (the scenario that breaks YouCoded's current submit path on Windows
-// ConPTY: writes pile up in the input pipe, child drains them all at once).
-// Output-side writes are suppressed — harness only cares what the child READ.
+// PTY child for harness.mjs: logs each stdin chunk with a timestamp to LOG_FILE. SLOW=1 blocks 2s at
+// start, like a busy TUI. Writes no output of its own.
 
 import fs from 'node:fs';
 
@@ -28,11 +24,7 @@ try {
 }
 process.stdin.resume();
 
-// Mimic Claude Code: enable bracketed-paste mode and focus reporting on stdout
-// so the terminal (ConPTY) knows the child wants paste markers forwarded.
-// Without this, ConPTY may strip \x1b[200~ / \x1b[201~ on the input side
-// because the child has not asked for them — that was the v1 harness's blind
-// spot. Suppress on env opt-out so we can A/B compare.
+// Enable bracketed paste and focus reporting as Claude Code does, or ConPTY may strip paste markers.
 if (process.env.NO_BRACKETED !== '1') {
   process.stdout.write('\x1b[?2004h\x1b[?1004h');
   log('ENABLED_BRACKETED_PASTE_MODE');

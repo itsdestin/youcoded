@@ -1,9 +1,5 @@
-// The artifacts:get size gate, exercised against a REAL file on disk.
-//
-// over-cap-read.test.ts pins the decision; this pins the plumbing around it —
-// the read loop (fs.read is not required to fill its buffer), the `full` opt-in,
-// and the fact that `full` is an opt-in to a BIGGER read, not an unbounded one.
-// None of that is reachable from the pure test.
+// The artifacts:get size gate against a real file: the read loop (fs.read need not fill its buffer) and the
+// `full` opt-in, which is a bigger read, not an unbounded one.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';

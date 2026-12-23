@@ -6,24 +6,11 @@ import { applyPromptSuggestionDisabled, type EnforcePromptSuggestionResult } fro
 import { seedCleanupPeriodInto, type SeedRetentionResult } from './retention-default';
 import { seedTuiFullscreenInto, type SeedTuiResult } from './tui-fullscreen-default';
 
-// The launch chores that edit ~/.claude/settings.json, composed for main.ts.
-//
-// WHY (2026-09-16 audit W3 + W4 + D5): at every launch the app used to copy
-// its hook scripts over themselves and then rewrite settings.json four times
-// through four private readers and writers, whether or not anything changed.
-// Now install-hooks is one locked read/compare/write, and the three chores
-// that follow it — plugin-hook reconcile, prompt-suggestion off, retention
-// default — are three callbacks in ONE further cycle, in the order main.ts has
-// always run them. They cannot join the first cycle: legacy-cleanup.ts (which
-// deletes the youcoded-core clone the reconciler then prunes hooks for) and
-// the hook relay start sit between install-hooks and the reconciler, and that
-// order is load-bearing (install-hooks must win the relay entries; the
-// reconciler must see the clone already gone). main.ts keeps its perf marks
-// where they were; the two chores that now ride the second cycle measure
-// nothing on their own, which is the point.
+// The launch chores that edit ~/.claude/settings.json: install-hooks in one locked cycle, the other three
+// in a second. They cannot merge: legacy-cleanup.ts and the hook relay start run between, and order matters
+// (install-hooks wins the relay entries; the reconciler must see the old clone already gone).
 
-// install-hooks.js is plain CommonJS under scripts/ (packaged as-is, outside
-// src) — resolved the way main.ts always resolved it, relative to dist/main.
+// Plain CommonJS under scripts/ (packaged as-is), resolved relative to dist/main.
 const installHooksScript = path.join(__dirname, '../../scripts/install-hooks.js');
 
 interface InstallHooksModule {
@@ -66,12 +53,8 @@ export async function runInstallHooksChore(build: { version: string; packaged: b
 // Where this launch staged the hook scripts, for the background retry below.
 let launchHookDir: string | undefined;
 
-/** The background retry's half of install-hooks: ONLY the locked settings.json
- *  write. WHY: at launch, staging (stageHookScripts) and the CLAUDE.md step
- *  (deployAutoTitleInstruction) run whether or not the lock is free, so a lock
- *  refusal leaves only this write undone — and both of those use blocking file
- *  calls, which a timer after the window is up must never reach (performance
- *  rule 1). The write itself is async (mutateSettings). */
+/** Retry only the locked settings.json write. Staging and the CLAUDE.md step already ran, and both block
+ *  on file calls, which a timer after the window is up must never reach. */
 async function retryAppHookEntries(opts: { lockWaitMs: number }): Promise<{ refused?: 'locked' }> {
   const hookDir = launchHookDir;
   if (!hookDir) return {};   // launch never staged (dev worktree): it wrote nothing to retry
@@ -98,15 +81,12 @@ export async function runSettingsChores({ phone = false, lockWaitMs }: { phone?:
     hooks = reconcileHooksInto(settings);
     promptSuggestion = applyPromptSuggestionDisabled(settings);
     retention = seedCleanupPeriodInto(settings);
-    // Phone only, in the same locked write: see tui-fullscreen-default.ts.
+    // Same locked write.
     if (phone) tui = seedTuiFullscreenInto(settings);
   }, { lockWaitMs });
   if (r.refused) {
-    // The lock could not be taken, so nothing landed; report each chore as
-    // unchanged rather than as done — including the reconciler's counts, or
-    // main.ts logs "reconciled {added:N}" for a write that never reached the
-    // file. (A repaired file is the opposite case: everything above DID land,
-    // in a fresh file — `r.repaired` names the backup.)
+    // Nothing landed, so report each chore as unchanged, reconciler counts included (main.ts logs them).
+    // A repaired file is different: everything did land, and `r.repaired` names the backup.
     hooks = { added: 0, updatedPath: 0, updatedTimeout: 0, pruned: 0, manifestCount: hooks.manifestCount };
     promptSuggestion = { changed: false, prior: promptSuggestion.prior };
     retention = { changed: false, effective: undefined };
@@ -115,16 +95,8 @@ export async function runSettingsChores({ phone = false, lockWaitMs }: { phone?:
   return { ...r, hooks, promptSuggestion, retention, tui };
 }
 
-// ── One later, longer try when another program held the lock (card #11 b) ──
-// The launch chores above are awaited BEFORE the window is created (main.ts,
-// headless-boot.ts), with the shared 3 s lock wait; a longer wait there would
-// hold the window back by that much. So the launch attempt is unchanged, and
-// when it is refused for the lock, ONE background retry starts a few seconds
-// later (after the window is up) and waits up to ~10 s for this file only.
-// Order is the launch order: install-hooks first (its settings write only,
-// see retryAppHookEntries), then the three chores —
-// re-run as well after a late install-hooks, since they only write a change.
-// Nothing is shown on screen (that wording is the owner's call); it is logged.
+// The launch chores are awaited before the window exists, so their lock wait stays short. If refused,
+// ONE background retry waits longer, install-hooks first then the chores. Logged only.
 export const SETTINGS_RETRY_DELAY_MS = 5_000;
 export const SETTINGS_RETRY_LOCK_WAIT_MS = 10_000;
 
@@ -165,8 +137,7 @@ export function startLaunchSettingsRetry(launch: { installLocked: boolean; chore
   log: LockedSettingsRetryDeps['log'], phone = false): void {
   void scheduleLockedSettingsRetry(launch, {
     runInstallHooks: retryAppHookEntries,
-    // WHY phone is carried through (merge with the Android work, 2026-11-11): the phone's launch
-    // chores also set Claude Code's fullscreen default; a retry without it would skip that one.
+    // Phone carried through: its chores also set Claude Code's fullscreen default.
     runChores: (o) => runSettingsChores({ ...o, phone }),
     log,
   });

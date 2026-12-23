@@ -168,8 +168,7 @@ describe('deriveWarningSeverity', () => {
   });
 });
 
-// Destin, 2026-11-07 ("Grey, no dot"): never having set up sync is not an alarm, so it gets no red and no Settings dot;
-// a real failure still does.
+// Sync never set up is not an alarm; a real failure is.
 describe('isSyncAlarm', () => {
   it('treats "no sync configured" as calm and a real danger warning as an alarm', () => {
     expect(isSyncAlarm({ level: 'danger', code: 'PERSONAL_NOT_CONFIGURED' })).toBe(false);

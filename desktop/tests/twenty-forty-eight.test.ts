@@ -1,12 +1,5 @@
-// desktop/tests/twenty-forty-eight.test.ts
-//
-// The 2048 rules, which are the part of that game everybody gets subtly wrong.
-// Every case here is a rule a player would notice being broken within a minute
-// of playing — a row that merges twice, a wall press that gifts a free tile, a
-// board that declares itself dead while a merge is still on it.
-//
-// Nothing here touches React or the DOM: the rules module is pure and takes its
-// randomness as an argument, so every board below is exact rather than likely.
+// The 2048 rules. The module is pure and takes its randomness as an argument, so every board
+// is exact.
 
 import { describe, it, expect } from 'vitest';
 import {
@@ -37,10 +30,7 @@ function rowsOf(game: Game, includeSpawned = false): number[][] {
   return grid;
 }
 
-/** An rng that always drops the new tile on the LAST empty square and always
- *  makes it a 2. Deterministic on purpose: `move` draws the square first and
- *  the value second, so this returns 0.99 (last square) then 0.5 (>= 0.1, so a
- *  2 rather than a 4). */
+/** Always drops a 2 on the LAST empty square (`move` draws the square, then the value). */
 function cornerRng(): () => number {
   let n = 0;
   return () => (n++ % 2 === 0 ? 0.99 : 0.5);
@@ -122,10 +112,7 @@ describe('all four directions', () => {
 // ── the blocked press ───────────────────────────────────────────────────────
 
 describe('a move that changes nothing', () => {
-  // Packed against the LEFT wall with no equal neighbours: nothing can move
-  // left, everything can move right. NOTE it is deliberately not a full row —
-  // a full row of four distinct values is immovable in BOTH directions, which
-  // would make the last case in this block impossible rather than meaningful.
+  // Deliberately not a full row, which could not move right either.
   const packed = () => fromRows([[2, 4, 8, 0], EMPTY_ROW, EMPTY_ROW, EMPTY_ROW]);
 
   it('does not spawn a tile', () => {
@@ -229,10 +216,8 @@ describe('game over', () => {
   });
 
   it('is set by the move that fills the last square', () => {
-    // One empty square, at (3,2). Sliding left drags the 4 at (3,3) into it —
-    // a real move, no merge — which leaves (3,3) as the only empty square. The
-    // injected rng then drops a 2 there, and THAT completes a checkerboard with
-    // no equal neighbours in any direction: dead.
+    // Sliding left fills (3,2) and leaves (3,3) empty; the 2 dropped there makes a dead
+    // checkerboard.
     const rows = [
       [2, 4, 2, 4],
       [4, 2, 4, 2],

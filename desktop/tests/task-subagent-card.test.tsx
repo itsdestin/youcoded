@@ -1,20 +1,11 @@
 // @vitest-environment jsdom
 /**
- * Pins that the NATIVE harness's `Task` tool renders the SUBAGENT card, the
- * same one Claude Code's `Agent` tool gets (ToolBody.tsx's dispatcher).
- *
- * Why this needs a test of its own: the two halves of the subagent timeline are
- * selected by different keys. The reducer fills `subagentSegments` from any
- * event carrying `parentAgentToolUseId` (applySubagentEvent, chat-reducer.ts) —
- * it never looks at the tool's NAME. The card that displays those segments is
- * chosen by `switch (tool.toolName)`. So dropping the `case 'Task'` line breaks
- * nothing loudly: the specialist's re-stamped events still accumulate in state,
- * every existing test still passes, and the user just sees a raw JSON card with
- * no sign the specialist ever did anything.
+ * The native `Task` tool renders the same SUBAGENT card as `Agent`. The segments fill from
+ * parentAgentToolUseId whatever the tool's name, but the card is picked by toolName, so
+ * losing `case 'Task'` would silently show raw JSON.
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
-import React from 'react';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { ToolCallState, SubagentSegment } from '../src/shared/types';

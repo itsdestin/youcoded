@@ -9,7 +9,6 @@ import { ChatStore } from './store';
 import { V, CHAT, tmpRoot } from '../../../../tests/mesh/support/store/testkit';
 import { nl } from '../../../../tests/mesh/support/store/fixtures';
 import { sealEnv, openEnv } from './envelope';
-import { frameLines } from './records';
 import { HW_EVERY, hwPath } from './highwater';
 
 const mk = (tag: string, n: number) => Array.from({ length: n }, (_, i) => nl({ type: 'user', uuid: `${tag}${i}`, message: { role: 'user', content: `${tag} ${'x'.repeat(40)} ${i}` } }));

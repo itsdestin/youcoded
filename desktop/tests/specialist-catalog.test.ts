@@ -1,6 +1,5 @@
-// Tests for SpecialistCatalog — the disk-reading half of user-defined
-// specialists (Task 3, plan 1c). Real filesystem (temp dirs per test), no fs
-// mocking except where a test needs to PROVE no read happened.
+// SpecialistCatalog, the disk-reading half of user-defined specialists. Real temp dirs; fs is mocked only to
+// PROVE no read happened.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import * as path from 'path';
@@ -84,11 +83,8 @@ describe('SpecialistCatalog', () => {
     expect(projectEntry?.path).toBe(path.join(projectAgentsDir(), 'project-helper.md'));
   });
 
-  // D2 (2026-08-26) — THE decision that keeps a repo-shipped helper's grant from
-  // travelling. Only the catalog knows which folder a file came from
-  // ('claude-code' spans two), so it is the only place the literals live. This
-  // test is what makes swapping them at catalog.ts (refreshClaudeUser /
-  // refreshProject) fail instead of passing 393 other tests.
+  // The FOLDER a file came from decides grantScope, which keeps a repo-shipped helper's grant from travelling.
+  // Only the catalog knows the folder ('claude-code' spans two).
   it('the FOLDER a file came from decides its grantScope', async () => {
     fs.mkdirSync(personalDir(), { recursive: true });
     fs.writeFileSync(path.join(personalDir(), 'mine.md'), personalFile('mine'));

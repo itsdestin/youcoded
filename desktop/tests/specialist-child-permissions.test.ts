@@ -1,8 +1,6 @@
-// Child permission composition (plan 1a, Task 5). A specialist child's decide()
-// is the PARENT's decide with two caps stacked on top — the definition's tool
-// allowlist and its charter — plus the launch envelope, which converts the
-// parent's "ask" into an allow because the user already consented at spawn time.
-// Strictest wins: a cap can only ever narrow what the parent would have allowed.
+// Child permission composition: the PARENT's decide with two caps (the definition's tool allowlist and its
+// charter) and the launch envelope, which turns the parent's "ask" into allow (consented at spawn). Strictest
+// wins.
 import { describe, it, expect, vi } from 'vitest';
 import { buildChildDecide } from '../src/main/harness/specialists/child-permissions';
 import { resolveSpecialist } from '../src/main/harness/specialists/registry';
@@ -33,12 +31,8 @@ describe('buildChildDecide', () => {
     expect(d.message).toMatch(/read-only/i);
   });
 
-  // T8 review F2: the five comment-mutation tools write real Word/Excel bytes
-  // when targeted at one, so a read-only charter must refuse them exactly
-  // like it already refuses Write — even though neither NATIVE_CHILD_TOOLS
-  // nor a builtin's allowedTools currently offers a specialist any of these
-  // tools (this test exercises WRITE_TOOLS directly, the layer that would
-  // still catch it if a FUTURE change ever did).
+  // The comment-mutation tools write real Word/Excel bytes, so a read-only charter refuses them like Write
+  // (WRITE_TOOLS), even though no specialist is offered them.
   it.each(['ReplyToComment', 'ResolveComment', 'ReopenComment', 'AddComment', 'MoveComment'])(
     'a read-only charter refuses %s even if listed, same as Write',
     async (tool) => {
@@ -152,12 +146,8 @@ describe('buildChildDecide', () => {
   });
 
   it('a deny-listed ask inside a granted envelope ROUTES to the parent and is denied only by timeout', async () => {
-    // Task 8 flip: launch consent still covers the charter of work, not
-    // `rm -rf` / `git push` / `sudo` — but a specialist no longer hard-denies
-    // this itself. It passes the parent's 'ask' straight through UNCHANGED so
-    // childAskRouter can carry it to a REAL user via the parent's card; the
-    // envelope branch below (6/7) never gets a chance to silently convert it
-    // into an allow because this branch still runs BEFORE it.
+    // Launch consent never covers `rm -rf` / `git push` / `sudo`: the parent's 'ask' passes through UNCHANGED to
+    // the real user, and this branch runs before the envelope can convert it.
     const decide = buildChildDecide({
       parentDecide: async () => ({ action: 'ask', denyListed: true }),
       charter: 'read-write', allowedTools: ['Bash'], envelopeGranted: true,
@@ -177,8 +167,8 @@ describe('buildChildDecide', () => {
   });
 });
 
-// Ask first, websites (2026-10-31): a helper's launch approval never named any website,
-// so the first-visit question must reach the person even inside a granted envelope.
+// A launch approval never named a website, so the first-visit question reaches the person even in a granted
+// envelope.
 describe('buildChildDecide: website questions', () => {
   it('WebFetch ask passes through a granted envelope (other asks still become allows)', async () => {
     const decide = buildChildDecide({

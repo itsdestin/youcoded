@@ -1,6 +1,7 @@
 // peer-actions.ts — the calls only a PAIRED DEVICE makes of the device that runs a chat (Destin, watching deck W-13: full parity), and the read of what that device offers.
 // Each is a named call with a closed shape (mesh/watch/policy.ts); the running device puts in its own session id and checks every choice against its OWN lists.
 // `remoteAllowed:false`: a phone has never been able to do these, and the phone-open list is Destin's to change (channel-table.ts lets a peer past that line).
+import { isClaudeCode } from '../../shared/session-capabilities';
 import { IPC } from '../../shared/backend-contract';
 import { claudeModels, noModels, nativeModels, type HostModels, type HostModes } from '../host-models';
 import { defineChannel } from './channel-def';
@@ -19,7 +20,8 @@ export const peerActionChannels = [
       { const moving = meshMoveHold(sessionId); if (moving) return { status: 'refused' as const, reason: 'moving', message: movingWords(moving) }; }
       const ops = await sessionOpsWhenReady(ctx);
       const info = ops.sessionManager.getSession(sessionId);
-      if (!info || info.provider === 'native' || info.provider === 'shell') return { status: 'refused' as const, reason: 'not-a-claude-chat', message: 'That chat has no mode to step through.' };
+      // WHY a positive test: "not the assistant, not a shell" let an Antigravity chat take Claude Code's keystrokes
+      if (!info || !isClaudeCode(info.provider)) return { status: 'refused' as const, reason: 'not-a-claude-chat', message: 'That chat has no mode to step through.' };
       // the window's own guard (App.cyclePermission): while a Claude Code pop-up or question holds the keyboard, Shift+Tab would go to IT, so nothing is typed
       if (ops.screens && ops.screens.queueInputBlock(sessionId) !== null) return { status: 'refused' as const, reason: 'keyboard-busy', message: 'Claude Code is waiting for an answer on the device running this chat, so the mode was not changed.' };
       // A half-typed draft in this device's terminal would get the command appended and submitted: refuse (the prompt answerer's own "draft-in-terminal" rule).
@@ -42,7 +44,7 @@ export const peerActionChannels = [
       { const moving = meshMoveHold(sessionId); if (moving) return { status: 'refused' as const, reason: 'moving', message: movingWords(moving) }; }
       const ops = await sessionOpsWhenReady(ctx);
       const info = ops.sessionManager.getSession(sessionId);
-      if (!info || info.provider === 'native' || info.provider === 'shell') return { status: 'refused' as const, reason: 'not-a-claude-chat', message: 'That chat has no such setting.' };
+      if (!info || !isClaudeCode(info.provider)) return { status: 'refused' as const, reason: 'not-a-claude-chat', message: 'That chat has no such setting.' };
       if (ops.screens && ops.screens.queueInputBlock(sessionId) !== null) return { status: 'refused' as const, reason: 'keyboard-busy', message: 'Claude Code is waiting for an answer on the device running this chat, so the setting was not changed.' };
       // A half-typed draft in this device's terminal would get the command appended and submitted: refuse (the prompt answerer's own "draft-in-terminal" rule).
       if (ops.screens && ops.screens.boxDraft(sessionId) !== '') return DRAFT_REFUSED;

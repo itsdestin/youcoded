@@ -88,10 +88,8 @@ describe('loadPersonalDefinition', () => {
     expect(result.value.definition.id).toBe('docs-writer');
   });
 
-  // Fix 1 (review): a blank `tools:` scalar must fall back to the read-only
-  // default + warning, same as an omitted key — not resolve to an explicit
-  // empty list, which would silently strip a half-finished file down to a
-  // specialist that can't even Read with no warning at all.
+  // A blank `tools:` falls back to read-only plus a warning, not an explicit empty list (which would leave a
+  // specialist that cannot even Read).
   it('personal: a blank tools: line falls back to read-only + warning, not a silent empty list', () => {
     const raw = '---\ndescription: Test.\ntools:\n---\nDo the thing.';
     const result = loadPersonalDefinition('/x/foo.md', raw);
@@ -110,10 +108,7 @@ describe('loadPersonalDefinition', () => {
     expect(result.value.warnings).not.toContain('no tools listed — read-only by default; add `tools:` to widen');
   });
 
-  // Fix 2 (review): an explicit id is still slugified (it becomes part of a
-  // permission key and the tool list the model reads, so it has to be safe)
-  // but the file gets to see what happened, unlike every other silent
-  // transform in this file.
+  // An explicit id is slugified (it enters permission keys and the tool list), and that is announced.
   it('personal: an explicit id that gets slugified is announced, naming both values', () => {
     const raw = '---\ndescription: Test.\nid: My Cool ID!\n---\nDo the thing.';
     const result = loadPersonalDefinition('/x/foo.md', raw);
@@ -123,8 +118,7 @@ describe('loadPersonalDefinition', () => {
     expect(result.value.warnings.some((w) => w.includes('My Cool ID!') && w.includes('my-cool-id'))).toBe(true);
   });
 
-  // Fix (review): a blank `id:` line must fall back to the filename stem,
-  // same as an omitted `id:` key — not resolve to a silent `id: ''`.
+  // A blank `id:` falls back to the filename stem, not ''.
   it('personal: a blank id: line falls back to the filename stem, not an empty id', () => {
     const raw = '---\ndescription: Test.\nid:\n---\nDo the thing.';
     const result = loadPersonalDefinition('/some/dir/Docs Writer.md', raw);
@@ -201,8 +195,7 @@ describe('loadClaudeCodeDefinition', () => {
     expect(result.value.warnings).toContain('no tools listed — read-only by default; add `tools:` to widen');
   });
 
-  // Fix 1 (review): same fallback as the personal format — a blank `tools:`
-  // scalar in a CC-style file must not resolve to a silent empty list.
+  // Same blank-`tools:` fallback for the Claude Code format.
   it('cc: a blank tools: line falls back to read-only + warning, not a silent empty list', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\ntools:\n---\nDo the thing.';
     const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
@@ -212,8 +205,7 @@ describe('loadClaudeCodeDefinition', () => {
     expect(result.value.warnings).toContain('no tools listed — read-only by default; add `tools:` to widen');
   });
 
-  // Fix 3 (review): the CC loader's empty-body error duplicates the personal
-  // loader's, but only the personal path had a test for it.
+  // The Claude Code loader's own empty-body error.
   it('cc: empty body → error', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\n---\n   \n';
     const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
@@ -222,8 +214,7 @@ describe('loadClaudeCodeDefinition', () => {
     expect(result.error).toBe('no instructions below the frontmatter');
   });
 
-  // Fix 2 (review): the CC loader's explicit-empty-list rule duplicates the
-  // personal loader's, but only the personal format had a regression test.
+  // The Claude Code loader's own explicit-empty-list rule.
   it('cc: an explicit tools: [] still yields an empty list, no fallback', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\ntools: []\n---\nDo the thing.';
     const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
@@ -358,12 +349,8 @@ describe('both loaders', () => {
     expect(cc.ok && cc.value.definition.source).toBe('claude-code');
   });
 
-  // D2 (2026-08-26) — grantScope decides how wide an "Always allow" on this
-  // helper may be, and the fingerprint is what makes that grant expire when the
-  // file changes. Both ride INSIDE the permission subject (tools/task.ts), so
-  // neither had a test before this one: `tsconfig.json` includes only `src/**`,
-  // so a two-argument call in this file compiled fine and simply ran with
-  // grantScope: undefined.
+  // grantScope decides how wide an "Always allow" may be and the fingerprint expires it when the file changes.
+  // Tests are not type-checked (tsconfig covers src/** only), so a missing argument compiles.
   it('both: the personal folder is always the USER\'s own — grantScope is not a parameter there', () => {
     const personal = loadPersonalDefinition('/x/foo.md', '---\ndescription: Test.\n---\nDo the thing.');
     expect(personal.ok && personal.value.definition.grantScope).toBe('user');

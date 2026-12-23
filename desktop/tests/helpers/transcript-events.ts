@@ -1,10 +1,5 @@
-// Typed builders for transcript events in tests (M5, one-core R4-4).
-//
-// WHY: `TranscriptEvent` is a union keyed on `type`, so a test that builds one
-// from a bare `{ type: 'tool-use', data: {...} }` literal gets `type: string` and
-// no check that `data` belongs to that type. `ev` ties the two together exactly
-// like the producers' `emitEvent<T>` does, so a fixture with a wrong field is a
-// compile error here too instead of a test that passes on a shape nobody sends.
+// Typed transcript-event builders: `ev` ties `type` to `data` like the producers' emitEvent<T>, so a wrong fixture
+// field is a compile error.
 import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf } from '../../src/shared/types';
 
 /** Envelope fields a test may override (everything except the type/data pair). */

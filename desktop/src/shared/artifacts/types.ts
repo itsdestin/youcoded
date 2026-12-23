@@ -1,19 +1,12 @@
 export const SIDECAR_SCHEMA_VERSION = 1;
 export const INDEX_SCHEMA_VERSION = 1;
 
-export type ArtifactKind = 'internal' | 'external';
+type ArtifactKind = 'internal' | 'external';
 export type ArtifactStatus = 'active' | 'deleted';
-export type VersionAuthor = 'agent' | 'user';
-// 'read' marks a document Claude opened (Read tool) but did not modify — it
-// makes the file appear as a session artifact so it's openable from the tool
-// card, without fabricating fake edit history. Only document-type files get a
-// 'read' version (see the artifact tracker in App.tsx); code/config reads are
-// not tracked.
-// 'delivered' (2026-08-25) marks a file the assistant handed to the user via
-// SendUserFile. Non-read — so an in-project file a script produced becomes
-// visible in Project View — but, like 'read', it never bumps lastModified:
-// delivery is not modification. Kotlin mirror is a String typealias, so an
-// older client reads it fine (labels it "created"; cosmetic).
+type VersionAuthor = 'agent' | 'user';
+// 'read': a document Claude opened but did not modify, so it is openable from the tool card without fake edit history
+// (document types only). 'delivered': a file handed to the user via SendUserFile, so a script's output shows in Project View.
+// Neither bumps lastModified.
 export type VersionType = 'create' | 'edit' | 'delete' | 'read' | 'delivered';
 
 export interface VersionEvent {
@@ -22,29 +15,12 @@ export interface VersionEvent {
   sessionId: string;
   type: VersionType;
   author: VersionAuthor;
-  // The transcript tool_use id that produced this version (Write/Edit/Read
-  // tool calls). Optional and additive — records written before 2026-08-15
-  // don't have it. It is the identity appendVersion dedupes on: opening an old
-  // conversation replays its whole transcript through the artifact tracker
-  // (see App.tsx / transcript-watcher's offset-0 read), and without a stable
-  // per-tool-call id every re-open appended the same edits again, so
-  // artifacts.json grew without bound (14k versions / 4.4 MB in youcoded-dev,
-  // measured 2026-08-15).
-  // SCOPE (review 2026-08-15): the dedupe key is (sessionId, toolUseId) and
-  // sessionId is the DESKTOP session id. Native sessions keep their id across
-  // resumes, so they are fully idempotent; a Claude Code `--resume` mints a
-  // fresh desktop id (session-manager.ts), so a resumed CC conversation is
-  // re-recorded ONCE PER RESUME under the new id — bounded and crash-free
-  // (memory is capped by the append queue), but not growth-free. Making CC
-  // resumes idempotent needs a conversation-stable id threaded through the
-  // record, LIST_SESSION and the drawer's per-session helpers — ROADMAP item.
+  // The transcript tool_use id that produced this version; optional. appendVersion dedupes on (sessionId, toolUseId), because
+  // reopening a conversation replays its whole transcript. sessionId is the DESKTOP id: native sessions keep it on resume, but a
+  // resumed Claude Code session gets a fresh one and is re-recorded once per resume.
   toolUseId?: string;
-  // The CONVERSATION this version belongs to, when it differs from the desktop
-  // session: a Claude Code session's own id (a `--resume` keeps it, while the
-  // desktop id above is fresh each launch). Optional and additive. LIST_SESSION
-  // matches it as well as sessionId, so a resumed Claude Code conversation's
-  // files list still holds what it touched before the resume — it used to show
-  // only the new turns. Versions written before this field existed have none.
+  // The CONVERSATION id when it differs from the desktop session (Claude Code's `--resume` keeps it). LIST_SESSION matches it
+  // too, so a resumed conversation still lists the files touched before.
   conversationId?: string;
 }
 
@@ -83,9 +59,7 @@ export interface ProjectSidecar {
   manualIncludes: ManualInclude[];
 }
 
-// Max length of a user-written project description. Enforced in BOTH setters
-// (synced registry + saved folders) and as maxLength on the input, so a pasted
-// document can never bloat a file that syncs to every device.
+// Enforced by both setters and the input's maxLength, so a pasted document cannot bloat a file that syncs to every device.
 export const PROJECT_DESCRIPTION_MAX = 200;
 
 export interface CentralIndexProject {
@@ -95,29 +69,18 @@ export interface CentralIndexProject {
   lastIndexed: string;
   lastSession: string | null;
   contentTypes: ('artifacts' | 'conversations')[];
-  // ARTIFACTS count — files Claude directly created/edited (tracked). In the fast
-  // (no-withCounts) list this is the cheap sidecar count; withCounts makes it the
-  // authoritative non-deleted, on-disk artifact count.
+  // Files Claude directly created or edited (tracked). Cheap sidecar count; withCounts makes it the non-deleted, on-disk count.
   stats: { artifactCount: number };
-  // Computed at list time (only when LIST_PROJECTS_INDEX is called withCounts) —
-  // NOT persisted to the index. Powers the project switcher's "files · chats" hint.
-  // fileCount = ALL FILES (the project folder's on-disk documents — the full-browser
-  // count), distinct from stats.artifactCount above. conversationCount = number of
-  // past sessions in the folder.
+  // Computed only for LIST_PROJECTS_INDEX withCounts, not persisted. fileCount = the folder's on-disk documents (unlike
+  // stats.artifactCount); conversationCount = past sessions in the folder.
   fileCount?: number;
-  // True when discovery hit a cap computing fileCount — the UI renders "N+"
-  // instead of letting a truncated sample pose as an exact total. Gated roots
-  // (home dir / drive root) get NO fileCount at all (no scan runs there).
+  // Discovery hit a cap: show "N+". Home and drive roots are not scanned and get no fileCount.
   fileCountTruncated?: boolean;
   conversationCount?: number;
-  // The LOCAL-folder description, overlaid at list time from the saved-folders
-  // record exactly as `name` already is from `nickname` (saved-folder-projects.ts:53).
-  // A SYNCED project's description arrives instead on the syncSpaces status
-  // payload, mirroring how `displayName` is overlaid there — the hero prefers
-  // the synced one.
+  // A local folder's description, overlaid at list time from saved folders. A synced project's arrives on the syncSpaces
+  // status instead, and the hero prefers that one.
   description?: string | null;
-  // True when the project's folder is not on disk any more (moved or deleted outside
-  // YouCoded). Set at list time; the project switcher shows "Folder missing" (backlog row 10).
+  // The project's folder is not on disk any more; set at list time ("Folder missing").
   missing?: boolean;
 }
 

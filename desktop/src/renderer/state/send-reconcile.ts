@@ -1,8 +1,8 @@
-// send-reconcile.ts — after a connection drop, ask the computer what became of the messages this screen sent (one-core R5-4b).
+// send-reconcile.ts: after a connection drop, ask the computer what became of this screen's sends.
 //
-// A message that has no echo yet and carries a send id is "unconfirmed". The computer's record notes every id it received, so for each unconfirmed
-// send it answers: received (the note clears itself), provably not received ("This didn't send", Send again), or it cannot tell ("Not sure this was
-// sent", Send again). Pure of React: the hook that runs it is hooks/useSendReconcile.ts.
+// An unechoed send with an id is "unconfirmed". The computer's record says: received (note
+// clears), not received ("This didn't send") or unknown ("Not sure"). No React; run by
+// hooks/useSendReconcile.ts.
 import type { SendOutcomesReply } from '../../shared/send-outcome-types';
 import { noteFor } from './send-ids';
 
@@ -18,7 +18,7 @@ export interface ReconcileDeps {
   apply(sessionId: string, sendId: string, note: 'unsure' | 'not-sent' | null): void;
 }
 
-/** Check every unconfirmed send. Never throws and never sends anything: a failed ask leaves the notes as they are. */
+/** Never throws or sends: a failed ask leaves the notes as they are. */
 export async function reconcileSends(deps: ReconcileDeps): Promise<void> {
   const bySession = new Map<string, string[]>();
   for (const u of deps.unconfirmed()) {

@@ -1,9 +1,7 @@
 #!/usr/bin/env node
-// Measurement probe (card #246, not a pass/fail test): what does Claude Code's composer do to LONG text set with
-// $.prompt.fill({mode:'replace'}), and what does Enter then submit? Offline: fake API, bwrap, no network, HOME=/tmp.
-// Run: node test-conpty/probe-composer-long.mjs --no-auth --out <new dir>
-// WHY: the queue's read-back check failed on a ~170-line message (desktop.log cleanupLength=1036). Claude Code 2.1.322
-// shortens a draft over 10,000 characters to first 500 + "[...Truncated text #N +L lines...]" + last 500.
+// Measures what the input box does to long text and what Enter then submits: over 10,000 characters
+// Claude Code shortens the draft. Offline, sandboxed.
+//   node test-conpty/probe-composer-long.mjs --no-auth --out <new dir>
 import fs from 'node:fs';import path from 'node:path';import http from 'node:http';import {fileURLToPath} from 'node:url';import {fork,spawnSync} from 'node:child_process';
 import {startFakeApi} from './fake-anthropic.mjs';
 const self=fileURLToPath(import.meta.url),desktop=path.resolve(path.dirname(self),'..'),args=process.argv.slice(2),option=k=>args[args.indexOf(k)+1];

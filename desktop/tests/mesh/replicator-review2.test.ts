@@ -98,7 +98,7 @@ describe('a device that knows its copy is damaged acknowledges only what it can 
     await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0)); // B did answer the push
     // the FIRST answer, given while B's copy is still damaged, vouches for less than 40 (B's head is 40 lines but its bytes are damaged from the middle). Later answers, after B has recopied the chain, may rightly say 45.
     expect(sent[0]).toBeLessThan(40);
-    const bhex = world.ids.B.deviceId.toString('hex');
+    world.ids.B.deviceId.toString('hex');
   });
 });
 

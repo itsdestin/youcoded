@@ -58,8 +58,7 @@ describe('loadFixture', () => {
 
     const result = loadFixture('bash-awaiting-approval', raw);
 
-    // The bare tool_use emits no block — the permission_request line is what
-    // surfaces the (terminal) awaiting-approval card.
+    // The bare tool_use emits no block; the permission_request line surfaces the card.
     expect(result.blocks).toHaveLength(1);
     expect(result.blocks[0].kind).toBe('tool');
     if (result.blocks[0].kind === 'tool') {

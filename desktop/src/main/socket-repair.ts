@@ -1,31 +1,16 @@
 // Re-creating a Unix socket file that was deleted while the app runs.
 //
-// WHY (2026-10-22): something deleted the live app's hook socket file in shared
-// /tmp while the app kept running, and every new session sat on "Initializing
-// session…" until a restart. The app's long-lived sockets (hook relay, Browser
-// relay, askpass) each check their file at session start and re-listen if it is
-// gone. macOS also clears temp files untouched for days, so a Mac left open for
-// days is exposed the same way.
+// A socket file in shared /tmp can be deleted under a running app (macOS also clears old temp files), which
+// leaves new sessions stuck initializing. Long-lived sockets check theirs at session start and re-listen.
 import fs from 'fs';
 import net from 'net';
 import path from 'path';
 import { log } from './logger';
 
 /**
- * If `socketPath` no longer exists, listens a NEW server (from `createServer`)
- * at it and returns that server; otherwise returns null and changes nothing.
- *
- * The caller must keep its old server OPEN (never close it while running):
- * closing a Unix socket server deletes whatever file is at its path at that
- * moment — the new one (checked 2026-10-22). Closing both at quit is fine.
- *
- * `stillWanted` is re-checked after the awaits: if the owner stopped meanwhile
- * (a session created as the app quits), the new server is closed here instead
- * of outliving shutdown and holding the process open (review finding).
- *
- * Never deletes anything. Safe to call concurrently: listen() refuses a path
- * that exists, so a second caller (or another program's file that appeared in
- * between) just gets null.
+ * Listens a new server at `socketPath` if it is gone, else returns null. Never close the OLD server while
+ * running: that deletes the new file at its path. `stillWanted` is re-checked after the awaits, so
+ * nothing outlives shutdown. Deletes nothing; safe to call concurrently.
  */
 export async function relistenIfDeleted(
   socketPath: string | null | undefined,
@@ -52,18 +37,14 @@ export async function relistenIfDeleted(
     server.listen(socketPath, () => resolve(true));
   });
   if (!ok) { server.close(); return null; } // never bound, so this deletes nothing
-  // WHY permanent: once 'error' above is spent, a later accept error (EMFILE)
-  // would be an unhandled 'error' event and throw in the main process.
+  // Permanent: a later accept error (EMFILE) would otherwise be unhandled and throw.
   server.on('error', (err) => log('WARN', 'SocketRepair', 'socket server error', { path: socketPath, error: String(err) }));
   if (opts.fileMode !== undefined) await fs.promises.chmod(socketPath, opts.fileMode).catch(() => undefined);
   if (opts.stillWanted && !opts.stillWanted()) { server.close(); return null; }
   return server;
 }
 
-/** WHY: if the folder was deleted and someone else re-created it first, a socket
- *  inside it could be swapped by them (review finding). Accept a folder this user
- *  owns that nobody else can enter, or a sticky shared one like /tmp, where other
- *  users cannot delete or rename our file. */
+/** Accept a folder this user owns privately, or a sticky shared one like /tmp; else our file could be swapped. */
 async function folderIsSafe(dir: string): Promise<boolean> {
   try {
     const st = await fs.promises.lstat(dir);

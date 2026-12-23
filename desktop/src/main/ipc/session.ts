@@ -1,25 +1,7 @@
 // session.ts — the conversation channels (session:*, session-naming:*, transcript:page and
 // transcript:read-meta), one table entry each, served to the computer's windows and to a phone.
 //
-// WHY (2026-09-30 one-core R3-4): these were written twice, in ipc-handlers.ts and as `case`s in
-// remote-server.ts, and the two drifted. The bodies that need things only registerIpcHandlers
-// builds (creating and destroying a session, the window-ownership bookkeeping) stay there as named
-// closures and arrive through bindSessionOps; everything else lives here.
-//
-// WHAT A PHONE SEES, before -> now (the R3-4 report has the full list):
-//   - session:list: the phone now gets each native session stamped with the provider it is bound to
-//     (the computer always did), so the phone can show the right plan's usage.
-//   - session:destroy: the phone used to run a shorter teardown; it now runs the computer's, which
-//     also releases the conversation's hold and forgets it for Welcome back. It hears the session
-//     end once (from the session exit), not twice.
-//   - session:browse: the Resume list leaves out sessions already open on the computer through the
-//     ONE id map (the audit's B1 fix by construction; the phone-only lookup is gone).
-//   - session:set-tag / set-note: same writes, the computer's wording for the two refusal messages.
-//   - session:get-meta: the phone now also gets the reserved flags (Priority etc.) the computer got.
-//   - session:history: the computer now also finds a transcript whose project folder changed (the
-//     phone always did).
-//   - session:create: a plain terminal is still refused for a phone, now declared as table policy.
-//   - session:set-flag stays refused for a phone; session:selected / terminal-ready stay computer-only.
+// Bodies that need registerIpcHandlers' private state stay there and arrive through bindSessionOps.
 import { noteFolderUsed } from '../folders-service';
 import fs from 'fs';
 import os from 'os';
@@ -28,16 +10,15 @@ import { IPC } from '../../shared/backend-contract';
 import { tagFlagKey } from '../../shared/tags';
 import { listTagsForHost } from '../conversations/tag-registry-service';
 import { SESSION_FLAG_NAMES, type PastSession, type SessionFlagName, type SessionInfo, type SessionProvider, type TranscriptPageRequest, type TranscriptPageResult } from '../../shared/types';
-import { listPastSessions, loadHistory, SAFE_ID_RE } from '../session-browser';
-import { readTranscriptMeta } from '../transcript-utils';
+import { listPastSessions, SAFE_ID_RE } from '../session-browser';
 import type { Publish } from '../publish';
 import type { SessionLiveFacts } from '../session-live';
 import type { SessionScreens } from '../session-screens';
 import { openSession, openPtyOnly, type NativeLive } from '../session-open';
 import { isSendId, SEND_OUTCOMES_MAX_IDS } from '../../shared/send-outcome-types';
-import { isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlResult } from '../../shared/claude-control-types';
+import { autoCompactSizes } from '../claude-auto-compact';
+import { AUTO_COMPACT_BUSY, isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlResult } from '../../shared/claude-control-types';
 import type { SessionRecords } from '../session-record';
-import { readTranscriptPage } from '../transcript-page';
 import { menuAnswerLock } from '../menu-answer-lock';
 import { stopWorkflow } from '../../shared/workflow-stop-driver';
 import { shareInFlight } from '../share-in-flight';
@@ -63,8 +44,7 @@ import { answerAfterStoppedRefusal } from '../claude-stopped-refusal';
  *  its private state. A phone and the computer's windows reach the same ones. */
 export interface SessionOps {
   queueAction?: import('../../shared/conversation-queue-channel-types').ConversationQueueBridge['action'];
-  // WHY createSession too (2026-09-30 one-core R3-6): engine:run-in-terminal opens its plain-shell session through
-  // the same manager, for a window and for a phone.
+  // createSession is here for engine:run-in-terminal's plain shell.
   sessionManager: Pick<SessionManager, 'listSessions' | 'sendInput' | 'resizeSession' | 'getSession' | 'createSession' | 'control' | 'isControlReady' | 'claudeBridgeForQueues'> & Partial<Pick<SessionManager, 'talkOnlyBlocks'>>;
   /** desktop session id -> conversation id (session-state.ts): the ONE copy. */
   sessionIdMap: Map<string, string>;
@@ -78,23 +58,24 @@ export interface SessionOps {
   destroySession(sessionId: string): Promise<boolean>;
   /** Will a resume with the switch left alone skip permissions? (resume-mode-sources.ts) */
   resumeSkip(sessionId: string, projectPath: string): Promise<boolean | null>;
-  /** `windowId` is the window whose terminal mounted (ctx.sender.id); flow control needs to know WHICH terminal is ready. */
+  /** `windowId`: flow control needs to know WHICH terminal is ready. */
   signalTerminalReady(sessionId: string, windowId?: number): void;
-  /** Terminal flow control (perf): a window finished drawing `chars` characters of this session's output. */
+  /** A window finished drawing `chars` characters of this session's output. */
   ackTerminalOutput(sessionId: string, windowId: number | undefined, chars: number): void;
   /** A window cut its hidden-window backlog and asks the program to repaint once. */
   requestTerminalRepaint(sessionId: string, windowId?: number): void;
-  /** One page of a conversation's history: the SAME body for a window and a phone (resume boundaries, watchers, the transcript
-   *  file by id). WHY one (one-core R5-2): see ipc-handlers.ts transcriptPage. */
+  /** One page of a conversation's history, for a window or a phone. */
   transcriptPage(req: TranscriptPageRequest): Promise<TranscriptPageResult>;
   /** The phantom-record gate: may a write reach the conversation store for this id? */
   canWriteStoreRecord(sessionId: string): boolean;
   /** The one way a session-scoped push leaves the core: the session's windows, every phone, and its record. */
   publish: Publish;
-  /** The computer's reading of a Claude Code session's live facts (one-core R5-4a). */
+  /** The computer's reading of a Claude Code session's live facts. */
   liveFacts?: SessionLiveFacts;
-  /** The computer's own copy of each Claude Code terminal (one-core R5-4b): told what is typed and the terminal's size. */
+  /** The computer's own copy of each Claude Code terminal: told what is typed and the terminal's size. */
   screens?: SessionScreens;
+  /** Give one window the last status payload (plan limits, updates, announcements): its page has just loaded. */
+  handStatusTo?(windowId: number): void;
   naming: {
     get(): Promise<unknown>;
     set(value: unknown): Promise<unknown>;
@@ -104,11 +85,7 @@ export interface SessionOps {
 }
 
 let boundOps: SessionOps | null = null;
-// WHY (2026-09-30 one-core R3-5, review F4): the phone's socket opens before registerIpcHandlers has
-// bound these, and for those first seconds a phone's session or naming call used to be answered
-// ("Sessions are not ready yet") instead of served. A call that arrives unbound now WAITS for the bind
-// (up to BOOT_WAIT_MS) and then runs normally; the computer's own door registers after the bind, so it
-// never waits.
+// The phone's socket opens before the ops are bound, so an early call waits for the bind.
 const BOOT_WAIT_MS = 15_000;
 let bindWaiters: Array<() => void> = [];
 /** Called once by registerIpcHandlers (null unbinds, for tests). */
@@ -139,8 +116,7 @@ function ops(): SessionOps {
   return boundOps;
 }
 
-// One scan answers every browse made while it runs with the same live sessions excluded
-// (share-in-flight.ts has the why: two full scans per first open).
+// Concurrent browses with the same exclusions share one scan.
 const browseOnce = shareInFlight<Awaited<ReturnType<typeof listPastSessions>>>();
 
 /**
@@ -253,10 +229,15 @@ async function mirrorToControlLog(ctx: { peer?: boolean }, sessionId: string, wh
  *  noteFlagChanged / noteSessionNote, which defer the probe to flush time. */
 export async function sessionProviderFor(resolved: string): Promise<SessionProvider> {
   if (ops().nativeHost.isNativeSessionId(resolved)) return 'native';
+  // WHY a live check first: an open Antigravity chat's desktop id IS its record id, and its record may not be written yet (first turn still streaming).
+  if (ops().sessionManager.getSession(resolved)?.provider === 'antigravity') return 'antigravity';
   const store = getConversationStore();
-  if (!store) return 'claude';
-  try { return (await store.get('native', resolved)) ? 'native' : 'claude'; }
-  catch { return 'claude'; }
+  if (!store) return 'claude'; // boot window: the documented fallback above, Claude's bucket is the unprobed one
+  // WHY every store-owned bucket is probed: a stored Antigravity row must not be read as Claude's.
+  for (const bucket of ['native', 'antigravity'] as const) {
+    try { if (await store.get(bucket, resolved)) return bucket; } catch { /* benign: an unreadable bucket just means this record is not there; the probe moves on and 'claude' stays the documented last answer */ }
+  }
+  return 'claude';
 }
 
 /** `<audience key>:<session id>` for each phone just sent a session's terminal alone, so its ordinary open leaves it out (session:open). */
@@ -265,21 +246,16 @@ const SAVE_REFUSED = 'Could not save — conversation storage is not available o
 
 /** After a meta write: tell the owning window and every phone, and refresh the search index. */
 function announceMeta(resolved: string, change: Record<string, unknown>): void {
-  // Windows get (sessionId, change); phones get {sessionId, ...change} — the shapes the old pair sent (one-core R5-1).
-  // WHY everyPhone (one-core R5-3): `resolved` is the conversation's CLAUDE id, which no phone watches; per-session delivery would
-  // otherwise deliver this to nobody (found by the dev smoke: a tag change reached only a phone that watched every conversation).
+  // everyPhone: `resolved` is the CLAUDE id, which no phone watches, so per-session delivery
+  // would reach nobody.
   ops().publish(resolved, IPC.SESSION_META_CHANGED, { sessionId: resolved, ...change }, { windowArgs: [resolved, change], everyPhone: true });
   emitConversationMetaChanged();
   // WHY: a device watching this chat does not hear the window event above; tell the mesh so it can say "read it again" to them.
   notifyHostMeta(resolved);
 }
 
-/** The transcript file for a conversation id, probing the caller's project-folder hint FIRST and scanning
- *  the projects directory only on a miss.
- *  WHY (2026-09-30 one-core R3-5, review F3): both doors listed ~/.claude/projects on every call even
- *  when the hint was right (the common case: one stat would do); a long scroll-up pages dozens of times.
- *  The caller has already checked `sessionId` against SAFE_ID_RE; the hint is checked here before it can
- *  shape a path. Returns the project folder name, or '' when no transcript is found. */
+/** The transcript for a conversation id: the folder hint first (scroll-up pages often), else a scan.
+ *  The caller must have checked `sessionId` against SAFE_ID_RE. Slug '' when not found. */
 export async function findTranscriptSlug(sessionId: string, slugHint: unknown): Promise<{ slug: string; projectsDir: string }> {
   const projectsDir = path.join(os.homedir(), '.claude', 'projects');
   const exists = (slug: string) => fs.promises.access(path.join(projectsDir, slug, sessionId + '.jsonl')).then(() => true, () => false);
@@ -310,7 +286,7 @@ function nativeLiveFor(host: NativeSessionHost, sessionId: string): NativeLive |
 /** Also used for late mod receipts after an invoke timed out; these updates are idempotent. */
 export function recordClaudeControlResult(records: Pick<SessionRecords, 'noteSend' | 'noteSendRefused'> | undefined, sessionId: string, request: ClaudeControlRequest, result: ClaudeControlResult, mayClearRefusal = true): void {
   if (!records || request.kind !== 'send-text') return;
-  // WHY noteMilestone (2026-11-25): a control send-text bypasses `session:input`, so it counted as no message.
+  // A control send-text bypasses `session:input`, so it counts the milestone here.
   if (result.status === 'accepted') { records.noteSend(sessionId, request.sendId); noteMilestone('first_message'); }
   else if (mayClearRefusal && (result.status === 'rejected' || result.status === 'unavailable')) records.noteSendRefused(sessionId, request.sendId);
 }
@@ -340,25 +316,18 @@ const sessionEntries: MainChannelDef[] = [
     // Called synchronously, no await before it: the window must claim the session before the first await.
     handler: (opts, ctx) => {
       if (!boundOps) throw new Error('Session opening is not ready. Try again.');
-      // Card #143 b (review 2026-11-13): the folder list orders by last use, and ONLY a session the person starts counts. This channel
-      // is what the New session form and Project View call; a resumed conversation (resumeSessionId) and every session the app makes
-      // itself (specialists, Development, setup chats) never come through here with a folder the person chose, so none of them can
-      // float a folder (Home, say) to the top unchosen.
-      // Stamped only AFTER the session really exists, so a failed start does not move a folder. The call below still runs
-      // synchronously (the window must claim the session before the first await).
+      // The folder list orders by last use: only a new session the person starts counts (not a resume),
+      // and only once it exists, so a failed start moves no folder.
       const started = boundOps.createSession(ctx.sender ?? null, opts);
+      void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteMilestone('setup_ready'); }, () => {});
       if (typeof opts?.cwd === 'string' && opts.cwd && !opts.resumeSessionId) {
         const cwd = opts.cwd;
         void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteFolderUsed(cwd); }, () => {});
       }
       return started;
     },
-    // This payload reaches createSession unfiltered, so without this a phone could ask for
-    // `{provider:'shell', cwd:'/'}`. BE PRECISE ABOUT WHAT THIS BUYS: it does NOT stop a signed-in phone
-    // from reaching a shell (engine:run-in-terminal and session:input are open to it too). What it removes
-    // is what that payload alone would carry — a phone-chosen folder and an initialCommand nothing
-    // validated. The property that matters — the APP never runs a command for anyone — is enforced by
-    // prepareRunInTerminal, not here.
+    // A phone may not open a shell with its own folder or initialCommand through this payload.
+    // That the app never runs a command for anyone is enforced by prepareRunInTerminal.
     // WHY the mesh fields too: `talkOnly`, `meshStart` and `contextNote` change what the assistant may do and are set only by the Mesh's own start; a phone's payload never carries them.
     remoteGuard: (opts) => (opts?.provider === 'shell'
       ? { ok: false, error: 'A terminal session can only be opened from the app itself.' }
@@ -371,12 +340,12 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({ name: IPC.SESSION_DESTROY, kind: 'handle', handler: ({ sessionId, userClose }) => closeSession(sessionId, userClose === true) }),
   defineChannel({
     name: IPC.SESSION_LIST, kind: 'handle',
-    // Stamp each native session with the TYPE of the provider it is bound to: two providers can list the
-    // same model id (an OpenAI key and the ChatGPT plan both have `gpt-5.5`), and the session knows which
-    // one it is bound to; the model id does not.
+    // Two providers can list the same model id, so each native session is stamped with its provider type.
     handler: async (_p, ctx) => {
       const all = await ops().stampProviderTypes(ops().sessionManager.listSessions());
       const registry = ops().windowRegistry;
+      // A page asks for the list once it listens, so this is a window's "I have just loaded".
+      if (ctx.door === 'desktop' && ctx.windowId !== undefined) ops().handStatusTo?.(ctx.windowId);
       // A phone has no window: it sees every session. A window sees its own; a session with no owner yet
       // (started from a phone) belongs to the primary window.
       if (ctx.door === 'remote' || !registry) return all;
@@ -391,9 +360,7 @@ const sessionEntries: MainChannelDef[] = [
       return [...own, ...(remoteChats()?.infosFor(callerId) ?? [])];
     },
   }),
-  // Each window reports the session it shows; main caches it per window so the phone snapshot and
-  // session:destroyed can tell a phone what the computer is showing. A phone has no window and must never
-  // write that cache: refused, silently, as a push is.
+  // What each window is showing, cached to tell phones. A phone must never write it.
   defineChannel({
     name: IPC.SESSION_SELECTED, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' },
     handler: ({ sessionId }, ctx) => { if (ctx.windowId != null) ops().windowRegistry?.setSelectedSession(ctx.windowId, typeof sessionId === 'string' ? sessionId : null); },
@@ -419,6 +386,9 @@ const sessionEntries: MainChannelDef[] = [
       // (M7: every kind, so /compact, /clear and a model change are held too; Stop was answered above and is never held)
       { const held = meshMoveHold(sessionId); if (held) return { status: 'rejected', message: movingWords(held) }; }
       const o = ops(); const records = ctx.runtime?.records;
+      const newSize = request.kind === 'command' && request.command === 'autocompact' ? Number(request.args) : null;
+      // WHY refused here and not queued: Claude Code would hold the command until the reply ends, with nothing on screen saying so.
+      if (newSize !== null && (records?.facts(sessionId)?.working || o.liveFacts?.isCompacting(sessionId))) return { status: 'rejected', message: AUTO_COMPACT_BUSY };
       // WHY: rejecting a conflicting reuse of an ID must not erase the original operation's uncertainty.
       const newPending = request.kind === 'send-text' ? records?.noteSendPending(sessionId, request.sendId) : false;
       if (request.kind === 'command' && o.sessionManager.isControlReady(sessionId)) o.liveFacts?.directCommandStarted(sessionId, request);
@@ -441,15 +411,14 @@ const sessionEntries: MainChannelDef[] = [
       // ("Compaction may have failed" drawn above the real "Conversation compacted"). Typed instead, it stays pending under the
       // typed line, which ends it by its own summary, or once as failed if no proof ever comes.
       o.liveFacts?.directCommandFinished(sessionId, request, answer);
+      if (newSize !== null && answer.status === 'accepted') autoCompactSizes.noteSet(sessionId, newSize);
       return answer;
     },
   }),
 
   // ── Terminal traffic (fire-and-forget) ───────────────────────────────────────
-  // WHY these two call straight through: they run at typing speed. The table lookup is one Map read and
-  // the desktop door calls the handler directly (no promise hop), so they carry no overhead they lacked.
-  // `notice` (a typed chat command, one-core R5-4a) is still accepted from older screens but no longer read: the model-switch divider
-  // comes from the transcript's own record of the switch (2026-10-22).
+  // These run at typing speed: keep them free of promise hops and disk reads.
+  // Older screens still send `notice`; it is ignored.
   defineChannel({
     name: IPC.SESSION_INPUT, kind: 'on',
     handler: ({ sessionId, text, sendId }, ctx) => {
@@ -465,12 +434,10 @@ const sessionEntries: MainChannelDef[] = [
           const screens = o.screens;
           o.liveFacts?.noteModeStepped(sessionId, () => (!screens || screens.queueInputBlock(sessionId) !== null ? { covered: true, screen: null } : { covered: false, screen: screens.visibleScreen(sessionId) }));
         }
-        // A submitted line (Enter) is a sent message: the setup staircase's last step (deck U-2).
-        // One in-memory check after the first time — this runs at typing speed.
-        // A bare answer to a terminal prompt (Enter, a menu number, y/n) is not a message.
+        // A submitted line counts as a message; a bare prompt answer (Enter, a number, y/n) does not.
         if (typeof text === 'string' && text.includes('\r') && !/^\s*(\d{1,2}|y|n|yes|no)?\s*$/i.test(text)) { noteMilestone('first_message'); ctx.runtime?.records?.noteInputTaken?.(sessionId); /* WHY (run 19): taken but not yet a user line: a move must wait for it */ }
         o.screens?.noteInput(sessionId, text);
-        // The write was accepted, so the computer "received" this send: a phone that lost its connection right after can learn that (R5-4b).
+        // Recorded so a phone that lost its connection can learn the send arrived.
         if (sendId !== undefined) ctx.runtime?.records.noteSend(sessionId, sendId);
       }
     },
@@ -482,9 +449,8 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.TERMINAL_READY, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' },
     handler: ({ sessionId }, ctx) => { ops().signalTerminalReady(sessionId, ctx.sender?.id); },
   }),
-  // Terminal flow control (perf, 2026-10-04): "this terminal finished drawing N characters" lets main lift the brake on a flooding program.
-  // WHY desktopOnly + silent refusal: only a desktop window's OWN terminal may release the brake, so a slow phone can never stall the
-  // desktop's program; the shim does not send it and a stray/older client's copy is dropped before the handler runs.
+  // Flow control. desktopOnly: only a desktop window's own terminal may release the brake, so a
+  // slow phone can never stall the computer's program.
   defineChannel({
     name: IPC.TERMINAL_ACK, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' },
     handler: ({ sessionId, chars }, ctx) => { ops().ackTerminalOutput(sessionId, ctx.sender?.id, chars); },
@@ -499,7 +465,7 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.NOTE_SEND_REFUSED, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' },
     handler: ({ sessionId, reason }) => { if ((SEND_REFUSALS as readonly string[]).includes(reason)) log('INFO', 'Send', 'Send refused', { sessionId: String(sessionId).slice(0, 64), reason }); },
   }),
-  // One device at a time answers a menu by verified navigation — the SAME lock the computer's windows use.
+  // One device at a time answers a menu: the same lock the computer's windows use.
   defineChannel({ name: IPC.SESSION_MENU_LOCK, kind: 'handle', handler: ({ sessionId, holder, action }) => menuAnswerLock.handle(sessionId, holder, action) }),
 
   // ── Browsing and history ─────────────────────────────────────────────────────
@@ -513,38 +479,27 @@ const sessionEntries: MainChannelDef[] = [
   }),
   defineChannel({
     name: IPC.SESSION_BROWSE, kind: 'handle',
-    handler: (payload) => {
+    handler: (payload, ctx) => {
       const { sessionIdMap, sessionManager, nativeHost } = ops();
-      // Collect the conversation ids of the sessions open right now so the Resume list leaves them out.
-      // A live session's desktop id is a separate UUID from its Claude transcript id, so it is mapped
-      // through the ONE id map; filtered to mappings whose desktop session still exists (the map is a
-      // cache, not truth — a stale entry once hid a CLOSED session until restart).
+      // The Resume list leaves out open conversations. The id map is a cache, so only mappings whose
+      // session still exists count, or a closed session stays hidden.
       const activeIds = new Set<string>();
       for (const [desktopId, claudeId] of sessionIdMap.entries()) {
         if (sessionManager.getSession(desktopId)) activeIds.add(claudeId);
       }
-      // WHY (2026-09-30 one-core R3-5, review F2): a NATIVE session's desktop id IS its conversation id, but
-      // it is entered in the map only after its native start finishes; browsing in that window offered the
-      // brand-new conversation as resumable. The old phone lookup excluded every live id; this keeps that for
-      // native ids only (a Claude desktop id matches no transcript, and the tests pin it stays out).
-      // WHY provider, not nativeHost.isNativeSessionId (hitch audit 2026-11-27): that fell back to a synchronous
-      // scan of the whole native sessions folder once PER open session on every browse. An open session's
-      // SessionInfo is stamped provider:'native' at creation, before its native start finishes — so this also
-      // covers the start-up window the WHY above describes, with no disk read at all.
+      // Antigravity and native: the desktop id IS the conversation id.
+      for (const live of sessionManager.listSessions()) if (live.provider === 'antigravity') activeIds.add(live.id);
+      // A native session enters the map only after its start finishes, so read the live list.
+      // Test `provider`, not isNativeSessionId: that scans the sessions folder synchronously.
       for (const live of sessionManager.listSessions()) {
         if (live.provider === 'native') activeIds.add(live.id);
       }
-      // Native rows join the SAME enrichment pass Claude Code rows get (flags/tags/note/device/title
-      // precedence, lastUsedModel); NativeSessionHost stays the one source of truth for what exists.
-      // WHY includeOpen (spec 2026-10-16, a page's chat list): the Resume list leaves open chats out, but a page
-      // that shows "Working" needs them, with the same names, tags and notes. They come from the same scan with
-      // nothing excluded and the ones open right now marked `open` — the app's own id map is the only thing that
-      // knows which transcript belongs to which open tab, so the mapping cannot be done by the page. New row
-      // objects, never a change to the shared in-flight answer another caller may be holding.
+      // includeOpen (a page's chat list): everything, with open chats marked `open` here because only
+      // the app maps transcripts to tabs. New row objects: the in-flight answer is shared.
       if (payload?.includeOpen === true) {
         return withMeshChats(browseOnce(`all:${[...activeIds].sort().join(',')}`, async () => {
           const nativeEntries = await nativeHost.listAsync();
-          const rows = await listPastSessions(undefined, nativeEntries);
+          const rows = await listPastSessions(undefined, nativeEntries, undefined, await ctx.runtime?.agy.listSaved());
           return rows.map((r) => (activeIds.has(r.sessionId) ? { ...r, open: true } : r));
         }), activeIds);
       }
@@ -552,49 +507,17 @@ const sessionEntries: MainChannelDef[] = [
         perfMark('bg:browse:native-list:start');
         const nativeEntries = await nativeHost.listAsync();
         perfMark('bg:browse:native-list:done', { native: nativeEntries.length });
-        return listPastSessions(activeIds, nativeEntries);
+        return listPastSessions(activeIds, nativeEntries, undefined, await ctx.runtime?.agy.listSaved());
       }), activeIds);
     },
   }),
-  defineChannel({
-    name: IPC.SESSION_HISTORY, kind: 'handle',
-    handler: async ({ sessionId, projectSlug, count, all }) => {
-      // Validate the id BEFORE probing the disk: loadHistory's own guard only runs after a probe, so a
-      // traversal-shaped id would make the probe a file-existence oracle. The typeof check matters too:
-      // SAFE_ID_RE.test(undefined) coerces to the string "undefined", which the regex accepts.
-      if (typeof sessionId !== 'string' || !SAFE_ID_RE.test(sessionId)) return [];
-      // WHY (2026-09-30 one-core R3-5, F3): the caller's slug is probed first and the directory scanned only
-      // on a miss (findTranscriptSlug); SAFE_ID_RE gates both before they can shape a path.
-      const { slug: foundSlug } = await findTranscriptSlug(sessionId, projectSlug);
-      if (!foundSlug) return [];
-      return loadHistory(sessionId, foundSlug, count, all);
-    },
-  }),
-  // Model + context from a transcript file (first/last byte-range reads). Accepts { path } or a raw string,
-  // and rejects anything else BEFORE touching path.resolve, so a malformed frame answers null.
-  defineChannel({
-    name: IPC.READ_TRANSCRIPT_META, kind: 'handle',
-    handler: async (payload) => {
-      const transcriptPath = (payload && typeof payload === 'object' && 'path' in payload) ? (payload as { path: unknown }).path : payload;
-      if (typeof transcriptPath !== 'string') return null;
-      try {
-        const claudeProjects = path.join(os.homedir(), '.claude', 'projects');
-        const resolved = path.resolve(transcriptPath);
-        // + path.sep so a sibling dir like ~/.claude/projects-evil can't pass the prefix check
-        if (!resolved.startsWith(claudeProjects + path.sep)) return null;
-        return await readTranscriptMeta(transcriptPath);
-      } catch { return null; }
-    },
-  }),
-  // Paged history: the newest page, then each older one as the reader scrolls up. ONE body for a window and a phone
-  // (one-core R5-2): a page depends on the session, not on who asks.
+  // Paged history: a page depends on the session, not on who asks.
   defineChannel({
     name: IPC.TRANSCRIPT_PAGE, kind: 'handle',
     handler: (req) => ops().transcriptPage(req),
   }),
-  // The ONE way a screen is filled (one-core R5-2, session-open.ts): the newest page, the record's recent past and what only
-  // memory holds, or just the events a reconnecting screen missed. From the moment it arrives until the answer is sent, this
-  // screen's pushes for the session are held (audience-fill.ts), so the answer and the live stream never overlap or leave a gap.
+  // The ONE way a screen is filled (session-open.ts). This screen's pushes are held until the answer
+  // is sent (audience-fill.ts), so answer and live stream never overlap or gap.
   defineChannel({
     name: IPC.SESSION_OPEN, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async (req, ctx) => {
@@ -620,27 +543,24 @@ const sessionEntries: MainChannelDef[] = [
         ? (ctx.windowId !== undefined ? { key: `w${ctx.windowId}`, id: ctx.windowId, socket: false } : null)
         : (ctx.audienceId !== undefined ? { key: `s${ctx.audienceId}`, id: ctx.audienceId, socket: true } : null);
       const sessionId = typeof req?.sessionId === 'string' ? req.sessionId : '';
-      // The terminal alone (one-core sync-fix2): a phone's terminal no longer waits for the chat page. Joined to the terminal stream and cut in the same synchronous step,
-      // so the frames that follow continue exactly from the answer. No hold, no chat subscription: the ordinary open still follows and fills the chat.
+      // The terminal alone, so a phone's does not wait for the chat page. Subscribe and cut in one
+      // synchronous step so later frames continue exactly; the ordinary open still follows.
       if (req?.ptyOnly === true && audience?.socket && sessionId) {
         const reply = openPtyOnly({ knows: (id) => !!o.sessionManager.getSession(id), records: rt.records }, req);
         if (reply.ok) {
           o.windowRegistry?.subscribePty(sessionId, audience.id);
           ptyCutServed.add(`${audience.key}:${sessionId}`);
-          // Bounded (branch review F8): an entry is removed by the ordinary open that follows, which a dropped connection never sends.
+          // Bounded: a dropped connection never sends the open that removes its entry.
           if (ptyCutServed.size > 256) ptyCutServed.delete(ptyCutServed.values().next().value as string);
         }
         return reply as unknown as Awaited<ReturnType<typeof openSession>>;   // same channel, its own small shape (PtyOnlyReply)
       }
-      // WHY (2026-10-22 phone reliability): a phone asks for the terminal alone and then the ordinary open, both carrying its terminal
-      // position — and both answers carried the terminal, up to 4 M characters, the second only to be thrown away. Over the slow relay a
-      // phone used, that doubled a conversation's first load. The terminal answer just went out first on this same socket, so the
-      // ordinary one leaves it out. A phone that never asks for the terminal alone (an older page) still gets it here.
+      // The terminal (up to 4 M characters) just went to this phone alone, so leave it out here.
+      // An older page that never asks for it alone still gets it.
       if (audience?.socket && sessionId && ptyCutServed.delete(`${audience.key}:${sessionId}`) && req?.pty) req = { ...req, pty: undefined };
       if (audience && sessionId) {
         rt.fills.begin(audience.key, sessionId, { reset: true });
-        // A phone gets a session's pushes once it has opened it: the same "this audience member wants this session" fact a
-        // buddy window's subscribe is (R5-1). Joined BEFORE the head is sampled so nothing between them is missed.
+        // A phone gets pushes once it opens. Subscribe BEFORE the head is sampled so nothing is missed.
         if (audience.socket) o.windowRegistry?.subscribe(sessionId, audience.id);
       }
       let reply;
@@ -668,10 +588,8 @@ const sessionEntries: MainChannelDef[] = [
     },
   }),
 
-  // End a phone's watch of one session (one-core R5-3). The phone keeps what it has drawn and is sent nothing more for this session
-  // (the summary keeps flowing), until it opens it again: `session:open` is the only thing that starts a watch.
-  // WHY a window gets a plain "ok" and nothing happens: a window's audience is ownership and its own subscriptions (the buddy), which
-  // other channels manage; per-session delivery is a phone's concern only, and the computer's windows must not be affected by it.
+  // Ends a phone's watch of one session until it opens it again. A no-op for a window: its audience
+  // is ownership and the buddy's subscriptions, managed elsewhere.
   defineChannel({
     name: IPC.SESSION_UNWATCH, kind: 'handle',
     handler: async (req, ctx) => {
@@ -685,8 +603,7 @@ const sessionEntries: MainChannelDef[] = [
     },
   }),
 
-  // "Did the computer get my message?" (one-core R5-4b). A screen that lost its connection mid-send asks what the record noted for the ids it has
-  // no echo for. Read-only; any screen may ask about any session it can see (an id says nothing about the message's text).
+  // "Did the computer get my message?", asked after a lost connection. Read-only.
   defineChannel({
     name: IPC.SESSION_SEND_OUTCOMES, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: (req, ctx) => {
@@ -701,10 +618,7 @@ const sessionEntries: MainChannelDef[] = [
   }),
 
   // ── Flags, tags, notes ───────────────────────────────────────────────────────
-  // Set a named flag (complete, priority, ...).
-  // WHY open to a phone now (2026-10-01 one-core R6-1; Destin, 2026-09-30: "a phone may set session flags (complete, priority). Yes."):
-  // it was refused only because the phone's old code had no case for it. The body is the computer's own, so a phone's flag lands in the
-  // same store record and is announced to every screen the same way. Tags and notes were already open to a phone.
+  // Set a named flag (complete, priority, ...). Open to phones by decision.
   defineChannel({
     name: IPC.SESSION_SET_FLAG, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async ({ sessionId, flag, value }, ctx) => {
@@ -782,9 +696,8 @@ const sessionEntries: MainChannelDef[] = [
       const w = watchedCall(sessionId, 'session:get-meta', {}, (r) => ({ tags: [], note: '', supported: true, unreadable: watchFailureText(r) })); if (w) return w as any;
       const store = getConversationStore();
       const resolved = ops().sessionIdMap.get(sessionId) || sessionId;
-      // `unreadable` (a missing store or a failed read) is not "none": the close prompt once showed "No
-      // note" for a conversation that had one and used that blank as the baseline for a note write. A
-      // record that is simply absent is still a real "none".
+      // `unreadable` is not "none": a blank would become the baseline for a note write and lose the
+      // real note. An absent record is a real "none".
       if (!store) return { tags: [], note: '', supported: true, unreadable: "conversation storage isn't available" };
       try {
         const rec = await store.get(await sessionProviderFor(resolved), resolved);
@@ -808,9 +721,8 @@ const sessionEntries: MainChannelDef[] = [
   }),
 
   // ── Naming ───────────────────────────────────────────────────────────────────
-  // get/set are the Assistant-settings preference; title/rename are per-conversation name ownership, and
-  // `sessionId` may be a live desktop id or a saved conversation id. ONE implementation (built in
-  // registerIpcHandlers) so a phone's rename cannot bypass a gate the computer's path enforces.
+  // get/set are the preference; title/rename are per conversation (live desktop id or saved id).
+  // One implementation, so a phone cannot bypass the computer's gates.
   defineChannel({ name: IPC.SESSION_NAMING_GET, kind: 'handle', handler: () => ops().naming.get() as any }),
   defineChannel({ name: IPC.SESSION_NAMING_SET, kind: 'handle', handler: ({ value }) => ops().naming.set(value) as any }),
   defineChannel({ name: IPC.SESSION_NAMING_TITLE, kind: 'handle', handler: ({ sessionId, fallback }) => ops().naming.title(String(sessionId ?? ''), String(fallback ?? '')) as any }),
@@ -822,13 +734,12 @@ const sessionEntries: MainChannelDef[] = [
     if (out?.ok && typeof out.name === 'string') { const failed = await mirrorToControlLog(ctx, String(sessionId ?? ''), { rename: out.name }); if (failed) return failed as any; }
     return out as any;
   } }),
-  // Your titles for Claude Code's session codes (deck cc-workflows-messaging A-7): read-only, so a phone may ask too.
+  // Your titles for Claude Code's session codes; read-only.
   defineChannel({
     name: IPC.SESSION_PEER_TITLES, kind: 'handle',
     handler: () => { const o = ops(); return loadPeerTitles(o.sessionManager.listSessions(), o.sessionIdMap); },
   }),
-  // Stop one running workflow (deck cc-workflows-messaging A-6, C-2, C-3). Driven HERE, on the computer, so a phone's Stop
-  // works the same and its keys cannot mix with another device's: the one-device menu lock is held for the whole drive.
+  // Stop one workflow. Driven here with the menu lock held, so no other device's keys mix in.
   defineChannel({
     name: IPC.SESSION_WORKFLOW_STOP, kind: 'handle',
     handler: async ({ sessionId, name }) => {
@@ -852,7 +763,6 @@ const sessionEntries: MainChannelDef[] = [
   }),
 
   // ── Welcome back (the computer's own screen) ─────────────────────────────────
-  // A phone never shows it, so it is told "nothing to offer" without the handler running.
   defineChannel({
     name: IPC.SESSION_REOPEN_LIST, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: [] },
     handler: async () => {
@@ -875,16 +785,14 @@ const sessionEntries: MainChannelDef[] = [
 ];
 
 /** Entries whose handler never reads the bound ops, so they have nothing to wait for. */
-const NEEDS_NO_BIND = new Set<string>([IPC.SESSION_HISTORY, IPC.READ_TRANSCRIPT_META, IPC.SESSION_SWITCH, IPC.TRANSCRIPT_PAGE]);
+const NEEDS_NO_BIND = new Set<string>([IPC.SESSION_SWITCH, IPC.TRANSCRIPT_PAGE]);
 
-/** Every other entry, made to wait for the bind when called before it (see untilBound). WHY the bound path
- *  calls the handler directly with no await: session:create must claim its window before its first await. */
+/** Other entries wait for the bind. The bound path must call the handler with no await:
+ *  session:create claims its window before its first await. */
 export const sessionChannels: MainChannelDef[] = sessionEntries.map((def) => NEEDS_NO_BIND.has(def.name) ? def : ({
   ...def,
   handler: (payload: any, ctx: any) => (boundOps ? def.handler(payload, ctx) : untilBound().then(() => {
-    // WHY (2026-09-30 one-core R3-6, R3-5 review): a phone that asked during the boot wait and then
-    // disconnected must not have its request run afterwards (a session create would make a session nobody
-    // asked to see). Its reply would be dropped anyway, so skip the work.
+    // A phone that disconnected during the wait must not have its request run (e.g. a create).
     if (ctx?.isConnected && !ctx.isConnected()) return undefined;
     return def.handler(payload, ctx);
   })),

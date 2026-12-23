@@ -1,24 +1,13 @@
-// The one door out of a page: `pages:fetch`, checked in main.
+// The one door out of a page: `pages:fetch`, checked in main. The page's CSP removes `connect-src`, so
+// a compromised frame cannot widen the grant and the key never enters the renderer.
 //
-// Design: youcoded-dev/docs/archive/specs/2026-09-20-youcoded-pages-phase2-technical-design.md §4
-//
-// The page's own document cannot reach the network at all (its CSP takes
-// `connect-src` away). Everything it wants goes through here, where the
-// approvals on disk decide — so a renderer bug or a compromised frame cannot
-// widen the grant, and the credential never enters the renderer at all.
-//
-// THE PROMISE THIS KEEPS: a page reaches exactly what its approval lists, and
-// nothing else. Five things make that true rather than merely stated:
-//   1. the host must match a connection EXACTLY, never by suffix;
-//   2. a look-up connection may only send GET and HEAD;
-//   3. the caller's headers are replaced by a three-name allowlist, so a page
-//      cannot overwrite the credential or smuggle a cookie;
-//   4. every redirect hop is re-checked, and the credential is dropped the
-//      moment the host changes (design review 1, finding 4);
-//   5. the credential string is redacted from the body, the headers and every
-//      error message before the answer leaves main (finding 7) — services echo
-//      keys back in error text, and a page could otherwise harvest its own key
-//      and save it into its synced data.json.
+// A page reaches exactly what its approval lists because:
+//   1. the host matches a connection exactly, never by suffix;
+//   2. a look-up connection sends only GET and HEAD;
+//   3. the caller's headers are replaced by an allowlist, so no cookie or credential can be set;
+//   4. every redirect hop is re-checked, and the credential dropped when the host changes;
+//   5. the credential is redacted from body, headers and errors: services echo keys back, and a page
+//      could save its own key into its synced data.json.
 import {
   guardedFetch, readBodyCapped, readBytesCapped, NetGuardError,
   type GuardedFetchOpts, type HostDecision,
@@ -26,27 +15,15 @@ import {
 import { covers, fingerprint, methodAllowed } from './page-connections';
 import type { PageConnection, PageFetchRequest, PageFetchResult } from '../../shared/pages-types';
 
-/** Caps (design §4). The per-minute cap REFUSES, so a runaway page cannot
- *  spend a paid key while nobody is watching. The in-flight cap QUEUES: a
- *  dashboard legitimately asks for a dozen things at once, and refusing all but
- *  four of them broke the first real one (Destin's analytics page, 2026-09-23 —
- *  "This page is asking for information faster than the app will allow").
- *  The per-minute cap was 60; one refresh of that dashboard is 11 requests, so
- *  60 allowed five filter changes a minute. 120 still stops a runaway loop. */
+/** The per-minute cap refuses, so a runaway page cannot spend a paid key unwatched; the in-flight cap
+ *  queues, because a dashboard legitimately asks for a dozen things at once. */
 const MAX_BODY_BYTES = 1_000_000;
-/** A camera snapshot (home-device deck, Q-scope). Larger than a text answer
- *  because a 1080p JPEG is routinely 300–900 KB; still bounded, because the
- *  answer crosses IPC as a base64 string a third bigger again. */
+/** Camera snapshots run larger than text; bounded because they cross IPC as base64. */
 const MAX_PICTURE_BYTES = 3_000_000;
-/** A recorded camera clip (spec 2026-10-04, Part 3). Nest clips are a few
- *  seconds long; 4 MB leaves room while the base64 answer (a third bigger) stays
- *  a sane thing to push across IPC. */
+/** Recorded camera clips. */
 const MAX_VIDEO_BYTES = 4_000_000;
 const REQUEST_TIMEOUT_MS = 30_000;
-/** Pages with a clip download in flight. WHY one at a time: a clip is up to
- *  4 MB and a page that asks for twelve at once would hold twelve of them in
- *  memory; the card only ever plays one. Module-level because the cap is per
- *  page, and performPageFetch is otherwise stateless. */
+/** Pages with a clip download in flight: one each, or a page holds many 4 MB clips in memory. */
 const videoFetching = new Set<string>();
 export const MAX_CONCURRENT_PER_PAGE = 4;
 export const MAX_PER_PAGE_PER_MINUTE = 120;
@@ -57,15 +34,10 @@ export const MAX_WAITING_PER_PAGE = 50;
  *  so a page author reading their own error text knows what happened. */
 export const REDACTED = '[key hidden]';
 
-/** Response headers a page may see. `Set-Cookie` is absent on purpose: a page
- *  is an opaque origin with no cookie jar, and handing it one would be handing
- *  it a session it could save into its own data file. */
+/** No `Set-Cookie`: a page could save the session into its data file. */
 const RESPONSE_HEADER_ALLOWLIST = ['content-type', 'content-length', 'date', 'etag', 'last-modified', 'cache-control', 'retry-after'];
 
-/** Request headers a page may set. Lower-cased, because they REPLACE the
- *  guard's own defaults rather than combining with them (finding 18): two
- *  spellings of `accept` in one object arrive at the service as one joined
- *  header, which is not what the page asked for. */
+/** Lower-cased because they REPLACE the guard's defaults: two spellings of `accept` would arrive joined. */
 const REQUEST_HEADER_ALLOWLIST = ['accept', 'accept-language', 'content-type'];
 
 /** How a credential is attached, resolved by the caller from the approval. */
@@ -90,19 +62,12 @@ export interface PageFetchContext {
   lookup?: GuardedFetchOpts['lookup'];
 }
 
-/**
- * Per-page concurrency and rate state. In memory on purpose: a cap that
- * survived a restart would punish the person for closing the app, and a cap
- * written to disk 60x a minute is the hot write path §3 keeps approvals out of.
- */
+/** Per-page rate and concurrency. In memory: a cap must not survive a restart or add a hot write. */
 export class PageRateGate {
   private readonly state = new Map<string, { recent: number[]; inFlight: number; waiting: Array<() => void> }>();
 
-  /** Resolves true when the request may go (possibly after waiting for one of
-   *  the page's in-flight requests to finish), false when it is refused. A
-   *  request is counted against the minute WHEN IT IS ASKED, so a queue can
-   *  never let a page exceed the minute cap later. Call release() when it
-   *  settles — every true answer owes exactly one release. */
+  /** True when the request may go (possibly after queuing). Counted against the minute when ASKED, so a
+   *  queue never exceeds the cap. Every true answer owes one release(). */
   async acquire(pageId: string, now = Date.now()): Promise<boolean> {
     const s = this.state.get(pageId) ?? { recent: [], inFlight: 0, waiting: [] };
     this.state.set(pageId, s);
@@ -110,8 +75,7 @@ export class PageRateGate {
     if (s.recent.length >= MAX_PER_PAGE_PER_MINUTE || s.waiting.length >= MAX_WAITING_PER_PAGE) return false;
     s.recent.push(now);
     if (s.inFlight < MAX_CONCURRENT_PER_PAGE) { s.inFlight += 1; return true; }
-    // Wait for a slot. release() hands its slot straight to the next waiter,
-    // so inFlight never dips and a newcomer cannot jump the queue.
+    // release() hands its slot straight to a waiter, so a newcomer cannot jump the queue.
     await new Promise<void>((resolve) => s.waiting.push(resolve));
     return true;
   }
@@ -140,10 +104,8 @@ export function redact(text: string, secrets: readonly string[]): string {
 }
 
 /**
- * Steps 1–6 of §4. The caller has already resolved the page and its approvals;
- * this decides, requests and answers. Freshness (step 7) is the caller's, so
- * this function stays free of clocks and state.
- */
+ /** The caller has resolved the page and approvals; freshness is the caller's too, so this holds no
+  *  clocks or state. */
 export async function performPageFetch(request: PageFetchRequest, ctx: PageFetchContext): Promise<PageFetchResult> {
   // Step 4's first half, done first: the URL must be absolute and http(s).
   // `//evil.example` is refused here, never resolved against anything.
@@ -154,10 +116,7 @@ export async function performPageFetch(request: PageFetchRequest, ctx: PageFetch
     return { ok: false, reason: 'bad-url', message: `That page asked for a ${url.protocol.replace(':', '')} address. Pages may only reach https:// and http:// addresses.` };
   }
 
-  // Step 2: the connection whose address EQUALS this hostname. `covers` is an
-  // exact, case-folded match — never a suffix, or
-  // `api.example.com.attacker.test` would pass for `api.example.com`.
-  // A device matches on host AND port, so the whole URL goes in.
+  // Exact match, never a suffix. A device matches on host AND port.
   const connection = ctx.connections.find((c) => covers(c, url));
   if (!connection) {
     return { ok: false, reason: 'not-approved', message: `This page is not allowed to reach ${url.hostname}.` };
@@ -167,8 +126,7 @@ export async function performPageFetch(request: PageFetchRequest, ctx: PageFetch
     return { ok: false, reason: 'not-approved', message: `This page has not been allowed to reach ${url.hostname} yet.` };
   }
 
-  // Clips (spec Part 3): a device connection only, and one download at a time
-  // per page. Checked before any request goes out.
+  // One clip download per page, checked before anything is sent.
   let videoSlot: string | null = null;
   if (request.as === 'video') {
     if (connection.kind !== 'device') {
@@ -197,9 +155,7 @@ async function performApprovedFetch(request: PageFetchRequest, ctx: PageFetchCon
       : `This page may only look things up at ${url.hostname}; it cannot send changes there.` };
   }
 
-  // Step 4: strip the caller's headers to the allowlist, then attach the
-  // credential ourselves. Building a fresh object (rather than deleting from
-  // theirs) is what makes "the page cannot set Authorization" true.
+  // A fresh object with only allowed headers, so the page cannot set Authorization.
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(request.headers ?? {})) {
     const lower = String(name).toLowerCase();
@@ -239,9 +195,7 @@ async function performApprovedFetch(request: PageFetchRequest, ctx: PageFetchCon
       credentialHeaders,
       credentialQueryParams,
       allowHost,
-      // A device connection is the ONE place a page reaches inside the home,
-      // and then only inside it (S-only-home): every hop must be a home or
-      // Tailscale address. Every other kind keeps the public-only guard.
+      // A device is the one reach inside the home, and only inside it; all else is public only.
       reach: connection.kind === 'device' ? 'home' : 'public',
       fetchImpl: ctx.fetchImpl,
       lookup: ctx.lookup,
@@ -264,8 +218,8 @@ async function performApprovedFetch(request: PageFetchRequest, ctx: PageFetchCon
       }
       const { bytes, truncated } = await readBytesCapped(res, MAX_PICTURE_BYTES);
       if (truncated) return { ok: false, reason: 'network', message: `That picture from ${url.hostname} is too large to show.` };
-      // WHY the bytes too (as:'video' does the same with 'ftyp'): the header is the device's own word. A
-      // reflecting endpoint could label request data image/png and, as base64, carry the key past the text redaction.
+      // The type header is the device's own word: unchecked, a reflecting endpoint could carry the key out as
+      // base64 past the text redaction.
       if (res.status >= 200 && res.status < 300 && !looksLikePicture(type, bytes)) {
         return { ok: false, reason: 'network', message: `${url.hostname} did not answer with a picture.` };
       }
@@ -273,10 +227,7 @@ async function performApprovedFetch(request: PageFetchRequest, ctx: PageFetchCon
       return { ok: true, status: res.status, headers: out, body };
     }
     if (request.as === 'video') {
-      // A recorded clip, only from a device (spec Part 3). Refused unless it is
-      // an mp4 that really starts like one: base64 would carry any other bytes
-      // past the text redaction, so "video" must never become a way to read the
-      // page's own key back, any more than "picture" may.
+      // Clips: a device only, and really an mp4, for the same reason as pictures.
       const ok2xx = res.status >= 200 && res.status < 300;
       if (ok2xx) {
         const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();

@@ -1,12 +1,6 @@
-// pending-mutation-queue — T9b of the doc-comments build (docs/active/specs/
-// 2026-09-26-doc-comments-build-design.md §9.2): the main-process half of the
-// docx/xlsx pending-mutation queue. Covers the request-written → result-
-// appears round trip against a REAL docx fixture through the real
-// docx-comments.ts write path (never a second copy of "how to write a
-// comment"), a move request specifically (review 3, F2 — the one operation
-// that would otherwise go untested by add/reply/resolve alone), refcounting
-// by project root across two "sessions," and a malformed/duplicate request
-// being handled without crashing the watcher.
+// The main-process half of the docx/xlsx pending-mutation queue: request written → result appears
+// against a real docx fixture through docx-comments.ts, a move request, refcounting by project root
+// across two sessions, and malformed or duplicate requests not crashing the watcher.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -62,14 +56,8 @@ async function start(sessionId: string, projectRoot: string, token = VALID_TOKEN
   await startPendingMutationQueue(sessionId, projectRoot, token);
 }
 
-/** Writes a request the same atomic way the real MCP script does (tmp then
- *  rename) — this test plays the MCP script's role by hand so it can assert
- *  on the queue's own reaction without spawning a real child process
- *  (claude-code-doc-comments-mcp.test.ts already covers the script's OWN
- *  half of this queue, including its bounded-timeout behaviour). Defaults
- *  `token` to `VALID_TOKEN` and `projectRoot` to the request's own realRoot
- *  (the HONEST value a real script would send) — both are overridable so a
- *  test can deliberately forge either one. */
+/** Writes a request as the MCP script does (tmp then rename). `token` and `projectRoot` default to the
+*  honest values and can be overridden to forge one. */
 async function writeRequest(
   realRoot: string,
   partial: Omit<PendingMutationRequest, 'id' | 'createdAt' | 'projectRoot' | 'token'> & { projectRoot?: string; token?: string }
@@ -152,11 +140,7 @@ describe('queue round-trip — request written, result appears, and the original
     const read = await readDocxComments(bytes, 'docs/launch-brief.docx');
     expect(read.ok).toBe(true);
     if (read.ok) {
-      // docx-comments.ts stamps a Word comment's AUTHOR NAME (never a bare
-      // 'assistant' — Word comments are author-name based); the reader maps
-      // it back as `person:Assistant`, the same shape any other named author
-      // round-trips as. Only the presence of the new comment, not the exact
-      // author-string convention (docx-comments.ts's own concern), matters here.
+      // Word stamps an author NAME, so only the new comment's presence matters here.
       expect(read.comments.some((c) => c.text === 'assistant-added comment')).toBe(true);
     }
   });
@@ -281,15 +265,8 @@ describe('a Word file outside the project, named by a request carrying this chat
 });
 
 describe('a move request round-trips through the queue', () => {
-  // Code review 2026-09-27, desktop F1: the queue's own 'move' branch used to
-  // discard `moveNativeXlsxComment`'s returned fresh id (`result.ok ? {ok:
-  // true} : ...` never read `result.id`), so the MCP script's MoveComment
-  // handler — the only real consumer of this queue's move result — always
-  // fell back to echoing the caller's OLD id, forcing a follow-up call to pay
-  // for the full-workbook fallback scan the fresh-id fix exists to avoid.
-  // This pins that the queue's result file now carries the new id for an
-  // xlsx move (never for docx — see the existing test above, whose id
-  // legitimately never changes).
+  // The result file must carry the fresh id an xlsx move returns, or MoveComment echoes the old id and
+  // the next call pays for a full-workbook scan.
   it('an xlsx move forwards the fresh id in the result (F1 fix)', async () => {
     await newRoot();
     await fs.promises.mkdir(path.join(root, 'reports'), { recursive: true });
@@ -399,13 +376,9 @@ describe('refcounting: two sessions sharing one project share one watcher', () =
 
 describe('forwards a reply\'s persisted CommentReply once the writer starts returning one', () => {
   it('includes `reply` in the result when the underlying write function provides it (design commit 6c612cb9)', async () => {
-    // Spied rather than depending on docx-comments.ts's own current state
-    // (that upstream enrichment, §1.6/T3, is owned and being landed
-    // elsewhere, concurrently with this task) — this proves the QUEUE'S OWN
-    // forwarding is correct for the shape T3's own row specifies, regardless
-    // of exactly when that upstream change merges.
+    // Spied, so this checks only the queue's forwarding.
     const persistedReply = { id: 'w-1-r2', author: 'assistant' as const, text: 'from the queue', createdAt: Date.now() };
-    const spy = vi.spyOn(docCommentsDispatch, 'replyToNativeDocxComment').mockResolvedValue({ ok: true, reply: persistedReply } as any);
+    const spy = vi.spyOn(docCommentsDispatch.nativeComments, 'reply').mockResolvedValue({ ok: true, reply: persistedReply } as any);
     try {
       await newRoot();
       await withDocxFixture('docs/launch-brief.docx');
@@ -424,7 +397,7 @@ describe('forwards a reply\'s persisted CommentReply once the writer starts retu
   it('a change kept for an Office editor that is not ready yet is reported as queued, not as done or failed', async () => {
     // The file is open in Office and its editor is still opening (live-comments.ts): the
     // assistant must hear that the change is queued, so it neither retries nor reports success.
-    const spy = vi.spyOn(docCommentsDispatch, 'addNativeDocxComment').mockResolvedValue({ ok: true, queued: true });
+    const spy = vi.spyOn(docCommentsDispatch.nativeComments, 'add').mockResolvedValue({ ok: true, queued: true });
     try {
       await newRoot();
       await withDocxFixture('docs/launch-brief.docx');
@@ -438,11 +411,8 @@ describe('forwards a reply\'s persisted CommentReply once the writer starts retu
   });
 
   it('still returns a bare {ok:true} for a mock that omits `reply` — the field is genuinely optional, not assumed', async () => {
-    // Same spy technique, deliberately WITHOUT a `reply` field this time —
-    // proves the queue's forwarding is conditional on the field actually
-    // being present, not a hard-coded pass-through that would crash or
-    // fabricate one when it's absent.
-    const spy = vi.spyOn(docCommentsDispatch, 'replyToNativeDocxComment').mockResolvedValue({ ok: true } as any);
+    // Without a `reply` field: forwarding is conditional, never fabricated.
+    const spy = vi.spyOn(docCommentsDispatch.nativeComments, 'reply').mockResolvedValue({ ok: true } as any);
     try {
       await newRoot();
       await withDocxFixture('docs/launch-brief.docx');
@@ -737,9 +707,7 @@ describe('orphaned .result.json files are eventually swept (finding #4)', () => 
     });
   });
 
-  // 2026-09-28 PR review: leftover requests (a session killed mid-wait) and
-  // claims (the app killed mid-apply) used to pile up in the project folder
-  // forever — only result files were ever swept.
+  // Leftover requests and claims (a session or the app killed mid-way) must be swept, not only results.
   it('hour-old leftover requests and claims are swept too, fresh ones are left alone', async () => {
     await newRoot();
     const realRoot = await fs.promises.realpath(root);
@@ -764,7 +732,6 @@ describe('orphaned .result.json files are eventually swept (finding #4)', () => 
   });
 });
 
-// 2026-09-28 PR review.
 describe('a request is claimed before it is applied', () => {
   it('a handled request leaves neither the request nor its claim behind', async () => {
     await newRoot();

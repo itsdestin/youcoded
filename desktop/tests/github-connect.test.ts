@@ -1,12 +1,8 @@
 import { describe, test, expect, vi } from 'vitest';
 import { createGithubConnect, type GithubConnectDeps } from '../src/main/github-connect';
 
-// ---------------------------------------------------------------------------
-// The orchestrator drives a DETACHED background chain (poll → login → detect)
-// that calls emitDone once. These tests inject fakes for every github-auth step
-// so the whole flow runs with no network / no spawn / no real time, and use a
-// deferred "done" promise to await the detached chain's single emitDone call.
-// ---------------------------------------------------------------------------
+// The orchestrator drives a DETACHED chain (poll → login → detect) calling emitDone once; github-auth steps
+// are faked and a deferred "done" awaits it.
 
 type DonePayload = { ok: boolean; login?: string; error?: string };
 
@@ -31,8 +27,7 @@ const fakeStartDeviceFlow: GithubConnectDeps['startDeviceFlow'] = async () => ({
 });
 
 describe('createGithubConnect', () => {
-  // WHY (Destin, final review Q-12): after GitHub approves, the phone brings YouCoded back, but only on success
-  // (a denial or expiry happens with nobody watching), and only once.
+  // Once, and only on success: a denial or expiry happens with nobody watching.
   test('tells the app to come back once on success, and not on denied or expired', async () => {
     const ok = vi.fn();
     const { emit, done } = deferredDone();
@@ -121,11 +116,7 @@ describe('createGithubConnect', () => {
     expect(JSON.stringify(payload)).not.toContain(SECRET);
   });
 
-  // -------------------------------------------------------------------------
-  // Phase 2 (2026-07-22): the app token store is the PRIMARY destination and
-  // gh login is best-effort — a stock machine with NO gh completes the connect
-  // entirely in-app. Only both destinations failing fails the flow.
-  // -------------------------------------------------------------------------
+  // The app token store is the primary destination and gh login best-effort; only both failing fails the flow.
 
   test('PHASE 2 PIN: gh absent (completeLogin throws) but storeToken succeeds → ok:true', async () => {
     const { emit, done } = deferredDone();
@@ -291,7 +282,7 @@ describe('createGithubConnect', () => {
 });
 
 // ---------------------------------------------------------------------------
-// disconnectGithub (Connected accounts, Phase 3 2026-07-22)
+// disconnectGithub (Connected accounts)
 // ---------------------------------------------------------------------------
 
 import { disconnectGithub } from '../src/main/github-connect';

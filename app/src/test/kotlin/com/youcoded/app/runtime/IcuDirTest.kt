@@ -6,7 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Pins the startup-crash guard: Node is always pointed at a real ICU data folder (2026-11-09 final review). */
+/** Node is always pointed at a real ICU data folder, or it crashes at startup. */
 class IcuDirTest {
     private fun icu(vararg versions: String, empty: List<String> = emptyList()): File {
         val root = Files.createTempDirectory("icu").toFile()

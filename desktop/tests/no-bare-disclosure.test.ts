@@ -4,25 +4,11 @@ import { readdirSync } from 'fs';
 import { join } from 'path';
 import { RENDERER, readStripped, relPath, lineAt, assertPatternMatches } from './helpers/guard-scope';
 
-// Guard: no NEW bare browser dropdown in the renderer.
-//
-// WHY. Destin said "I HATE the bare dropdowns with a chevron" on 2026-09-05 and
-// the design guide records it (SettingRow row). On 2026-09-16 a session built one
-// anyway — a native <details> with the browser's left-hand triangle — and he
-// rejected it twice before it became a Callout with a right-aligned chevron.
-// The guide sentence did not stop it; this test does. Use `<FoldRow>` (the
-// shared fold-out row), `SettingRow` (`expanded`) or `<Callout collapsible>`,
-// which hide the marker themselves.
-//
-// A <summary> passes when its className hides the marker (`list-none`).
+// No bare browser dropdown (native <details> with its triangle) in the renderer. Use `<FoldRow>`,
+// `SettingRow` (`expanded`) or `<Callout collapsible>`. A <summary> passes when its className hides
+// the marker (`list-none`).
 
-// Existing ones, left alone on purpose: restyling them is Destin's call
-// (roadmap: user-interface.md). Keyed by file → count, so a NEW one in the same
-// file still fails.
-// Empty since fix batch 2 (2026-09-26): SyncPanel's two ("Show details" on the
-// sync error and on a warning) became buttons inside their notice box, and its
-// "Sync log" toggle became a FoldRow (decisions.md P-1/P-2). Kept as a table so
-// a future known exception has somewhere visible to go.
+// Known exceptions, file → count, so a new one in the same file still fails.
 const KNOWN: Record<string, number> = {};
 
 function walk(dir: string): string[] {

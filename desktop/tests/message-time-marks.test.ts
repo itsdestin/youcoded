@@ -1,4 +1,4 @@
-// Which messages keep their time on a phone (state/message-time-marks.ts, density-review D-5).
+// Which messages keep their time on a phone (state/message-time-marks.ts).
 import { describe, it, expect } from 'vitest';
 import { messageTimeMarks, TIME_BREAK_MS } from '../src/renderer/state/message-time-marks';
 import type { AssistantTurn, TimelineEntry } from '../src/renderer/state/chat-types';

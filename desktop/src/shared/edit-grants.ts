@@ -1,16 +1,9 @@
-// "Always allow" on a file edit: this one file, or every file directly in its folder
-// (Destin's review deck 2026-11-01, Q-3).
+// "Always allow" on a file edit: this one file, or every file directly in its folder. In shared/ so the card, main
+// and the engine agree on "which folder" and "is this file directly in it".
 //
-// WHY in shared/: the card shows the choices, main stores the rule, the engine decides with it —
-// the same three-readers reason as bash-grant-shapes.ts. One definition of "which folder" and
-// "does this file sit directly in it".
-//
-// WHAT a folder rule covers: files DIRECTLY in that folder (not sub-folders), for Edit and Write.
-// WHAT it can never cover, because those checks run BEFORE any saved rule is consulted
-// (harness-session.ts step 3, tools/guards.ts checkPathGuard): password / key / credential files
-// (denied outright), files outside the project (always ask), and files that follow a link out of
-// the project. The saved-permissions / hooks floor (tools/protected-config.ts) also still asks.
-// So this module only has to answer one narrow question: "is this path directly inside that folder".
+// A folder rule covers Edit and Write of files DIRECTLY in the folder. Checks that run before any saved rule still
+// apply (credential files denied, outside the project or via a link out asks, tools/protected-config.ts asks), so
+// this only answers "is this path directly inside that folder".
 import type { PermissionRule } from './permission-types';
 
 type EditGrantScope = 'exact' | 'folder';
@@ -21,15 +14,14 @@ export interface EditGrantChoice {
   limits: string;
 }
 
-/** The tools whose approvals mean "change a file". Edit and Write travel together: a folder grant that let
- *  the assistant edit but not create files would ask again for the first new file, which is the annoyance it removes. */
+/** Edit and Write travel together, or a folder grant would ask again at the first new file. */
 const FILE_EDIT_TOOLS: readonly string[] = ['Edit', 'Write'];
 export function isFileEditTool(tool: string | undefined): boolean {
   return tool !== undefined && FILE_EDIT_TOOLS.includes(tool);
 }
 
-/** `a\b/./c.ts` → `a/b/c.ts`; an absolute path inside `cwd` becomes relative to it. null when the path is anything
- *  but a plain file path inside the project (a `..` step, outside the project, a folder, empty). */
+/** `a\b/./c.ts` → `a/b/c.ts`, absolute inside `cwd` made relative. null unless it is a plain file path inside the
+ *  project. */
 export function projectRelativePath(subject: string, cwd?: string): string | null {
   if (typeof subject !== 'string' || subject === '' || /[\u0000-\u001f]/.test(subject)) return null;
   let p = subject.replace(/\\/g, '/');
@@ -77,8 +69,8 @@ const FOLDER_LIMITS =
   "Covers editing and creating files directly in this folder. Doesn't cover sub-folders, password and key files, or files outside this project.";
 const FILE_LIMITS = "Only this file. A new file, or a different one, will ask again.";
 
-/** The choices the confirm shows under "Always allow" on an edit, narrowest first. Empty when the path cannot be
- *  judged (then the plain, single "Always allow" behaves as it always did: this exact file). */
+/** The choices under "Always allow" on an edit, narrowest first. Empty when the path cannot be judged (then the
+ *  single "Always allow" means this exact file). */
 export function editGrantChoices(subject: string | undefined): EditGrantChoice[] {
   if (typeof subject !== 'string' || subject === '') return [];
   const folder = folderDisplay(subject);

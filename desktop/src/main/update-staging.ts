@@ -1,10 +1,5 @@
-// update-staging.ts — turn a verified download into something a quit or restart can install with
-// one instant step (design rev 4 "staging moves to download time").
-//
-// WHY at download time: the exit hook may only do instant work, so everything slow — mounting the
-// Mac disk image, copying 180 MB, hashing it again — happens here, right after the download
-// verifies, in the background. Every command is injected so the Mac path (no Mac in this workspace)
-// is pinned by argv on any runner. Everything is async.
+// Turns a verified download into something a quit or restart can install in one instant step: all the
+// slow work happens here, after download. Commands are injected so the Mac path is testable anywhere.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -14,9 +9,7 @@ import { UpdateInstallError } from './update-installer';
 interface RunResult { code: number | null; stdout: string; stderr: string }
 export type RunCommand = (cmd: string, args: string[]) => Promise<RunResult>;
 
-/** WHY a limit on every command (review of T2): a wedged disk image or a codesign stuck on a network
- *  volume would otherwise hold the single download slot forever. Attach/ditto copy ~180 MB, codesign
- *  walks the whole bundle, detach should be instant. */
+/** Every command has a limit: a wedged one would hold the single download slot forever. */
 export function commandTimeoutMs(cmd: string, args: string[]): number {
   if (cmd === 'codesign') return 2 * 60_000;
   if (cmd === 'hdiutil' && args[0] === 'detach') return 30_000;
@@ -34,7 +27,6 @@ export function runWithTimeout(cmd: string, args: string[], timeoutMs: number): 
   });
 }
 
-/** Production runner. */
 export const runCommand: RunCommand = (cmd, args) => runWithTimeout(cmd, args, commandTimeoutMs(cmd, args));
 
 const SAFE_VERSION = /^[0-9A-Za-z.+-]+$/;
@@ -71,8 +63,6 @@ export function stagedPathFor(stagedName: string, ctx: StagedPathContext): strin
   return null;
 }
 
-// ─── Linux AppImage ─────────────────────────────────────────────────────────
-
 export interface AppImageStageInput {
   filePath: string;
   runningAppImage: string;
@@ -82,9 +72,8 @@ export interface AppImageStageInput {
   hashFile: (p: string) => Promise<string>;
 }
 
-/** Copy the verified AppImage to a hidden file beside the running one and re-hash the copy.
- *  Same folder = same file system, so the quit-time `rename` over the running image is atomic and
- *  instant (design D20). Returns the staged NAME. */
+/** Copies beside the running AppImage (same file system, so the quit-time rename is atomic) and
+ *  returns the staged NAME. */
 export async function stageAppImage(input: AppImageStageInput): Promise<string> {
   assertSafeVersion(input.version);
   const name = `.YouCoded-update-${input.version}.AppImage`;
@@ -93,8 +82,7 @@ export async function stageAppImage(input: AppImageStageInput): Promise<string> 
   try {
     await fs.promises.copyFile(input.filePath, tmpPath);
     await fs.promises.chmod(tmpPath, 0o755);
-    // WHY re-hash: a copy onto another disk is where a flipped bit or a full disk shows up, and this
-    // is the last look before a file replaces the running app.
+    // Re-hash the copy: the last look before it replaces the running app.
     const actual = await input.hashFile(tmpPath);
     if (actual.toLowerCase() !== input.expectedSha256.toLowerCase()) {
       throw new UpdateInstallError('verify-failed', 'staged copy hash mismatch');
@@ -110,8 +98,6 @@ export async function stageAppImage(input: AppImageStageInput): Promise<string> 
   }
   return name;
 }
-
-// ─── macOS ──────────────────────────────────────────────────────────────────
 
 export interface MacStageInput {
   dmgPath: string;
@@ -130,21 +116,13 @@ export function parseDesignatedRequirement(output: string): string | null {
   return m ? m[1].trim() : null;
 }
 
-/**
- * Mount the disk image read-only and invisible, copy the app out, unmount, and check that the copy
- * is signed by the SAME identity as the running app. Returns the staged NAME.
- *
- * WHY the running app's own designated requirement and not just "is validly signed": anyone can
- * sign an app; only ours satisfies the requirement our own bundle was built to. That is what makes a
- * swapped-in app fail here instead of being installed (design E6).
- */
+/** Returns the staged NAME. The copy is checked against the running app's own designated
+ *  requirement, not just "validly signed": anyone can sign an app. */
 export async function stageMacApp(input: MacStageInput): Promise<string> {
   assertSafeVersion(input.version);
   const tmpDir = input.tmpDir ?? os.tmpdir();
-  // WHY beside the bundle whenever the user can write there (review): then the helper's two moves are renames
-  // on one volume and the gap where the bundle path is missing is microseconds. Only the password case stages
-  // in $TMPDIR (the bundle's folder is not ours to write), where the move can be a copy; update-exit.ts's helper
-  // restores a lone `.bak` on its next run if that copy is ever interrupted.
+  // Beside the bundle when writable, so the helper's moves are same-volume renames. The password case
+  // stages in $TMPDIR, where a move can be a copy; update-exit.ts's helper restores a lone `.bak`.
   const stagedName = input.needsPassword ? `youcoded-update-${input.version}` : `.YouCoded-update-${input.version}.app`;
   const stagedApp = stagedPathFor(stagedName, { platform: 'darwin', runningBundle: input.runningBundle, tmpDir })!;
   const mountPoint = await fs.promises.mkdtemp(path.join(tmpDir, 'youcoded-mount-'));
@@ -157,8 +135,8 @@ export async function stageMacApp(input: MacStageInput): Promise<string> {
     const source = apps.includes('YouCoded.app') ? 'YouCoded.app' : apps[0];
     if (!source) throw new UpdateInstallError('dmg-corrupt', 'no app inside the disk image');
 
-    // Private folder first (mode 700) for the password case: another user must not be able to swap
-    // the staged copy between our check and the administrator-run move (design E5).
+    // Private folder (mode 700) for the password case: the staged copy must stay ours until the
+    // administrator-run move.
     if (input.needsPassword) {
       const folder = path.dirname(stagedApp);
       await fs.promises.rm(folder, { recursive: true, force: true });
@@ -198,7 +176,6 @@ async function removeStaged(stagedApp: string, inPrivateFolder: boolean): Promis
   await fs.promises.rm(inPrivateFolder ? path.dirname(stagedApp) : stagedApp, { recursive: true, force: true }).catch(() => {});
 }
 
-/** Remove a staged update by name. Used when a newer release replaces it or pending is cleared. */
 export async function removeStagedByName(stagedName: string, ctx: StagedPathContext): Promise<void> {
   const p = stagedPathFor(stagedName, ctx);
   if (!p) return;
@@ -225,12 +202,8 @@ export async function sweepStaging(ctx: StagedPathContext, keep: ReadonlySet<str
   }
 }
 
-/**
- * Startup, BEFORE any helper can be started: delete go files left by a helper that died (code review F10).
- * WHY separate from sweepStaging: that sweep waits for the first successful release check, and a quit before
- * then could start a NEW helper that finds an old "go" and swaps in on a quit nobody made an install quit.
- * Only go files are removed here; staged apps stay for the pending update to use.
- */
+/** Run at startup, before any helper can start: a go file left by a dead helper would make a new one
+ *  swap the app on an ordinary quit. sweepStaging runs too late for that. Staged apps stay. */
 export async function removeStaleGoFiles(ctx: StagedPathContext): Promise<void> {
   const dirs: string[] = [];
   if (ctx.platform === 'darwin') {

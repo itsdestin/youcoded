@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
-// The card a person sees for a Claude Code background helper (2026-09-24,
-// "background agents often get immediately marked as complete"): it spins
-// while the helper works, and its Report is the helper's own report — never
-// Claude Code's launch receipt, which tells the model "do not mention to user".
+// The card for a Claude Code background helper: it spins while the helper works, and its Report is the
+// helper's report, never Claude Code's launch receipt.
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
-import React from 'react';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { CollapsedToolGroup } from '../src/renderer/components/AssistantTurnBubble';
 import { ChatProvider } from '../src/renderer/state/chat-context';

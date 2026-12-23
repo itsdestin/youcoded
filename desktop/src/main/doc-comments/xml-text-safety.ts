@@ -1,61 +1,22 @@
-// Shared XML 1.0 well-formedness guard for user/assistant-authored comment
-// text — used by xlsx-comments.ts and docx-comments.ts. XML 1.0 forbids the control characters
-// U+0000-U+0008, U+000B-U+000C, and U+000E-U+001F anywhere in a
-// well-formed document (tab U+0009, LF U+000A, CR U+000D are the only C0
-// codepoints allowed) — EVEN as a numeric character reference, so escaping
-// can never make an illegal codepoint legal; only removing it can.
-//
-// Originally (commit ffda4b654) this REFUSED text containing one of these
-// characters outright. Changed to STRIP them instead (2026-09-27): these
-// characters arrive invisibly — almost always via paste from a PDF, a badly
-// exported spreadsheet, or a legacy Windows-1252 document — so a user has no
-// way to see the offending character, let alone remove it themselves. A
-// refusal they cannot act on is strictly worse than silently dropping a
-// handful of control bytes nobody can see, especially since the VISIBLE text
-// is completely unaffected (tab/LF/CR — the only C0 codepoints anyone could
-// intentionally type — are explicitly excluded from the strip and always
-// pass through untouched, so a multi-line reply or a pasted table row keeps
-// working exactly as before).
-//
-// Shared by docx-comments.ts and xlsx-comments.ts rather than re-derived per
-// module: what "illegal" means here is a fact about the XML 1.0 spec, not a
-// per-format policy choice, so the two independently-maintained write
-// modules (kept independent everywhere else — see write-pipeline.ts's own
-// header for why) must not be allowed to silently diverge on this one
-// shared fact. Without this check linkedom silently writes a corrupt document.
-// Android runs this same code, so there is no second writer to keep in step.
+// XML 1.0 forbids most C0 control characters even as character references, and linkedom writes them
+// anyway. They are stripped, not refused: they arrive invisibly by paste, so nobody could fix a refusal.
 const ILLEGAL_XML_CHAR_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F]/g;
 
-/** Removes every XML 1.0-illegal control character from `text`, leaving tab
- *  (U+0009), LF (U+000A) and CR (U+000D) — and everything else — untouched.
- *  Callers apply this to comment/reply text immediately before it's written
- *  into a docx/xlsx archive's XML; the caller's own response should return
- *  this stripped value (not the original) so the renderer shows exactly
- *  what landed on disk. */
+/** Removes XML-illegal control characters (tab, LF, CR stay). Callers also return the stripped text, so
+ *  the screen matches the file. */
 export function stripIllegalXmlChars(text: string): string {
   return text.replace(ILLEGAL_XML_CHAR_RE, '');
 }
 
-// WHY (2026-09-28 PR review): linkedom — the DOM both write modules parse and
-// serialize with — happily writes an element or attribute whose namespace
-// prefix was never declared (`<w:p w14:paraId="…">` inside a comments.xml
-// with no `xmlns:w14`). That output is not well-formed XML: Word and Excel
-// refuse or "repair" the file. The after-save verify re-reads with the same
-// lenient linkedom, so it could not notice. This is the missing strict check:
-// every prefix a part USES must be DECLARED somewhere in it. It is judged
-// against the part's own original text (see `introducesUndeclaredPrefix`), so
-// a file that already arrived broken never blocks an unrelated write.
-// Only markup is scanned (text between tags is skipped), so a comment that
-// happens to read "ratio:1=2" can never look like an attribute.
+// linkedom also writes and re-reads an undeclared namespace prefix, which Word and Excel call damaged,
+// so prefixes are checked here, against the original part so an already broken file does not block a
+// write. Only tags are scanned: a comment reading "ratio:1=2" is not an attribute.
 const TAG_RE = /<[^!?][^>]*>/g;
 const TAG_NAME_PREFIX_RE = /^<\/?([A-Za-z_][\w.-]*):/;
 const ATTR_PREFIX_RE = /\s([A-Za-z_][\w.-]*):[\w.-]+\s*=/g;
 const DECLARED_PREFIX_RE = /\sxmlns:([A-Za-z_][\w.-]*)\s*=/g;
 
-/** Prefixes `xml` uses on an element or attribute but never declares with
- *  `xmlns:<prefix>` (the reserved `xml`/`xmlns` prefixes excepted). A
- *  declaration anywhere in the part counts — a deliberately lenient reading,
- *  since this only has to catch prefixes that are declared NOWHERE. */
+/** Prefixes used but declared nowhere in the part (a declaration anywhere counts). */
 function undeclaredPrefixes(xml: string): Set<string> {
   const declared = new Set<string>(['xml', 'xmlns']);
   const used = new Set<string>();

@@ -2,10 +2,9 @@
 //
 // The phone menu's "Previous sessions" list, and the words typed in the past-chat reader.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, act, waitFor } from '@testing-library/react';
-import { ScreenMenuPrevious } from './phone-screen-menu';
+import { render, screen, cleanup, act, waitFor, fireEvent } from '@testing-library/react';
+import { ScreenMenuPrevious, PhoneTabBar } from './phone-screen-menu';
 import { REVEAL_CHUNK } from '../../hooks/use-chunked-reveal';
 import { installFiringIntersectionObserver } from '../../../../tests/helpers/firing-intersection-observer';
 import { holdFirstMessage, claimFirstMessage, releaseFirstMessage, takeFirstMessage } from '../../state/past-chat-reader';
@@ -52,5 +51,26 @@ describe('words typed in the past-chat reader', () => {
     expect(releaseFirstMessage('conv-b')?.words).toBe('stale?');
     claimFirstMessage('conv-b', 'tab-b');
     expect(takeFirstMessage('tab-b')).toBeUndefined();
+  });
+});
+
+describe('the phone tab bar rising', () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); cleanup(); });
+
+  // WHY: WebKit under heavy blur can starve requestAnimationFrame (Minimalist layout), so the handle flipped but the bar
+  // never rose. The bar must still reach its end state, and tell the page how much it covers.
+  it('still rises when animation frames never run', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    const h = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(70);
+    const tile = (key: string) => ({ key, label: key, icon: null, onOpen: () => {} });
+    const { container } = render(<div className="session-menu"><PhoneTabBar tabs={[tile('a')]} more={[tile('g')]} /></div>);
+    fireEvent.click(screen.getByRole('button', { name: 'Show games and pinned pages' }));
+    act(() => { vi.advanceTimersByTime(600); });
+    const lift = container.querySelector('.phone-tab-bar > .pt-2') as HTMLElement;
+    expect(lift.style.transform).toBe('translateY(-70px)');
+    expect((container.querySelector('.session-menu') as HTMLElement).style.getPropertyValue('--tab-raise')).toBe('70px');
+    h.mockRestore();
   });
 });

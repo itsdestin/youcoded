@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
-//
-// The phone's Download notice (contract R18: "a refusal says why"). The host
-// answers a code; this pins that each code is put into words that match what
-// the host actually decided, and that nothing is guessed (T7 review, finding 8:
-// "outside the folders remote access can read" was shown for a private file
-// inside a project, a folder, and a file with no stable identity).
-//
-// Also pins finding 9: the too-big card passes the project and the record, so
+// The phone's Download notice: the host answers a code, and each code must be worded as the host actually
+// decided, never guessed. The too-big card also passes project and record, so the host can authorize a
+// tracked file through its record.
 // the host can authorize a tracked file through its record.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import React from 'react';

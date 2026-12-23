@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // DocumentTabs: a tab that cannot close for a moment says why, instead of a silent ✕.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';

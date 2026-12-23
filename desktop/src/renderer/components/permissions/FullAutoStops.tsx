@@ -3,13 +3,13 @@ import { PERMISSION_DISPLAY } from '../StatusBar';
 import { fullAutoStopCopy, adminStopCopy } from './deny-list-copy';
 import type { FloorStop } from '../../../shared/types';
 
-// WHY: every broad permission choice, including the generic card, has the
-// same approved blue; sharing the class also avoids adding design-lint noise.
+// Every broad permission choice shares this blue.
 export const BROAD_ALLOW_COLORS = 'bg-blue-600/60 hover:bg-blue-600/80 text-blue-100';
 
-/** Full Auto's exceptional asks share the same status-colored explanation and
- * one-time-first button order. The outside-folder grant alone has a second,
- * explicit confirmation because it widens consent for the rest of this session. */
+/**
+ * Full auto's exceptional asks. Only the outside-folder grant takes a second confirmation: it
+ * widens consent for the whole session.
+ */
 export function FullAutoStops({ kind, confirmingExternal, toolName, command, floorStop, suppressAlwaysAllow, adminOutsideFullAuto, specialistName, folderName,
   inset = false, responding, focusIdx, buttonsRef, pad, ring, unconfirmedNote, onAllow, onDeny, onAlways,
   onOpenExternal, onBackExternal, onGrantExternal,
@@ -20,12 +20,11 @@ export function FullAutoStops({ kind, confirmingExternal, toolName, command, flo
   command?: string;
   floorStop?: FloorStop;
   suppressAlwaysAllow?: boolean;
-  /** An admin command's stop outside Full auto (admin-password design): same
-   *  band, but its subline must not claim "Full auto still stops here". */
+  /** Outside Full auto the subline must not claim "Full auto still stops here". */
   adminOutsideFullAuto?: boolean;
   specialistName?: string;
   folderName?: string;
-  /** Popup asks sit inside another card instead of joining a tool card's edge. */
+  /** Popup asks sit inside another card. */
   inset?: boolean;
   responding: boolean;
   focusIdx: number;
@@ -40,10 +39,8 @@ export function FullAutoStops({ kind, confirmingExternal, toolName, command, flo
   onBackExternal: () => void;
   onGrantExternal: () => void;
 }) {
-  // WHY: a popup safety stop is a nested card, using the same theme-driven
-  // rounded-lg radius as its outer Callout; transcript footers keep their joined edge.
   const frame = inset ? 'rounded-lg border' : 'border-t';
-  // The first broad-grant choice is blue; its final confirmation stays green.
+  // First broad choice blue, final confirmation green.
   if (confirmingExternal) return (
     <div className={`px-3 py-2 space-y-2 ${frame} border-edge bg-inset/30`}>
       <p className="text-xs font-medium text-fg-2">Allow outside edits for this session?</p>
@@ -74,7 +71,7 @@ export function FullAutoStops({ kind, confirmingExternal, toolName, command, flo
       ? `Full auto still stops here — ${specialistName ? (specialistName === 'the specialist' ? specialistName : `specialist ${specialistName}`) : 'the assistant'} ${toolName === 'doom_loop' ? 'is repeating the same call' : 'has reached the tool-call limit'}.`
       : 'Full auto still stops here — this file is outside the session’s working folder.';
   const action = kind === 'external' ? 'Approve' : kind === 'budget' ? 'Continue' : 'Run it';
-  // WHY: green is the one-time approval and red is Deny; broader grants share blue.
+  // Green one-time, red Deny, blue broader.
   const alwaysAllowClass = `px-3 ${pad} text-xs font-medium rounded-lg ${BROAD_ALLOW_COLORS} transition-colors disabled:opacity-50 ${focusIdx === 2 ? ring : ''}`;
 
   return (
@@ -83,17 +80,14 @@ export function FullAutoStops({ kind, confirmingExternal, toolName, command, flo
         <p className="text-xs font-medium" style={{ color: fa.color }}>{header}</p>
         <p className="text-2xs text-fg-dim leading-relaxed">{subline}</p>
       </div>
-      {/* An admin command shows its exact command line before the buttons
-          (admin-password design, UX review 1 U1): the header carries only the
-          assistant's summary, and this asks for full control of the computer. */}
+      {/* An admin command shows its exact line before the buttons. */}
       {floorStop === 'admin' && command && (
         <p className="text-2xs leading-relaxed text-fg-2 bg-inset/70 px-2 py-1.5 rounded-sm break-all font-mono">{command}</p>
       )}
       <div className="flex items-center gap-2 flex-wrap">
         <button ref={el => { buttonsRef.current[0] = el; }} disabled={responding} onClick={onAllow} className={`px-3 ${pad} text-xs font-medium rounded-lg bg-green-400/60 hover:bg-green-400/80 text-green-100 transition-colors disabled:opacity-50 ${focusIdx === 0 ? ring : ''}`}>{action}</button>
         <button ref={el => { buttonsRef.current[1] = el; }} disabled={responding} onClick={onDeny} className={`px-3 ${pad} text-xs font-medium rounded-lg bg-red-400/60 hover:bg-red-400/80 text-red-100 transition-colors disabled:opacity-50 ${focusIdx === 1 ? ring : ''}`}>Deny</button>
-        {/* A floor is enforced below remembered rules: do not promise a grant
-            that can never silence its ask. External consent uses its own path. */}
+        {/* A floor beats remembered rules: never offer a grant that cannot silence it. */}
         {kind !== 'budget' && (kind === 'external' || !suppressAlwaysAllow) && <>
           <span aria-hidden="true" className="w-px h-3.5 bg-edge shrink-0" />
           <button ref={el => { buttonsRef.current[2] = el; }} disabled={responding} onClick={kind === 'external' ? onOpenExternal : onAlways} className={alwaysAllowClass}>{kind === 'external' ? 'Allow for this session' : 'Always allow'}</button>

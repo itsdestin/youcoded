@@ -4,9 +4,6 @@
     "flushMilestones": 1,
     "tick": 1
   },
-  "main/announcement-service.ts": {
-    "writeAtomic": 1
-  },
   "main/artifacts/artifact-store.ts": {
     "seedSharedSidecar": 1,
     "repairRelativeExternals": 1,
@@ -95,7 +92,6 @@
     "refreshTitles": 1
   },
   "main/assistant-browser/browser-settings.ts": {
-    "read": 1,
     "write": 1
   },
   "main/assistant-browser/browser-tool-runners.ts": {
@@ -105,12 +101,6 @@
     "zoom": 1,
     "screenshot": 1,
     "installNavigationGuard": 3
-  },
-  "main/assistant-browser/claude-code-browser-mcp.ts": {
-    "start": 1,
-    "onConnection": 1,
-    "stop": 1,
-    "deployBrowserRelay": 2
   },
   "main/atomic-write.ts": {
     "atomicWrite": 1
@@ -202,8 +192,7 @@
     "heal": 1,
     "get": 1,
     "list": 1,
-    "worker": 1,
-    "remove": 1
+    "worker": 1
   },
   "main/conversations/handoff-attempt.ts": {
     "poll": 4,
@@ -214,9 +203,7 @@
     "importHandoffTranscript": 3
   },
   "main/conversations/lease-client.ts": {
-    "tryParseLease": 1,
     "sweepExpiredLeases": 1,
-    "sweepLegacyLeaseDir": 2,
     "enqueueFileOp": 1,
     "acquire": 1,
     "release": 1,
@@ -242,8 +229,6 @@
   },
   "main/conversations/service.ts": {
     "emitConversationMetaChanged": 1,
-    "startConversationStore": 1,
-    "pruneNativePhantomRecords": 1,
     "safeUpsert": 1,
     "noteTranscriptEvent": 3,
     "noteAutomaticTitle": 1,
@@ -279,7 +264,6 @@
   },
   "main/conversations/transcript-mirror.ts": {
     "sweepStaleTmp": 2,
-    "copyInto": 1,
     "runSerializedTranscriptDestination": 1
   },
   "main/create-runtime.ts": {
@@ -322,8 +306,7 @@
   },
   "main/doc-comments/write-pipeline.ts": {
     "isFileOpenElsewhere": 1,
-    "writeFileMutation": 2,
-    "atomicReplace": 2
+    "writeFileMutation": 2
   },
   "main/download-stream.ts": {
     "fetchToFile": 1
@@ -343,8 +326,6 @@
     "rotate": 1
   },
   "main/engine/engine-manager.ts": {
-    "routerErrorText": 1,
-    "mergeIdlePendingSettings": 1,
     "notePresetInForce": 1,
     "installAndVerify": 1,
     "refreshModels": 2,
@@ -376,7 +357,6 @@
     "clearSetupDownload": 1
   },
   "main/first-run.ts": {
-    "markSetupCompleted": 1,
     "stoppedForNoInternet": 1,
     "isFirstRun": 1,
     "handleConnectLocalApp": 2,
@@ -384,8 +364,7 @@
     "cancelAuth": 1
   },
   "main/folder-usage.ts": {
-    "loadFolderUsage": 1,
-    "schedule": 1
+    "loadFolderUsage": 1
   },
   "main/folders-service.ts": {
     "noteFolderUsed": 1
@@ -452,17 +431,12 @@
   },
   "main/harness/harness-session.ts": {
     "describeProviderError": 1,
-    "generateSummary": 2,
-    "runStreamOnce": 10,
     "withRetry": 1
   },
   "main/harness/image-prepare.ts": {
     "sweepStale": 2,
     "shrinkBytes": 1,
     "prepareUnguarded": 3
-  },
-  "main/harness/image-support.ts": {
-    "readImageFromDisk": 1
   },
   "main/harness/local-prewarm.ts": {
     "start": 1
@@ -480,8 +454,7 @@
     "localModelForSession": 1,
     "prewarmLocal": 1,
     "quiesce": 1,
-    "destroy": 2,
-    "destroyAllInner": 1
+    "destroy": 2
   },
   "main/harness/pdf-text.ts": {
     "serialized": 1,
@@ -500,6 +473,9 @@
     "read": 1,
     "readOnce": 1
   },
+  "main/harness/step-stream.ts": {
+    "read": 10
+  },
   "main/harness/tool-args.ts": {
     "parseToolArgs": 1
   },
@@ -515,7 +491,6 @@
     "execute": 1
   },
   "main/harness/tools/guards.ts": {
-    "lunaFixturePathAllowed": 1,
     "realpathNearestSync": 1
   },
   "main/harness/tools/net-guard.ts": {
@@ -535,9 +510,6 @@
   },
   "main/harness/tools/web-fetch.ts": {
     "htmlToMarkdown": 2
-  },
-  "main/headless/headless-boot.ts": {
-    "bootHeadless": 3
   },
   "main/headless/host-bridge.ts": {
     "connect": 1
@@ -564,15 +536,14 @@
     "installedMarketplaceIds": 1
   },
   "main/integration-installer.ts": {
-    "invalidateCatalogCache": 1,
     "writeCache": 1
   },
   "main/ipc/account.ts": {
     "handler": 1
   },
   "main/ipc/appearance.ts": {
-    "settleThemeDefault": 2,
-    "handler": 2
+    "settleThemeDefault": 1,
+    "handler": 1
   },
   "main/ipc/artifacts.ts": {
     "handler": 3
@@ -597,12 +568,8 @@
   "main/ipc/models.ts": {
     "handler": 1
   },
-  "main/ipc/modes.ts": {
-    "handler": 1
-  },
   "main/ipc/native.ts": {
-    "insideSkillsRoot": 1,
-    "handler": 1
+    "insideSkillsRoot": 1
   },
   "main/ipc/provider.ts": {
     "providerListWithCounts": 1
@@ -618,9 +585,7 @@
   },
   "main/ipc-handlers.ts": {
     "startSession": 2,
-    "registerIpcHandlers": 6,
-    "warmLocalModel": 1,
-    "applyTopic": 1
+    "registerIpcHandlers": 4
   },
   "main/kwin-helper.ts": {
     "readSettings": 1,
@@ -635,11 +600,8 @@
   },
   "main/main.ts": {
     "registerFirstRunIpc": 1,
-    "createAppWindow": 4,
-    "createWindow": 1,
-    "lateFirstRunState": 1,
-    "<top-level>": 4,
-    "runShutdown": 9
+    "runShutdown": 9,
+    "<top-level>": 1
   },
   "main/marketplace-file-reader.ts": {
     "readComponent": 1
@@ -859,8 +821,7 @@
     "uninstallPlugin": 1
   },
   "main/prefs-service.ts": {
-    "writeDefaults": 1,
-    "writeDefaultsNow": 1
+    "writeDefaults": 1
   },
   "main/preload.ts": {
     "kindOf": 1,
@@ -946,12 +907,8 @@
     "run": 1
   },
   "main/remote-config.ts": {
-    "constructor": 1,
     "resolveTailscalePath": 2,
     "detectTailscale": 4
-  },
-  "main/remote-devices.ts": {
-    "load": 1
   },
   "main/remote-download.ts": {
     "openedPathOf": 1,
@@ -973,9 +930,6 @@
   "main/safe-open.ts": {
     "isRiskyToOpen": 2
   },
-  "main/saved-folders.ts": {
-    "writeFolders": 1
-  },
   "main/scan-cache.ts": {
     "save": 1
   },
@@ -985,8 +939,7 @@
     "walkSlugParts": 1,
     "readTopic": 1,
     "readSessionTranscriptMeta": 1,
-    "listPastSessions": 1,
-    "loadHistory": 1
+    "listPastSessions": 1
   },
   "main/session-discovery.ts": {
     "run": 2
@@ -1017,14 +970,10 @@
   "main/signin-loopback.ts": {
     "startSigninListener": 2
   },
-  "main/skill-config-store.ts": {
-    "load": 1
-  },
   "main/skill-provider.ts": {
     "uninstall": 1,
-    "invalidateCache": 1,
     "invalidateIndexCache": 1,
-    "fetchIndex": 2,
+    "fetchIndex": 1,
     "writeCache": 1,
     "touchCache": 1
   },
@@ -1058,26 +1007,19 @@
     "onMessage": 1
   },
   "main/sync-service.ts": {
-    "start": 2,
-    "stop": 1,
     "configGet": 1,
-    "cleanupStaleBackendErrorFiles": 2,
     "noteBackupSkipped": 2,
     "noteBackupRan": 1,
     "rsyncOrCp": 1,
     "logBackup": 2,
-    "atomicWrite": 2,
     "pushDrive": 1,
     "pushiCloud": 2,
     "push": 1,
-    "runHealthCheck": 2,
+    "runHealthCheck": 1,
     "writeBackupMeta": 1
   },
   "main/sync-setup-handlers.ts": {
     "checkSyncPrereqs": 1
-  },
-  "main/sync-spaces/daily-backup.ts": {
-    "runIfDue": 2
   },
   "main/sync-spaces/device-registry.ts": {
     "readDevices": 1
@@ -1117,9 +1059,7 @@
     "broadcast": 6,
     "onEvent": 1,
     "stopSyncSpaces": 1,
-    "syncSpacesEnable": 1,
-    "syncSpacesCreateProject": 1,
-    "syncSpacesImportProject": 1
+    "syncSpacesEnable": 1
   },
   "main/sync-state.ts": {
     "writeWarnings": 1,
@@ -1140,9 +1080,6 @@
   },
   "main/transcript-page.ts": {
     "readTranscriptPage": 1
-  },
-  "main/transcript-utils.ts": {
-    "readTranscriptMeta": 2
   },
   "main/update-exit.ts": {
     "runExitPlan": 1
@@ -1204,8 +1141,7 @@
     "apply": 2
   },
   "renderer/App.tsx": {
-    "AppInner": 8,
-    "load": 1,
+    "AppInner": 1,
     "onHandoff": 1,
     "bootBuddyOnLaunch": 1
   },
@@ -1216,11 +1152,17 @@
     "useBetaChannel": 1,
     "subscribeAutoInstall": 1
   },
+  "renderer/components/BuddySettings.tsx": {
+    "BuddyButton": 4
+  },
   "renderer/components/ChatView.tsx": {
     "ChatView": 1
   },
   "renderer/components/ConnectGithubModal.tsx": {
     "ConnectGithubModal": 3
+  },
+  "renderer/components/ConnectToDesktop.tsx": {
+    "ConnectToDesktopButton": 2
   },
   "renderer/components/ContentFindBar.tsx": {
     "ContentFindBar": 2
@@ -1230,9 +1172,6 @@
   },
   "renderer/components/EngineCard.tsx": {
     "copyCommand": 1
-  },
-  "renderer/components/FirstRunView.tsx": {
-    "FirstRunView": 1
   },
   "renderer/components/FolderSwitcher.tsx": {
     "FolderSwitcher": 1
@@ -1247,9 +1186,9 @@
     "ChatImage": 1
   },
   "renderer/components/ModelPickerPopup.tsx": {
-    "ModelPickerPopup": 4
+    "ModelPickerPopup": 3
   },
-  "renderer/components/ModelProvidersPopup.tsx": {
+  "renderer/components/ModelProviderBlocks.tsx": {
     "onBack": 1,
     "OpenRouterBlock": 2,
     "startSignIn": 1,
@@ -1283,33 +1222,25 @@
   "renderer/components/SessionDrawer.tsx": {
     "<top-level>": 1
   },
-  "renderer/components/SessionStrip.tsx": {
-    "SessionStrip": 4,
-    "resolveAndRoute": 1
-  },
-  "renderer/components/SettingsPanel.tsx": {
-    "SoundCategorySection": 1,
-    "SoundButton": 2,
-    "BuddyButton": 4,
-    "ConnectToDesktopButton": 2,
-    "DesktopSettings": 4
-  },
-  "renderer/components/SettingsRepairNotice.tsx": {
-    "SettingsRepairNotice": 1
-  },
   "renderer/components/SignInNotices.tsx": {
     "LiveClaudeSignInNotice": 1,
     "useOpenRouterConnectedVia": 1,
     "ProviderSignInCard": 1,
     "ClaudeConnectionNotice": 1
   },
-  "renderer/components/StatusBar.tsx": {
-    "loadVisibility": 1,
-    "saveVisibility": 1
+  "renderer/components/SoundSettings.tsx": {
+    "SoundCategorySection": 1,
+    "SoundButton": 2
+  },
+  "renderer/components/SyncAdditionalBackups.tsx": {
+    "useBackupActions": 1
+  },
+  "renderer/components/SyncMainBackup.tsx": {
+    "useMainBackup": 3
   },
   "renderer/components/SyncPanel.tsx": {
     "SyncSection": 1,
-    "SyncPopup": 6
+    "SyncPopup": 2
   },
   "renderer/components/SyncSetupWizard.tsx": {
     "PrereqCheckStep": 1
@@ -1323,9 +1254,6 @@
   },
   "renderer/components/UpdatePanel.tsx": {
     "UpdatePanel": 1
-  },
-  "renderer/components/android-settings-data.ts": {
-    "useAndroidSettingsData": 1
   },
   "renderer/components/artifact-views/ActiveArtifactView.tsx": {
     "<top-level>": 3
@@ -1372,13 +1300,10 @@
   "renderer/components/deferred-screen.tsx": {
     "preload": 1
   },
-  "renderer/components/development/ContributionDesign.tsx": {
+  "renderer/components/development/ContributePopup.tsx": {
     "read": 1,
     "dismiss": 1,
     "openProject": 1
-  },
-  "renderer/components/first-run/LocalModelSetup.tsx": {
-    "LocalModelSetup": 1
   },
   "renderer/components/first-time-warnings.ts": {
     "markAcknowledged": 1
@@ -1391,6 +1316,13 @@
   },
   "renderer/components/guide/guide-state.ts": {
     "write": 1
+  },
+  "renderer/components/header/SessionMenuLists.tsx": {
+    "SessionMenuLists": 1
+  },
+  "renderer/components/header/use-pill-drag.ts": {
+    "usePillDrag": 3,
+    "resolveAndRoute": 1
   },
   "renderer/components/marketplace/FeedbackSection.tsx": {
     "FeedbackSection": 1
@@ -1465,6 +1397,10 @@
   "renderer/components/project-view/hidden-files.ts": {
     "storeShowHidden": 1
   },
+  "renderer/components/status-bar/widget-catalog.ts": {
+    "loadVisibility": 1,
+    "saveVisibility": 1
+  },
   "renderer/components/terminal-hidden-size.ts": {
     "saveTerminalBottomInset": 1,
     "saveProgramSize": 1
@@ -1479,23 +1415,20 @@
   "renderer/components/tool-views/ToolBody.tsx": {
     "handle": 1
   },
+  "renderer/components/use-phone-about.ts": {
+    "usePhoneAbout": 1
+  },
+  "renderer/components/use-remote-access.tsx": {
+    "useRemoteAccess": 4
+  },
   "renderer/dev/workbench/CompareView.tsx": {
     "writePicks": 1
   },
   "renderer/dev/workbench/GatePractice.tsx": {
     "GatePractice": 1
   },
-  "renderer/dev/workbench/fixtures/fake-home-assistant.ts": {
-    "fakeHomeAssistantFetch": 1
-  },
-  "renderer/dev/workbench/fixtures/site-pages.ts": {
-    "siteHomeValue": 1
-  },
   "renderer/dev/workbench/install-mock.ts": {
     "presetStatusBarWidgets": 1
-  },
-  "renderer/dev/workbench/mock-shim.ts": {
-    "handWritten": 2
   },
   "renderer/dev/workbench/mockups/BuddyChatScreen.tsx": {
     "<top-level>": 1
@@ -1537,14 +1470,11 @@
   "renderer/hooks/useProjectWatch.ts": {
     "useProjectWatch": 1
   },
-  "renderer/hooks/usePtyRawBytes.ts": {
-    "usePtyRawBytes": 1
-  },
   "renderer/hooks/useRemoteWatch.ts": {
     "useRemoteWatch": 2
   },
   "renderer/hooks/useSessionDefaults.ts": {
-    "useSessionDefaults": 1
+    "useEditableSessionDefaults": 1
   },
   "renderer/hooks/useSessionMeta.ts": {
     "useSessionMeta": 6

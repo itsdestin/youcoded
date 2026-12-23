@@ -1,39 +1,33 @@
-// The two checks "commands that never ask" needs and a pure text parser cannot do
-// (shared/safe-readonly-commands.ts holds the text rules).
-//
-//  1. pathsAreNotSecret — a listed command may still be POINTED at a credential
-//     (`cat ~/.ssh/id_rsa`, or `cat notes.txt` where notes.txt is a link into
-//     ~/.ssh). Every word is run through the same path guard the file tools use,
-//     which also follows symlinks. A refusal there means "ask", never "run".
-//     The Bash secret-path floor (bash-secret-paths.ts) still runs afterwards for
-//     everything; this is the extra symlink-aware pass the quiet path needs.
-//  2. gitSettingsRunNothing — git reads a project's own .git/config, and a few
-//     settings there make plain read-only commands launch programs (a file-watcher
-//     helper, an external diff or text converter, a signature checker). A project
-//     you downloaded can arrive with such a file. If the repo's settings name any,
-//     or cannot be read, git asks as it always did. Reuses the approach of
-//     sync-spaces/repo-trust.ts (`git config --file … --list -z` runs nothing).
+// The two checks "commands that never ask" needs that a text parser cannot do
+// (the text rules are in shared/safe-readonly-commands.ts).
+//  1. pathsAreNotSecret: a listed command may still be POINTED at a credential,
+//     directly or through a link. Every word runs through the file tools' path
+//     guard; a refusal means "ask". bash-secret-paths.ts still runs afterwards.
+//  2. gitSettingsRunNothing: a downloaded project's .git/config can make plain
+//     read commands launch programs. If it names any, or cannot be read, git asks.
+//     `git config --file … --list -z` itself runs nothing.
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import type { Allowance } from '../../../shared/work-limit';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { checkPathGuard, canonicalize, realpathNearestSync } from './guards';
 import { isPhoneDeniedPath, isSearchExcludedPath } from './credential-paths';
 import { readOnlyVerdict } from '../../../shared/safe-readonly-commands';
+import { namePiecesMatch, type NamePiece } from '../../../shared/wildcard-match';
 
 const execFileAsync = promisify(execFile);
 
 /** Words checked per command line; a longer line simply asks (it is not an everyday command). */
 const MAX_WORDS_CHECKED = 80;
 
-/** A folder that CONTAINS the home credential folders (home itself, its parents, `/`). A command that reads whole
- *  folders (grep -r, rg…) pointed at one would read them without ever naming a secret file. */
+/** A folder CONTAINING the home credential folders (home, its parents, `/`): grep -r or rg there reads them without naming one. */
 function containsCredentialFolders(dirWord: string, cwd: string): boolean {
   const home = os.homedir();
   const expanded = dirWord === '~' ? home : dirWord.startsWith('~/') ? path.join(home, dirWord.slice(2)) : dirWord;
   const abs = path.resolve(cwd, expanded);
-  // realpathNearestSync is the guards' own (already allowlisted) link-following helper.
+  // The guards' own link-following helper.
   const real = realpathNearestSync(abs) ?? abs;
   const homeReal = realpathNearestSync(home);
   const homes = homeReal && homeReal !== home ? [home, homeReal] : [home];
@@ -48,10 +42,8 @@ function containsCredentialFolders(dirWord: string, cwd: string): boolean {
   return false;
 }
 
-/** Places no look-only command should read silently, beyond what the file tools' guard already refuses:
- *  the phone's wider list (shell histories, .git folders, key bundles, saved logins), the app's own settings and
- *  saved approvals, and the computer's live process/device files (a process's environment holds keys; /dev can
- *  stream forever). Judged on the typed AND the real location. */
+/** Extra places a look-only command must not read silently: the phone's deny list, the app's settings and saved
+ *  approvals, and process/device files (environments hold keys; /dev streams forever). Typed AND real location. */
 function isExtraDenied(word: string, cwd: string): boolean {
   const home = os.homedir();
   const expanded = word === '~' ? home : word.startsWith('~/') ? path.join(home, word.slice(2)) : word;
@@ -67,15 +59,13 @@ function isExtraDenied(word: string, cwd: string): boolean {
   return false;
 }
 
-/** Most files a recursive search is checked over before it simply asks (a huge tree is not an everyday quiet search). */
+/** Past this a recursive search just asks. */
 const MAX_SEARCH_ENTRIES = 60_000;
 
 /**
- * A recursive content search (`grep -r`, `rg`) prints file contents, so it must not run quietly over a folder that
- * holds a file the Grep tool refuses (.env, key bundles, saved logins, a git config with web addresses…). Looks at
- * every file under the folders the command names (or the shell's folder if none), without following links, and says
- * false — meaning "ask" — if it finds one, finds more than it is willing to look through, or cannot read a folder.
- * The list of refused files is credential-paths.ts' own (isSearchExcludedPath), not a second copy.
+ * A recursive content search prints file contents, so it must not run quietly over a folder holding a file the Grep
+ * tool refuses (credential-paths.ts' isSearchExcludedPath). Walks without following links; false ("ask") if one is
+ * found, the tree is too big, or a folder is unreadable.
  */
 export async function searchTreeHasNoSecrets(words: string[], cwd: string): Promise<boolean> {
   const roots: string[] = [];
@@ -85,18 +75,17 @@ export async function searchTreeHasNoSecrets(words: string[], cwd: string): Prom
     const abs = path.resolve(cwd, expanded);
     if (await fs.promises.lstat(abs).then(() => true, () => false)) roots.push(abs);
   }
-  // A word like the search text is not a path and is skipped above; with no real path named, the shell's folder is searched.
+  // With no real path named, the shell's folder is searched.
   if (roots.length === 0) roots.push(path.resolve(cwd));
   let seen = 0;
-  // ripgrep on its own skips dot-files and folders (so a project's .env is never read by a plain `rg x`); the
-  // widening flags (-u, --hidden, --no-ignore…) and grep's -r do read them.
+  // Plain ripgrep skips dot-files; -u/--hidden/--no-ignore and grep -r do not.
   const rgOnly = words[0] === 'rg' && !words.some((w) => /^(grep|egrep|fgrep)$/.test(w));
   const widened = words.some((w) => /^--(hidden|unrestricted|no-ignore.*)$/.test(w) || /^-[A-Za-z]*u[A-Za-z]*$/.test(w));
   const skipsHidden = rgOnly && !widened;
   const looksSecret = async (p: string): Promise<boolean> => {
     const norm = p.replace(/\\/g, '/');
     if (/(^|\/)\.git\/config$/.test(norm)) {
-      // A repo's own settings are only a secret when a saved web address carries a login (https://user:token@host).
+      // A repo's settings are secret only when a saved web address carries a login.
       const text = await fs.promises.readFile(p, 'utf8').catch(() => null);
       return text === null || /:\/\/[^/\s@]+@/.test(text.slice(0, 65536));
     }
@@ -118,19 +107,16 @@ export async function searchTreeHasNoSecrets(words: string[], cwd: string): Prom
   return true;
 }
 
-/** Most files a wildcard may turn into before the command simply asks (a huge match is not an everyday quiet look). */
+/** Past these a wildcard just asks. */
 const MAX_WILDCARD_MATCHES = 400;
 /** Most folders read while expanding wildcards. */
 const MAX_WILDCARD_FOLDERS = 200;
 
-/** Q-4: what the shell would turn each wildcard word into, from the folder the command runs in — or null meaning "ask".
+/** What the shell would turn each wildcard word into, or null meaning "ask".
  *
- *  WHY the check happens HERE, on the real folder, and not in the text rules: once the shell expands `*`, the program
- *  receives file NAMES, and a name can be anything — `-o`, `--output=x`, `id_rsa`. So every match is read back and
- *  judged like a typed word: a match that starts with `-` (it would be taken as an option) makes the whole command
- *  ask, and all matches go through the credential/outside-project path checks in readOnlyChecksFor. The text rules
- *  already guarantee a wildcard never begins with `.`, so hidden files and folders are never matched.
- *  Returns the matched paths written the way the wildcard word was (`src/*.ts` → `src/a.ts`). */
+ *  Checked on the real folder because an expanded file NAME can be anything (`-o`, `--output=x`, `id_rsa`): every
+ *  match is judged like a typed word, and one starting with `-` makes the command ask. The text rules already keep a
+ *  wildcard from matching hidden names. Matches are written as the word was (`src/*.ts` → `src/a.ts`). */
 export async function expandWildcards(globs: string[], here: string): Promise<string[] | null> {
   const out: string[] = [];
   let folders = 0;
@@ -150,15 +136,16 @@ export async function expandWildcards(globs: string[], here: string): Promise<st
         if (++folders > MAX_WILDCARD_FOLDERS) return null;
         let names: string[];
         try { names = await fs.promises.readdir(base.abs); } catch { continue; } // not a folder / unreadable: the shell matches nothing here
-        // * and ? only; the shell never lets them match a leading dot, and the text rules keep dot-pieces out anyway.
-        const rx = new RegExp('^' + piece.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]') + '$');
+        // The shell's * and ? never match a leading dot.
+        // Not a regular expression: `a*a*a*a*b` can backtrack for minutes with the app waiting.
+        const wanted: NamePiece[] = piece.split('').map((c) => (c === '*' ? { star: true } : c === '?' ? { any: true } : { lit: c }));
         for (const name of names) {
-          if (name.startsWith('.') || !rx.test(name)) continue;
+          if (name.startsWith('.') || !namePiecesMatch(wanted, name, true)) continue;
           next.push({ rel: base.rel + name, abs: path.join(base.abs, name) });
           if (next.length + out.length > MAX_WILDCARD_MATCHES) return null;
         }
       }
-      // Folders carry on with a slash; the last piece is the match itself.
+      // Folders continue with a slash.
       if (last) level = next;
       else {
         const dirs: Array<{ rel: string; abs: string }> = [];
@@ -167,7 +154,7 @@ export async function expandWildcards(globs: string[], here: string): Promise<st
       }
     }
     for (const m of level) {
-      // A match that starts with `-` would be read as an option by the program: ask.
+      // A match starting with `-` would be read as an option.
       if (m.rel.split('/').pop()!.startsWith('-')) return null;
       out.push(m.rel);
       if (out.length > MAX_WILDCARD_MATCHES) return null;
@@ -184,25 +171,23 @@ function pathIsClean(pathVar: string | undefined = process.env.PATH): boolean {
 
 export function pathsAreNotSecret(words: string[], cwd: string, readsFolders = false, readsFromCwd = false, maxWords = MAX_WORDS_CHECKED): boolean {
   if (words.length > maxWords) return false;
-  // WHY: `grep -r x ~` never names a secret file, yet reads every one below home. Judged for folder-reading
-  // commands only, so `ls ~` and `du -sh /` stay quiet. Every word is tried, so `rg x -- /` is caught too.
+  // `grep -r x ~` names no secret yet reads them all. Folder-reading commands only, so `ls ~` stays quiet.
   if (readsFolders) {
     for (const w of words) if (containsCredentialFolders(w, cwd)) return false;
-    // No folder named at all means the shell's own folder, which holds them only if it is home or above.
+    // With no folder named, the shell's folder is read.
     if (readsFromCwd && containsCredentialFolders('.', cwd)) return false;
   }
   for (const raw of words) {
-    // `--flag=value`: judge the value too (`--file=.env`), and the bare word itself.
+    // `--flag=value`: judge the value too.
     const candidates = new Set<string>([raw]);
     const eq = raw.indexOf('=');
     if (eq > 0) candidates.add(raw.slice(eq + 1));
     for (const c of candidates) {
       if (c === '' || c.startsWith('-') && !c.includes('/') && !c.includes('.')) continue;
-      // WHY not just 'deny': the file tools ask before touching anything OUTSIDE the project ('external'); a look-only
-      // command must not be quieter than they are, or `cat ~/Documents/taxes.txt` would run with no card.
+      // 'external' asks too, not just 'deny': a look-only command must not be quieter than the file tools.
       if (c === '/dev/null') continue; // reading nothing is harmless
       const home = os.homedir();
-      // The shell expands a leading ~ before any program sees it; the path guard does not.
+      // The path guard does not expand `~`.
       const real = c === '~' ? home : c.startsWith('~/') ? path.join(home, c.slice(2)) : c;
       if (checkPathGuard(real, cwd).kind !== 'ok') return false;
       if (isExtraDenied(c, cwd)) return false;
@@ -211,8 +196,8 @@ export function pathsAreNotSecret(words: string[], cwd: string, readsFolders = f
   return true;
 }
 
-// Settings that make a read-only git command launch something, or reach elsewhere.
-// Keys are lower-cased section.name (git lower-cases both; a subsection keeps its case).
+// Settings that make a read-only git command launch something or reach elsewhere.
+// Keys are lower-cased section.name (a subsection keeps its case).
 const RUNS_PROGRAMS = [
   /^core\.(fsmonitor|pager|sshcommand|gitproxy|hookspath|askpass|alternaterefscommand|attributesfile|editor)$/,
   /^diff\.external$/,
@@ -228,11 +213,10 @@ const RUNS_PROGRAMS = [
   /^pager\./,
   /^alias\./,
   /^extensions\./,
-  // A saved log format that includes the signature placeholders makes git run gpg on every signed commit.
+  // A saved log format with signature placeholders runs gpg on signed commits.
   /^pretty\./,
   /^format\.pretty$/,
-  // A partial clone fetches missing files from its remote the moment a read command needs one: network, plus the
-  // remote's helper programs.
+  // A partial clone fetches from its remote during a read: network plus helpers.
   /^remote\..*\.(promisor|partialclonefilter|uploadpack|receivepack|vcs|proxy)$/,
   /^(protocol|http)\./,
   /^url\..*\.(insteadof|pushinsteadof)$/,
@@ -247,7 +231,7 @@ export function configRunsPrograms(entries: Array<[string, string]>): boolean {
     const last = rawKey.lastIndexOf('.');
     const key = first === last ? rawKey.toLowerCase()
       : `${rawKey.slice(0, first).toLowerCase()}.${rawKey.slice(first + 1, last)}.${rawKey.slice(last + 1).toLowerCase()}`;
-    // A setting turned OFF runs nothing (core.fsmonitor=false is what we ourselves pass elsewhere).
+    // A setting turned OFF runs nothing.
     if (/^core\.fsmonitor$/.test(key) && FALSE_VALUE.test(value.trim())) continue;
     if (RUNS_PROGRAMS.some((rx) => rx.test(key))) return true;
   }
@@ -264,7 +248,7 @@ async function findGitDirs(startDir: string, rootOut?: { root?: string }): Promi
     if (st) {
       if (rootOut) rootOut.root = dir;
       if (st.isDirectory()) return [dotGit];
-      // A `.git` FILE points at the real folder (worktrees, submodules). Follow it, plus its shared parent.
+      // A `.git` FILE points at the real folder (worktrees, submodules).
       let text: string;
       try { text = await fs.promises.readFile(dotGit, 'utf8'); } catch { return []; }
       const m = /^gitdir:\s*(.+)\s*$/m.exec(text.slice(0, 4096));
@@ -277,7 +261,7 @@ async function findGitDirs(startDir: string, rootOut?: { root?: string }): Promi
       } catch { /* no commondir: a plain gitdir */ }
       return dirs;
     }
-    // A bare repository folder (HEAD + objects + refs sitting right here) is also found by git.
+    // A bare repository is also found by git.
     if ((await exists(path.join(dir, 'HEAD'))) && (await exists(path.join(dir, 'objects'))) && (await exists(path.join(dir, 'refs')))) return [dir];
     const parent = path.dirname(dir);
     if (parent === dir) return null;
@@ -286,25 +270,21 @@ async function findGitDirs(startDir: string, rootOut?: { root?: string }): Promi
   return [];
 }
 
-/** Hooks that git runs on its own from plain read commands (the index rewrite after `git status`/`git diff`, ref
- *  updates, automatic cleanup). A repo that ships any of them is not safe to read quietly. Other hooks (pre-commit…)
- *  only fire on commands that are not on the list. Red team 2026-10-31 confirmed post-index-change fires. */
+/** Hooks git runs from plain read commands (`git status`, `git diff` rewrite the index). A repo shipping one asks. */
 const READ_TRIGGERED_HOOKS = ['post-index-change', 'reference-transaction', 'fsmonitor-watchman', 'pre-auto-gc', 'post-rewrite'];
 
-/** True only when the repo found from `startDir` has settings that run nothing. No repo found → true
- *  (git itself will just say "not a git repository"). Anything unreadable → false (ask). */
+/** True only when the repo's settings run nothing. No repo → true; anything unreadable → false. */
 export async function gitSettingsRunNothing(startDir: string): Promise<boolean> {
   const rootOut: { root?: string } = {};
   const dirs = await findGitDirs(startDir, rootOut);
   if (dirs === null) return true;
   if (dirs.length === 0) return false;
   if (!(await gitDirsRunNothing(dirs))) return false;
-  // Nested repositories (git "submodule" links) have their OWN settings, and `git status` runs inside them. A zip or
-  // tar download can carry one with a helper program in it (red team 2026-10-31). Find them from the index.
+  // Submodules have their OWN settings and `git status` runs inside them (a downloaded archive can carry one).
   if (rootOut.root) {
     let out: string;
     try {
-      // The overrides keep git itself from running anything while we merely ask it to list files.
+      // The overrides stop git running anything while listing files.
       const r = await execFileAsync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/nonexistent', '--no-optional-locks', 'ls-files', '-s', '-z'],
         { cwd: rootOut.root, timeout: 10_000, maxBuffer: 8 * 1024 * 1024 });
       out = r.stdout;
@@ -330,7 +310,7 @@ async function gitDirsRunNothing(dirs: string[]): Promise<boolean> {
       if (!(await fs.promises.lstat(file).then(() => true, () => false))) continue;
       let out: string;
       try {
-        // `--file` reads ONLY this file and runs nothing; -z keeps values with newlines intact.
+        // `--file` reads only this file and runs nothing.
         const r = await execFileAsync('git', ['config', '--file', file, '--list', '-z'], { timeout: 10_000, maxBuffer: 1024 * 1024 });
         out = r.stdout;
       } catch { return false; }
@@ -344,16 +324,14 @@ async function gitDirsRunNothing(dirs: string[]): Promise<boolean> {
   return true;
 }
 
-/** The checks the engine's built-in read-only rule needs for one command, or undefined when the line is not on the
- *  list at all (then nothing is worth reading from disk). Full auto never calls this: it already allows everything. */
-export async function readOnlyChecksFor(subject: string, here: string, powershell: boolean, envChanged = false): Promise<{ pathsOk: boolean; gitOk: boolean } | undefined> {
-  const v = readOnlyVerdict(subject, { powershell });
+/** The checks the built-in read-only rule needs for one command; undefined when it is not on the list. */
+export async function readOnlyChecksFor(subject: string, here: string, powershell: boolean, envChanged = false, work?: Allowance): Promise<{ pathsOk: boolean; gitOk: boolean } | undefined> {
+  const v = readOnlyVerdict(subject, { powershell }, work);
   if (!v.safe) return undefined;
-  // WHY (integration review 2026-11-01): an earlier approved command in this chat can have changed the shell's saved
-  // variables (PATH, a git helper…), which changes what a plain `ls` or `git diff` would actually run. The list judges
-  // the computer's own settings, so once the chat has changed any, nothing is quiet any more — it asks as it always did.
+  // An earlier approved command may have changed the shell's saved variables (PATH, git helpers), so what `ls` runs
+  // is unknown: nothing is quiet once the chat has changed any.
   if (envChanged) return { pathsOk: false, gitOk: false };
-  // Q-4: wildcards are expanded against the real folder and every match is judged like a typed word.
+  // Wildcards are expanded on the real folder and each match judged like a typed word.
   const matches = v.globs.length > 0 ? await expandWildcards(v.globs, here) : [];
   return {
     pathsOk: matches !== null && pathIsClean() && pathsAreNotSecret(v.words, here, v.readsFolders, v.readsFromCwd)

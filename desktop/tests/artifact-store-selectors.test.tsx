@@ -1,16 +1,7 @@
 // @vitest-environment jsdom
-// Perf, 2026-09-23 ("many tabs"): the artifact state used to reach its readers
-// as ONE context value whose identity changed on every artifact dispatch — an
-// agent writing a file in any session, a drawer click, a preview. Every reader
-// re-rendered, including every open session's ChatView (routing around its
-// React.memo) and every tool card body. The provider now hands down a store
-// created once, and readers select only their slice.
-//
-// This pins the user-facing half of that: a dispatch that touches session A
-// does not re-render session B's chat view or tool body. Renders are counted
-// with a React Profiler around each session's subtree — safe here because no
-// PARENT re-renders during a dispatch (only subscribed readers do), so a
-// Profiler commit means something inside that subtree really redrew.
+// The artifact provider hands down a store created once and readers select their slice: a dispatch for
+// session A must not re-render session B's chat view or tool body. A React Profiler per session is safe
+// here because no parent re-renders on dispatch.
 import React, { Profiler } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, cleanup } from '@testing-library/react';

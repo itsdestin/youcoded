@@ -1,15 +1,6 @@
-// The Task tool's definition sits at the FRONT of every provider request (tools
-// render before the system prompt and the conversation), so a byte that changes
-// in it re-bills the entire conversation once. syncTaskTool rebuilds the tool
-// from the live specialist catalog every turn, and the catalog is re-read from
-// disk whenever Settings opens or a hire card mounts. Today that is safe only
-// because the roster is read sorted and rendered deterministically — a
-// de-facto property, not a guarded one (cache follow-ups item 7). This test
-// guards exactly that property — the roster RENDERS deterministically across a
-// reload: a reload with NO roster change leaves the tool's description, short
-// description and schema byte-identical, and a REAL change does not (or the
-// first assertion would prove nothing). It does not cover the ORDER of the
-// whole tool set, which the harness keeps by Map insertion order.
+// The Task tool's definition sits at the front of every request, so a changed byte re-bills
+// the whole conversation. A roster reload with no change must render byte-identically (and
+// a real change must not). Tool-set ORDER is not covered here.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import * as path from 'path';

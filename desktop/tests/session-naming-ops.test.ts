@@ -1,0 +1,30 @@
+// A rename is stored under the conversation's id and painted under the desktop id; a Claude runtime model is refused.
+import { describe, it, expect, vi } from 'vitest';
+
+const setName = vi.hoisted(() => vi.fn(async (_p: string, _id: string, name: string) => ({ ok: true, name })));
+vi.mock('../src/main/conversations/service', () => ({
+  setManualSessionName: setName, resolveSessionName: vi.fn(), emitConversationMetaChanged: vi.fn(),
+}));
+vi.mock('../src/main/ipc/session', () => ({ sessionProviderFor: async () => 'claude' }));
+import { createSessionNamingOps } from '../src/main/session-naming-ops';
+
+describe('createSessionNamingOps', () => {
+  const invalidate = vi.fn();
+  const onRenamed = vi.fn();
+  const ops = createSessionNamingOps({
+    runtime: { sessionNamer: { invalidate }, queueTitle: (_k: string, run: () => unknown) => run() } as any,
+    sessionIdMap: new Map([['desk', 'claude-id']]),
+    onRenamed,
+  });
+
+  it('stores under the conversation id and paints under the desktop id', async () => {
+    expect(await ops.rename('desk', 'Biology')).toEqual({ ok: true, name: 'Biology' });
+    expect(setName).toHaveBeenCalledWith('claude', 'claude-id', 'Biology');
+    expect(onRenamed).toHaveBeenCalledWith('desk', 'Biology');
+    expect(invalidate.mock.calls).toEqual([['desk'], ['claude-id']]);
+  });
+
+  it('refuses a model that could never run', async () => {
+    expect(await ops.set({ model: { runtime: 'claude', providerId: 'p', modelId: 'm' } })).toMatchObject({ ok: false });
+  });
+});

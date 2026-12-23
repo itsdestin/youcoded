@@ -66,10 +66,7 @@ describe('discoverProjectFiles', () => {
   });
 
   it('does NOT descend into nested git repos (deterministic, bounded scan)', async () => {
-    // A nested repo (its own .git) holds documents — those belong to that repo,
-    // not this project, so the crawl must stop at its boundary. This is what
-    // keeps the youcoded-dev workspace count from ballooning over its cloned
-    // sub-repos + worktree, and what makes the count stable run-to-run.
+    // A nested repo's documents belong to that repo, so the crawl stops at its .git.
     const sub = path.join(root, 'subrepo');
     fs.mkdirSync(path.join(sub, '.git'), { recursive: true });
     fs.writeFileSync(path.join(sub, 'INNER.md'), 'inner repo doc');
@@ -101,11 +98,8 @@ describe('discoverProjectFiles', () => {
     expect(c).not.toBe(a); // fresh scan after invalidation
   });
 
-  // artifacts/import-file.ts copies to a `.youcoded-import-<pid>-<ts>-<name>.part`
-  // temp in the DESTINATION folder and renames over the target, so a killed or
-  // crashed import strands one inside the project. The dot-prefix skip only
-  // covers DIRECTORIES, so without an explicit rule the debris renders as a real
-  // card in Project Files and counts toward the badge forever.
+  // import-file.ts copies to a `.youcoded-import-*.part` temp in the destination and renames; a crash
+  // strands it, and the dot-prefix skip covers only directories.
   it('skips abandoned import temp files (.youcoded-import-*.part)', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'disco-part-'));
     try {

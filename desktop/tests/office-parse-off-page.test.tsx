@@ -1,14 +1,9 @@
 // @vitest-environment jsdom
-// Freeze hunt, 2026-10-24: opening a big spreadsheet or Word file froze the app window while ExcelJS / mammoth read
-// it ON THE PAGE'S OWN THREAD (200,000-row sheet 1.8 s; ~800-page text document 0.5 s). The reading now runs in a
-// Web Worker. These tests pin two things:
-//   1. WHERE: with a Worker available, the viewers never read the file on the page (red on the old code, which
-//      always did), and with no Worker they still open the file the old way (the safety net).
-//   2. WHAT: what the worker hands back draws EXACTLY the sheet / HTML the old in-page read drew, over fixtures
-//      with styles, merges, formulas, dates, hidden sheets, wide columns, wrapped text and more rows than shown.
+// Big spreadsheets and Word files are read in a Web Worker so they cannot freeze the window. Pins:
+// with a Worker the viewers never read on the page (and without one still open the file), and the
+// worker draws exactly what an on-page read draws.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, waitFor } from '@testing-library/react';
-import React from 'react';
 import { Workbook } from 'exceljs';
 import JSZip from 'jszip';
 
@@ -120,9 +115,8 @@ const FIXTURES: Record<string, (wb: Workbook) => void> = {
     ws.getRow(5).font = { italic: true };
     ws.getCell('A5').value = 'row look'; ws.getCell('D6').value = 'end';
   },
-  // WHY two narrow sheets, not one 2,300 x 105 (2026-10-30): that one drew 200,000 cells four times over — 15 s alone,
-  // and past the 60 s limit when the full suite shared the machine with the screenshot run. Rows and columns are cut
-  // independently (rowsTruncated / colsTruncated), so a tall sheet and a wide sheet test both cuts at 1/30 the work.
+  // Two narrow sheets, not one huge one (which times out under load): rows and columns are cut
+  // independently, so a tall sheet and a wide sheet test both cuts.
   'more rows than the viewer shows': (wb) => {
     const ws = wb.addWorksheet('Tall');
     for (let r = 1; r <= 2300; r++) ws.addRow(Array.from({ length: 3 }, (_, c) => (r + c) % 7 === 0 ? `t${r}-${c}` : r * c));
@@ -261,7 +255,7 @@ describe('the viewers read the file off the page when a Worker exists', () => {
   }, 60_000);
 });
 
-// ---------- Word: a hostile file can never hang the viewer or freeze the page (card #161) ----------
+// ---------- Word: a hostile file can never hang the viewer or freeze the page ----------
 // @ts-ignore mammoth.browser lacks type declarations
 import mammoth from 'mammoth/mammoth.browser';
 import { act } from '@testing-library/react';
@@ -321,11 +315,8 @@ describe('a Word file that never finishes converting cannot hang the viewer or f
   it('DocxView says the document took too long when the time limit passes', async () => {
     (globalThis as any).__officeBytes = { '/t/slow.docx': await docxBytes(1) };
     silentDocxWorker.on = true;
-    // WHY (CI failure on PR #737, found 2026-11-12): without a global Worker (the afterEach above un-stubs it) the
-    // viewer takes the no-worker path and converts the file FOR REAL on the page. The silent worker above was never
-    // used, and that real conversion was still running when the test environment was torn down, which threw
-    // "Cannot read properties of undefined (reading 'uint8array')" out of Mammoth's unzip as an unhandled error,
-    // only when the machine was busy (reproduced 1 run in ~30 with 4 cores shared by 24 runs).
+    // Stub a Worker again (afterEach removed it). Without one the viewer converts FOR REAL on the page,
+    // and that can outlive the test environment and throw an unhandled error from Mammoth on a busy machine.
     vi.stubGlobal('Worker', makeFakeWorker('docx'));
     const onPage = vi.spyOn(mammoth, 'convertToHtml');
     const { DocxView } = await import('../src/renderer/components/artifact-views/DocxView');
@@ -338,7 +329,7 @@ describe('a Word file that never finishes converting cannot hang the viewer or f
   });
 });
 
-// ---------- Excel: the same 60-second limit as Word (card #161) ----------
+// ---------- Excel: the same time limit as Word ----------
 import { XlsxParseTimeoutError, XLSX_PARSE_TIME_LIMIT_MS } from '../src/renderer/components/artifact-views/xlsx-parse-jobs';
 
 describe('a spreadsheet that never finishes reading cannot hang the viewer', () => {

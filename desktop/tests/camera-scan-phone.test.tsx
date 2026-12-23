@@ -3,7 +3,6 @@
 // WHY (2026-12-07): the phone's web view refuses page camera access, so the page-side scanner always fell back to typing.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, waitFor, cleanup } from '@testing-library/react';
-import React from 'react';
 
 const host = { has: false, invoke: vi.fn() };
 vi.mock('../src/renderer/android-local-bridge', () => ({

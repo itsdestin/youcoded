@@ -1,8 +1,6 @@
 /**
- * Guards the diagnostics added after the 2026-09-03 macOS incident, where a
- * tester's app wedged, was force quit, and left NO artifact of any kind — no
- * crash report, and nothing in our own log saying the app had stopped
- * responding. Each test below pins one of those blind spots shut.
+ * A wedged app that is force quit must leave artifacts: these diagnostics cover the blind spots (no crash
+ * report, no log that it stopped responding).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fs from 'fs';

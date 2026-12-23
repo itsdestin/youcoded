@@ -1,7 +1,5 @@
-// Facts the native engine adds to its run records (coordinator, 2026-10-22; native branch
-// session/bg-tracking-native). They are optional in shared/types.ts once that branch lands;
-// they are READ here through these local shapes so this branch builds and tests without them
-// and keeps working against a host that does not send them yet.
+// Facts the native engine may add to run records, read through local shapes so a host that
+// does not send them still works.
 import type { ShellRunView, SpecialistRunView, ToolCallState } from '../../shared/types';
 
 export interface SpecialistRunFacts {

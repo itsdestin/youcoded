@@ -3,58 +3,49 @@ import { CLAUDE_ALIASES } from '../../../shared/model-ids';
 import { claudeUnavailableReason, type ClaudeAccountStatus } from '../../../shared/claude-account-types';
 import type { ModelChoice } from './ModelPicker';
 
-// WHY THIS FILE EXISTS (Destin, deck 2026-09-07, P-1 / P-3 / Q-E).
-//
-// Three surfaces have to agree on one question — "can this install actually run
-// that model right now?":
-//   · the model menu, which now LISTS what it cannot run, greyed, with a reason
-//     rather than hiding it (Q-E a);
-//   · Assistant settings' Default model row, which keeps naming your choice and
-//     says it is being ignored rather than erasing it (P-1 a, P-2 note);
-//   · the new-session forms, which start with nothing chosen rather than
-//     substituting a model you did not pick (P-3 b).
-//
-// One pure answer, three readers. Two of them already hold the provider list and
-// the catalog, so the judgement is a plain function over data the caller has,
-// not a fourth fetch.
+// "Can this install run that model right now?", one pure answer for three readers: the model
+// menu (lists it greyed with a reason), the Default model row (keeps your choice and says it
+// is ignored) and the new-session forms (start with nothing chosen, never a substitute).
 
 export interface ProviderRow {
   id: string;
   type: string;
   label: string;
   ready: boolean;
-  /** Present on the real bridge reply; absent in older fixtures. */
+  /** Absent in older fixtures. */
   enabled?: boolean;
   hasKey?: boolean;
 }
 
-export interface CatalogRow { id: string; providerId: string; label: string }
+/** `agy` is on Antigravity's own rows only: what main observed, never a guess. */
+export interface CatalogRow { id: string; providerId: string; label: string; agy?: { status?: string; current?: boolean; placeholder?: boolean; probing?: boolean; levels?: Array<{ value: string; name: string }>; defaultLevel?: string } }
+
+/** Only a definite observation greys anything; `unknown` never does. */
+function agyUnavailableReason(status: string | undefined): string | null {
+  if (status === 'signed-out') return 'Sign in to use';
+  if (status === 'not-installed') return 'Antigravity not installed';
+  return null;
+}
 
 export interface AvailabilityData {
   providers: ProviderRow[];
   catalog: CatalogRow[];
-  /** Claude Code's LIVE sign-in, straight from `claude auth status`. Null until
-   *  the answer arrives — which counts as available, the same way `unknown`
-   *  does. Before 2026-09-09 this was a boolean derived from the SETUP WIZARD's
-   *  saved notes, which on every launch after the first arrive with no auth
-   *  fields at all: a signed-in install had every Claude model greyed out with
-   *  "Sign in to use" while the pre-filled default ran perfectly. */
+  /**
+   * Live `claude auth status`; null until answered, which counts as available. Never derive it
+   * from the setup wizard's saved state, which has no auth fields after first launch.
+   */
   claudeStatus: ClaudeAccountStatus | null;
 }
 
-/** Why this provider cannot serve a model right now — the words shown on the
- *  greyed row. Short enough to sit at the end of a model row. */
-export function providerReason(p: ProviderRow): string {
+/** Shown on the greyed row, so keep it short. */
+function providerReason(p: ProviderRow): string {
   if (p.enabled === false) return 'Turned off';
   if (p.type === 'chatgpt') return 'Sign in to use';
   if (p.type === 'local-engine') return 'Set up local models';
   return 'Add an API key';
 }
 
-/** True only for the specific reason "Add an API key" — the one unavailable
- *  case with a fix that's a single click away (open Settings' Cloud providers
- *  page). Derives from `providerReason` instead of matching its return string,
- *  so the two can never drift apart. */
+/** The one reason with a one-click fix. Derived from `providerReason` so they cannot drift. */
 export function nativeChoiceNeedsApiKey(choice: ModelChoice | null | undefined, d: AvailabilityData): boolean {
   if (!choice || choice.runtime !== 'native') return false;
   const p = d.providers.find((x) => x.id === choice.providerId);
@@ -68,13 +59,8 @@ function isFreeform(p: ProviderRow, catalog: CatalogRow[]): boolean {
   return p.type === 'openai-compatible' && !catalog.some((c) => c.providerId === p.id);
 }
 
-/**
- * The reason this choice cannot be used, or null when it can.
- *
- * Deliberately never repairs anything: it reports. Every caller shows the
- * reason instead of quietly moving the user to a model they did not choose,
- * which is the rule Destin set on 2026-09-07 ("nothing should be overridden").
- */
+/** The reason this choice cannot be used, or null. It only reports, never repairs: callers show the reason
+ *  instead of quietly moving the user to a model they did not choose. */
 export function unavailableReason(choice: ModelChoice | null | undefined, d: AvailabilityData): string | null {
   if (!choice) return null;
   if (choice.runtime === 'claude') {
@@ -83,6 +69,18 @@ export function unavailableReason(choice: ModelChoice | null | undefined, d: Ava
     // missing binary cannot be reported as "Sign in to use" — signing in is not
     // the fix for that one.
     return claudeUnavailableReason(d.claudeStatus);
+  }
+  // WHY only observed states: main reports `signed-out` (agy's own -32000 answer) or `not-installed` (no runnable agy) on Antigravity's
+  // catalog rows; anything else, including no answer, stays pickable and the create explains a failure (agy-error-copy.ts).
+  if (choice.runtime === 'antigravity') {
+    const rows = d.catalog.filter((c) => c.providerId === 'antigravity');
+    const status = agyUnavailableReason(rows[0]?.agy?.status);
+    if (status) return status;
+    // WHY only against a KNOWN list: while none is cached the catalog carries one stand-in row (placeholder), and a model we cannot
+    // check is not a missing model. A saved chat on a model agy has since dropped is reported, as for a retired Claude alias.
+    const known = rows.length > 0 && !rows.some((c) => c.agy?.placeholder);
+    if (choice.modelId && known && !rows.some((c) => c.id === choice.modelId)) return 'No longer available';
+    return null;
   }
   const p = d.providers.find((x) => x.id === choice.providerId);
   if (!p) return 'No longer set up';
@@ -106,25 +104,21 @@ export function unavailableReason(choice: ModelChoice | null | undefined, d: Ava
 function normalize(raw: unknown): ClaudeAccountStatus {
   const state = (raw as { state?: unknown } | null)?.state;
   if (state === 'signed-in') return raw as ClaudeAccountStatus;
-  if (state === 'signed-out' || state === 'not-installed') return { state };
+  if (state === 'signed-out' || state === 'not-installed' || state === 'not-possible') return { state };
   return { state: 'unknown' };
 }
 
 /**
- * Claude Code's live sign-in, and a way to ask again.
- *
- * WHY the optimistic default: null (not asked yet) and `unknown` both count as
- * available everywhere downstream. Greying every Claude model because a status
- * call has not come back yet — or came back from a surface that cannot answer —
- * would be the app inventing a problem, which is Destin's standing rule
- * (2026-09-07). Only a definite `signed-out` / `not-installed` greys anything.
+ * Claude Code's live sign-in, and a way to ask again. null (not asked yet) and `unknown` count as available
+ * everywhere: greying models because a status call has not answered would invent a problem. Only a definite
+ * `signed-out` / `not-installed` greys anything.
  */
 export function useClaudeStatus(): { status: ClaudeAccountStatus | null; refresh: () => void } {
   const [status, setStatus] = useState<ClaudeAccountStatus | null>(null);
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
     let alive = true;
-    const api = (window as any).claude?.claudeCode;
+    const api = window.claude?.claudeCode;
     if (!api?.status) return;
     // `refresh: true` only on an explicit re-ask — the first read is happy with
     // main's 60s cache, so mounting three readers costs one subprocess, not three.
@@ -149,13 +143,12 @@ export function useAvailabilityData(reloadKey?: unknown): AvailabilityData & { l
   const [providers, setProviders] = useState<ProviderRow[]>([]);
   const [catalog, setCatalog] = useState<CatalogRow[]>([]);
   const [loaded, setLoaded] = useState(false);
-  // WHY (error inventory 2026-09-10, row 33): a failed read used to become two empty lists, which
-  // the Default model row then judged as "provider not set up". A failure now leaves `loaded`
-  // false, so nothing is judged from a list we never received.
+  // A failed read leaves `loaded` false, so nothing is judged from lists never received (empty lists would read
+  // as "provider not set up").
   const { status: claudeStatus } = useClaudeStatus();
   useEffect(() => {
     let cancelled = false;
-    const api = (window as any).claude?.providers;
+    const api = window.claude?.providers;
     if (!api?.list || !api?.catalog) { setLoaded(true); return; }
     Promise.all([
       api.list(),

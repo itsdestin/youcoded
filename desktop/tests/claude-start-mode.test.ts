@@ -1,5 +1,5 @@
-// Pins which mode a new Claude Code session is started in and what its badge shows at once
-// (2026-11-09 final review, Q-8 / F-7: "always start in auto ... unless i toggle bypass permissions").
+// Pins which mode a new Claude Code session starts in and what its badge shows at once: always auto unless
+// bypass permissions is toggled on.
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

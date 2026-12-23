@@ -1,16 +1,5 @@
-// The engine's own output, kept on disk (~/.youcoded/engine/engine.log).
-//
-// WHY (2026-10-29): llama-server's output used to live only in a 4,000-character
-// memory tail used for startup errors, so a load that took 40 s instead of 12 s
-// left nothing anyone could read afterwards. This keeps the whole stream, per
-// machine (the engine folder is not synced), bounded: past MAX_BYTES the file
-// becomes engine.log.1 (replacing the previous one) and a fresh file starts.
-//
-// Never allowed to affect the engine: every write is async and every failure is
-// swallowed — a full disk or a read-only folder only means no log.
-//
-// What it holds: llama.cpp's log lines (load steps, memory sizes, timings,
-// errors). At the verbosity we run it does not print prompt or reply text.
+// llama-server's output kept at ~/.youcoded/engine/engine.log (per machine; rotates to .1 past
+// MAX_BYTES). Must never affect the engine: writes are async and failures swallowed.
 
 import * as fs from 'fs';
 
@@ -20,11 +9,8 @@ export interface EngineLog {
   /** Mark the start of a spawn, so one file's runs can be told apart. */
   begin(args: readonly string[]): void;
   write(chunk: Buffer | string): void;
-  /** Flush and close the file; resolves once nothing more can land on disk.
-   *  WHY: the log's open and writes are async, so without this a stopped engine
-   *  could still create/append engine.log AFTER stop() returned — which made a test's
-   *  temp-folder cleanup fail with ENOTEMPTY on slow runners. Safe to call twice;
-   *  a later write() simply reopens (append) for a restarted engine. */
+  /** Resolves once nothing more can land on disk, so stop() does not return before the last
+   *  async write. Safe to call twice; a later write() reopens. */
   close(): Promise<void>;
 }
 
@@ -35,8 +21,7 @@ export function openEngineLog(filePath: string, maxBytes = MAX_BYTES): EngineLog
   let failed = false;
   let rotation: Promise<void> = Promise.resolve();
 
-  // Opened on first write: the folder is the one models.ini was just written to
-  // before the spawn, so it exists — no blocking mkdir needed.
+  // Opened on first write: models.ini was just written there, so no blocking mkdir.
   const open = () => {
     stream = fs.createWriteStream(filePath, { flags: 'a' });
     stream.on('error', () => { stream = null; failed = true; }); // no log beats a crash

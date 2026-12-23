@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { ChatProvider, useChatDispatch, useChatStore } from '../state/chat-context';
 import { useSessionAttention } from './useSessionAttention';
+import type { SessionSummary } from '../../shared/session-summary-types';
 
 const SESSIONS = [{ id: 's1' }, { id: 's2' }];
 
@@ -11,11 +12,9 @@ function Providers({ children }: { children: React.ReactNode }) {
   return <ChatProvider>{children}</ChatProvider>;
 }
 
-// viewedSessions/activeSessionId are fixed for these cases; the hook mirrors
-// them into a ref, so passing new identities per render is not under test here.
 function useHarness() {
   const dispatch = useChatDispatch();
-  const attention = useSessionAttention(SESSIONS, new Set<string>(['s1']), 's1');
+  const attention = useSessionAttention(SESSIONS, null);
   return { dispatch, attention };
 }
 
@@ -54,11 +53,8 @@ describe('useSessionAttention', () => {
   });
 
   it('flips to red + awaitingApproval when a password request lands on a running Bash call', () => {
-    // Bug (Destin, real-machine dogfood): the session read as still working
-    // while the password card waited — nothing marked it as needing input.
-    // PASSWORD_REQUEST flips the tool's status to 'awaiting-approval'
-    // (chat-reducer.ts), the SAME field this hook already reads generically
-    // for a permission ask — no password-specific branch needed here.
+    // PASSWORD_REQUEST flips the tool to 'awaiting-approval', which the hook reads as for a permission ask:
+    // the session must show as needing input, not working.
     const { result } = renderHook(useHarness, { wrapper: Providers });
     act(() => { result.current.dispatch({ type: 'SESSION_INIT', sessionId: 's1' }); });
     act(() => {
@@ -110,9 +106,8 @@ describe('useSessionAttention', () => {
     expect(result.current.attention).not.toBe(before);   // gray → green
   });
 
-  // Every store notification (each streamed word, in any tab) runs the
-  // snapshot. It used to recompute every session, walking each one's whole
-  // tool history for helper asks, only to find nothing changed.
+  // Every store notification (each streamed word, any tab) runs the snapshot; it must not walk tool
+  // histories of sessions whose inputs did not change.
   it('does not re-walk any session whose colour inputs a notification left alone', () => {
     const { result } = renderHook(() => ({ ...useHarness(), store: useChatStore() }), { wrapper: Providers });
     act(() => { result.current.dispatch({ type: 'SESSION_INIT', sessionId: 's1' }); });
@@ -147,17 +142,32 @@ describe('useSessionAttention', () => {
     expect(result.current.attention.get('s1')?.status).toBe('red');
   });
 
-  it('turns a session blue when it stops being the viewed/active one, with no store change', () => {
-    const ids = [{ id: 's1' }];
-    const { result, rerender } = renderHook(
-      ({ active }: { active: string }) => ({ dispatch: useChatDispatch(), attention: useSessionAttention(ids, new Set<string>(), active) }),
-      { wrapper: Providers, initialProps: { active: 's1' } },
-    );
+  const summary = (over: Partial<SessionSummary>) => ({ s1: { working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ...over } });
+  const withSummaries = () => renderHook(
+    ({ summaries }: { summaries: Record<string, SessionSummary> | null }) => ({ dispatch: useChatDispatch(), attention: useSessionAttention([{ id: 's1' }], summaries) }),
+    { wrapper: Providers, initialProps: { summaries: null as Record<string, SessionSummary> | null } },
+  );
+
+  it('goes from green to blue with no grey between, though this window hears the turn end before the computer says "ready"', () => {
+    const { result, rerender } = withSummaries();
+    const status = () => result.current.attention.get('s1')?.status;
     act(() => { result.current.dispatch({ type: 'SESSION_INIT', sessionId: 's1' }); });
     act(() => { result.current.dispatch({ type: 'USER_PROMPT', sessionId: 's1', content: 'go', timestamp: 1 }); });
+    rerender({ summaries: summary({ working: true }) });
     act(() => { result.current.dispatch({ type: 'TRANSCRIPT_TURN_COMPLETE', sessionId: 's1', uuid: 'u', timestamp: 2 } as any); });
-    expect(result.current.attention.get('s1')?.status).toBe('gray');
-    rerender({ active: 'other' });
-    expect(result.current.attention.get('s1')?.status).toBe('blue');
+    expect(status()).toBe('green');
+    rerender({ summaries: summary({ ready: true }) });
+    expect(status()).toBe('blue');
+    rerender({ summaries: summary({}) });
+    expect(status()).toBe('gray');
+  });
+
+  it('stays green while something from the reply still runs, and red wins over both', () => {
+    const { result, rerender } = withSummaries();
+    act(() => { result.current.dispatch({ type: 'SESSION_INIT', sessionId: 's1' }); });
+    rerender({ summaries: summary({ holding: true }) });
+    expect(result.current.attention.get('s1')?.status).toBe('green');
+    act(() => { result.current.dispatch({ type: 'PERMISSION_REQUEST', sessionId: 's1', toolName: 'Bash', input: { command: 'ls' }, requestId: 'r' }); });
+    expect(result.current.attention.get('s1')?.status).toBe('red');
   });
 });

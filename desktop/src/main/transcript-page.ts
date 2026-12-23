@@ -5,20 +5,12 @@ import { SubagentWatcher } from './subagent-watcher';
 import type { PageCursor, TranscriptEvent, TranscriptPageResult } from '../shared/types';
 
 /**
- * Paged conversation history (perf cycle 2).
- *
- * One job: given a transcript file and an optional end byte, return the LAST
- * <=PAGE_TURNS turns (<=PAGE_MAX_BYTES) that end before it, plus a cursor for
- * the page before that. Replaces "read the whole JSONL and replay it" on every
- * open/resume/re-dock, which cost ~22s on a huge conversation.
- *
- * The page is parsed with the SAME parseTranscriptLine the live tailer uses, so
- * a card rendered from history is byte-for-byte a card rendered live.
+ * Paged history: the last page of turns before a byte offset, plus a cursor. Parsed with the live tailer's
+ * parseTranscriptLine, so history cards match live ones.
  */
 
-/** User turns per page (Destin 2026-08-27). */
 export const PAGE_TURNS = 30;
-/** Hard byte cap per page; a turn-heavy page stops early (Destin 2026-08-27). */
+/** A turn-heavy page stops early. */
 export const PAGE_MAX_BYTES = 2 * 1024 * 1024;
 
 const NEWLINE = 0x0a;
@@ -31,69 +23,41 @@ export interface PageArgs {
   /** `<transcriptDir>/<claudeSessionId>/subagents`. Omit for a session that has
    *  none (or in tests that do not care). */
   subagentsDir?: string;
-  /** What the lines are. `claude` (default): Claude Code JSONL, parsed by the
-   *  live tailer's parseTranscriptLine. `native`: a YouCoded assistant session
-   *  file — a header line, then one TranscriptEvent per line, already in the
-   *  shape the renderer takes. WHY here and not a second pager: the
-   *  conversation preview (chatsearch-index/transcript-reader.ts) pages BOTH
-   *  kinds from disk, and a second copy of the turn-boundary/byte-cap logic is
-   *  exactly the kind of fork that made the old preview drift from the chat. */
+  /** `claude` (default): Claude Code JSONL. `native`: a header line, then one TranscriptEvent per line. One pager,
+   *  so the preview cannot drift from the chat. */
   format?: 'claude' | 'native';
 }
 
-/**
- * True for a JSONL line that STARTS a user turn. Deliberately delegates to the
- * real parser rather than sniffing fields: a `tool_result` is also written as a
- * `type:"user"` line carrying a promptId, and snapping a page there would tear
- * a tool call away from its result. A line is a boundary exactly when the
- * parser would render it as the user's own message.
- */
+/** True for a line that starts a user turn, as the parser sees it: a tool_result is also `type:"user"`, and
+ *  cutting there would split a call from its result. */
 function isTurnBoundary(line: string, sessionId: string, format: 'claude' | 'native'): boolean {
   if (format === 'native') return nativeLineEvents(line, sessionId)[0]?.type === 'user-message';
-  // Cheap prefilter — the vast majority of lines are assistant lines.
+  // Cheap prefilter.
   if (!line.includes('"type":"user"') && !line.includes('"type": "user"')) return false;
   const parsed = parseTranscriptLine(line, sessionId);
   return parsed.length > 0 && parsed[0].type === 'user-message';
 }
 
-/** A native session line → its one event, re-keyed to `sessionId`, or nothing
- *  for the header (it has no `type`) and for junk. The same filter
- *  SessionStore.readEvents applies when a live native session replays. */
+/** A native line → its event, or nothing for the header and junk (same filter as SessionStore.readEvents). */
 function nativeLineEvents(line: string, sessionId: string): TranscriptEvent[] {
-  // Cheap prefilter, as above: only event lines carry a `type`.
   if (!line.includes('"type"')) return [];
   let e: any;
   try { e = JSON.parse(line); } catch { return []; }
   if (!e || typeof e !== 'object' || typeof e.type !== 'string' || !e.data || typeof e.data !== 'object') return [];
-  // WHY the cast: `e` is an UNTRUSTED line off disk — only `type` and `data` were checked
-  // above, never that `data` has the fields this event type declares. Readers of a page
-  // keep their own defaults (`?? ''`, `|| {}`), exactly as before the union (M5).
+  // Untrusted line: only `type` and `data` were checked, so readers keep their own defaults.
   return [{ ...e, sessionId } as TranscriptEvent];
 }
 
 interface ScannedLine { offset: number; text: string }
 
-/**
- * Every complete line in [readFrom, end), with its absolute start offset.
- * When `readFrom > 0` we read one byte earlier so the first segment is
- * definitionally a partial (or empty) line and can be dropped without having to
- * guess whether the cut landed on a newline.
- *
- * WHY async (2026-09-24, blocking-call batch B1): this ran as one fs.readSync
- * of up to PAGE_MAX_BYTES on every conversation open, scroll-up and buddy open
- * — the main process serves every window, so each page froze all of them. The
- * read now goes through a FileHandle (only the needed byte range, never the
- * whole file); the newline scan uses Buffer.indexOf (native) instead of a JS
- * loop over every byte. Line boundaries and offsets are unchanged.
- */
+/** Complete lines in [readFrom, end) with their offsets. Reads one byte earlier so the first segment can always
+ *  be dropped. */
 async function readLines(handle: fs.promises.FileHandle, readFrom: number, end: number): Promise<ScannedLine[]> {
   const from = readFrom > 0 ? readFrom - 1 : 0;
   const span = end - from;
   if (span <= 0) return [];
   const buf = Buffer.alloc(span);
-  // Loop until the range is filled: a positional read may return short. A
-  // shortfall (file shrank under us) leaves zeros, exactly as the old single
-  // readSync did, which the trailing-fragment rule below drops.
+  // Reads can return short. If the file shrank, the leftover zeros are dropped below.
   let filled = 0;
   while (filled < span) {
     const { bytesRead } = await handle.read(buf, filled, span - filled, from + filled);
@@ -106,54 +70,36 @@ async function readLines(handle: fs.promises.FileHandle, readFrom: number, end: 
     lines.push({ offset: from + start, text: buf.toString('utf8', start, i) });
     start = i + 1;
   }
-  // A trailing fragment with no newline is an incomplete line (the tailer is
-  // mid-write) — never parse it.
+  // A trailing fragment is a line mid-write: never parsed.
   if (from > 0) lines.shift();
   return lines;
 }
 
-/**
- * The last <=PAGE_TURNS turns (<=PAGE_MAX_BYTES) of `jsonlPath` ending before
- * `endOffset`.
- *
- * The whole scan window is bounded by PAGE_MAX_BYTES, so we read it in ONE
- * pread instead of walking backward chunk by chunk — 2 MB is nothing, and it
- * removes the chunk-edge offset arithmetic that is the easy place to be wrong.
- */
+/** The window is at most PAGE_MAX_BYTES, so it is read in one go: no chunk-edge arithmetic. */
 export async function readTranscriptPage(args: PageArgs): Promise<TranscriptPageResult> {
   const { jsonlPath, sessionId } = args;
+  // Only an ABSENT format means Claude's; any other value is refused.
   const format = args.format ?? 'claude';
+  if (format !== 'claude' && format !== 'native') throw new Error(`Unsupported transcript format: ${String(format)}`);
   const empty: TranscriptPageResult = { events: [], cursor: null, hasMore: false };
 
-  // WHY fs.promises (B1): this was `async` with no `await` — openSync/fstatSync
-  // /readSync/closeSync all ran on the main thread. Same open-fail → empty page.
   let handle: fs.promises.FileHandle;
   try { handle = await fs.promises.open(jsonlPath, 'r'); } catch (err) {
-    // WHY: only a MISSING file means "no history". Any other open failure
-    // (Windows EBUSY/EPERM from antivirus or a sharing lock, EMFILE) is
-    // "cannot read it right now" — answered as empty, the renderer recorded it
-    // as the beginning of the conversation and the chat stayed blank for the
-    // life of the session. `unresolved` is the answer callers already retry.
+    // Only a MISSING file means no history. Other failures (Windows locks, EMFILE) are `unresolved`, which callers
+    // retry; an empty page would leave the chat blank.
     if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return empty;
     return { ...empty, unresolved: true };
   }
 
   try {
     const size = (await handle.stat()).size;
-    // A cursor minted before a /clear or /compact rewrite points past the new
-    // end. Treat it as "history is over" so the renderer drops the cursor
-    // rather than serving turns from a file state the cursor never described —
-    // the same way the live tailer resets on a shrink (transcript-watcher.ts).
+    // A cursor past the end predates a /clear or /compact rewrite: history is over.
     if (args.endOffset != null && args.endOffset > size) return empty;
 
     const end = args.endOffset == null ? size : Math.min(args.endOffset, size);
     if (end <= 0) return empty;
 
     // --- 1. Find the page's start byte ------------------------------------
-    // Scan at most PAGE_MAX_BYTES back from `end`, counting user-prompt
-    // boundaries. The start is the PAGE_TURNS-th boundary from the end; failing
-    // that, the oldest boundary inside the byte budget; failing that (we saw the
-    // whole remaining file), byte 0.
     const scanStart = Math.max(0, end - PAGE_MAX_BYTES);
     const lines = await readLines(handle, scanStart, end);
     const boundaries: number[] = []; // ascending absolute offsets
@@ -168,56 +114,42 @@ export async function readTranscriptPage(args: PageArgs): Promise<TranscriptPage
     } else if (scanStart === 0) {
       startByte = 0; // the whole remaining file is fewer than PAGE_TURNS turns
     } else {
-      // Byte cap hit: start at the oldest boundary we saw, never mid-turn. With
-      // no boundary at all in 2 MB (one colossal turn) fall back to the window
-      // edge rather than returning nothing.
+      // Byte cap hit: start at the oldest boundary; with none (one colossal turn), the window edge.
       startByte = boundaries.length ? boundaries[0] : scanStart;
     }
     const hasMore = startByte > 0;
 
     // --- 2. Parse [startByte, end) forward --------------------------------
-    // Replay-side uuid dedup, mirroring the live tailer's semantics exactly:
-    // CC rewrites the same-uuid line as an assistant message grows, so a
-    // repeated uuid skips assistant-text (first write wins) while tool events
-    // still emit.
+    // Dedup as the live tailer does: CC rewrites a uuid as a message grows, so repeats skip assistant-text only.
     const events: TranscriptEvent[] = [];
     const seenUuids = new Set<string>();
-    // One tally for the whole page, so a history turn reports the same summed
-    // usage the live tailer would have reported for it. isTurnBoundary above
-    // deliberately does NOT share it — that probe re-parses user lines and
-    // would otherwise re-run this accounting on them.
+    // One usage tally per page, as live; isTurnBoundary must not share it or lines are counted twice.
     const pageUsage = emptyTurnUsageTally();
     for (const { offset, text } of lines) {
-      if (offset < startByte) continue;
+      if (offset < startByte) {
+        // A page can start between a compact boundary and its summary; without the boundary no divider is drawn.
+        if (format === 'claude' && /"subtype":"compact_boundary"|"isCompactSummary":true/.test(text)) parseTranscriptLine(text.trim(), sessionId, pageUsage, 'recorded');
+        continue;
+      }
       const line = text.trim();
       if (!line) continue;
-      // WHY 'recorded': a page is history; stamping it with the read time showed every
-      // old message at the moment the chat was reopened (card #2). Native lines already
-      // carry the time they were saved with.
+      // 'recorded': history keeps its own times, not the read time.
       const parsed = format === 'native' ? nativeLineEvents(line, sessionId) : parseTranscriptLine(line, sessionId, pageUsage, 'recorded');
       if (parsed.length === 0) continue;
       const lineUuid = parsed[0].uuid;
       const isRepeat = !!lineUuid && seenUuids.has(lineUuid);
-      // A native line is one event with its own uuid; a repeat is a duplicate
-      // write and is skipped whole — SessionStore.readEvents' rule.
+      // A repeated native line is a duplicate write.
       if (isRepeat && format === 'native') continue;
       if (lineUuid) seenUuids.add(lineUuid);
       for (const ev of parsed) {
         if (isRepeat && ev.type === 'assistant-text') continue;
-        // Stamp the byte offset on user-message events only — the seed for a
-        // future eviction cursor (cycle 3); harmless now.
         if (ev.type === 'user-message') ev.data.offset = offset;
         events.push(ev);
       }
     }
 
     // --- 3. Subagent files, ONLY for Agent tool_uses inside this page ------
-    // A throwaway index primed with just the in-page parents: getHistory skips
-    // any agent whose parent it cannot bind, so an older page's subagent
-    // transcript is never dragged in. (TranscriptWatcher.getHistory, the
-    // whole-transcript replay that used the same mechanism, was removed as dead
-    // in blocking-call batch B1 — this is SubagentWatcher.getHistory's only
-    // caller.)
+    // An index with only this page's parents, so older helpers are never read.
     if (args.subagentsDir) {
       const replayIndex = new SubagentIndex();
       for (const ev of events) {

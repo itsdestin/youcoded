@@ -165,7 +165,7 @@ describe('Continue here when the chat\'s project folder is not on this device (t
     expect(t.moveChatTo).toHaveBeenCalledWith(PHONE, 'claude-code:c1');
   });
   it('startPlanFor passes the engine\'s plan on with the chat id, and says nothing for a chat the engine has no plan for', async () => {
-    const t = fake({ chats: [row()] });
+    fake({ chats: [row()] });
     const plan = { talkOnly: true, note: 'N' };
     const svc = { inSet: () => true, windowStartPlan: vi.fn(async (c: string) => (c === 'claude-code:c1' ? plan : null)) };
     const ui = new MeshDevicesUi(svc as never);

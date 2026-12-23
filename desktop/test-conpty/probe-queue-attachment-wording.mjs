@@ -1,9 +1,6 @@
 #!/usr/bin/env node
-// Measurement probe (not pass/fail): does a queued message reach the SAME running turn, or get deferred
-// until after it, depending on how attachments are worded? Same gated-batch setup as
-// test-claude-queue-transport.mjs (Bash tool blocks until a release file exists; message enqueued meanwhile),
-// but the transport gets a custom `prepare` that returns the wire text under test.
-// Offline: fake API, bwrap, no network, HOME=/tmp, dummy token.  Run: node ... --no-auth --out <new dir>
+// Measures whether a queued message reaches the running turn or waits, by how attachments are worded.
+// Offline, sandboxed: node test-conpty/probe-queue-attachment-wording.mjs --no-auth --out <new dir>
 import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';import {fork,spawnSync} from 'node:child_process';import {createRequire} from 'node:module';
 import {startFakeApi} from './fake-anthropic.mjs';
 const self=fileURLToPath(import.meta.url),desktop=path.resolve(path.dirname(self),'..'),args=process.argv.slice(2),option=k=>args[args.indexOf(k)+1];

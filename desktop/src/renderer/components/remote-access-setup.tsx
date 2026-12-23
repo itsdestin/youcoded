@@ -1,0 +1,153 @@
+import { Button, StatusStrip, ErrorState } from './ui';
+
+export interface TailscaleInfo {
+  installed: boolean;
+  connected: boolean;
+  /** Absent means unknown (Android only sees whether the app is installed): never guess. */
+  state?: 'not-installed' | 'signed-out' | 'stopped' | 'running' | 'unknown';
+  ip: string | null;
+  hostname: string | null;
+  url: string | null;
+}
+
+/** What the server reports, not what settings say. No other device has been contacted. */
+export interface SetupCheck {
+  listening: boolean;
+  address: string | null;
+  /** The server's or OS's words, never invented. */
+  reason: string | null;
+}
+
+export interface RemoteStatus {
+  state: 'listening' | 'stopped' | 'failed';
+  reason?: string;
+  port: number;
+}
+
+/** Only recognised codes are translated, keeping the original; the rest passes through. */
+export function plainReason(reason: string): string {
+  if (/EADDRINUSE/.test(reason)) {
+    return `Another program on this computer is already using that address, so remote access could not start. Close it and try again. (${reason})`;
+  }
+  if (/EACCES/.test(reason)) {
+    return `This computer would not let YouCoded use that address. (${reason})`;
+  }
+  if (/EADDRNOTAVAIL/.test(reason)) {
+    return `That address is not on this computer any more — Tailscale may have changed it. Try again. (${reason})`;
+  }
+  return reason;
+}
+
+export type SetupStatus = 'idle' | 'confirm' | 'installing' | 'authenticating' | 'checking' | 'checked' | 'error';
+
+/** One status line and button per prerequisite. Exported for SettingsPanel.test.tsx. */
+export function renderPrerequisite(
+  tailscale: TailscaleInfo | null,
+  hasPassword: boolean,
+  onRunSetup: () => void,
+  onConnect: () => void,
+) {
+  const notSetUp = (
+    <StatusStrip tone="idle" action={<Button size="sm" onClick={onRunSetup}>Set up</Button>}>
+      Not set up yet.
+    </StatusStrip>
+  );
+  if (!tailscale?.installed) return notSetUp;
+  if (tailscale.state === 'signed-out') {
+    return (
+      <StatusStrip tone="warn" action={<Button size="sm" onClick={onConnect}>Sign in</Button>}>
+        Tailscale is installed, but you&apos;re not signed in yet.
+      </StatusStrip>
+    );
+  }
+  if (tailscale.state === 'stopped') {
+    return (
+      <StatusStrip tone="warn" action={<Button size="sm" onClick={onConnect}>Turn on</Button>}>
+        Tailscale is installed, but it&apos;s switched off.
+      </StatusStrip>
+    );
+  }
+  if (!tailscale.connected) {
+    return (
+      <StatusStrip tone="warn" action={<Button size="sm" onClick={onConnect}>Connect</Button>}>
+        Tailscale is installed, but it isn&apos;t connected.
+      </StatusStrip>
+    );
+  }
+  if (!hasPassword) {
+    return <StatusStrip tone="warn">Set a password below to finish enabling remote access.</StatusStrip>;
+  }
+  if (!tailscale.url) {
+    return (
+      <StatusStrip tone="warn" action={<Button size="sm" onClick={onConnect}>Try again</Button>}>
+        Tailscale is connected, but it hasn&apos;t given this computer an address yet.
+      </StatusStrip>
+    );
+  }
+  return notSetUp;
+}
+
+export function renderSetupProgress(
+  setupStatus: SetupStatus,
+  setupError: string,
+  setupCheck: SetupCheck | null,
+  onRunSetup: () => void,
+  onReportIssue: () => void,
+  onCancelSetup: () => void,
+  onConfirmSetup: () => void,
+) {
+  if (setupStatus === 'confirm') {
+    return (
+      <div className="space-y-2">
+        <p className="text-3xs text-fg-2 text-center">This will download and install Tailscale (~50MB) for secure remote access.</p>
+        <div className="flex gap-2">
+          <Button variant="secondary" onClick={onCancelSetup} className="flex-1">Cancel</Button>
+          <Button onClick={onConfirmSetup} className="flex-1">Install</Button>
+        </div>
+      </div>
+    );
+  }
+  if (setupStatus === 'installing') {
+    return <StatusStrip tone="busy" detail="This may take a few minutes">Installing Tailscale…</StatusStrip>;
+  }
+  if (setupStatus === 'authenticating') {
+    return <StatusStrip tone="busy" detail="Check your browser to sign in to Tailscale">Waiting for Tailscale sign-in…</StatusStrip>;
+  }
+  if (setupStatus === 'checking') {
+    return <StatusStrip tone="busy" detail="A few seconds. Leave YouCoded open.">Checking this computer&apos;s connection…</StatusStrip>;
+  }
+  if (setupStatus === 'checked' && setupCheck) {
+    if (setupCheck.listening) {
+      return (
+        <StatusStrip tone="ok" detail="No device has connected yet — pair one below to try it.">
+          {setupCheck.address ? `This computer is listening at ${setupCheck.address}.` : 'This computer is listening.'}
+        </StatusStrip>
+      );
+    }
+    return setupCheck.reason ? (
+      <ErrorState mode="recoverable" message={plainReason(setupCheck.reason)} onRetry={onRunSetup} variant="inline" />
+    ) : (
+      <ErrorState
+        mode="general"
+        title="Remote access isn't listening yet."
+        explainer="We don't know why yet. Diagnose sends the log to Claude to find out."
+        onReportBug={onReportIssue}
+        onDiagnose={onReportIssue}
+      />
+    );
+  }
+  if (setupStatus === 'error') {
+    return setupError ? (
+      <ErrorState mode="recoverable" message={plainReason(setupError)} onRetry={onRunSetup} variant="inline" />
+    ) : (
+      <ErrorState
+        mode="general"
+        title="Unable to set up remote access."
+        explainer="The installer didn't say why. Diagnose sends the log to Claude to find out."
+        onReportBug={onReportIssue}
+        onDiagnose={onReportIssue}
+      />
+    );
+  }
+  return null;
+}

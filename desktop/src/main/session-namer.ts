@@ -1,27 +1,6 @@
-// desktop/src/main/session-namer.ts
-//
-// The whole automatic-naming policy, in one place, for BOTH session lanes.
-// Replaces native-title-feeder's one-shot-per-session rule with the approved
-// behaviour: Off / Basic / AI, a name the user typed that automatic naming can
-// never overwrite, and AI reviews at completed replies 1, 3, then every 25.
-//
-// WHAT COUNTS AS A REPLY: a transcript 'turn-complete' event. Both watchers
-// emit it only when the model actually finished answering — the CC tailer
-// requires `stop_reason !== 'tool_use'` — so a turn that ran twenty tools is
-// one reply, which is what the settings copy promises.
-//
-// WHY the reply counter lives on disk and not just in memory: the schedule has
-// to survive an app restart and a resume, and it has to merge across devices
-// (max wins — a device that was closed for ten replies must not rewind it).
-// Duplicate events are filtered by transcript uuid within a run, which is the
-// case that actually occurs: a takeover/resume transition delivers the holder's
-// final turn and the requester's replayed one back to back. Neither tailer
-// re-emits history after a restart (both start at end-of-file), so the uuid set
-// does not need to persist.
-//
-// EVERY effect is an injected dep, so each one can be made to fail in tests —
-// the #177 lesson: a fake that cannot express failure certifies the bug it
-// should have caught.
+// The whole automatic-naming policy, for every session lane. A name the user typed is never
+// overwritten. A reply is one 'turn-complete'; the count is on disk (survives restart and resume,
+// max wins across devices). Every effect is injected so tests can make it fail.
 import type { TranscriptEvent } from '../shared/types';
 import type { ModelBinding } from '../shared/provider-types';
 import type { NamingPreferences } from './naming-settings';
@@ -31,51 +10,35 @@ import {
 import { isRealSessionName } from '../shared/session-title';
 import { withChatGptRequest } from './providers/chatgpt-request-diagnostics';
 
-/** How many consecutive failed generations one scheduled review will spend
- *  before giving up and waiting for the next scheduled point. Without this an
- *  offline provider would be asked once per reply, forever. */
+/** Failed generations per scheduled review, or an offline provider is asked on every reply. */
 const MAX_ATTEMPTS = 3;
 const FIRST_MESSAGE_CHARS = 500;
 const RECENT_MESSAGE_CHARS = 300;
-/** How many recent user messages the AI reviewer sees besides the opening one.
- *  Enough to notice the subject changed; small enough that the call stays cheap
- *  and can never become a transcript dump. */
+/** Recent user messages sent besides the opening one; small, never a transcript dump. */
 const RECENT_MESSAGES = 3;
 
 export interface SessionNamerDeps {
-  /** Current preference. Read fresh on every decision — a change mid-turn
-   *  must take effect on the next reply, not the next launch. */
+  /** Read fresh on every decision, so a change takes effect at once. */
   settings: () => NamingPreferences;
-  /** Where this live session's ownership record lives, or null when the
-   *  mapping is not known yet (a CC session before its first hook event).
-   *  Null is an honest skip: nothing is counted and nothing is generated. */
+  /** Null while unknown (a CC session before its first hook): nothing is counted or generated. */
   identify: (sessionId: string) => { provider: string; storeId: string } | null;
   readNaming: (provider: string, storeId: string) => Promise<NamingRecord | null>;
   mutateNaming: (
     provider: string, storeId: string, fn: (cur: NamingRecord) => NamingRecord,
   ) => Promise<NamingRecord>;
-  /** The session's OWN model. Native sessions have one; Claude Code sessions
-   *  do not — their model lives inside the CLI, which is why the CC lane falls
-   *  back to askInSessionModel below instead of substituting a paid provider. */
+  /** The session's own model; null for Claude Code, whose model lives inside the CLI. */
   getBinding: (sessionId: string) => ModelBinding | null;
   generate: (binding: ModelBinding, prompt: string) => Promise<string>;
-  /** Ask the conversation's own in-session model to write the name (the CC
-   *  auto-title hook lane). Best-effort and free; used only when AI mode is on
-   *  and no separate naming model was chosen. */
+  /** Ask the in-session model (the CC auto-title hook): best-effort and free. */
   askInSessionModel?: (sessionId: string, storeId: string) => void;
-  /** The name on screen now — context for a review, and the thing a failed
-   *  attempt must leave untouched. */
   currentName: (sessionId: string) => string;
-  /** Does this conversation already carry a real name (stored or live)?
-   *  Basic mode refuses to touch one. Provenance for names written before this
-   *  feature existed is UNKNOWABLE — a title on an old conversation may well be
-   *  one the user typed into some other client — and Basic's whole promise is a
-   *  name derived from the opening request, which it would be replacing with
-   *  the same text at best and a worse one at worst. */
+  /** A real name already, stored or live. Basic never replaces one: its origin is unknowable
+   *  and may be one the user typed elsewhere. */
   hasTitle: (sessionId: string) => Promise<boolean>;
-  /** Publish an automatic name: live pill, conversation record, remote. Called
-   *  only after the ownership record has been written. */
+  /** Called only after the ownership record is written. */
   publish: (sessionId: string, name: string, expectedAutoAt: string, opening: boolean) => Promise<void>;
+  /** False once the chat has closed: its last lines can still arrive after forget(). */
+  isOpen: (sessionId: string) => boolean;
 }
 
 interface SessionState {
@@ -84,9 +47,7 @@ interface SessionState {
   seenTurns: Set<string>;
   inFlight: boolean;
   attempts: number;
-  /** Bumped whenever the user renames, clears, or changes the mode. A result
-   *  that comes back carrying an older number is discarded — the request it
-   *  answers is no longer the one the user wants. */
+  /** Bumped on rename, clear or mode change; results from an older one are discarded. */
   generation: number;
 }
 
@@ -100,13 +61,8 @@ export interface SessionNamer {
   invalidateAll: () => void;
 }
 
-/**
- * Build the review prompt. Pure and exported so its bounds are testable: the
- * ONLY conversation text that leaves the machine is the user's own messages,
- * truncated. No tool output, no tool arguments, no assistant text, no thinking,
- * no specialist content — the settings explainer promises "conversation
- * excerpts", and this is what makes that promise true.
- */
+/** The review prompt. Only the user's own messages, truncated, ever go in it: the settings
+ *  explainer promises "conversation excerpts". */
 export function buildNamingPrompt(input: {
   first: string; recent: string[]; current: string;
 }): string {
@@ -164,10 +120,8 @@ export function createSessionNamer(deps: SessionNamerDeps): SessionNamer {
         return { ...cur, auto: name, autoAt: at };
       });
       if (!wrote) return;
-      // The sidecar write can complete after Off/invalidate, or after a title
-      // landed in the separate conversation store. Skipping publication alone
-      // leaves a ghost auto title on resume. Roll back only our exact write:
-      // a newer AI review or manual rename owns its slot independently.
+      // Off, a rename or a stored title may have landed during the write. Not publishing would
+      // leave a ghost title on resume, so roll back, but only our exact write.
       const titlePresent = await deps.hasTitle(sessionId).catch(() => true);
       if (titlePresent || generation !== state.generation || deps.settings().mode === 'off') {
         await deps.mutateNaming(ident.provider, ident.storeId, (cur) => (
@@ -185,37 +139,21 @@ export function createSessionNamer(deps: SessionNamerDeps): SessionNamer {
     }
   }
 
-  /**
-   * Count one completed reply, then review if one is due.
-   *
-   * WHY the count is NOT inside the in-flight guard: a review can take up to
-   * fifteen seconds (the generate timeout), and on a fast-replying session
-   * several replies land inside that window. Guarding the count as well as the
-   * generation silently dropped them, so the schedule drifted longer and
-   * longer on exactly the busiest conversations. The count is a locked
-   * increment on its own; only the model call needs to be exclusive.
-   */
+  /** Count one reply, then review if due. The count stays outside the in-flight guard, or
+   *  replies landing during a slow review are dropped; only the model call is exclusive. */
   async function review(sessionId: string, state: SessionState): Promise<void> {
-    // Did THIS call take the generation guard? The finally below must only
-    // release a flag it set — a concurrent call that returns early (mode Off,
-    // no review due) would otherwise clear the flag of the review that is
-    // actually running, and the next reply would start a second generation.
+    // The finally must release only a flag THIS call set, not a running review's.
     let acquired = false;
     try {
       const prefs = deps.settings();
-      // Off does not merely discard results — it never counts, never reads a
-      // model and never writes. Turning AI on later therefore finds a stale
-      // counter and names the conversation on its NEXT completed reply, which
-      // is the enable-later rule the design owed.
+      // Off never counts or writes, so enabling later names on the next reply.
       if (prefs.mode === 'off') return;
 
       const ident = deps.identify(sessionId);
       if (!ident) return; // no store identity yet — an honest skip, not a failure
 
       const existing = await deps.readNaming(ident.provider, ident.storeId).catch(() => null);
-      // The user owns this name. Do not count toward a schedule that will never
-      // run, do not read a model, do not write. This is the guarantee the whole
-      // feature is named after.
+      // The user owns this name: never count, ask a model or write.
       if (existing?.manual) return;
 
       const counted = await deps.mutateNaming(ident.provider, ident.storeId, (cur) => (
@@ -225,19 +163,14 @@ export function createSessionNamer(deps: SessionNamerDeps): SessionNamer {
       ));
       if (counted.manual || !isReviewDue(counted)) return;
 
-      // Re-entrancy guard for the GENERATION only. Two reviews falling due
-      // back to back (a takeover/resume transition, or a reply landing while a
-      // slow one runs) must not each ask a model and double-name the session.
+      // Two reviews due back to back must not both ask a model.
       if (state.inFlight) return;
       state.inFlight = true;
       acquired = true;
       const generation = state.generation;
 
       if (prefs.mode === 'basic') {
-        // Basic quotes the opening request and then keeps that name — it does
-        // not claim to notice the subject changing, so a second pass would only
-        // rewrite the same text. A conversation that already had a name when
-        // Basic was switched on keeps it, for the same reason.
+        // Basic names once from the opening request and keeps any existing name.
         if (counted.auto || await deps.hasTitle(sessionId).catch(() => true)) {
           await markReviewed(ident, counted);
           return;
@@ -251,10 +184,7 @@ export function createSessionNamer(deps: SessionNamerDeps): SessionNamer {
       // AI. A chosen naming model wins; otherwise the conversation's own model.
       const binding = prefs.model ?? deps.getBinding(sessionId);
       if (!binding) {
-        // A Claude Code session with no separately chosen model: its model
-        // lives inside the CLI, so the free in-session lane writes the name.
-        // Silently substituting a paid provider here is exactly what the
-        // design forbids.
+        // Claude Code with no chosen naming model: ask in-session. Never substitute a paid provider.
         deps.askInSessionModel?.(sessionId, ident.storeId);
         await markReviewed(ident, counted);
         return;
@@ -268,14 +198,10 @@ export function createSessionNamer(deps: SessionNamerDeps): SessionNamer {
       state.attempts += 1;
       let raw: string;
       try {
-        // WHY (cache-efficiency design §1): naming work shares the session's
-        // binding but must never overwrite the conversation's diagnostic
-        // comparison baseline; it runs in its own 'title' lane.
+        // Own 'title' lane: naming must not overwrite the conversation's diagnostic baseline.
         raw = await withChatGptRequest(sessionId, 'title', () => deps.generate(binding, prompt));
       } catch {
-        // Provider down, model removed, timeout. Stay silent — chat is not
-        // interrupted and the name on screen is untouched. Retry next reply
-        // until this review's budget is spent, then wait for the next one.
+        // Silent: retry next reply until this review's attempts are spent.
         if (state.attempts >= MAX_ATTEMPTS) {
           state.attempts = 0;
           await markReviewed(ident, counted).catch(() => { /* best-effort */ });
@@ -309,11 +235,8 @@ export function createSessionNamer(deps: SessionNamerDeps): SessionNamer {
     ));
   }
 
-  /**
-   * Persist an automatic name, then publish it. Both checks that matter are
-   * repeated HERE, after the await, because the model call is the window in
-   * which the user renames the session or switches naming off.
-   */
+  /** Persist then publish. Re-checks here because the user may rename or switch naming off
+   *  during the model call. */
   async function commit(
     sessionId: string,
     state: SessionState,
@@ -324,8 +247,7 @@ export function createSessionNamer(deps: SessionNamerDeps): SessionNamer {
     if (generation !== state.generation) return; // superseded by a rename/clear/mode change
     if (deps.settings().mode === 'off') return;
     const written = await deps.mutateNaming(ident.provider, ident.storeId, (cur) => {
-      // Last word under the lock: a rename that landed while the model was
-      // thinking wins outright, and its record is returned untouched.
+      // Under the lock, a rename wins outright.
       if (cur.manual) return cur;
       // A rollback can stamp a tombstone one millisecond ahead of the wall
       // clock. A subsequent AI name must beat that stamp in either merge order.
@@ -339,6 +261,7 @@ export function createSessionNamer(deps: SessionNamerDeps): SessionNamer {
 
   return {
     noteEvent(ev: TranscriptEvent) {
+      if (!deps.isOpen(ev.sessionId)) return;
       const state = stateFor(ev.sessionId);
 
       if (ev.type === 'user-message') {

@@ -99,14 +99,8 @@ describe('refreshChatsearchIndex', () => {
     expect(fs.existsSync(metaPath(chatsearchDir(tmp), 'claude'))).toBe(false);
   });
 
-  // Finding 1: store.list() is fail-soft all the way down (conversation-store.ts
-  // returns [] on any read failure, no error signal), so an unreadable sync
-  // space at refresh time is indistinguishable, at this layer, from "the user
-  // really has zero conversations." Writing that zero-conversation result
-  // unconditionally would overwrite a good metadata file with an empty one and
-  // stamp a fresh refreshedAt, which would suppress the CLI's own staleness
-  // banner — the exact "your history doesn't exist" false report the review
-  // flagged. A stale file must survive an empty rebuild attempt.
+  // store.list() is fail-soft (returns [] on a read failure), so an unreadable sync space looks like
+  // "no conversations". Writing that would empty a good meta file and suppress the CLI's staleness banner.
   it('does not overwrite an existing non-empty meta file with an empty rebuild', async () => {
     const transcript = path.join(tmp, 'c1.jsonl');
     fs.writeFileSync(transcript, JSON.stringify({
@@ -156,10 +150,8 @@ describe('refreshChatsearchIndex', () => {
     expect(meta.conversations).toEqual({});
   });
 
-  // MINOR finding: meta-builder.ts's laneMatches filter must be applied to the
-  // TURNS pass too (not just the metadata pass), or a lane-mismatched record
-  // gets turn lines written with no metadata row to join against — an entry
-  // the CLI can find turns for but never list, tag, or resolve a title for.
+  // The lane filter must apply to the turns pass too, or a mismatched record gets turn lines with no
+  // metadata row to join against.
   it('excludes a lane-mismatched record from the turns pass, matching the meta pass', async () => {
     const transcript = path.join(tmp, 'wrong-lane.jsonl');
     fs.writeFileSync(transcript, JSON.stringify({
@@ -188,13 +180,9 @@ describe('refreshChatsearchIndex', () => {
   });
 });
 
-// 2026-08 fix: both lanes used to resolve ONLY a device-local path derived
-// from originalPath. That path never exists for a record with an empty
-// originalPath, or one synced from another device (whose originalPath is
-// that machine's own filesystem layout) — on real data this mis-tombstoned
-// 91% of the claude lane, reporting conversations deleted when 400/400
-// sampled ones were actually present in the synced space. These tests pin
-// resolveTranscriptPathTwoStep's local-first, space-mirror-backstop order.
+// Resolve order is local first, then the synced-space mirror: a device-local path derived from
+// originalPath does not exist for an empty originalPath or a record from another device, and would
+// tombstone conversations that are present.
 describe('resolveTranscriptPathTwoStep (synced-space backstop)', () => {
   const userMsg = (content: string) => `${JSON.stringify({
     type: 'user', promptId: 'p', uuid: 'u', timestamp: '2026-07-26T18:04:11.000Z',
@@ -337,10 +325,8 @@ describe('resolveTranscriptPathTwoStep (synced-space backstop)', () => {
     }
   });
 
-  // Native transcripts use a different line format than claude's — a header
-  // line (skipped) followed by { type: 'user-message', data: { text } } lines
-  // (see extractNativeUserTurns in index-core.ts) — so the claude-shaped
-  // userMsg() fixture above does not apply here.
+  // Native transcripts are a header line then { type: 'user-message', data: { text } } lines, so the
+  // claude-shaped userMsg() does not apply.
   const nativeTranscript = (text: string) => [
     JSON.stringify({ type: 'session-header', sessionId: 'c1' }),
     JSON.stringify({

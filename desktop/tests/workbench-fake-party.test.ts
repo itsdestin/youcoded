@@ -1,9 +1,5 @@
-// Task 7c. Pins the fake Connect Four opponent's protocol against the real
-// message shapes the PartyKit room uses (wecoded-marketplace worker/src/games/relay-room.ts:
-// `{type:'player-joined', username}`, `{type:'move', username, column}`) and
-// against the real client-side rules (src/renderer/game/connect-four.ts), so
-// a drift in either the real room or the real rules would break these tests
-// too — not just something workbench-only.
+// The fake Connect Four opponent against the real room's message shapes
+// (wecoded-marketplace worker/src/games/relay-room.ts) and the real client rules.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   FakeConnectFourServer,
@@ -51,10 +47,7 @@ describe('FakeConnectFourServer', () => {
 
     server.receive(JSON.stringify({ type: 'move', username: 'you', column: 3 }), (msg) => received.push(msg));
 
-    // Your own move is applied server-side immediately (mirrors dropPiece being
-    // called synchronously in usePartyGame.ts's makeMove) — no message is
-    // delivered back to you for it (the real room never echoes the sender's
-    // own message to themselves).
+    // The room never echoes your own move back to you.
     expect(received).toHaveLength(0);
     let board = server.getBoard();
     expect(board[3]![0]).toBe(1); // red, bottom row

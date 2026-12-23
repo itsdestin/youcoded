@@ -17,3 +17,6 @@
 {"type": "session_error", "optIn": "providerError", "case": "anthropic-too-long", "text": "prompt is too long: 1048213 tokens > 1000000 maximum (provider error 400)", "errorCode": "context-too-long", "errorKind": "too-long"}
 {"type": "session_error", "optIn": "providerError", "case": "anthropic-unknown", "text": "messages.42: tool_use ids were found without tool_result blocks immediately after (provider error 400)", "errorKind": "unknown"}
 {"type": "turn_complete", "optIn": "stepLimit", "stopReason": "max_steps"}
+{"type": "turn_complete", "optIn": "stepLimit", "case": "cutoff-keep-going", "stopReason": "max_tokens"}
+{"type": "turn_complete", "optIn": "stepLimit", "case": "thinking-keep-going", "stopReason": "thinking_exhausted"}
+{"type": "turn_complete", "optIn": "stepLimit", "case": "empty-keep-going", "stopReason": "empty_response"}

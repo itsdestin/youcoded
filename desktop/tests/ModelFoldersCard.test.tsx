@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-// Model folders card and the away / delete-from-drive rows (card #333).
-import React from 'react';
+// Model folders card and the away / delete-from-drive rows.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen, waitFor, act } from '@testing-library/react';
 import { ModelFoldersCard, DownloadFolderNotice } from '../src/renderer/components/ModelFoldersCard';
-import { LocalModelRow } from '../src/renderer/components/LocalModelsSection';
+import { LocalModelRow } from '../src/renderer/components/LocalModelRow';
 import type { InstalledLocalModel, ModelFolderInfo } from '../src/shared/model-manager-types';
 
 const own: ModelFolderInfo = { path: '/home/me/.youcoded/models', name: 'This computer', builtIn: true, connected: true, modelCount: 2, isDownloadTarget: false };

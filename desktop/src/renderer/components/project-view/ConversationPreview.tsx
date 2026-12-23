@@ -1,19 +1,6 @@
-// ConversationPreview — a past conversation opened from Project View's
-// Conversations tab, in the centered detail overlay.
-//
-// Laid out like the Resume browser's preview (Destin, 2026-09-16: "resume in
-// claude should just say resume, and should allow the user to pick the model.
-// the date banner should be at the bottom. we should have some of the same
-// tag/complete/rename/other options shown in resume browser, in similar
-// styling"):
-//   header — the name (click to rename), the tag button, the Complete button
-//   body   — SessionPreviewPane, the same preview every surface shows
-//   foot   — an action card: tags, the details line with the date, then the
-//            Resume browser's own model picker, switches and Resume button
-//            (ResumeOptionsForm)
-//
-// IMPORTANT: This component NEVER spawns a Claude process by itself. Only the
-// Resume button leads to a live session, through the parent's `onResume`.
+// ConversationPreview — a past conversation opened from Project View, laid out like the Resume
+// browser's preview (name, tags, SessionPreviewPane, then ResumeOptionsForm).
+// It never starts a session itself: only the Resume button does, through `onResume`.
 import { useMemo, useState, useEffect } from 'react';
 import type { PastSession } from '../../../shared/types';
 import { ProjectDetailOverlay } from './ProjectDetailOverlay';
@@ -28,7 +15,7 @@ import { usePreviewMeta } from '../../hooks/usePreviewMeta';
 import { useTagRegistry } from '../../hooks/useTagRegistry';
 import { namingApi } from '../assistant-settings/naming-api';
 import { useRenamedSessions } from '../assistant-settings/use-renamed-sessions';
-import { COPY } from '../../../shared/chatsearch-refs';
+import { COPY, previewLaneFor } from '../../../shared/chatsearch-refs';
 import { ScreenMark } from '../../shoot-mode';
 
 interface ConversationPreviewProps {
@@ -41,9 +28,7 @@ interface ConversationPreviewProps {
 
 export function ConversationPreview({ session, onClose, onResume, defaultModel, defaultSkipPermissions }: ConversationPreviewProps) {
   const registry = useTagRegistry();
-  // Tags, note, Priority and Complete are read for THIS conversation: the
-  // Projects list does not carry tags or notes, so the row alone would show
-  // none and a tag toggle would start from a wrong picture.
+  // Read per conversation: the Projects list carries no tags or notes.
   const meta = usePreviewMeta(session.sessionId);
   const options = useResumeOptions(defaultModel, defaultSkipPermissions);
   const [renaming, setRenaming] = useState(false);
@@ -53,8 +38,7 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
   const renamed = useRenamedSessions(sources);
   const name = renamed[session.sessionId] ?? session.name ?? '';
 
-  // The row as the card parts draw it, with what the meta read found. Until
-  // that read lands, the list's own flags stand in.
+  // The list's flags stand in until the meta read lands.
   const row: PastSession = {
     ...session,
     name,
@@ -70,8 +54,7 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
   }, [session.sessionId]);
 
 
-  // The name renames on click, dotted-underlined with a pencil — the Resume
-  // card's own title control. Without the naming service it is plain text.
+  // Renames on click, like the Resume card; plain text without the naming service.
   const title = namingApi() ? (
     <Button
       variant="ghost"
@@ -91,8 +74,7 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
     </Button>
   ) : (name || 'Untitled');
 
-  // Tag and Complete, in the Resume card's order: Complete — the one that
-  // changes what the Resume list shows — outermost.
+  // Tag then Complete (outermost), in the Resume card's order.
   const tools = (
     <div className="relative flex items-center">
       <button
@@ -113,10 +95,9 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
         onToggle={(next) => void meta.toggleFlag('complete', next)}
         className="px-1 py-1.5"
       />
-      {/* Session details as a popup, the same as everywhere else (resume-sheet-4). */}
+      {/* The shared session-details popup. */}
       <Dialog noScreen="Session details again, from a project preview; photographed as chat/resume/organize" open={sheetOpen} onClose={() => setSheetOpen(false)} title="Session details" size="panel">
-        {/* An unreadable note is reported, never opened as an empty editor —
-            a save writes the whole note (code review 2026-09-11, F1). */}
+        {/* An unreadable note is reported, never opened empty: a save writes the whole note. */}
         {meta.unreadable ? (
           <ErrorState
             variant="inline"
@@ -140,22 +121,25 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
     </div>
   );
 
+  const lane = previewLaneFor(session.provider);
   return (
     <>
       <ProjectDetailOverlay title={title} onClose={onClose} tools={tools}>
         <ScreenMark name="projects/conversations/preview" />
         <div className="flex h-full min-h-0 flex-col preview-backdrop">
           <div className="min-h-0 flex-1">
+            {lane ? (
             <SessionPreviewPane
-              provider={session.provider === 'native' ? 'native' : 'claude'}
+              // See previewLaneFor in shared/chatsearch-refs.ts.
+              provider={lane}
               id={session.sessionId}
               title={name}
               projectSlug={session.projectSlug}
               backdrop={false}
             />
+            ) : null}
           </div>
-          {/* The Resume browser's action card, with the conversation's tags and
-              details line (and so its date) on top — the date's new home. */}
+          {/* The Resume browser's action card, with tags and details (and so the date) on top. */}
           <div className="shrink-0 p-3 pt-0">
             <div className="rounded-lg border border-edge bg-panel shadow-[0_4px_16px_rgba(0,0,0,0.18)]">
               <div className="px-3 pt-2.5">

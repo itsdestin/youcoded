@@ -4,6 +4,7 @@
 // comes back and a changed one is kept twice. WHY rewritten: the older history also holds the app's own folders (personal-folders.ts), which must never be
 // in this one. Each older commit is rebuilt with those left out, by a rule that depends only on the commit and its parents, so two devices get the SAME
 // commit for every version they both had and the merge finds it. The older history is only read.
+// THE RULES THAT DECIDE WHAT IS LEFT OUT ARE THEREFORE FROZEN (devices switch on different days, on different app versions): tests/mesh/files/rewrite-rules.test.ts fails when one changes.
 import fs from 'fs';
 import path from 'path';
 import { isAppPersonalPath } from '../../sync-spaces/personal-folders';

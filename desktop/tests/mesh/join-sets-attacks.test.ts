@@ -14,16 +14,6 @@ const S3 = '5e5e5e5e-1111-4222-8333-444455556666';
 const S4 = '6f6f6f6f-2222-4333-8444-555566667777';
 const exchange = (n: number, sessionId: string) => [cc.user(`question ${n}`, { sessionId }), cc.block(`m${n}a`, 'tool_use', 'tool_use', { sessionId }), cc.toolResult(), cc.block(`m${n}b`, 'end_turn', 'text', { sessionId }), cc.turnDuration()];
 const chatPath = (claudeDir: string, id: string): string => { const d = path.join(claudeDir, '-synthetic-project'); fs.mkdirSync(d, { recursive: true }); return path.join(d, `${id}.jsonl`); };
-async function rowsOf(w: JoinWorld, n: string): Promise<Record<string, { versions: Array<{ version: string; lines: number }> }>> {
-  const out: Record<string, { versions: Array<{ version: string; lines: number }> }> = {};
-  for (const r of await w.get(n).chats()) out[r.chatId] = { versions: r.versions.map((v) => ({ version: v.version, lines: v.lines })) };
-  return out;
-}
-const copy = async (w: JoinWorld, n: string, chat: string): Promise<Buffer | null> => {
-  const r = (await w.get(n).chats()).find((x) => x.chatId === chat);
-  if (!r || r.versions.length !== 1 || r.versions[0].lines === 0) return null;
-  return Buffer.concat(await w.get(n).chatLines(r.versions[0].version, 0, r.versions[0].lines));
-};
 
 describe('t3: retiring the joining laptop later hides nobody else\'s chats', () => {
   it('B joins A\'s set with companion C (which holds a chat from the old set); A removes B and restarts: C\'s chat still lists with its version, and a chat C starts afterwards still reaches A', async () => {

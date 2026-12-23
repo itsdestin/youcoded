@@ -90,8 +90,7 @@ describe('fileTypeGroup', () => {
   });
 });
 
-// fileKind / previewKind — the tile-and-chip mapping that moved here from the
-// attachment-chip mock-up when design C shipped (2026-08-27).
+// fileKind / previewKind: the tile-and-chip mapping.
 describe('fileKind / previewKind', () => {
   it('buckets by extension, with unknown for anything it cannot vouch for', () => {
     const cases: Array<[string, string]> = [

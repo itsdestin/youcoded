@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-// The notice strip above a chat's message box (waiting-notice T1): it leaves by itself when its reason is
-// gone, orders its buttons as Destin asked, and lays them under the words on a phone.
+// The notice strip above a chat's message box: it leaves by itself when its reason is gone, keeps its
+// button order, and lays the buttons under the words on a phone.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { render, screen, cleanup, act, fireEvent } from '@testing-library/react';

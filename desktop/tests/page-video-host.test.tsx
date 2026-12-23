@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// The host side of a page's camera video: what PageHost does between the
-// page's `youcoded.video(...)` and main. Everything real here except the
-// browser's own peer connection, <video> and bitmap maker, which are scripted
-// fakes (no camera, no network, no sleeping: fake timers and explicit "frame
-// arrives" calls drive every step).
+// Host side of a page's camera video. Only the browser's peer connection, <video> and bitmap maker are
+// scripted fakes; fake timers and explicit "frame arrives" calls drive every step.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { createPageVideoHub, DISCONNECT_MS, ICE_GATHER_CAP_MS, QUIET_MS, VIDEO_MAX_MS, VIDEO_PING_MS, type PeerLike, type VideoElLike, type VideoHostDeps } from '../src/renderer/components/pages/page-video-host';
@@ -189,14 +186,14 @@ describe('starting a video', () => {
     const r = rig();
     r.hub.handleFrameMessage(START);
     await flush();
-    r.push({ socket: 'lv1', kind: 'video-candidate', candidate: '{"candidate":"candidate:1 1 udp 1 192.168.4.9 5 typ host"}' });
+    r.push({ socket: 'lv1', kind: 'video-candidate', candidate: '{"candidate":"candidate:1 1 udp 1 192.168.0.60 5 typ host"}' });
     r.push({ socket: 'lv1', kind: 'video-candidate', candidate: 'not json' });
     expect(r.peers[0].candidates).toEqual([]);
     r.push({ socket: 'lv1', kind: 'video-answer', answer: 'v=0 answer' });
     await flush();
     expect(r.peers[0].remote).toEqual([{ type: 'answer', sdp: 'v=0 answer' }]);
-    expect(r.peers[0].candidates).toEqual([{ candidate: 'candidate:1 1 udp 1 192.168.4.9 5 typ host' }]);
-    r.push({ socket: 'lv1', kind: 'video-candidate', candidate: '{"candidate":"candidate:2 1 udp 1 192.168.4.10 5 typ host"}' });
+    expect(r.peers[0].candidates).toEqual([{ candidate: 'candidate:1 1 udp 1 192.168.0.60 5 typ host' }]);
+    r.push({ socket: 'lv1', kind: 'video-candidate', candidate: '{"candidate":"candidate:2 1 udp 1 192.168.0.61 5 typ host"}' });
     await flush();
     expect(r.peers[0].candidates).toHaveLength(2);
     r.hub.dispose();

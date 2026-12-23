@@ -45,10 +45,13 @@
         // background over wallpaper themes, review deck R-5) — not an
         // arbitrary restyle — so it's allowed on <Button> specifically,
         // same escape hatch the raw <button> uses in SessionDrawer.tsx.
+        // brand-tokens on <Dialog>: a real class (styles/brand.css) that gives a popup opened on the always-light setup
+        // page that page's colours, since the popup is drawn outside it; it sets colours only, never restyles the popup.
         "shadcn/no-restyle": ["warn", {
           "allow": ["layout"],
           "contracts": [
-            { "pattern": "^Button$", "allow": ["layout", "solid-accent"] }
+            { "pattern": "^Button$", "allow": ["layout", "solid-accent"] },
+            { "pattern": "^Dialog$", "allow": ["layout", "brand-tokens"] }
           ]
         }],
         "shadcn/no-raw-colors": "warn",

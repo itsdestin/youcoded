@@ -1,18 +1,7 @@
 // @vitest-environment jsdom
-// Empty-step recovery (spec 2026-08-21, decision 4) — review fix, PR #324.
-//
-// The unit tests that shipped with the recovery ladder mounted
-// AssistantTurnBubble DIRECTLY and asserted on reducer state — so they all
-// passed while the feature was dead in the real app: ChatView's timeline gate
-// (`if (!turn || turn.segments.length === 0) return null;`) dropped every
-// segment-less turn before AssistantTurnBubble ever mounted, which is exactly
-// the shape the empty_response footer exists for. This test crosses the
-// ChatView boundary: state in, rendered footer out.
-//
-// Scaffolding mirrors ChatView.test.tsx (the established
-// ChatView mounting pattern): chat-context and app-wide contexts are mocked,
-// jsdom gets an IntersectionObserver stub.
-import React from 'react';
+// ChatView's timeline gate must not drop a segment-less turn: that is exactly the shape the
+// empty_response footer exists for, and mounting AssistantTurnBubble directly cannot see it. Scaffolding
+// mirrors ChatView.test.tsx.
 import { describe, it, expect, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 
@@ -46,7 +35,7 @@ vi.mock('../src/renderer/state/chat-context', () => ({
 }));
 
 vi.mock('../src/renderer/state/ArtifactContext', () => {
-  // ChatView reads the artifact store through narrow selectors (perf, 2026-09-23).
+  // ChatView reads the artifact store through narrow selectors.
   const state = { drawerOpenBySession: {}, drawerExpanded: false };
   return {
     useArtifactSelector: (select: (s: any) => unknown) => select(state),
@@ -104,5 +93,29 @@ describe('ChatView timeline gate — segment-less turns (empty-step recovery)', 
     cleanup();
     const { container } = renderWithTurn(null);
     expect(container.textContent).not.toContain('Response ended');
+  });
+});
+
+// Keep going also follows a reply cut off at its length limit, thinking that used the whole allowance,
+// and an empty reply, on the same row as the step limit's.
+describe('ChatView Keep going row (native chats)', () => {
+  const renderNative = (stopReason: string | null) => {
+    mocks.state = {
+      ...emptySessionState(),
+      timeline: [{ kind: 'assistant-turn', turnId: 'turn_1' }],
+      assistantTurns: new Map([['turn_1', segmentlessTurn(stopReason)]]),
+    };
+    return render(<ChatView sessionId="s1" visible={true} sessionActive={true} provider="native" />);
+  };
+  it.each(['max_steps', 'max_tokens', 'thinking_exhausted', 'empty_response'])('shows Keep going after %s', (reason) => {
+    cleanup();
+    const { container } = renderNative(reason);
+    expect(container.textContent).toContain('Keep going');
+  });
+  it('shows no Keep going after a normal ending, and says plainly what happened when thinking ran out', () => {
+    cleanup();
+    expect(renderNative('end_turn').container.textContent).not.toContain('Keep going');
+    cleanup();
+    expect(renderNative('thinking_exhausted').container.textContent).toContain('used up its whole reply allowance thinking');
   });
 });

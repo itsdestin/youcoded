@@ -1,10 +1,6 @@
 // desktop/src/main/sync-spaces/repo-visibility.ts
-// Sync must never push someone's conversations or project files to a PUBLIC GitHub repo.
-//
-// WHY (security hardening 2026-10-30): new sync repos are created private, but (a) an
-// already-existing same-named repo used to be adopted without looking at its visibility,
-// and (b) a repo flipped public later was never noticed. This module holds the plain
-// error and a cached re-check that runs before a sync cycle.
+// Sync must never push conversations or project files to a PUBLIC GitHub repo: an adopted
+// same-named repo may be public, or one may be flipped public later. Cached re-check per cycle.
 import { GITHUB_AUTH_ERROR_CODE, repoPublicError } from '../github-client';
 
 /** `https://github.com/owner/name(.git)` -> { owner, name }, else null. */
@@ -24,14 +20,9 @@ function repoUncheckedError(repoName: string): Error {
 export const VISIBILITY_RECHECK_MS = 30 * 60 * 1000;
 
 /**
- * Returns a checker: `await check(remoteUrl)` throws the coded public-repo error when the
- * repo is public, and otherwise returns. A "private" answer is cached for
- * VISIBILITY_RECHECK_MS so the normal 2-minute sync cycle makes at most ~2 extra GitHub
- * calls an hour. A lookup that fails or gives no clear answer (offline, signed out, repo not
- * visible) now PAUSES that sync cycle with a plain message — fail closed (integration review 2026-11-01): "can't tell" must
- * not mean "assume private", because a skipped check is exactly how a public repo goes unnoticed. The next cycle asks
- * again, so a hiccup clears itself. A "public" answer is never cached, so fixing the repo
- * resumes sync on the very next cycle.
+ * `await check(remoteUrl)` throws if the repo is public. FAILS CLOSED: a lookup with no clear
+ * answer pauses that cycle. Only "private" is cached (VISIBILITY_RECHECK_MS), so fixing a
+ * public repo resumes sync next cycle.
  */
 export function makeRepoVisibilityChecker(api: Api, now: () => number = Date.now, recheckMs: number = VISIBILITY_RECHECK_MS) {
   const okUntil = new Map<string, number>();

@@ -1,7 +1,5 @@
-# Used only by protected Mac release/master-beta jobs. The base path stays ad-hoc
-# for desktop CI, local development and branches with no Apple credentials.
-# WHY an explicit identity: inheriting '-' would ignore the real certificate and
-# silently produce an ad-hoc app even with CSC_LINK configured.
+# Signed Mac builds only; the base config stays ad-hoc. The identity must be explicit: an inherited
+# '-' would silently sign ad-hoc despite CSC_LINK.
 extends: ./electron-builder.yml
 mac:
   # WHY no "Developer ID Application:" prefix: v26 rejects it in the qualifier;

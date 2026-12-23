@@ -12,11 +12,9 @@ const KIND_BY_EXT: Record<string, OfficeKind> = {
 /** The formats main's translator and version history accept (x2t.ts, versions.ts). */
 const EDITABLE_EXT = new Set(['docx', 'xlsx', 'pptx']);
 
-/** Files the file viewers edit in Office instead of as text.
- *  WHY only docx/xlsx/pptx (final review, finding 1): main refuses the older and
- *  OpenDocument formats, so offering Office for a .doc hid its "Open with the default
- *  app" button and showed an Edit that dead-ended. KIND_BY_EXT stays wider because
- *  officeFileFor still names the kind of any Office-family file it is handed. */
+/** Files the file viewers edit in Office instead of as text. Only docx/xlsx/pptx: main refuses
+ *  older and OpenDocument formats, so offering Office for a .doc would dead-end. KIND_BY_EXT is
+ *  wider because officeFileFor names the kind of any Office-family file it is handed. */
 export function isOfficeEditable(path: string): boolean {
   return EDITABLE_EXT.has(path.split('.').pop()?.toLowerCase() ?? '');
 }

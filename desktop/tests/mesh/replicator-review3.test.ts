@@ -4,7 +4,7 @@ import * as nodePath from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { repWorld, wireId, lineSet, type World } from './replicator-world';
-import { GROUP_LIVE, headsBodyOf, KIND_HEADS, KIND_WANT } from '../../src/main/mesh/replicator/wire';
+import { GROUP_LIVE, headsBodyOf, KIND_HEADS } from '../../src/main/mesh/replicator/wire';
 import { SignedHeads } from '../../src/main/mesh/replicator/signed-heads';
 import { realFs } from '../../src/main/mesh/store/fsio';
 

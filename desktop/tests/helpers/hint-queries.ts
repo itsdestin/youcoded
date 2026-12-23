@@ -1,7 +1,4 @@
-// WHY: hover hints are the app's own <Tooltip> now, not the browser's `title=` bubble, so the
-// hint words sit on the control as `data-hint` (see Tooltip.tsx). Testing Library's *ByTitle
-// queries look for `title`, so tests that asserted a hint's words use these instead - the
-// assertion is unchanged, only where the words are read from.
+// Hover hints are the app's own <Tooltip> (`data-hint`), not `title=`, so tests query these instead of *ByTitle.
 import { waitFor } from '@testing-library/react';
 
 type Root = ParentNode;

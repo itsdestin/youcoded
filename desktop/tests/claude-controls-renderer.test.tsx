@@ -128,6 +128,19 @@ describe('Claude chat transport choice',()=>{
     expect(t.sendInput).toHaveBeenCalledWith(S,'\r');
     t.view.unmount();
   });
+  // WHY: a past chat's tab ('past:<id>') has no terminal. Its waiting first message is a pending bubble there; the
+  // 8 s Enter retry once fired at it (seen as a flaky app-agy-sign-in-retry "taken over" test on a loaded machine).
+  it('never sends the retry Enter to a past chat\'s tab, which has no terminal',async()=>{
+    const sendInput=vi.fn();(window as any).claude={session:{sendInput,control:vi.fn()}};
+    const P='past:p-1';const {store,wrapper}=makeStoreWrapper([P]);
+    // undefined provider: a past tab is in no session list, which the hook would otherwise read as Claude.
+    const view=renderHook(()=>useSubmitConfirmation({activeSessionId:P,activeViewMode:'chat',providerForSession:()=>undefined}),{wrapper});
+    act(()=>{store.dispatch({type:'USER_PROMPT',sessionId:P,content:'held words',timestamp:Date.now()});});
+    expect((store.getSession(P).timeline.find(e=>e.kind==='user') as any).pending).toBe(true);
+    await act(async()=>{await vi.advanceTimersByTimeAsync(30000);});
+    expect(sendInput).not.toHaveBeenCalled();
+    view.unmount();
+  });
   it('does not reinterpret other slash commands as direct chat prompts',async()=>{
     const t=setup({status:'accepted',requestId:'r'});act(()=>{t.send([],'/some-plugin:skill');});
     await act(async()=>{await vi.advanceTimersByTimeAsync(0);});

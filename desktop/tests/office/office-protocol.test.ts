@@ -96,17 +96,10 @@ describe('officeRequestHandler', () => {
     expect(encoded.status).toBe(404);
   });
 
-  // WHY these four are separate from the pair above: `new URL()` itself removes a literal
-  // ".." or "%2e%2e" PATH SEGMENT before the handler ever runs — the two cases above never
-  // reach serveConfined's realpath check at all. An encoded slash (%2f) or backslash (%5c) is
-  // not a segment separator to the URL parser, so it survives parsing untouched and only
-  // becomes a real "../" (or "..\") once this module's own decodeURIComponent runs. Each
-  // targets a REAL file placed outside the folder its request is nominally confined to, so a
-  // wrongly-permissive change reads real bytes back (200), not just a coincidental ENOENT. The
-  // %5c (backslash) case is Windows-only IN EFFECT: `path`'s POSIX implementation never treats
-  // `\` as a separator, so on this platform "..\..\<name>" is an inert single-component
-  // filename that 404s on plain ENOENT regardless of the guard — it only exercises the
-  // confinement check on win32, where `path.sep` is `\`.
+  // `new URL()` removes literal ".." and "%2e%2e" segments before the handler runs, but an encoded
+  // slash or backslash survives and becomes "../" only at decodeURIComponent. Each case targets a REAL
+  // file outside the confined folder, so a permissive change returns 200. The %5c case only exercises
+  // the guard on win32; elsewhere it is a plain ENOENT.
   describe('traversal that only becomes real after this module\'s own decode', () => {
     // Shared by the encoded-slash and encoded-backslash editors/-escape cases below: a real
     // add-on root with a real file (secret.txt) sitting one level ABOVE editors/, so a request

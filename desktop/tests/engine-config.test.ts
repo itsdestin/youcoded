@@ -9,11 +9,8 @@ import {
 } from '../src/main/engine/engine-config';
 import type { EngineBackend } from '../src/shared/engine-types';
 
-// Every backend the app can install, spelled out as an exhaustive Record so
-// that ADDING one to EngineBackend and forgetting engine-config's allowlist
-// fails to COMPILE here. Without the allowlist entry the save succeeds and
-// reads back as null, and the user's chosen backend silently reverts to the
-// platform default on the next launch — a bug with no error message anywhere.
+// An exhaustive Record, so adding an EngineBackend without adding it to engine-config's allowlist fails to
+// COMPILE; otherwise the choice silently reverts on the next launch.
 const EVERY_BACKEND: Record<EngineBackend, true> = {
   vulkan: true, cpu: true, metal: true, cuda: true, rocm: true,
 };
@@ -62,10 +59,8 @@ describe('engine-config', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The engine section grows (2026-09-05 local-engine upgrades §Storage): the two
-// speed switches and the per-model settings. THE RULE THIS PINS: a key that is
-// absent means today's behaviour — an install that predates the feature, a file
-// a person edited, and a fresh one must all run the same way.
+// engine.speed and per-model settings. THE RULE: an absent key means default behaviour (old, hand-edited and
+// fresh files alike).
 // ---------------------------------------------------------------------------
 describe('engine.speed', () => {
   it('is speculative ON and cache compression OFF when nothing has ever been saved', () => {

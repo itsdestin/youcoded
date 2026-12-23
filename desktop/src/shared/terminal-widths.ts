@@ -1,17 +1,10 @@
-// terminal-widths.ts — teach an xterm terminal to count joined emoji the way Claude Code draws them.
+// Teaches an xterm terminal to count joined emoji as Claude Code does: each emoji CLUSTER is one 2-column character, while
+// xterm's Unicode 11 counts the parts. Without this every redraw after one lands columns off, in the visible terminal and
+// the hidden copy session-screens.ts reads, breaking the message box outline so the app believes a question is open.
+// (test-conpty/probe-terminal-widths.mjs, check-terminal-widths.mjs.)
 //
-// WHY (Destin, 2026-10-22: a family emoji garbled the terminal, then the app said "Claude Code is waiting on something"
-// and held his messages): Claude Code lays its screen out counting each emoji CLUSTER as one 2-column character. xterm's
-// Unicode 11 widths count the parts: 👨‍👩‍👧 is 6 columns, 👍🏽 is 4, ❤️ and 1️⃣ are 1. Every redraw after such a character
-// then lands a few columns off and leaves junk behind — in the visible terminal AND in the computer's hidden copy that
-// session-screens.ts reads to find the message box. With the box outline broken, the app (and the queue) believed a
-// question was open. Measured against CLI 2.1.309: test-conpty/probe-terminal-widths.mjs + check-terminal-widths.mjs.
-//
-// The rules, on top of Unicode 11 (which already handles CJK, accents, flags and Persian/Hindi joiners correctly):
-//   - a zero-width joiner after an emoji joins the NEXT emoji into the same 2-column cluster;
-//   - VS16 (U+FE0F) after an emoji or a keycap base (0-9 # *) makes the cluster 2 columns;
-//   - a skin-tone modifier after an emoji is part of it (no extra columns).
-// A joiner between letters (Persian, Hindi) is untouched: only clusters that START with an emoji are changed.
+// On top of Unicode 11: ZWJ after an emoji joins the next; VS16 after an emoji or keycap base makes 2 columns; a skin-tone
+// modifier adds none. Joiners between letters (Persian, Hindi) are untouched.
 import type { Terminal as XTerm } from '@xterm/xterm';
 import type { Terminal as HeadlessTerminal } from '@xterm/headless';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
@@ -30,8 +23,7 @@ const AFTER_ZWJ = 4;   // the cluster's last character was a zero-width joiner
 const ZWJ = 0x200d;
 const VS16 = 0xfe0f;
 const PICTOGRAPHIC = /\p{Extended_Pictographic}/u;
-// WHY a lookup table: this runs for every character the terminal draws, and Claude Code's screen is full of box-drawing
-// lines (U+2500…). Nothing below U+00A9 is pictographic; each other code point is tested once, then remembered.
+// A lookup table: this runs for every drawn character. Nothing below U+00A9 is pictographic.
 const BMP_SEEN = new Uint8Array(0x10000); // 0 = not yet tested, 1 = no, 2 = yes
 const ASTRAL_SEEN = new Map<number, boolean>();
 function isEmoji(cp: number): boolean {

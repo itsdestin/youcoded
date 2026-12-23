@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
-// Guard for the session-switch pop-in fix (2026-09-18).
-//
-// THE POINT OF THIS FILE: everything a returning conversation needs must be done
-// by the time React's layout effects have run — the last moment before the
-// browser paints — and in an order where each step measures the result of the
-// one before. A requestAnimationFrame, an observer or a timer in this path is the
-// bug coming back, and none of them run in these tests, so reintroducing one
-// turns the assertions below red.
+// Everything a returning conversation needs must be done by the end of React's layout effects (before
+// paint), each step measuring the last one's result. A frame, observer or timer there brings pop-in back,
+// and none of them run in these tests.
 import { describe, it, expect, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useSwitchFirstFrame } from './use-switch-first-frame';

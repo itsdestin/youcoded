@@ -1,8 +1,5 @@
-// RemoteServer (src/main/remote-server.ts) — what a phone gets from the host, driven through a fake
-// socket: the page it is served, pairing and auth limits, the catch-up when the phone says it is
-// ready, reconnect replay, Refresh, the host log, and the messages it relays.
-// WHY not in remote-server.test.ts: that file mocks remote-config, http, session-browser and the
-// conversations service for the whole file; these cases use the real ones.
+// RemoteServer: what a phone gets from the host, through a fake socket. Not in remote-server.test.ts
+// because that file mocks remote-config, http, session-browser and conversations for the whole file.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
 import fs, { mkdtempSync, rmSync } from 'node:fs';
@@ -35,11 +32,9 @@ vi.mock('ws', async () => {
   return { WebSocketServer: MockWebSocketServer, WebSocket: MockWebSocket };
 });
 
-// Destin, 2026-09-11: "still flashes the password screen at me on refresh/reconnect and takes a while
-// to load back in". The dev window served the phone a copy of the app built the night before
-// (dist/renderer, left by an Android test build): the remote server serves a built copy whenever one
-// exists, so none of the day's phone-side fixes reached the phone. In development the phone now gets
-// live code unless a fresh copy was asked for (run-dev.sh --phone-build), and the log says which.
+// The remote server serves a built copy of the app whenever one exists, so in development a stale build
+// would hide phone-side fixes: a dev phone gets live code unless a fresh copy was asked for
+// (run-dev.sh --phone-build), and the log says which.
 describe('RemoteServer — the page a phone is served', () => {
   describe('which copy of the app a phone is served', () => {
     it('the installed app serves its built copy', () => {
@@ -67,9 +62,8 @@ describe('RemoteServer — pairing', () => {
       return { ...actual, remoteDeviceStorePath: () => join(dir, '.remote-devices.json') };
     });
   });
-  // WHY flush first: the device store saves in the background (temp file + rename), so a sign-in near the end of a
-  // test can still be writing when the folder is removed — ENOTEMPTY on CI (2026-12-11). Wait for every server's
-  // queued save, then remove with retries as the hygiene rule asks.
+  // The device store saves in the background (temp file + rename): flush every server before removing the
+  // folder, or CI gets ENOTEMPTY.
   const servers: unknown[] = [];
   afterEach(async () => {
     for (const s of servers.splice(0)) await (s as { flushPairedDevices(): Promise<void> }).flushPairedDevices().catch(() => {}); // benign: a failed final save is not what these tests check
@@ -308,13 +302,12 @@ describe('RemoteServer — pairing', () => {
       for (const ws of [first, second]) {
         expect(ws.last()).toMatchObject({ type: 'auth:ok', platform: 'desktop', sessionNaming: true, protocolVersion: 1 });
         // A screen watching a computer cannot open the computer's folders or tear a window out; it MAY drive the app's own engine, which runs on the computer.
-        expect(ws.last()!.capabilities).toMatchObject({ nativeWindows: false, openInOs: false, nativeSessions: true, terminalTransport: 'text', terminalScreenRead: false });
+        expect(ws.last()!.capabilities).toMatchObject({ nativeWindows: false, openInOs: false, nativeSessions: true });
       }
     });
 
     it('the same browser signing in with the password again keeps its one row', async () => {
-      // Destin, 2026-09-11: "each sign in seems to create a new device entry … even though all the
-      // same device". The browser names its own row; the host still never matches devices by name.
+      // The browser names its own row; the host never matches devices by name.
       const { server } = await makeServer();
       const first = await connect(server, { password: 'correct-horse', deviceName: 'Chrome on Android' });
       const deviceId = first.last()!.deviceId as string;
@@ -374,7 +367,7 @@ describe('RemoteServer — pairing', () => {
     });
 
     it('a device unused for 90 days is signed out with its own close code and message reason', async () => {
-      // Destin 2026-10-31. The phone must be able to say WHY (not the generic "no longer accepts this device").
+      // The phone must be able to say WHY, not just "no longer accepts this device".
       const { server } = await makeServer();
       const paired = await connect(server, { password: 'correct-horse', deviceName: 'My phone' });
       const deviceId = paired.last()!.deviceId as string;
@@ -404,19 +397,11 @@ describe('RemoteServer — pairing', () => {
 });
 
 describe('RemoteServer — auth rate limit', () => {
-  // WHY no source reads here any more (Plan B, 2026-09-16): that no failure budget is keyed by
-  // network address or shared between connections, and that a burst SLOWS new connections rather
-  // than refusing them, are the ast-grep rules no-ip-keyed-failure-bucket and
-  // remote-burst-slows-not-refuses. The cases below drive a socket.
 
   describe('a single connection cannot be used as an unlimited guessing channel', () => {
     it('gives a socket ONE auth attempt and then closes it', async () => {
-      // Behaviour, not a grep — and writing it is what found the gap. The source-scan
-      // version asserted that `attemptsOnThisSocket` and `AUTH_ATTEMPTS_PER_SOCKET`
-      // appeared in the file; they did, and the five-attempt budget they named was
-      // unreachable, because the handler detaches itself on the first message and never
-      // re-attaches. One attempt per connection is STRICTER than the five the code claimed,
-      // so the code was corrected to say one rather than the behaviour loosened to five.
+      // Behaviour, not a grep: the handler detaches after the first message, so a source scan for an attempts
+      // budget passes while one socket gets exactly one attempt.
       const { EventEmitter } = await import('node:events');
       const { RemoteServer } = await import('../src/main/remote-server');
       const sessionManager: any = new EventEmitter();
@@ -509,9 +494,8 @@ describe('RemoteServer — auth rate limit', () => {
   });
 });
 
-// Remote access batch 2, design §1 A (T1), trimmed by one-core R5-2: the phone tells the host when its page is listening, and the host
-// then sends the global state a screen needs (the session list, topic names, the last status). There is no restore sequence, no queue and
-// no cut line any more: a conversation's content comes from `session:open` (tests/session-open.test.ts, tests/session-fill-reconnect.test.ts).
+// The phone says when its page is listening; the host then sends the global state (session list, topic
+// names, last status). Conversation content comes from `session:open`.
 describe('RemoteServer — readiness', () => {
   class FakeSocket extends EventEmitter {
     frames: any[] = [];
@@ -580,28 +564,17 @@ describe('RemoteServer — readiness', () => {
     expect(ws.frames.length).toBe(4);
   });
 
-  it('an older page (client:ready with a seq and no version, expecting a chat snapshot) is answered with a degraded snapshot of one refresh notice, not left blank and not looped (tests/old-phone-page.test.ts drives the real old page)', async () => {
+  it('a page saying an old version, or only a seq, gets the ordinary hello: no close, no snapshot', async () => {
     const server = await makeServer();
-    const { ws } = connect(server);
-    const close = vi.spyOn(ws, 'close');
-    ws.emit('message', JSON.stringify({ type: 'client:ready', payload: { seq: 1, reconnect: false, ptyOffsets: {} } }));
-    await tick(); await tick();
-    expect(close).not.toHaveBeenCalled();
-    const hydrate = ws.frames.find((f: any) => f.type === 'chat:hydrate');
-    expect(hydrate.payload).toMatchObject({ degraded: true, seq: 1 });
-  });
-
-  it('a page that says its version is welcome; a page that says an old version is refused', async () => {
-    const server = await makeServer();
-    const a = connect(server);
-    a.ws.emit('message', JSON.stringify({ type: 'client:ready', payload: { reconnect: false, protocolVersion: 2 } }));
-    await tick(); await tick();
-    expect(a.ws.types()).toContain('session:created');
-    const b = connect(server);
-    const close = vi.spyOn(b.ws, 'close');
-    b.ws.emit('message', JSON.stringify({ type: 'client:ready', payload: { protocolVersion: 1 } }));
-    await tick(); await tick();
-    expect(close).toHaveBeenCalledWith(4005, expect.any(String));
+    for (const payload of [{ seq: 1, reconnect: false }, { protocolVersion: 1 }]) {
+      const { ws } = connect(server);
+      const close = vi.spyOn(ws, 'close');
+      ws.emit('message', JSON.stringify({ type: 'client:ready', payload }));
+      await tick(); await tick();
+      expect(close).not.toHaveBeenCalled();
+      expect(ws.types()).toContain('session:created');
+      expect(ws.types()).not.toContain('chat:hydrate');
+    }
   });
 
   it('a second client:ready on one connection is ignored', async () => {
@@ -647,13 +620,8 @@ describe('RemoteServer — readiness', () => {
   });
 });
 
-// Remote access, 2026-09-11 phone pass — the host half of the reliability fixes
-// (docs/archive/reviews/2026-09-11-remote-batch-2-3-phone-pass.md, investigation items 5–7):
-//  - the dev log said `client:ready ignored in phase live`: a phone's page took more than 5 s to
-//    start listening, the host's 5 s fallback ran the catch-up into a page that could not hear
-//    it, and the phone showed "may be out of date";
-//  - reads a phone's screens load at start were "unhandled channel", so those screens were empty;
-//  - the host logged no connects, drops or catch-ups, so none of this could be traced.
+// Host-side reliability: a page slow to listen must not miss the catch-up, the reads a phone's screens
+// load at start must be answered, and connects, drops and catch-ups are logged.
 describe('RemoteServer — reliability', () => {
   class FakeSocket extends EventEmitter {
     frames: any[] = [];
@@ -715,9 +683,8 @@ describe('RemoteServer — reliability', () => {
     });
 
     it('theme list, commands, favourite themes and the platform come from the same code as the desktop', async () => {
-      // WHY the table entries (2026-10-01 one-core R3-8): these four are channel-table entries both doors run; the theme list reads
-      // the real themes folder (under the suite's sandbox HOME), the command list and the favourites reach it through the binds
-      // ipc-handlers.ts makes at startup.
+      // These four are channel-table entries: the theme list reads the real themes folder (sandbox HOME), the
+      // command list and favourites go through ipc-handlers' binds.
       const server = await makeServer();
       const { THEMES_DIR } = await import('../src/main/theme-watcher');
       const { bindUi } = await import('../src/main/ipc/ui');
@@ -762,8 +729,7 @@ describe('RemoteServer — reliability', () => {
       ws.close(1006);
       const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('[remote-server] ') && l.includes(' device '));
       expect(lines.some((l) => /connected/.test(l))).toBe(true);
-      // Every line is stamped, and the drop says how long the phone had been silent: without both,
-      // seven drops in ten minutes (2026-09-11) could not be told apart from seven screen locks.
+      // Lines are stamped and a drop says how long the phone was silent, or drops and screen locks look alike.
       expect(lines.every((l) => /^\[remote-server\] \d{4}-\d{2}-\d{2}T[\d:.]+Z device /.test(l))).toBe(true);
       expect(lines.some((l) => /silent for \d+ s/.test(l))).toBe(true);
       expect(lines.some((l) => /page ready/.test(l))).toBe(true);
@@ -808,10 +774,7 @@ describe('RemoteServer — session focus', () => {
       expect(frames).toEqual([{ type: 'session:destroyed', payload: { sessionId: 's1', exitCode: 0, focus: { sessionId: 's2' } } }]);
     });
 
-    // The session manager emits session-exit for EVERY destroy (a phone's own X included), which is what
-    // tells the phones — so a phone that closes a session hears it once, with the desktop's focus. (The old
-    // phone-only teardown also sent a second, shorter notice; session:destroy is a table entry now and runs
-    // the computer's teardown, which is tested in ipc-handlers.test.ts.)
+    // session-exit fires for EVERY destroy (a phone's own included), so the phone hears it once.
     it('when a remote client destroys it, it hears the session end once, from the exit', async () => {
       const { server, frames, client } = await makeServer(null);
       const { bindSessionOps } = await import('../src/main/ipc/session');
@@ -835,9 +798,8 @@ describe('RemoteServer — session focus', () => {
   });
 });
 
-// The host half of the appearance-sync section of tests/remote-shim.test.ts (Destin, 2026-09-11: the phone kept
-// an old theme until reloaded). A theme change made on one phone must reach the computer's
-// windows and every OTHER phone; a change made on the computer must reach every phone.
+// A theme change on one phone reaches the computer's windows and every OTHER phone; a change on the
+// computer reaches every phone.
 describe('RemoteServer — appearance relay', () => {
   class FakeSocket extends EventEmitter {
     frames: any[] = [];
@@ -853,8 +815,7 @@ describe('RemoteServer — appearance relay', () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const sm = Object.assign(new EventEmitter(), { listSessions: vi.fn(() => []) });
     const config = { enabled: true, port: 9900, passwordHash: null, toSafeObject: () => ({}) };
-    // WHY (2026-10-01 one-core R3-8): the appearance:broadcast table entry reaches this computer's windows through the host's
-    // broadcastToWindows (the same hook a tag change from a phone uses), so the test watches that.
+    // appearance:broadcast reaches this computer's windows through broadcastToWindows.
     const onAppearanceBroadcast = vi.fn();
     const server: any = new RemoteServer(sm as never, new EventEmitter() as never, config as never, undefined, {
       broadcastToWindows: (channel, payload) => { if (channel === 'appearance:sync') onAppearanceBroadcast(payload); },
@@ -894,10 +855,6 @@ describe('RemoteServer — appearance relay', () => {
     });
   });
 
-  // WHY no main.ts cases here any more: the computer-side wiring (the window relay also
-  // broadcasting appearance:sync to phones, and RemoteServer getting onAppearanceBroadcast)
-  // is the ast-grep rule appearance-broadcast-relays-to-remote in youcoded-dev
-  // scripts/ast-grep/ (Plan B, 2026-09-16), which reads the code rather than its text.
 });
 
 // A phone that drops must take its page sockets with it: the live-socket caps count them, so one left
@@ -911,7 +868,7 @@ describe('RemoteServer — a phone\'s live page sockets', () => {
     close() { this.readyState = 3; this.emit('close'); }
     ping() {}
   }
-  const HOME = { id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.4.54:8123', access: 'full', socketHello: '{"type":"auth","access_token":"{{key}}"}' };
+  const HOME = { id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.0.50:8123', access: 'full', socketHello: '{"type":"auth","access_token":"{{key}}"}' };
   let root: string;
   let service: ReturnType<typeof import('../src/main/pages/pages-service').initPagesService>;
 
@@ -946,7 +903,7 @@ describe('RemoteServer — a phone\'s live page sockets', () => {
     server.addClient(ws, 'phone-a', '100.64.0.2');
     const client = [...server.clients].find((c: any) => c.ws === ws);
     client.phase = 'live';
-    await server.handleMessage(client, JSON.stringify({ type: 'pages:socket-open', id: 'r1', payload: { page: 'personal:home', frame: 'f', url: 'http://192.168.4.54:8123/api/websocket' } }));
+    await server.handleMessage(client, JSON.stringify({ type: 'pages:socket-open', id: 'r1', payload: { page: 'personal:home', frame: 'f', url: 'http://192.168.0.50:8123/api/websocket' } }));
     expect(ws.frames.find((f) => f.id === 'r1')?.payload).toMatchObject({ ok: true });
     return { server, ws };
   }

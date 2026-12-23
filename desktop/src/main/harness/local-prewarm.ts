@@ -1,47 +1,25 @@
-// Reading a local chat's opening in the background, before the user sends.
-//
-// WHY (2026-11-07, Destin: "prompt processing also feels miserably slow"):
-// every native chat opens with ~13-19k tokens of instructions and tool
-// descriptions, and a local model on a laptop chip reads ~100-150 a second —
-// so the FIRST reply in a chat waited one to three minutes before a word
-// appeared, while the model sat loaded and idle the whole time the user was
-// typing. llama.cpp keeps what it has read and reuses any matching start of
-// the next request, so reading the opening while the user types makes that
-// first reply start in about a second.
-//
-// Measured 2026-11-07 on the Z13 (Qwen3.8 27B, b10665 Vulkan, 13k-token
-// opening): background read 80 s, then the real first message read 24 new
-// tokens and reused 12,961 (0.75 s).
-//
-// The one thing this must never do is make a reply SLOWER. The engine has
-// four slots, so a message sent while the background read is still going
-// goes to a second slot and reads the whole opening AGAIN, side by side:
-// measured, that message took 140 s instead of the ~80 s it would have taken
-// alone. So a turn that starts during a background read WAITS for it (and
-// then reuses it); one that starts before the read even began cancels it.
-// Only one background read runs at a time, app-wide, so opening several chats
-// does not have them all competing for the chip.
+// Reads a local chat's opening in the background while the user types (llama.cpp reuses a matching
+// prefix, else the first reply waits minutes). It must never make a reply slower: a send during the
+// read would take a second slot and read it all again, so a turn that starts mid-read WAITS, one that
+// starts before it cancels it. One background read app-wide.
 
-/** What a finished background read covered. */
 export interface WarmRead {
-  /** The history messages (by identity) the read included before its placeholder. */
+  // History included before the placeholder, by identity.
   prefix: readonly unknown[];
   modelId: string;
-  /** Estimated tokens the read covered — the next request's already-read part. */
+  // Estimated tokens covered.
   promptTokens: number;
 }
 
 interface Run { abort: AbortController; started: boolean; done: Promise<void> }
 
-/** One background read at a time across every chat. */
 let queue: Promise<void> = Promise.resolve();
 
 export class LocalPrewarm {
   private current: Run | null = null;
   private warm: WarmRead | null = null;
 
-  /** Start (or restart) this chat's background read. `read` sends the request
-   *  and resolves with what it covered; a failure only means no head start. */
+  // A failure only means no head start.
   start(read: (signal: AbortSignal) => Promise<WarmRead>): void {
     this.cancel();
     const run: Run = { abort: new AbortController(), started: false, done: Promise.resolve() };
@@ -60,9 +38,7 @@ export class LocalPrewarm {
     this.current = run;
   }
 
-  /** Called as a turn starts. A read that has not begun is dropped; a read in
-   *  progress is waited for (`onWait` runs first; Stop ends the wait AND the
-   *  read). Returns the finished read, if any — at most once. */
+  // A read not yet begun is dropped; one in progress is waited for (Stop ends both). Returns it at most once.
   async beforeTurn(turnSignal: AbortSignal, onWait: () => void): Promise<WarmRead | null> {
     const run = this.current;
     if (run && !run.started) this.cancel();
@@ -77,7 +53,7 @@ export class LocalPrewarm {
     return w;
   }
 
-  /** The chat changed model, closed, or no longer matches what was read. */
+  // Model changed, chat closed, or it no longer matches.
   cancel(): void {
     this.current?.abort.abort();
     this.current = null;

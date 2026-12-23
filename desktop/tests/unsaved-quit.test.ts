@@ -1,8 +1,6 @@
-// The one quit prompt (main/unsaved-quit.ts): a quit, or the last window's close, is refused before
-// anything is torn down while a responding window has unsaved files — a text file, a parked draft,
-// or an Office document not saved yet (Task 8) — and the refusal shows that window's list.
-// (The Office save-before-close handshake these tests used to cover is gone: Task 8's recovery
-// journal keeps what a closing window had not saved — tests/office/office-recovery.test.ts.)
+// The one quit prompt (main/unsaved-quit.ts): a quit or last-window close is refused before
+// teardown while a responding window has unsaved files. Closing-window recovery is
+// tests/office/office-recovery.test.ts.
 import { describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import {

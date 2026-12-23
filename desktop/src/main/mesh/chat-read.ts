@@ -67,7 +67,7 @@ export interface ChatRow {
   /** The chat's main version is deleted (it stays listed so "Recently deleted" and restore can show it). */
   deleted: boolean;
   /** The chat's versions as the host-change rules see them (the main one and "Two versions"). `stableId` is what delete and restore name. */
-  logicalVersions: Array<{ id: string; stableId: string | null; main: boolean; host: string | null; hostName: string | null; tail: boolean; deliberate: boolean; deleted: boolean; talkOnly: boolean; pending: boolean }>;
+  logicalVersions: Array<{ id: string; stableId: string | null; main: boolean; host: string | null; hostName: string | null; tail: boolean; deliberate: boolean; deleted: boolean; talkOnly: boolean; pending: boolean; passedOver?: boolean }>;
   /** The notice rows (design 2.7) that apply to THIS device; names, never wording. */
   notices: NoticeRow[];
   /** The stored copy the control log names as the chat's running one (the host's copy); absent when the host holds none here. Facts and the row's figures describe this copy. */
@@ -115,6 +115,8 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
   if (d.control) for (const c of await d.control.chats()) chatIds.add(c);
   for (const chatId of chatIds) {
     let list = byChat.get(chatId) ?? [];
+    // hidden copy -> the listed copy that was shown to hold all of it (see `mainCopy` below)
+    const standsFor = new Map<string, string>();
     // WHY absorbed copies are hidden ONLY on content this device holds (independent review 2026-12-06, N1..N3, X1, X3): a claim, a relation, a line count or a hash
     // written by ANOTHER device can never hide anything by itself. They only say which pairs are worth checking. A copy is hidden when THIS device can confirm it from
     // its own lines (see `confirmedAbsorbed`); otherwise it is listed as an ordinary second version. An extra visible version is acceptable, a hidden line never is.
@@ -142,7 +144,11 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
         for (const x of list) {
           if (!absorbedWriters.has(x.v.writer) || !x.held) continue;
           const h = x.held;
-          if (await confirmedAbsorbed(d.store, chatId, { wire: x.v.version, local: h.local, hash: h.hash, lines: x.v.lines, claims: claimHeads.get(x.v.writer) ?? [], byContentOnly: writerRemoved(x.v.writer) && !(claimHeads.get(x.v.writer) ?? []).some((c) => c.lines === x.v.lines && c.hash === h.hash) }, standing.map((w) => ({ wire: w.v.version, local: (w.held as { local: Buffer }).local })))) hidden.add(x.v.version);
+          if (await confirmedAbsorbed(d.store, chatId, { wire: x.v.version, local: h.local, hash: h.hash, lines: x.v.lines, claims: claimHeads.get(x.v.writer) ?? [], byContentOnly: writerRemoved(x.v.writer) && !(claimHeads.get(x.v.writer) ?? []).some((c) => c.lines === x.v.lines && c.hash === h.hash) }, standing.map((w) => ({ wire: w.v.version, local: (w.held as { local: Buffer }).local })))) {
+            hidden.add(x.v.version);
+            const claims = claimHeads.get(x.v.writer) ?? [];
+            for (const w of standing) if (await confirmedAbsorbed(d.store, chatId, { wire: x.v.version, local: h.local, hash: h.hash, lines: x.v.lines, claims, byContentOnly: writerRemoved(x.v.writer) && !claims.some((c) => c.lines === x.v.lines && c.hash === h.hash) }, [{ wire: w.v.version, local: (w.held as { local: Buffer }).local }])) { standsFor.set(x.v.writer, w.v.version); break; }
+          }
         }
         if (hidden.size > 0) list = list.filter((x) => !hidden.has(x.v.version));
       }
@@ -156,7 +162,10 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
     const hostId = dec?.control.host ?? main?.v.writer ?? '';
     // WHY the copy the decision names (review T7): the copy of the host's device that the control log's host entry made, not "any copy by that writer" (a device that was host, moved away and came back holds an old copy too). A takeover's copy carries the token `<device>:<entry>`; otherwise the host's longest copy.
     const hostCopies = list.filter((x) => x.v.writer === hostId);
-    const mainCopy = (mv?.hostEntry && hostCopies.find((x) => x.token === `${hostId}:${mv.hostEntry}`)) || [...hostCopies].sort((a, b) => b.v.lines - a.v.lines)[0];
+    const mainCopy = ((mv?.hostEntry && hostCopies.find((x) => x.token === `${hostId}:${mv.hostEntry}`)) || [...hostCopies].sort((a, b) => b.v.lines - a.v.lines)[0])
+      // WHY a stand-in when the chat's device was removed and its copy is hidden because another copy holds all of it (found by the random simulator, seeds 600170 and
+      // 610153: the removal made a chat with no main copy at all): that other copy is the chat now.
+      ?? list.find((x) => x.v.version === standsFor.get(hostId));
     // WHY the facts below describe the copy the chat runs as (review S6/S2), not whichever copy is longest: after a move, an old longer copy of the previous host is listed too
     const shown = mainCopy ?? main;
     const hostName = dec?.control.host ? (names.get(dec.control.host) ?? null) : main?.v.writerName ?? null;
@@ -177,7 +186,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
       flags: dec ? Object.fromEntries(Object.entries(dec.control.flags).map(([k, v]) => [k, !!v])) : {},
       logicalVersions: dec ? Object.values(dec.versions).map((v) => ({
         id: v.id, stableId: v.stableId ?? null, main: v.id === dec.main, host: v.host === 'pending' ? null : v.host, hostName: typeof v.host === 'string' && v.host !== 'pending' ? names.get(v.host) ?? null : null,
-        tail: v.tail === true, deliberate: v.deliberate, deleted: v.deleted, talkOnly: v.talkOnly, pending: v.pending,
+        tail: v.tail === true, deliberate: v.deliberate, deleted: v.deleted, talkOnly: v.talkOnly, pending: v.pending, ...(v.passedOver ? { passedOver: true } : {}),
       })).sort((a, b) => (a.main === b.main ? (a.id < b.id ? -1 : 1) : a.main ? -1 : 1)) : [],
       notices: dec ? noticesFor(dec, { self: toHex(d.self), hostOnline: null, localLines: shown ? shown.v.lines : null }) : [],
     });

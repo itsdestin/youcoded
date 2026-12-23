@@ -1,18 +1,10 @@
 
-/**
- * Determinate progress (change 46, §1.8).
- *
- * Unifies three near-misses: ModelLoadingBar (bg-well track), FirstRunView
- * (already matched), and LocalModelsSection (unrounded fill). Track is always
- * bg-inset — never bg-well.
- */
+/** Determinate progress. The track is always bg-inset. */
 
 export type ProgressBarProps = {
-  /** 0-100. Clamped, so callers can pass raw ratios without guarding. */
+  /** Clamped. */
   percent: number;
-  /** Status hue for the fill (UsageCard's thresholds). Omit for bg-accent. */
   color?: string;
-  /** Right-aligned percent readout. */
   showLabel?: boolean;
   /** A thin outline round the empty part, so "how far to complete" can be read where the track's own fill matches its surface (a card's panel in a dark theme). Opt-in: every other bar is unchanged. */
   outlined?: boolean;
@@ -42,14 +34,12 @@ export function ProgressBar({
         aria-label={ariaLabel}
       >
         <div
-          // transition only width — animating a generic `all` here also animates
-          // background-color, which makes UsageCard's status-hue changes smear.
+          // Width only: transitioning `all` smears status-hue changes.
           className={`h-full rounded-full transition-[width] duration-300 ease-out ${color ? '' : 'bg-accent'}`}
           style={{ width: `${pct}%`, backgroundColor: color }}
         />
       </div>
       {showLabel && (
-        // tabular-nums so the readout doesn't jitter horizontally as digits change
         <span className="text-xs text-fg-muted tabular-nums shrink-0">{Math.round(pct)}%</span>
       )}
     </div>

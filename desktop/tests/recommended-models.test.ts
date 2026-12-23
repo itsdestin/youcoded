@@ -1,4 +1,4 @@
-// Pins the model-picker recommendation rules (exact `~` ids, family matching, plan-replacement predicates) so a list edit or matcher tweak can't silently strand a band.
+// Pins the model-picker recommendation rules (exact `~` ids, family matching, plan-replacement predicates).
 import { describe, it, expect } from 'vitest';
 import {
   RECOMMENDED_OPENROUTER_MODELS,

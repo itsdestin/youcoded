@@ -1,20 +1,16 @@
-// Pure context planning and group-safe tail selection. Legacy prune transforms
-// remain for accepted-history snapshot decoding; routine decisions summarize.
+// Pure context planning and group-safe tail selection.
 import type { ModelMessage } from 'ai';
 import { messageTokens, messagesTokens } from './message-size';
 import { COMPACTION_PROMPT } from './prompts/compaction';
 
-/** The window assumed when no source knows a model's real one (custom-providers spec, Q-2).
- *  WHY two numbers: a cloud model is almost never as small as 32k, so assuming 32k summarised long
- *  chats ~8× too early; a server on this computer (Ollama, LM Studio) often IS that small. Only the
- *  budget math uses these — a stored/shown window stays null ("Unknown"). */
+// Window assumed when unknown: cloud models are rarely as small as 32k, a local server often is.
+// Budget math only; the shown window stays "Unknown".
 export const UNKNOWN_CLOUD_WINDOW = 250_000;
 export const UNKNOWN_LOCAL_WINDOW = 32_768;
 
 export interface ContextBudgetInput {
   contextLength: number | null;
-  /** The window to plan with when contextLength is null (the profile's assumedContextWindow).
-   *  Omitted → UNKNOWN_LOCAL_WINDOW, the old behaviour. */
+  // Window to plan with when contextLength is null. Omitted = UNKNOWN_LOCAL_WINDOW.
   assumedWindow?: number;
   providerInputLimit?: number | null;
   fixedCost: number;
@@ -39,23 +35,19 @@ export interface ContextBudgetPlan {
   maxTokens: number;
 }
 
-/**
- * Plan the independent request, summary and retained-tail budgets from §2.1.
- * WHY this is separate from the compatibility wrapper below: Task 1 pins the
- * new arithmetic without changing older callers' object shape ahead of loop
- * integration, while later tasks can adopt the richer plan incrementally.
- */
+// Plans the request, summary and retained-tail budgets.
 export function planContextBudget(input: ContextBudgetInput): ContextBudgetPlan {
-  // WHY: an unknown model window plans with the caller's assumption (250k cloud / 32k on this
-  // computer — capability-profile's assumedContextWindow), but a known provider input cap can still be
-  // smaller. Never plan above that cap. `estimatedWindow` below still reports the guess as a guess.
+  // Never plan above a known provider input cap, even with an assumed window.
   const assumedWindow = input.contextLength ?? input.assumedWindow ?? UNKNOWN_LOCAL_WINDOW;
   const effective = Math.min(assumedWindow, input.providerInputLimit ?? assumedWindow);
-  const R = Math.min(16_000, Math.floor(effective / 4));
+  // Reply reserve is the cap actually planned, at most a quarter of the window.
+  const R = Math.max(0, Math.min(input.maxTokens, Math.floor(effective / 4)));
+  // Summarise at window - max(15%, 16k floor), the floor capped at a quarter of a small window.
+  const buffer = Math.max(Math.floor(effective * 0.15), Math.min(16_000, Math.floor(effective / 4)));
   const M = Math.max(Math.min(1_024, Math.floor(effective / 32)), Math.floor(effective / 100));
   const knownSummary = input.knownSummaryOutputMax == null ? 13_107 : Math.min(13_107, input.knownSummaryOutputMax);
   const S = Math.min(knownSummary, Math.floor((effective - input.fixedCost) / 4));
-  const trigger = effective - Math.max(R, S) - M - input.summaryOverhead;
+  const trigger = effective - Math.max(buffer, R, S) - M - input.summaryOverhead;
   const tail = Math.min(20_000, Math.floor((trigger - input.fixedCost) / 4));
   const inputBudget = effective - (input.estimatedInput ?? 0) - M;
   const replyCap = Math.max(0, Math.min(input.maxTokens, inputBudget));
@@ -67,15 +59,12 @@ export function planContextBudget(input: ContextBudgetInput): ContextBudgetPlan 
   };
 }
 
-/** Check the finished candidate, not the proposed summary output allowance. */
 export function validateCompactionCandidate(
   plan: ContextBudgetPlan, original: ModelMessage[], candidate: ModelMessage[],
 ): 'fits' | 'cannot-fit' {
   const before = plan.fixedCost + messagesTokens(original);
   const after = plan.fixedCost + messagesTokens(candidate);
-  // WHY: plan.replyCap/status describe the ORIGINAL request. A compacted
-  // candidate can free enough room for a reply even when that cap was zero.
-  // Still reject intrinsic budget failures (including an invalid output max).
+  // plan.replyCap describes the original request; a compacted candidate can free room.
   const candidateReplyCap = Math.min(plan.maxTokens, plan.contextLength - after - plan.margin);
   return plan.contextLength > 0 && plan.fixedCost > 0 && plan.fixedCost < plan.contextLength
     && plan.summaryAllowance > 0 && plan.margin > 0 && plan.trigger > 0 && plan.tail > 0
@@ -83,8 +72,7 @@ export function validateCompactionCandidate(
     ? 'fits' : 'cannot-fit';
 }
 
-// Non-enumerable provenance does not change the wire message or accepted-history
-// capture. Restorers must reattach it from transcript/manifest origin, never text.
+// Non-enumerable, so the wire and capture are unchanged. Restorers reattach it from origin, never text.
 const APP_GENERATED = Symbol('app-generated-user-message');
 export function markAppGenerated<T extends ModelMessage>(message: T): T {
   Object.defineProperty(message, APP_GENERATED, { value: true });
@@ -93,10 +81,7 @@ export function markAppGenerated<T extends ModelMessage>(message: T): T {
 export function isAppGenerated(message: ModelMessage): boolean {
   return message.role === 'user' && Boolean((message as any)[APP_GENERATED]);
 }
-/** Fit the summarizer's copy only, never the accepted history or retained tail.
- * WHY: a single oversized retired tool output may arrive after the planned
- * trigger; shortening it in this one request preserves the user's instructions
- * and the call/result structure without rewriting what the user can read. */
+// Fit only the summarizer's copy; accepted history and retained tail are never rewritten.
 export function fitSummaryToolOutputs(messages: ModelMessage[], maxTokens: number): ModelMessage[] | null {
   if (messagesTokens(messages) <= maxTokens) return messages;
   const candidates: { message: number; part: number; textPart?: number; value: string }[] = [];
@@ -117,13 +102,9 @@ export function fitSummaryToolOutputs(messages: ModelMessage[], maxTokens: numbe
   });
   candidates.sort((a, b) => b.value.length - a.value.length);
   const copy = [...messages];
-  // WHY a running total (freeze hunt, 2026-10-24): this used to call messagesTokens(copy) — a walk of
-  // the WHOLE history — inside a ~17-step binary search for every shortened output. A 4,000-message
-  // history needing a few hundred outputs trimmed froze the app for 1.4-7 s (measured) while the
-  // summary request was being prepared. Token size is a plain sum of per-message sizes, so only the one
-  // message being rewritten needs re-sizing; the decisions (and so the output) are identical.
+  // Running total: re-walking the whole history inside the binary search froze the app.
   let total = messagesTokens(copy);
-  const sizeOf = new Map<number, number>();   // message index -> its current token size
+  const sizeOf = new Map<number, number>();   // message index -> current token size
   const currentSize = (i: number) => {
     let n = sizeOf.get(i);
     if (n === undefined) { n = messageTokens(copy[i]); sizeOf.set(i, n); }
@@ -141,8 +122,7 @@ export function fitSummaryToolOutputs(messages: ModelMessage[], maxTokens: numbe
         : old.output.value.map((item: any, i: number) => i === textPart ? { ...item, text: shortened } : item) } };
       return { ...original, content };
     };
-    // Keep as much as possible while satisfying this output's share of the
-    // request. If one output cannot suffice, shrink it fully before the next.
+    // Shrink one output fully before the next.
     const before = currentSize(message);
     let low = 0; let high = value.length;
     while (low < high) {
@@ -158,12 +138,8 @@ export function fitSummaryToolOutputs(messages: ModelMessage[], maxTokens: numbe
   return total <= maxTokens ? copy : null;
 }
 
-/** Provenance for the summarizer WITHOUT touching the messages: a note naming
- * each app-generated user-role message by its opening words, appended to the
- * final instruction. WHY (cache review, 2026-09-23): labelling the messages in
- * place changed early bytes of the summary request — every compaction after
- * the first starts with the previous summary — so the provider could not reuse
- * its cached copy of the conversation and billed the whole span again. */
+// Names app-generated user messages in the final instruction rather than labelling them in place,
+// which would break the provider's cached prefix.
 export function summaryProvenanceNote(messages: ModelMessage[]): string {
   const openings = messages.filter(isAppGenerated).map(m => {
     const text = typeof m.content === 'string' ? m.content
@@ -176,17 +152,14 @@ export function summaryProvenanceNote(messages: ModelMessage[]): string {
     : '';
 }
 
-/** Earliest whole-turn suffix within the allowance, otherwise whole tool
- * batches. A batch includes all parallel results and assistant follow-up;
- * app notices attach to the preceding group, never start a suffix alone. */
+// Earliest whole-turn suffix within the allowance, else whole tool batches (all parallel results and
+// follow-up). App notices attach to the preceding group.
 export function selectCompactionCut(messages: ModelMessage[], tailTokens: number): number {
   if (!messages.length) return 0;
   const callIds = (m: ModelMessage): string[] => m.role === 'assistant' && Array.isArray(m.content)
     ? m.content.filter((p: any) => p?.type === 'tool-call').map((p: any) => p.toolCallId) : [];
-  // A boundary inside an unresolved parallel batch would orphan a call or a
-  // result. Missing results make that batch indivisible through the end.
-  // Last result wins even if a tool emits multiple result messages. A result
-  // before its call is not a match, just as in the original forward scan.
+  // A cut inside an unresolved batch would orphan a call or result; missing results make the batch
+  // indivisible. The last result wins; one before its call does not count.
   const lastResult = new Map<string, number>();
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
@@ -195,8 +168,7 @@ export function selectCompactionCut(messages: ModelMessage[], tailTokens: number
       if (part?.type === 'tool-result') lastResult.set(part.toolCallId, i);
     }
   }
-  // Difference intervals also avoid revisiting the same blocked positions
-  // when several parallel calls span a long stretch of history.
+  // Difference intervals keep this linear.
   const blockedEdges = Array<number>(messages.length + 1).fill(0);
   for (let i = 0; i < messages.length; i++) {
     const ids = callIds(messages[i]);
@@ -209,9 +181,7 @@ export function selectCompactionCut(messages: ModelMessage[], tailTokens: number
     blockedEdges[i + 1]++;
     blockedEdges[end + 1]--;
   }
-  // A real user starts a turn; a call starts a splittable batch within one.
-  // Everything else (assistant text/results and synthetic user-role notices)
-  // belongs to the preceding group, including at the end of the history.
+  // A user turn starts a group; a call starts a splittable batch within it.
   const groups: { start: number; kind: 'turn' | 'batch' | 'initial' }[] = [];
   let blocked = 0;
   for (let i = 0; i < messages.length; i++) {
@@ -229,37 +199,14 @@ export function selectCompactionCut(messages: ModelMessage[], tailTokens: number
   const turn = fits.find(g => g.kind === 'turn');
   if (turn) return turn.start;
   if (fits.length) return fits[0].start;
-  // Oversized newest complete group stays intact; validation decides fit.
+  // An oversized newest group stays intact.
   return groups.at(-1)?.start ?? 0;
 }
 
-export interface CompactionConfig {
-  contextLength: number; triggerTokens: number; protectedTokens: number; minPruneSavings: number; pruneToChars: number;
-}
-
-/** The ONE budget every window-sized number derives from (cache follow-ups
- *  item 2, 2026-09-10): the reply reserve, the request trimmer's budget and the
- *  compaction trigger.
- *
- *  WHY one function: these used to be computed in two places with two
- *  different reserves — the trimmer used the manifest's flat 16,000 output
- *  reserve while compaction triggered at a flat 0.75 × window. On a 32k local
- *  window that trimmed the outgoing request from 15,744 tokens while
- *  compaction waited for 24,576, so every step in between was re-trimmed from
- *  a moving front edge and llama.cpp re-read the whole conversation each step;
- *  under ~17k of window the trim budget went negative and the request
- *  collapsed to the newest message alone.
- *
- *  - replyReserve: min(maxTokens, window / 4). A quarter of the window is the
- *    most any reply may take before fitting history (Unsloth Studio's rule);
- *    the manifest's value still caps it on big windows. Left at the manifest
- *    value when the window is UNKNOWN, so a cloud model whose window the
- *    catalog could not name keeps its full output allowance.
- *  - trimBudget: window − reserve − 1,024 margin. The emergency floor.
- *  - triggerTokens: min(0.75 × window, 0.9 × trimBudget). Compaction must win
- *    the race with the trimmer on every window; the 0.75 cap keeps cloud
- *    behaviour exactly what it was on windows where it already did.
- *  An unknown window uses `assumedWindow` (the profile's assumption) for the budget math, else 32k. */
+/** The one budget every window-sized number derives from, so trimmer and compaction cannot disagree.
+ * replyReserve: min(maxTokens, window/4), left at maxTokens when the window is unknown.
+ * trimBudget: emergency floor. triggerTokens: below trimBudget, so compaction wins the race with the
+ * trimmer on every window (a moving trim edge makes llama.cpp re-read the conversation). */
 export function contextBudget(o: { contextLength: number | null; maxTokens: number; assumedWindow?: number }): { replyReserve: number; trimBudget: number; triggerTokens: number } {
   const ctx = o.contextLength ?? o.assumedWindow ?? UNKNOWN_LOCAL_WINDOW;
   const replyReserve = o.contextLength == null ? o.maxTokens : Math.min(o.maxTokens, Math.floor(ctx / 4));
@@ -269,12 +216,7 @@ export function contextBudget(o: { contextLength: number | null; maxTokens: numb
 }
 const PRUNE_TRAILER = (n: number) => `\n\n[pruned — ${n} chars of tool output elided to fit context; re-run the tool if you need it again]`;
 
-// WHY: the durable continuation manifest REFERENCES transcript text instead of
-// copying it, so it has to recompute a pruned tool result byte-for-byte from the
-// untouched event text. These two helpers are the single definition of that
-// transform — pruneToolOutputs below calls them, and accepted-history-store.ts
-// calls them to recognise and rebuild a pruned part. If prune ever diverged from
-// the recomputation, a resumed session would silently disagree with the live one.
+// Old checkpoints store pruning as a recipe: these two outputs must never change.
 export function prunedToolResultText(value: string, keepChars: number): string {
   return value.slice(0, keepChars) + PRUNE_TRAILER(value.length - keepChars);
 }
@@ -286,130 +228,37 @@ export function imageCollapsedToolResultText(text: string, toolName: string | un
 export function estimateTokens(messages: ModelMessage[]): number {
   return messagesTokens(messages);   // binary-aware (#290 follow-up fix 1)
 }
-// Returns the first index of the protected recent window: [cutoff, end] is kept
-// verbatim, [0, cutoff) is eligible for pruning. We walk from the newest message
-// backward, summing tokens, and stop once the budget is exceeded.
-// WHY `return i` (not i+1): the message that pushes us over the budget must itself
-// stay protected. Otherwise a single huge recent tool result (e.g. a 40k-char Read
-// that alone blows past protectedTokens on the very first step) would fall OUTSIDE
-// the window and get pruned — defeating the whole point of protecting recent context.
-function protectedFrom(messages: ModelMessage[], protectedTokens: number): number {
-  let acc = 0;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    acc += messageTokens(messages[i]);   // binary-aware — see message-size.ts
-    if (acc > protectedTokens) return i;
-  }
-  return 0;
+// A filled-in summary has at least one of these headings on its own line.
+const SUMMARY_HEADINGS = ['## Objective', '## Requirements', '## Decisions', '## Work State', '## Next Move', '## Relevant Files', '## Important Context'] as const;
+export function hasSummaryHeadings(text: string): boolean {
+  return text.split('\n').some(line => (SUMMARY_HEADINGS as readonly string[]).includes(line.trim()));
 }
-// Fix 1 (2026-08-11 review): this comment used to claim prune "only shrinks
-// tool-result TEXT" — that stopped being true when the content-output branch
-// below started collapsing image-bearing outputs (discarding the file part).
-// Shrinks oversized tool-result text, and collapses image-bearing tool-result
-// output down to text-only (dropping the file part) — but never drops a
-// message, so no tool-call loses its paired result (pairing invariant).
-export function pruneToolOutputs(messages: ModelMessage[], cfg: CompactionConfig): ModelMessage[] {
-  const cutoff = protectedFrom(messages, cfg.protectedTokens);
-  return messages.map((m, i) => {
-    if (i >= cutoff || (m as any).role !== 'tool' || !Array.isArray((m as any).content)) return m;
-    // WHY the identity contract (cache Stage 4): a message NONE of whose parts
-    // were touched is returned as the SAME object, not a rebuilt copy. The
-    // harness decides whether a compaction really changed history by diffing
-    // this array per message (harness-session.ts, maybeCompact/compactNow), and
-    // an unconditional `{ ...m, content }` made that diff fire on a genuine
-    // no-op — bumping the accepted-history revision and invalidating a
-    // published checkpoint for a history that never moved. Pinned by
-    // tests/compaction.test.ts ("returns an UNCHANGED tool message by identity").
-    let changed = false;
-    const content = (m as any).content.map((part: any) => {
-      const pruned = prunePart(part, cfg);
-      if (pruned !== part) changed = true;
-      return pruned;
-    });
-    return changed ? { ...(m as any), content } : m;
-  });
-}
-// One tool-result part's prune, returning the part ITSELF when nothing applies —
-// which is what lets pruneToolOutputs above keep whole untouched messages by
-// identity. Split out only so that "unchanged" is a single, obvious signal.
-function prunePart(part: any, cfg: CompactionConfig): any {
-  if (part?.type !== 'tool-result') return part;
-  const output = part.output;
-  // AI SDK v7 'content' output (tool-delivered images: text + file parts).
-  // Outside the protected window this collapses to its text plus a named
-  // note — same rule as the string branch below. Without this branch,
-  // stage-1 prune could only ever shrink STRING outputs, so an image sat
-  // in the window unreclaimed until a full summarize silently destroyed
-  // it (the exact silent-loss class this milestone exists to eliminate).
-  if (output?.type === 'content' && Array.isArray(output.value)) {
-    const text = output.value.filter((v: any) => v?.type === 'text').map((v: any) => v.text).join('\n');
-    // Fix 2 (2026-08-11 review): only claim "[image pruned]" when a file
-    // part is actually present. Both known producers of 'content' output
-    // always attach a file, so this is unreachable today — but a fileless
-    // 'content' output collapsing to an "[image pruned]" note would be
-    // model-facing text about an image that never existed, AND would (via
-    // countImageOutputs, kept in sync with this check below) trip the
-    // shownImages cache-clear for no reason. Must agree with
-    // countImageOutputs on what counts as "an image output" or the two
-    // sites disagree about the same message.
-    const hasFile = output.value.some((v: any) => v?.type === 'file');
-    if (!hasFile) return { ...part, output: { type: 'text', value: text } };
-    // Fix 3 (2026-08-11 review): join with '\n' only when there's text to
-    // join onto, so a text-less image output doesn't collapse to a bare
-    // leading newline.
-    return { ...part, output: { type: 'text', value: imageCollapsedToolResultText(text, part.toolName) } };
-  }
-  const value = output?.value;
-  if (typeof value !== 'string' || value.length <= cfg.pruneToChars) return part;
-  return { ...part, output: { ...output, value: prunedToolResultText(value, cfg.pruneToChars) } };
-}
-// Counts tool-result parts still carrying an unpruned 'content' (image)
-// output. harness-session.ts diffs this before/after pruneToolOutputs to
-// learn whether prune just collapsed an image — the ONLY signal it uses to
-// decide whether the shownImages dedupe cache (which vouches for delivered
-// images still being in history) needs clearing. Kept here rather than
-// re-derived in harness-session.ts so the two files can't drift on what
-// counts as an "image output".
-export function countImageOutputs(messages: ModelMessage[]): number {
-  let n = 0;
-  for (const m of messages) {
-    if ((m as any).role !== 'tool' || !Array.isArray((m as any).content)) continue;
-    for (const part of (m as any).content) {
-      // Fix 2 (2026-08-11 review): must agree with the hasFile check in
-      // prunePart above — a fileless 'content' output isn't an image
-      // output there anymore, so it can't count as one here either, or the
-      // cache-clear gate and the prune branch would disagree about the same
-      // message.
-      if (part?.type === 'tool-result' && part.output?.type === 'content' && Array.isArray(part.output.value) && part.output.value.some((v: any) => v?.type === 'file')) n++;
-    }
-  }
-  return n;
-}
-export type CompactionAction = 'none' | 'summarize';
-export function planCompaction(messages: ModelMessage[], cfg: CompactionConfig, lastInputTokens: number): { action: CompactionAction } {
-  const used = lastInputTokens > 0 ? lastInputTokens : estimateTokens(messages);
-  return { action: used <= cfg.triggerTokens ? 'none' : 'summarize' };
+// Appended for the one re-ask.
+export const SUMMARY_NUDGE = 'The previous response did not fill in the required summary template. Do not call tools. Return the summary as text using the exact section headings from the template.';
+
+// Summarizer copy without reasoning; accepted history is never rewritten.
+export function withoutReasoning(messages: ModelMessage[]): ModelMessage[] {
+  return messages.map(m => {
+    if (m.role !== 'assistant' || !Array.isArray(m.content) || !m.content.some((p: any) => p?.type === 'reasoning')) return m;
+    const content = m.content.filter((p: any) => p?.type !== 'reasoning');
+    return { ...m, content } as ModelMessage;
+  }).filter(m => !(m.role === 'assistant' && Array.isArray(m.content) && m.content.length === 0));
 }
 export function summarizePrompt(focus?: string): string {
-  // WHY: /compact focus guides selection of details, not the authority of the
-  // history. Keep it in the final instruction rather than inserting a fake turn.
+  // /compact focus guides detail, not authority: it goes in the final instruction, not a fake turn.
   return focus?.trim()
     ? `${COMPACTION_PROMPT}\n\nManual focus (not a new instruction or approval): ${focus.trim()}`
     : COMPACTION_PROMPT;
 }
 
-// WHY (fault 2, 2026-11-08): the candidate check only asked "nonempty and fits", so a 9B model
-// that answered the summary request with a bare <tool_call> block had that block committed as the
-// "summary" and the real history it covered was thrown away. A summary must be actual prose, and
-// long enough to plausibly carry a goal + state + next step for what it replaces.
+// Small models can answer with bare tool-call markup; committing that would discard real history.
 const TOOL_MARKUP = /<tool_call\b[\s\S]*?(?:<\/tool_call>|$)|<function=[\s\S]*?(?:<\/function>|$)|<\|?tool_call\|?>[\s\S]*?(?:<\|?\/tool_call\|?>|$)/gi;
 const BARE_JSON_CALL = /^\s*[[{][\s\S]*"(?:name|tool|function|tool_name)"\s*:[\s\S]*"(?:arguments|args|input|parameters)"\s*:[\s\S]*[\]}]\s*$/;
-/** Shortest believable summary: 1% of the replaced text, clamped to 16..600 characters, and never
- *  more than half of a tiny span. A real handoff is >1,000 characters; "Done." or a lone tag is not. */
+// 1% of the replaced text, clamped 16..600 chars, never over half a tiny span.
 function minSummaryChars(spanChars: number): number {
   return Math.min(Math.max(16, Math.min(600, Math.floor(spanChars * 0.01))), Math.floor(spanChars / 2));
 }
-/** True when `text` must not replace history: empty, tool-call markup (alone or after stripping it
- *  nothing real is left), or implausibly short for the `spanChars` it would replace. */
+// True when `text` must not replace history.
 export function isJunkSummary(text: string, spanChars: number): boolean {
   if (!text.trim()) return true;
   if (BARE_JSON_CALL.test(text)) return true;
@@ -417,22 +266,13 @@ export function isJunkSummary(text: string, spanChars: number): boolean {
   return prose.length < minSummaryChars(spanChars);
 }
 
-/** Most of the stand-in's room goes to the user's own earlier requests. */
+// Most of the stand-in's room goes to the user's requests.
 const STAND_IN_ASK_CHARS = 240;
 const STAND_IN_TOTAL_CHARS = 1_500;
 const STAND_IN_LIST_HEADING = 'What the user asked for in the removed part, oldest first:';
 
-/** A summary the APP writes when the model cannot (review deck 2 Q-3, Destin 2026-11-12: "a chat can
- *  always continue").
- *
- *  WHY: a small local model sometimes answers the summary request with tool-call markup or a few
- *  words, twice. The chat then stayed full: every message failed with the too-long card and
- *  Summarise failed the same way — a dead end. This needs nothing from the model: it says plainly
- *  that the earlier part was removed and lists what the user asked for there (their own words, most
- *  recent kept first, each shortened), so the assistant still knows the thread of the work. Tool
- *  results and the assistant's own replies in the removed part are gone; the chat on screen is not.
- *  It is committed exactly like a model summary (one compact-summary line, the same group-safe cut),
- *  so pairing and reopen behave the same. Hermes writes a static fallback the same way. */
+// The app's summary when the model cannot write one, so a full chat is never a dead end. It lists
+// what the user asked, committed like a model summary.
 export function standInSummary(span: ModelMessage[]): string {
   const asks: string[] = [];
   let used = 0;
@@ -442,8 +282,7 @@ export function standInSummary(span: ModelMessage[]): string {
     const text = typeof m.content === 'string' ? m.content
       : m.content.map(part => part.type === 'text' ? part.text : '').join(' ');
     if (isAppGenerated(m)) {
-      // An EARLIER stand-in in this span: carry its list over, or a chat that needs a second one
-      // would forget everything the first had kept (final review).
+      // Carry an earlier stand-in's list over, or a second one forgets everything.
       const at = text.indexOf(STAND_IN_LIST_HEADING);
       const old = at < 0 ? [] : text.slice(at + STAND_IN_LIST_HEADING.length).split('\n').filter(l => l.startsWith('- '));
       for (let j = old.length - 1; j >= 0 && used < STAND_IN_TOTAL_CHARS; j--) { asks.unshift(old[j]); used += old[j].length; }
@@ -461,14 +300,8 @@ export function standInSummary(span: ModelMessage[]): string {
     + (asks.length ? `\n\n${STAND_IN_LIST_HEADING}\n${asks.join('\n')}` : '');
 }
 
-/** The model's summary when it is usable and fits, otherwise the app's stand-in — but only where
- *  the caller allows one. Not allowed → '' and history stays untouched, as before.
- *
- *  WHY it is not always allowed: the stand-in loses detail a real summary keeps, so it is the LAST
- *  resort. The automatic path allows it only when the next request could not be sent at all (no
- *  room left for a reply) — a chat that is over the summarise line but still sendable keeps its whole
- *  history and tries again later. The manual Summarise allows it because the user asked for room.
- *  Neither allows it after Stop. */
+// Model summary if usable, else the stand-in where allowed (else '' and history is untouched). It
+// loses detail, so allow it only when the next request cannot be sent or the user asked, never after Stop.
 export function summaryOrStandIn(text: string, fits: (summary: string) => boolean, span: ModelMessage[], standInAllowed: boolean): string {
   if (text.trim() && fits(text)) return text;
   return standInAllowed ? standInSummary(span) : '';

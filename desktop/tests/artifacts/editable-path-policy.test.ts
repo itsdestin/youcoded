@@ -1,8 +1,5 @@
-// Pins the artifact-write security boundary (D5, resolved 2026-07-22). The
-// fixture is SHARED with the Kotlin port (EditablePathPolicyTest.kt) so both
-// platforms return identical verdicts — Android implements artifacts:save for
-// real, so a TS-only policy would leave the same React UI calling an unguarded
-// Kotlin write path.
+// The artifact-write security boundary. The fixture is shared with EditablePathPolicyTest.kt, so both
+// platforms give identical verdicts.
 import { describe, expect, it } from 'vitest';
 import {
   editTier,

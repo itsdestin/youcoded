@@ -1,6 +1,5 @@
-// The plan's gate for the one fill path (one-core R5-2): a phone that drops mid-turn and reconnects is sent what it MISSED, not its whole
-// history; and the cases that cannot be continued (a new epoch, an overflowed ring, a ring too small for the gap) fall back to a fresh page.
-// Bytes are measured as the JSON the host would put on the socket, and printed.
+// A phone dropping mid-turn is sent what it MISSED, not its whole history; a new epoch or an overflowed or
+// too-small ring falls back to a fresh page. Bytes are measured as sent JSON and printed.
 import { describe, it, expect } from 'vitest';
 import { SessionRecords } from '../src/main/session-record';
 import { openSession, type OpenDeps, type OpenReply } from '../src/main/session-open';

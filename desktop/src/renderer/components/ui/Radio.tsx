@@ -1,15 +1,7 @@
 import React from 'react';
 import { FOCUS_RING } from './Button';
 
-/**
- * Option lists (§1.4, change 39). Replaces the native radios at
- * PreferencesPopup's permission-mode list and SyncSetupWizard's two groups.
- *
- * Use RadioGroup rather than bare Radios — a radio group is ONE tab stop with
- * arrow-key navigation between options, which is what screen-reader and
- * keyboard users expect and what native radios gave us for free. Bare Radios
- * would make every option its own tab stop.
- */
+/** Option lists. Use RadioGroup: one tab stop with arrow-key navigation. */
 
 export type RadioProps = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onChange'> & {
   checked: boolean;
@@ -45,7 +37,7 @@ export const Radio = React.forwardRef<HTMLButtonElement, RadioProps>(function Ra
 });
 
 export type RadioGroupProps = {
-  /** Stable option ids in visual order — arrow keys walk this list. */
+  /** Visual order; arrows walk it. */
   options: readonly string[];
   value: string;
   onChange: (next: string) => void;
@@ -55,13 +47,7 @@ export type RadioGroupProps = {
   children: React.ReactNode;
 };
 
-/**
- * Wraps a set of Radios as one roving-focus group.
- *
- * Arrow keys move selection and wrap at the ends, matching native radio
- * behavior. Only the selected Radio is tabbable (roving tabindex), so Tab
- * enters and leaves the whole group in one stop.
- */
+/** Roving tabindex; arrows move and wrap. */
 export function RadioGroup({
   options,
   value,
@@ -71,11 +57,7 @@ export function RadioGroup({
   ...aria
 }: RadioGroupProps) {
   const onKeyDown = (e: React.KeyboardEvent) => {
-    // Don't hijack arrow keys typed into a nested editable field. An option's
-    // body can contain its own inputs (e.g. SyncSetupWizard's repo-name inputs
-    // sit inside the radio rows); without this, arrows there would bubble here
-    // and switch the selection. Native radios never do that. Keydowns from a
-    // radio or the group itself still navigate.
+    // Do not steal arrows from an input inside an option's body.
     const tag = (e.target as HTMLElement)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement)?.isContentEditable) return;
     const delta = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1
@@ -85,7 +67,6 @@ export function RadioGroup({
     e.preventDefault();
     const i = options.indexOf(value);
     if (i === -1) return;
-    // Wrap, like native radios.
     onChange(options[(i + delta + options.length) % options.length]);
   };
 

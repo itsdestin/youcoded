@@ -1,11 +1,5 @@
-// Phone menu alternative (youcoded-dev docs/archive/design/2026-11-04-narrow-screens/
-// phone-menu.json, 2026-11-28). Destin: "the session selection/creation menu becomes a
-// full-screen display ... work more like the traditional gpt/claude/gemini apps that just
-// show all prior sessions in a grouped 'Previous Sessions' section under the 'Active
-// Sessions'". Built as THE phone layout on 2026-12-06 (hooks/use-phone-layout.ts).
-//
-// WHY its own file: SessionStrip.tsx is already very long, so the strip only PLACES
-// these pieces (the top, the past chats and the search filter); everything else is here.
+// The phone layout's session menu (hooks/use-phone-layout.ts): a full screen with Active and Previous
+// sessions. SessionStrip only places these pieces (the top, the past chats, the search filter).
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, CloseButton, SearchFilterPill, SectionLabel, Select, Toggle } from '../ui';
 import type { TagRecord } from '../../../shared/tags';
@@ -19,7 +13,6 @@ import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { ThemeWordmark } from '../brand/theme-wordmark';
-import { formatRelativeTime } from '../../utils/format-time';
 
 // ── The search box's text ──────────────────────────────────────────────────
 // WHY a tiny store, not state in SessionStrip: the box (top of the menu), the open-session
@@ -34,11 +27,8 @@ export function useScreenMenuQuery(): string {
 }
 
 // ── The past chats' filters ────────────────────────────────────────────────
-// WHY in the search box (Destin, 2026-12-09: "the filters and show complete toggle in the session page should
-// probably be inside the search chats bar in the same way the desktop resume browser has them. and no 'all filters'
-// button in that page"): Resume on a phone docks its filters in the search box's sliders button; the menu now does the
-// same, instead of a Show complete switch and an "All filters" button that left for the Resume page. Same tiny store as
-// the query: the box (which opens the panel) and the past-chat list (which applies it) are the only readers.
+// Docked in the search box, as in Resume on a phone. A tiny store like the query: the box (opens the
+// panel) and the past-chat list (applies it) are the only readers.
 interface MenuFilters { showComplete: boolean; project: string; tag: string; oldestFirst: boolean }
 const NO_FILTERS: MenuFilters = { showComplete: false, project: '', tag: '', oldestFirst: false };
 let filters = NO_FILTERS;
@@ -53,8 +43,7 @@ function useFacets(): Facets { return useSyncExternalStore(subscribe, () => face
 /** Each filter away from the default list counts once, as Resume's badge does. */
 const activeFilterCount = (f: MenuFilters) => +f.showComplete + +!!f.project + +!!f.tag + +f.oldestFirst;
 
-/** The filter panel: opens upward from the search box, inside the menu. Every choice is a dropdown, as Destin asked of
- *  Resume's (deck round 2, S-9: "project/tags should be dropdowns"), except Show complete, the same switch as Resume's. */
+/** The filter panel: opens upward from the search box, inside the menu. */
 function MenuFilterPanel({ onClose }: { onClose: () => void }) {
   useEscClose(true, onClose);
   const f = useMenuFilters();
@@ -91,8 +80,7 @@ export function matchesScreenQuery(name: string, q: string): boolean {
 }
 
 // ── Leaving the menu for a place ───────────────────────────────────────────
-// D-2 round 5 (Destin: replace "Chats" with "Youcoded"): the menu is the app's home, so it is named for it.
-// It is never retitled.
+// The menu is the app's home, headed with the app's logo and never retitled.
 let closeMenu: (() => void) | null = null;
 // WHY kept after the menu unmounts: Back from a past chat reopens the menu (reopenPhoneMenu), and by then
 // the menu, and its close function above, are gone.
@@ -102,7 +90,7 @@ let reopenMenu: (() => void) | null = null;
 // menu, so there is no reopen to call yet; Back there still has to bring the menu up. Set by the session list.
 let openMenuDirect: (() => void) | null = null;
 // WHY a pending ask: closing the last chat takes the whole top bar (and the menu in it) away until the next chat is on
-// screen, so "keep the menu open" (deck Q-6) has to wait for the new bar to mount and open it.
+// screen, so "keep the menu open" has to wait for the new bar to mount and open it.
 let openWhenMounted = false;
 /** The session list registers its opener while mounted; a waiting ask opens it at once. Returns the cleanup. */
 export function registerPhoneMenuOpener(open: () => void): () => void {
@@ -111,6 +99,14 @@ export function registerPhoneMenuOpener(open: () => void): () => void {
   return () => { if (openMenuDirect === open) openMenuDirect = null; };
 }
 export function reopenPhoneMenu(): void { (reopenMenu ?? openMenuDirect)?.(); }
+// Is the full-screen menu up? App tells the computer the chat underneath is not being read.
+let phoneMenuOpen = false;
+const menuOpenListeners = new Set<() => void>();
+/** The session list says so while it is a phone's menu. */
+export function setPhoneMenuOpen(open: boolean): void { if (phoneMenuOpen !== open) { phoneMenuOpen = open; menuOpenListeners.forEach((l) => l()); } }
+export function usePhoneMenuOpen(): boolean {
+  return useSyncExternalStore((l) => { menuOpenListeners.add(l); return () => { menuOpenListeners.delete(l); }; }, () => phoneMenuOpen, () => false);
+}
 /** Open the menu now if it is on screen, else as soon as it mounts. */
 export function openPhoneMenuSoon(): void { if (openMenuDirect) openMenuDirect(); else openWhenMounted = true; }
 /** Close the menu (a tab switch away from Sessions, phone-tabs.ts). The switch marks the page first, so it goes at once
@@ -120,15 +116,31 @@ export function closePhoneMenuNow(): void { closeMenu?.(); }
 /** Height of the floating search + New session block (8px + two 36px controls + a 6px gap). The
  *  list ends in a spacer of this height (ScreenMenuPrevious) so its last row can scroll clear. */
 const ACTIONS_H = 86;
+/** The same block while the search box is typed in: the box alone (8 above, 36 tall, 8 below). */
+const SEARCH_ONLY_H = 52;
 
 /** The menu's head is the shared popup header itself (Dialog.tsx's `dialog-header` classes at phone
  *  size, so Dialog.css draws the same tapered line under it): the Title heading at left, the ✕ at
- *  right. D-2 round 5 (Destin: "is this header styling/font/etc consistent with other menus?").
- *  Search and New session no longer sit under it: they float over the foot of the list (below). */
+ *  right.
+ *  Search and New session float over the foot of the list (below). */
 export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { onClose: () => void; onReopen: () => void; onNew?: () => void; formOpen?: boolean }) {
   const q = useScreenMenuQuery();
   const activeFilters = activeFilterCount(useMenuFilters());
   const [filterOpen, setFilterOpen] = useState(false);
+  const [typing, setTyping] = useState(false);
+  // The button and tab bar come back only once the keyboard is down (its height reads 0, or 0.7s), else
+  // they appear held above the closing keyboard and ride down with it.
+  const typingEnd = useRef(0);
+  const endTyping = () => {
+    const turn = ++typingEnd.current; const t0 = performance.now();
+    const kb = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--kb-offset')) || 0;
+    const wait = () => {
+      if (turn !== typingEnd.current) return; // focused again meanwhile
+      if (kb() <= 0 || performance.now() - t0 > 700) setTyping(false); else requestAnimationFrame(wait);
+    };
+    // One frame first: the keyboard's height is still at its full value in the frame the focus leaves.
+    requestAnimationFrame(wait);
+  };
   useEffect(() => { if (formOpen) setFilterOpen(false); }, [formOpen]);
   useEffect(() => {
     closeMenu = onClose;
@@ -139,38 +151,28 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
   return (
     <>
       <div className="dialog-header flex items-center justify-between gap-2 shrink-0 min-h-12 px-3 py-2" style={{ order: -2 }}>
-        {/* WHY the logo, not a heading (Destin, 2026-12-07: "\"youcoded\" at the top should be in brand
-            styling … theme-derived gradient, kinda like the different color variants on our site"). */}
-        {/* text-2xl (Destin on the deck, 2026-12-07: "youcoded in the top looks disproportionately smalle compared to
-            other menus"): at 20px the lowercase word stood shorter than the capitalised titles of the app's other
-            menus; at 24px its small letters match their capitals. */}
+        {/* The wordmark at text-2xl so its lowercase letters match other menus' capital titles. */}
         <h2 className="text-base font-semibold text-fg truncate"><ThemeWordmark className="text-2xl" /></h2>
         <CloseButton onClick={onClose} label="Close menu" />
       </div>
-      {/* D-2 round 5 (Destin: "pinning the new session button and search bar at the bottom floating
-          above the chat list (chats scroll under button) … height/width of the search bar to match
-          the new session button … reduce the spacing/gap between the two"). Pulled up over the list's
-          foot by its own height; order 1 puts it after the list and before the tiles (also order 1,
-          later in the page). Round 6 (Destin: "these should both be smaller … making search smaller to
-          match new session … the session cards should scroll behind these buttons and only fade closer
-          to the bottom divider line"): no backing of its own — rows show between and around the two
-          and fade only in the list's own edge fade, which ends at the line above the tiles. Both are
-          New session's normal height (30px); the search box's text stays 16px on phones (globals.css:
-          smaller makes iOS zoom the page on focus), so its padding gives way instead. */}
-      {/* WHY hidden while the form is open (Destin, 2026-12-07: "when i have pressed new session and
-          the new session menu is open, the button and search should not be visible"): they act on the
-          list, which the form has replaced, and they floated over the form's own fields. */}
-      {/* 2026-12-09 (Destin: buttons "still feel a bit too small for mobile"): both are 36px, up from 30px, the
-          height the app's other phone fields use; still one size, as he asked on round 6. The box is the shared search
-          pill with its filters docked inside (MenuFilterPanel). */}
-      {/* data-tab-push: the tab bar pushes this up with the list when it rises (PhoneTabBar). */}
-      {!formOpen && <div data-tab-push className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5" style={{ order: 1, marginTop: -ACTIONS_H, height: ACTIONS_H }}>
+          {/* Search and New session float over the list's foot: pulled up by their own height, order 1 so
+              they sit between list and tiles, no backing (rows fade only at the list's own edge). The search
+              text stays 16px (globals.css): smaller makes iOS zoom on focus. Hidden while the New session
+              form is open, which replaces the list. */}
+          {/* data-tab-push="stay": no fade or move while the tab bar rises over it. A mask on a glass surface
+              switches its blur off. */}
+      {/* While the text field (not the filter button) has focus the box stands alone above the keyboard:
+          no New session button, no tab bar (phone-density.css, [data-menu-searching]). */}
+      {!formOpen && <div data-tab-push="stay" data-menu-searching={typing ? '' : undefined} className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5"
+        onFocus={(e) => { if (e.target instanceof HTMLInputElement) { typingEnd.current += 1; setTyping(true); } }}
+        onBlur={(e) => { if (e.target instanceof HTMLInputElement) endTyping(); }}
+        style={{ order: 1, marginTop: -(typing ? SEARCH_ONLY_H : ACTIONS_H), height: typing ? SEARCH_ONLY_H : ACTIONS_H }}>
         <SearchFilterPill value={q} onChange={setQuery} placeholder="Search chats" inputAriaLabel="Search chats"
           className="phone-menu-frost w-full" activeFilters={activeFilters} filterOpen={filterOpen}
           onToggleFilter={() => setFilterOpen((o) => !o)} filterLabel="Filters">
           {filterOpen && <MenuFilterPanel onClose={() => setFilterOpen(false)} />}
         </SearchFilterPill>
-        <Button variant="primary" size="md" className="w-full h-9 text-sm" onClick={onNew}>+ New session</Button>
+        {!typing && <Button variant="primary" size="md" className="w-full h-9 text-sm" onClick={onNew}>+ New session</Button>}
       </div>}
     </>
   );
@@ -178,33 +180,31 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
 
 export interface PlaceTile { key: string; label: string; icon: React.ReactNode; dot?: string | null; onOpen: () => void; current?: boolean }
 
-/** One tile: the app's first-level card (D-2 round 5: "match our usual card styling"), a quarter of the row (Destin,
- *  2026-12-09: "sized so 4 of them always fit perfectly to the devices screen width side-by-side"). */
+/** One tile: the app's first-level card, a quarter of the row so four always fit the screen. */
 function Tile({ t, onTap }: { t: PlaceTile; onTap: () => void }) {
   return (
     <button
       type="button"
       onClick={onTap}
       aria-current={t.current ? 'page' : undefined}
-      // justify-start: the icon keeps its place whether the name takes one line or two. The tab this screen IS rests in
-      // the hover colour, so the bar says where you are (tabs bars do; the head's title says it too).
+      // justify-start: the icon stays put for one- or two-line names. The current tab rests in the hover colour.
       className={`${CARD_LEVEL_1} coarse-roomy relative min-w-0 flex flex-col items-center justify-start gap-1 px-1 py-2.5 transition-colors ${t.current ? 'bg-inset text-fg' : 'text-fg-2 hover:text-fg hover:bg-inset'}`}
     >
-      {/* The warning dot sits on the icon itself (D-2: "the red status dot should be on the gear icon itself"). */}
+      {/* The warning dot sits on the icon itself. */}
       <span className="relative shrink-0 [&_svg]:w-5 [&_svg]:h-5">
         {t.icon}
         {t.dot && <span className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ${t.dot}`} />}
       </span>
-      {/* D-2 round 5 ("shrinking text and wrapping to two lines when name is too long. cant move icon"); 12px, two-line
-          names 11px (2026-12-09, Destin: text "still feel[s] a bit too small for mobile"). */}
-      <span className={`max-w-full text-center break-words ${t.label.length > 9 ? 'text-2xs leading-tight line-clamp-2' : 'text-xs truncate'}`}>{t.label}</span>
+      {/* A two-line name takes no more room than a one-line one (-my-1 cancels the extra height), so every
+          tile is the same size and the icon does not move. */}
+      <span className={`max-w-full text-center break-words ${t.label.length > 9 ? 'text-2xs leading-[12px] line-clamp-2 -my-1' : 'text-xs truncate'}`}>{t.label}</span>
     </button>
   );
 }
 
 /** How far (px) a finger must travel up or down before the bar takes it as a swipe, not a tap. */
 const SWIPE_SLOP = 10;
-/** The app's scroll fade size (scroll-mask.css): the pushed page fades out over this much as it meets the header line. */
+/** The app's scroll fade size (scroll-mask.css): the page fades out over this much just above the raised bar. */
 const PUSH_FADE = 40;
 /** The phone pages' curve (globals.css --phone-page-ease, cubic-bezier(0.32, 0.72, 0, 1)), solved for the script-driven
  *  rise: x(t) is inverted by bisection, 12 steps (sub-pixel at these distances). */
@@ -215,48 +215,63 @@ function pageEase(p: number): number {
   return bz(t, 0.72, 1);
 }
 
-/** The page the bar pushes up: the marked parts ([data-tab-push]) of the screen it sits on (the ☰ menu, a place, Games,
- *  Settings). Each part's top is read once per move (with its current push taken back out), so a part's fade line can
- *  sit exactly at the header: the top of the highest part. */
-interface PushPart { el: HTMLElement; top: number }
-function pushParts(from: HTMLElement | null, current: number): PushPart[] {
+/** The page the bar rises over: the marked parts ([data-tab-push]) of the screen it sits on (the ☰ menu, a place, Games,
+ *  Settings). Each part's bottom edge is read once per move, so its fade can sit exactly on the bar's top edge. */
+interface PushPart { el: HTMLElement; bottom: number; /** A "stay" block's full height (0 for other parts). */ full: number }
+function pushParts(from: HTMLElement | null): PushPart[] {
   const scope = from?.closest('.session-menu, .screen-view, [data-tab-scope]');
   if (!scope) return [];
   return Array.from(scope.querySelectorAll<HTMLElement>('[data-tab-push]'))
     .filter((el) => !el.contains(from))
-    .map((el) => ({ el, top: el.getBoundingClientRect().top + current }));
+    // Every page fades above the bar, the Sessions list included (each phone page has its own solid base,
+    // so a glass block keeps its backdrop). `full`: a "stay" block's height before the bar moved.
+    .map((el) => {
+      const r = el.getBoundingClientRect();
+      const full = el.dataset.tabPush === 'stay' ? (Number(el.dataset.fullH) || el.offsetHeight) : 0;
+      // A "stay" block may already be shortened (a second move while the bar is up): its resting bottom is its top plus its full height.
+      return { el, bottom: full ? r.top + full : r.bottom, full };
+    });
 }
 
 /** The phone's tab bar (ScreenMenuFooter builds the tiles): four tabs with a handle above them, and under them a second
  *  row, Games and the pinned pages, kept out of sight below the screen's edge. A swipe up (or a tap on the handle) slides
- *  the whole bar up so the tabs rise and that row comes into view beneath them (Destin, 2026-12-10: "the 4 visible cards
- *  would slide up and reveal the additional buttons/cards below them"). It follows the finger and settles up or down on
+ *  the whole bar up so that row comes into view beneath them. It follows the finger and settles up or down on
  *  release (past half, or a flick); a swipe down, a tap outside, Back or Escape lowers it.
- *  WHY the page moves too (Destin, 2026-12-10: "when i swipe up, it should push the whole page above it upwards, and the
- *  page should slide under the relevant page's header ... with our normal fade effect under the header line"): the page
- *  is moved up by exactly as far as the bar rises (a transform, so its layout never changes), and fades out over the
- *  app's usual 40px where it meets the header line. One script moves both, frame by frame, so they never drift apart. */
+ *  The page stays still: the part the bar covers is hidden and fades out above it. One script moves bar and
+ *  fade together so they cannot drift apart. */
 export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: PlaceTile[]; moreDot?: string | null }) {
   const [open, setOpen] = useState(false);
   useEscClose(open, () => setOpen(false));
   const lift = useRef<HTMLDivElement>(null);
   const moreRow = useRef<HTMLDivElement>(null);
-  // y: where the bar is now (0 = down, -h = up). parts: the page being pushed, read at the start of each move.
-  const pos = useRef({ y: 0, parts: [] as PushPart[], raf: 0, target: 0 as number | null });
-  // Writes one frame: the bar's offset, and the page pushed up by the same amount with its fade line at the header.
+  // y: where the bar is now (0 = down, -h = up). parts: the page it rises over, read at the start of each move.
+  const pos = useRef({ y: 0, parts: [] as PushPart[], barTop: 0, h: 0, raf: 0, target: 0 as number | null, guard: 0 });
+  // Writes one frame: the bar's offset, and the page's fade just above the bar's new top edge.
   // performance rule 6: transform and mask only (no layout), straight to the elements, no React render per frame.
   const paint = useCallback((y: number) => {
     const p = pos.current; p.y = y;
     const el = lift.current;
     if (el) el.style.transform = y ? `translateY(${y}px)` : '';
     const L = -y;
-    const head = p.parts.length ? Math.min(...p.parts.map((x) => x.top)) : 0;
-    for (const { el: part, top } of p.parts) {
-      part.style.transform = L ? `translateY(${-L}px)` : '';
-      // In the part's own (moved) frame the header line is at head - top + L; above it nothing shows, and the page
-      // fades in over the next PUSH_FADE px (less while the push is still shorter than that, so it starts from none).
-      const line = head - top + L;
-      const mask = L && line > 0 ? `linear-gradient(to bottom, transparent ${line}px, #000 ${line + Math.min(PUSH_FADE, L)}px)` : '';
+    for (const { el: part, bottom, full } of p.parts) {
+      if (part.dataset.tabPush === 'stay') {
+        // The block is made SHORTER from the bottom, never masked or clipped: on an iPhone a mask or
+        // clip-path on or around a glass surface switches its blur off. The bottom margin gives back the
+        // height. It also closes in step with the bar's rise, so none of it is left above the raised bar.
+        const hidden = Math.max(0, Math.min(full, Math.max(bottom - (p.barTop - L), p.h ? full * Math.min(1, L / p.h) : 0)));
+        if (L && hidden > 0) {
+          part.dataset.fullH = String(full);
+          part.style.overflow = 'hidden'; part.style.height = `${full - hidden}px`; part.style.marginBottom = `${hidden}px`;
+        } else if (part.dataset.fullH) {
+          part.style.overflow = ''; part.style.height = `${full}px`; part.style.marginBottom = ''; delete part.dataset.fullH;
+        }
+        continue;
+      }
+      // The page stays where it is. What the raised bar now covers is hidden (from the part's own bottom edge up to
+      // the bar's new top), and the page fades out over the PUSH_FADE px above that (less while the bar has risen
+      // less than that, so the fade grows from nothing).
+      const cut = bottom - (p.barTop - L);
+      const mask = L && cut > 0 ? `linear-gradient(to top, transparent ${cut}px, #000 ${cut + Math.min(PUSH_FADE, L)}px)` : '';
       part.style.maskImage = mask;
       part.style.webkitMaskImage = mask;
     }
@@ -264,7 +279,10 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
   const startMove = useCallback(() => {
     const p = pos.current;
     if (p.raf) { cancelAnimationFrame(p.raf); p.raf = 0; }
-    p.parts = pushParts(lift.current, -p.y);
+    p.parts = pushParts(lift.current);
+    p.h = moreRow.current?.offsetHeight ?? 0;
+    // Where the bar's top edge is when it is down (its current rise taken back out).
+    p.barTop = (lift.current?.getBoundingClientRect().top ?? 0) - p.y;
   }, []);
   // Settles the bar (and the page) at up or down on the phone pages' curve and speed; reduced motion jumps.
   const settle = useCallback((up: boolean) => {
@@ -275,13 +293,21 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     startMove();
     p.target = to;
     const from = p.y;
+    // The page's end padding while the bar covers its foot, so a scrolling page stays reachable.
+    // Set straight to the end state so it never waits on animation frames.
+    lift.current?.closest<HTMLElement>('.session-menu, .screen-view, [data-tab-scope]')?.style.setProperty('--tab-raise', `${-to}px`);
     const ms = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 300;
     if (!ms || from === to) { paint(to); p.target = null; return; }
+    // A timer beside the frames: WebKit under heavy blur can starve requestAnimationFrame.
+    window.clearTimeout(p.guard);
+    p.guard = window.setTimeout(() => {
+      if (p.target === to) { if (p.raf) cancelAnimationFrame(p.raf); p.raf = 0; paint(to); p.target = null; }
+    }, ms + 150);
     const t0 = performance.now();
     const step = (now: number) => {
       const k = Math.min(1, (now - t0) / ms);
       paint(from + (to - from) * pageEase(k));
-      if (k < 1) p.raf = requestAnimationFrame(step); else { p.raf = 0; p.target = null; }
+      if (k < 1) p.raf = requestAnimationFrame(step); else { p.raf = 0; p.target = null; window.clearTimeout(p.guard); }
     };
     p.raf = requestAnimationFrame(step);
   }, [paint, startMove]);
@@ -295,7 +321,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     return () => ro.disconnect();
   }, [settle]);
   // Leaving (a tab switch, the screen closing) puts the page back where it was.
-  useEffect(() => () => { const p = pos.current; if (p.raf) cancelAnimationFrame(p.raf); p.raf = 0; paint(0); }, [paint]);
+  useEffect(() => () => { const p = pos.current; if (p.raf) cancelAnimationFrame(p.raf); p.raf = 0; window.clearTimeout(p.guard); paint(0); }, [paint]);
   const g = useRef<{ id: number; x0: number; y0: number; on: boolean; base: number; h: number; y: number; vy: number; t: number; raf: number } | null>(null);
   const swallow = useRef(false);
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
@@ -351,7 +377,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
       {/* A tap anywhere outside lowers the raised bar, as outside any popover. */}
       {open && <div aria-hidden className="fixed inset-0" onClick={() => setOpen(false)} />}
       <div ref={lift} className="relative pt-2 flex flex-col">
-        {/* D-2 round 5: the tapered line above the tiles, 16px in from either side; it rises with them. */}
+        {/* The tapered line above the tiles; it rises with them. */}
         <div className="tapered-rule" />
         {/* The handle: the grip, and a button for those who tap. A challenge shows on it while the row is hidden. */}
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={open ? 'Hide games and pinned pages' : 'Show games and pinned pages'}
@@ -385,21 +411,19 @@ interface PastRow {
  *  Drawn INSIDE the session list's scroller so open and past chats scroll as one list.
  *  Fetched once per opening from the list the Resume page reads (session.browse, which already leaves
  *  out open chats).
- *  WHY useChunkedReveal (code review F6, 2026-12-07; renderer-lists rule): someone with 1,600 past chats
- *  must not get 1,600 rows built when the menu opens. 50 are drawn, more as the list nears its end. */
+ *  useChunkedReveal (renderer-lists rule): 1,600 past chats must not all be built when the menu opens. */
 export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
   openIds: ReadonlySet<string>; onOpen: (row: PastRow) => void;
   onDetails?: (id: string, name: string) => void;
 }) {
   const [rows, setRows] = useState<PastRow[] | null>(null);
-  // WHY complete chats hidden by default (walkthrough W-2, Destin: "what about the hidden complete session rows and the
-  // \"show complete\" options"): as in Resume, a chat marked complete leaves the list until Show complete is on.
+  // Chats marked complete are hidden until Show complete is on, as in Resume.
   const f = useMenuFilters();
   const q = useScreenMenuQuery();
   const registry = useTagRegistry();
   useEffect(() => {
     let live = true;
-    void (window as any).claude.session.browse().then((all: PastRow[]) => {
+    void window.claude.session.browse().then((all: PastRow[]) => {
       if (!live) return;
       setRows(all.filter((r) => !openIds.has(r.sessionId)).sort((a, b) => b.lastModified - a.lastModified));
     }).catch(() => { if (live) setRows([]); });
@@ -444,8 +468,7 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
       {/* Its filters live in the search box (MenuFilterPanel). */}
       <SectionLabel className="mx-3 mt-2">Previous sessions</SectionLabel>
       {matching.length === 0 && <p className="mx-3 my-2 text-sm-tight text-fg-muted">{q || activeFilterCount(f) > 0 ? 'No past chats match.' : 'No past chats yet.'}</p>}
-      {/* WHY no day headings (Destin, 2026-12-09: "we should also remove the today/date labels in previous sessions.
-          each resume card has its own x days ago, which is sufficient"). One group, newest first. */}
+      {/* No day headings: each card says how long ago. One group, newest first. */}
       {visible.length > 0 && (
         <PhoneCardGroup>
           {visible.map((r) => <PastChatCard key={r.sessionId} row={r} tagsById={registry.byId} actions={actions} />)}
@@ -459,8 +482,11 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
 
 /** One past chat, as the same card an open chat uses. Memoised with stable props (renderer-lists rule):
  *  a chunk arriving redraws only new cards. */
-function shortModelName(id: string | undefined): string | undefined {
+function shortModelName(id: string | undefined, provider?: string): string | undefined {
   if (!id) return undefined;
+  // The row's own provider wins: an Antigravity row has no model line, and the id must not be guessed from.
+  if (provider === 'antigravity') return undefined;
+  // Older rows carry no provider: the id says which kind (a Claude alias is Claude Code's, anything else a native model).
   const rt = sessionRuntimeLabel({ provider: claudeAliasForModelId(id) ? 'claude' : 'native', model: id });
   return rt.model ?? id.replace(/-\d{8}$/, '');
 }
@@ -471,10 +497,8 @@ const PastChatCard = React.memo(function PastChatCard({ row: r, tagsById, action
     id: r.sessionId,
     name: r.name,
     folder: r.projectPath.replace(/\\/g, '/').split('/').pop() ?? '',
-    // WHY the short name (Destin, 2026-12-09: "active sessions show shortened model names, while resume browser sessions
-    // show a full stub. we should just use the shortened names where possible"): the same helper the open chats' cards
-    // use ("Sonnet", "DeepSeek R1"). The raw id stays only for a model it has no short name for.
-    model: shortModelName(r.lastUsedModel?.modelId),
+    // The same short name open chats' cards use; the raw id only for a model with no short name.
+    model: shortModelName(r.lastUsedModel?.modelId, r.provider),
     modelIcon: brand?.icon,
     modelColor: brand?.color,
     lastModified: r.lastModified,

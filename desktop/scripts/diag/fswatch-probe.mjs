@@ -1,28 +1,7 @@
 #!/usr/bin/env node
-// Minimal reproduction harness for the recurring macOS CI failure where a
-// directory watcher delivers ZERO events (docs/active/investigations/
-// 2026-09-01-sync-engine-debounce-macos-flake.md). It deliberately contains no
-// YouCoded code: just Node's own fs.watch, so a failure here indicts the
-// platform rather than git-watcher or sync-spaces.
-//
-// One trial = mkdtemp, fs.watch it, create a file inside, wait for the first
-// event. A trial that times out is the exact CI signature ("0 events, not a
-// slow one").
-//
-// Modes:
-//   --trials N        trials in this process (default 50)
-//   --timeout MS      per-trial wait before declaring zero events (default 3000)
-//   --watchers N      concurrent live watchers held open during the run (default 1)
-//   --op create|modify   what the trial does to trigger the event (default create)
-//   --arm-delay MS    pause between fs.watch() returning and the write (default 50).
-//                     THE hypothesis knob: Linux/Windows arm the watch inside the
-//                     call, macOS hands it to a CFRunLoop thread and returns early,
-//                     so a 0 here should only lose events on darwin
-//   --json            emit one JSON summary line (used by the parent below)
-//   --procs N         run N CHILD copies of this probe concurrently and
-//                     aggregate — this is the load dimension the CI failure
-//                     correlates with
-//   --cpu N           N busy-loop processes running alongside, to contend
+// Minimal repro for a macOS CI failure where fs.watch delivers no events; no app code, so a failure
+// indicts the platform. Flags: --trials, --timeout, --watchers, --op create|modify, --arm-delay
+// (macOS returns before the watch is armed), --json, --procs, --cpu.
 
 import fs from 'node:fs';
 import os from 'node:os';

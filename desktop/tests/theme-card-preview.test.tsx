@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
-// The Appearance theme card's picture (components/appearance/ThemeCard.tsx).
-//
-// Installing a community theme downloads its manifest and assets but never its
-// preview.png, so on a real install the card's own picture always fails and every
-// community card fell through to the colour gradient (found 2026-09-24). The card
-// now tries the theme library's copy of the preview before giving up.
+// The Appearance theme card's picture. Installing a community theme never downloads
+// preview.png, so the card tries the theme library's copy before the gradient.
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, fireEvent, cleanup } from '@testing-library/react';
-import React from 'react';
 import { ThemeCard } from '../src/renderer/components/appearance/ThemeCard';
 import type { LoadedTheme } from '../src/renderer/themes/theme-types';
 
@@ -42,8 +37,7 @@ describe('ThemeCard preview', () => {
     expect(container.querySelector('img')).toBeNull();
   });
 
-  // 2026-12-09 ("all of the theme cards pop-in"): before the library answers, a missing
-  // own picture must not flash the gradient that the library's picture then replaces.
+  // Until the library answers, no gradient flash that its picture would replace.
   it('shows a plain frame, not the gradient, while the library has not answered', () => {
     const { container, rerender } = card(undefined, true);
     fireEvent.error(container.querySelector('img')!);

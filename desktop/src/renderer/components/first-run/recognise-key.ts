@@ -1,21 +1,11 @@
-// Whose API key was pasted, read from how it starts (design
-// 2026-09-14-first-run-local-models, F-1 "recognise it"). PURE so the prefixes
-// can be pinned by a test without a screen.
-//
-// WHY order matters: OpenAI keys start with a bare `sk-`, which the Anthropic
-// (`sk-ant-`) and OpenRouter (`sk-or-`) prefixes also begin with — the longer
-// prefixes must be tested first or both would read as OpenAI.
+// Whose API key, by prefix. Longer prefixes first: `sk-ant-` and `sk-or-` also start `sk-`.
+import { DIRECT_PROVIDERS, PROVIDERS, type DirectProviderType } from '../../../shared/provider-types';
 
-export type KeyService = 'anthropic' | 'openai' | 'google' | 'openrouter';
+export type KeyService = DirectProviderType | 'openrouter';
 
-export const KEY_SERVICES: readonly KeyService[] = ['anthropic', 'openai', 'google', 'openrouter'];
+export const KEY_SERVICES: readonly KeyService[] = [...DIRECT_PROVIDERS.map((d) => d.type), 'openrouter'];
 
-export const KEY_SERVICE_LABEL: Record<KeyService, string> = {
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
-  google: 'Google',
-  openrouter: 'OpenRouter',
-};
+export const KEY_SERVICE_LABEL = Object.fromEntries(KEY_SERVICES.map((s) => [s, PROVIDERS[s].keyLabel])) as Record<KeyService, string>;
 
 export function recogniseKey(raw: string): KeyService | null {
   const key = raw.trim();

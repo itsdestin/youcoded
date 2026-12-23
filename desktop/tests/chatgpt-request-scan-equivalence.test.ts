@@ -38,10 +38,8 @@ function oldSerializedValues(text: string, array = false): Scan {
     else break;
   }
   space();
-  // WHY: this scanner is the ONLY parser of the outgoing body, so it has to say when it
-  // stopped early. A short walk yields a SHORT fingerprint, and two short fingerprints
-  // of different requests compare equal — the caller must drop such an observation
-  // rather than report it as a comparison.
+  // WHY: the only parser of the outgoing body, so it must report stopping early: two short
+  // fingerprints of different requests compare equal.
   return { entries, complete: text[0] === (array ? '[' : '{') && i === text.length - 1 && text[i] === (array ? ']' : '}') };
 }
 

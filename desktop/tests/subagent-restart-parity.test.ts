@@ -7,12 +7,9 @@ import { SubagentWatcher } from '../src/main/subagent-watcher';
 import { readTranscriptPage } from '../src/main/transcript-page';
 import { looseData, type TranscriptEvent } from '../src/shared/types';
 
-// WHY this file (2026-10-22 freeze hunt, item 1): start() no longer replays helper transcripts that already
-// exist (commits 861371dab, bf5e9c27a). The claim to prove is that after a restart/resume the chat shows the
-// same helper cards and progress as before. `replayExisting: true` is the old (master) behaviour, so each case
-// runs both modes against the PRODUCTION-shaped setup: the live index is EMPTY at start, because the parent
-// transcript tailer starts at its end and so never re-records pre-restart Agent tool_uses (transcript-watcher
-// startWatching). Without a bound parent a replayed line is only buffered, never emitted.
+// start() does not replay existing helper transcripts; this pins that a restart shows the
+// same helper cards as replaying did (`replayExisting: true`). The live index is EMPTY at
+// start, as in production, because the parent tailer starts at its end.
 
 const SETTLE_MS = 5_000;
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });

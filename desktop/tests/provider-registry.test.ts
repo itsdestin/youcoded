@@ -1,8 +1,6 @@
-// ProviderRegistry — the contract for provider CRUD + key management + the
-// languageModel() factory the native harness calls. Key pins: built-ins seed
-// idempotently, upsert never persists derived status fields (the ProviderStatus
-// doc warning), list() never leaks key material, and rotation keeps secretRef
-// stable so providers.json pointers never need rewriting.
+// ProviderRegistry: provider CRUD, key management and the languageModel() factory. Built-ins seed
+// idempotently, upsert never persists derived status fields, list() never leaks key material, and
+// rotation keeps secretRef stable.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os';
 import { NativeHome } from '../src/main/native-home';
@@ -149,20 +147,22 @@ describe('ProviderRegistry', () => {
     expect(typeof (model as any).modelId).toBe('string');
   });
 
-  // Plan Task 27. OpenRouter reports the real dollar figure it charged on every
-  // response; nothing else this app can talk to does. The hook that reads it is
-  // attached to THIS branch only, and pricing.ts is emphatic that a provider
-  // which reports nothing must read as nothing rather than as $0 — so a stray
-  // extractor on a provider that never fills it in would be worse than none.
-  it('openrouter asks the SDK to read the provider’s own cost off the wire', async () => {
+  // Only OpenRouter reports the dollar figure it charged; a provider reporting nothing must read as
+  // nothing, never $0, so the cost hook is on this branch only.
+  it('openrouter uses the official plug-in, which reports the provider’s own cost itself', async () => {
     await reg.setKey('openrouter', 'sk-or-abc');
     const model = await reg.languageModel({ providerId: 'openrouter', modelId: 'openai/gpt-4o' });
-    expect((model as any).config.metadataExtractor).toBe(openRouterCostExtractor);
+    // The plug-in (not createOpenAICompatible) so reasoning_details round-trip; it needs no metadata extractor.
+    expect(model.constructor.name).toBe('OpenRouterChatLanguageModel');
+    expect((model as any).config.metadataExtractor).toBeUndefined();
+    // Request headers are unchanged: the key plus the attribution headers we always sent.
+    const headers = (model as any).config.headers();
+    expect(headers.Authorization).toBe('Bearer sk-or-abc');
+    expect(headers['X-Title']).toBeDefined();
   });
 
-  // A custom endpoint DOES carry an extractor since 2026-10-20 — the one that
-  // counts DeepSeek-style cache hits (compatibleCacheExtractor) — so the guard is
-  // on what it produces: never a cost, even when the body carries a `usage.cost`.
+  // A custom endpoint has an extractor (compatibleCacheExtractor) for cache hits; it must never
+  // produce a cost, even when the body carries `usage.cost`.
   it('no other provider claims to report a cost', async () => {
     const id = await reg.upsert({ type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', enabled: true });
     const model = await reg.languageModel({ providerId: id, modelId: 'llama3' });
@@ -174,19 +174,8 @@ describe('ProviderRegistry', () => {
     expect(JSON.stringify(s.buildMetadata())).not.toContain('cost');
   });
 
-  // The plan expected a `usage: { include: true }` request body alongside the
-  // extractor. OpenRouter's own Usage Accounting docs (fetched 2026-08-27) say
-  // that parameter — and `stream_options: { include_usage: true }` — are
-  // "deprecated and have no effect", because full usage details are now always
-  // included automatically. Sending it would be code that claims to ask for
-  // something it cannot ask for, so the body stays exactly as the SDK builds it.
-  // NAME NARROWED (plan Task 30 item 3): this asserts one specific thing — that
-  // no body-rewriting hook is installed — and the old name claimed it proved
-  // the whole body asks for nothing, which it did not: the body still carried
-  // `stream_options: { include_usage: true }` while this passed. The claim
-  // about the BODY is now guarded by reading the real captured body, in
-  // provider-cost-check.test.ts ("asks for the cost in NO request-body
-  // parameter"). Both are kept: this one is the cheap structural check.
+  // OpenRouter documents the cost request parameters as no-ops, so no body-rewriting hook is installed.
+  // The body itself is checked in provider-cost-check.test.ts.
   it('installs no request-body rewriting hook on the OpenRouter branch', async () => {
     await reg.setKey('openrouter', 'sk-or-abc');
     const model = await reg.languageModel({ providerId: 'openrouter', modelId: 'openai/gpt-4o' });
@@ -215,15 +204,8 @@ describe('ProviderRegistry', () => {
     expect(typeof (model as any).modelId).toBe('string');
   });
 
-  // Same bug as the local-engine pin below, on the branch that serves Ollama,
-  // LM Studio and every custom endpoint: @ai-sdk/openai-compatible only sends
-  // `stream_options:{include_usage:true}` when includeUsage is configured, and
-  // a STREAMING response without it carries no usage block at all — so every
-  // turn records inputTokens:0 and falls back to a chars/4 guess, starving both
-  // the context gauge and the compaction trigger that read the same number.
-  // This branch had no test of its own: deleting the flag here left the whole
-  // desktop suite green (found reviewing 51e8b80e), and it is the same defect
-  // the local branch actually shipped on 2026-07-28.
+  // @ai-sdk/openai-compatible sends `stream_options.include_usage` only with includeUsage set; without it a
+  // stream carries no usage, turns record 0 input tokens, and the context gauge and compaction starve.
   it('openai-compatible: asks the server for real token counts', async () => {
     const id = await reg.upsert({ type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', enabled: true });
     const model = await reg.languageModel({ providerId: id, modelId: 'llama3' });
@@ -239,8 +221,8 @@ describe('ProviderRegistry', () => {
     expect(row.baseUrl).toBe('http://localhost:1234/v1');
   });
 
-  // Security hardening 2026-10-30 (secrets audit F7): a saved key must never silently follow an
-  // address change to a different host, and a caller must not be able to aim a row at another key.
+  // A saved key must never silently follow an address change to another host, and a caller cannot aim a
+  // row at another key.
   describe('saved key vs address changes', () => {
     const mk = async () => {
       const id = await reg.upsert({ type: 'openai-compatible', label: 'Mine', baseUrl: 'https://api.good.example/v1', enabled: true });
@@ -352,12 +334,8 @@ describe('ProviderRegistry', () => {
         .rejects.toThrow(/not available yet/);
     });
 
-    // Serial-only constraint (Task 10 / spec §4.2): small local models can't handle
-    // parallel tool calls, so when the harness asks for serialToolCalls the
-    // local-engine model must inject `parallel_tool_calls:false` into the request
-    // body. We assert on the createOpenAICompatible config's transformRequestBody
-    // hook (verified against @ai-sdk/openai-compatible@3.0.7: the config object,
-    // incl. our hook, is stored on the model instance as `.config`).
+    // Small local models can't do parallel tool calls: serialToolCalls must inject
+    // `parallel_tool_calls:false` via transformRequestBody (kept on the model instance as `.config`).
     it('languageModel(local): serialToolCalls injects parallel_tool_calls:false via transformRequestBody', async () => {
       const reg = new ProviderRegistry(new NativeHome(root), secrets, makeHook());
       await reg.init();
@@ -380,13 +358,10 @@ describe('ProviderRegistry', () => {
       expect(slotFor).toHaveBeenCalledWith('m', 'chat-a', undefined)   // third argument: not a helper agent (slot-pins.ts);
     });
 
-    // T19: the fetch handed to the SDK for a local send must report the finished
-    // reply's speed back to the engine, so the card's fact line can show it.
-    // Reaches through `.config.fetch` (same seam the transformRequestBody tests
-    // use) and drives a REAL captured b10665 stream through it.
+    // The local engine's fetch must report the finished reply's speed back to the engine; reached through
+    // `.config.fetch`, driven by a captured stream.
     it('languageModel(local): the SDK\'s fetch reports the reply speed back to the engine', async () => {
-      // Verbatim frames from the pinned b10665 capture (2026-09-05) — see the
-      // same payload in prefill-progress.test.ts.
+      // Verbatim b10665 frames (see prefill-progress.test.ts).
       const finalFrame = {
         choices: [], created: 1788649092, model: 'Qwen3.5-2B-Q8_0',
         object: 'chat.completion.chunk',
@@ -420,14 +395,8 @@ describe('ProviderRegistry', () => {
       expect((model as any).config.transformRequestBody).toBeUndefined();
     });
 
-    // The bug this pins: @ai-sdk/openai-compatible only sends
-    // `stream_options:{include_usage:true}` when includeUsage is configured, and
-    // a STREAMING OpenAI-compatible response without it carries no usage block at
-    // all. We shipped without it, so every native turn recorded inputTokens:0 and
-    // fell back to a chars/4 guess for output — starving both the context gauge
-    // and the compaction trigger, which reads the same number. Nothing asserted
-    // token counts were real, which is exactly why it survived to dogfooding
-    // (Destin, 2026-07-28).
+    // The local engine must ask for usage (includeUsage), or turns record 0 input tokens and the context
+    // gauge and compaction starve.
     it('languageModel(local): asks the server for real token counts', async () => {
       const reg = new ProviderRegistry(new NativeHome(root), secrets, makeHook());
       await reg.init();
@@ -436,10 +405,8 @@ describe('ProviderRegistry', () => {
     });
   });
 
-  // Sign in with ChatGPT — backend design §2 (the virtual row), §4.1/§4.2 (the
-  // request shape), §6 (the kill switch). Everything here runs against a fake
-  // ChatGptAuth whose fetch() records what would have gone on the wire and
-  // answers with a recorded-shape Responses stream — no network, no browser.
+  // Sign in with ChatGPT: the virtual row, the request shape and the kill switch, against a fake
+  // ChatGptAuth whose fetch records the wire and answers a recorded-shape Responses stream.
   describe('Sign in with ChatGPT (virtual row + request path)', () => {
     const NOT_A_KEY = 'ChatGPT is signed in through OpenAI, not with a key — use Sign out on its card.';
     const TURNED_OFF = 'ChatGPT sign-in is turned off in this build.';
@@ -493,10 +460,8 @@ describe('ProviderRegistry', () => {
       return { auth: auth as unknown as ChatGptAuth, requests };
     }
 
-    /** A Responses-API SSE body in the shapes the Phase 0 probe recorded
-     *  (docs/archive/investigations/2026-09-05-chatgpt-phase0-findings.md):
-     *  response.created → output_item.added → output_text.delta →
-     *  output_item.done → response.completed with the usage block. */
+    /** A Responses-API SSE body in recorded shape: created → output_item.added → output_text.delta →
+    *  output_item.done → completed with usage. */
     function responsesStream(o: { text?: string; toolCall?: { name: string; args: string } }): string {
       const ev: any[] = [
         { type: 'response.created', response: { id: 'resp_1', created_at: 1757000000, model: 'gpt-5.5' } },
@@ -535,12 +500,8 @@ describe('ProviderRegistry', () => {
       expect(withAuth.map((p) => p.id)).toEqual(['local', 'openrouter', 'chatgpt']);
     });
 
-    // The new-session form defaults to the FIRST ready provider and blocks
-    // Create when that provider has no models to pick. ChatGPT's list is
-    // cache-first: right after signing in — and for as long as the manifest
-    // fetch keeps failing — it is ready with zero models. Putting the plan
-    // first made that the default and left Create dead with no explanation,
-    // with the user's OpenRouter models one dropdown away. So: last.
+    // ChatGPT sorts LAST: its cache-first model list can be ready with zero models, and the new-session form
+    // defaults to the first ready provider and blocks Create when it has none.
     it('signed in with an EMPTY model cache, the first READY provider still has models — a session is still creatable', async () => {
       const reg = make(fakeChatGpt({ signedIn: true }).auth);   // models() → []
       await reg.setKey('openrouter', 'sk-or-abc');
@@ -645,8 +606,7 @@ describe('ProviderRegistry', () => {
       expect(text).toBe('Hello there');
       const [req] = requests;
       expect(req.url).toBe('https://api.openai.com/v1/responses');
-      // The body is the Codex route's, unchanged: every field was accepted
-      // by the official endpoint when measured (2026-10-05).
+      // The body is the Codex route's, unchanged: the official endpoint accepts every field.
       expect(req.body).toMatchObject({ store: false, stream: true, instructions: 'Be terse.', prompt_cache_key: 'sess-42' });
       // The cache-affinity headers stay — reuse needed them on this route too.
       expect(req.headers['session-id']).toBe('sess-42');
@@ -691,13 +651,8 @@ describe('ProviderRegistry', () => {
       } finally { vi.unstubAllGlobals(); }
     });
 
-    // The `include` assertion on gpt-5.5 above cannot fail: the SDK recognises
-    // any gpt-5.x as a reasoning model and adds `reasoning.encrypted_content`
-    // itself whenever store is false. So this repeats it on an id the SDK does
-    // NOT recognise — which is the only case the middleware's own `include` is
-    // there for, and the normal case for a model the plan's manifest names
-    // before the SDK has heard of it. Without it, reasoning would come back
-    // with nothing we can carry to the next step of the same turn.
+    // The SDK adds `reasoning.encrypted_content` itself for any gpt-5.x, so only an id it does NOT know
+    // (the normal case for a new plan model) tests the middleware's own `include`.
     it('include: an id the SDK does not treat as a reasoning model still asks for encrypted reasoning', async () => {
       const { auth, requests } = fakeChatGpt();
       const model = await make(auth).languageModel({ providerId: 'chatgpt', modelId: 'codex-auto-review' });
@@ -714,9 +669,8 @@ describe('ProviderRegistry', () => {
       expect(requests[0].body.input.some((i: any) => i.role === 'system')).toBe(false);
     });
 
-    // Phase 0 P0-5: the endpoint refuses a non-streaming call outright (HTTP
-    // 400 "Stream must be set to true"). The auto-title feeder uses
-    // generateText, so the middleware must stream for it and fold the answer.
+    // The endpoint refuses non-streaming calls (HTTP 400), and auto-title uses generateText, so the
+    // middleware streams and folds the answer.
     it('generateText on the model streams under the hood and returns the folded text', async () => {
       const { auth, requests } = fakeChatGpt();
       const model = await make(auth).languageModel({ providerId: 'chatgpt', modelId: 'gpt-5.5' }, { cacheKey: 'sess-1' });
@@ -767,10 +721,7 @@ describe('ProviderRegistry', () => {
         .rejects.toThrow('Codex is disabled for this workspace.');
     });
 
-    // Task 1: continuationIdentity() is the ONE place this string is built —
-    // the harness's continuationOwner closure and the future restore path
-    // both call it, so they can never disagree (cache-stage4-architecture §
-    // "Identity strings").
+    // continuationIdentity() is the ONE place this string is built, so the harness and restore agree.
     describe('continuationIdentity()', () => {
       it('a non-ChatGPT binding is provider\\0model, with no ChatGptAuth involved', () => {
         const reg = make(null);
@@ -806,9 +757,8 @@ describe('ProviderRegistry', () => {
       const reg = make(null);
       expect((await reg.list()).some((p) => p.id === 'chatgpt')).toBe(false);
       await expect(reg.languageModel({ providerId: 'chatgpt', modelId: 'gpt-5.5' })).rejects.toThrow(TURNED_OFF);
-      // ONE state, ONE explanation: Test on a leftover ChatGPT card used to say
-      // "not configured", which reads as "you forgot to set it up" and sends
-      // the user looking for a setting that isn't there.
+      // Test on a leftover ChatGPT card must not say "not configured", which sends the user looking for a
+      // setting that isn't there.
       expect(await reg.testConnection('chatgpt')).toEqual({ ok: false, message: TURNED_OFF });
     });
   });

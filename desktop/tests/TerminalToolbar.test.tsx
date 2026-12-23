@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The touch terminal's key row must be able to ANSWER a Claude Code menu:
-// Enter confirms (second review F2); Left/Right move between choices side by side (Destin, 2026-11-05).
+// The touch terminal's key row can answer a Claude Code menu: Enter confirms, Left/Right move between
+// side-by-side choices.
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
@@ -59,8 +59,7 @@ describe('TerminalScrollButtons', () => {
 });
 
 describe('the Ctrl key', () => {
-  // It used to light up and do nothing. Held, the next letter typed into the message box goes to the program as
-  // Ctrl+letter (Ctrl+C is \x03) instead of into the box, and Ctrl lets go by itself.
+  // Ctrl held turns the next typed letter into Ctrl+letter (Ctrl+C is \x03), then releases itself.
   it('turns the next typed letter into Ctrl+letter, once', async () => {
     const sendInput = vi.fn();
     (window as any).claude = { session: { sendInput } };

@@ -1,12 +1,7 @@
-// Per-entry render counters for the chat timeline, installed with vi.mock
-// BEFORE ChatView loads (chatview-visible-stream-render-budget.test.tsx).
-// Kept in its own module for the same reason busy-app-probes.tsx is: a mock
-// factory that imported ChatView would import the module graph it is mocking.
-//
-// Each probe is a <Profiler> INSIDE a copy of the real export's memo, so it
-// bails out exactly when the real component would, and it fires when that
-// component renders OR anything under it commits (a context read deep in a
-// bubble, a nested ToolCard). Counts are keyed "<Component>:<entry id>".
+// Per-entry render counters for the chat timeline, installed with vi.mock before
+// ChatView loads (separate module: a factory importing ChatView would deadlock).
+// Each <Profiler> sits inside a copy of the real memo, so it bails out as the
+// real component does. Keys are "<Component>:<entry id>".
 import React from 'react';
 
 export const entryRenders = new Map<string, number>();

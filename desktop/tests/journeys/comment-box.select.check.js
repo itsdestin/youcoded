@@ -17,6 +17,21 @@
     await wait(50);
   }
   if (!v) return { ok: false, why: 'the file never finished opening' };
+  // WHY click into the file and wait for the file list to close (2026-12-19): opened from the Files list (the markdown
+  // journey), the list stays beside the file until the person first clicks or scrolls in it (SessionDrawer.tsx,
+  // "Collapse the list once the user actually engages"). Our own scrollIntoView below did that, so the list closed,
+  // the file widened from 270 to 480 px, its text re-wrapped, and its scroll position snapped back to the top — a
+  // scroll of the box holding the selected words, which (rightly) closes the menu. Under a load of 168 that late
+  // re-wrap landed after the menu opened, and step 3 found no "Add comment". Reproduced 5 of 5 by delaying the
+  // collapse 600 ms. A person clicks into the file first too; waiting on the list itself, not on a timer, holds at
+  // any speed.
+  const body = v.closest('.drawer-body');
+  if (body?.hasAttribute('data-list-open')) {
+    v.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    v.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    for (let j = 0; j < 200 && body.hasAttribute('data-list-open'); j++) await wait(25);
+    if (body.hasAttribute('data-list-open')) return { ok: false, why: 'the file list beside the file stayed open after clicking into the file' };
+  }
   // Let the file's saved comments load and their highlights be drawn first: redrawing them changes the selection,
   // which (rightly) closes the menu.
   await wait(800);

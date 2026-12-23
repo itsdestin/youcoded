@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// Freeze hunt 2026-10-22, item 2: a code fence over the size limit is not coloured.
+// A code fence over the size limit is not coloured.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import MarkdownContent from './MarkdownContent';
@@ -72,7 +71,7 @@ describe('code fences over the colour limit', () => {
     expect(midText).toContain('const v1599 = 1599;');
   });
 
-  // Review 2026-10-22: the streaming count and the finished count must agree exactly AT the limit.
+  // The streaming count and the finished count must agree exactly at the limit.
   it.each([
     [HIGHLIGHT_MAX_LINES, true],
     [HIGHLIGHT_MAX_LINES + 1, false],

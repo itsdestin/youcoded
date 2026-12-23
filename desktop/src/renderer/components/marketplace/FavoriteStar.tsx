@@ -6,14 +6,9 @@ interface Props {
   disabledReason?: string;
   onToggle: () => void;
   size?: 'sm' | 'md';
-  /** When true, the star is absolutely positioned to sit in the corner of a
-   *  card. Default false for header/inline use. */
+  /** Absolute, in a card's corner. */
   corner?: boolean;
-  /** Its own hover square WITHOUT the corner positioning — for a caller
-   *  that already places this inside its own absolutely-positioned wrapper
-   *  alongside sibling icons (e.g. SkillCard's marketplace icon + star pair),
-   *  where each icon needs its own distinct backdrop rather than one shared
-   *  pill covering both. */
+  /** Its own hover square, for a caller that positions it beside sibling icons. */
   bg?: boolean;
 }
 
@@ -21,23 +16,11 @@ export default function FavoriteStar({
   filled, disabled = false, disabledReason, onToggle, size = 'md', corner = false, bg = false,
 }: Props) {
   const px = size === 'sm' ? 14 : 16;
-  // Fix: dropped `bg-panel/80 backdrop-blur-sm`. The card behind is already
-  // opaque `bg-panel`, so the translucent panel + 4px backdrop-filter were
-  // visually invisible — but each instance still spawned a Chromium
-  // compositing layer. With ~20 SkillCards in the open drawer, that was 20
-  // backdrop-filter regions inside an animating, overflow-hidden parent;
-  // on Windows Electron under the v1.2.2 chat-store re-render churn that
-  // caused the drawer body to drop paint frames (cards + bottom half of
-  // drawer disappearing). Solid bg-panel keeps the star readable on the
-  // card and eliminates the per-star compositing layer.
+  // No backdrop-blur: the card is opaque, and one compositing layer per star dropped paint
+  // frames on Windows.
   const positioning = corner
     ? 'absolute top-1.5 right-1.5 bg-panel'
-    // `bg` is scoped to callers that opted in (SkillCard's icon pair) — it
-    // also gets the hover backdrop; `corner`'s existing callers (marketplace
-    // tiles, ThemeScreen) keep their prior look untouched.
-    // WHY no resting fill and an `edge` hover (final-review#GM-1): SkillCard is now the
-    // first-level card (inset while hovered), so the star's own hover square steps one
-    // rung past it, matching the marketplace icon beside it.
+    // `bg` callers get a hover square one surface step past their hovered card.
     : (bg ? 'hover:bg-edge' : '');
   return (
     <Tooltip text={disabled && disabledReason ? disabledReason : (filled ? 'Unfavorite' : 'Favorite')}>

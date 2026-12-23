@@ -14,7 +14,7 @@ beforeEach(() => {
   toasts.length = 0; resetFailureDedupeForTests(); window.addEventListener(APP_NOTICE_EVENT, on);
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   set = vi.fn().mockResolvedValue(undefined);
-  (window as any).claude = { capabilities: { ...ANDROID_LOCAL_CAPABILITIES, sessionRecord: false, terminalTransport: 'raw-bytes' }, modes: { set } };
+  (window as any).claude = { capabilities: { ...ANDROID_LOCAL_CAPABILITIES, sessionRecord: false }, modes: { set } };
 });
 afterEach(() => { window.removeEventListener(APP_NOTICE_EVENT, on); delete (window as any).claude; vi.restoreAllMocks(); });
 

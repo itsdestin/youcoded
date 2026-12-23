@@ -1,15 +1,8 @@
-// audience-fill.ts — holds a screen's pushes for one session while that screen is being filled (one-core R5-2).
+// audience-fill.ts — holds a screen's pushes for one session while that screen is being filled.
 //
-// WHY (2026-10-01 one-core R5-2): `session:open` answers with the session as of a sampled event number, and the
-// screen then applies everything above it from the live stream. A push that reached the screen BEFORE the answer
-// would be applied to a session that has no history yet, and then the answer's own events would be applied on top:
-// a streamed paragraph drawn in the wrong order, or a permission card revived after its resolution had already
-// been applied to nothing (a card with live Yes/No buttons for a question nobody is asking). So from the moment the
-// ask arrives until the answer has been sent, the pushes this screen would receive for this session wait here, and
-// are delivered, in order, right after the answer. Nothing is dropped and nothing is applied twice: the answer
-// holds everything up to the sampled number, and these are everything above it.
-//
-// Electron-free: a delivery is a closure, so a window's `webContents.send` and a phone's socket write are the same here.
+// `session:open` answers as of a sampled event number. A push applied before that answer lands on an empty
+// session (wrong order, or a revived permission card), so pushes wait here and follow the answer in order.
+// Electron-free: a delivery is a closure, so a window and a phone socket look the same.
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** More than this waiting for one screen means something is wrong (a streamed answer held for a long time): expire the hold. */
 const MAX_HELD = 5_000;
@@ -22,25 +15,22 @@ export class AudienceFills {
   private onExpire: ((key: string, sessionId: string) => void) | null = null;
 
   /**
-   * What happens to a screen whose answer never came (review fix, R5-2). The held pushes are DROPPED, not delivered: delivering them
-   * before the answer would be applied to a session with no history, and the answer, when it finally arrives, starts the session over
-   * and would erase them anyway. The screen is told to fill again instead (a window: a refill push; a phone: its connection is
-   * closed so it reconnects and fills), which is the only way to be sure it ends up complete.
+   * For a screen whose answer never came. The held pushes are DROPPED (a late answer would erase them); the
+   * screen is told to fill again (a window: a refill push; a phone: its connection is closed).
    */
   setExpireHandler(fn: ((key: string, sessionId: string) => void) | null): void { this.onExpire = fn; }
 
   /**
-   * Start holding `sessionId`'s pushes for this screen. A second begin keeps the queue and restarts the timer (unless `reset`).
-   * The timeout is a safety net: a screen that never gets its answer must not sit on a queue forever; when it fires the held
-   * pushes are dropped and the screen is told to fill again (setExpireHandler).
+   * Start holding `sessionId`'s pushes for this screen. A second begin keeps the queue and restarts the timer
+   * (unless `reset`). On timeout the hold expires (setExpireHandler).
    */
   begin(key: string, sessionId: string, opts: { timeoutMs?: number; reset?: boolean } = {}): void {
     let bySession = this.holds.get(key);
     if (!bySession) { bySession = new Map(); this.holds.set(key, bySession); }
     let hold = bySession.get(sessionId);
     if (!hold) { hold = { queue: [], timer: null }; bySession.set(sessionId, hold); }
-    // `reset`: the ask itself. Everything queued before it (a tear-off holds from the transfer) happened BEFORE the sample the answer
-    // is cut at, so the answer already contains it; keeping it would deliver it a second time after the answer.
+    // `reset`: the ask itself. What was queued before it (a tear-off holds from the transfer) is already in the
+    // answer; keeping it would deliver it twice.
     if (opts.reset) hold.queue = [];
     if (hold.timer) clearTimeout(hold.timer);
     hold.timer = setTimeout(() => this.expire(key, sessionId), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -85,9 +75,8 @@ export class AudienceFills {
   }
 
   /**
-   * The screen stopped watching this session while its fill may still be in flight (one-core R5-3, session:unwatch): drop what was
-   * held WITHOUT delivering it. Nothing is lost: the screen's position is the answer's head number, and a later open resumes from there
-   * (or takes a fresh page), so these events are re-sent then rather than arriving late for a session it no longer shows.
+   * The screen stopped watching (session:unwatch) while a fill may be in flight: drop what was held. Nothing is
+   * lost, as a later open resumes from the screen's position and re-sends it.
    */
   cancel(key: string, sessionId: string): void {
     const bySession = this.holds.get(key);

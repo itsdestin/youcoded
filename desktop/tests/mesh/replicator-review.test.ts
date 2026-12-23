@@ -8,7 +8,6 @@ import { LegacyDirectory } from './legacy-directory';
 import { repWorld, wireId, lineSet, line, CHAT, type World } from './replicator-world';
 import { chatGroup } from '../../src/main/mesh/replicator/ctx';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
-import { InterimDirectory } from '../../src/main/mesh/replicator/directory';
 import { headMessage, headsBodyOf, introBodyOf, introMessage, KIND_HEADS, KIND_INTRO, KIND_LINES, KIND_NAK, KIND_SUM, KIND_WANT, linesBody, nakBodyOf, sumBody, wantBodyOf, PART_BYTES } from '../../src/main/mesh/replicator/wire';
 import { chainStep, defaultChainSeeds } from '../../src/main/mesh/store';
 import { signWith } from '../../src/main/mesh/crypto/identity';

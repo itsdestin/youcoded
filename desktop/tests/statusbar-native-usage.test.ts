@@ -7,18 +7,9 @@ import { selectCacheReuse, selectReuseDisplay } from '../src/renderer/state/cach
 
 describe('native StatusBar chips', () => {
   it('exposes in/out/speed for the shared In:/Out:/Speed: chips', () => {
-    // Native no longer renders its own Tokens/Speed chips — it feeds the chips
-    // that already exist, which sat at "--" forever in native sessions because
-    // only the CC statusline ever wrote them (Destin, 2026-07-28).
-    //
-    // Update (task 7, spec §6): this still pins the pure selector's output —
-    // in/out/speed for the LAST completed turn — but the In/Out chips in
-    // StatusBar.tsx no longer read `chips.inputTokens`/`chips.outputTokens`.
-    // They now read `nativeTotals` (session-so-far totals) so the same label
-    // doesn't mean "one turn" in a native session and "the whole session" in a
-    // Claude Code one. Speed is the one label that's still deliberately a
-    // per-turn measurement in both runtimes, so it still reads this selector's
-    // `tokensPerSecond` — see the speedTokPerSec comment in StatusBar.tsx.
+    // Native sessions feed the existing Tokens/Speed chips. This pins the selector: in/out/speed
+    // of the LAST turn. The In/Out chips themselves show session totals (nativeTotals); only
+    // Speed reads this selector's per-turn value.
     const chips = selectNativeStatusChips(
       { inputTokens: 6000, outputTokens: 400, tokensPerSecond: 42, contextUsedTokens: 6400 },
       8192,
@@ -35,10 +26,8 @@ describe('native StatusBar chips', () => {
 
 describe('native context chip — how FULL the window is', () => {
   it('measures occupancy, not the turn total', () => {
-    // The distinction that matters: a 5-step turn re-sends the whole history
-    // every step, so summed inputTokens is a multiple of what the model holds.
-    // contextUsedTokens is the last step's prompt + its reply — the real
-    // occupancy — and only it may drive the gauge.
+    // A multi-step turn re-sends history each step, so only contextUsedTokens (last step's
+    // prompt + reply) may drive the gauge.
     const chips = selectNativeStatusChips(
       { inputTokens: 30_000, outputTokens: 900, contextUsedTokens: 6_400 },
       8192,
@@ -65,9 +54,7 @@ describe('native context chip — how FULL the window is', () => {
   });
 
   it('reports a nearly-full window as nearly full', () => {
-    // The regression Destin caught: the gauge read 367/128k on a session whose
-    // prompt was thousands of tokens, because it was measuring one turn's
-    // output rather than the conversation.
+    // The gauge measures the conversation, not one turn's output.
     const chips = selectNativeStatusChips(
       { inputTokens: 0, outputTokens: 367, contextUsedTokens: 120_000 },
       128_000,
@@ -88,10 +75,7 @@ describe('native context chip — how FULL the window is', () => {
   });
 });
 
-// M4 Task 1 (plan: docs/archive/plans/2026-08-10-m4-reliability-tranche.md).
-// The In/Out and Speed chips got a `?? nativeChips` fallback on 2026-07-28; the
-// two cache chips beside them did not, so they rendered '--' forever in native
-// sessions while the harness shipped the numbers on every turn-complete.
+// The cache chips need the same `?? nativeChips` fallback as In/Out and Speed.
 describe('selectNativeStatusChips — cache fields', () => {
   it('passes cache tokens through so the Cached/Hit chips can use them', () => {
     const chips = selectNativeStatusChips(
@@ -119,11 +103,8 @@ describe('selectNativeStatusChips — cache fields', () => {
   });
 });
 
-// 2026-08-16. The chip used to compute reads/(reads+writes) — a "hit rate" that
-// only means anything where cache WRITES are billed. Every native provider here
-// (OpenRouter's models, local llama.cpp) caches automatically and reports no
-// write count, so the ratio was reads/reads and the chip read 100% forever.
-// Ground truth: cacheCreationTokens was 0 across all 507 recorded turns.
+// Native providers cache automatically and report no write count, so reads/(reads+writes)
+// would read 100% forever.
 describe('selectCacheReuse — the fraction of the prompt served from cache', () => {
   const native = (o: Partial<NativeStatusChips>): NativeStatusChips => ({
     contextPct: null, contextUsedTokens: 0, inputTokens: 0, outputTokens: 0,
@@ -146,17 +127,8 @@ describe('selectCacheReuse — the fraction of the prompt served from cache', ()
     expect(reuse.ratio).toBeCloseTo(0.9);
   });
 
-  // REGRESSION (Destin, 2026-09-03): the chip was pinned under 50% on every
-  // Claude Code session. The CC branch treated the statusline's inputTokens as
-  // Anthropic's raw-API "uncached remainder" and added the reads back — but
-  // statusline.sh reads `context_window.total_input_tokens`, which is the WHOLE
-  // prompt with the cached part already in it. Counting the reads twice makes
-  // the answer X/(X+X), so 100% real reuse rendered as 50% and 50% was the
-  // ceiling the chip could ever reach.
-  //
-  // Every fixture below is a VERBATIM row from ~/.claude/.session-stats-*.json
-  // on 2026-09-03 — not an invented one. The invented fixture this replaces is
-  // how the bug got past review in the first place.
+  // statusline.sh's input tokens are the WHOLE prompt, cached part included: adding the reads
+  // again would cap reuse at 50%. Fixtures are verbatim rows from real session-stats files.
   it.each([
     // input,   read,    create, expected % (was ~50 before the fix)
     [137_831, 137_280,     495, 100],
@@ -190,11 +162,8 @@ describe('selectCacheReuse — the fraction of the prompt served from cache', ()
   });
 
   it('bounds the prompt by its known parts if a source ever reports a remainder', () => {
-    // The safety rail on Math.max. No source does this today, but if a future
-    // Claude Code release went back to Anthropic's raw convention (inputTokens =
-    // uncached remainder), the reads and writes we KNOW are in the prompt still
-    // hold the denominator up. The answer is then high by the size of the
-    // remainder — never halved, and never above 100%.
+    // Safety rail: if a release reported only the uncached remainder, known reads and writes
+    // still hold the denominator up (never above 100%).
     const reuse = selectCacheReuse({ inputTokens: 100, cacheReadTokens: 800, cacheCreationTokens: 100 }, null);
     expect(reuse.promptTokens).toBe(900);
     expect(reuse.ratio).toBeCloseTo(0.889, 3);
@@ -235,9 +204,7 @@ describe('selectCacheReuse — the fraction of the prompt served from cache', ()
   });
 });
 
-// The chip's calm-first-turn rule (Destin, 2026-08-16): a fresh session has
-// nothing to reuse, and rendering that as a red 0% reads as a failure the user
-// caused. The SAME zero later does mean something broke, so it must stay loud.
+// A fresh session has nothing to reuse (no red 0%); the same zero later must stay loud.
 describe('selectReuseDisplay — zero means different things at different times', () => {
   const zero = { readTokens: 0, promptTokens: 165_346, ratio: 0 };
   const high = { readTokens: 327_168, promptTokens: 331_432, ratio: 327_168 / 331_432 };

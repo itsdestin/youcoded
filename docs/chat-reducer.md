@@ -6,7 +6,7 @@ origin: youcoded-dev@1f60c2a:docs/chat-reducer.md
 
 # Chat Reducer Architecture
 
-Chat state lives in `youcoded/desktop/src/renderer/state/chat-reducer.ts` with types in `chat-types.ts`. A few non-obvious invariants govern how tool activity and turns are scoped.
+Chat state enters through `youcoded/desktop/src/renderer/state/chat-reducer.ts`; each group of actions is a file in `youcoded/desktop/src/renderer/state/reducer/`, with types in `chat-types.ts`. A few non-obvious invariants govern how tool activity and turns are scoped.
 
 ## One translator: `eventToAction`
 
@@ -19,10 +19,10 @@ Three screens turn a `TranscriptEvent` into reducer actions, and all three call 
 | Buddy window, live | `buddy/useBuddyFeed.ts` (`attachTranscriptFeed`, `only: <its session>`) | `compactionPending` from its own store, `fallbackContextTokens: null` (no CC statusline) |
 | A history page | `pageEventToActions` (`transcript-page-actions.ts`), used by `HISTORY_PAGE_LOADED` | `{ live: false }`, every returned action in order |
 
-- **`live: false` is history.** It returns nothing for conditions that only mean something while a turn runs: a heartbeat/progress `assistant-thinking`, `session-error`, `replay-complete`, and the `/clear` gauge re-base. Saved `dropPart` retry markers replay. Native compaction records replay both bookkeeping (`NATIVE_HISTORY_REWRITTEN`) and a stable, source-timestamped boundary (`COMPACTION_COMPLETE`); never truncate the returned action list. On record-capable hosts, CC summaries need host operation certification; a spinner alone is not evidence. Pages can restore a CC boundary when the actual `/compact` command precedes its summary in that page. Standalone synthetic resume summaries remain suppressed. Only explicitly legacy hosts retain pending-only inference.
+- **`live: false` is history.** It returns nothing for conditions that only mean something while a turn runs: a heartbeat/progress `assistant-thinking`, `replay-complete`, and the `/clear` gauge re-base. Saved `dropPart` retry markers replay, and so does a saved `session-error` (the first history page keeps the red note only when nothing newer follows it). Native compaction records replay both bookkeeping (`NATIVE_HISTORY_REWRITTEN`) and a stable, source-timestamped boundary (`COMPACTION_COMPLETE`); never truncate the returned action list. On record-capable hosts, CC summaries need host operation certification; a spinner alone is not evidence. Pages can restore a CC boundary when the actual `/compact` command precedes its summary in that page. Standalone synthetic resume summaries remain suppressed. Only explicitly legacy hosts retain pending-only inference.
 - **The switch is exhaustive over `TranscriptEventType`** with a `never` default: a new type without a case fails the build. At runtime an unknown type (for example, legacy Kotlin's flat `'streaming-text'`) returns `[]` and never throws.
 - **The buddy has NO list of skipped events.** It attaches through the same two listeners as the main window (`state/screen-feed.ts`: `attachTranscriptFeed`, `attachSessionLiveFeed`), so it draws every event type the main window does (sync-fix6: "Conversation cleared", "Interrupted" and the skill card were its last gaps). Its only differences are dependencies passed in with a WHY at the call site: one watched session, no statusline fallback. A live native `context-clear` only resets the turn; "Conversation cleared" is drawn once, by the record's `session:live` `clear` (id `clearDividerId(uuid)`), and by a history page for an old clear.
-- **Every main-window action goes through the frame batcher, in arrival order** (`routeTranscriptEvent`; `routeTranscriptShrink` deliberately infers no operation result from a file-size change). Four types (skill card, `/clear`, history rewrite, compaction marker) once skipped it and could land ABOVE a message sent just before them in the same frame; nothing recorded a reason, and none reads state straight after its dispatch. Do not add a direct-dispatch route. A message with no text draws no bubble on any path; an assistant text with none becomes `''`.
+- **Every main-window action goes through the frame batcher, in arrival order** (`routeTranscriptEvent`). A transcript file shrinking infers no operation result, so the page takes no action on it. Four types (skill card, `/clear`, history rewrite, compaction marker) once skipped it and could land ABOVE a message sent just before them in the same frame; nothing recorded a reason, and none reads state straight after its dispatch. Do not add a direct-dispatch route. A message with no text draws no bubble on any path; an assistant text with none becomes `''`.
 - **`TranscriptEvent` is a union keyed on `type`** (defined in `shared/transcript-event-types.ts` and re-exported by `shared/types.ts`; the payload map `TranscriptDataMap` there is not exported, use `DataOf<T>` / `EventOf<T>`): each event type carries exactly its own `data` fields, so `switch (event.type)` narrows `event.data`. Producers use `emitEvent<T>(type, data: DataOf<T>)`; a field on the wrong type, or a field no variant has, fails the build. Fields only some producers send stay optional (`user-interrupt.kind` is absent from native; `tool-result.toolName`/`recordedAt`/`images`); `assistant-thinking` is ONE variant with optional payload fields (`stallWarning`, `stalled`, `dropPart`, `promptProcessing`, `toolPreparing`, `usageProgress`). A specialist's events get the `SubagentStamp` through the one `stampSubagent` helper, typed to the `StampableEvent` subset. **Readers of events off disk** (`session-store`, `accepted-history-store`, `transcript-page`, `history-rebuild`) and the deliberately type-blind ones (chat-search indexer, session namer) treat the payload as untrusted and read it through `looseData(event)` (`LooseTranscriptData`: every field of every type, all optional; a line with no `data` at all reads as `{}`, never throws) with their old defaults kept. Tests build events with `ev<T>(type, data)` from `tests/helpers/transcript-events.ts`; a deliberately damaged fixture uses `malformedEv`.
 - **`timestamp` is a required field of `TRANSCRIPT_TOOL_USE`**, and its case is built without a cast, so forgetting it is a type error.
 - Guards: `tests/transcript-event-actions.test.ts` (golden file recorded from the three old translators; missing text/data), `tests/transcript-routing.test.ts` (arrival order, including a same-frame file shrink), ast-grep `app-transcript-listeners-batched` (App's two transcript listeners never dispatch themselves), `tests/transcript-event-surface-parity.test.ts`, `tests/useBuddyFeed.test.tsx` → "useBuddyFeed live transcript events". Fixtures: `tests/helpers/transcript-event-matrix.ts` (every type x payload variant).
@@ -45,7 +45,7 @@ To prevent stale `running` / `awaiting-approval` entries from old turns affectin
 
 ## endTurn() helper
 
-`endTurn()` in `chat-reducer.ts` is the shared path for ending a turn. It:
+`endTurn()` in `reducer/shared.ts` is the shared path for ending a turn. It:
 
 - Iterates `activeTurnToolIds` and marks any `running` or `awaiting-approval` tool as `failed` with error `'Turn ended'` — **except** a native `preparing` card, which is **deleted** instead (`removePreparingTool`). The model was still composing that call's arguments, so no tool was ever invoked and "failed" would name an event that did not happen. Deleting also prunes the group it emptied and that group's turn segment, or an empty group renders as a stray bar.
 - Returns a fresh empty `activeTurnToolIds: new Set()`
@@ -63,7 +63,7 @@ To prevent stale `running` / `awaiting-approval` entries from old turns affectin
 The old 30-second `thinkingTimedOut` watchdog was replaced by a per-session `attentionState` enum driven by process, PTY, transcript and native-heartbeat signals:
 
 1. **Process liveness** — main-process `session-exit` forwards `exitCode` via IPC; App.tsx dispatches `SESSION_PROCESS_EXITED`. If a turn was in flight OR the exit was nonzero, the reducer calls `endTurn()` and sets `attentionState: 'session-died'`. Clean exits during idle are no-ops.
-2. **PTY buffer classifier** — since one-core R5-4b it runs in the computer's main process (`main/session-screens.ts`): a headless xterm copy of the session's terminal (one per live session, from its first byte to its end, 60 rows of scrollback), ticks every 1s while the record says `working && !toolRunning && !asking`. It reads the last 40 rows with the shared reader (`shared/terminal-screen-text.ts`), runs `shared/stuck-tracker.ts` (the pure `classifyBuffer` of `src/shared/attention-classifier.ts` plus the 30 s / 20 s / five-reading rules) and publishes `session:live` `{kind:'attention', state:'ok'|'stuck'}` only on a change, which every screen applies as `ATTENTION_STATE_CHANGED` (back-to-ok clears only a `'stuck'`: `onlyFrom`). The renderer's `useAttentionClassifier` requires terminal-screen access and no session record; it is inert on both desktop and rebuilt standalone Android, which advertise `capabilities.sessionRecord: true`. Taken back (`ok`) when the turn ends or something explains the quiet.
+2. **PTY buffer classifier** — since one-core R5-4b it runs in the computer's main process (`main/session-screens.ts`): a headless xterm copy of the session's terminal (one per live session, from its first byte to its end, 60 rows of scrollback), ticks every 1s while the record says `working && !toolRunning && !asking`. It reads the last 40 rows with the shared reader (`shared/terminal-screen-text.ts`), runs `shared/stuck-tracker.ts` (the pure `classifyBuffer` of `src/shared/attention-classifier.ts` plus the 30 s / 20 s / five-reading rules) and publishes `session:live` `{kind:'attention', state:'ok'|'stuck'}` only on a change, which every screen applies as `ATTENTION_STATE_CHANGED` (back-to-ok clears only a `'stuck'`: `onlyFrom`). Taken back (`ok`) when the turn ends or something explains the quiet.
 3. **Transcript corroboration** — `TRANSCRIPT_USER_MESSAGE`, `TRANSCRIPT_ASSISTANT_TEXT`, `TRANSCRIPT_TOOL_USE`, `TRANSCRIPT_TOOL_RESULT`, `PERMISSION_REQUEST`, plain `TRANSCRIPT_THINKING_HEARTBEAT` (payload-less `assistant-thinking` events — CC's watcher always emits these with `data: {}`), and `TRANSCRIPT_ASSISTANT_REASONING` (added 2026-07-10, PR #115: `assistant-thinking` events WITH `data.text` — per-token reasoning deltas merged into one `reasoning` segment by `partId`, rendered as a collapsed "Show reasoning" disclosure by AssistantTurnBubble; dormant for CC sessions, fires for the Phase 2 native harness) clear `attentionState` back to `'ok'`.
 4. **Native heartbeat status** — `TRANSCRIPT_THINKING_HEARTBEAT` with `stallWarning` writes `'stuck'`; with `stalled: true` it writes `'stalled'`. The turn remains alive, unlike process-exit/error endings. A plain heartbeat returns it to `'ok'`.
 
@@ -76,14 +76,14 @@ The classifier matches `<glyph> <single- or multi-word Gerund>…` (e.g. `* Inst
 User timeline entries carry a `pending?: boolean` flag. `USER_PROMPT` always appends a new entry with `pending: true`. `TRANSCRIPT_USER_MESSAGE` finds the **oldest** pending entry with matching content and clears its flag — confirming the optimistic bubble rather than adding a duplicate. If no pending match exists (remote/replay client, or user typed directly in the terminal), the transcript event appends a new `pending: false` entry.
 
 "Matching content" (`sameUserMessage`) is the exact text, else the same text with every space, tab and line break removed (`visibleText`), else — for a message with attachments — the same words with the attachment paths and CC's `[Image #N]` placeholders set aside. **Spacing is ignored because CC can record a message with it changed:** a pasted tab reaches CC as the Tab KEY and is dropped ("Purpose\tPath" recorded as "PurposePath"), and an exact-only match then drew the recorded copy at the top while the bubble stayed pinned below every reply (2026-09-23, "UI Consistency Audit Review"). The phone's hydrate carry-over (`carryUnsent`) keys on the same `visibleText`. Guards: `chat-order-sender-matches-receiver.test.ts`, `hydrate-per-session.test.ts`.
-<!-- verify: {"path": "youcoded/desktop/src/renderer/state/chat-reducer.ts", "contains": "function visibleText"} -->
+<!-- verify: {"path": "youcoded/desktop/src/renderer/state/reducer/turns.ts", "contains": "function visibleText"} -->
 
 Replaces the prior content-match-against-last-10-entries approach, which silently dropped legitimate rapid-fire duplicates (e.g. "yes" sent twice within five turns). Pending/confirmed correctly distinguishes "transcript confirms a send already shown" from "two distinct sends that happen to have identical text."
 
 ### Tool cards dedup STRUCTURALLY, never by uuid
 
 `TRANSCRIPT_TOOL_USE` deliberately has **no `seenUuids` guard**, unlike `TRANSCRIPT_USER_MESSAGE` / `TRANSCRIPT_ASSISTANT_TEXT`. CC rewrites a JSONL line as the assistant message grows, and a rewrite can carry **new** `tool_use` blocks under the already-seen line uuid — so the watcher re-emits tool-use on repeats by design (`transcript-watcher.ts` `readNewLines`). A uuid guard here would silently swallow those tools; missing cards are far worse than doubled ones.
-<!-- verify: {"path": "youcoded/desktop/src/renderer/state/chat-reducer.ts", "contains": "IDEMPOTENT by tool id"} -->
+<!-- verify: {"path": "youcoded/desktop/src/renderer/state/reducer/tools.ts", "contains": "Idempotent by id"} -->
 
 Instead every write on this path is idempotent by `toolUseId`:
 
@@ -92,7 +92,7 @@ Instead every write on this path is idempotent by `toolUseId`:
 - `injectPlanSegment` (ExitPlanMode) — dedups by `toolUseId`, updating in place so a later, fuller emit still refreshes content.
 
 `PERMISSION_REQUEST` matches only `running` tools, so a re-delivery for a tool already flipped to `awaiting-approval` would fall through to the synthetic-placeholder branch; it bails first if any tool already carries that `requestId`.
-<!-- verify: {"path": "youcoded/desktop/src/renderer/state/chat-reducer.ts", "contains": "never synthesize a SECOND placeholder"} -->
+<!-- verify: {"path": "youcoded/desktop/src/renderer/state/reducer/permissions.ts", "contains": "case 'PERMISSION_REQUEST'"} -->
 
 Guard: `chat-reducer.test.ts` → "chatReducer tool card duplication". Historically this surfaced as **duplicate AskUserQuestion prompts appearing once answered** — `AssistantTurnBubble` hides `awaiting-approval` tools from groups (they render as a bottom bubble instead), so a doubled group entry stayed invisible until the answer cleared that status.
 
@@ -236,23 +236,6 @@ drop finds them. Pages cut only at a user message and a retry stays inside one t
 the target is on the same page; the one exception (a single turn over the page byte cap,
 so the newer page starts mid-turn) finds no open turn and is a no-op. Guard:
 `history-paging-reducer.test.ts` → `history page honours saved dropPart markers`.
-
-### The PTY classifier must not reset a state it never set
-
-`useAttentionClassifier`'s cleanup branch dispatched `ATTENTION_STATE_CHANGED → 'ok'` for
-ANY non-ok state at mount. For a NATIVE session `active` is constant-false, so it fired
-exactly once at `ChatView` mount and threw away whatever attention state was already
-there. Both `'ok'` dispatch sites are now gated on `hasBuffer` (`provider === undefined ||
-provider === 'claude'`), and `hasBuffer` is a real dependency rather than a stale closure
-read; the currently-unreachable teardown site is guarded too so the pair cannot drift.
-
-Blast radius before the fix was narrow but real: a screen filled from a remote copy (then `chat:hydrate`, now `session:open`) is the only one that starts on an already-parked session, so ordinary desktop mounts with `'ok'` long
-before any park. What broke was **a phone reconnecting to an already-parked desktop
-session** — the copy carried `attentionState: 'stalled'` correctly and the classifier
-discarded it, so the user saw a spinner instead of the card with the buttons. Claude Code
-behaviour is byte-identical, because `hasBuffer` is true for every CC session. Guard:
-`useAttentionClassifier.test.tsx` (a `renderHook` probe), plus a live CDP probe against
-the workbench at `?stalled=1` that showed `card:false` with the fix reverted.
 
 ### Declared behaviour change: the composer Stop button while `'stuck'`
 

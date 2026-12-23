@@ -1,14 +1,5 @@
-// platform.ts — the few things only the host operating system can do, handed to the core.
-//
-// WHY (2026-09-29 one-core R1): the assistant runtime (create-runtime.ts) must run without
-// Electron so the same core can later run on the phone. Every Electron thing it used to
-// reach for directly is listed here and nowhere else. Desktop passes electron-platform.ts;
-// a test passes a plain fake. Anything NOT here is not something the core may do.
-//
-// Deliberately absent (checked against everything create-runtime.ts imports, 2026-09-29):
-//   - dialogs / file pickers: no runtime object opens one; they are window-door handlers.
-//   - the profile folder and app version: plain values (`userDataDir`, `appVersion`).
-//   - pushing to windows: the core announces events, the door delivers them.
+// The only things the core may ask of the host OS. create-runtime.ts must run without Electron (the phone):
+// desktop passes electron-platform.ts, tests pass a fake.
 import type { SecretStorage } from './providers/recoverable-safe-storage';
 
 export interface AskpassPaths {

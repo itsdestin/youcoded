@@ -1,19 +1,13 @@
 import { ToolCallState } from '../../shared/types';
 
-// Derived per-session task state built from the session's to-do tool calls in chat state:
-// Claude Code's TaskCreate / TaskUpdate / TaskGet / TaskList, and TodoWrite — the native
-// harness's only task tool (main/harness/tools/todo-write.ts) and the one Claude Code uses in
-// its todo-list mode. Scans toolCalls in insertion order. Pure function — memoize on the Map
-// ref (preserved across streams per chat-reducer invariants).
-//
-// TaskCreate returns its numeric id ONLY in the response string (see
-// parseTaskCreateResult). TaskList response is the authoritative per-session
-// snapshot (see parseTaskListResult). Both are CC-coupled; see
-// youcoded/docs/cc-dependencies.md.
+// Task state derived from the to-do tool calls (TaskCreate/Update/Get/List and TodoWrite), in
+// insertion order. Pure: memoize on the Map ref. TaskCreate returns its id only in the response
+// text, and TaskList is the authoritative snapshot (both coupled to Claude Code:
+// docs/cc-dependencies.md).
 
 export type TaskStatus = 'pending' | 'in_progress' | 'completed' | 'deleted';
 
-export interface TaskEvent {
+interface TaskEvent {
   /** The toolUseId that produced this event — lets the UI scroll-link back. */
   toolUseId: string;
   toolName: string;
@@ -41,15 +35,8 @@ export interface TaskState {
   markedInactive?: boolean;
 }
 
-/**
- * Parse Claude Code's TaskCreate response string to extract task id + subject.
- * Example input: "Task #1 created successfully: Sync youcoded master"
- *
- * The numeric id is NOT in the tool input — only in this response string. If
- * this format ever changes in Claude Code, the Open tasks chip degrades
- * gracefully: tasks appear only once TaskUpdate/TaskList mention them. See
- * youcoded/docs/cc-dependencies.md for the coupling.
- */
+/** Parses "Task #1 created successfully: <subject>". If the format changes, tasks appear only
+ *  once TaskUpdate/TaskList mention them. */
 export function parseTaskCreateResult(text: string): { id: string; subject: string } | null {
   if (typeof text !== 'string') return null;
   const match = text.match(/^Task #(\d+) created successfully: (.+)$/);
@@ -57,14 +44,8 @@ export function parseTaskCreateResult(text: string): { id: string; subject: stri
   return { id: match[1], subject: match[2] };
 }
 
-/**
- * Parse Claude Code's TaskList response block into a per-task snapshot.
- * Example row: "#1 [completed] Task 1: Create worktree and branch"
- * The "Task N: " prefix is optional.
- *
- * Malformed lines are skipped silently — a format change degrades to "some
- * tasks missing from the snapshot" rather than a render crash.
- */
+/** Parses TaskList rows like "#1 [completed] Task 1: Create worktree" ("Task N: " optional);
+ *  malformed lines are skipped. */
 export function parseTaskListResult(text: string): Array<{ id: string; status: TaskStatus; subject: string }> {
   if (typeof text !== 'string' || text.length === 0) return [];
   const rows: Array<{ id: string; status: TaskStatus; subject: string }> = [];
@@ -79,10 +60,7 @@ export function parseTaskListResult(text: string): Array<{ id: string; status: T
   return rows;
 }
 
-// WHY TaskStop is NOT here (Open tasks investigation, 2026-10-13): it is Claude Code's "stop a
-// background command or helper" tool, not a to-do tool. Listed here, a call written with
-// `taskId` (real transcripts carry {"taskId":"bwo1mm03m"}) became a nameless task that counted
-// as pending forever, so the chip said "1 pending" with nothing to do.
+// TaskStop is not a to-do tool: listed here it creates a nameless task stuck pending.
 const TASK_TOOLS = new Set(['TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList']);
 
 /** Prefix for tasks that came from a TodoWrite list, so the next list can replace only those. */
@@ -105,16 +83,8 @@ function readTodoItems(input: Record<string, unknown>): TodoItem[] {
   return out;
 }
 
-/**
- * Apply one TodoWrite to the task map. A TodoWrite REPLACES the whole list (the native tool
- * empties and refills it; Claude Code's does the same), so earlier TodoWrite tasks that the new
- * list leaves out are dropped.
- *
- * WHY ids come from the item's words, not its position: the "Marked inactive" flag is stored by
- * id, and a model often inserts a step in front of others. A position id would move the flag
- * onto a different task; the words stay with the task while its status changes. A repeated
- * item gets "#2", "#3" so both show.
- */
+/** A TodoWrite REPLACES the list. Ids come from the item's words, not position, so the "Marked
+ *  inactive" flag stays with its task when a step is inserted; repeats get "#2". */
 function applyTodoWrite(tasks: Map<string, TaskState>, tool: ToolCallState, i: number): void {
   const items = readTodoItems(tool.input || {});
   const seen = new Map<string, number>();
@@ -130,8 +100,7 @@ function applyTodoWrite(tasks: Map<string, TaskState>, tool: ToolCallState, i: n
       subject: item.content,
       activeForm: item.activeForm ?? existing?.activeForm,
       status: item.status,
-      // The list's own order is the order to show. Fractions keep every item of this write
-      // between this tool call's index and the next one's.
+      // Fractions keep this write's items between this call's index and the next.
       orderIndex: i + pos / (items.length + 1),
       events: [...(existing?.events ?? []), {
         toolUseId: tool.toolUseId,
@@ -146,17 +115,8 @@ function applyTodoWrite(tasks: Map<string, TaskState>, tool: ToolCallState, i: n
   }
 }
 
-/**
- * Every tool call made before the conversation's LAST "Conversation cleared" divider.
- *
- * WHY (final review F6): /clear starts the model on an empty context — Claude Code opens a new
- * session (its to-do list is per session) and the native runtime drops the history its stateless
- * TodoWrite list lived in — but the chat keeps the earlier tool cards visible (faded), so Open
- * tasks went on counting "3 pending" for a list nobody owned any more, until the model wrote a new
- * one. Derived from the timeline (a clear divider is a timeline entry; a turn's tools are reached
- * through its tool-group segments), so a resumed or paged-in conversation gets it for free.
- * A compact divider does NOT count: compaction keeps the list.
- */
+/** Tool calls before the last "Conversation cleared" divider: /clear drops the model's to-do
+ *  list while the cards stay visible. Compaction keeps the list. */
 export function toolIdsBeforeLastClear(session: {
   timeline: ReadonlyArray<{ kind: string; turnId?: string; marker?: { variant?: string } }>;
   assistantTurns: ReadonlyMap<string, { segments: ReadonlyArray<{ type: string; groupId?: string }> }>;
@@ -189,9 +149,8 @@ export function buildTasksById(toolCalls: Map<string, ToolCallState>, beforeClea
     const i = idx++;
     const isTodoWrite = tool.toolName === 'TodoWrite';
     if (!isTodoWrite && !TASK_TOOLS.has(tool.toolName)) continue;
-    if (beforeClear?.has(tool.toolUseId)) continue; // belongs to the context /clear ended (F6 above)
-    // WHY: a call the tool rejected changed nothing (a TodoWrite that failed validation never
-    // replaced the list; a failed TaskUpdate never moved the status), so it must not here either.
+    if (beforeClear?.has(tool.toolUseId)) continue; // /clear ended that context
+    // A rejected call changed nothing.
     if (tool.status === 'failed') continue;
     if (isTodoWrite) { applyTodoWrite(tasks, tool, i); continue; }
     const input = tool.input || {};
@@ -222,8 +181,7 @@ export function buildTasksById(toolCalls: Map<string, ToolCallState>, beforeClea
       if (parsed) taskId = parsed.id;
     }
     if (!taskId) continue;
-    // WHY: TaskGet only reads a task. For an id never seen it would otherwise invent an empty
-    // "pending" task out of a lookup.
+    // TaskGet only reads: it must not invent a task.
     if (tool.toolName === 'TaskGet' && !tasks.has(taskId)) continue;
 
     const existing = tasks.get(taskId) || { id: taskId, events: [], orderIndex: i };
@@ -238,8 +196,7 @@ export function buildTasksById(toolCalls: Map<string, ToolCallState>, beforeClea
 
     tasks.set(taskId, {
       ...existing,
-      // Merge known fields — last writer wins for scalars; a later update's
-      // subject overrides earlier ones (matches TaskUpdate's patch semantics).
+      // Last writer wins.
       subject: (input.subject as string | undefined) ?? existing.subject,
       description: (input.description as string | undefined) ?? existing.description,
       activeForm: (input.activeForm as string | undefined) ?? existing.activeForm,
@@ -249,21 +206,14 @@ export function buildTasksById(toolCalls: Map<string, ToolCallState>, beforeClea
     });
   }
 
-  // WHY deleted tasks leave the list (Open tasks rework, 2026-10-13): Claude deleting a task
-  // means it is no longer part of the plan — Claude Code's own list drops it too. Shown, it sat
-  // under "Completed" with a hand-made "deleted" tag, reading as work that was done.
+  // A deleted task leaves the list, or it reads as completed work.
   for (const [id, t] of tasks) if (t.status === 'deleted') tasks.delete(id);
 
   return tasks;
 }
 
-// WHY (perf, 2026-10-22): every expanded TaskUpdate card AND the app-level Open tasks hook each
-// called buildTasksById on every tool event, so one event re-scanned the session's whole tool
-// history once per reader (cards + 1). The reducer never edits a published toolCalls Map (it
-// copies, then replaces — chat-reducer.ts), so the answer for one Map object is fixed: compute
-// it once per (Map, pre-/clear set) and hand every reader the same result. Callers only read it.
-// buildTasksById itself stays uncached because tests (and the workbench) build, edit and rebuild
-// the same Map.
+// Cached per published toolCalls Map (the reducer copies, never edits), so N readers scan once.
+// buildTasksById stays uncached: tests mutate and rebuild one Map.
 const sharedTasks = new WeakMap<
   Map<string, ToolCallState>,
   { none?: Map<string, TaskState>; byClear: WeakMap<ReadonlySet<string>, Map<string, TaskState>> }

@@ -1,4 +1,4 @@
-// Phones as members of the window registry (one-core R5-1, seam S6): negative ids, no filtering yet.
+// Phones as members of the window registry: negative ids.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
 import { WindowRegistry } from '../src/main/window-registry';
@@ -58,7 +58,7 @@ describe('WindowRegistry — phones as audience members', () => {
   it('resolves a session\'s audience: owner plus subscribers, the phones that OPENED the session, and the primary fallback only when no window is there', () => {
     reg.registerSocket(-1);
     reg.registerSocket(-2);
-    // WHY watchers only (one-core R5-2): a phone is sent a session's pushes once it has opened it (session:open subscribes it).
+    // A phone is sent a session's pushes once it has opened it (session:open subscribes it).
     expect(reg.resolveAudience('s1')).toEqual({ windowIds: [], socketIds: [], fallbackToPrimary: true });
     reg.subscribe('s1', -2);
     reg.assignSession('s1', 10);

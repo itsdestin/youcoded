@@ -1,29 +1,11 @@
-// Comments on a Word/Excel file that Office has open — finish plan Task 6.
-//
-// WHY: a comment written into the FILE while Office has it open is erased by the editor's next
-// autosave (the editor saves what it holds, and it never saw the comment). So while an editor
-// holds the file, every comment read and change goes to that editor instead: the comment shows in
-// the editor at once, and the editor's own autosave writes it to the file. When no editor holds
-// the file, nothing here applies and the file is read and written exactly as before.
-//
-// This module is the format side: it turns the dispatch's requests (doc-comments-dispatch.ts)
-// into editor operations and the editor's comments back into `PersistedComment`s with the same
-// ids the file gives them. The window side — finding the editor, sending, waiting, queueing —
-// is a `LiveCommentsRouter` that the desktop's Office module registers (main/office/
-// office-comments.ts). Android has no Office editor and never registers one.
-//
-// IDs. Excel comments keep their GUID through the editor and its save (measured: the editor's
-// sGuid becomes the file's threadedComment id), so a live comment gets the file's own id,
-// `xt-<sheetId>-<cell>-<guid>`. Word renumbers comments on every save (`w-<n>` is the comment's
-// w:id), so while the document is open a Word comment is named by the editor's own id,
-// `oo-<editor id>`, which holds until it closes; a `w-<n>` id read from the file earlier still
-// finds its comment (matched on author, text and quoted text).
+// While Office has a Word/Excel file open, comments are read and changed through its editor: a write
+// to the file would be erased by the editor's next autosave. Android never registers a router.
+// Ids: Excel keeps a comment's GUID through saves; Word renumbers, so a live one is `oo-<editor id>`.
 import { promises as fs } from 'fs';
-// WHY (launch speed, 2026-12-01): jszip, docx-comments and xlsx-comments (and the linkedom XML parser
-// behind them) were loaded at every startup, ~100 ms on a PC and more on the phone. They load now on
-// the first Word/Excel comment read instead; nothing happens differently once loaded.
+// jszip, the two format modules and the XML parser load on first use, not at startup.
 import { buildXlsxThreadId, parseXlsxThreadId } from './xlsx-thread-id';
 import type { NativeFormat } from './native-format';
+import { displayNameFor, personAuthor } from './comment-names';
 import type { CommentAuthor, CommentReply, CommentSelector, PersistedComment } from '../../shared/doc-comments-types';
 
 /** One operation for the editor (the add-on's yc-comments.js). */
@@ -62,14 +44,9 @@ export class EditorNotReady extends Error {
   constructor() { super('editor-not-ready'); this.name = 'EditorNotReady'; }
 }
 
-/**
- * The window side (main/office/office-comments.ts).
- * `run` returns null when no editor holds `realPath` — the caller then uses the file as before.
- * Otherwise it runs `work` against the editor. When the editor cannot answer (still opening, a
- * cell being typed in, no answer in time), a `queueable` request is kept and `work` runs again
- * once it can — or, if the editor closes first, `fallback` writes the file — and `run` says
- * `queued`. A request that is not queueable (a read) returns null instead: the file is read.
- */
+/** `run` returns null when no editor holds `realPath`. When the editor cannot answer now, a
+ *  `queueable` request is kept (`queued`) and run later, or `fallback` writes the file if the editor
+ *  closes first. A request that is not queueable returns null, so the file is read. */
 export interface LiveCommentsRouter {
   run<T>(realPath: string, work: (ask: Ask) => Promise<T>, fallback: () => Promise<unknown>, opts: { queueable: boolean }): Promise<{ how: 'live'; value: T } | { how: 'queued' } | null>;
 }
@@ -79,17 +56,6 @@ let router: LiveCommentsRouter | null = null;
 export function setLiveCommentsRouter(r: LiveCommentsRouter | null): void {
   router = r;
 }
-
-// ── Names ──
-/** The name a new comment carries — the same names docx-comments.ts / xlsx-comments.ts write. */
-function displayNameFor(author: CommentAuthor): string {
-  if (author === 'user') return 'You';
-  if (author === 'assistant') return 'Assistant';
-  if (author.startsWith('person:')) return author.slice('person:'.length) || 'Unknown';
-  return 'Unknown';
-}
-// Read back the way the file readers do: every name is a person (the reading view shows it).
-const authorOf = (name: string): CommentAuthor => `person:${name || 'Unknown'}`;
 
 // ── The file's own view, for matching ids ──
 interface FileView { comments: PersistedComment[]; sheetIds: Map<string, number>; singleSheet: boolean }
@@ -130,13 +96,9 @@ const normGuid = (g: string) => g.replace(/[{}]/g, '').toLowerCase();
 function appIds(format: NativeFormat, live: LiveComment[], file: FileView): Map<string, string> {
   const out = new Map<string, string>();
   for (const c of live) {
-    // Excel: the file's own id (its GUID survives the save). A sheet the file does not have yet
-    // (added in the editor, not saved) is 0 until the save.
+    // Excel: the GUID survives the save. A sheet added in the editor and not yet saved is 0 until then.
     if (format === 'xlsx' && c.guid && c.cell) out.set(c.id, buildXlsxThreadId(file.sheetIds.get(c.sheet ?? '') ?? 0, c.cell, c.guid));
-    // Word: the editor's own id. WHY not the file's w-<n>: Office renumbers every comment on every
-    // save (measured: one autosave turned w-5 into w-7), so an id handed out while the document
-    // is open would name a different comment, or none, seconds later. The editor's id holds for as
-    // long as the document stays open.
+    // Word renumbers every comment on every save, so a `w-<n>` id would soon name a different one.
     else out.set(c.id, `oo-${c.id}`);
   }
   return out;
@@ -149,13 +111,12 @@ function matchWordFile(live: LiveComment[], file: FileView): Map<string, Persist
   const out = new Map<string, PersistedComment>();
   const unused = file.comments.slice();
   for (const c of live) {
-    const i = unused.findIndex((f) => displayNameOf(f.author) === c.author && norm(f.text) === norm(c.text)
+    const i = unused.findIndex((f) => displayNameFor(f.author) === c.author && norm(f.text) === norm(c.text)
       && (f.selector.kind !== 'text' || norm(f.selector.selector.exact) === norm(c.quote ?? '')));
     if (i >= 0) { out.set(c.id, unused[i]); unused.splice(i, 1); }
   }
   return out;
 }
-const displayNameOf = (a: CommentAuthor) => (a.startsWith('person:') ? a.slice('person:'.length) : displayNameFor(a));
 
 function toPersisted(format: NativeFormat, path: string, live: LiveComment[], file: FileView): PersistedComment[] {
   const ids = appIds(format, live, file);
@@ -168,9 +129,9 @@ function toPersisted(format: NativeFormat, path: string, live: LiveComment[], fi
       ? { kind: 'cell', selector: { type: 'CellSelector', cell: c.cell ?? 'A1', ...(file.singleSheet ? {} : { sheet: c.sheet }) } }
       // The saved comment's selector carries the context around the quote; a new one has only the quote.
       : saved?.selector ?? { kind: 'text', selector: { type: 'TextQuoteSelector', exact: c.quote ?? '', prefix: '', suffix: '', occurrence: 0 } };
-    const replies: CommentReply[] = c.replies.map((r, i) => ({ id: `${id}-r${i + 1}`, author: authorOf(r.author), text: r.text, createdAt: r.time || saved?.replies[i]?.createdAt || Date.now() }));
+    const replies: CommentReply[] = c.replies.map((r, i) => ({ id: `${id}-r${i + 1}`, author: personAuthor(r.author), text: r.text, createdAt: r.time || saved?.replies[i]?.createdAt || Date.now() }));
     return {
-      id, path, selector, text: c.text, author: authorOf(c.author),
+      id, path, selector, text: c.text, author: personAuthor(c.author),
       createdAt: c.time || saved?.createdAt || Date.now(),
       replies, resolved: c.solved, history: saved?.history ?? [],
       // The editor holds every comment it lists on its own text: anchored by definition.
@@ -200,10 +161,8 @@ function editorIdFor(format: NativeFormat, appId: string, live: LiveComment[], f
   return null;
 }
 
-// ── The dispatch's entry points ──
-// Each returns null when no editor holds the file (the caller goes on to the file), the
-// request's own result shape when the editor did it, or `{ok:true, queued:true}` when it is kept
-// for later (see LiveCommentsRouter.run).
+// Each returns null when no editor holds the file, else the request's own result, or
+// `{ok:true, queued:true}` when it is kept for later.
 type Queued = { ok: true; queued: true };
 type NotFound = { ok: false; error: string };
 type Live<T> = Promise<T | Queued | null>;
@@ -306,7 +265,7 @@ function replyOp<T>(t: Target, a: { id: string; replyId: string }, fallback: () 
 export function liveEditReply(t: Target, a: { id: string; replyId: string; text: string }, fallback: () => Promise<unknown>): Live<{ ok: true; reply: CommentReply } | NotFound> {
   return replyOp(t, a, fallback, async (ask, editorId, index, reply) => {
     await must(ask, { kind: 'edit-reply', id: editorId, index, text: a.text });
-    return { ok: true as const, reply: { id: a.replyId, author: authorOf(reply.author), text: a.text, createdAt: reply.time || Date.now() } };
+    return { ok: true as const, reply: { id: a.replyId, author: personAuthor(reply.author), text: a.text, createdAt: reply.time || Date.now() } };
   });
 }
 

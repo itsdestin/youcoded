@@ -1,5 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import * as os from 'os';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readLogTail } from '../src/main/dev-tools';
 
 // WHY: dev-tools.ts now imports app from electron to call app.getVersion() when
@@ -36,7 +35,7 @@ vi.mock('os', () => {
 vi.mock('child_process', () => ({
   execFile: vi.fn(),
   // spawn mock default: stub with no-op streams. Tests that exercise spawn
-  // (summarizeIssue, installWorkspace) override with mockImplementationOnce.
+  // (summarizeIssue) override with mockImplementationOnce.
   spawn: vi.fn(() => ({
     stdout: { on: vi.fn() },
     stderr: { on: vi.fn() },
@@ -77,7 +76,7 @@ describe('readLogTail', () => {
   });
 });
 
-import { execFile, spawn } from 'child_process';
+import { spawn } from 'child_process';
 import { summarizeIssue } from '../src/main/dev-tools';
 
 // Helper: build a fake spawned process for summarizeIssue tests.
@@ -183,9 +182,8 @@ describe('summarizeIssue', () => {
 import { submitIssue } from '../src/main/dev-tools';
 import { setGithubClient } from '../src/main/github-client';
 
-// Phase 3 (2026-07-22): submitIssue posts through the shared github-client
-// (REST) instead of the gh CLI. Tests drive it by registering a FAKE client
-// singleton — the browser-prefill fallback remains the no-credential path.
+// submitIssue posts through the shared github-client (REST), so tests register a FAKE client singleton; with
+// no credential it falls back to a browser prefill.
 function fakeGithubClient(opts: {
   token?: string | null;
   issueStatus?: number;
@@ -282,7 +280,6 @@ describe('submitIssue', () => {
   afterEach(() => setGithubClient(null));
 });
 
-import { installWorkspace, _resetInstallGuard } from '../src/main/dev-tools';
 // Type-level import for the dev:open-session-in contract (Task 10).
 import type { CreateSessionOpts } from '../src/main/session-manager';
 import type { SessionInfo } from '../src/shared/types';
@@ -407,20 +404,3 @@ describe('openDevSessionIn — runtime handler logic', () => {
   });
 });
 
-describe('installWorkspace concurrency', () => {
-  beforeEach(() => _resetInstallGuard());
-
-  it('rejects a second concurrent call', async () => {
-    // First call: leave a long-running clone unresolved.
-    vi.mocked(execFile).mockImplementation(((..._args: any[]) => {
-      // Never call cb — simulates an in-flight install.
-      return {} as any;
-    }) as any);
-
-    const first = installWorkspace(() => undefined);
-    const second = installWorkspace(() => undefined);
-    await expect(second).rejects.toThrow(/already in progress/i);
-    // first stays pending; we don't await it
-    void first;
-  });
-});

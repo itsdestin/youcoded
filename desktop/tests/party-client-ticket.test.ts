@@ -1,6 +1,5 @@
-// Pins how the app joins a two-player room since rooms require sign-in (2026-11-09 final review F-3):
-// a fresh one-time pass for every connection, the room's name for this player translated back, and no
-// retrying after the server ends a room on purpose.
+// Joining a two-player room: a fresh one-time pass per connection, the room's name for this player
+// translated back, and no retry after the server ends a room on purpose.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const sockets: any[] = [];
@@ -119,8 +118,8 @@ describe('joining a room with a pass', () => {
     expect(ended).toEqual([]);
   });
 
-  // WHY (2026-12-11 fresh review): a game already under way must ride out a short Wi-Fi drop, during which the
-  // pass lookups fail too; only a first join that never got in is ended after three failures.
+  // A game under way rides out a Wi-Fi drop, when pass lookups fail too; only a first join that never
+  // got in ends after repeated failures.
   it('keeps retrying a game that was already open, however many lookups fail during a drop', async () => {
     const ended: string[] = [];
     new PartyClient({ party: 'chess', room: 'ABCDEF', username: 'Me', onMessage: () => {}, onEnded: (m) => ended.push(m) });

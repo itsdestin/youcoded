@@ -1,17 +1,9 @@
 // @vitest-environment jsdom
-/**
- * The reference block: past conversations the assistant names inside its own
- * message. Not a tool — the assistant writes a fenced `conversations` block and
- * the renderer swaps it for a card of rows, which is why it works on both lanes
- * without the app handing Claude Code anything.
- *
- * Two halves are pinned here: the parser (pure, and fed model-written text, so
- * it must be forgiving without becoming credulous) and the markdown hook (which
- * must fire in a live assistant bubble and NOT in a previewed past conversation).
- */
+// The reference block: the assistant writes a fenced `conversations` block and the renderer swaps it
+// for a card. Pinned: the parser (model-written text, so forgiving but not credulous) and the markdown
+// hook (fires in a live bubble, NOT in a previewed past conversation).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
-import React from 'react';
 import MarkdownContent from '../src/renderer/components/MarkdownContent';
 import { SessionRefsEnabled } from '../src/renderer/components/session-refs-context';
 import { parseConversationRefs, COPY, type ResolvedConversation } from '../src/shared/chatsearch-refs';

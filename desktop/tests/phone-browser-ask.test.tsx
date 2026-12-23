@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Card #205: the assistant's Browser asks for approvals a phone could not see (the click waited, timed out, then was refused as "already
 // declined"). The computer now publishes the open card as a session fact; a phone draws it like every other approval card and answers it.
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';

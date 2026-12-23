@@ -1,20 +1,15 @@
 import { useState } from 'react';
 import { Button, ErrorState } from '../ui';
 import { ProviderIcon } from '../ProviderIcon';
-import { deviceNoun } from '../../platform';
+import { deviceNoun, getCapabilities } from '../../platform';
+import type { AgyAccountStatus } from '../../../shared/agy-account-types';
 
 /**
- * The sign-in step, explained (first-run deck L-3, Destin 2026-10-04: "walk the users
- * quickly through the differences between a plan, an api key, and local models in terms
- * of cost/privacy … assume many app users have never messed with api or local llms"),
- * polished per deck first-run-1 R-3: "add brand icons for claude/gpt/openrouter … make
- * this feel much more polished/premium".
- *
- * Layout B, "pick a kind first" (deck first-run-2 P2-3): three rows, then one kind's facts
- * and buttons on a second page. The all-open cards (A) and the table (C) were not picked.
+ * The first-run sign-in step: three kinds (plan, API key, local model) as rows, then one
+ * kind's facts and buttons on a second page. Written for people who never used an API.
  */
 
-export type WayIn = 'claude' | 'chatgpt' | 'openrouter' | 'local' | 'apikey';
+export type WayIn = 'claude' | 'chatgpt' | 'antigravity' | 'openrouter' | 'local' | 'apikey';
 
 type FactKind = 'cost' | 'privacy' | 'good';
 interface Group {
@@ -23,27 +18,41 @@ interface Group {
   badge: string;
   summary: string;
   facts: { kind: FactKind; text: string }[];
-  ways: { id: WayIn; label: string }[];
-  /** Shown but not pressable: the row's line under the title says why. */
+  /** A line under the buttons about this one. */
+  ways: { id: WayIn; label: string; note?: string }[];
+  /** For something this device cannot offer. */
+  note?: string;
+  /** Shown but not pressable; the row says why. */
   unavailable?: boolean;
 }
 
-// WHY these words: every fact is something the user can check for themselves, and none
-// claims what a company does with their messages beyond "it goes to them" — the
-// error-message rule's "never invent a cause" applied to promises.
-function groups(chatGpt: boolean): Group[] {
+/** Unknown counts as "not signed in": pressing finds out. */
+function antigravityWay(state: AgyAccountStatus['state'], installHere: boolean): Group['ways'][number] {
+  if (state === 'signed-in') return { id: 'antigravity', label: 'Use Antigravity', note: 'Signed in with your Google account' };
+  // Same "Log in with" words when not installed: the press installs first. A link to Google
+  // only where YouCoded has no installer.
+  if (state === 'not-installed') return installHere ? { id: 'antigravity', label: 'Log in with Google Antigravity' } : { id: 'antigravity', label: 'Install Antigravity', note: "Antigravity isn't installed, or can't be run. Install it from Google, then log in here." };
+  return { id: 'antigravity', label: 'Log in with Google Antigravity' };
+}
+
+// Every fact must be checkable by the user; promise nothing about what a company does with
+// messages. An iPhone too old to run Claude Code gets no Claude button, just a sentence.
+function groups(chatGpt: boolean, claude: boolean, agyOffered: AgyAccountStatus['state'] | null, installHere: boolean): Group[] {
+  // Antigravity only alongside Claude, so no "ChatGPT or Google" wording is ever composed.
+  const antigravity = claude ? agyOffered : null;
   return [
     {
       id: 'plan',
       title: 'A plan you already pay for',
       badge: 'No extra cost',
-      summary: 'Use your Claude or ChatGPT subscription.',
+      summary: !claude ? 'Use your ChatGPT subscription.' : antigravity ? 'Use your Claude, ChatGPT or Google subscription.' : 'Use your Claude or ChatGPT subscription.',
       facts: [
         { kind: 'cost', text: 'Included in your plan. Its usage limits apply.' },
-        { kind: 'privacy', text: 'Messages go to Anthropic or OpenAI, as in their own apps.' },
+        { kind: 'privacy', text: !claude ? 'Messages go to OpenAI, as in its own app.' : antigravity ? 'Messages go to Anthropic, OpenAI or Google, as in their own apps.' : 'Messages go to Anthropic or OpenAI, as in their own apps.' },
         { kind: 'good', text: 'The strongest models.' },
       ],
-      ways: [{ id: 'claude', label: 'Log in with Claude' }, ...(chatGpt ? [{ id: 'chatgpt' as const, label: 'Log in with ChatGPT' }] : [])],
+      ways: [...(claude ? [{ id: 'claude' as const, label: 'Log in with Claude' }] : []), ...(chatGpt ? [{ id: 'chatgpt' as const, label: 'Log in with ChatGPT' }] : []), ...(antigravity ? [antigravityWay(antigravity, installHere)] : [])],
+      ...(claude ? {} : { note: 'A Claude plan works through Claude Code, which runs on a computer. To use yours here, connect this iPhone to YouCoded on your computer after setup.' }),
     },
     {
       id: 'payg',
@@ -72,7 +81,6 @@ function groups(chatGpt: boolean): Group[] {
   ];
 }
 
-/* Small line icons for the facts and the two ways in that have no company logo. */
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
 function FactIcon({ kind }: { kind: FactKind }) {
   return (
@@ -84,10 +92,10 @@ function FactIcon({ kind }: { kind: FactKind }) {
   );
 }
 function WayIcon({ id }: { id: WayIn }) {
-  // Company marks in their own colours where the mark is coloured (Claude's terracotta);
-  // the single-colour marks (OpenAI, OpenRouter) in the page's ink.
+  // Claude's mark in its terracotta; single-colour marks in ink.
   if (id === 'claude') return <span style={{ color: '#D97757' }}><ProviderIcon icon="claude" size={18} /></span>;
   if (id === 'chatgpt') return <ProviderIcon icon="openai" size={18} />;
+  if (id === 'antigravity') return <span style={{ color: 'var(--brand-antigravity)' }}><ProviderIcon icon="antigravity" size={18} /></span>;
   if (id === 'openrouter') return <ProviderIcon icon="openrouter" size={18} />;
   if (id === 'apikey') {
     return (
@@ -113,12 +121,9 @@ function Facts({ facts }: { facts: Group['facts'] }) {
   );
 }
 
-// WHY the Button primitive with brand classes: every control goes through its primitive;
-// `brand-way` (brand.css) gives the white, logo-led sign-in button its look.
+// `brand-way` (brand.css) is the white sign-in button.
 function Ways({ ways, onPick, offline, lastWay }: { ways: Group['ways']; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
-  // Card #236 (review R-16): with no internet the login buttons are no use, so the notice
-  // takes their place — the guide's "a failed action replaces the buttons it came from".
-  // Try again repeats the sign-in that was pressed.
+  // Offline, the notice replaces the buttons. Try again repeats the pressed sign-in.
   if (offline) {
     const again = ways.find((w) => w.id === lastWay)?.id ?? ways[0].id;
     return <ErrorState message="No internet connection. Connect, then try again." onRetry={() => onPick(again)} />;
@@ -131,6 +136,7 @@ function Ways({ ways, onPick, offline, lastWay }: { ways: Group['ways']; onPick:
           <span className="flex-1 text-left">{w.label}</span>
         </Button>
       ))}
+      {ways.map((w) => w.note && <p key={w.id} className="text-sm text-fg-dim">{w.note}</p>)}
     </div>
   );
 }
@@ -147,9 +153,12 @@ function Head({ g, big = false }: { g: Group; big?: boolean }) {
   );
 }
 
-/** Pick a kind first, then its facts and buttons on a second page. */
 function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; onPick: (w: WayIn) => void; initial: Group['id'] | null; offline?: boolean; lastWay?: WayIn | null }) {
   const [open, setOpen] = useState<Group['id'] | null>(initial);
+  // Wider column for three marks, on every row so text stays aligned. w-14 for two: w-12
+  // squeezes the discs.
+  const column = list.some((x) => x.ways.length > 2) ? 'w-16' : 'w-14';
+  const marks = (x: Group) => `flex ${column} ${x.ways.length > 2 ? '-space-x-2.5' : '-space-x-1'} shrink-0 justify-center text-fg`;
   const g = list.find((x) => x.id === open);
   if (g) {
     return (
@@ -158,18 +167,17 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
         <Head g={g} big />
         <Facts facts={g.facts} />
         <Ways ways={g.ways} onPick={onPick} offline={offline} lastWay={lastWay} />
+        {g.note && <p className="text-sm text-fg-dim leading-snug">{g.note}</p>}
       </section>
     );
   }
   return (
     <div className="w-full flex flex-col gap-3 max-sm:gap-2">
       {list.map((x) => x.unavailable ? (
-        // WHY a row that cannot be pressed (Destin, 2026-11-25): on a phone every other choice costs money, and
-        // dropping the free row hid that a free way exists at all; a greyed "Coming soon" row says it is on its way.
-        // Its badge stays visible on a narrow screen: it is the row's whole point.
+        // A greyed "Coming soon" row shows a free way is on its way.
         <div key={x.id} aria-disabled="true" className="brand-card w-full p-5 max-sm:p-3.5 text-left flex items-center gap-4 max-sm:gap-3 select-none">
-          {/* WHY dim colours, not a whole-row opacity (review): opacity on top of the dim summary text fell under readable contrast. */}
-          <span className="flex -space-x-1 shrink-0 w-12 justify-center text-fg opacity-50">
+          {/* Dim the colours, not the row: stacked opacity is unreadable. */}
+          <span className={`${marks(x)} opacity-50`}>
             {x.ways.map((w) => <span key={w.id} className="brand-way-chip"><WayIcon id={w.id} /></span>)}
           </span>
           <span className="flex-1 min-w-0">
@@ -180,14 +188,14 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
         </div>
       ) : (
         <button key={x.id} type="button" onClick={() => setOpen(x.id)} className="brand-card brand-card--press w-full p-5 max-sm:p-3.5 text-left flex items-center gap-4 max-sm:gap-3">
-          <span className="flex -space-x-1 shrink-0 w-12 justify-center text-fg">
+          <span className={marks(x)}>
             {x.ways.map((w) => <span key={w.id} className="brand-way-chip"><WayIcon id={w.id} /></span>)}
           </span>
           <span className="flex-1 min-w-0">
             <span className="block brand-heading text-lg max-sm:text-base text-fg">{x.title}</span>
             <span className="block text-sm max-sm:text-sm-tight text-fg-dim">{x.summary}</span>
           </span>
-          {/* Narrow window: the badge waits for the second page, so the row's words get the room. */}
+          {/* Narrow: the badge waits for page two. */}
           <span className="brand-badge shrink-0 max-sm:hidden">{x.badge}</span>
           <span aria-hidden className="text-fg-muted text-lg">›</span>
         </button>
@@ -196,16 +204,16 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
   );
 }
 
-export function SignInChoices({ chatGpt, onPick, offline, lastWay }: { chatGpt: boolean; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
-  // WHY the local-model row cannot be opened on a phone: the phone cannot run a model yet (the old page spun on
-  // "Checking this computer…" forever, 2026-11-01 test, #11), so it shows as "Coming soon" instead (2026-11-25).
-  // A phone paired to a computer is not 'phone' here, so that case is unchanged.
-  // `?signInPick=<kind>` is the workbench's photo switch for the second page; the real
-  // app's address never carries it, so it always opens on the three rows.
+export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = false, onPick, offline, lastWay }: { chatGpt: boolean; /** null = not offered here. */ antigravity: AgyAccountStatus['state'] | null; /** YouCoded installs it itself here (AgyAccountStatus.installHere). */ antigravityInstallHere?: boolean; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
+  // A phone cannot run a local model yet, so that row is "Coming soon". `?signInPick=<kind>` is
+  // the workbench's photo switch.
   const pick = new URLSearchParams(location.search).get('signInPick') as Group['id'] | null;
   const phone = deviceNoun() === 'phone';
-  const list = groups(chatGpt).map((g) => (g.id === 'local' && phone
-    ? { ...g, title: 'Free on this phone', badge: 'Coming soon', summary: 'Local models not yet available on mobile', unavailable: true }
-    : g));
+  // A group left with no way in is dropped; the "Coming soon" row stays.
+  const list = groups(chatGpt, getCapabilities().claudeCode, antigravity, antigravityInstallHere)
+    .map((g): Group => (g.id === 'local' && phone
+      ? { ...g, title: 'Free on this phone', badge: 'Coming soon', summary: 'Local models not yet available on mobile', unavailable: true }
+      : g))
+    .filter((g) => g.unavailable || g.ways.length > 0);
   return <Guided list={list} onPick={onPick} initial={pick} offline={offline} lastWay={lastWay} />;
 }

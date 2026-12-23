@@ -5,22 +5,13 @@ import { routeSlashResult } from '../src/renderer/state/native-slash-actions';
 import { YOUCODED_COMMANDS, expandWithAliases } from '../src/main/youcoded-commands';
 import { CC_BUILTIN_COMMANDS } from '../src/main/cc-builtin-commands';
 import { ANDROID_LOCAL_CAPABILITIES } from '../src/shared/capabilities';
-// A screen whose host keeps no session record and that reads its own terminal — the old Android runtime's shape, kept
-// for an older computer that sends no record (the Android app now runs the desktop backend, 2026-10-14).
-const NO_RECORD_SCREEN = { ...ANDROID_LOCAL_CAPABILITIES, sessionRecord: false, terminalTransport: 'raw-bytes' as const };
+// A screen whose host keeps no session record and reads its own terminal (an older computer).
+const NO_RECORD_SCREEN = { ...ANDROID_LOCAL_CAPABILITIES, sessionRecord: false };
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import type { ChatAction, ChatState } from '../src/renderer/state/chat-types';
 
-// Regression guard for the "Contemplating…" spinner that never stops after
-// typing `/model opus` (or `/fast on`, `/effort high`) into chat.
-//
-// Root cause: `/model`, `/fast` and `/effort` are answered by Claude Code
-// LOCALLY — no API call, so the transcript never gets an `assistant` line and
-// TRANSCRIPT_TURN_COMPLETE never fires. Before this fix, an arg'd command
-// returned `{ handled: false }`, which InputBar treats exactly like plain
-// text: it dispatches USER_PROMPT (isThinking: true) and nothing ever clears
-// it. See slash-command-dispatcher.ts's `/model`/`/fast`/`/effort` case for
-// the full story.
+// `/model`, `/fast` and `/effort` are answered by Claude Code locally, with no assistant line, so
+// TRANSCRIPT_TURN_COMPLETE never fires: they must not dispatch USER_PROMPT, or the spinner never stops.
 function dispatchModelCommand(raw: string, callbacks: DispatcherCallbacks = {}, dispatch: (a: ChatAction) => void = () => {}) {
   return dispatchSlashCommand({
     raw,
@@ -34,8 +25,8 @@ function dispatchModelCommand(raw: string, callbacks: DispatcherCallbacks = {}, 
   });
 }
 
-// These pin what a screen draws ITSELF; a host with a record draws the divider from the host's event instead (tests/session-live-two-screens.test.ts),
-// so they run as a screen whose host has none (one-core R5-4a).
+// What a screen draws ITSELF, so it runs as a screen whose host has no record
+// (session-live-two-screens.test.ts covers the host's event).
 beforeEach(() => { (window as any).claude = { capabilities: NO_RECORD_SCREEN }; });
 afterEach(() => { delete (window as any).claude; });
 
@@ -132,14 +123,8 @@ describe('chatReducer — MODEL_SWITCH_MARKER', () => {
   });
 });
 
-// `/copy` says "Copied to clipboard" only when something was copied.
-//
-// The dispatcher used to do
-//   void navigator.clipboard.writeText(payload.content).catch(() => {});
-//   input.callbacks.onToast?.('Copied to clipboard');
-// so the toast fired before, and regardless of, the write — a denied clipboard still
-// read as a success. And on a remote browser over plain http, where
-// `navigator.clipboard` does not exist, the call threw before any toast at all.
+// `/copy` says "Copied to clipboard" only when something was copied (a denied write, or no
+// navigator.clipboard over plain http, must not read as success).
 describe('/copy reports what actually happened', () => {
   // The smallest session buildCopyPayload reads: one assistant turn, no code blocks,
   // so /copy takes its single-block branch (the one that toasted).
@@ -184,8 +169,7 @@ describe('/copy reports what actually happened', () => {
     const onToast = vi.fn();
     copy(onToast);
 
-    // Wording from Destin's batch 1 deck answer (E-4): the old "select the text and copy it
-    // yourself" was unclear, since that is what /copy was for.
+    // The failure wording is deliberate.
     await vi.waitFor(() => expect(onToast).toHaveBeenCalledWith("Couldn't copy — please try again."));
     expect(onToast).not.toHaveBeenCalledWith('Copied to clipboard');
   });
@@ -211,10 +195,8 @@ describe('/copy reports what actually happened', () => {
 });
 
 
-// WHERE each drawer command actually goes in a built-in (YouCoded-runtime) chat, asked of the dispatcher itself (waiting-notice T5).
-// WHY: the drawer hides commands marked runsIn 'claude-code' in that kind of chat. A hand-written mark could drift from what the
-// dispatcher really does, and then a command would be hidden that works (or offered that does not). So the mark is checked against
-// the real route, command by command.
+// The drawer hides commands marked runsIn 'claude-code' in built-in chats; each mark is checked against the
+// dispatcher's real route so it cannot drift.
 describe('commands offered in a built-in chat match what the dispatcher does there', () => {
   const callbacks: DispatcherCallbacks = {
     onResumeCommand: () => {}, onOpenPreferences: () => {}, onOpenModelPicker: () => {}, onToast: () => {},

@@ -1,14 +1,6 @@
-// The renderer half of "a /compact or /clear moves the context gauge".
-//
-// The native gauge is derived from the usage stamped on the last COMPLETED turn,
-// and neither /compact nor /clear runs a turn — so the chip kept showing the
-// pre-compaction window until the user happened to send another message, and
-// after /clear it could sit at "3% remaining" over an empty conversation
-// (Destin, 2026-09-16). The harness now re-bases its own figure and ships it on
-// the rewrite's event; these pin what the renderer does with it.
-//
-// Companion files: native-context-occupancy.test.ts (the harness half),
-// statusbar-native-usage.test.ts (the rest of the chip selector).
+// The renderer half of "/compact and /clear move the context gauge". Neither runs a turn, so the harness
+// re-bases its figure and ships it on the rewrite's event.
+// Companions: native-context-occupancy.test.ts (harness half), statusbar-native-usage.test.ts (chip selector).
 import { describe, it, expect, vi } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import type { ChatState, ChatAction } from '../src/renderer/state/chat-types';
@@ -17,7 +9,7 @@ import { buildUsageSnapshot } from '../src/renderer/state/usage-snapshot';
 import { pageEventToActions } from '../src/renderer/state/transcript-page-actions';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';
 import { emptyTotals } from '../src/renderer/state/session-totals';
-import type { TranscriptEvent, TranscriptEventType, DataOf } from '../src/shared/types';
+import type { TranscriptEventType, DataOf } from '../src/shared/types';
 import { ev as mkEv } from './helpers/transcript-events';
 
 const SESSION = 'gauge-session';
@@ -178,8 +170,8 @@ describe('the compaction marker can finally say what it freed', () => {
   });
 
   it('native /compact marks its card awaitsResult so the 3-minute watchdog never guesses; CC does not', async () => {
-    // A host with no record (an older computer) leaves the screen to raise the spinner itself (one-core R5-4a); on a host with a record
-    // the host's event does, and tests/session-live-two-screens.test.ts covers that.
+    // A host with no record leaves the screen to raise the spinner itself; otherwise the host's event does
+    // (session-live-two-screens.test.ts).
     const { REMOTE_SCREEN_CAPABILITIES } = await import('../src/shared/capabilities');
     vi.stubGlobal('window', { claude: { capabilities: { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: false } } });
     const { dispatchSlashCommand } = await import('../src/renderer/state/slash-command-dispatcher');
@@ -279,11 +271,8 @@ describe('page replay carries the bookkeeping a resumed session would otherwise 
     expect(pageEventToActions(ev({ type: 'compact-summary', uuid: 'cs-2', data: { summary: 'cc summary' } }))).toEqual([]);
   });
 
-  // Review finding, 2026-09-16: the protection here is that HISTORY_PAGE_LOADED
-  // does NOT take the scratch replay's override. That was an omission rather
-  // than a mechanism, and nothing drove the action, so a later "consistency fix"
-  // adding `contextUsedOverride: pageSess.contextUsedOverride` would have rolled
-  // the gauge backwards in silence.
+  // HISTORY_PAGE_LOADED deliberately does NOT take the scratch replay's contextUsedOverride: copying it for
+  // "consistency" would roll the gauge backwards.
   it('an OLDER page’s compaction cannot roll the live gauge backwards', () => {
     let state = init();
     // Live: an old compaction, then a turn that measured the window for real.

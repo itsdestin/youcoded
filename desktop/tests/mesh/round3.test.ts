@@ -13,7 +13,7 @@ import {
 import { parseStatement } from '../../src/main/mesh/crypto/generation';
 import { DeviceCore, GenBook, type Out } from '../../src/main/mesh/device-core';
 import { RosterStore } from '../../src/main/mesh/roster-store';
-import { KIND_HEADS, KIND_NEED, KIND_REMOVAL, KIND_ROSTER, headsBody, needBody, parseRemovalBody, rosterBody } from '../../src/main/mesh/wire';
+import { KIND_HEADS, KIND_NEED, KIND_REMOVAL, KIND_ROSTER, headsBody, needBody, parseRemovalBody } from '../../src/main/mesh/wire';
 
 const info = (d: DeviceIdentity, name = 'd') => ({ name, platform: 'linux', signKey: d.signKey, agreeKey: d.agreeKey });
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');

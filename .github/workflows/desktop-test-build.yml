@@ -20,8 +20,7 @@ on:
         required: false
         default: false
 
-# WHY (code scanning, 2026-11): read-only unless a job asks for more. Jobs that write
-# (publishing, signing, check runs) declare their own permissions, which override this.
+# Read-only unless a job asks for more.
 permissions:
   contents: read
 
@@ -54,11 +53,7 @@ jobs:
             artifact: desktop/release/*.dmg
             name: macos
           - os: ubuntu-latest
-            # Mirrors desktop-release.yml. electron-builder.yml has built all
-            # four Linux targets since #98, but this workflow kept globbing only
-            # the AppImage — so a beta silently discarded the deb/rpm/pacman it
-            # had just built, and they were untestable before a release carried
-            # them (#98 postdates the v1.2.4 tag, so none ever has).
+            # All four Linux targets are built, so all four are uploaded (same as desktop-release.yml).
             artifact: |
               desktop/release/*.AppImage
               desktop/release/*.deb
@@ -67,13 +62,8 @@ jobs:
             name: linux
 
     runs-on: ${{ matrix.os }}
-    # WHY: master betas sign their Windows installer exactly like a release, so the
-    # signing setup is proven on every beta long before a release depends on it, and
-    # beta testers stop seeing the SmartScreen wall. Other branches build unsigned
-    # (the windows-signing environment only admits master and v* tags).
-    # Mirrors desktop-release.yml.
-    # WHY: Mac credentials follow the same boundary as Windows credentials; the
-    # macos-signing environment independently refuses any non-master branch.
+    # Master betas sign like a release, proving the setup early; other branches build unsigned, and the
+    # signing environments refuse them.
     environment: ${{ (matrix.name == 'windows' && github.ref == 'refs/heads/master') && 'windows-signing' || (matrix.name == 'macos' && github.ref == 'refs/heads/master') && 'macos-signing' || '' }}
     env:
       SIGN_WINDOWS: ${{ matrix.name == 'windows' && github.ref == 'refs/heads/master' }}
@@ -95,14 +85,7 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
-      # Mirrors desktop-release.yml's "Sync version from tag". Without this the
-      # build inherits package.json's version — the LAST RELEASED one — so a test
-      # build is indistinguishable from the real release in Settings → About, in
-      # analytics (analytics-service.ts reports app.getVersion()), and in bug
-      # reports. Both __APP_VERSION__ and app.getVersion() derive from this file,
-      # so stamping it here fixes every surface at once.
-      # WHY: the lifetime Actions counter never resets; the version job scopes it
-      # to the last official release and automatically advances the beta line.
+      # Stamp the version, or a test build reports itself as the last release in About, analytics and bug reports.
       - name: Stamp beta version
         shell: bash
         env:
@@ -114,22 +97,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # macos-latest runners are arm64, so `npm ci` installs only the darwin-arm64
-      # variant of any package that ships its binaries as per-platform
-      # optionalDependencies. electron-builder cuts BOTH the x64 and arm64 dmgs from
-      # this single node_modules tree (npmRebuild is false), so without this step the
-      # x64 dmg ships arm64 binaries: ripgrep throws "Could not find
-      # @vscode/ripgrep-darwin-x64" and kills the main process at launch, and
-      # @napi-rs/canvas (a pdfjs-dist dep) breaks PDF rendering. --force bypasses the
-      # os/cpu guard that would otherwise skip a foreign-arch package. Versions are
-      # read from the installed tree so a dependency bump can't silently desync them.
+      # Keep in step with desktop-release.yml. The arm64 runner installs only arm64 native packages, but
+      # both dmgs are cut from this one node_modules (npmRebuild is false): without this the x64 app dies
+      # at launch. --force gets past npm's cpu guard.
       - name: Add darwin-x64 binaries for the x64 dmg
         if: matrix.name == 'macos'
         shell: bash
         run: |
-          # Read package.json off disk rather than require()-ing it: @vscode/ripgrep
-          # declares an "exports" map that only exposes ".", so requiring the
-          # subpath fails with ERR_PACKAGE_PATH_NOT_EXPORTED.
+          # Read off disk: @vscode/ripgrep's "exports" map refuses require() of package.json.
           ver() { node -p "JSON.parse(require('fs').readFileSync('node_modules/$1/package.json','utf8')).version"; }
           RG=$(ver @vscode/ripgrep)
           CANVAS=$(ver @napi-rs/canvas)
@@ -137,10 +112,7 @@ jobs:
             "@vscode/ripgrep-darwin-x64@$RG" \
             "@napi-rs/canvas-darwin-x64@$CANVAS"
 
-      # WHY before the tests (Task 9): the Office tests that run the real converter skip when no
-      # add-on is installed, so without this they ran on Linux developer machines only. Fetching
-      # this runner's own bundle runs them on Windows and macOS too — the only place a Windows or
-      # Mac converter problem shows before a user meets it.
+      # Before the tests, or the converter tests skip on Windows and macOS.
       - name: Check Mac signing keychain
         if: env.SIGN_MACOS == 'true'
         shell: bash
@@ -148,38 +120,30 @@ jobs:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
         run: |
-          # WHY: v26.15.3 uses the wrong password for partition access. Apply the
-          # guarded upstream correction, then prove native signing before tests.
+          # v26.15.3 uses the wrong password for partition access: apply the fix, then prove signing works.
           node scripts/patch-mac-signing-keychain.mjs
           node scripts/check-mac-signing-keychain.mjs
 
       - name: Fetch the Office add-on
         run: node scripts/fetch-office.mjs --required
 
-      # WHY the opt-out (2026-09-10): a failed step skips every step after it, so one red Windows
-      # test on master meant NO Windows installer at all, and an installer-icon test had to push a
-      # throwaway branch with this step deleted. Windows-only, off unless someone asks for it.
+      # Opt-out for Windows: one red test otherwise means no Windows installer at all.
       - name: Run tests
         if: ${{ !(inputs.skip_windows_tests && matrix.name == 'windows') }}
-        # WHY: this job fetched the Office add-on with --required above; the yc-early tests skip
-        # without it, so this makes a missing bundle a red failure instead of a silent skip.
+        # Makes a missing Office bundle fail rather than skip.
         env:
           YC_OFFICE_ADDON_REQUIRED: "1"
         run: npm test
 
-      # Must run BEFORE the build — electron-builder's deb/rpm/pacman packagers
-      # run inside `npm run build`. See desktop-ci.yml for the PR #98 backstory.
+      # Before the build: the deb, rpm and pacman packagers run inside `npm run build`.
       - name: Install Linux build deps
         if: runner.os == 'Linux'
-        # `apt-get update` prefix: the cached package index on ubuntu-latest
-        # often points to .deb versions that have rolled off the mirror, so
-        # a bare install hits HTTP 404 / exit 100. Refresh the index first.
-        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools
+        # Refresh first: a stale package index returns 404.
+        run: (sudo apt-get update || echo "::warning::a package list did not refresh") && sudo apt-get install -y rpm libarchive-tools
         working-directory: .
 
-      # Keep these three Windows-signing steps and the Build/verify pair in sync with
-      # desktop-release.yml. Fails loudly when the environment's variables are
-      # missing: an unsigned installer must never ship as if it were signed.
+      # Keep the Windows signing steps and the Build/verify pair in step with desktop-release.yml.
+      # Missing variables fail the run: an unsigned installer must never ship as signed.
       - name: Check Windows signing is configured
         if: env.SIGN_WINDOWS == 'true'
         shell: bash
@@ -201,10 +165,8 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      # WHY fetch the signing token here: GitHub's sign-in token is only good for a few
-      # minutes, and electron-builder asks Azure for a signing token only when it
-      # reaches the first file. Fetching it now caches it in the Azure CLI (about an
-      # hour), which the signing module reuses for every file.
+      # Fetch the signing token now: GitHub's sign-in token expires in minutes, and electron-builder asks
+      # Azure only at the first file. The Azure CLI caches it for the build.
       - name: Fetch the Windows signing token
         if: env.SIGN_WINDOWS == 'true'
         shell: bash
@@ -225,8 +187,7 @@ jobs:
           umask 077
           export APPLE_API_KEY="$RUNNER_TEMP/youcoded-apple-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.p8"
           trap 'rm -f "$APPLE_API_KEY"' EXIT
-          # WHY a file: electron-builder/notarytool expect APPLE_API_KEY to be a
-          # path, not base64. Keep it outside the checkout and artifact globs.
+          # The API key must be a file path; keep it outside the checkout and artifact globs.
           node -e 'for (const k of ["CSC_LINK","CSC_KEY_PASSWORD","APPLE_API_KEY_BASE64","APPLE_API_KEY_ID","APPLE_API_ISSUER","APPLE_TEAM_ID"]) { if (!process.env[k]) throw new Error(k + " is missing from macos-signing"); } require("fs").writeFileSync(process.env.APPLE_API_KEY, Buffer.from(process.env.APPLE_API_KEY_BASE64,"base64"), {mode:0o600,flag:"wx"});'
           npm run build -- --config electron-builder.mac-sign.yml
           node scripts/notarize-mac-installers.mjs release
@@ -238,23 +199,19 @@ jobs:
 
       - name: Build
         if: env.SIGN_MACOS != 'true'
-        # Vite bakes this into __BUILD_CHANNEL__, which renders the "(BETA)" tag
-        # in Settings → About. Release builds never set it, so they render clean.
+        # Shows "(BETA)" in Settings → About.
         env:
           YOUCODED_BUILD_CHANNEL: BETA
         shell: bash
         run: |
           if [ "$SIGN_WINDOWS" = "true" ]; then
-            # WHY a second config: see electron-builder.win-sign.yml. `--` hands the flag
-            # to the electron-builder call that ends the build script.
+            # The second config is electron-builder.win-sign.yml.
             npm run build -- --config electron-builder.win-sign.yml
           else
             npm run build
           fi
 
-      # WHY: a build can finish with a file silently left unsigned. Windows' own check
-      # is the verdict: the installer and the app it installs must both carry a
-      # valid signature, or the release is held back.
+      # A build can leave a file silently unsigned; Windows' own check is the verdict.
       - name: Verify the Windows installer is signed
         if: env.SIGN_WINDOWS == 'true'
         shell: pwsh
@@ -268,15 +225,13 @@ jobs:
           }
           if ($failed) { Write-Error 'A Windows file is not validly signed.'; exit 1 }
 
-      # WHY: electron-builder silently skips macOS signing when it cannot sign (reason in
-      # desktop-release.yml, same step; the script is shared by both workflows).
+      # electron-builder silently skips Mac signing when it cannot sign; same script as desktop-release.yml.
       - name: Verify the macOS bundle is signed
         if: matrix.name == 'macos'
         shell: bash
         run: bash scripts/verify-mac-signature.sh
 
-      # WHY: the packaged Office converter is only exercised here (reason in desktop-release.yml,
-      # same step).
+      # The packaged Office converter is exercised only here (see desktop-release.yml).
       - name: Run the packaged Office converter
         if: matrix.name == 'macos'
         shell: bash
@@ -303,15 +258,8 @@ jobs:
           path: ${{ matrix.artifact }}
           retention-days: 7
 
-  # Signs this beta's installers with the release key exactly as a tagged release
-  # is signed, and checks the result against the public key built into the app.
-  # WHY (2026-09-11): the key otherwise runs only at release time, so a wrong or
-  # missing UPDATE_SIGNING_KEY secret would first show up as the full release's
-  # Update button refusing to install for everyone on a 1.3 beta. Running it on
-  # each beta proves the secret long before that, and the two files it makes can
-  # be attached to the beta pre-release so its downloads can be checked too.
-  # Master only: a build of some other branch should not carry the release key's
-  # signature.
+  # Signs a beta exactly as a release is signed and checks it against the app's public key, so a bad
+  # UPDATE_SIGNING_KEY shows on a beta, not at release. Master only.
   sign:
     needs: [build, version]
     if: github.ref == 'refs/heads/master'

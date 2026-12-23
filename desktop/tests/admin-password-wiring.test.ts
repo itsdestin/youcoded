@@ -1,12 +1,6 @@
-// admin-password-wiring.test.ts — task 5 review, T5-1/T5-2: the seam that
-// broke and that nothing caught. `SUDO_ASKPASS` — the one variable sudo(8)
-// itself execve()s when it needs a password with no tty — must be the
-// executable wrapper `scripts/askpass/youcoded-askpass`, never the
-// non-executable `askpass.cjs` it eventually execs into (that half stays
-// the verifier's `helperScriptRealpath`, the argv[1] check). This test goes
-// through the REAL production wiring — `resolveAskpassPaths()` +
-// `NativeSessionHost.attachAdminPassword()` — against the real files on
-// disk, so a future regression here fails fast with no Docker required.
+// The production wiring (resolveAskpassPaths + attachAdminPassword) against the real files: SUDO_ASKPASS,
+// which sudo execve()s, must be the executable wrapper scripts/askpass/youcoded-askpass, never the
+// askpass.cjs it execs into (that one is the verifier's argv[1] check). No Docker needed.
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -26,12 +20,8 @@ import { WindowRegistry } from '../src/main/window-registry';
 
 const DESKTOP_ROOT = path.resolve(__dirname, '..'); // desktop/ — where package.json lives
 
-// `ipc-handlers.ts` imports `./main`, which runs module-scope side effects
-// (`installCrashDiagnostics(app)`, an `app.on(...)` call) the instant it is
-// imported — so a resolver-only `{isPackaged, getAppPath}` stub throws
-// before `resolveAskpassPaths` is even reachable. Same comprehensive mock
-// shape `tearoff-handoff.test.ts` already needs for the same reason, plus
-// `getAppPath` for the resolver's own dev branch.
+// ipc-handlers.ts imports ./main, whose module-scope side effects need a full electron mock, not a
+// resolver-only stub; getAppPath is added for the resolver's dev branch.
 function mockElectron() {
   const BrowserWindowMock: any = vi.fn(() => ({ loadURL: vi.fn(), on: vi.fn(), webContents: { send: vi.fn() } }));
   BrowserWindowMock.getAllWindows = vi.fn(() => []);
@@ -75,13 +65,8 @@ const factory = async () =>
   new MockLanguageModelV4({ doStream: async () => ({ stream: simulateReadableStream({ chunks: [] }) }) }) as any;
 const NO_CONTEXT = async () => ({ contextLength: null, totalSlots: null });
 
-// WHY these platform skips: the admin-password feature only ever starts on
-// Linux (admin-password-startup.ts — macOS stays off, Windows has no sudo).
-// The suites below drive a REAL Unix-socket server, the real /bin/sh wrapper
-// or POSIX exec bits; on Windows the socket listen is refused (EACCES) and the
-// helper waits out the 30 s timeout, and on macOS the kernel peer-pid self-test
-// and the OS-injected __CF_USER_TEXT_ENCODING variable make them fail for
-// reasons no user can reach. Suites that hold on every platform still run.
+// Platform skips: the feature starts only on Linux. These suites use a real Unix socket, /bin/sh and exec
+// bits, which fail on Windows (EACCES, 30 s timeout) and macOS (peer-pid self-test, injected env var).
 const NOT_LINUX = process.platform !== 'linux';
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -112,10 +97,8 @@ describe.skipIf(IS_WINDOWS)('resolveAskpassPaths — the one resolver both askpa
   });
 
   it('returns null, never throws, when the app test-double lacks getAppPath (the exact shape several other test files\' fakes use)', async () => {
-    // Mutates the ALREADY-mocked `electron` module in place (never
-    // resetModules/doMock — ipc-handlers.ts transitively imports `./main`,
-    // whose module-scope side effects only tolerate being triggered once
-    // per this file's shared mock instance) and restores it immediately after.
+    // Mutate the already-mocked electron module in place (ipc-handlers pulls ./main, whose side effects run
+    // once), then restore.
     const electron: any = await import('electron');
     const original = electron.app.getAppPath;
     delete electron.app.getAppPath;
@@ -209,10 +192,7 @@ describe.skipIf(NOT_LINUX)('the real wrapper against a real AskpassServer (no su
     expect(server.available).toBe(true);
 
     try {
-      // Spawn the REAL wrapper directly (this test process — not a real
-      // sudo — is its parent): proves the wrapper/env/socket wiring is
-      // correct as far as verification will ever let it get without a
-      // genuine setuid sudo ancestor.
+      // Spawning the real wrapper from a non-sudo parent proves the wiring as far as verification can go.
       const child = spawn(wrapperRealpath, [], {
         env: { YOUCODED_ASKPASS_SOCKET: server.socketPath!, YOUCODED_ASKPASS_RUNTIME: process.execPath },
       });
@@ -222,15 +202,8 @@ describe.skipIf(NOT_LINUX)('the real wrapper against a real AskpassServer (no su
       expect(captured).toHaveLength(1);
       expect(captured[0].ok).toBe(false);
       if (!captured[0].ok) {
-        // NOT a wrong-exe/wrong-argv/wrong-env-* reason — those are exactly
-        // T5-1's class of bug (the wrapper/env pointed somewhere wrong).
-        // Refused for lacking a genuine sudo parent instead, which proves
-        // the helper's own identity check already passed. This test
-        // process (this vitest worker) is an ordinary, non-setuid process
-        // — its effective uid is never 0 — so item 2's redesigned check
-        // (2026-09-26) refuses at the FIRST thing it looks at: it never
-        // even reaches the old exe/basename-shaped checks, because those
-        // require the parent to have genuinely elevated first.
+        // Refused for having no real sudo parent, not for wrong exe/argv/env (which would mean the wrapper
+        // pointed somewhere wrong): the helper's identity check passed.
         expect(['wrong-exe', 'wrong-argv', 'wrong-env-keys', 'wrong-env-value']).not.toContain(captured[0].reason);
         expect(captured[0].reason).toBe('parent-euid-not-root');
       }
@@ -241,23 +214,11 @@ describe.skipIf(NOT_LINUX)('the real wrapper against a real AskpassServer (no su
   }, 15_000);
 });
 
-// Task 4 review, T4-2: neither surface checked that `password` was actually
-// a string before handing it to `Buffer.from` three calls deep (inside
-// AdminPasswordService.submit()) — a non-string payload threw synchronously
-// there. Fixed by type-checking on THIS hop, before nativeHost is ever
-// reached; these tests exercise the REAL registered ipcMain.handle callback.
+// A non-string password must be rejected on this IPC hop, before Buffer.from deeper down throws. Drives the
+// registered ipcMain.handle callback.
 describe('native:submit-admin-password (IPC) — rejects a non-string/empty password without throwing', () => {
-  // `registerIpcHandlers` fire-and-forgets a REAL AskpassServer on linux
-  // (`void resolveAskpassPaths().then(async (paths) => { askpassServer = new
-  // AskpassServer(...); await askpassServer.start(); ... })`) with no
-  // `socketDirOverride` reachable from a caller and no handle this test
-  // could ever call `.stop()` on — these tests only care about the password
-  // handler's own validation, not that wiring, so rather than race a
-  // fire-and-forget chain against an env-var restore, `resolveAskpassPaths()`
-  // is made to return null deterministically (same trick the "returns null,
-  // never throws" test above uses): with no `getAppPath`, its try/catch
-  // resolves null, its caller logs and returns, and NO AskpassServer is ever
-  // constructed — never touching the real socket dir at all.
+  // registerIpcHandlers starts a real AskpassServer fire-and-forget with no handle to stop it, so
+  // resolveAskpassPaths() is made to return null (no getAppPath): no server, no real socket dir.
   async function buildHandlers() {
     const mockIpcMain = { handle: vi.fn(), on: vi.fn() };
     const sessionManager: any = new EventEmitter();
@@ -277,10 +238,7 @@ describe('native:submit-admin-password (IPC) — rejects a non-string/empty pass
     const originalGetAppPath = electron.app.getAppPath;
     delete electron.app.getAppPath;
     try {
-      // registerIpcHandlers itself is a plain function call, never memoized,
-      // so each test gets its own fresh set of ipcMain.handle registrations
-      // even though the module itself (with its module-scope side effects) is
-      // only ever evaluated once, on the first import.
+      // Each call makes fresh ipcMain.handle registrations even though the module is evaluated once.
       const { registerIpcHandlers } = await import('../src/main/ipc-handlers');
     const { registerWithRuntime } = await import('./helpers/register-ipc');
       registerWithRuntime(registerIpcHandlers, 

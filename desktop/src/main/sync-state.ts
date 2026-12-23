@@ -1,45 +1,29 @@
 /**
- * sync-state.ts — Shared sync state reader for the Sync Management UI.
- *
- * Reads state files written by the native SyncService and toolkit hooks,
- * and exposes them as typed objects. Also provides config writes and
- * force-sync triggering (delegates to SyncService).
- *
- * V2 (2026-04): Supports multiple named backend instances with per-instance
- * sync/storage mode. The old flat-key config (PERSONAL_SYNC_BACKEND, etc.)
- * is auto-migrated to a storage_backends array on first read, and legacy
- * keys are kept in sync on every write so bash hooks still work.
- *
- * Used by: ipc-handlers.ts, remote-server.ts
+ * Sync state and backup config for the Sync UI: named backend instances, warnings, force sync.
+ * The older flat config keys are still written on every change: SyncService reads some as a fallback.
  */
 
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import type { SyncService } from './sync-service';
-// Per-device sync recency lives in the sync-spaces service (it owns the SyncHub
-// socket that receives it). Surfaced here so getSyncStatus() — the SyncPanel's
-// full-snapshot source — carries it alongside the other sync fields. No cycle:
-// sync-spaces/service.ts does not import sync-state.ts.
-// getSelfLastSyncEpochMs/isSyncSpacesSyncing are the same "this device" evidence
-// buildStatusData() in ipc-handlers.ts reads — getSyncStatus() is the
-// SyncPanel's OTHER read path (on-mount snapshot vs. the 10s status:data push),
-// and was still reading the legacy marker alone, so the self row showed the
-// stale value until the first push overwrote it (2026-07-30 spec §4 gap).
-import { getLastSyncByDevice, getSelfLastSyncEpochMs, isSyncSpacesSyncing } from './sync-spaces/service';
-// Same pure derivation buildStatusData() uses — reused, not duplicated, so the
-// two read paths can't drift on the ms→wire-seconds conversion or the
-// sync-spaces-vs-legacy-marker precedence rule.
+// Per-device recency and self-sync evidence live in sync-spaces/service.ts (no cycle: it does not import this file).
+import { getLastSyncByDevice, getSelfLastSyncEpochMs, isSyncSpacesSyncing, spacesBackupCopyingTargets } from './sync-spaces/service';
+// Same derivation as buildStatusData() in ipc-handlers.ts, so the two read paths cannot drift.
 import { deriveSelfLastSyncEpochSec } from './sync-spaces/self-sync-status';
 import { atomicWrite } from './atomic-write';
+import { configNotice } from '../shared/backup-config-notices';
+import { readBackupConfig, updateBackupConfig, startFreshBackupConfig, readRecoveryNote, clearRecoveryNote, ConfigDamagedError } from './backup-config';
+import { log } from './logger';
+import { syncSpacesBackupNow } from './sync-spaces/service';
+import { targetForBackend } from './sync-spaces/backup-targets';
+import type { BackupTarget } from './sync-spaces/daily-backup';
+import { classifyPushError } from './sync-error-classifier';
+import { isRunningOnPhone } from './backup-platform';
 
-// --- SyncService delegation ---
-// When the SyncService is running, forceSync() delegates to it instead
-// of shelling out to the old bash sync hook. This is set by main.ts on startup.
+// SyncService delegation; set by main.ts on startup.
 let syncServiceInstance: SyncService | null = null;
-// "Is anyone looking?" for the service's periodic health check (audit W12). The
-// IPC handlers own that answer (status-push-gate.ts) and register before the
-// service exists, so it is kept here and applied to whichever service is set.
+// The health-check gate is registered before the service exists, so it is kept here and applied to each one.
 let syncHealthGate: (() => boolean) | null = null;
 
 export function setSyncService(service: SyncService | null): void {
@@ -72,20 +56,24 @@ export interface SyncWarning {
   dismissible: boolean;
   stderr?: string;
   createdEpoch: number;
+  /** Which half of a backup raised it: 'spaces' = conversations and project files, absent = settings and skills. Each half clears only its own. */
+  source?: 'spaces';
 }
 
-export type SyncFixAction =
+type SyncFixAction =
   | { label: string; kind: 'open-sync-setup'; payload?: { backendId?: string } }
   | { label: string; kind: 'open-external'; payload: { url: string } }
   | { label: string; kind: 'retry'; payload: { backendId: string } }
-  | { label: string; kind: 'dismiss' };
+  | { label: string; kind: 'dismiss' }
+  // Moves an unreadable backup-settings file aside.
+  | { label: string; kind: 'start-fresh' }
+  // Reads the settings file again (which retries a repair that could not be saved).
+  | { label: string; kind: 'recheck-settings' };
 
 /**
  * A single connected cloud backend instance.
  * Users can have multiple instances of the same type (e.g., two Drive accounts).
- * "syncEnabled" controls whether this instance participates in the automatic
- * 15-minute backup loop. When false, the backend is "storage only" —
- * files can be manually uploaded/downloaded but no auto-sync runs.
+ * "syncEnabled" joins the hourly automatic backup; false = "storage only", uploaded by hand.
  */
 export interface BackendInstance {
   id: string;                          // Stable slug, e.g. "drive-personal"
@@ -99,10 +87,11 @@ export interface BackendInstance {
  * Runtime status of a single backend instance (returned by getSyncStatus).
  * Extends BackendInstance with health information read from per-backend markers.
  */
-export interface BackendInstanceStatus extends BackendInstance {
+interface BackendInstanceStatus extends BackendInstance {
   connected: boolean;                  // Whether the backend was reachable on last attempt
   lastPushEpoch: number | null;        // Per-backend last push timestamp
   lastError: string | null;            // Last error message, null if healthy
+  syncing: boolean;                    // A backup copy to this destination is running right now (real state, not the panel's)
 }
 
 /** Full sync status returned to the UI. */
@@ -116,7 +105,8 @@ export interface SyncStatus {
   } | null;
   warnings: SyncWarning[];
   syncInProgress: boolean;
-  syncingBackendId: string | null;     // Which backend is currently syncing
+  syncingBackendId: string | null;     // Which backend is currently syncing (the first, when several)
+  copyingBackendIds: string[];         // Every backup a copy is running for right now
   syncedCategories: string[];
   // Per-device sync recency (machineId → epoch-ms of that device's most recent
   // successful sync), carried over the SyncHub. Keyed by the same machineId the
@@ -128,7 +118,7 @@ export interface SyncStatus {
 /** Config shape for the multi-instance model. */
 export interface SyncConfig {
   backends: BackendInstance[];
-  // Legacy fields kept for backward compat with bash hooks and old UI
+  // The older flat keys, still returned to callers of sync:get-config
   PERSONAL_SYNC_BACKEND: string;
   DRIVE_ROOT: string;
   PERSONAL_SYNC_REPO: string;
@@ -136,21 +126,13 @@ export interface SyncConfig {
   SYNC_WIFI_ONLY?: string;             // Android only — "true"/"false"
 }
 
-// --- Legacy types (kept for old UI compatibility during transition) ---
-// The old SyncBackendInfo/SyncStatus/SyncConfig types are no longer exported
-// directly — the new types are a superset that the UI can consume.
-
 // --- Paths ---
 
-// `let`, not `const`, so setClaudeDirForTests() can re-point them. These are
-// still resolved once at module load in production — behavior is unchanged.
+// `let` so setClaudeDirForTests() can re-point them.
 let claudeDir: string;
 let configPath: string;
 let syncMarkerPath: string;
 let backupMetaPath: string;
-// WHY: the plain `.sync-warnings` path was v1 of the warning store; the JSON
-// sibling (`.sync-warnings.json`) replaced it in 2a11feb9. The old path was
-// assigned but never read — removed in the 2026-08-06 sweep.
 let syncWarningsJsonPath: string;
 let syncLockDir: string;
 let backupLogPath: string;
@@ -167,22 +149,12 @@ function resolvePaths(home: string): void {
 resolvePaths(os.homedir());
 
 /**
- * TEST-ONLY seam. Re-points this module's paths at a throwaway home.
- *
- * Without it these paths are frozen from os.homedir() at module load, so
- * sync-warnings-lifecycle.test.ts read and wrote the developer's REAL
- * ~/.claude/.sync-warnings.json — writeWarnings([]) deletes that file. That is
- * both a live-app hazard (a running YouCoded owns it) and the actual source of
- * the intermittent failure: SyncService.runHealthCheck() writes an OFFLINE
- * warning to the same path at app launch, and the suite asserts no OFFLINE
- * warning survives. Setting process.env.HOME does NOT work here — the static
- * import is hoisted above any assignment, and os.homedir() reads USERPROFILE
- * rather than HOME on Windows.
+ * TEST-ONLY: re-point paths at a throwaway home, so tests never touch the real ~/.claude/.sync-warnings.json.
+ * Setting HOME does not work: the import is hoisted, and Windows reads USERPROFILE.
  */
 export function setClaudeDirForTests(home: string): void {
   resolvePaths(home);
-  // Module state, so it survives between test files in the same worker —
-  // clear it with the paths or a dismissal leaks into the next suite.
+  // Or a dismissal leaks into the next suite.
   dismissedThisRun.clear();
 }
 
@@ -229,9 +201,7 @@ async function fileExists(filePath: string): Promise<boolean> {
   }
 }
 
-// WHY (2026-09-30 one-core R3-7): atomicWrite moved to main/atomic-write.ts so the model preference reuses it.
-
-// --- Config Migration: V1 (flat keys) → V2 (storage_backends array) ---
+// --- Config migration: flat keys -> storage_backends ---
 
 /**
  * Generate a URL-safe slug from a backend type and user-assigned label.
@@ -245,13 +215,8 @@ function generateBackendId(type: string, label: string): string {
   return `${type}-${slug || 'default'}`;
 }
 
-/**
- * Migrate legacy flat-key config to the new storage_backends array.
- * Called automatically when config.json lacks a storage_backends key.
- * Each previously-active backend becomes a sync-enabled instance;
- * inactive ones are omitted (they weren't configured before).
- */
-export function migrateConfigToV2(config: any): BackendInstance[] {
+/** Build storage_backends from the flat keys: each previously active backend becomes a sync-enabled instance. */
+function migrateConfigToV2(config: any): BackendInstance[] {
   const backends: BackendInstance[] = [];
   const backendStr: string = config?.PERSONAL_SYNC_BACKEND || 'none';
   const activeBackends = backendStr
@@ -303,18 +268,10 @@ export function migrateConfigToV2(config: any): BackendInstance[] {
 }
 
 /**
- * Regenerate legacy flat keys from the storage_backends array.
- * Called on every config write. The bash hooks that once read these keys
- * (sync.sh, session-start.sh) no longer exist — sync-service.ts ported them to
- * Node. Android no longer has its own sync code (it runs this same backend),
- * so no Kotlin reads these keys. What still reads them: getSyncConfig() hands
- * them to the renderer over sync:get-config, sync-service.ts reads
- * DRIVE_ROOT / ICLOUD_PATH through configGet() as a fallback, and
- * migrateConfigToV2 upgrades old config files from them. Retire the keys only
- * after those three readers move to storage_backends. Uses the first
- * instance of each type for the flat key values.
+ * Regenerate the flat keys from storage_backends, on every write (first instance of each type). Still read by
+ * getSyncConfig(), sync-service's configGet() fallback and migrateConfigToV2.
  */
-export function syncLegacyKeys(config: any): void {
+function syncLegacyKeys(config: any): void {
   const backends: BackendInstance[] = config.storage_backends || [];
 
   // PERSONAL_SYNC_BACKEND = comma-separated list of sync-enabled types
@@ -339,19 +296,51 @@ export function syncLegacyKeys(config: any): void {
  * Read backend instances from config, auto-migrating if needed.
  * This is the single source of truth for what backends exist.
  */
-async function readBackendInstances(): Promise<BackendInstance[]> {
-  const config = (await readJson(configPath)) || {};
-
-  if (config.storage_backends && Array.isArray(config.storage_backends)) {
-    return config.storage_backends;
+export async function readBackendInstances(file: string = configPath): Promise<BackendInstance[]> {
+  // backup-config.ts repairs or reports a damaged file; unrepairable reads as "no backups" and writes nothing.
+  const r = await readBackupConfig(file);
+  if (!r.ok) return [];
+  if (Array.isArray(r.config.storage_backends)) return r.config.storage_backends;
+  // Migrate on first read. A list that cannot be SAVED (full disk, read-only) is still returned, and retried next read.
+  const migrated = migrateConfigToV2({ ...r.config });
+  try {
+    return await updateBackupConfig(file, (config) => {
+      if (Array.isArray(config.storage_backends)) return config.storage_backends as BackendInstance[]; // another caller got there first
+      config.storage_backends = migrated;
+      syncLegacyKeys(config);
+      return migrated;
+    });
+  } catch (e) {
+    if (e instanceof ConfigDamagedError) return []; // the file became unusable between the two reads: the settings notice says so
+    log('WARN', 'sync-state', 'Could not save the migrated backup list; using it for now', { error: String(e) });
+    return migrated;
   }
+}
 
-  // Auto-migrate from flat keys on first read
-  const migrated = migrateConfigToV2(config);
-  config.storage_backends = migrated;
-  syncLegacyKeys(config);
-  await atomicWrite(configPath, JSON.stringify(config, null, 2));
-  return migrated;
+// --- The settings file's own health ---
+
+const CONFIG_RESTORED_CODE = 'CONFIG_RESTORED';
+const CONFIG_SALVAGED_CODE = 'CONFIG_SALVAGED';
+const CONFIG_DAMAGED_CODE = 'CONFIG_DAMAGED';
+const CONFIG_WRITE_FAILED_CODE = 'CONFIG_WRITE_FAILED';
+export const CONFIG_HEALTH_CODES = [CONFIG_RESTORED_CODE, CONFIG_SALVAGED_CODE, CONFIG_DAMAGED_CODE, CONFIG_WRITE_FAILED_CODE];
+
+/** Notices about the saved backup settings. Reading the file here is what triggers a repair. */
+export async function configHealthWarnings(file: string = configPath): Promise<SyncWarning[]> {
+  const now = Math.floor(Date.now() / 1000);
+  const read = await readBackupConfig(file);
+  if (!read.ok) return [{ ...configNotice(read.kind === 'write-failed' ? 'write-failed' : 'damaged'), createdEpoch: now }];
+  const note = await readRecoveryNote(file);
+  if (!note) return [];
+  return [{ ...configNotice(note.kind, note.backups), createdEpoch: Math.floor(Date.parse(note.at) / 1000) || now }];
+}
+
+/** "Start fresh": set a damaged, unrepairable settings file aside. Resolves true when it did. */
+export async function startFreshBackupSettings(): Promise<boolean> {
+  const moved = (await startFreshBackupConfig(configPath)) !== null;
+  // The stored red notice must not outlive the problem until the next health check.
+  if (moved) await clearWarningsByCode(CONFIG_DAMAGED_CODE);
+  return moved;
 }
 
 // --- Warning store ---
@@ -385,25 +374,21 @@ export async function writeWarnings(warnings: SyncWarning[]): Promise<void> {
 export async function addOrReplaceWarning(w: SyncWarning): Promise<void> {
   const all = await readWarnings();
   const filtered = all.filter(
-    (x) => !(x.code === w.code && x.backendId === w.backendId),
+    (x) => !(x.code === w.code && x.backendId === w.backendId && x.source === w.source),
   );
   filtered.push(w);
   await writeWarnings(filtered);
 }
 
-/** Remove all warnings with a given backendId (e.g., on successful push). */
-export async function clearWarningsByBackend(backendId: string): Promise<void> {
+/** Remove a backend's warnings. `half` limits it to 'personal' (settings and skills) or 'spaces' (conversations); omitted clears both. */
+export async function clearWarningsByBackend(backendId: string, half?: 'personal' | 'spaces'): Promise<void> {
   const all = await readWarnings();
-  const filtered = all.filter((x) => x.backendId !== backendId);
+  const mine = (x: SyncWarning) => half === undefined || (half === 'spaces' ? x.source === 'spaces' : x.source !== 'spaces');
+  const filtered = all.filter((x) => !(x.backendId === backendId && mine(x)));
   if (filtered.length !== all.length) await writeWarnings(filtered);
 }
 
-/**
- * Remove a warning by code (used by runHealthCheck to clear resolved codes).
- * Only call for global (non-backendId-scoped) codes like OFFLINE/PERSONAL_STALE.
- * For backend-specific push failures, use clearWarningsByBackend instead — this
- * function would wipe UNKNOWN/CONFIG_MISSING across every backend simultaneously.
- */
+/** Remove a code from EVERY backend. For global codes only; for push failures use clearWarningsByBackend. */
 export async function clearWarningsByCode(code: string): Promise<void> {
   const all = await readWarnings();
   const filtered = all.filter((x) => x.code !== code);
@@ -417,35 +402,35 @@ export async function clearWarningsByCode(code: string): Promise<void> {
  * This is the primary data source for the Sync Management UI.
  */
 export async function getSyncStatus(): Promise<SyncStatus> {
-  const [backends, markerText, meta, warnings, lockExists] =
+  const [backends, markerText, meta, storedWarnings, lockExists, copyingBackendIds] =
     await Promise.all([
       readBackendInstances(),
       readText(syncMarkerPath),
       readJson(backupMetaPath),
       readWarnings(),
       dirExists(syncLockDir),
+      getCopyingBackendIds(),
     ]);
+
+  // Ask the file itself: opening the panel may have just repaired it, and the stored copy lags.
+  const configWarnings = await configHealthWarnings();
+  const warnings = [...storedWarnings.filter((w) => !CONFIG_HEALTH_CODES.includes(w.code)), ...configWarnings];
 
   const backendStatuses: BackendInstanceStatus[] = await Promise.all(
     backends.map(async (b) => {
       const bMarkerText = await readText(perBackendMarkerPath(b.id));
       const lastPushEpoch = bMarkerText ? parseInt(bMarkerText, 10) || null : null;
 
-      // lastError is now derived from warnings scoped to this backend id.
-      // Takes the first danger-level warning's title for backwards compat
-      // with UI paths that still read lastError.
+      // lastError is the title of this backend's first danger warning.
       const pushFailure = warnings.find((w) => w.backendId === b.id && w.level === 'danger');
       const lastError = pushFailure ? pushFailure.title : null;
       const connected = !lastError;
 
-      return { ...b, connected, lastPushEpoch, lastError };
+      return { ...b, connected, lastPushEpoch, lastError, syncing: copyingBackendIds.includes(b.id) };
     }),
   );
 
-  // Self recency: sync-spaces evidence first, legacy .sync-marker as
-  // fallback/max — same precedence buildStatusData() uses. WHY this
-  // isn't `markerText ? parseInt(...) : null` alone: that only ever reflects
-  // the LEGACY Drive/iCloud push path, which GitHub-era installs never stamp.
+  // Sync-spaces evidence first: the legacy marker is only stamped by Drive/iCloud pushes.
   const lastSyncEpoch = deriveSelfLastSyncEpochSec(getSelfLastSyncEpochMs(), markerText || null);
 
   const backupMeta = meta
@@ -486,13 +471,12 @@ export async function getSyncStatus(): Promise<SyncStatus> {
     lastSyncEpoch,
     backupMeta,
     warnings,
-    // OR, not assign: live sync-spaces activity and the legacy .sync-lock
-    // directory (extra-backups pushes) are independent signals — either one
-    // syncing means "in progress". Assigning would drop whichever ran second.
-    syncInProgress: isSyncSpacesSyncing() || lockExists,
-    syncingBackendId: null, // Set by SyncService at runtime via event
+    // Independent signals: either one means "in progress".
+    syncInProgress: isSyncSpacesSyncing() || lockExists || copyingBackendIds.length > 0,
+    syncingBackendId: copyingBackendIds[0] ?? null,
+    copyingBackendIds,
     syncedCategories: categoryChecks.filter(Boolean) as string[],
-    // Snapshot the SyncHub-carried per-device recency map (see interface note).
+    // See SyncStatus.
     lastSyncByDevice: getLastSyncByDevice(),
   };
 }
@@ -502,7 +486,8 @@ export async function getSyncStatus(): Promise<SyncStatus> {
  * Returns the new multi-instance format with legacy keys for compat.
  */
 export async function getSyncConfig(): Promise<SyncConfig> {
-  const config = (await readJson(configPath)) || {};
+  const read = await readBackupConfig(configPath);
+  const config = read.ok ? read.config : {};
   const backends = config.storage_backends && Array.isArray(config.storage_backends)
     ? config.storage_backends
     : migrateConfigToV2(config);
@@ -526,27 +511,23 @@ export async function getSyncConfig(): Promise<SyncConfig> {
 export async function setSyncConfig(
   updates: Partial<SyncConfig>
 ): Promise<SyncConfig> {
-  const existing = (await readJson(configPath)) || {};
-
-  if (updates.backends) {
-    // New model: replace the backends array and regenerate legacy keys
-    existing.storage_backends = updates.backends;
-    syncLegacyKeys(existing);
-  } else {
-    // Legacy flat-key update (old UI path) — merge and rebuild backends array
-    if (updates.PERSONAL_SYNC_BACKEND !== undefined) existing.PERSONAL_SYNC_BACKEND = updates.PERSONAL_SYNC_BACKEND;
-    if (updates.DRIVE_ROOT !== undefined) existing.DRIVE_ROOT = updates.DRIVE_ROOT;
-    if (updates.PERSONAL_SYNC_REPO !== undefined) existing.PERSONAL_SYNC_REPO = updates.PERSONAL_SYNC_REPO;
-    if (updates.ICLOUD_PATH !== undefined) existing.ICLOUD_PATH = updates.ICLOUD_PATH;
-    // Re-derive storage_backends from flat keys so they stay in sync
-    existing.storage_backends = migrateConfigToV2(existing);
-  }
-
-  if (updates.SYNC_WIFI_ONLY !== undefined) {
-    existing.SYNC_WIFI_ONLY = updates.SYNC_WIFI_ONLY;
-  }
-
-  await atomicWrite(configPath, JSON.stringify(existing, null, 2));
+  const existing = await updateBackupConfig(configPath, (existing) => {
+    if (updates.backends) {
+      // New model: replace the backends array and regenerate legacy keys
+      existing.storage_backends = updates.backends;
+      syncLegacyKeys(existing);
+    } else {
+      // Legacy flat-key update (old UI path) — merge and rebuild backends array
+      if (updates.PERSONAL_SYNC_BACKEND !== undefined) existing.PERSONAL_SYNC_BACKEND = updates.PERSONAL_SYNC_BACKEND;
+      if (updates.DRIVE_ROOT !== undefined) existing.DRIVE_ROOT = updates.DRIVE_ROOT;
+      if (updates.PERSONAL_SYNC_REPO !== undefined) existing.PERSONAL_SYNC_REPO = updates.PERSONAL_SYNC_REPO;
+      if (updates.ICLOUD_PATH !== undefined) existing.ICLOUD_PATH = updates.ICLOUD_PATH;
+      // Re-derive storage_backends from flat keys so they stay in sync
+      existing.storage_backends = migrateConfigToV2(existing);
+    }
+    if (updates.SYNC_WIFI_ONLY !== undefined) existing.SYNC_WIFI_ONLY = updates.SYNC_WIFI_ONLY;
+    return { ...existing };
+  }, { explicit: true });
 
   const backends: BackendInstance[] = existing.storage_backends || [];
   return {
@@ -568,47 +549,50 @@ export async function setSyncConfig(
 export async function addBackend(
   instance: Omit<BackendInstance, 'id'>
 ): Promise<BackendInstance> {
-  const config = (await readJson(configPath)) || {};
-  const backends: BackendInstance[] = config.storage_backends || migrateConfigToV2(config);
+  // Refused here too: phones and remote browsers reach this without the screens.
+  if (instance.type === 'github') throw new Error('GitHub backups are no longer supported.');
+  if (instance.type === 'drive' && isRunningOnPhone()) throw new Error("Google Drive backup isn't available on this phone.");
+  const added = await updateBackupConfig(configPath, (config) => {
+    const backends: BackendInstance[] = config.storage_backends || migrateConfigToV2(config);
+    const id = generateBackendId(instance.type, instance.label);
 
-  const id = generateBackendId(instance.type, instance.label);
+    // Ensure ID uniqueness — append a counter if needed
+    let finalId = id;
+    let counter = 2;
+    while (backends.some(b => b.id === finalId)) {
+      finalId = `${id}-${counter}`;
+      counter++;
+    }
 
-  // Ensure ID uniqueness — append a counter if needed
-  let finalId = id;
-  let counter = 2;
-  while (backends.some(b => b.id === finalId)) {
-    finalId = `${id}-${counter}`;
-    counter++;
-  }
-
-  const newInstance: BackendInstance = { ...instance, id: finalId };
-  backends.push(newInstance);
-
-  config.storage_backends = backends;
-  syncLegacyKeys(config);
-  await atomicWrite(configPath, JSON.stringify(config, null, 2));
-
-  return newInstance;
+    const newInstance: BackendInstance = { ...instance, id: finalId };
+    backends.push(newInstance);
+    config.storage_backends = backends;
+    syncLegacyKeys(config);
+    return newInstance;
+  }, { explicit: true });
+  // The stale warning counts a never-successful backup from this moment.
+  await atomicWrite(path.join(claudeDir, 'toolkit-state', `.sync-added-${added.id}`), String(Math.floor(Date.now() / 1000)))
+    .catch((e) => log('WARN', 'sync-state', 'Could not record when the backup was added', { error: String(e) }));
+  return added;
 }
 
 /**
  * Remove a backend instance by id. Cleans up per-backend state files.
  */
 export async function removeBackend(id: string): Promise<void> {
-  const config = (await readJson(configPath)) || {};
-  const backends: BackendInstance[] = config.storage_backends || [];
+  await updateBackupConfig(configPath, (config) => {
+    const backends: BackendInstance[] = config.storage_backends || [];
+    config.storage_backends = backends.filter(b => b.id !== id);
+    syncLegacyKeys(config);
+  }, { explicit: true });
 
-  config.storage_backends = backends.filter(b => b.id !== id);
-  syncLegacyKeys(config);
-  await atomicWrite(configPath, JSON.stringify(config, null, 2));
-
-  // Clean up per-backend marker file. The legacy .sync-error-<id> file is
-  // retired as of the sync-warnings refactor — startup cleanup handles it.
+  // Per-backend marker.
   const markerPath = path.join(claudeDir, 'toolkit-state', `.sync-marker-${id}`);
   try { await fs.promises.unlink(markerPath); } catch { /* may not exist */ }
+  // benign: an older backup has no added-time file
+  try { await fs.promises.unlink(path.join(claudeDir, 'toolkit-state', `.sync-added-${id}`)); } catch { /* may not exist */ }
 
-  // Clear any outstanding warnings scoped to this backend so a removed backend
-  // doesn't leave a phantom red dot forever.
+  // Or a removed backend leaves a red dot forever.
   await clearWarningsByBackend(id);
 }
 
@@ -620,30 +604,67 @@ export async function updateBackend(
   id: string,
   updates: Partial<Omit<BackendInstance, 'id' | 'type'>>
 ): Promise<BackendInstance | null> {
-  const config = (await readJson(configPath)) || {};
-  const backends: BackendInstance[] = config.storage_backends || [];
+  return updateBackupConfig(configPath, (config) => {
+    const backends: BackendInstance[] = config.storage_backends || [];
+    const index = backends.findIndex(b => b.id === id);
+    if (index === -1) return null;
+    // Merge updates into the existing instance
+    const existing = backends[index];
+    if (updates.label !== undefined) existing.label = updates.label;
+    if (updates.syncEnabled !== undefined) existing.syncEnabled = updates.syncEnabled;
+    if (updates.config !== undefined) existing.config = { ...existing.config, ...updates.config };
+    config.storage_backends = backends;
+    syncLegacyKeys(config);
+    return existing;
+  }, { explicit: true });
+}
 
-  const index = backends.findIndex(b => b.id === id);
-  if (index === -1) return null;
+// --- "A backup copy is running" ---
 
-  // Merge updates into the existing instance
-  const existing = backends[index];
-  if (updates.label !== undefined) existing.label = updates.label;
-  if (updates.syncEnabled !== undefined) existing.syncEnabled = updates.syncEnabled;
-  if (updates.config !== undefined) existing.config = { ...existing.config, ...updates.config };
-
-  config.storage_backends = backends;
-  syncLegacyKeys(config);
-  await atomicWrite(configPath, JSON.stringify(config, null, 2));
-
-  return existing;
+/**
+ * Backups being copied right now, by either half (SyncService, or the spaces backup job), so it survives reopening
+ * the panel. `syncInProgress` cannot say which backup.
+ */
+export async function getCopyingBackendIds(): Promise<string[]> {
+  const ids = new Set<string>(syncServiceInstance?.copyingBackendIds() ?? []);
+  const targets = spacesBackupCopyingTargets();
+  if (targets.length > 0) {
+    for (const b of await readBackendInstances()) {
+      const t = targetForBackend(b);
+      if (t && targets.includes(`${t.type}|${t.base}`)) ids.add(b.id);
+    }
+  }
+  return [...ids];
 }
 
 // --- Force Sync & Per-Backend Sync ---
 
 /**
+ * Run the conversations-and-project-files half of a backup and turn its failures into red warnings, so a
+ * "finished" never hides them. True when every destination received everything.
+ */
+async function copySpacesTo(pairs: Array<{ backend: BackendInstance; target: BackupTarget }>): Promise<boolean> {
+  if (pairs.length === 0) return true;
+  const res = await syncSpacesBackupNow(pairs.map((p) => p.target));
+  for (const f of res.failures) {
+    const hit = pairs.find((p) => p.target.type === f.target.type && p.target.base === f.target.base);
+    if (hit) await addOrReplaceWarning({ ...classifyPushError(f.message, hit.backend.type, hit.backend), source: 'spaces' });
+  }
+  // Only a success here clears this half's earlier warning.
+  for (const p of pairs) {
+    if (!res.failures.some((f) => f.target.type === p.target.type && f.target.base === p.target.base)) await clearWarningsByBackend(p.backend.id, 'spaces');
+  }
+  return res.ok;
+}
+
+function pairFor(backend: BackendInstance): { backend: BackendInstance; target: BackupTarget } | null {
+  const target = targetForBackend(backend);
+  return target ? { backend, target } : null;
+}
+
+/**
  * Trigger a force sync of all sync-enabled backends.
- * Delegates to the native SyncService.
+ * Delegates to the native SyncService, then copies conversations and project files to the same destinations.
  */
 export async function forceSync(): Promise<{
   success: boolean;
@@ -656,11 +677,19 @@ export async function forceSync(): Promise<{
 
   try {
     const result = await syncServiceInstance.push({ force: true });
+    const backends = await readBackendInstances();
+    const pairs = backends.filter((b) => b.syncEnabled).map(pairFor).filter((p): p is NonNullable<typeof p> => p !== null);
+    const spacesOk = await copySpacesTo(pairs);
+    // Every enabled backup unable to run on this device must not read as success.
+    const enabled = backends.filter((b) => b.syncEnabled);
+    if (enabled.length > 0 && pairs.length === 0 && result.backends.length === 0 && result.success) {
+      return { success: false, output: '', error: 'Nothing was copied.' };
+    }
     return {
-      success: result.success,
+      success: result.success && spacesOk,
       output: result.backends.join(', ') || 'No backends configured',
-      // Shown to the user as the reason (Backup & Sync row, setup wizard) — plain words, no ids.
-      error: result.errors > 0 ? "Some backups didn't finish." : '',
+      // Shown to the user as the reason: plain words, no ids.
+      error: result.errors > 0 || !spacesOk ? "Some backups didn't finish." : '',
     };
   } catch (e: any) {
     return { success: false, output: '', error: e.message || 'SyncService push failed' };
@@ -669,6 +698,8 @@ export async function forceSync(): Promise<{
 
 /**
  * Push to a single specific backend (manual upsync).
+ *
+ * push() answers success for a backup it skips, so skips are turned into failures that say why here.
  */
 export async function pushBackend(id: string): Promise<{
   success: boolean;
@@ -679,20 +710,25 @@ export async function pushBackend(id: string): Promise<{
   }
 
   try {
+    const backend = (await readBackendInstances()).find((b) => b.id === id);
+    if (!backend) return { success: false, error: 'That backup was not found.' };
+    if (backend.type === 'github') return { success: false, error: 'GitHub backups are no longer supported, so nothing was copied.' };
+    if (backend.type === 'drive' && isRunningOnPhone()) return { success: false, error: "Google Drive backup isn't available on this phone, so nothing was copied." };
     const result = await syncServiceInstance.push({ force: true, backendId: id });
+    // A paused destination is included: this is the person asking for it by name.
+    const pair = pairFor(backend);
+    const spacesOk = await copySpacesTo(pair ? [pair] : []);
+    // Skipped for any reason other than "another backup is running" (which answers success:false itself).
+    if (result.success && !result.backends.includes(id)) return { success: false, error: 'Nothing was copied.' };
     return {
-      success: result.success,
-      // Shown to the user as the reason (Backup & Sync row, setup wizard) — plain words, no ids.
-      error: result.errors > 0 ? "Some files didn't upload." : '',
+      success: result.success && spacesOk,
+      // Shown to the user as the reason: plain words, no ids.
+      error: result.errors > 0 || !spacesOk ? "Some files didn't upload." : '',
     };
   } catch (e: any) {
     return { success: false, error: e.message || `Push to ${id} failed` };
   }
 }
-
-// pullBackend (manual "Download now" downsync) was removed in
-// sync-legacy-demolition along with SyncService.pull() — the flat backup paths
-// it read are orphaned and restore is gone.
 
 /**
  * Read the last N lines of backup.log.
@@ -707,16 +743,7 @@ export async function getSyncLog(
   return allLines.slice(-lines);
 }
 
-/**
- * Codes the user dismissed during THIS app run.
- *
- * WHY: the health check re-runs on a timer now (so a resolved condition clears
- * itself instead of hanging around until the next launch — see
- * SyncService.runHealthCheck). Without this set, dismissing a still-true
- * warning would only silence it until the next tick re-added it. Deliberately
- * in-memory: a dismissal lasts the app session, matching the old behavior
- * where the check simply never ran again.
- */
+/** Codes dismissed during this app run, so the timed health check does not re-add them. */
 const dismissedThisRun = new Set<string>();
 
 /** True if the user dismissed this code during this app run. */
@@ -729,6 +756,14 @@ export function wasDismissedThisRun(code: string): boolean {
  * (enforced server-side so UI bugs can't silence danger-level push failures).
  */
 export async function dismissWarning(code: string): Promise<void> {
+  // Dismiss even if not stored yet: the panel builds repair notices from the settings file itself.
+  if (code === CONFIG_RESTORED_CODE || code === CONFIG_SALVAGED_CODE) {
+    dismissedThisRun.add(code);
+    await clearRecoveryNote(configPath);
+    const stored = await readWarnings();
+    if (stored.some((w) => w.code === code)) await writeWarnings(stored.filter((w) => w.code !== code));
+    return;
+  }
   const all = await readWarnings();
   const target = all.find((w) => w.code === code);
   if (!target || !target.dismissible) return;

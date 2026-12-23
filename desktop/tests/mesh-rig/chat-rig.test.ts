@@ -4,7 +4,6 @@
 // and catches up to the same bytes.
 // GATED like the other rig tests: MESH_RIG=1 npx vitest run tests/mesh-rig/chat-rig.test.ts   (optional MESH_RIG_BUILD=<dir> to reuse a compiled backend,
 // MESH_RIG_WORKER=<dir> for a worker checkout that has its dependencies; MESH_RIG_REPORT=<file> receives the measured times).
-import { randomBytes } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';

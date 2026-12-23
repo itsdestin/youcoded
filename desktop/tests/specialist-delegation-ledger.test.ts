@@ -1,7 +1,4 @@
-// Tests for DelegationLedger — the durable, per-parent record of every
-// specialist delegation (plan 1b Task 2). Real filesystem (temp dir per
-// test), same fixture style as permission-store.test.ts: NativeHome(dir)
-// against a fresh temp root, no fs mocking.
+// DelegationLedger, the durable per-parent record of every specialist delegation. Real temp dirs.
 import { deadPid } from './helpers/dead-pid';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import * as fs from 'fs'; import * as os from 'os'; import * as path from 'path';
@@ -32,13 +29,8 @@ function makeRecord(overrides: Partial<DelegationRecord> & { childId: string }):
     title: 'Fig the Explorer',
     workDir: CWD,
     description: 'Explores the codebase',
-    // WHY true: claimUndelivered (fix, external review 2026-08-13) only ever
-    // leases BACKGROUND records — a foreground delegation's outcome is
-    // already delivered inline as the Task tool's own result, so claiming it
-    // here would re-deliver it. Every test below is exercising the
-    // claim/lease/release mechanism itself, which is now inherently a
-    // background-lane concept; the one test that needs a foreground record
-    // (proving it's NEVER eligible) overrides this explicitly.
+    // claimUndelivered only leases BACKGROUND records (a foreground outcome is delivered inline); the
+    // never-eligible test overrides this.
     background: true,
     status: 'running',
     startedAt: Date.now(),
@@ -201,14 +193,8 @@ describe('DelegationLedger', () => {
     expect(await ledger.claimUndelivered(CWD, 'p1')).toBeNull();
   });
 
-  // Fix (external review 2026-08-13, the foreground re-delivery finding): a
-  // FOREGROUND delegation's outcome — success or failure — is already
-  // delivered the instant the Task tool call returns; nothing ever calls
-  // confirmDelivered on a foreground FAILURE (only the success branch does),
-  // so its row can sit 'completed'/'failed' + delivered:false forever. Before
-  // this fix that made it indistinguishable on disk from a genuinely
-  // undelivered background report — claimUndelivered would hand it out and
-  // the caller would inject it a SECOND time, mislabeled "background".
+  // A FOREGROUND row can sit completed/failed and undelivered forever (nothing confirms a foreground failure),
+  // and must never be leased, or it is injected a second time.
   it('claimUndelivered never leases a FOREGROUND record, no matter how undelivered it looks', async () => {
     await ledger.recordStart(CWD, 'p1', makeRecord({
       childId: 'fg-failed', background: false, status: 'failed', startedAt: 100,
@@ -260,18 +246,9 @@ describe('DelegationLedger', () => {
     expect(rec?.claimedBy).toEqual(OWNER);
   });
 
-  // Fix pass 4, Finding 3: claimUndelivered's own write (inside mutateJson)
-  // can commit to disk and THEN have the surrounding call still throw — e.g.
-  // mutateFileUnderLock's lock-release (fs.rm on the .lock dir) fails in its
-  // `finally`, AFTER atomicWrite already landed the claimedBy stamp. The
-  // caller (native-session-host.ts's delivery loop) sees only the throw and
-  // never learns which childId got claimed, so it can't release it either —
-  // the record is left with a lease stamped by THIS process, which
-  // isOwnerAlive always reports as alive. Without this branch, nothing would
-  // ever reclaim it short of a restart, stranding the report forever in a
-  // live, running session. This test seeds that exact stuck state directly
-  // (no need to reproduce the lock-release race itself) and asserts the next
-  // claimUndelivered call reclaims it anyway.
+  // The claim write can commit and the call still throw (lock release failing), so no one learns which child was
+  // claimed; a record leased by THIS process must be reclaimable or it is stranded until restart. The stuck
+  // state is seeded directly.
   it('a record leased by OUR OWN process instance is reclaimable — only one delivery pass per parent runs at a time, so seeing our own stale lease means our earlier attempt never finished', async () => {
     await ledger.recordStart(CWD, 'p1', makeRecord({
       childId: 'self-claimed-stale',
@@ -306,13 +283,8 @@ describe('DelegationLedger', () => {
     expect(isOwnerAlive({ pid: DEAD_PID, instanceId: 'nonexistent-owner' })).toBe(false);
   });
 
-  // ---- Review round 2, Finding 4: "interrupted" always wins a teardown/
-  // failure race. When a parent is torn down while a child is still running,
-  // two writers can race the SAME record: destroyChildrenOf's unconditional
-  // `update(..., { status: 'interrupted' })` and spawnSpecialist's catch-
-  // driven `updateIfRunning(..., { status: 'failed' })`. Both orderings must
-  // land on 'interrupted' — a parent teardown is the true cause, the child's
-  // abort error is only its symptom.
+  // ---- "interrupted" wins a teardown/failure race: destroyChildrenOf's write and spawnSpecialist's failed
+  // write race, and the child's abort error is only a symptom of the teardown. ----
   describe('updateIfRunning — the conditional write behind the "interrupted wins" rule', () => {
     it('applies the patch when the record is still running (the normal case)', async () => {
       await ledger.recordStart(CWD, 'p1', makeRecord({ childId: 'c1', status: 'running' }));
@@ -339,22 +311,9 @@ describe('DelegationLedger', () => {
     });
   });
 
-  // ---- Fix (Critical 3, final review): a teardown's `{status:'interrupted'}`
-  // write is fire-and-forget and can land AFTER runDelegation's own
-  // 'completed' write (that write happens first, then the child is
-  // de-registered a few microtasks later — a parent destroy()/quiesce() firing
-  // its own teardown write can slip in between). Unlike a 'failed' status
-  // (which is honestly just a SYMPTOM of the same interrupt, per the
-  // "interrupted wins" rule above — update() itself must keep clobbering it,
-  // pinned by the describe block above), a 'completed' record is a REAL,
-  // already-reported outcome: its report is sitting in rawReport/reportPath
-  // waiting to be delivered, and only claimUndelivered ever looks at
-  // 'completed'/'failed', never 'interrupted' — so overwriting it silently
-  // strands that report forever, including across a restart. This is a NEW,
-  // narrower primitive for the two call sites that fire a teardown-driven
-  // interrupted write (destroyChildrenOf, interruptSpecialist) — update()
-  // itself is untouched and stays unconditional, exactly as the tests above
-  // pin.
+  // ---- A teardown's fire-and-forget 'interrupted' write can land AFTER 'completed'. A completed record holds a
+  // report awaiting delivery that only claimUndelivered finds (never for 'interrupted'), so teardown uses
+  // updateUnlessCompleted; update() stays unconditional. ----
   describe('updateUnlessCompleted — teardown must never clobber an already-completed record', () => {
     it('applies the patch when the record is still running (the normal teardown case)', async () => {
       await ledger.recordStart(CWD, 'p1', makeRecord({ childId: 'c1', status: 'running' }));
@@ -434,15 +393,8 @@ describe('DelegationLedger', () => {
     });
   });
 
-  // ---- Fix pass 5 — distinguishing "claimed, never injected" from
-  // "injected, never confirmed". Two on-disk states look identical
-  // (claimedBy = some owner, delivered = false) but mean opposite things:
-  // (a) the claim landed but runNotice() was never called — safe to retry;
-  // (b) runNotice() already ran (the report reached the parent's
-  // conversation) and only the follow-up confirmDelivered write failed —
-  // retrying means showing the same report twice. injectionAttempted, set by
-  // markInjectionAttempted() strictly BEFORE runNotice() is ever called, is
-  // what tells them apart on disk.
+  // ---- "claimed, never injected" (retry) and "injected, never confirmed" (retry would show it twice) look the
+  // same on disk, so markInjectionAttempted() is written strictly BEFORE runNotice(). ----
   describe('injectionAttempted', () => {
     it('markInjectionAttempted durably stamps the marker', async () => {
       await ledger.recordStart(CWD, 'p1', makeRecord({ childId: 'c1', status: 'completed', startedAt: 100 }));
@@ -483,13 +435,8 @@ describe('DelegationLedger', () => {
     });
   });
 
-  // ---- Plan 1c Task 1: every write funnels through one private mutate()
-  // chokepoint so a single onChange listener sees every touched record —
-  // Task 5 wires this into the live `specialists:run-changed` push. These
-  // tests exercise the listener contract itself; the workspace ast-grep rule
-  // ledger-single-mutatejson-call (Plan B, 2026-09-16 — it replaced a
-  // source-text guard here) enforces the mechanism (one mutateJson call site)
-  // that makes it true by construction rather than by convention.
+  // ---- Every write goes through one mutate() so a single onChange listener sees every record. The ast-grep rule
+  // ledger-single-mutatejson-call enforces the one mutateJson call site. ----
   describe('change listener', () => {
     it('recordStart fires with the new record', async () => {
       const onChange = vi.fn();
@@ -676,7 +623,7 @@ describe('DelegationLedger', () => {
       stale: true,
       model: { label: 'Sonnet 5', via: 'named', fallback: false },
       notes: [note],
-      // Audit 2026-10-22: resume + report-freshness facts (a never-resumed run is run 1 on its own card).
+      // Resume and report-freshness facts (a never-resumed run is run 1 on its own card).
       runNumber: 1,
       activeToolCallId: 'tc-1',
       reportStale: false,

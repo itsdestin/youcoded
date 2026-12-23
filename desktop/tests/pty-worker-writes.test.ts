@@ -1,25 +1,12 @@
-// How pty-worker actually writes to the PTY (2026-09-05).
-//
-// This exists because a fix aimed at ONE write changed every write. The shell
-// session's initial command carries no trailing `\r` (the user presses Enter),
-// so it takes the passthrough path — and chunking that path to protect the
-// command turned an ordinary 10 KB terminal paste into 179 writes 30 ms apart,
-// ~5.4 s with the input queue blocked behind it. A source-text pin would not
-// have caught that: the cost is in the NUMBER of writes, so the number of
-// writes is what this file counts.
-//
-// HOW: pty-worker.js is a plain CommonJS script with no exports — it just
-// registers process listeners. Rather than importing it (which attaches
-// listeners to the real process, and whose `require('node-pty')` escapes
-// vi.mock and spawns a REAL shell), the real file is read and evaluated with a
-// fake `require` and a fake `process`. Nothing is spawned, nothing global is
-// touched, and the code under test is the shipped file byte for byte.
-//
-// The loader itself lives in tests/helpers/pty-worker-harness.ts (extracted
-// for T7/compose-ref.test.ts, which reuses it for its own PTY-submit round
-// trip — test-suite-hygiene.md: shared setup lives in tests/helpers/).
+// How pty-worker actually writes to the PTY. The cost is in the NUMBER of writes (chunking a plain
+// paste turns it into hundreds, blocking input for seconds), so this counts them. pty-worker.js is a
+// script with no exports whose require('node-pty') escapes vi.mock and spawns a real shell, so the
+// shipped file is evaluated with a fake require and process (helpers/pty-worker-harness.ts).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { loadWorker, drain } from './helpers/pty-worker-harness';
+import fs from 'node:fs';
+import path from 'node:path';
+import { INHERITED_SESSION_NAMES } from '../src/main/inherited-session-env';
 
 describe('Claude Code specialist model launch default', () => {
   it('defaults subagents to Sonnet instead of inheriting an expensive conversation model', () => {
@@ -40,6 +27,18 @@ describe('the super-host\'s own settings stay out of a session', () => {
   });
 });
 
+describe('a spawn message that names no command', () => {
+  it('is refused as a failed start, logs why, and launches nothing — it never falls back to Claude Code', () => {
+    const w = loadWorker();
+    const programsBefore = w.spawnedPrograms.length;
+    const sentBefore = w.fakeProcess.send.mock.calls.length;
+    w.deliver({ type: 'spawn', args: [], cwd: '/tmp', cols: 80, rows: 24, sessionId: 'no-command' }); // no `command`
+    expect(w.spawnedPrograms.length).toBe(programsBefore);
+    expect(w.fakeProcess.send.mock.calls.slice(sentBefore).map((c: any[]) => c[0])).toEqual([{ type: 'exit', exitCode: 1 }]);
+    expect(w.fakeProcess.stderr.write).toHaveBeenCalledWith(expect.stringContaining('named no command'));
+  });
+});
+
 describe('Claude control environment isolation', () => {
   const inherited = { YOUCODED_CC_CONTROL_URL: 'http://old-host', YOUCODED_CC_CONTROL_TOKEN: 'old-secret' };
   it('uses only this session\'s allowlisted bridge fields', () => {
@@ -48,9 +47,21 @@ describe('Claude control environment isolation', () => {
     expect(spawnedEnv.YOUCODED_CC_CONTROL_URL).toBe('http://127.0.0.1:1234');
     expect(spawnedEnv.PATH).not.toBe('untrusted-path');
   });
-  it('does not leak an inherited bridge into an unsupported session or shell', () => {
-    expect(loadWorker(undefined, inherited).spawnedEnv.YOUCODED_CC_CONTROL_TOKEN).toBeUndefined();
-    const { spawnedEnv } = loadWorker(undefined, inherited, process.platform, { sessionId: '', controlEnv: inherited });
+  // An INHERITED bridge or session identity is removed by the two places that start a computer worker (pinned in session-manager.test.ts
+  // and claude-login-start.test.ts). The worker removes them too, because a box (iPhone) worker is started with no environment of its own.
+  it('takes out another session’s identity and control pair even when its starter did not (a box worker)', () => {
+    const outer = Object.fromEntries([...INHERITED_SESSION_NAMES, 'YOUCODED_CC_CONTROL_URL', 'YOUCODED_CC_CONTROL_TOKEN', 'claudecode'].map((n) => [n, 'outer']));
+    const { spawnedEnv } = loadWorker(undefined, { ...outer, SSH_AUTH_SOCK: '/run/agent' });
+    expect(Object.keys(outer).filter((n) => n in spawnedEnv)).toEqual([]);
+    expect(spawnedEnv.SSH_AUTH_SOCK).toBe('/run/agent');
+  });
+  it('keeps the same list as inherited-session-env.ts', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'pty-worker.js'), 'utf8');
+    const list = JSON.parse(src.match(/const INHERITED_SESSION = (\[[^\]]*\]);/)![1].replace(/'/g, '"'));
+    expect(list).toEqual([...INHERITED_SESSION_NAMES]);
+  });
+  it('does not give a shell the control bridge', () => {
+    const { spawnedEnv } = loadWorker(undefined, {}, process.platform, { sessionId: '', controlEnv: inherited });
     expect(spawnedEnv.YOUCODED_CC_CONTROL_TOKEN).toBeUndefined();
     expect(spawnedEnv.YOUCODED_CC_CONTROL_URL).toBeUndefined();
   });
@@ -234,11 +245,8 @@ describe('pty-worker writes', () => {
     expect(writes).toEqual(['hello\r']);
   });
 
-  // 2026-09-16 (claude-code-integration.md): the thresholds are BYTES on the pipe,
-  // and the checks counted UTF-16 units. 30 CJK characters is 90 bytes — over the
-  // 64-byte paste threshold — so the atomic path would have turned its Enter into
-  // a literal newline. It must take the echo-driven path: the body goes first
-  // (chunked under 56 bytes apiece), and the `\r` waits for the echo.
+  // The thresholds are BYTES on the pipe, not UTF-16 units: a short non-ASCII submit over the paste
+  // threshold must take the echo-driven path, or its Enter becomes a literal newline.
   it('a short-looking non-ASCII submit that is over 56 BYTES is not written atomically', async () => {
     const body = '你好世界'.repeat(8);        // 32 chars, 96 bytes
     deliver({ type: 'input', data: body + '\r' });

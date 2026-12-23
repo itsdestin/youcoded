@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// The handoff state must name the TRUE reason it can't show a file. Before
-// 2026-08-25 BinaryFallback said "Cannot preview this file type" even when the
-// reason was size, and BinaryContent's over-size message told the user to "use
-// Open externally" next to a component that rendered no button at all.
+// The handoff state names the true reason it cannot show a file (type or size), and offers a button when
+// its message says to use one.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import '@testing-library/jest-dom/vitest';
 import { render, screen, cleanup } from '@testing-library/react';
@@ -24,8 +22,7 @@ describe('handoff copy', () => {
   });
 
   it('offers the way out, under the same name the rest of the app uses', () => {
-    // SessionDrawer's toolbar, CsvView and XlsxView all say "Open externally";
-    // this button used to be the one place that said "Open in default app".
+    // Same words as the drawer toolbar, CsvView and XlsxView.
     render(<BinaryFallback path="clip.mp4" absolutePath="/root/clip.mp4"
                            content={null} isEditable={false} contentInfo={null} />);
     expect(screen.getByRole('button', { name: /open externally/i })).toBeInTheDocument();
@@ -61,7 +58,7 @@ describe('a failed binary read', () => {
     expect(screen.getByText('Couldn’t open this PDF.')).toBeInTheDocument();
     fireEvent.click(retry);
     await waitFor(() => expect(readBinary).toHaveBeenCalledTimes(2));
-    expect(readBinary).toHaveBeenLastCalledWith('/root/a.pdf');
+    expect(readBinary).toHaveBeenLastCalledWith('/root/a.pdf', { raw: true });
     delete (window as any).claude;
   });
 
@@ -71,6 +68,22 @@ describe('a failed binary read', () => {
     render(<BinaryContent absolutePath="/root/a.pdf" noun="PDF">{() => <div />}</BinaryContent>);
     expect(await screen.findByText(/outside your project folders/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    delete (window as any).claude;
+  });
+});
+
+describe('viewer bytes from a computer window', () => {
+  it('uses raw bytes as they are, and gives a view into a shared buffer its own exact copy', async () => {
+    const { useArtifactBytes } = await import('../src/renderer/components/artifact-views/useArtifactBytes');
+    const { renderHook, waitFor } = await import('@testing-library/react');
+    const shared = new Uint8Array([9, 9, 1, 2, 3, 9]);
+    const view = shared.subarray(2, 5);
+    (window as any).claude = { artifacts: { readBinary: vi.fn().mockResolvedValue({ ok: true, bytes: view }) } };
+    const { result } = renderHook(() => useArtifactBytes('/root/a.png'));
+    await waitFor(() => expect(result.current.bytes).not.toBeNull());
+    const b = result.current.bytes!;
+    expect(Array.from(b)).toEqual([1, 2, 3]);
+    expect(b.buffer.byteLength).toBe(3); // viewers read .buffer whole
     delete (window as any).claude;
   });
 });

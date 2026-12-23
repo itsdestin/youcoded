@@ -66,8 +66,7 @@ describe('cc-startup-drift workflow', () => {
   });
 });
 
-// Destin, 2026-11-19: phone alerts only when users are affected, a repeat says so and how long, a broken check says
-// so, harmless changes are silent. Pins the wiring in all three daily Claude Code checks.
+// Pins the drift-alert wiring of all three daily Claude Code checks.
 describe('daily Claude Code checks alert through the shared drift-alert action', () => {
   const wf = (f: string) => fs.readFileSync(path.join(__dirname, '..', '..', '.github', 'workflows', f), 'utf8').replace(/\r/g, '');
   const action = fs.readFileSync(path.join(__dirname, '..', '..', '.github', 'actions', 'drift-alert', 'action.yml'), 'utf8');
@@ -86,7 +85,17 @@ describe('daily Claude Code checks alert through the shared drift-alert action',
   });
   it('the alert words repeats with the day count and start date, and names a broken check', () => {
     expect(action).toContain('Repeat — still not fixed, day $day (since $since)');
-    expect(action).toContain('the $CHECK check itself failed');
+    expect(action).toContain('the $CHECK check needs attention');
     expect(action).toMatch(/ok\|changed\)[\s\S]*?Nothing to send: users are not affected/);
+  });
+
+  it('the pop-up check only says users are affected when the app misread a screen or the message box vanished', async () => {
+    const { exitCodeFor } = await import('../test-conpty/check-popup-drift.mjs');
+    const missed = { error: 'step 2 (plan approval): never saw /x/' };
+    expect(exitCodeFor({ failed: [], total: 6, appWrong: false })).toBe(0);
+    expect(exitCodeFor({ failed: [missed], total: 6, appWrong: false })).toBe(3);
+    expect(exitCodeFor({ failed: [missed], total: 6, appWrong: true })).toBe(1);
+    expect(exitCodeFor({ failed: [missed], total: 1, appWrong: false })).toBe(1);
+    expect(exitCodeFor({ failed: [{ error: 'message box never appeared' }], total: 6, appWrong: false })).toBe(1);
   });
 });

@@ -1,9 +1,5 @@
-// chatsearch.ts — the two session-reference channels (chatsearch:resolve / chatsearch:read), one entry each.
-//
-// WHY (2026-09-30 one-core R3-7): an ipcMain handler in ipc-handlers.ts and a phone `case` in
-// remote-server.ts, both already calling refs-service so a phone and the computer could not disagree about
-// which folders may be read. One entry each now; the phone has no extra gate (refs-service is the gate for
-// both) and keeps its access unchanged.
+// The two session-reference channels (chatsearch:resolve / chatsearch:read). refs-service is the only
+// gate on which folders may be read, for the computer and the phone alike.
 import { IPC } from '../../shared/backend-contract';
 import { resolveConversations, readConversation } from '../chatsearch-index/refs-service';
 import { defineChannel, type MainChannelDef } from './channel-def';

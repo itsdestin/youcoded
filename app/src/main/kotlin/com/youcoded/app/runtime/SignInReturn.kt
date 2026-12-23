@@ -13,26 +13,17 @@ import android.os.Looper
 import com.youcoded.app.MainActivity
 
 /**
- * Getting the person back to YouCoded after they sign in on the web (Claude, ChatGPT).
- *
- * WHY (2026-11-01 phone test): sign-in opened Chrome, and when it finished the person was left on "You can
- * close this window". Two parts:
- *  1. [openInTab]: the sign-in page opens as a Custom Tab, which Android keeps inside YouCoded's own task. That
- *     matters because Android 10+ only lets an app jump to its own screen from the background when it already has
- *     a screen in the front task; a separate Chrome window gives it none.
- *  2. [bringBack]: when the backend reports the sign-in finished, MainActivity is brought forward (clearing the
- *     tab above it). Android can still refuse (it varies by version and maker), so if YouCoded is not on screen
- *     a moment later a "Back to YouCoded" notification is shown; tapping it is always allowed to open the app.
+ * Getting back after web sign-in: open it as a Custom Tab (same task, so Android lets us return), then
+ * bring the app forward, with a "Back to YouCoded" notification if Android refuses.
  */
 object SignInReturn {
     private const val CHANNEL_ID = "sign_in_return"
     private const val NOTIFICATION_ID = 4101
 
-    /** Sign-in pages worth keeping inside the app. Other links still go to the person's browser as before.
-     *  WHY java.net.URI, not android.net.Uri (Destin, final review Q-12): plain JVM tests can run this check.
-     *  WHY the youcoded.ai entry: the YouCoded account sign-in link is api.youcoded.ai/auth/github/start-redirect,
-     *  which has neither "oauth" in its path nor a redirect_uri, so it used to open in the phone's browser with
-     *  no way back. */
+    /**
+     * Sign-in pages kept in the app. java.net.URI so JVM tests run; the youcoded.ai start link has no
+     * "oauth" or redirect_uri, hence its own entry.
+     */
     fun isSignInLink(url: String): Boolean {
         val u = runCatching { java.net.URI(url) }.getOrNull() ?: return false
         val host = (u.host ?: "").lowercase()
@@ -43,7 +34,7 @@ object SignInReturn {
             (query.split("&").any { it.startsWith("redirect_uri=") } || path.contains("oauth"))) return true
         // OpenRouter's sign-in page (callback_url comes back to the phone's own loopback address).
         if ((host == "openrouter.ai" || host.endsWith(".openrouter.ai")) && path.startsWith("/auth")) return true
-        // GitHub's "enter your code" page, used by the GitHub connect (Destin, final review Q-12).
+        // GitHub's "enter your code" page.
         if (host == "github.com" && path.startsWith("/login/device")) return true
         return host == "api.youcoded.ai" && path.startsWith("/auth/")
     }
@@ -69,7 +60,7 @@ object SignInReturn {
             nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Sign-in finished", NotificationManager.IMPORTANCE_HIGH))
             val open = PendingIntent.getActivity(context, 0, back, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             nm.notify(NOTIFICATION_ID, Notification.Builder(context, CHANNEL_ID)
-                // WHY not "Signed in" (review, 2026-11-10): this also shows after a sign-in that failed.
+                // Not "Signed in": this also shows after a failed sign-in.
                 .setContentTitle("Back to YouCoded")
                 .setContentText("Tap to go back to YouCoded.")
                 .setSmallIcon(android.R.drawable.stat_notify_chat)

@@ -1,13 +1,6 @@
-// Staleness guard for the SessionDrawer's discard confirm (2026-07-22 bug):
-// `onConfirm` awaited git.discard and then set the error banner
-// unconditionally — closing and reopening the review while the discard was
-// still in flight let the OLD attempt's failure paint a stale banner into the
-// reopened view. Same shape as GitReviewView's aliveRef, but a ref COUNTER:
-// close+reopen remounts nothing in the host drawer, so a boolean can't tell
-// "still open" from "closed and opened again".
-//
-// `gen` is a monotonic token the host bumps in closeGitReview. A result that
-// lands after the token moved belongs to a superseded attempt and is dropped.
+// Drops a discard result that lands after the review was closed (or closed and reopened), so it
+// can't paint a stale error. A counter, not a boolean: reopening remounts nothing. The host
+// bumps `gen` in closeGitReview.
 export async function runGuardedDiscard(
   discard: () => Promise<{ ok: boolean; error?: string } | undefined> | undefined,
   gen: { current: number },
@@ -18,9 +11,8 @@ export async function runGuardedDiscard(
   try {
     r = await discard();
   } catch (e) {
-    // Real message passthrough (error-message standard) — never a guessed cause.
     r = { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
-  if (attempt !== gen.current) return; // review closed since — stale result
+  if (attempt !== gen.current) return; // stale
   setError(r?.ok ? null : (r?.error ?? 'git discard failed'));
 }

@@ -3,7 +3,7 @@
 // WHY this drives the REAL message box (InputBar, with its own per-tab draft store) and the REAL tab-follow rules through the event sequence the engine sends on the losing device,
 // taken from the run logs: the old tab ends -> `session:destroyed [old, 0]`; the new watch tab is created (and the window selects it); then `session:destroyed [old, 0, new]`. A harness holds the tab list and the selected tab as App does.
 import '@testing-library/jest-dom/vitest';
-import React, { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';

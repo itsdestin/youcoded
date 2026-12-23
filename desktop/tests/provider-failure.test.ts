@@ -134,7 +134,7 @@ describe('logTurnFailure leaves a content-free trace of a turn that ended in a p
 });
 
 
-// Card #333 round 3: a local model that cannot LOAD must never ride the retry ladder.
+// A local model that cannot LOAD must never ride the retry ladder.
 describe('a failed local-model load (engine verdict in the error body)', () => {
   const loadError = (kind: string, code: string) => Object.assign(new Error('x'), {
     statusCode: 500,
@@ -160,7 +160,7 @@ describe('a failed local-model load (engine verdict in the error body)', () => {
   });
 });
 
-// Card #333 round 3: the AI SDK hands back `data` stripped to its own schema, so the load verdict must come from the raw body.
+// The AI SDK strips `data` to its own schema, so the load verdict must come from the raw body.
 describe('classifyFailure reads the load verdict from the raw body', () => {
   it('keeps the code when the SDK stripped metadata from data', () => {
     const err: any = {

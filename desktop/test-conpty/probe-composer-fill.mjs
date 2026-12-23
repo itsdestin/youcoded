@@ -1,9 +1,7 @@
 #!/usr/bin/env node
-// Measurement probe (not a pass/fail test): what does Claude Code's composer do to text set with
-// $.prompt.fill({mode:'replace'}) when read back with $.prompt.read()? Offline: fake API, bwrap,
-// no network, HOME=/tmp, dummy token. Run: node test-conpty/probe-composer-fill.mjs --no-auth --out <new dir>
-// WHY a throwaway plugin instead of the bridge: the bridge only fills real queue items; this registers
-// the same hook shape (session.start + $.http.fetch loopback) and walks a probe list.
+// Measures what Claude Code's input box does to text set with $.prompt.fill. Offline, sandboxed.
+//   node test-conpty/probe-composer-fill.mjs --no-auth --out <new dir>
+// A throwaway plugin, because the bridge only fills real queue items.
 import fs from 'node:fs';import path from 'node:path';import http from 'node:http';import {fileURLToPath} from 'node:url';import {fork,spawnSync} from 'node:child_process';
 import {startFakeApi} from './fake-anthropic.mjs';
 const self=fileURLToPath(import.meta.url),desktop=path.resolve(path.dirname(self),'..'),args=process.argv.slice(2),option=k=>args[args.indexOf(k)+1];

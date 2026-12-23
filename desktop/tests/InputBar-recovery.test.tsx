@@ -9,6 +9,7 @@ import InputBar, { type InputBarHandle } from '../src/renderer/components/InputB
 import { resetNativeStartups, setNativeStartup } from '../src/renderer/state/native-startup-store';
 import { flushRecoveryDrafts, readRecoveryDraft, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
 import { makeDraftToken, expandDraftTokens } from '../src/renderer/components/context-menu/compose-ref';
+import { addToStoredDraft, moveStoredDraft } from '../src/renderer/components/composer-draft-recovery';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
 // WHY separate: recovery owns its storage/readiness fixtures and must not grow the
@@ -116,6 +117,52 @@ describe('InputBar recovery — draft without submission', () => {
     expect(input.value).toBe('unfinished thought');
     expect(ref.current!.readDraft()).toBe('unfinished thought');
     expect((window as any).claude.native.send).not.toHaveBeenCalled();
+  });
+
+  // A past chat that could not reopen (App): the message goes back in its box, and nothing typed since is replaced.
+  it('a returned message goes ahead of the draft, files kept, for the chat on screen and for one that is not', () => {
+    const ref = React.createRef<InputBarHandle>();
+    const wrap = (id: string) => <ChatProvider><SkillProvider><InputBar ref={ref} sessionId={id} provider="native" /></SkillProvider></ChatProvider>;
+    const { rerender } = render(wrap('a'));
+    const input = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'typed since' } });
+    act(() => ref.current!.returnToDraft('a', 'sent first', ['/p/one.png']));
+    expect(input.value).toBe('sent first\n\ntyped since');
+    expect(screen.getByText('one.png')).toBeTruthy();
+    act(() => ref.current!.returnToDraft('b', 'for the other chat', ['/p/two.png']));
+    expect(input.value).toBe('sent first\n\ntyped since');
+    rerender(wrap('b'));
+    expect(input.value).toBe('for the other chat');
+    expect(screen.getByText('two.png')).toBeTruthy();
+    expect(screen.queryByText('one.png')).toBeNull();
+  });
+
+  it('moving a chat that is not on screen joins the target, and that chat can still keep a later draft', () => {
+    const ref = React.createRef<InputBarHandle>();
+    const wrap = (id: string) => <ChatProvider><SkillProvider><InputBar ref={ref} sessionId={id} provider="native" /></SkillProvider></ChatProvider>;
+    const { rerender } = render(wrap('past'));
+    const input = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'old words' } });
+    rerender(wrap('new'));
+    fireEvent.change(input, { target: { value: 'new words' } });
+    act(() => ref.current!.transferDraft('past', 'new'));
+    expect(input.value).toBe('old words\n\nnew words');
+    rerender(wrap('past'));
+    expect(input.value).toBe('');
+    fireEvent.change(input, { target: { value: 'written later' } });
+    rerender(wrap('new'));
+    rerender(wrap('past'));
+    expect(input.value).toBe('written later');
+  });
+
+  it('with no message box on screen the stored copy is joined and moved the same way', () => {
+    addToStoredDraft('past', { text: 'typed since', attachments: [] });
+    addToStoredDraft('past', { text: 'sent first', attachments: ['/p/one.png'] });
+    moveStoredDraft('past', 'opened');
+    expect(readRecoveryDraft('composer:past')).toBeNull();
+    render(<ChatProvider><SkillProvider><InputBar sessionId="opened" provider="native" /></SkillProvider></ChatProvider>);
+    expect((screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement).value).toBe('sent first\n\ntyped since');
+    expect(screen.getByText('one.png')).toBeTruthy();
   });
 
   it('allows typing but blocks button, Enter and form submit until the wait ends', () => {

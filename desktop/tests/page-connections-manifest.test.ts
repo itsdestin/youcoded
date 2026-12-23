@@ -141,10 +141,8 @@ describe('a YouCoded connection that may change things', () => {
   });
 });
 
-// Page start session (spec 2026-10-14): a page may open the new-conversation
-// window with a message waiting. It reaches no address, so it has no settings,
-// its approval is keyed to the declaration alone, and it is never part of the
-// whole-internet mixing rule.
+// A page may open the new-conversation window with a message waiting. It reaches no address: no
+// settings, approval keyed to the declaration alone, never in the whole-internet mixing rule.
 describe('a page that may open a new conversation', () => {
   const session = { id: 'start-session', kind: 'session' };
   it('parses with no settings, whatever else the manifest wrote on it', () => {
@@ -168,9 +166,8 @@ describe('a page that may open a new conversation', () => {
   });
 });
 
-// Pages read and change chats, and run programs (spec 2026-10-16). Two things are pinned: a line the parser
-// cannot vouch for is DROPPED (never widened — a typo in a scope must not read as "every chat"), and the
-// fingerprint moves exactly when what the person approved would change.
+// Reading chats and running programs: a line the parser cannot vouch for is DROPPED, never widened,
+// and the fingerprint moves exactly when what was approved would change.
 describe('a page that reads chats', () => {
   const chats = { id: 'chats', kind: 'chats' };
 

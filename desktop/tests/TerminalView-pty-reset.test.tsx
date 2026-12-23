@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
-// WHY its own file: it drives the REAL useIpc / usePtyRawBytes hooks through
-// window.claude.on, which TerminalView.test.tsx replaces with a file-wide vi.mock.
-//
-// On `pty:reset` the terminal clears and jumps to the bottom before the host's
-// full buffer is redrawn, and the reset listener exists before the output
-// listener so a backlog drains in order.
-import React from 'react';
+// Its own file: it drives the real useIpc hooks, which TerminalView.test.tsx mocks file-wide. On
+// `pty:reset` the terminal clears and jumps to the bottom before the redraw, and the reset listener is
+// registered before the output listener so a backlog drains in order.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 
@@ -49,7 +45,7 @@ vi.mock('../src/renderer/platform', () => ({
   isTouchDevice: vi.fn().mockReturnValue(false),
   isRemoteMode: vi.fn().mockReturnValue(false),
   getPlatform: vi.fn().mockReturnValue('browser'),
-  getCapabilities: vi.fn().mockReturnValue({ terminalTransport: 'text' }),
+  getCapabilities: vi.fn().mockReturnValue({}),
 }));
 vi.mock('../src/renderer/state/theme-context', () => ({ useTheme: () => ({ activeTheme: null, reducedEffects: false }) }));
 vi.mock('../src/renderer/hooks/terminal-registry', () => ({ registerTerminal: vi.fn(), unregisterTerminal: vi.fn(), notifyBufferReady: vi.fn() }));
@@ -75,7 +71,6 @@ beforeEach(() => {
     on: {
       ptyOutputForSession: (_sid: string, cb: (d: string) => void) => { registered.push('output'); onOutput = cb; return () => {}; },
       ptyResetForSession: (_sid: string, cb: () => void) => { registered.push('reset'); onReset = cb; return () => {}; },
-      ptyRawBytesForSession: () => () => {},
     },
     off: vi.fn(),
   };

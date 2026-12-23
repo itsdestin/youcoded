@@ -1,45 +1,25 @@
-// project-file-discovery — surface the DOCUMENTS that already exist on disk in a
-// project folder, so the Project View Artifacts tab shows a folder's real files
-// (plans, specs, data, notes) and not only the files Claude tracked during a
-// session. Merged with the tracked sidecar artifacts in the LIST_PROJECT handler.
-//
-// Deliberately bounded — see the caps below — so scanning a large or unexpected
-// root (e.g. the seeded "Home" folder) can't hang the UI:
-//   - SKIP_DIRS denylist + dot-dirs are never walked (node_modules, .git, …)
-//   - symlinks are never followed (loop-safe)
-//   - hard caps on files, directories visited, depth, AND wall-clock time
-//   - results cached briefly so the hero count + the tab don't double-scan, and
-//     rapid project re-switches are free.
+// Lists the files that already exist in a project folder (merged with tracked artifacts in LIST_PROJECT). Bounded on
+// every axis so a huge root cannot hang the UI; symlinks never followed.
 import fs from 'fs';
 import path from 'path';
 import { ArtifactRecord } from '../../shared/artifacts/types';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 
-// "All files" is the FULL-BROWSER view — every file type counts (source code,
-// configs, docs, images). It MUST be a superset of Artifacts (Claude-authored), so
-// we can't filter by extension here: a code file Claude wrote has to appear. We
-// only skip a handful of high-noise byproducts no one browses; the heavy lifting
-// is the directory-level skips (node_modules, .git, nested repos) above.
+// Every file type counts: this must be a superset of Claude-authored files.
 const NOISE_FILES = new Set(['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', '.ds_store', 'thumbs.db']);
 function isNoiseFile(name: string): boolean {
   const lower = name.toLowerCase();
   if (NOISE_FILES.has(lower)) return true;
-  // Abandoned import temp file. artifacts/import-file.ts copies to
-  // `.youcoded-import-<pid>-<ts>-<basename>.part` in the destination folder and
-  // renames over the target, so a killed or crashed import can strand one. The
-  // dot-prefix skip above only covers DIRECTORIES, so without this the debris
-  // renders as a real card in Project Files and counts toward the badge forever,
-  // with nothing to explain it.
+  // A crashed import can leave its temp file behind.
   if (lower.startsWith('.youcoded-import-') && lower.endsWith('.part')) return true;
   return lower.endsWith('.map') || lower.endsWith('.min.js') || lower.endsWith('.min.css');
 }
 
-// Directories never walked. Build/cache/dependency/system dirs that would be slow
-// and noisy. Any dot-directory (name starts with '.') is also skipped.
+// Never walked; neither are dot-directories.
 const SKIP_DIRS = new Set([
   'node_modules', 'dist', 'build', 'out', 'coverage', '.next', '.nuxt', '.cache',
   'venv', '__pycache__', 'target', 'bin', 'obj', 'vendor', 'Pods', '.terraform',
-  // System / OS dirs that show up when a broad root (Home) is a saved folder.
+  // Present when a broad root such as Home is saved.
   'AppData', 'Application Data', '$Recycle.Bin', 'System Volume Information',
 ]);
 
@@ -56,29 +36,19 @@ export interface DiscoveryResult {
 
 const cache = new Map<string, { ts: number; result: DiscoveryResult }>();
 
-// Drop a project's cached scan so the next LIST_PROJECT re-walks the folder
-// (called after an edit/create so a changed file shows up promptly).
 export function invalidateDiscoveryCache(projectRoot: string): void {
   cache.delete(canonicalize(projectRoot, null));
 }
 
-// Is `dir` itself a git repository? (A `.git` directory OR a `.git` file — git
-// worktrees and submodules use a file.) Used to stop the scan at NESTED repos.
+// A .git directory or file (worktrees, submodules).
 async function isGitRepo(dir: string): Promise<boolean> {
   try { await fs.promises.access(path.join(dir, '.git')); return true; }
   catch { return false; }
 }
 
 /**
- * The ONE shape of a discovered (on disk, never tracked) file record.
- *
- * WHY a builder and not a literal: three places make this record — the walk
- * below, projectAllFiles' union of tracked internals the walk missed
- * (projects-index.ts), and resolveArtifactPath for a file path tapped in chat
- * (read-service.ts). The drawer treats them as the same thing (id == canonical
- * relative path, content read by path), so a field added to one copy and not
- * the others would make one file behave differently depending on how it was
- * found. Pinned by tests/artifacts/resolve-artifact-path.test.ts.
+ * The ONE shape of a discovered (on disk, untracked) record, so a file behaves the same however it was found.
+ * Pinned by tests/artifacts/resolve-artifact-path.test.ts.
  */
 export function discoveredFileRecord(relPath: string, lastModified: string): ArtifactRecord {
   return {
@@ -125,18 +95,8 @@ export async function discoverProjectFiles(projectRoot: string): Promise<Discove
 
       if (e.isDirectory()) {
         if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
-        // Don't descend into NESTED git repos. A project's files are its OWN
-        // tree — not a recursive crawl through cloned sub-repos or git worktrees
-        // living inside it (the youcoded-dev workspace holds several full repo
-        // clones plus a worktree — that crawl is what made the count balloon to
-        // ~1209 and, because it hit the time budget at a different spot each run,
-        // disagree between the hero and the switcher). Stopping at the nested
-        // .git keeps the scan bounded and deterministic FOR TYPICAL PROJECTS —
-        // note the wall-clock budget can still truncate a huge non-repo tree at
-        // a different spot per run, so determinism is only guaranteed when
-        // `truncated` is false (the UI surfaces a truncation note). The root is
-        // always walked (we start at it directly), so a project that is itself
-        // a repo still lists its files.
+        // Nested repos are their own trees; crawling them makes counts huge and unstable. The root is always walked. A
+        // truncated scan can still differ run to run.
         if (await isGitRepo(full)) continue;
         await walk(full, depth + 1);
       } else if (e.isFile()) {

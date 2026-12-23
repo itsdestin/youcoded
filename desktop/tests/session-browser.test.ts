@@ -8,19 +8,11 @@ import { nativeStoreSlug } from '../src/main/slug-encoding';
 // needs none of the reset-and-reimport the listPastSessions cases use.
 import { readSessionTranscriptMetaCached, __clearTranscriptMetaCacheForTests } from '../src/main/session-browser';
 
-// Task 7 (store union): session-browser reads the Conversation Store via a
-// dynamic import of './conversations/service' inside listPastSessions. The real
-// service singleton is only non-null after startConversationStore() runs (which
-// drags in the whole sync-spaces graph). We mock the service module to a thin
-// facade whose getConversationStore() reads a mutable holder — each store test
-// drops a REAL createConversationStore(tempRoot) into the holder, exercising the
-// genuine store read path without booting sync-spaces. resetModules re-applies
-// vi.mock automatically, so the harness's per-call reset still works.
+// session-browser imports the Conversation Store dynamically; the real service needs all of sync-spaces,
+// so it is mocked to a facade over a holder, and each store test drops a REAL store into it.
 const storeHolder = vi.hoisted(() => ({ current: null as any }));
-// Saved folders the mocked buildLocalProjectResolver resolves against. Empty by
-// default → resolution is originalPath-only (the pre-fix behavior most tests
-// assume). A cross-OS test drops THIS device's folder in to exercise the
-// name/basename fallback that fixes cross-device resume.
+// Saved folders for the mocked resolver. Empty by default (originalPath only); a cross-OS test adds this
+// device's folder for the name/basename fallback.
 const savedHolder = vi.hoisted(() => ({ current: [] as Array<{ path: string }> }));
 vi.mock('../src/main/conversations/service', async () => {
   // Reuse the REAL resolver so the mock can't drift from production behavior;
@@ -238,11 +230,8 @@ describe('listPastSessions — existing gates still hold', () => {
   });
 });
 
-// A Claude Code conversation has no provider binding to resolve, so the ONLY
-// place its model is recorded is `message.model` on each assistant line in the
-// transcript. Reading it here is what puts a model on a CC card in the Resume
-// Browser; without it the chip is native-only. The read piggybacks on the tail
-// chunk that was already being scanned for the last timestamp.
+// A Claude Code conversation's model is recorded only as `message.model` on assistant lines; it is read
+// from the tail chunk already scanned for the timestamp.
 describe('listPastSessions — last model used (Claude Code)', () => {
   it('derives lastUsedModel from the last assistant message', async () => {
     writeTranscript('C--proj-alpha', SID_A, { model: 'claude-sonnet-4-5-20250929' });
@@ -281,10 +270,8 @@ describe('listPastSessions — last model used (Claude Code)', () => {
   });
 
   it('skips CC\'s <synthetic> placeholder and reports the real model behind it', async () => {
-    // Regression (2026-08-26): Claude Code stamps `"model": "<synthetic>"` on
-    // assistant lines IT composed — "You've hit your session limit", "You're
-    // out of usage credits", "Please run /login · API Error: 401". Those land
-    // LAST, so the card labelled a 308-turn Opus conversation `<synthetic>`.
+    // Claude Code stamps `"model": "<synthetic>"` on lines IT composed (limit and API errors), which land
+    // last.
     writeTranscript('C--proj-alpha', SID_A, {
       model: 'claude-opus-5',
       trailing: [
@@ -385,13 +372,8 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
   const absentProject = () => path.join(tmpHome, 'not-on-this-device', 'remote-proj');
 
   it('a record poisoned with <synthetic> does not override the transcript scan', async () => {
-    // The bug the FIRST placeholder fix missed. The store overlay assigns
-    // rec.lastUsedModel over the freshly-scanned transcript value
-    // (session-browser.ts, `if (rec.lastUsedModel)`), so a record written
-    // before the writer was guarded defeated the transcript-side fix entirely
-    // — and 3 of Destin's 1,855 real records were in exactly that state,
-    // including the card that started this whole investigation. The read-side
-    // filter in store-core's sanitizeModelRef is what heals them.
+    // The store overlay overrides the transcript's lastUsedModel, so old records holding a placeholder are
+    // healed by the read-side filter (store-core sanitizeModelRef).
     const store = seedStore();
     writeTranscript('C--proj-alpha', SID_A, { model: 'claude-opus-5' });
     await store.upsert({
@@ -538,12 +520,8 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
 
   it('never resurfaces a LIVE session from the store (double-attach hazard)', async () => {
     const store = seedStore();
-    // A live session gains a store record within seconds of starting (live
-    // intake upserts on transcript events). The union must honor the same
-    // activeSessionIds exclusion the legacy scan applies — otherwise the
-    // running session shows up as a resumable store-only row, and resuming it
-    // spawns a second `claude --resume` against the transcript the live
-    // session is appending to.
+    // A live session has a store record within seconds; the union must apply the same activeSessionIds
+    // exclusion, or resuming the row spawns a second `claude --resume` on the live transcript.
     await store.upsert({
       id: SID_A,
       provider: 'claude',
@@ -583,10 +561,8 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
 
   it('resolves a CROSS-OS store-only record by saved-folder basename', async () => {
     const store = seedStore();
-    // THIS device's copy of the project. Its basename ('youcoded-dev') matches
-    // the record's projectName; the record's originalPath is the OTHER device's
-    // path (a Linux /home/... on the real machine), modeled here as an absolute
-    // path that does not exist locally.
+    // THIS device's copy of the project (basename matches projectName); the record's originalPath is the
+    // other device's, absent here.
     const localProj = path.join(tmpHome, 'youcoded-dev');
     fs.mkdirSync(localProj, { recursive: true });
     savedHolder.current = [{ path: localProj }];
@@ -603,11 +579,8 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
     const sessions = await listSessions();
     expect(sessions).toHaveLength(1);
     const row = sessions[0];
-    // Before the fix, the foreign originalPath resolved to null → the row was
-    // (wrongly) missingProject and, if launched, resume ran in the foreign cwd →
-    // blank spawn + exit. Now it resolves to THIS device's folder: an accurate
-    // 'not synced yet' row (transcript not materialized in this test) carrying a
-    // LOCAL cwd, never the foreign path.
+    // The row resolves to THIS device's folder (not synced yet), never the foreign path, or resume spawns
+    // blank and exits.
     expect(row.missingProject).toBeUndefined();
     expect(row.notSyncedYet).toBe(true);
     expect(row.projectPath).toBe(localProj);
@@ -619,10 +592,7 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
       firstUserText: 'derived name beats the placeholder',
       lastTimestamp: '2026-06-01T10:05:00Z',
     });
-    // Older clients synced literal 'Untitled' topic content; a record seeded
-    // fresh through upsert carries it verbatim (only the merge-override path
-    // rejects the placeholder, not first-write). The union must not let it
-    // clobber a real derived name.
+    // A synced literal 'Untitled' seeded through upsert must not clobber a real derived name.
     await store.upsert({
       id: SID_A,
       provider: 'claude',
@@ -907,10 +877,8 @@ describe('readSessionTranscriptMetaCached', () => {
   });
 });
 
-// A project folder whose name the quick first-line match can't resolve (a real
-// one: "PAF 574 - Diversity, Ethics, & Public Change") sent every Resume open
-// into reading every transcript in that folder in full. The answer is now kept
-// until the folder gains or loses a transcript.
+// A folder name the first-line match can't resolve would force a full read on every open, so the answer
+// is kept until the folder's transcripts change.
 describe('listPastSessions — slug folder resolution is remembered', () => {
   it('reads an unmatchable folder in full once, not on every open, and again once it changes', async () => {
     const slug = '-odd-folder';
@@ -941,5 +909,38 @@ describe('listPastSessions — slug folder resolution is remembered', () => {
     await mod.listPastSessions();
     expect(fullReads()).toBeGreaterThan(afterFirst);
     readFile.mockRestore();
+  });
+});
+
+describe('listPastSessions Antigravity rows', () => {
+  it('lists two Antigravity chats from our own lane, newest first, tagged antigravity, and leaves an open one out', async () => {
+    vi.resetModules();
+    const mod = await import('../src/main/session-browser');
+    const entry = (sessionId: string, mtimeMs: number, title?: string) => ({
+      v: 1 as const, provider: 'antigravity' as const, sessionId, acpSessionId: 'S', cwd: '/work/proj', createdAt: 1, ...(title ? { title } : {}),
+      mtimeMs, sizeBytes: 10, path: path.join(tmpHome, '.youcoded', 'antigravity-sessions', 'slug', `${sessionId}.jsonl`),
+    });
+    const rows = await mod.listPastSessions(new Set(['open-one']), [], undefined, [entry('old', 1000, 'Old chat'), entry('new', 2000), entry('open-one', 3000)]);
+    const agy = rows.filter((r) => r.provider === 'antigravity');
+    expect(agy.map((r) => r.sessionId)).toEqual(['new', 'old']);
+    expect(agy.map((r) => r.name)).toEqual(['Untitled', 'Old chat']);
+    expect(agy[0]).toMatchObject({ projectPath: '/work/proj', projectSlug: 'slug' });
+  });
+
+  it('shows no row for a chat that lives on another computer, and keeps the one whose file is here', async () => {
+    const store = createConversationStore(path.join(tmpHome, 'Conversations'));
+    storeHolder.current = store;
+    const cwd = path.join(tmpHome, 'proj'); fs.mkdirSync(cwd);
+    for (const [id, provider] of [['agy-elsewhere', 'antigravity'], ['agy-here', 'antigravity'], ['native-elsewhere', 'native']] as const) {
+      await store.upsert({ id, provider, projectName: 'proj', originalPath: cwd, lastActive: '2026-12-01T00:00:00.000Z', device: 'd', transcriptRef: `${provider}/transcripts/proj/${id}.jsonl` });
+    }
+    await store.setTitle('antigravity', 'agy-here', 'Kept name');
+    const lane = path.join(tmpHome, '.youcoded', 'antigravity-sessions', nativeStoreSlug(cwd));
+    fs.mkdirSync(lane, { recursive: true });
+    fs.writeFileSync(path.join(lane, 'agy-here.jsonl'), '{}\n');
+    // WHY no list of local Antigravity chats here: Project View asks without one, so the file itself must decide.
+    const rows = await listSessions();
+    expect(rows.map((r) => r.sessionId).sort()).toEqual(['agy-here', 'native-elsewhere']);
+    expect(rows.find((r) => r.sessionId === 'agy-here')?.name).toBe('Kept name');
   });
 });

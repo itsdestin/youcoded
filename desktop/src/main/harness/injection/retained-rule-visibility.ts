@@ -1,10 +1,9 @@
 import type { ModelMessage } from 'ai';
 import { isAppGenerated } from '../compaction';
 
-/** WHY: a session-lifetime ID cannot vouch for guidance discarded by clear or
- * summary. Inspect only at history replacement boundaries, never per token.
- * Literal source labels are accepted only on app-authored, complete rule blocks;
- * a human quotation or a summary mentioning a rule does not mean it is loaded. */
+/** Guidance can be discarded by clear or summary, so a loaded-ID set cannot vouch
+* for it. Check only at history replacement. Only app-authored complete rule blocks
+* count, never a quotation or summary. */
 export function retainedRuleMessages(history: readonly ModelMessage[]): Set<string> {
   const messages = new Set<string>();
   for (const message of history) {

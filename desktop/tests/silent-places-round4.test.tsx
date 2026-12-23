@@ -7,8 +7,7 @@ import { useDefaultsSaver } from '../src/renderer/hooks/useDefaultsSaver';
 import { useSessionMeta } from '../src/renderer/hooks/useSessionMeta';
 import { useTagRegistry, __resetTagRegistryForTests } from '../src/renderer/hooks/useTagRegistry';
 
-// Card #134 round 4: each new "Couldn't …" notice has a real-failure test and a no-false-alarm test.
-// No sleeps: every test awaits the promise the code under test returns, or waits on the toast itself.
+// Each "Couldn't …" notice has a real-failure and a no-false-alarm test. No sleeps.
 const toasts = () => { const got: string[] = []; const on = (e: Event) => got.push((e as CustomEvent).detail.message); window.addEventListener(APP_NOTICE_EVENT, on); return { got, off: () => window.removeEventListener(APP_NOTICE_EVENT, on) }; };
 let t: ReturnType<typeof toasts>;
 beforeEach(() => { t = toasts(); vi.spyOn(console, 'warn').mockImplementation(() => {}); });
@@ -174,7 +173,7 @@ describe('review: newest-wins session meta', () => {
   });
 });
 
-// Round 4 second review: a refused save rolls back to what the server last CONFIRMED, not to the previous unconfirmed screen value.
+// A refused save rolls back to what the server last CONFIRMED, not the previous unconfirmed screen value.
 describe('session meta rolls back to the last confirmed value', () => {
   const open = async (api: Record<string, unknown>) => {
     (window as any).claude = { session: { getMeta: vi.fn().mockResolvedValue({ tags: [], note: '', flags: {}, supported: true }), ...api }, on: {} };

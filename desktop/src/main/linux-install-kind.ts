@@ -1,16 +1,6 @@
-// How this Linux copy of YouCoded was installed — the question the updater has
-// to answer before it downloads anything.
-//
-// WHY this exists: the update picker used to hand every Linux install the
-// AppImage. On a pacman/deb/rpm install that is a ~180 MB download that cannot
-// update anything: the AppImage self-replace path looks for the running
-// AppImage ($APPIMAGE), finds none, and quietly opens the download page
-// instead. Reported 2026-09-20 on an Arch install of `youcoded 1.3.0_beta.80-1`.
-//
-// electron-builder installs the native packages to /opt/YouCoded, so the
-// package manager that OWNS process.execPath is the honest answer — better than
-// reading /etc/os-release, which says what the distro is, not how this copy got
-// here (an AppImage on Arch, or a .deb installed on a distro with rpm present).
+// How this Linux copy was installed, so the updater downloads something that can apply.
+// Asks which package manager OWNS process.execPath: /etc/os-release names the distro,
+// not how this copy got here.
 import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 
@@ -44,12 +34,8 @@ export interface RunResult { status: number | null; stdout: string }
 const asResult = (r: RunResult | number | null): RunResult =>
   r !== null && typeof r === 'object' ? r : { status: r, stdout: '' };
 
-/** WHY (card #186): `pacman -Qo` used to be judged by exit code alone, so the official `youcoded`
- *  package and the AUR-style `youcoded-bin` looked identical. Updating the second with the
- *  official .pacman fails (youcoded-bin declares conflicts=('youcoded')). The name is what tells
- *  them apart. `-q` makes pacman print ONLY the package name — nothing to parse, and no
- *  translated "is owned by" sentence to trip over on a non-English system. If the name cannot be
- *  read we keep the old answer ('pacman') rather than lock a working install out of updating. */
+/** The name separates `youcoded` from `youcoded-bin` (AUR), which the official .pacman cannot
+ *  update. `-q` prints only the name, so no translated text to parse. Unreadable → 'pacman'. */
 function classify(kind: LinuxInstallKind, out: RunResult): LinuxInstallKind {
   if (kind !== 'pacman') return kind;
   const name = out.stdout.trim().split(/\r?\n/)[0]?.trim().split(/\s+/)[0] ?? '';
@@ -57,9 +43,7 @@ function classify(kind: LinuxInstallKind, out: RunResult): LinuxInstallKind {
 }
 
 function defaultRun(cmd: string, args: string[]): RunResult | null {
-  // A missing package manager throws ENOENT into `error`, not a status — both
-  // read as "not the owner". Two seconds is far beyond a local database query,
-  // and the timeout keeps a wedged tool from hanging the update check.
+  // A missing package manager reports `error`, not a status; both mean "not the owner".
   const res = spawnSync(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000, encoding: 'utf8' });
   if (res.error) return null;
   return { status: res.status, stdout: res.stdout ?? '' };
@@ -70,8 +54,7 @@ export function detectLinuxInstallKind(deps: LinuxInstallKindDeps = {}): LinuxIn
   if (platform !== 'linux') return 'unknown';
 
   const exists = deps.exists ?? ((p: string) => fs.existsSync(p));
-  // $APPIMAGE is set by the AppImage runtime and points at the image itself.
-  // It is the only case that can update in place, so it is checked first.
+  // Checked first: the only case that can update in place.
   const appImage = deps.envAppImage ?? process.env.APPIMAGE;
   if (appImage && exists(appImage)) return 'appimage';
 
@@ -84,11 +67,8 @@ export function detectLinuxInstallKind(deps: LinuxInstallKindDeps = {}): LinuxIn
   return 'unknown';
 }
 
-// WHY an async twin (2026-09-26): the first question used to run on the main
-// thread as up to three blocking spawnSync calls — measured ~170 ms of app-wide
-// freeze on every launch (pacman here), and up to 2 s per manager on a machine
-// where one is slow. The update check now awaits primeLinuxInstallKind() before
-// it reads the answer, so the blocking path below is only a fallback.
+// Async so detection does not freeze the main process (spawnSync: ~170 ms, up to 2 s per
+// manager). The update check awaits primeLinuxInstallKind(); the sync path is a fallback.
 function defaultRunAsync(cmd: string, args: string[]): Promise<RunResult | null> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
@@ -96,8 +76,7 @@ function defaultRunAsync(cmd: string, args: string[]): Promise<RunResult | null>
     let stdout = '';
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', (d: string) => { if (stdout.length < 4096) stdout += d; });
-    // Same 2 s budget as defaultRun; a killed child exits with a null status,
-    // which reads as "not the owner" exactly like spawnSync's timeout did.
+    // Same 2 s budget as defaultRun; a killed child's null status means "not the owner".
     const timer = setTimeout(() => child.kill(), 2000);
     child.on('error', () => { clearTimeout(timer); resolve(null); });
     // 'close' (not 'exit'): stdout is fully read by then.
@@ -135,8 +114,7 @@ export function primeLinuxInstallKind(): Promise<LinuxInstallKind> {
   return priming;
 }
 
-/** The process-wide answer. Cached: it cannot change while the app runs, and
- *  the update check asks on every poll. */
+/** Cached: cannot change while the app runs. */
 export function linuxInstallKind(): LinuxInstallKind {
   cached ??= detectLinuxInstallKind();
   return cached;

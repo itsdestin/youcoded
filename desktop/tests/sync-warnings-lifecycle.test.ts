@@ -3,11 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 
-// Fake sync-spaces "this device" evidence for the getSyncStatus() tests below.
-// vi.mock factories are hoisted above imports, so the mutable state they close
-// over must go through vi.hoisted. Real service.ts pulls in the sync engine,
-// chokidar, and electron (see sync-service.ts's comment on the same point) —
-// far too heavy for a unit test that only needs to control two return values.
+// Stand-in for the sync-spaces service (the real one pulls in the engine and electron).
+// vi.hoisted because vi.mock factories are hoisted above imports.
 const svcMock = vi.hoisted(() => ({
   selfLastSyncMs: null as number | null,
   syncing: false,
@@ -16,6 +13,7 @@ const svcMock = vi.hoisted(() => ({
 vi.mock('../src/main/sync-spaces/service', () => ({
   getSelfLastSyncEpochMs: () => svcMock.selfLastSyncMs,
   isSyncSpacesSyncing: () => svcMock.syncing,
+  spacesBackupCopyingTargets: () => [] as string[],
   getLastSyncByDevice: () => svcMock.lastSyncByDevice,
 }));
 
@@ -31,17 +29,8 @@ import {
 } from '../src/main/sync-state';
 import type { SyncWarning } from '../src/main/sync-state';
 
-// A throwaway home for this suite. The old header claimed HOME was redirected
-// "before the module is imported" — it never was: nothing assigned HOME, and a
-// static import is hoisted above any assignment anyway. So every assertion here
-// ran against the developer's REAL ~/.claude/.sync-warnings.json, which
-// writeWarnings([]) deletes.
-//
-// That is what made 'clearWarningsByCode removes only matching code' flaky
-// (ROADMAP :130): SyncService.runHealthCheck() writes an OFFLINE warning to
-// that exact file when a YouCoded instance launches, and this suite asserts no
-// OFFLINE warning survives. It was never module-load ORDER — no other suite
-// writes warnings — it was a second process sharing one real file.
+// A throwaway home: writeWarnings([]) would otherwise delete the developer's real
+// ~/.claude/.sync-warnings.json, and a running app writes to it.
 const tmpHome = path.join(os.tmpdir(), `sync-warnings-test-${Date.now()}`);
 const claudeDir = path.join(tmpHome, '.claude');
 const warningsPath = path.join(claudeDir, '.sync-warnings.json');
@@ -155,43 +144,8 @@ describe('dismissWarning', () => {
   });
 });
 
-describe('cleanupStaleBackendErrorFiles', () => {
-  it('removes leftover .sync-error-* files', async () => {
-    // Uses the same throwaway home as the rest of the file. This previously
-    // wrote .sync-error-* files into the developer's REAL ~/.claude/
-    // toolkit-state/ — harmless in effect, but it is a live app's directory.
-    const toolkitStateDir = path.join(tmpHome, '.claude', 'toolkit-state');
-    fs.mkdirSync(toolkitStateDir, { recursive: true });
-
-    const staleA = path.join(toolkitStateDir, '.sync-error-drive-test-stale-a');
-    const staleB = path.join(toolkitStateDir, '.sync-error-github-test-stale-b');
-    fs.writeFileSync(staleA, 'old error');
-    fs.writeFileSync(staleB, 'another old error');
-    expect(fs.existsSync(staleA)).toBe(true);
-    expect(fs.existsSync(staleB)).toBe(true);
-
-    // Call the migration helper directly rather than invoking start(), which
-    // would also kick off a network pull and timeout the test.
-    const { SyncService } = await import('../src/main/sync-service');
-    const svc = new SyncService(tmpHome);
-    try {
-      svc.cleanupStaleBackendErrorFiles();
-      expect(fs.existsSync(staleA)).toBe(false);
-      expect(fs.existsSync(staleB)).toBe(false);
-    } finally {
-      try { fs.unlinkSync(staleA); } catch {}
-      try { fs.unlinkSync(staleB); } catch {}
-    }
-  });
-});
-
-// getSyncStatus() is the SyncPanel's on-mount snapshot read (the OTHER path
-// besides buildStatusData()'s 10s status:data push — Task 7 only rewired the
-// latter). Without this fix, a GitHub-era install (no legacy .sync-marker)
-// shows the wrong self "last seen" on every panel open until the first push
-// overwrites it ~10s later (2026-07-30 spec §4 gap). svcMock stands in for
-// the real sync-spaces service (see the vi.mock above) so these tests don't
-// need to boot the real engine/chokidar/electron just to control two values.
+// getSyncStatus() is the SyncPanel's on-mount snapshot: it must report self recency
+// without a legacy .sync-marker.
 describe('getSyncStatus — self recency and sync-in-progress', () => {
   const toolkitStateDir = path.join(tmpHome, '.claude', 'toolkit-state');
   const markerPath = path.join(toolkitStateDir, '.sync-marker');
@@ -239,10 +193,7 @@ describe('getSyncStatus — self recency and sync-in-progress', () => {
   });
 
   it('syncInProgress ORs the legacy lock directory in, rather than being overwritten by it', async () => {
-    // sync-spaces reports NOT syncing but the legacy lock dir exists (an
-    // extra-backups push in flight). A common wrong fix is
-    // `syncInProgress: isSyncSpacesSyncing()` — assigning instead of ORing —
-    // which drops the legacy signal and would return false here.
+    // The legacy lock dir alone must count: syncInProgress ORs both signals.
     svcMock.syncing = false;
     fs.mkdirSync(lockDir, { recursive: true });
 

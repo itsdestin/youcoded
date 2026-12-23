@@ -1,5 +1,4 @@
-// The pin that marks a session pinned to the top of its lists — Priority's face since
-// pick-menus-2#PM2-3. One glyph, so the sessions menu, Resume and Tags & note agree.
+// The one pin glyph for pinned (Priority) sessions.
 export function PinIcon({ className = '', filled = false }: { className?: string; filled?: boolean }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={2}

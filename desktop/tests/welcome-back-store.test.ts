@@ -1,7 +1,5 @@
-// Design: docs/archive/specs/2026-09-24-welcome-back-design.md §1, §6.
-// An in-memory fake fs (never real disk) lets these assert on the exact
-// write sequence — including that every write really does go through a
-// temp file + rename, not a direct overwrite.
+// Welcome back store on an in-memory fs, asserting the write sequence (every write is temp
+// file + rename).
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createWelcomeBackStore, type WelcomeBackFs } from '../src/main/welcome-back-store';
 
@@ -101,6 +99,14 @@ describe('createWelcomeBackStore', () => {
     expect(store.offerIds()).toEqual(['good-1']);
   });
 
+  it('keeps an Antigravity chat on the list to offer, as it keeps Claude Code and built-in ones', async () => {
+    const seeded = { version: 1, open: { 'desktop-1': { conversationId: 'agy-1', provider: 'antigravity' } }, offer: [{ conversationId: 'agy-2', provider: 'antigravity' }] };
+    const { fs } = createFakeFs(JSON.stringify(seeded));
+    const store = createWelcomeBackStore(FILE, fs);
+    await store.ready;
+    expect(store.offerIds()).toEqual(['agy-2']);
+  });
+
   describe('track / remap / untrack', () => {
     let fake: ReturnType<typeof createFakeFs>;
     let store: ReturnType<typeof createWelcomeBackStore>;
@@ -148,12 +154,7 @@ describe('createWelcomeBackStore', () => {
   });
 
   describe('mutations made before ready resolves', () => {
-    // Every call below happens synchronously right after construction — the
-    // fake's readFile has not yet had a microtask turn to resolve, so these
-    // land while the load is still in flight. Review finding 1: the old
-    // implementation replaced `state` wholesale when the load landed, so a
-    // pre-ready mutation was silently lost (or a stale loaded value came back
-    // to life). These assert the result only AFTER awaiting ready.
+    // Mutations made while the load is in flight must survive it: assert only after `ready`.
 
     it('a pre-ready track is not lost when the load lands', async () => {
       const { fs, parsedNow } = createFakeFs();

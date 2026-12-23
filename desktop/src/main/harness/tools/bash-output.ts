@@ -1,8 +1,6 @@
-// BashOutput (G-1, spec §4.2): what a background command printed since the
-// last BashOutput for it — or, with no id, the list of this conversation's
-// background commands. Never asks (permissionSubject undefined + always-allowed
-// in permission-types.ts); the per-turn cap and the doom-loop exemption live
-// in harness-session.ts, since polling is the one call that is SUPPOSED to repeat.
+// BashOutput: what a background command printed since the last read, or with no id
+// the list of them. Never asks; the per-turn cap and doom-loop exemption live in
+// harness-session.ts, since polling is supposed to repeat.
 import { z } from 'zod';
 import { defineTool } from './registry';
 import { stateText, restoredStateText, shellListLines } from '../shell-registry';
@@ -24,16 +22,15 @@ export const BashOutputTool = defineTool({
   shortDescription: 'Read new output from a background command, or list them.',
   inputSchema: z.object({
     shell_id: z.string().optional().describe('A shell id from Bash (sh-…). Omit to list every background command in this conversation.'),
-  }).strict(), // .strict(): an unknown parameter is an error the model can fix (ledger D-2)
+  }).strict(), // .strict(): an unknown parameter is an error the model can fix
   moreHint: 'the earlier lines are in the log file named in the result — Read it',
   permissionSubject: () => undefined,
   async execute(args, ctx) {
     const reg = ctx.shells;
-    // WHY (card #220): right after a chat reopens the saved list may still be loading; wait for it.
+    // Right after a chat reopens the saved list may still be loading.
     await reg?.restoreReady;
     if (!args.shell_id) {
-      // WHY restored ones too (card #220): commands from before an app restart are
-      // still this conversation's commands; leaving them out told the model "none".
+      // Include commands from before an app restart, or the model is told "none".
       const lines = shellListLines(reg);
       if (lines.length === 0) return { text: 'No background commands in this conversation.' };
       return { text: lines.join('\n') };
@@ -45,8 +42,7 @@ export const BashOutputTool = defineTool({
     const read = reg ? await reg.read(args.shell_id) : undefined;
     const old = !read ? reg?.getRestored(args.shell_id) : undefined;
     if (old) {
-      // From before an app restart: its output no longer streams, so give what was
-      // saved (last lines) and the log file, and say plainly that this is a record.
+      // From before a restart: give the saved tail and log, and say it is a record.
       const tail = old.tail?.trim() || '(no output was saved)';
       return {
         text: `${old.shellId} · ${restoredStateText(old)}\nThis command started before the app was restarted, so new output no longer reaches you. Last saved lines:\n${tail}${old.logPath ? `\nFull log: ${old.logPath}` : ''}`,
@@ -65,10 +61,8 @@ export const BashOutputTool = defineTool({
     const all = text.replace(/\n$/, '').split('\n');
     const shown = all.slice(-BASH_OUTPUT_MAX_LINES);
     const body = `${run.shellId} · ${state}\n${shown.join('\n')}`;
-    // `truncated` means the registry itself capped the read (the log grew by
-    // more than READ_MAX_BYTES since the last look), so `all.length` is NOT the
-    // true total — report it as unknown ("at least N"), never as a count we did
-    // not measure. The hint names the log, which holds everything, either way.
+    // Truncated means the registry capped the read, so the total is unknown; the
+    // hint names the log, which has everything.
     if (truncated) {
       return { text: body, bounds: { shown: shown.length, total: null, unit: 'lines' as const, moreHint: `more than this arrived since your last look — the full output is in the log: ${run.logPath}` } };
     }

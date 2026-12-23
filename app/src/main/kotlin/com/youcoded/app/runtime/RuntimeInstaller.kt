@@ -10,29 +10,14 @@ import java.util.zip.GZIPInputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 
 /**
- * Lays out the bundled programs and the backend under the app's files folder, once per app version.
- *
- * WHY (2026-10-14, Android clean rebuild): Android only lets an app execute files it unpacked into its
- * native-library folder (the jniLibs built by app/runtime/build-runtime.sh, named lib<name>.so). Every
- * program's interpreter and library path were rewritten at build time to point into
- * files/usr/lib, so this fills files/usr with symlinks into the native-library folder under the names the
- * programs expect (node, bash, libssl.so.3, ld-musl-aarch64.so.1 …). The native-library folder's path
- * changes on every app update, so the links are rebuilt whenever it or the app version changes.
- *
- * Layout (files = context.filesDir):
- *   usr/bin/<name>             → <nativeLibraryDir>/lib<name>.so   (on PATH)
- *   usr/lib/<soname>           → <nativeLibraryDir>/lib_<x>.so     (the programs' RUNPATH)
- *   usr/libexec/git-core/…     → git's helpers
- *   usr/share/{terminfo,git-core}, usr/etc/ssl/certs/ca-certificates.crt, usr/etc/resolv.conf
- *   backend/                    the desktop backend (dist/, node_modules/, hook-scripts/…)
- *   home/                       HOME (Claude Code's ~/.claude, conversations, projects)
- *   userdata/                   the backend's Electron-style userData
+ * Lays out programs and backend once per app version. Executables live in the native-library folder,
+ * whose path changes on update, so files/usr is rebuilt as symlinks:
+ *   usr/bin, usr/lib, usr/libexec/git-core, usr/share, usr/etc
+ *   backend/ (dist, node_modules, hook-scripts)  home/ (HOME)  userdata/
  */
 class RuntimeInstaller(private val context: Context) {
-    // WHY canonical (2026-10-15): Android names this folder twice (/data/user/0/<pkg> and /data/data/<pkg>, one
-    // a link to the other). Programs see the kernel's name (/data/data, what Claude Code records in file paths and
-    // project slugs); filesDir gives the other. Two spellings of one folder made the backend call files inside
-    // the home folder "outside the project". Every path we hand out uses the resolved one.
+    // Android names this folder two ways; hand out only the canonical one, or files in home look
+    // "outside the project".
     val files: File = context.filesDir.canonicalFile
     val usr = File(files, "usr")
     val bin = File(usr, "bin")
@@ -81,9 +66,7 @@ class RuntimeInstaller(private val context: Context) {
         progress("Unpacking tools…")
         File(etc, "ssl/certs").mkdirs()
         copyAsset("runtime/ca-certificates.crt", File(etc, "ssl/certs/ca-certificates.crt"))
-        // WHY (2026-11-09 final review): unpacking used to add to whatever an older version left here. After an
-        // update that changed the ICU version there were two icu/<version> folders, none was chosen, and the
-        // assistant crashed at startup again. Everything in share comes from share.tgz, so start it empty.
+        // Start share/ empty: two icu versions left by an update crash the backend.
         clearDir(File(usr, "share"))
         untarGz(context.assets.open("runtime/share.tgz"), File(usr, "share"))
 
@@ -158,12 +141,8 @@ class RuntimeInstaller(private val context: Context) {
     }
 
     /**
-     * Unpack backend.tgz into [staging]. WHY (2026-11-01 phone test: "Unpacking…" took ~11 s after every update): ~15,400 of
-     * its ~17,000 files are third-party code (node_modules + legal) that only changes with the dependencies. The archive
-     * starts with ./.deps-stamp, a fingerprint of that part, and ends with it (build-backend.sh). When the fingerprint matches
-     * the copy already on the phone, that copy is moved over as it is and reading stops at the first dependency entry, so an
-     * ordinary update writes only the app's own files. Anything else (first install, changed dependencies, a missing or
-     * damaged copy) unpacks everything, as before. Moves are renames inside files/, so they are instant.
+     * Unpacks backend.tgz. When ./.deps-stamp matches the installed copy, move its dependencies over and
+     * stop at the first dependency entry (build-backend.sh orders the archive).
      */
     private fun installBackend(staging: File, progress: (String) -> Unit) {
         staging.deleteRecursively()
@@ -231,12 +210,7 @@ class RuntimeInstaller(private val context: Context) {
     }
 
     companion object {
-        /**
-         * The icu/<version> folder to point Node at: the highest version that really holds a data file.
-         * WHY (2026-11-09 final review): this used to demand exactly one folder and set nothing otherwise, so a
-         * leftover folder from an older version brought the startup crash back. install() now clears leftovers;
-         * this is the second guard, and it also ignores an empty folder.
-         */
+        /** The highest icu/<version> that holds a data file; leftovers and empty folders must not break startup. */
         fun newestIcuDir(icu: File): File? =
             icu.listFiles { f -> f.isDirectory && f.listFiles { d -> d.name.startsWith("icudt") && d.name.endsWith(".dat") }?.isNotEmpty() == true }
                 ?.maxWithOrNull(compareBy<File>({ versionKey(it.name).getOrElse(0) { 0 } }, { versionKey(it.name).getOrElse(1) { 0 } }, { versionKey(it.name).getOrElse(2) { 0 } }, { it.name }))

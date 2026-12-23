@@ -178,9 +178,8 @@ describe('lastSyncedLabel', () => {
   });
 });
 
-// ---- deriveSyncBoxState (honest-state-machine fix, 2026-07-22) -------------
-// Green is EVIDENCE-GATED. The old inline ladder's bare `else` landed a device
-// that had never pushed or pulled on green "All synced" (beta.8 macOS VM bug).
+// ---- deriveSyncBoxState -------------
+// Green is evidence-gated: a device that never pushed or pulled is not "All synced".
 
 describe('deriveSyncBoxState', () => {
   const spaces = (over: Partial<SyncStatusData['spaces'][number]>[] = []) => ([
@@ -201,8 +200,7 @@ describe('deriveSyncBoxState', () => {
     expect(deriveSyncBoxState({ ...base, hasError: true, spaces: spaces([{ remote: null, lastSyncAt: null }]) })).toBe('error');
   });
 
-  // "Try again" sets syncing while the old error is still unresolved; letting
-  // the error win hid the retry entirely (2026-09-16).
+  // A retry in flight must win over the error it is retrying, or the retry is invisible.
   it('a retry in flight shows syncing, not the error it is retrying', () => {
     expect(deriveSyncBoxState({ ...base, hasError: true, syncing: true, spaces: spaces() })).toBe('syncing');
   });

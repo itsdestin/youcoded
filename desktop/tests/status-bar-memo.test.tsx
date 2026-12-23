@@ -1,18 +1,7 @@
 // @vitest-environment jsdom
-// The status bar and the header do not redraw when something unrelated in
-// the shell changes (2026-09-16 audit W21).
-//
-// App used to build the bar's statusData object and every handler inline in
-// JSX, so any of the shell's ~60 state changes — a toast, a popup — re-rendered
-// both bars whether or not anything they show had changed. The projection is
-// now memoised (hooks/useStatusBarProps.ts), the handlers are callbacks, and
-// both components are React.memo. Renders are counted from INSIDE each bar —
-// a hook it calls on every render is wrapped to count — because a Profiler
-// around a memo'd child fires whenever the parent re-creates the element,
-// bail-out or not. Driven through the parent's REAL state changes, as
-// root-selectors-skip-token-rerenders does: an unrelated tick → 0 renders; a
-// status push that changes the session's context → the status bar renders,
-// the header does not.
+// The status bar and header do not redraw when something unrelated in the shell changes.
+// Renders are counted from a hook inside each bar: a Profiler around a memo'd child fires
+// even when it bails out.
 import React, { useCallback, useState } from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, act, cleanup } from '@testing-library/react';
@@ -22,9 +11,7 @@ vi.mock('../src/renderer/state/theme-context', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/renderer/state/theme-context')>();
   return { ...real, useTheme: () => { renders.status++; return real.useTheme(); } };
 });
-// The header's counter is a hook ONLY the header calls. It used to be
-// useNarrowViewport, until the status bar started reading the viewport too
-// (phone pill row, 2026-11-05) and every status-bar render counted as a header one.
+// The header's counter must be a hook only the header calls.
 vi.mock('../src/renderer/hooks/use-wallpaper-header-ink', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/renderer/hooks/use-wallpaper-header-ink')>();
   return { ...real, useWallpaperHeaderInk: (...a: Parameters<typeof real.useWallpaperHeaderInk>) => { renders.header++; return real.useWallpaperHeaderInk(...a); } };

@@ -1,0 +1,52 @@
+name: iOS outside testers
+
+# Gives a processed TestFlight build to outside testers (ios/beta/outside-testers.mjs). Run after
+# ios-testflight.yml; safe to run again.
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: 'Build number to hand out (the iOS TestFlight run number); blank = the newest one'
+        required: false
+        default: ''
+        type: string
+      submit:
+        description: "Send it to Apple's tester check"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-beta
+  cancel-in-progress: false
+
+jobs:
+  setup:
+    name: Set up outside testing
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The Apple API key (role Admin) lives only in this protected environment, as for the TestFlight upload.
+    environment: macos-signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with:
+          node-version: 22
+      - name: Talk to App Store Connect
+        env:
+          BUILD: ${{ inputs.build }}
+          SUBMIT: ${{ inputs.submit && 'yes' || 'no' }}
+          APPLE_API_KEY_ID: ${{ vars.APPLE_IOS_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ vars.APPLE_API_ISSUER }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_IOS_API_KEY_BASE64 }}
+          # The throwaway Anthropic key for Apple's reviewer. A secret, never in the repo.
+          APP_REVIEW_ANTHROPIC_KEY: ${{ secrets.APP_REVIEW_ANTHROPIC_KEY }}
+          REVIEW_CONTACT_PHONE: ${{ secrets.REVIEW_CONTACT_PHONE }}
+          # Private addresses of internal testers, one "email First Last" per line; never printed (public logs).
+          INTERNAL_TESTERS: ${{ secrets.INTERNAL_TESTERS }}
+          # Further internal testers, added later (a secret cannot be read back to append to the list above). Same format.
+          INTERNAL_TESTERS_MORE: ${{ secrets.INTERNAL_TESTERS_MORE }}
+        run: node ios/beta/outside-testers.mjs

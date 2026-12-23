@@ -1,12 +1,6 @@
-// §E3 — the backfill that gives a model downloaded BEFORE this feature a record
-// of where it came from. Nothing here is invented: the filenames are the six
-// models actually sitting in this machine's ~/.cache/llama.cpp, the curated rows
-// are the real shipped list, and the byte counts and publisher pairs in the
-// identity tests were measured against the live Hugging Face API on 2026-09-05.
-//
-// The hashes ARE REAL — computed here over the fixture files with node's own
-// crypto, exactly as the shipping code computes them. Handing the fake lookups a
-// made-up oid would make every identity test pass for the wrong reason.
+// Backfill giving an already-downloaded model a record of where it came from. Filenames, curated rows, byte counts and
+// publisher pairs are real. The hashes ARE real (node crypto over the fixtures): a made-up oid would make every
+// identity test pass for the wrong reason.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
@@ -75,10 +69,8 @@ interface Spec {
   now?: number;
 }
 
-/** Answers to the questions the backfill asks, with a full call record.
- *  `maxConcurrent` is what proves the pass is sequential: each answer marks
- *  itself in flight, yields, and only then unmarks, so two overlapping lookups
- *  are visible even though neither blocks. */
+/** Scripted answers with a call record. `maxConcurrent` proves the pass is sequential: each answer yields while
+ *  marked in flight. */
 function fakeLookups(spec: Spec) {
   const calls = { curated: 0, search: [] as string[], trees: [] as string[], maxConcurrent: 0 };
   let live = 0;
@@ -120,10 +112,8 @@ async function runPass(look: BackfillLookups, candidates: BackfillCandidate[]): 
 }
 
 describe('manifest backfill — a wrong publisher is impossible', () => {
-  // The pair that disproved a size-based rule, live on 2026-09-05: ggml-org and
-  // lmstudio-community both publish 'gemma-4-E2B-it-Q8_0.gguf' at the IDENTICAL
-  // 4,967,497,152 bytes, with different content and different projectors. Every
-  // cheap test — quant, part count, filename, size — passes for BOTH.
+  // Two publishers ship this filename at the IDENTICAL byte count with different content, so quant, name and size pass
+  // for both: only the hash separates them.
   const SHARED_SIZE = 4_967_497_152;
   const GGML = 'ggml-org/gemma-4-E2B-it-GGUF';
   const LMSTUDIO = 'lmstudio-community/gemma-4-E2B-it-GGUF';
@@ -158,10 +148,7 @@ describe('manifest backfill — a wrong publisher is impossible', () => {
   });
 
   it('writes NO repo when the true publisher is not among the results at all', async () => {
-    // The user has ggml-org's copy, but only lmstudio-community comes back —
-    // the exact shape of the live defect: same filename, same byte count, every
-    // cheap test passes, and the two-survivor refusal never fires because there
-    // is only one survivor.
+    // Only the wrong publisher comes back: one survivor, so the two-survivor refusal never fires.
     const c = plant(FILE, 64, 0xa1);
     c.bytesPublished = SHARED_SIZE;
     const theirs = crypto.createHash('sha256').update(Buffer.alloc(64, 0xb2)).digest('hex');
@@ -204,10 +191,8 @@ describe('manifest backfill — the cheap filters, before anything is read', () 
   it('reads a curated repo down to the stem its own files carry', () => {
     expect(curatedRepoStem('unsloth/gemma-4-12b-it-GGUF')).toBe('gemma-4-12b-it');
     expect(curatedRepoStem('unsloth/Qwen3.5-122B-A10B-GGUF')).toBe('Qwen3.5-122B-A10B');
-    // Against the REAL shipped list, the two facts the curated match is built
-    // on: no stem may keep the '-GGUF' suffix (a stem that did would never
-    // equal a filename's), and every stem must be exactly what parseGgufName
-    // reads back out of that repo's own default-quant filename.
+    // Against the SHIPPED list: no stem keeps '-GGUF', and each equals parseGgufName's reading of that repo's
+    // default-quant filename.
     for (const m of SHIPPED_CURATED) {
       const stem = curatedRepoStem(m.hfRepo);
       expect(stem, m.hfRepo).not.toMatch(/-GGUF$/i);
@@ -247,10 +232,8 @@ describe('manifest backfill — the cheap filters, before anything is read', () 
   });
 
   it('a curated repo that is only PLAUSIBLE is arbitrated by the search, not written', async () => {
-    // The curated list names unsloth for this filename, and unsloth's copy passes
-    // every cheap test — but the bytes are someone else's. The curated shortcut
-    // must not short-circuit that, or the whole hash rule has a hole in it where
-    // the shipped list happens to have an entry.
+    // The curated publisher's copy passes every cheap test but has different bytes: the curated shortcut must not skip
+    // the hash.
     const file = 'gemma-4-12b-it-UD-Q4_K_XL.gguf';
     const c = plant(file, 120, 0xc3);
     const notMine = crypto.createHash('sha256').update(Buffer.alloc(120, 0xd4)).digest('hex');
@@ -347,11 +330,7 @@ describe('manifest backfill — the cheap filters, before anything is read', () 
   });
 
   it('never reads the file for a candidate whose size rules it out', async () => {
-    // The size gate exists to avoid a multi-gigabyte read, so the only way to
-    // see it work is to make reading IMPOSSIBLE: the file is gone. If a
-    // hopeless candidate is hashed anyway the read throws, which is a lookup
-    // that could not finish — nothing is written and the model is retried
-    // forever. With the gate, the answer is a clean, determinate miss.
+    // The file is removed, so hashing it would throw and never finish; the size gate must give a clean miss.
     const c = plant('Qwen3.5-2B-Q8_0.gguf', 240);
     fs.rmSync(path.join(dir, c.firstFileName));
     const { look } = fakeLookups({
@@ -396,7 +375,7 @@ describe('manifest backfill — the cheap filters, before anything is read', () 
 
 describe('manifest backfill — what is permanent and what is retried', () => {
   it('a search that FAILS writes nothing at all, and the next app run tries again', async () => {
-    // Destin's own pre-feature download, and the case §E3 exists for.
+    // The case this exists for: a model downloaded before records.
     const c = plant('gemma-4-E2B-it-Q8_0.gguf', 80);
 
     const offline = fakeLookups({ curated: SHIPPED_CURATED, searchFails: true });
@@ -541,7 +520,7 @@ describe('manifest backfill — through installedModels()', () => {
   });
 
   it('gives a pre-feature download its repo and its eye — and never looks twice', async () => {
-    // Destin's own model, byte-for-byte the case §E3 was written for.
+    // The same case, on disk.
     fs.writeFileSync(path.join(cacheDir, 'gemma-4-E2B-it-Q8_0.gguf'), Buffer.alloc(80, 0x7f));
     const { look, calls } = fakeLookups({
       curated: SHIPPED_CURATED,

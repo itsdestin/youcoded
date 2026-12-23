@@ -11,24 +11,13 @@ import { getConversationStore, noteFlagChanged, noteSessionNote, emitConversatio
 import { getTagRegistry } from '../conversations/tag-registry-service';
 import { tagFlagKey, DEFAULT_TAG_COLOR } from '../../shared/tags';
 import { log } from '../logger';
+import { atomicWrite } from '../atomic-write';
 
 const POLL_MS = 5_000;
 const RECEIPT_TTL_MS = 24 * 3600_000;
 const PROCESSING_STALE_MS = 10 * 60_000;
-// WHY 3 days: a request addressed to a store this instance doesn't own is left
-// in place for whichever instance DOES own it (see the storeRoot check below) —
-// but if that root has permanently diverged (a moved home directory, or the
-// index's empty-rebuild guard pinning a stale claude-meta.json root — see
-// finding F1), no instance will EVER claim it, and the CLI already told the
-// user "Queued — applies next time it opens," which becomes permanently false.
-// 3 days is comfortably longer than an ordinary weekend with the laptop off
-// (so it never fires on a request that's still going to be claimed), short
-// enough that a truly orphaned request doesn't sit for weeks. It outlives the
-// 24h receipt TTL by design: the error receipt this produces is swept 24h
-// after IT is written (same as any other receipt), so a CLI `receipt` call
-// made soon after expiry still sees it, and one made later falls back to the
-// existing "not applied yet, or cleaned up a day ago" message — which, for
-// this case, is now moot because the request is gone either way.
+// A request for another store is left for its owner; after this long nobody will claim it, yet the CLI said
+// "Queued", so it gets an error receipt. Longer than a weekend with the laptop off.
 const FOREIGN_STORE_TTL_DAYS = 3;
 const FOREIGN_STORE_TTL_MS = FOREIGN_STORE_TTL_DAYS * 24 * 3600_000;
 type Store = NonNullable<ReturnType<typeof getConversationStore>>;
@@ -36,11 +25,7 @@ const STORE_DOWN = 'conversation storage is not available right now — try agai
 
 export function outboxDir(homeRoot: string): string { return path.join(chatsearchDir(homeRoot), 'outbox'); }
 
-/** WHY (2026-09-29 one-core R1): the drainer changes flags, notes and tags outside any window's
- *  handler, so it must tell every window and phone itself. Those pushes belong to the desktop
- *  door (window registry + remote server), which used to hand them out through module-level
- *  `let`s in ipc-handlers.ts that were only filled once registerIpcHandlers had run — an order
- *  trap. They are now an explicit value the caller must supply to startOutboxDrain(). */
+/** The drainer changes flags, notes and tags outside any window's handler, so it must tell every window and phone. */
 export interface OutboxBroadcast {
   /** Same push the IPC flag/note handlers fire. */
   sessionMeta(sessionId: string, payload: { flag: string; value: boolean } | { note: string }): void;
@@ -52,23 +37,13 @@ export interface DrainOpts extends ApplyDeps {
   homeRoot: string; storeRoot: string; isDevInstance: boolean; devOverride?: boolean;
 }
 
-function writeJsonAtomic(target: string, value: unknown): void {
-  const tmp = `${target}.tmp-${process.pid}`;
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8');
-  fs.renameSync(tmp, target);
-}
-
 async function applyFlag(store: Store, t: OutboxTarget, flagKey: string, value: boolean, broadcast: OutboxBroadcast): Promise<ReceiptResult> {
   const rec = await store.get(t.provider, t.id);
   if (!rec) return { ...t, op: 'flag', status: 'not-found' };
   const current = rec.flags?.[flagKey]?.value === true;
   if (current === value) return { ...t, op: 'flag', status: 'already' };
-  // Fix (comment only — the argument itself was already correct): this passes
-  // whether the OUTBOX REQUEST'S target names the 'native' provider (the CLI
-  // read it from a native-runtime session), not whether the drainer can see a
-  // live desktop id. noteFlagChanged uses it to pick which on-disk store to
-  // write the flag into.
+  // The target's provider picks the on-disk store. Antigravity ids are found too: the write probes store-owned
+  // buckets before its Claude fallback.
   const res = await noteFlagChanged(t.id, flagKey, value, t.provider === 'native');
   if (!res.ok) return { ...t, op: 'flag', status: 'error', error: 'Could not save — conversation storage is not available on this device.' };
   broadcast.sessionMeta(t.id, { flag: flagKey, value });
@@ -80,8 +55,7 @@ export async function applyOutboxRequest(req: OutboxRequest, deps: ApplyDeps): P
   const createdTags: Array<{ id: string; label: string }> = [];
   const receipt = (): OutboxReceipt => ({ v: OUTBOX_FORMAT_VERSION, id: req.id, appliedAt: new Date().toISOString(), appVersion: deps.appVersion, results, createdTags });
   const store = getConversationStore();
-  // WHY error and not not-found: the store is null only while starting or after
-  // quit began. "Not found" would be a wrong, permanent answer for a real conversation.
+  // error, not not-found: the store is null only during startup or quit.
   if (!store) {
     for (const op of req.ops) for (const t of op.targets) results.push({ ...t, op: op.op, status: 'error', error: STORE_DOWN });
     return receipt();
@@ -98,6 +72,7 @@ export async function applyOutboxRequest(req: OutboxRequest, deps: ApplyDeps): P
         const next = op.mode === 'set' ? op.text : appendNoteText(rec.note ?? '', deps.today(), op.text);
         if (next.length > NOTE_MAX_CHARS) { results.push({ ...t, op: 'note', status: 'refused', error: `note would exceed ${NOTE_MAX_CHARS} characters (${next.length})` }); continue; }
         if (next === (rec.note ?? '')) { results.push({ ...t, op: 'note', status: 'already' }); continue; }
+        // Same store pick as the flag path.
         const res = await noteSessionNote(t.id, next, t.provider === 'native');
         if (!res.ok) { results.push({ ...t, op: 'note', status: 'error', error: 'Could not save — conversation storage is not available on this device.' }); continue; }
         deps.broadcast.sessionMeta(t.id, { note: next });
@@ -116,12 +91,9 @@ export async function applyOutboxRequest(req: OutboxRequest, deps: ApplyDeps): P
         byLabel.set(label.toLowerCase(), made); createdTags.push({ id: made.id, label: made.label });
         return made;
       };
-      // WHY resolve before touching any target: an unknown label refuses the
-      // whole op — partial application across 22 conversations is worse than none.
+      // Resolve before touching any target: partial application is worse than none.
       const adds = []; const removes = []; let refused: string | null = null;
-      // WHY look up (never create) while validating: a tag made for 'add' and then
-      // left behind when a 'remove' label turns out unknown would be a stray empty
-      // tag. Missing add labels are only created once every label has checked out.
+      // Never create while validating, or a later refusal leaves a stray empty tag.
       const toCreate: string[] = [];
       for (const l of op.add) { const r = await resolve(l, false); if (r) { adds.push(r); continue; } if (!op.create) { refused = l; break; } toCreate.push(l); }
       if (!refused) for (const l of op.remove) { const r = await resolve(l, false); if (!r) { refused = l; break; } removes.push(r); }
@@ -143,22 +115,12 @@ export async function applyOutboxRequest(req: OutboxRequest, deps: ApplyDeps): P
     }
   }
   if (results.some((r) => r.status === 'applied')) emitConversationMetaChanged();
-  // WHY: reg.create() above bypasses the TAGS_CREATE IPC handler — the only
-  // other place a new tag reaches a renderer/remote broadcast — so without
-  // this a tag the drainer creates is invisible to the open window's tag
-  // registry and filter list until a restart, even though the conversation
-  // already shows the tag flag. Fired once per REQUEST (not per op, not per
-  // tag), matching emitConversationMetaChanged's discipline above.
+  // reg.create() bypasses the TAGS_CREATE handler, so broadcast here or new tags stay invisible until restart.
   if (createdTags.length > 0) deps.broadcast.tagsChanged();
   return receipt();
 }
 
-// WHY a Set + log-once-per-file: a request stuck for another store never
-// clears (see the storeRoot check below), and the poll runs every 5s — without
-// this, one orphaned request logs at INFO forever, and since logger.ts trims
-// to the last 500 lines, that single orphan evicts every other log line within
-// minutes. Cleared in stopOutboxDrain so a fresh drain cycle (new store root,
-// e.g. switching profiles) logs the mismatch again instead of staying silent.
+// Log each stuck request once: the 5 s poll would otherwise push everything else out of the trimmed log.
 const foreignStoreLogged = new Set<string>();
 
 function recoverStaleProcessing(dir: string): void {
@@ -183,13 +145,7 @@ function sweepReceipts(dir: string): void {
   }
 }
 
-// Finding F6: the CLI writes '<uuid>.json.tmp-<pid>' then renames it into
-// place (see submitRequest in the CLI's chatsearch.js). A CLI killed between
-// those two calls leaves the tmp file behind in the outbox root forever — the
-// '.json' filter in drainOutboxOnce's main loop correctly never claims it (it
-// isn't a valid request name), but nothing else ever removed it either. Same
-// age rule as the foreign-store expiry above, and no receipt: there is no
-// request here to answer — the CLI already gave up on this particular write.
+// A CLI killed between write and rename leaves '<uuid>.json.tmp-<pid>' behind. No receipt: there is no request.
 function sweepStaleTmpFiles(dir: string): void {
   let names: string[] = [];
   try { names = fs.readdirSync(dir); } catch { return; }
@@ -200,11 +156,7 @@ function sweepStaleTmpFiles(dir: string): void {
   }
 }
 
-/** The three housekeeping passes — abandoned claims, old receipts, the CLI's
- *  crash litter. WHY separate from the drain (2026-09-16 audit W9): they ran
- *  on every pass, and the pass ran every 5 s, so an empty queue cost four
- *  directory listings every 5 s (~69k a day). None of them is time-critical;
- *  they run once at start and then hourly (startOutboxDrain). */
+/** Housekeeping, separate from the drain so an empty queue costs no extra listings. */
 export function sweepOutbox(homeRoot: string): void {
   const dir = outboxDir(homeRoot);
   if (!fs.existsSync(dir)) return;
@@ -225,25 +177,18 @@ export async function drainOutboxOnce(opts: DrainOpts): Promise<number> {
     let raw: string;
     try { raw = fs.readFileSync(src, 'utf8'); } catch { continue; }
     const parsed = parseOutboxRequest(raw);
-    // WHY check storeRoot BEFORE claiming: a request for another store must stay
-    // visible to the instance it belongs to — unless it's aged past
-    // FOREIGN_STORE_TTL_MS, at which point "the instance it belongs to" is
-    // never coming (see the constant's WHY above; finding F1).
+    // Check storeRoot BEFORE claiming: another store's request must stay visible to its owner until it expires.
     if (parsed.ok && parsed.req.storeRoot !== opts.storeRoot) {
       let mtimeMs = Date.now();
       try { mtimeMs = fs.statSync(src).mtimeMs; } catch { /* vanished between readdir and stat; treat as fresh */ }
       if (Date.now() - mtimeMs > FOREIGN_STORE_TTL_MS) {
-        // WHY an error receipt naming the root we measured, not a guess at why
-        // it differs: the CLI's earlier "Queued" message told the user this
-        // was pending. It is now permanently dead, and the user needs the real
-        // fact (which store it was addressed to vs. this one) to investigate,
-        // not a hardcoded guess at the cause.
+        // Name both stores' facts, not a guessed cause: the user was told it was pending.
         const id = name.replace(/\.json$/, '');
         const receipt: OutboxReceipt = {
           v: OUTBOX_FORMAT_VERSION, id, appliedAt: new Date().toISOString(), appVersion: opts.appVersion, results: [], createdTags: [],
           error: `request was addressed to a different conversation store (${parsed.req.storeRoot}) than this device's current store, and sat unclaimed for over ${FOREIGN_STORE_TTL_DAYS} days — it will not be applied`,
         };
-        try { writeJsonAtomic(path.join(dir, 'done', `${id}.ack.json`), receipt); } catch { /* best effort */ }
+        try { await atomicWrite(path.join(dir, 'done', `${id}.ack.json`), JSON.stringify(receipt, null, 2)); } catch { /* best effort */ }
         try { fs.unlinkSync(src); } catch { /* already gone */ }
         foreignStoreLogged.delete(name);
         continue;
@@ -257,14 +202,8 @@ export async function drainOutboxOnce(opts: DrainOpts): Promise<number> {
     const claimed = path.join(dir, 'processing', name);
     fs.mkdirSync(path.dirname(claimed), { recursive: true });
     try { fs.renameSync(src, claimed); } catch { continue; } // lost the race
-    // WHY re-stamp mtime right after the claim: rename() PRESERVES the source
-    // file's mtime (verified empirically), so without this the 10-minute
-    // stale-processing window measures time since the CLI WROTE the request,
-    // not time since THIS instance claimed it. A request queued while the app
-    // was closed — an explicitly supported case — could sit for well over 10
-    // minutes before being claimed, making it stale-eligible the instant it's
-    // claimed: a second instance's recoverStaleProcessing would rename it
-    // straight back out and apply it again while this instance is mid-apply.
+    // rename() keeps the mtime: without re-stamping, a request queued while closed looks stale at once and a
+    // second instance would apply it again mid-apply.
     try { const now = new Date(); fs.utimesSync(claimed, now, now); } catch { /* best effort */ }
     const id = name.replace(/\.json$/, '');
     let receipt: OutboxReceipt;
@@ -276,7 +215,7 @@ export async function drainOutboxOnce(opts: DrainOpts): Promise<number> {
         receipt = { v: OUTBOX_FORMAT_VERSION, id, appliedAt: new Date().toISOString(), appVersion: opts.appVersion, results: [], createdTags: [], error: `apply failed — ${e?.message ?? String(e)}` };
       }
     }
-    writeJsonAtomic(path.join(dir, 'done', `${id}.ack.json`), receipt);
+    await atomicWrite(path.join(dir, 'done', `${id}.ack.json`), JSON.stringify(receipt, null, 2));
     try { fs.unlinkSync(claimed); } catch { /* already gone */ }
     handled++;
   }
@@ -291,20 +230,12 @@ let storeWaitTimer: NodeJS.Timeout | null = null;
 let running = false;
 let rerun = false;
 const SWEEP_MS = 60 * 60_000;
-// How long the start-up drain keeps waiting for the conversation store to come
-// up, in 1 s tries. It used to lean on the 5 s poll for this (see startOutboxDrain).
+// How many 1 s tries the start-up drain waits for the conversation store.
 const STORE_WAIT_TRIES = 120;
 
-// WHY exported: startOutboxDrain/liveOpts/drainSerialized were entirely
-// unexercised by tests — nothing proved YOUCODED_PROFILE and
-// YOUCODED_CHATSEARCH_OUTBOX are actually read correctly, and a dev instance
-// wrongly draining (and rewriting) the user's REAL conversation metadata is
-// the exact failure the dev-instance gate exists to prevent. Exporting this
-// seam lets tests call it directly instead of only through drainOutboxOnce's
-// hand-built opts.
+// Exported for tests: a dev instance wrongly draining would rewrite the user's real conversation metadata.
 let doorBroadcast: OutboxBroadcast | null = null;
-// Only reachable when liveOpts()/drainSerialized() run without startOutboxDrain() (unit tests):
-// in the app every drain starts from startOutboxDrain(broadcast).
+// Only reachable in tests.
 const NO_BROADCAST: OutboxBroadcast = { sessionMeta: () => {}, tagsChanged: () => {} };
 
 export function liveOpts(): DrainOpts | null {
@@ -333,11 +264,7 @@ function startPoll(): void {
   pollTimer = setInterval(() => { void drainSerialized(); }, POLL_MS); pollTimer.unref?.();
 }
 
-/** startOutboxDrain() runs from main.ts before startConversationStore()'s
- *  promise resolves (fired-and-forgotten, not awaited), so liveOpts() sees no
- *  store yet and a drain now would be a no-op. Requests queued while the app
- *  was closed used to be applied by the first 5 s poll instead; with that poll
- *  gone off Windows, this waits for the store and drains once it is up. */
+/** startOutboxDrain() runs before the conversation store is up: wait for it, so requests queued while closed apply. */
 function drainWhenStoreReady(triesLeft: number): void {
   storeWaitTimer = null;
   if (liveOpts()) { void drainSerialized(); return; }
@@ -361,14 +288,9 @@ export function startOutboxDrain(broadcast: OutboxBroadcast): void {
     watcher.on('error', () => { watcher?.close(); watcher = null; startPoll(); });
     watching = true;
   } catch { watcher = null; }
-  // WHY the poll is Windows-only beside a healthy watch (2026-09-16 audit W9):
-  // Windows drops directory notifications, the other platforms do not, and this
-  // queue is empty almost always — the poll was ~17k listings a day for nothing.
-  // A watch that could not attach, or that errors later, gets the poll instead.
+  // Windows drops directory notifications, so only it polls beside a healthy watch.
   if (!watching || process.platform === 'win32') startPoll();
-  // Housekeeping: once now, then hourly — see sweepOutbox. The hourly tick also
-  // drains: if the store took longer than the start-up wait below, requests
-  // queued while the app was closed would otherwise sit until the next write.
+  // Hourly tick also drains, in case the store outlasted the start-up wait.
   sweepOutbox(home);
   sweepTimer = setInterval(() => { sweepOutbox(home); void drainSerialized(); }, SWEEP_MS); sweepTimer.unref?.();
   drainWhenStoreReady(STORE_WAIT_TRIES);

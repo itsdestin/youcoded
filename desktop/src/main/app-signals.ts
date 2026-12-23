@@ -1,11 +1,7 @@
-// app-signals.ts — the two things ipc-handlers.ts used to import from main.ts.
+// app-signals.ts — what ipc-handlers.ts needs from main.ts without importing it.
 //
-// WHY (2026-10-14, Android clean rebuild P1): ipc-handlers imported `setPermissionOverrides` and
-// `forgetSessionAttention` straight from main.ts, and main.ts starts the whole Electron app at module
-// scope. That made the backend's wiring impossible to load without launching a desktop window, so the
-// headless backend (headless/headless-boot.ts, which runs inside the Android app) could not use it.
-// Both now live here: the overrides cache is plain data, and attention forgetting is a hook main.ts
-// fills in (the attention aggregator feeds the desktop buddy, which a phone does not have).
+// main.ts starts Electron at module scope, so the headless backend (headless/headless-boot.ts, inside
+// the Android app) must never load it. Attention forgetting is a hook main.ts fills in.
 import { PERMISSION_OVERRIDES_DEFAULT, type PermissionOverrides } from '../shared/types';
 
 // In-memory cache of the user's permission overrides, loaded from the defaults file and updated by

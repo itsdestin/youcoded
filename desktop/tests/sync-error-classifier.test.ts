@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
   classifyPushError,
-  decidePersonalSyncRemoteAction,
   extractStderr,
   truncateStderr,
   TIMEOUT_SENTINEL,
@@ -137,68 +136,6 @@ describe('classifyPushError', () => {
     expect(w.level).toBe('danger');
   });
 
-  // ---- GitHub patterns ----
-
-  const ghInstance: BackendInstance = { ...driveInstance, id: 'gh-personal', type: 'github' };
-
-  it('returns GITHUB_AUTH for fatal: Authentication failed', () => {
-    const stderr = 'fatal: Authentication failed for https://github.com/user/repo';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('GITHUB_AUTH');
-    expect(w.fixAction?.kind).toBe('open-sync-setup');
-  });
-
-  it('returns GITHUB_AUTH for SSH publickey rejection', () => {
-    const stderr = 'git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('GITHUB_AUTH');
-  });
-
-  it('returns GITHUB_REPO_NOT_FOUND for missing repo', () => {
-    const stderr = 'remote: Repository not found.\nfatal: repository not accessible';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('GITHUB_REPO_NOT_FOUND');
-  });
-
-  it('returns GITHUB_LARGE_FILE for GH001', () => {
-    const stderr = 'remote: error: GH001: Large files detected. You may want to try Git Large File Storage';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('GITHUB_LARGE_FILE');
-  });
-
-  it('returns GITHUB_PUSH_REJECTED for non-fast-forward', () => {
-    const stderr = ' ! [rejected]        main -> main (non-fast-forward)\nUpdates were rejected because the tip of your current branch is behind';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('GITHUB_PUSH_REJECTED');
-    expect(w.level).toBe('warn');
-  });
-
-  it('returns GITHUB_NETWORK for resolve-host failures', () => {
-    const stderr = 'fatal: unable to access https://github.com/x/y.git: Could not resolve host: github.com';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('GITHUB_NETWORK');
-    expect(w.level).toBe('warn');
-  });
-
-  it('SSH connection timeout falls to GITHUB_NETWORK, not GITHUB_REPO_NOT_FOUND', () => {
-    // Real git stderr for an SSH transport timeout includes "Could not read
-    // from remote repository." as a secondary line. REPO_NOT_FOUND must NOT
-    // catch this — it's a transport issue, not a missing repo. Regression
-    // guard for the deleted match line in GITHUB_REPO_NOT_FOUND.
-    const stderr = 'ssh: connect to host github.com port 22: Connection timed out\nfatal: Could not read from remote repository.';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('GITHUB_NETWORK');
-  });
-
-  it('"Could not read from remote repository" alone does NOT match REPO_NOT_FOUND', () => {
-    // A bare "Could not read from remote repository" with no other markers is
-    // ambiguous — most likely a transport blip. It should fall through to
-    // UNKNOWN rather than misleadingly tell the user the repo is missing.
-    const stderr = 'fatal: Could not read from remote repository.';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('UNKNOWN');
-  });
-
   it('GitHub patterns do not leak into drive classification', () => {
     const stderr = 'fatal: Authentication failed for https://github.com/user/repo';
     const w = classifyPushError(stderr, 'drive', driveInstance);
@@ -244,63 +181,9 @@ describe('truncateStderr', () => {
   });
 });
 
-describe('decidePersonalSyncRemoteAction', () => {
-  const REPO = 'https://github.com/user/youcoded-personal-sync.git';
-
-  it('returns null when personal-sync already exists (fresh-init case)', () => {
-    expect(decidePersonalSyncRemoteAction('personal-sync\n', REPO)).toBeNull();
-  });
-
-  it('returns null when both personal-sync and another remote exist', () => {
-    expect(decidePersonalSyncRemoteAction('origin\npersonal-sync\n', REPO)).toBeNull();
-  });
-
-  it('renames origin when only origin exists (the #74 bug state)', () => {
-    expect(decidePersonalSyncRemoteAction('origin\n', REPO)).toEqual([
-      'remote', 'rename', 'origin', 'personal-sync',
-    ]);
-  });
-
-  it('adds personal-sync when no remotes exist (empty stdout)', () => {
-    expect(decidePersonalSyncRemoteAction('', REPO)).toEqual([
-      'remote', 'add', 'personal-sync', REPO,
-    ]);
-  });
-
-  it('adds personal-sync when only an unrelated remote exists', () => {
-    // User manually renamed `origin` to something custom — we add a fresh
-    // personal-sync alongside rather than disturbing their setup.
-    expect(decidePersonalSyncRemoteAction('upstream\n', REPO)).toEqual([
-      'remote', 'add', 'personal-sync', REPO,
-    ]);
-  });
-
-  it('handles Windows CRLF line endings from `git remote`', () => {
-    // On Windows git emits `\r\n`-separated remote lists. The trim step
-    // strips the trailing `\r`; without it `Array.includes` would fail.
-    expect(decidePersonalSyncRemoteAction('origin\r\n', REPO)).toEqual([
-      'remote', 'rename', 'origin', 'personal-sync',
-    ]);
-    expect(decidePersonalSyncRemoteAction('personal-sync\r\n', REPO)).toBeNull();
-  });
-
-  it('handles whitespace and empty lines gracefully', () => {
-    expect(decidePersonalSyncRemoteAction('  origin  \n\n', REPO)).toEqual([
-      'remote', 'rename', 'origin', 'personal-sync',
-    ]);
-  });
-
-  it('does NOT confuse `personal-syncro` (substring) with `personal-sync` (exact)', () => {
-    // Defensive: Array.includes is exact equality, not substring. Pin it.
-    expect(decidePersonalSyncRemoteAction('personal-syncro\n', REPO)).toEqual([
-      'remote', 'add', 'personal-sync', REPO,
-    ]);
-  });
-});
-
 describe('classifyGitFailure primitives', () => {
   it('recognizes the crash-corruption signatures', () => {
-    // Real stderr captured from the 2026-07-27 Z13 incident.
+    // Real captured stderr.
     expect(matchGitCorruption('error: object file .git/objects/32/5153…bf8b94c is empty\nfatal: bad object HEAD')).toContain('is empty');
     expect(matchGitCorruption('fatal: bad object refs/heads/main')).toContain('bad object');
     expect(matchGitCorruption('error: unable to read 3251535497a31d0436ae0f81533468121bf8b94c')).toContain('unable to read');
@@ -321,11 +204,8 @@ describe('classifyGitFailure primitives', () => {
   });
 
   it('does NOT flag remote-authored corruption-shaped lines as LOCAL repo damage', () => {
-    // The server writes `remote:`-prefixed lines verbatim into our stderr on
-    // fetch/push. A misconfigured or corrupt SERVER-side repo must never
-    // trigger THIS device's repair() — that would reset a perfectly healthy
-    // local `main` to origin/main and discard readable local commits over a
-    // problem that isn't local at all.
+    // `remote:` lines come from the server: a corrupt server repo must never make this device
+    // repair() and reset a healthy local `main`.
     expect(matchGitCorruption('remote: error: unable to read object 123')).toBeNull();
     expect(matchGitCorruption('remote: fatal: bad object HEAD')).toBeNull();
     // Same text, un-prefixed (i.e. actually ours), must still match.
@@ -334,14 +214,8 @@ describe('classifyGitFailure primitives', () => {
   });
 
   it('does NOT flag a missing/unmounted space root (cwd-read fatal) as repo corruption', () => {
-    // "unable to read current working directory" is git failing to resolve
-    // its OWN cwd (the space root was deleted or an external drive was
-    // unmounted mid-cycle) — not an object/ref integrity problem. It happens
-    // to contain the substring "unable to read" too. Misclassifying it would
-    // call repair(), whose Tier 2 fallback recreates <root>/.youcoded via a
-    // recursive mkdir — silently rebuilding the deleted/unmounted mount point
-    // as a plain local directory and then repopulating it from the remote at
-    // the WRONG path.
+    // git's own cwd was deleted or unmounted, not corruption. repair() would recreate the
+    // folder at the mount point and repopulate it at the wrong path.
     expect(matchGitCorruption('fatal: unable to read current working directory: No such file or directory')).toBeNull();
     // The object-integrity "unable to read" must still match.
     expect(matchGitCorruption('error: unable to read 3251535497a31d0436ae0f81533468121bf8b94c')).toContain('unable to read');

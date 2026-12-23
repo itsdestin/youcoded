@@ -156,7 +156,7 @@ export function BackupStatusAndRestore({ configured }: { configured: Provider[] 
   // WHY: an answer about an old failure must not colour a later, different one
   const healthy = !!state?.backup && state.backup.failures.length === 0;
   useEffect(() => { if (healthy) setOutcome(null); }, [healthy]);
-  if (!getCapabilities().cloudSync) return null;
+  if (!getCapabilities().ownBackup) return null;
   const providers = wiredProviders(configured, bridge());
   const backup = state?.on ? state.backup : undefined;
   if (!backup && providers.length === 0) return null;

@@ -1,13 +1,7 @@
-// workflow-plan.ts — a Claude Code workflow's steps and helpers, before and while it runs.
-//
-// WHY (Destin, 2026-12-08, deck cc-workflows-messaging A-4 "Steps list", A-6 "Full list"): a workflow is a script that
-// starts helpers in named steps ("phases"). Before it runs, the approval card lists every step and helper; while it runs,
-// the card and the Workflow chip show each step as Working / Done / Waiting with each helper's latest action. Helpers of a
-// later step only appear in Claude Code's record once they start, so the up-front list is read from the script itself —
-// the same way Claude Code's own "Run a dynamic workflow?" dialog lists them. The script is NEVER run here: its
-// `meta` literal and its `agent(…, { label, phase })` calls are read as text. A label built at run time (`review:${f}`,
-// a helper per file) cannot be known ahead, so it shows as its fixed part with "…" until the real helpers start.
-// Shapes measured on Claude Code 2.1.339 (docs/cc-dependencies.md).
+// A Claude Code workflow's steps and helpers, before and while it runs, for the approval card and Workflow chip.
+// Later steps' helpers appear in Claude Code's record only once started, so the up-front list is read from the
+// script as TEXT (its `meta` literal and `agent(…, { label, phase })` calls); the script is NEVER run. A run-time
+// label (`review:${f}`) shows its fixed part with "…". Shapes are in docs/cc-dependencies.md.
 
 /** One helper the script names. `task` is its instruction when the script gives it as plain text. */
 interface PlannedHelper { label: string; task?: string; /** The label is built at run time: one or more helpers. */ templated?: boolean }
@@ -19,7 +13,7 @@ export interface WorkflowHelperProgress {
   agentId: string;
   label: string;
   phase?: string;
-  /** 'stopped' = still working when the run was stopped (Claude Code writes no journal line for it; measured 2.1.340). */
+  /** 'stopped' = still working when the run was stopped (Claude Code writes no journal line for it). */
   state: 'working' | 'done' | 'failed' | 'stopped';
   /** When it started and (once over) ended, epoch ms. */
   startedAt?: number;
@@ -46,7 +40,7 @@ function stringLiteralAt(src: string, i: number): { value: string; templated: bo
   let templated = false;
   for (let j = i + 1; j < src.length; j++) {
     const c = src[j];
-    // WHY: \n and \t are a line break and a tab, not the letters n and t (a real run's task read "echo oknAfter").
+    // \n and \t are a line break and tab, not the letters.
     if (c === '\\') { const e = src[j + 1] ?? ''; out += e === 'n' ? '\n' : e === 't' ? '\t' : e; j++; continue; }
     if (c === q) return { value: out, templated, end: j };
     if (q === '`' && c === '$' && src[j + 1] === '{') {
@@ -146,8 +140,7 @@ function stripComments(src: string): string {
 }
 
 /** Reads a workflow script's name, description, steps and helpers. Never throws; an unreadable script gives no steps. */
-// One parse per script, kept for the few scripts a session runs (a parse reads the whole script; the card, the chip and the
-// card's one-line label all ask for it).
+// Cached: the card, chip and one-line label all ask.
 const planCache = new Map<string, WorkflowPlan>();
 export function workflowPlanOf(script: string): WorkflowPlan {
   let plan = planCache.get(script);
@@ -178,8 +171,7 @@ export function parseWorkflowScript(script: string | undefined): WorkflowPlan {
       }
     }
   }
-  // Every agent( … ) call outside the meta block, in the order written. A `phase('X')` line sets the step for the calls
-  // after it that name none (Claude Code's own rule, seen in real scripts).
+  // Every agent( … ) call outside meta, in order. A `phase('X')` line sets the step for later calls naming none.
   const body = metaAt ? src.slice(0, metaAt.index) + src.slice(metaAt.index + balanced(src, metaAt.index + metaAt[0].length - 1).length) : src;
   let currentPhase: string | undefined;
   for (const m of body.matchAll(/\b(agent|phase)\s*\(/g)) {
@@ -242,8 +234,8 @@ export function workflowSteps(plan: WorkflowPlan, progress?: WorkflowProgress): 
     };
     const exact = step.helpers.findIndex((x) => x.label === h.label && x.state === 'waiting');
     if (exact !== -1) { step.helpers[exact] = { ...step.helpers[exact], ...shown }; continue; }
-    // A run-time label: its "…" placeholder goes the first time a helper of that pattern starts (looked for in every step:
-    // a script that sets its step in code leaves the placeholder under the step before), and the helper sits in ITS step.
+    // A run-time label's "…" placeholder goes when a helper of that pattern first starts (searched in every step,
+    // since a script may set its step in code), and the helper sits in ITS step.
     const matches = (x: ShownHelper) => x.label.includes('…') && x.state === 'waiting' && h.label.startsWith(x.label.split('…')[0]);
     for (const other of steps) {
       const i = other.helpers.findIndex(matches);

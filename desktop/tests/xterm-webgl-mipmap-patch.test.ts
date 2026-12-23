@@ -1,22 +1,8 @@
-// Pins the postinstall patch that removes `gl.generateMipmap` from
-// @xterm/addon-webgl's glyph-atlas upload (upstream xterm.js PR #5987, merged
-// 2026-06-03 and unreleased as of 0.19.0).
-//
-// Why this exists: on some Linux + Wayland GPU stacks (Destin's Strix Halo on
-// mesa-git; Orca and Hermes Agent report the same on other machines) the driver
-// rejects the mip-level allocation. The addon never sets TEXTURE_MIN_FILTER, so
-// WebGL's default (NEAREST_MIPMAP_LINEAR) *requires* a complete mip chain — the
-// failed texture is "incomplete" and samples as opaque black, i.e. every glyph
-// draws as a solid black box. Re-uploading (the 619d064a heal) re-runs the same
-// failing call, so it cannot recover. Evidence and options:
+// The postinstall patch removing `gl.generateMipmap` from @xterm/addon-webgl (xterm.js PR
+// #5987, unreleased in 0.19.0): on some Linux/Wayland GPU stacks the mip allocation fails and
+// every glyph draws as a black box. Pins the transform on 0.19.0's CJS and ESM shapes, and
+// the INSTALLED files, so a skipped postinstall or a changed bump fails CI.
 // youcoded-dev/docs/archive/investigations/2026-08-27-terminal-black-glyphs-mipmap-driver.md
-//
-// Two layers are pinned:
-//   1. the pure transform, on the exact minified shapes of 0.19.0's CJS + ESM
-//      builds (minifier-chosen variable names differ between the two);
-//   2. the INSTALLED lib files — so a `npm ci` that skipped postinstall, or an
-//      xterm bump that changed the call-site shape, fails CI instead of
-//      silently shipping the bug again.
 import { describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -85,10 +71,8 @@ describe('installed @xterm/addon-webgl is patched (postinstall ran)', () => {
   }
 
   it('the patch is retired the day a stable addon ≥ 0.20.0 ships (it carries the fix natively)', () => {
-    // 0.20.0-beta.299 (2026-08-24) already has no generateMipmap. When a STABLE
-    // ≥ 0.20.0 is installed, delete scripts/patch-xterm-webgl-mipmap.js, its
-    // postinstall hook and this file — the installed-file checks above will keep
-    // passing on their own, so this is the only assertion that will prompt you.
+    // When a STABLE ≥ 0.20.0 is installed, delete the patch script, its postinstall hook and this
+    // file; only this assertion will prompt you.
     const [major, minor] = version.split('.').map(Number);
     const isPrerelease = version.includes('-');
     expect(

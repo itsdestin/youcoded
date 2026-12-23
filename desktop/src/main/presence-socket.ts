@@ -1,10 +1,5 @@
-// Platform-owned presence socket: Electron main holds the account
-// session token and the WebSocket; the renderer only ever sees relayed events.
-// The reconnect/backoff/ping/supersede-guard mechanics live in the shared
-// reconnecting-ws engine (mirrored with sync-hub-socket.ts); this module only
-// supplies the presence-specific URL, message caching, and the renderer-reload
-// re-hydration hook. No-token policy is 'wait' — the renderer (usePresence,
-// Task 7) re-invokes presence-connect when sign-in completes.
+// Main owns the account token and presence socket; the renderer sees only relayed events. Reconnect
+// mechanics are reconnecting-ws; with no token it waits for usePresence to reconnect after sign-in.
 import {
   createReconnectingWs,
   type ReconnectingWebSocketLike,
@@ -14,25 +9,17 @@ import {
 // WHY own domain, not workers.dev: see renderer/state/marketplace-api-client.ts.
 const PRESENCE_URL = 'wss://api.youcoded.ai/social/presence';
 
-// HIDDEN MODE (incognito, per device — games-social round 5; Destin: "they shouldn't be able to see
-// me in incognito, but i feel like i should still be able to see who else is online"). The server
-// (wecoded-marketplace PresenceRoom) keeps a `?hidden=1` socket out of every friend's view while it
-// still RECEIVES their presence. Privacy rests on two client-side guards, because an OLDER server
-// ignores the flag and would announce the user online:
+// HIDDEN MODE (incognito): a `?hidden=1` socket is invisible to friends but still receives presence.
+// An older server ignores the flag and would announce the user, hence two client guards:
 //  1. Before connecting hidden, social-handlers asks CAPABILITIES_URL; no `hidden: true`, no connect.
 //  2. On the socket, the very first frame must be {type:'hello', hidden:true}; anything else means
 //     the server did not honour it — disconnect at once and report 'hidden-unsupported'.
-// And while hidden this side never sends a status change or a challenge (the server refuses them
-// too). Android runs this same client.
+// While hidden, no status change or challenge is sent either.
 const PRESENCE_CAPABILITIES_URL = 'https://api.youcoded.ai/social/presence/capabilities';
 const HIDDEN_BLOCKED = new Set(['status', 'challenge', 'challenge-response']);
 
-/** The capability check's three answers. Only 'yes' ever opens a hidden connection.
- *  - 'no'      the server definitely cannot hide this device: an older server's 404, or an answer
- *              without `{hidden: true}`. Nothing will change until the server is updated.
- *  - 'unknown' the check could not be made: no network, a timeout, a 5xx or 429, an unreadable answer.
- *  WHY three (final review F4): a single "no" turned a flaky launch-time network into presence OFF for
- *  the rest of the session and told the user "who's online is hidden". An 'unknown' is retried. */
+/** Only 'yes' opens a hidden connection. 'no' = the server cannot (404 or no `{hidden: true}`);
+ *  'unknown' = could not check (network, timeout, 5xx/429) and is retried, not treated as 'no'. */
 export type HiddenSupport = 'yes' | 'no' | 'unknown';
 
 /** Does the presence server support hidden mode? Never throws. */
@@ -48,63 +35,34 @@ export async function probeHiddenPresence(fetchImpl: typeof fetch = fetch, timeo
   }
 }
 
-// Structural socket surface + injectable constructor. Kept as named exports so
-// the state-machine test (tests/presence-socket.test.ts) can substitute a fake
-// socket. Both alias the shared engine's types (identical shape).
+// Exported so tests can substitute a fake socket.
 export type PresenceWebSocketLike = ReconnectingWebSocketLike;
 export type WebSocketCtor = ReconnectingWebSocketCtor;
 
 export interface PresenceSocket {
   setDesired(want: boolean): void;
-  /** Hidden (incognito) mode for the NEXT connection. Switching modes closes the current socket and
-   *  opens NOTHING: the caller decides, with setDesired(true), when the new mode may connect — for
-   *  hidden, only after the server's capability check said yes (final review F2). */
+  /** Mode for the next connection. Switching closes the socket and opens nothing; the caller calls
+   *  setDesired(true) once allowed (for hidden, after the capability check says yes). */
   setHidden(hidden: boolean): void;
   /** True while a hidden socket is open and its server has confirmed hidden mode (the hello). */
   isHiddenConfirmed(): boolean;
-  // System sleep gate (powerMonitor suspend/resume). Kept SEPARATE from
-  // setDesired: desired is the RENDERER's intent (sign-in/incognito/leader)
-  // and must survive a sleep/wake cycle unchanged.
+  // Sleep gate, separate from setDesired: the renderer's intent must survive sleep/wake.
   setSuspended(asleep: boolean): void;
-  // User-idle gate (no system OR remote input for the idle threshold — see the
-  // poller in social-handlers.ts). Same composition rule as setSuspended:
-  // presence means a HUMAN is around, so an app left running 24/7 on an awake
-  // machine (remote-access keep-awake) must not read "Online" forever.
+  // Idle gate: presence means a person is around, so a kept-awake machine must not stay "Online".
   setIdle(idle: boolean): void;
   /** True only when the frame was written to an open socket — false when dropped (not connected, or
    *  a frame a hidden device must never send). */
   send(message: Record<string, unknown>): boolean;
   isConnected(): boolean;
-  /** Re-drive the connection ONLY if the engine is wedged (wanted on, no
-   *  socket, no retry scheduled) — e.g. the 'wait' no-token policy after the
-   *  token appeared with nothing to re-invoke. Never touches a healthy or
-   *  backing-off socket, so it cannot defeat backoff or spam replays. Returns
-   *  true when it started a connection. (Presence self-healing spec, Part 2.) */
+  /** Reconnects only if wedged (wanted, no socket, no retry), e.g. a token appeared while waiting; never
+   *  defeats backoff. True when it started one. */
   repairIfStalled(): boolean;
   destroy(): void;
 }
 
-/** Evidence that a machine marked asleep is in fact awake AND a human is at
- *  it (presence self-healing spec, Part 1, as tightened by review F1).
- *
- *  WHY (2026-09-23, roadmap other-features: "Last seen 7/26/2026" while the
- *  friend was using the app): `suspended` was cleared ONLY by powerMonitor
- *  'resume'. Miss that one OS event and presence stayed off until a relaunch.
- *
- *  WHY ONLY input to our OWN windows counts (review F1): the first version also
- *  trusted the system idle clock and a wall-clock gap. Neither is proven on
- *  every OS — macOS and Windows Modern Standby may pause or reset the idle
- *  clock across sleep, so a lid-shut maintenance wake would read as fresh
- *  input and show a closed laptop Online (the 2026-07-22 bug this latch
- *  exists to prevent). A key press, click, tap or scroll delivered to a
- *  YouCoded window (Electron's webContents 'input-event') needs an open,
- *  awake machine and a person, on every OS. Pointer moves/enter/leave are NOT
- *  counted: a window reappearing under a resting cursor can produce them.
- *  Keeping a stuck "Last seen" is the lesser failure, so every other signal is
- *  deliberately ignored here — `idleSeconds` and `sinceLastTickMs` are taken
- *  only so the test can prove they cannot release the latch.
- *  Input within the grace period after the suspend may be queued from before
- *  it and is not counted. */
+/** Is a machine marked asleep really awake with a person at it? (A missed 'resume' must not stick.)
+ *  ONLY clicks/keys/taps/scrolls on our windows count: idle clocks can reset across sleep and show a closed
+ *  laptop Online. `idleSeconds`/`sinceLastTickMs` exist so a test proves they are ignored. */
 export function wakeEvidence(input: {
   now: number;
   suspendedAt: number;
@@ -132,11 +90,7 @@ export function createPresenceSocket(opts: {
   onEvent: (ev: Record<string, unknown>) => void; // relayed as social:presence-event
   WebSocketCtor?: WebSocketCtor;
 }): PresenceSocket {
-  // Last full presence snapshot seen on the live socket. Kept so a RELOADED
-  // renderer (dev HMR / Ctrl+R resets the reducer while main keeps the socket)
-  // can be re-hydrated: setDesired(true) on an already-open socket replays
-  // {type:'connected'} + this frame instead of returning silently — without it
-  // the fresh renderer never leaves "Connecting…".
+  // Last full snapshot, replayed to a reloaded renderer, which would otherwise stay "Connecting…".
   let lastPresence: Record<string, unknown> | null = null;
   // Hidden mode, and whether THIS connection's server has confirmed it (see HIDDEN MODE above).
   let hidden = false;
@@ -165,18 +119,10 @@ export function createPresenceSocket(opts: {
           }
           return;
         }
-        // Cache the latest full presence snapshot for renderer-reload replay
-        // (see lastPresence above).
         if (ev && ev.type === 'presence') {
           lastPresence = ev;
         } else if (lastPresence) {
-          // Fold the roster deltas into the cached snapshot (same semantics as
-          // the game-reducer's USER_JOINED/LEFT/STATUS). Without this, a
-          // renderer reload replayed the CONNECT-TIME roster and resurrected
-          // friends who had since left — the client-side twin of the server's
-          // ghost-socket stuck-"Online" bug (2026-07-22 investigation).
-          // A delta arriving before any snapshot is skipped: a roster can't be
-          // synthesized from deltas, and the server always snapshots first.
+          // Fold deltas into the snapshot (as game-reducer does), or a reload resurrects friends who left.
           const users = Array.isArray(lastPresence.users) ? (lastPresence.users as Array<{ id: string }>) : [];
           if (ev?.type === 'user-joined' && ev.user) {
             lastPresence = { ...lastPresence, users: [...users.filter((u) => u.id !== ev.user.id), ev.user] };
@@ -211,14 +157,8 @@ export function createPresenceSocket(opts: {
     onTeardown: () => { lastPresence = null; },
   });
 
-  // Suspend gate (2026-07-22, "closed MacBook stays Online" follow-up to the
-  // ghost-socket fix): the engine's effective desire is rendererDesired AND
-  // awake. On OS suspend we close NOW, while the network is still up, so the
-  // close frame reaches the server and friends see "Last seen just now"
-  // immediately — instead of a silently-dead socket riding the server's
-  // staleness timeout. macOS dark wakes never fire powerMonitor 'resume', so a
-  // lid-closed laptop can't blip back online from a maintenance wake; a real
-  // wake restores whatever the renderer wanted.
+  // Desired = renderer's wish AND awake. On suspend close now, while the network is up, so friends see it
+  // at once; macOS dark wakes fire no 'resume', so a closed lid cannot blip online.
   let rendererDesired = false;
   let suspended = false;
   let idle = false;
@@ -228,13 +168,8 @@ export function createPresenceSocket(opts: {
     setDesired(want) { rendererDesired = want; applyDesire(); },
     setHidden(next) {
       if (hidden === next) return;
-      // Switching modes needs a NEW connection (the mode is part of the URL): drop the current one
-      // first, so a visible socket is closed — and announced as left — before a hidden one opens.
-      // WHY no reconnect here (final review F2): this used to call applyDesire(), which opened the
-      // `?hidden=1` socket at once — BEFORE social-handlers had asked the server whether it can hide
-      // this device, so an older server announced the user online. The wish to be connected is dropped
-      // with the old mode; setDesired(true) re-asserts it once the new mode is allowed to connect, and
-      // a wake or idle change in between cannot open anything (applyDesire reads rendererDesired).
+      // Drop the current socket (mode is in the URL) and do NOT reconnect: that could open `?hidden=1`
+      // before the server's capability check. setDesired(true) re-asserts it.
       rendererDesired = false;
       engine.setDesired(false);
       hidden = next;
@@ -246,31 +181,24 @@ export function createPresenceSocket(opts: {
       suspended = asleep;
       applyDesire();
     },
-    // Independent axis from suspend: a dark wake clears suspended but not
-    // idle, so a lid bumped open cannot flash a false "Online" — only real
-    // input (which clears idle via the poller) reconnects.
+    // Independent of suspend: a lid bumped open stays idle until real input.
     setIdle(nowIdle) {
       if (idle === nowIdle) return;
       idle = nowIdle;
       applyDesire();
     },
     send(message) {
-      // While hidden, nothing a friend could notice leaves this computer (the server refuses these
-      // too — this is the second lock on the same door).
+      // While hidden, send nothing a friend could notice (the server refuses these too).
       if (hidden && HIDDEN_BLOCKED.has(String(message.type))) return false;
       return engine.send(JSON.stringify(message));
     },
-    // True only when a socket exists AND finished its handshake — lets the
-    // presence-send handler return an honest failure instead of silently
-    // dropping a frame with a success receipt.
+    // Only after the handshake, so a send can report failure honestly.
     isConnected() { return engine.isOpen() && (!hidden || helloSeen); },
     repairIfStalled() {
       if (!engine.isStalled()) return false;
-      // desired is already true inside the engine; setDesired(true) on a
-      // desired-but-socketless engine is exactly its connect path.
+      // On a desired-but-socketless engine this is the connect path.
       engine.setDesired(true);
-      // Still stalled means there is still no token — nothing was sent, so
-      // report no action (keeps the caller's log to real reconnects).
+      // Still stalled means no token yet: report no action.
       return !engine.isStalled();
     },
     destroy() { engine.destroy(); },

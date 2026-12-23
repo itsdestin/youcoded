@@ -1,12 +1,7 @@
-// claude-launch.c — usr/bin/claude: starts Anthropic's Claude Code binary, unmodified, through the bundled musl loader.
-//
-// WHY (2026-10-15): Anthropic's terms for offering Claude Code in a product require that "the Claude Code binary must
-// not be modified" (code.claude.com/docs/en/legal-and-compliance). The official linux-arm64-musl build names
-// /lib/ld-musl-aarch64.so.1 as its loader, which Android does not have, so instead of rewriting that header the
-// binary ships byte-for-byte as libclaude.so and this launcher runs it the way any dynamic program is run:
-//   <loader> --argv0 claude <native-lib-dir>/libclaude.so <args…>
-// Proved on a phone before the rebuild (A0): version, a network call and the full TUI under a terminal.
-// The loader path is fixed at build time (LOADER, per package id); the binary sits next to this launcher.
+// usr/bin/claude. Anthropic's terms forbid modifying the Claude Code binary, and it names a loader
+// Android lacks, so it ships unchanged as libclaude.so and runs through the bundled musl loader:
+//   <loader> --argv0 claude <native-lib-dir>/libclaude.so <args>
+// LOADER is fixed per package id at build time.
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>

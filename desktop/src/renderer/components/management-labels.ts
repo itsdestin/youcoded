@@ -4,13 +4,9 @@ import { workflowPlanOf } from '../../shared/workflow-plan';
 import { PEER_DELIVERY_WORDS, type PeerDeliveryState } from '../../shared/peer-delivery';
 
 /**
- * Card wording for calls that MANAGE a helper or a background task rather than doing work
- * themselves (Destin, 2026-10-22: "checking the status of subagents or sending additional notes
- * often still reports as 'hiring specialist', which makes it seem like were adding a new subagent
- * when we arent"). Claude Code's SendMessage, TaskOutput, TaskStop, Monitor, ScheduleWakeup and
- * Workflow, and the native BashOutput / KillShell. Each names what it acts on — the helper's or
- * command's own description (hooks/useBackgroundTarget.ts) — never a bare tool name or id.
- * Split out of ToolCard.tsx's friendlyToolDisplay, which calls it, to keep that file in budget.
+ * Card wording for calls that MANAGE a helper or background task, so they don't
+ * read as hiring a new one. Names what each acts on (useBackgroundTarget.ts),
+ * never a bare tool name or id.
  */
 
 function truncate(s: string, max: number): string {
@@ -18,11 +14,9 @@ function truncate(s: string, max: number): string {
 }
 
 /**
- * A SendMessage to one of Claude's OTHER sessions rather than to a helper of this chat (Destin, 2026-12-04: such
- * cards read "Sent a note to a helper"). Claude Code's own result says which it was: "→ youcoded-dev-5f (another
- * Claude session on this machine; in that session's inbox …)" — 14 of 14 session sends across this computer's
- * transcripts (2.1.3xx), never on a helper's; a "uds:" address is always a session. A bare name alone cannot
- * decide it: a helper can be given a name too. Shared with the collapsed group's sentence (tool-group-summary).
+ * A SendMessage to another Claude session, not this chat's helper. Claude Code's
+ * result says so ("→ … another Claude session"); a "uds:" address is always one.
+ * A name alone cannot decide: helpers can be named too.
  */
 export function isSessionMessage(tool: Pick<ToolCallState, 'toolName' | 'input' | 'response'>): boolean {
   if (tool.toolName !== 'SendMessage') return false;
@@ -45,11 +39,10 @@ export function managementDisplay(
       const to = asString(input.to) || asString(input.recipient);
       const toSession = !targetLabel && isSessionMessage(tool);
       if (toSession) {
-        // Your title when the session is open in YouCoded (deck A-7); else Claude Code's code. A bare socket address
-        // means nothing to a person, so an untitled one is just "another session".
+        // Your title if the session is open here, else Claude Code's code; never a socket address.
         const name = peer?.title ? `"${truncate(peer.title, 50)}"`
           : /^uds:/.test(to) ? 'another session' : `the session "${truncate(to.replace(/\s*\[[0-9a-f]+\]$/, ''), 50)}"`;
-        // What became of it (deck A-8, C-8) replaces the note once Claude Code reports back: it is the news.
+        // Once delivery is reported it replaces the note.
         const detail = peer?.delivery && !active && tool.status !== 'failed' ? `· ${PEER_DELIVERY_WORDS[peer.delivery]}`
           : note ? `· ${truncate(note.replace(/\n/g, ' '), 80)}` : '';
         return {
@@ -58,7 +51,7 @@ export function managementDisplay(
         };
       }
       const who = targetLabel ? `"${truncate(targetLabel, 50)}"` : 'a helper';
-      // A message to a FINISHED helper starts it again: Claude Code says so in the result.
+      // Messaging a FINISHED helper restarts it.
       const resumed = (tool.response ?? '').includes('"resumedAgentId"');
       const label = active ? `Messaging ${who}`
         : resumed ? `Resumed ${who}`
@@ -67,8 +60,6 @@ export function managementDisplay(
     }
 
     case 'ListAgents':
-      // Claude looking up its other sessions (and its own helpers) before messaging one (2026-12-04: the card
-      // showed the bare tool name).
       return { label: active ? 'Looking up your other sessions' : 'Looked up your other sessions', detail: '' };
 
     case 'TaskOutput':
@@ -76,7 +67,7 @@ export function managementDisplay(
     case 'BashOutput':
     case 'KillShell': {
       const id = asString(input.task_id) || asString(input.taskId) || asString(input.shell_id);
-      // TaskStop's result names what it stopped: "Successfully stopped task: <id> (<description>)".
+      // TaskStop's result names what it stopped.
       const fromResult = /stopped task: \S+ \(([^)]+)\)/.exec(tool.response ?? '')?.[1];
       const name = targetLabel || fromResult;
       const what = name ? `"${truncate(name, 50)}"` : 'a background task';
@@ -109,11 +100,11 @@ export function managementDisplay(
     }
 
     case 'Workflow': {
-      // The workflow's own name: `name`, or the one its script's meta block gives (the card's own reader, one parse per script).
+      // `name`, or the script's meta block.
       const script = asString(input.script);
-      // Fallback: a script with no `export const meta` block still names itself somewhere (the label's earlier reading).
+      // A script without `export const meta` may still name itself.
       const name = asString(input.name) || workflowPlanOf(script).name || /name:\s*['"]([^'"]+)['"]/.exec(script)?.[1] || '';
-      // While it waits for your OK it has not started (deck cc-workflows-messaging W-2 approval card).
+      // Not started while awaiting approval.
       if (tool.status === 'awaiting-approval') return { label: 'Wants to run a workflow', detail: name ? `· ${name}` : '' };
       return { label: active ? 'Running a workflow' : 'Ran a workflow', detail: name ? `· ${name}` : '' };
     }

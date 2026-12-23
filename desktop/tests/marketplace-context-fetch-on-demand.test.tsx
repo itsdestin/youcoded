@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// The marketplace providers sit at the app root but fetch nothing until a
-// screen that shows their data mounts (2026-09-16 audit W16), and the
-// installed-skills list and favourites are fetched once, by SkillContext,
-// not a second time by the marketplace (audit W17).
+// The marketplace providers fetch nothing until a screen that shows their data mounts; SkillContext alone fetches the
+// installed list and favourites.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, cleanup } from '@testing-library/react';

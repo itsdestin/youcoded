@@ -282,7 +282,7 @@ export class ChatMover {
       // WHY the head is made durable BEFORE it is answered (one writer per chat): the taker waits for the sealed head, and the seal is what survives a lost answer, a restart or a second taker. A check writes nothing: it moves nothing. A seal that cannot be written refuses the move as still checking, with nothing changed.
       if (fin && !check) { try { await this.#o.port.sealHead?.(chat, fin); } catch { this.#o.log?.('move-seal-failed'); this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'chat-checking', notes }, notes, held: null, from: host, prov: null }; /* benign: nothing is moved; the person asks again */ } }
       if (check) this.releaseHold(chat, owner); else held = { device: 'here', owner, to: this.#o.nameOf?.(taker) ?? undefined };
-    } else if (host && host !== taker && host !== this.#o.self) {
+    } else if (host && host !== 'pending' && host !== taker && host !== this.#o.self) {   // 'pending': unsettled, there is no one device to ask
       // WHY asked twice when it is connected (rebuild step 3): online but silent is not off. Its chat is not taken on the strength of a slow answer; "That device did not answer" and the person tries again.
       const on = (await this.#o.port.online?.(host)) ?? false;
       const r = await this.askRole(host, chat, 'hold', check, { tries: on ? 2 : 1, waitMs: 4000, id: owner, from: host });

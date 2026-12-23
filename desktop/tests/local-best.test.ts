@@ -1,7 +1,4 @@
-// desktop/tests/local-best.test.ts
-// §4.2: "best scores persist locally". The first pass kept them in React state
-// inside the arcade panel, so closing the panel forgot them — a run Destin had
-// just finished and watched the game count.
+// Best scores persist locally, across closing the arcade panel.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { readBest, recordRun, readAllBests } from '../src/renderer/components/game/local-best';
 

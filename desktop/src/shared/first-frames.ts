@@ -1,15 +1,10 @@
-// first-frames.ts — a phone's sign-in and first requests carried in the socket's opening request (2026-10-22 phone speed).
+// A phone's sign-in and first requests carried in the socket's opening request, saving a round trip: subprotocol
+// names reach the computer WITH the upgrade.
 //
-// WHY: after the socket opened, the phone sent its sign-in and early requests and waited one more round trip (~470 ms on
-// Destin's phone) for the answers. A WebSocket's opening request can name "subprotocols", which reach the computer WITH the
-// upgrade, so the phone puts those first messages there and the computer answers them in the same flight as its "connected".
-//
-// The phone offers three names, in this order:
-//   'youcoded'                  — what a computer that knows nothing of this picks (ws picks the first offered when the server
-//                                 has no handleProtocols), so the phone sees it and sends its messages itself, as before;
-//   'youcoded-first-frames'     — what a computer that took the messages picks: the phone sends nothing more;
-//   'yc-frames.<base64url>'     — the messages: a JSON array of the frames' text, base64url so every character is allowed in a
-//                                 subprotocol name.
+// The phone offers three names, in order:
+//   'youcoded'                : what an older computer picks (ws takes the first offered), so the phone sends normally;
+//   'youcoded-first-frames'   : picked by a computer that took the messages: the phone sends nothing more;
+//   'yc-frames.<base64url>'   : a JSON array of the frames' text (base64url: legal in a subprotocol name).
 
 export const PLAIN_PROTOCOL = 'youcoded';
 export const TOOK_FRAMES_PROTOCOL = 'youcoded-first-frames';

@@ -6,8 +6,8 @@ describe('resolvePreset', () => {
     const p = resolvePreset('coder');
     expect(p.manifest.id).toBe('coder');
     expect(p.defaultMode).toBe('auto-edit');
-    // 2026-09-05: the TodoWrite planning rule moved to prompts/shared-doctrine.ts
-    // (said once for both presets); the coder body is recognised by its verify rule.
+    // The planning rule is shared doctrine (prompts/shared-doctrine.ts); the coder body is recognised by
+    // its verify rule.
     expect(p.body).toContain('Verify your work');
     expect(p.presetRules).toEqual([]);
   });

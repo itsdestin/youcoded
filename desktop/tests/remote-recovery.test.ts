@@ -16,11 +16,8 @@ describe('recovery never repeats an action and never loses a pairing', () => {
   });
 
   it('request ids name the device and the connection', () => {
-    // `msg-N` came from a per-page-load counter, so two devices — or one device after a
-    // reload — produced the same ids and the host could answer about the wrong request.
-    // Matched as a pattern rather than quoted: a literal template expression in a plain
-    // string is banned by lint, and escaping it would obscure what is being pinned.
-    // A random per-page tag follows, so a reloaded page never re-sends an id the host remembers as answered.
+    // Request ids must not come from a per-page counter alone, or two devices or a reloaded page produce the
+    // same ones; a per-page tag follows. Matched as a pattern (lint bans a template in a string).
     expect(shim).toMatch(/myDeviceId \|\| 'anon'\}:.\{generation\}:.\{\+\+messageId\}:.\{pageNonce\}/);
     expect(shim).toContain('makeRequestId(connectionGeneration)');
     expect(server).toContain("const deviceId = id.split(':')[0];");
@@ -48,8 +45,7 @@ describe('recovery never repeats an action and never loses a pairing', () => {
     // terminate(), so the drop is noticed when it happens rather than after ws's own 30 s wait.
     expect(server).toContain('socket.terminate();');
     expect(server).toContain("ws.on('pong'");
-    // And the log can tell a phone that was locked from a connection that broke mid-use: the
-    // 2026-09-11 log recorded seven drops in ten minutes with no times and no way to tell.
+    // The log carries timestamps and silence length, so a locked phone can be told from a broken connection.
     expect(server).toContain('new Date().toISOString()');
     expect(server).toMatch(/silent for \$\{silent\} s/);
   });

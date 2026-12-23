@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-// marketplace-context — MarketplaceProvider's install / uninstall / update
-// bookkeeping: progress keys, install telemetry, the SkillContext refresh after
-// a mutation, update detection, and the footer that reports each operation.
-// Its fetch-on-demand behaviour lives in marketplace-context-fetch-on-demand.test.tsx
-// (WHY a second file: that one replaces theme-context with a file-wide vi.mock,
-// which this file's sections use for real).
+// MarketplaceProvider's install/uninstall/update bookkeeping. Fetch-on-demand is in its own file, which mocks
+// theme-context file-wide.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -32,14 +28,8 @@ afterEach(() => {
   __resetStatsCacheForTests();
 });
 
-// Bug: MarketplaceCard asked `installingIds` for a BARE marketplace id while
-// marketplace-context records progress under `skill:<id>`. The two strings can
-// never be equal, so a plugin install showed no "Installing…" state at all.
-// Themes hid the bug because both sides already agreed on `theme:<slug>`.
-//
-// These tests pin the two halves together: the writer (the context) and every
-// reader (the card, the detail overlay, the footer strip) must derive the key
-// from the same helper — `installTrackingKey` in marketplace-context.
+// Writer (context) and readers (card, overlay, footer) must derive the progress key from the same helper,
+// `installTrackingKey`, or an install shows no "Installing…" state.
 describe('install progress key parity', () => {
   // Held open so the install stays "in flight" while we assert on the card.
   let releaseInstall: (() => void) | undefined;
@@ -178,21 +168,15 @@ describe('install progress key parity', () => {
     await act(async () => { releaseThemeInstall?.(); await pending; });
   });
 
-  // The shape of the key itself is load-bearing beyond the card:
-  // InstallingFooterStrip splits on the `skill:` / `theme:` prefix to decide
-  // which registry to look the display name up in. Bare ids would render as
-  // raw slugs there.
+  // InstallingFooterStrip splits on the `skill:` / `theme:` prefix to pick a registry.
   it('builds prefixed keys for both kinds', () => {
     expect(installTrackingKey('skill', 'sample-skill')).toBe('skill:sample-skill');
     expect(installTrackingKey('theme', 'sample-theme')).toBe('theme:sample-theme');
   });
 });
 
-// Verifies that installSkill() and installTheme() fire POST /installs telemetry
-// after a successful local install and that telemetry failures never surface to
-// the caller. Themes report under a `theme:<slug>` plugin id; without
-// this call the installs table holds zero theme rows and a theme's download
-// count would read 0 forever.
+// installSkill() and installTheme() post install telemetry (themes as `theme:<slug>`), and its failures never reach
+// the caller.
 describe('install telemetry', () => {
   // ── Probe ──────────────────────────────────────────────────────────────────────
 
@@ -371,10 +355,7 @@ describe('install telemetry', () => {
     });
   });
 
-  // ── Theme installs ───────────────────────────────────────────────────
-  // Themes are recorded under a `theme:<slug>` plugin id so the Worker can count
-  // them separately from plugins. Before this, installTheme() never told the
-  // Worker anything, so the installs table had no theme rows at all.
+    // ── Theme installs ───────────────────────────────────────────────────
 
   describe("installTheme telemetry", () => {
     beforeEach(() => {
@@ -425,9 +406,7 @@ describe('install telemetry', () => {
       const mock = makeMock({ signedIn: true, themeInstallFails: true });
       const installTheme = await mount(mock);
 
-      // The failure is REPORTED now (error inventory 2026-09-10, false message 14): the
-      // provider used to resolve quietly on { status: 'failed' }, so a theme that never
-      // landed on disk looked like nothing at all to the person who asked for it.
+      // A failed install must be reported, not resolve quietly.
       await act(async () => {
         await expect(installTheme("ocean-depths")).rejects.toThrow("Theme not found in registry");
       });
@@ -451,13 +430,7 @@ describe('install telemetry', () => {
   });
 });
 
-// Verifies that MarketplaceContext mutations (install/uninstall) trigger a
-// SkillContext.refreshInstalled() so the CommandDrawer doesn't go stale.
-//
-// Without the wiring this test exercises, plugins installed from the
-// marketplace would not appear in the drawer until app restart — latent on
-// desktop but newly visible on Android once the cold-start race fix exposes
-// installed plugins in the first place.
+// Install/uninstall must call SkillContext.refreshInstalled(), or the CommandDrawer is stale until restart.
 describe('MarketplaceContext refreshes SkillContext after install/uninstall', () => {
   let listCalls = 0;
   let installCalls = 0;
@@ -520,9 +493,7 @@ describe('MarketplaceContext refreshes SkillContext after install/uninstall', ()
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
     const baseline = listCalls;
     await act(async () => { await installFn!('foo'); });
-    // After install exactly ONE skills.list: SkillContext.refreshInstalled().
-    // The marketplace no longer keeps its own copy of the installed list
-    // (2026-09-16 audit W17), so its fetchAll() makes no second call.
+    // Exactly ONE skills.list after install: the marketplace keeps no copy of its own.
     expect(listCalls).toBe(baseline + 1);
     expect(installCalls).toBe(1);
   });
@@ -548,16 +519,7 @@ describe('MarketplaceContext refreshes SkillContext after install/uninstall', ()
   });
 });
 
-// Pins how the marketplace decides an item has an update.
-//
-// WHY this test exists: the only signal used to be the version number, which is
-// whatever the author last typed into plugin.json. Half the catalog mirrors
-// repos whose authors never bump it, so real changes went unannounced. The app now
-// records the exact commit each install landed on, and the catalog publishes the
-// commit it currently lists — so "the code moved" is now visible even when the
-// version did not. The two checks stay SEPARATE and are OR'd: a deliberate
-// version bump and a silent repo change are different facts, and either one
-// means there is something new to fetch.
+// Update detection is version OR commit, kept separate: many authors never bump the version.
 describe('updateAvailable: version OR commit', () => {
   const row = (over: Record<string, unknown> = {}) => ({
     id: 'x', displayName: 'Example', description: 'd', tagline: 'd', author: 'T',
@@ -642,11 +604,8 @@ describe('updateAvailable: version OR commit', () => {
   });
 });
 
-// Pins when a THEME shows Update (marketplace-context.tsx, the themeEntries loop).
-// WHY: a theme edited in place with no version bump (Morning Rounds) never offered Update. The
-// store's file list is now stamped at install time (shared/theme-fingerprint.ts), and a different
-// stamp means "the files changed". Every "stay quiet" case below is one where guessing would
-// put a false Update badge on someone's library.
+// Theme Update = version OR changed files (the file list is stamped at install, shared/theme-fingerprint.ts). Every
+// quiet case is one where guessing would put a false badge on a library.
 describe('theme updateAvailable: version OR changed files', () => {
   const FH_A = themeFingerprint({ fileHashes: { 'manifest.json': 'aa', 'assets/m.svg': 'bb' } })!;
   const FH_B = themeFingerprint({ fileHashes: { 'manifest.json': 'aa', 'assets/m.svg': 'cc' } })!;
@@ -726,17 +685,8 @@ describe('theme updateAvailable: version OR changed files', () => {
 });
 
 /**
- * The marketplace footer names the operation that actually ran — and a failure that
- * came back as an ANSWER counts as a failure.
- *
- * marketplace-context recorded uninstall
- * and update exceptions in the same map, under the same key shape, as installs, and
- * InstallingFooterStrip printed every entry as "Failed to install {label}". Its in-flight
- * line said "Installing" for all three operations too. The refreshes that run AFTER a
- * mutation succeeded sat inside the same try, so a failed drawer refresh reported a
- * working install as failed. And install/update/uninstall mostly RESOLVE their failures
- * (`{ status: 'failed', error }`, `{ ok: false, error }`) — the context never read them,
- * so a failed install looked like nothing at all and still posted install telemetry.
+ * The footer names the operation that actually ran. install/update/uninstall mostly RESOLVE their failures
+ * (`{ status: 'failed' }`, `{ ok: false }`), and a failed follow-up refresh must not mark a good install failed.
  */
 describe('InstallingFooterStrip — the words match the operation and its result', () => {
   let lastAction: Promise<unknown> = Promise.resolve();
@@ -836,8 +786,7 @@ describe('InstallingFooterStrip — the words match the operation and its result
     expect(screen.queryByText(/failed to install/i)).toBeNull();
   });
 
-  // A failure used to clear itself after 6 seconds, taking its reason with it — the detail
-  // page then showed a plain Install button as if nothing had happened (2026-10-05).
+  // A failure stays, with its reason, until dismissed.
   it('a failed install stays until it is dismissed, however long it is left', async () => {
     setupWindowClaude({ install: vi.fn().mockResolvedValue({ status: 'failed', error: 'repository not found', type: 'plugin' }) });
     await renderFooter();

@@ -1,16 +1,5 @@
-// The marks of the places a backup can go — Google Drive, iCloud, GitHub — for Backup & sync and
-// its add-a-backup wizard.
-//
-// WHY (small-fixes-3#SF3-6, Destin picked "logos"): the wizard's choices showed an emoji in a
-// coloured circle ("i dont like the icon", SF2-8). The guide gives choices like these the
-// company's own mark ("Sign-in and setup screens": each provider choice carries its provider
-// logo), as ProviderIcon does for model providers. Same source as ProviderIcon: the Simple Icons
-// brand paths on a 24×24 viewBox, one colour (currentColor), so the theme decides the colour.
-//
-// WHY this note (final review, 2026-10-13: "drawn from memory?"): each path below was checked
-// byte for byte against simple-icons@13.21.0 (cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/
-// googledrive.svg, icloud.svg, github.svg) — identical. Simple Icons is CC0-1.0; the marks
-// themselves remain their owners' trademarks. To update one, copy the `d` of the same file.
+// Google Drive, iCloud and GitHub marks. Paths are from simple-icons@13.21.0 (CC0; marks remain
+// their owners' trademarks), in currentColor. To update, copy the `d` from that package.
 import type { ReactElement } from 'react';
 
 export type BackupLogoKind = 'drive' | 'icloud' | 'github';

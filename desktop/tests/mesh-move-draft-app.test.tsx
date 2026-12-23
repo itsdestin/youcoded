@@ -4,7 +4,6 @@
 //   2. session:created   {new watch tab}   (the window selects every new tab)
 //   3. session:handed-over [old, new]      (the engine names the new tab; its own event, so a phone gets it unambiguously)
 // The person was looking at a DIFFERENT chat and had typed text in the old tab: they must stay where they are, and the text must be waiting in the new tab. Nothing is sent.
-import React from 'react';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { act } from '@testing-library/react';
 

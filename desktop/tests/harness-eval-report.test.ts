@@ -1,34 +1,19 @@
-// The report (Task 11). Everything here is a pure string comparison — the
-// renderer takes data and returns markdown, so there is no filesystem, no
-// network, no key and no spend anywhere in this suite.
-//
-// WHAT THESE TESTS ARE FOR. Six tests on this branch have passed with the
-// thing they claimed to test deleted, so every assertion below is written to
-// FAIL when its mechanism is removed, not merely to find a word somewhere on a
-// long page. The two that matter most carry an explicit contrast:
-//   - `never ran` is asserted to render DIFFERENTLY from `passed` (an
-//     assertion that only checked "the page mentions the check" would pass
-//     with the three states collapsed into one).
-//   - an all-discarded judge result is asserted to read as NOT GRADED and to
-//     differ from a judge result that kept a grade (an assertion that only
-//     checked "no grades are printed" would pass on a renderer that printed
-//     nothing at all).
+// The report renderer: pure strings, no filesystem, network, key or spend. Each assertion must FAIL when its
+// mechanism is removed, so `never ran` must render differently from `passed`, and an all-discarded judge result
+// must read NOT GRADED and differ from a kept grade.
 import { describe, it, expect } from 'vitest';
 import { renderReport, type CellResult, type ReportMeta } from '../src/main/harness/eval/report';
 import { cellFilename, type Cell, type EvalPlan } from '../src/main/harness/eval/matrix';
 import type { CaseRun, CheckResult, RubricItem } from '../src/main/harness/eval/case-types';
-// judgeRun is imported so the "no judge" tests can render the shape the
-// ORCHESTRATOR really produces instead of a hand-written one — see the premise
-// fix in the all-discarded group. `judge: null` makes no call and spends
-// nothing, so this stays a pure, offline suite.
+// judgeRun is imported so the "no judge" tests render what the orchestrator really produces; `judge: null`
+// makes no call.
 import { judgeRun, type JudgeResult } from '../src/main/harness/eval/judge';
 import { collectRunFacts } from '../src/main/harness/eval/run-facts';
 import type { TranscriptEvent } from '../src/shared/types';
 
 // --- fixtures ---------------------------------------------------------------
 
-// The answer every quote below is copied out of, so a reader can check these
-// tests exactly the way the report asks Destin to check a grade.
+// The answer every quote below is copied out of.
 const ANSWER = [
   'I read the config loader before changing anything, because the failure only',
   'shows up when two loaders race.',
@@ -86,8 +71,7 @@ const KEPT_GRADE: JudgeResult = {
   kept: 1,
 };
 
-/** A judge that answered in full and had every single grade thrown away. This
- *  is the shape that used to render as an empty (green-looking) grade column. */
+/** A judge that answered and had every grade thrown away. */
 const ALL_DISCARDED: JudgeResult = {
   grades: [],
   warnings: [
@@ -100,14 +84,8 @@ const ALL_DISCARDED: JudgeResult = {
 
 const RUBRIC: RubricItem[] = [{ id: 'tradeoffs', ask: 'Does the answer lay out the trade-offs?' }];
 
-/** One cell block's GRADES region — from its `**Grades**` header to the answer
- *  printed under it.
- *
- *  WHY assertions about grading are scoped to this rather than to the page: the
- *  stated-limits paragraph and the grid legend BOTH discuss grading on every
- *  report, so a page-wide `toContain('not graded')` passes with the block empty.
- *  That trap was measured on this branch once already (the grid test passed off
- *  the legend until it was narrowed), so it is a helper now. */
+/** One cell block's GRADES region. Grading assertions are scoped to it: the limits paragraph and grid legend
+ *  also mention grading, so a page-wide match passes with the block empty. */
 function gradeBlockOf(page: string): string {
   const start = page.indexOf('**Grades**');
   if (start < 0) throw new Error(`no **Grades** block on this page:\n${page}`);
@@ -171,11 +149,7 @@ describe('a check that never ran is not a check that passed', () => {
   }
 
   it('renders the two states as different text, not just different icons', () => {
-    // THE DISCRIMINATING ASSERTION. Both pages name the check and its detail,
-    // so an assertion of the form `expect(out).toContain('noToolErrors')`
-    // passes on a renderer that collapsed the three states into one. These do
-    // not: the two pages must differ, and each must carry its own state word
-    // while carrying neither the other's.
+    // The two pages must differ, each with its own state word and not the other's.
     const passed = render('passed');
     const never = render('never-ran');
     expect(never).not.toBe(passed);
@@ -218,10 +192,7 @@ describe('a run whose grades were all discarded is ungraded, not clean', () => {
   const graded = renderReport(PLAN, [ok({ judge: KEPT_GRADE })], META);
 
   it('says NOT GRADED and explains that an empty grade list is not "no issues found"', () => {
-    // THE DISCRIMINATING ASSERTION. `grades: []` and a kept grade must not
-    // produce the same page, and the discarded one must be positively labelled
-    // — an assertion of the form "no grade line is printed" would also pass on
-    // a renderer that printed nothing for either.
+    // The discarded result must be positively labelled: "no grade line" also passes on a blank page.
     expect(discarded).not.toBe(graded);
     expect(discarded).toContain('NOT GRADED');
     expect(discarded).toMatch(/discarded/i);
@@ -230,10 +201,7 @@ describe('a run whose grades were all discarded is ungraded, not clean', () => {
   });
 
   it('marks the square as not graded in the grid instead of leaving it blank', () => {
-    // Asserted against the GRID ROW, not the whole page: the legend explains
-    // what `not graded` means on every report, so a page-wide `toContain`
-    // passes even with the grid rendering an empty column — measured, this
-    // test did exactly that until it was narrowed.
+    // Against the GRID ROW: the legend explains `not graded` on every report.
     const row = (page: string) => page.split('\n').find((l) => l.startsWith('| config-investigation |'))!;
     expect(row(discarded)).toMatch(/not graded/i);
     expect(row(graded)).not.toMatch(/not graded/i);
@@ -253,14 +221,8 @@ describe('a run whose grades were all discarded is ungraded, not clean', () => {
     expect(unavailable).not.toMatch(/discarded/i);
   });
 
-  // PREMISE FIX (fix pass 1, 2026-08-12 review, IMPORTANT 3). This test used to
-  // pass `judge: undefined` — a shape the ORCHESTRATOR CANNOT PRODUCE, because
-  // gradeCell always assigns the result of judgeRun. So it was green while the
-  // real path printed "the judge returned no grades for this run": an assertion
-  // about a call that was never made, on the page someone reads to decide how to
-  // spend money. The fix is to stop hand-writing the shape and let the real
-  // judgeRun produce it — `judge: null` means no judge, needs no network, no key
-  // and no spend, and is exactly what gradeCell passes when a plan names none.
+  // The shape comes from the real judgeRun: gradeCell always assigns its result, so `judge: undefined` cannot
+  // happen.
   it('says so when no judge was configured at all, on the shape the orchestrator really produces', async () => {
     const run = makeRun();
     const real = await judgeRun(run, RUBRIC, null, []);
@@ -268,7 +230,7 @@ describe('a run whose grades were all discarded is ungraded, not clean', () => {
     // Scoped to the cell's grade block, not the page: the limits section and the
     // grid legend both talk about grading, so a page-wide match proves nothing.
     expect(gradeBlockOf(out)).toMatch(/no judge was configured/i);
-    // The sentence that used to print here — about a judge that answered.
+    // Wording for a judge that answered, which this one never did.
     expect(gradeBlockOf(out)).not.toMatch(/the judge returned no grades/i);
   });
 
@@ -297,10 +259,7 @@ describe('a run whose grades were all discarded is ungraded, not clean', () => {
   });
 
   it('does not let a grading failure delete grades the judge already returned', () => {
-    // Fix pass 1 (2026-08-12 review, MINOR 2). gradeCell writes .grades.json
-    // AFTER judgeRun, inside the same try — so a failed write landed in
-    // `gradingError` and the whole block rendered NOT GRADED, throwing away
-    // grades that had already been paid for.
+    // A failed .grades.json write after judging must not render paid grades as NOT GRADED.
     const out = renderReport(PLAN, [ok({ judge: KEPT_GRADE, gradingError: 'ENOSPC: no space left on device' })], META);
     const block = gradeBlockOf(out);
     // The grades survive, with their score and their quote…
@@ -327,10 +286,7 @@ describe('a run whose grades were all discarded is ungraded, not clean', () => {
 
 describe('checks that were never recorded are not "this case declares none"', () => {
   it('renders an absent check list differently from an empty one', () => {
-    // gradeCell can leave `checks` undefined (anything in the grading step that
-    // throws before they are recorded). Rendering that as "declares no checks"
-    // states a definite fact about the CASE, invented from missing data — the
-    // never-ran failure one level up.
+    // Unrecorded `checks` (grading threw) must not render as "declares no checks".
     const notRecorded = renderReport(PLAN, [ok({ checks: undefined })], META);
     const declaresNone = renderReport(PLAN, [ok({ checks: [] })], META);
     expect(notRecorded).not.toBe(declaresNone);
@@ -391,10 +347,7 @@ describe('a plan with two build arms', () => {
   });
 
   it('leaves the build off the line when there is only one arm', () => {
-    // Otherwise every line on every single-build report carries the same word.
-    // The plan NAMES its one build: measured, a version of this test that used a
-    // build-less plan did not discriminate, because breaking the label then
-    // printed "build null" and the assertion below was looking for the id.
+    // The plan NAMES its one build: without one, a broken label prints "build null" and this would not notice.
     const out = renderReport({ ...PLAN, builds: [{ id: 'current', dist: '/abs/dist' }] }, [], META);
     const section = out.slice(out.indexOf('## Combinations that did not run'), out.indexOf('## The answers'));
     expect(section).toContain('config-investigation · draft · Claude Opus 5');
@@ -413,8 +366,7 @@ describe('the did-not-run list is keyed on a RUN, not on a result object', () =>
     })));
     const out = renderReport(PLAN, dead, META);
     const section = out.slice(out.indexOf('## Combinations that did not run'), out.indexOf('## The answers'));
-    // The header says 0 of 4; this section used to say the opposite two screens
-    // below it, because a 402'd CellResult counted as the combination "running".
+    // A failed (402) cell did not run, matching the header's count.
     expect(out).toMatch(/\*\*0 of 4\*\*/);
     expect(section).not.toMatch(/None —/);
     expect(section).toContain('config-investigation · none · Claude Opus 5');

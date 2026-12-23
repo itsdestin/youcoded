@@ -1,5 +1,5 @@
-// WHY: a session name containing backslashes (Windows path, "\n", "\c") used to be run
-// through printf %b and got rewritten; it must print exactly as typed.
+// A session name with backslashes (Windows path, "\n") must print exactly as typed
+// (no printf %b).
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'child_process';
 import fs from 'fs';

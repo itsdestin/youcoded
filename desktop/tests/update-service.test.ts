@@ -360,9 +360,8 @@ describe('update service downloads', () => {
     expect(started).not.toHaveBeenCalled();
   });
 
-  // WHY (card #186): an install owned by another pacman package (AUR youcoded-bin) cannot take the
-  // official file, so the main process itself must refuse, even when the click lands before startup
-  // finished working out the install facts (the call is made straight after load, not after a check).
+  // An install owned by another pacman package cannot take the official file: main refuses,
+  // even before startup has worked out the install facts.
   it('refuses to download for an install managed by another package, even straight after startup', async () => {
     mocks.kind = 'pacman-other';
     const s = await load();
@@ -456,7 +455,7 @@ describe('update service downloads', () => {
     await expect(s.fetchUrlToBuffer('https://github.com/manifest', 1024)).rejects.toMatchObject({ code: 'network-failed', httpStatus: 404 });
   });
 
-  // ---- failures, races and the guards behind them (T2 review) ----
+  // ---- failures, races and the guards behind them ----
 
   it('tells every window when a download dies, so the popup leaves "Downloading…"', async () => {
     started.mockRejectedValue(new Error('boom'));
@@ -1065,5 +1064,21 @@ describe('launch keeps the installer when the signed-file fetch fails', () => {
     const { result, kept } = await run(200, true);
     expect(result).toMatchObject({ success: false, error: 'verify-failed' });
     expect(kept).toBe(false);
+  });
+});
+
+// "Get beta builds": an iPhone app is updated by Apple alone, so its backend says it has no channel and the row hides.
+describe('update service beta channel', () => {
+  beforeEach(() => { vi.resetModules(); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('reports no channel on an iPhone, and the saved setting everywhere else', async () => {
+    vi.stubEnv('YOUCODED_HOST_OS', 'ios');
+    const phone = (await import('../src/main/update-service')).getUpdateService();
+    expect(phone.betaChannelState()).toEqual({ betaChannel: null, effective: false, unsupported: true });
+    vi.resetModules();
+    vi.stubEnv('YOUCODED_HOST_OS', 'android');
+    const android = (await import('../src/main/update-service')).getUpdateService();
+    expect(android.betaChannelState()).toEqual({ betaChannel: null, effective: false });
   });
 });

@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-// WHY: electron-builder notarizes/staples the .app before packaging. The DMG handed
-// to users needs its own ticket too, and must finish changing BEFORE update hashes
-// or upload. This helper is shared by beta and release workflows.
+// The DMG needs its own notarization ticket, stapled before update hashes or upload.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -38,9 +36,7 @@ export function notarizeInstallers(directory, env = process.env, run = execute) 
     run('xcrun', ['stapler', 'validate', file]);
     run('codesign', ['--verify', '--strict', '--verbose=2', file]);
     run('spctl', ['--assess', '--verbose=2', '--type', 'open', '--context', 'context:primary-signature', file]);
-    // WHY: checking an unpacked build directory is not proof of what the user
-    // downloads. Inspect the app FROM the final read-only image with the same
-    // strict verifier, and detach it even when that assessment fails.
+    // Verify the app inside the final image, which is what users download.
     const mount = fs.mkdtempSync(path.join(os.tmpdir(), 'youcoded-dmg-'));
     let mounted = false;
     try {

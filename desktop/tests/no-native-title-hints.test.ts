@@ -1,8 +1,6 @@
-// WHY (card #135): the browser's own `title=` hover bubble is drawn by the operating system, so no
-// theme can style it. Every hover hint in the app goes through <Tooltip> (components/ui/Tooltip.tsx).
-// This pins the conversion: a plain element (button, span, div, ...) must not carry `title=`.
-// iframes are exempt - their `title` is the frame's accessible name, never shown on hover.
-// Button, Toggle and Chip take a `title` prop and hand it to <Tooltip> themselves.
+// The browser's `title=` bubble is drawn by the OS and no theme can style it, so plain elements use
+// <Tooltip> instead. iframes are exempt (`title` is the frame's accessible name); Button, Toggle and
+// Chip hand their `title` prop to <Tooltip>.
 import { describe, it, expect } from 'vitest';
 import * as ts from 'typescript';
 import fs from 'node:fs';

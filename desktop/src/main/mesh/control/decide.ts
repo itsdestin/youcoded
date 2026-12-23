@@ -61,6 +61,10 @@ export interface VersionInfo {
   /** An id that always names THIS branch, even for the main version (whose `id` is the chat id). A writer of `deleted` / `talk-only` names this, never the chat id (design 5.4 rule 13, review F2b). */
   stableId?: string;
   hostRemoved?: string;
+  /** A second version that lost to a person's "Continue here" (the order rule). Its lines are kept whole on whoever holds them. */
+  passedOver?: boolean;
+  /** Main version only: host entries that are settled by the order rule but not yet compared by a relation. */
+  compare?: string[];
   /** A version made out of a finished tail (rule 10). */
   tail?: boolean;
   rel?: string;
@@ -251,7 +255,23 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     }
   };
 
-  type Resolved = { none: true } | { pending: true; M: ParsedEntry[]; lastKnown: string | null } | { clusters: Cluster[]; M: ParsedEntry[] };
+  // THE ORDER RULE (move rebuild step 5): for lines that split from the same entry (they share a root), the one holding a person's "Continue here" that the other
+  // lacks wins, at any length. A move (`chip`) never counts. "Holds a set of Continue-heres that strictly contains the other's" and nothing looser: a strict
+  // superset cannot go round in a circle, so every device reaches the same winner. The rule only picks which line is the chat; it drops nothing.
+  const contMemo = new Map<string, Set<string>>();
+  const continuesOf = (e: ParsedEntry): Set<string> => {
+    let out = contMemo.get(e.idHex);
+    if (!out) {
+      out = new Set([e.idHex, ...hostAncestors(e.idHex)].filter((x) => { const h = all.get(x); return !!h && valid(h) && h.body?.kind === 'takeover' && h.body.reason !== 'chip'; }));
+      contMemo.set(e.idHex, out);
+    }
+    return out;
+  };
+  const strictlyMore = (x: Set<string>, y: Set<string>): boolean => x.size > y.size && [...y].every((i) => x.has(i));
+  const sharesRoot = (x: ParsedEntry, y: ParsedEntry): boolean => { const r = new Set(lineOf(x).roots); return lineOf(y).roots.some((i) => r.has(i)); };
+  const beats = (x: ParsedEntry, y: ParsedEntry): boolean => x !== y && strictlyMore(continuesOf(x), continuesOf(y)) && sharesRoot(x, y);
+
+  type Resolved = { none: true } | { pending: true; M: ParsedEntry[]; lastKnown: string | null } | { clusters: Cluster[]; M: ParsedEntry[]; compare: string[]; passedOver: Set<Cluster> };
   const resolveHs = (Hs: ParsedEntry[]): Resolved => {
     const M = maximal(Hs).sort((a, b) => cmp(a.idHex, b.idHex));
     if (M.length === 0) return { none: true };
@@ -259,12 +279,17 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
       const roots = [...new Set(es.flatMap((x) => lineOf(x).roots))].sort(); const branches = [...new Set(es.flatMap((x) => lineOf(x).branches))].sort();
       return { roots, minRoot: roots[0], branches, minBranch: branches[0], key: branches[0] };
     };
-    if (M.length === 1) { const one: Cluster = { entries: [M[0]], host: M[0], losers: [], closure: new Set(), ...mkRoots([M[0]]) }; assignKeys([one]); return { clusters: [one], M }; }
+    if (M.length === 1) { const one: Cluster = { entries: [M[0]], host: M[0], losers: [], closure: new Set(), ...mkRoots([M[0]]) }; assignKeys([one]); return { clusters: [one], M, compare: [], passedOver: new Set() }; }
     // Rule 5: every pair of tips needs a relation; until it has one the chat is pending.
     // WHY not when either side's writer is removed: the relation is written by the device that wrote the longer side, and a removed device will never
     // write one, so the chat would stay unsettled for ever. Both sides then stand as versions (nothing hidden); a relation written later still merges them.
+    // WHY not either when the order rule already puts one of the pair behind a third line: which line is the chat does not depend on that comparison. The pair is
+    // still listed to be compared (`compare`), because a relation can prove the line behind adds nothing.
     const gone = (e: ParsedEntry): boolean => roster.isRemoved(hostDev(e));
+    const behind = new Set(M.filter((x) => M.some((y) => beats(y, x))));
+    const compare = new Set<string>();
     for (let i = 0; i < M.length; i++) for (let j = i + 1; j < M.length; j++) if (!relOf(M[i].idHex, M[j].idHex) && !gone(M[i]) && !gone(M[j])) {
+      if (behind.has(M[i]) || behind.has(M[j])) { compare.add(M[i].idHex); compare.add(M[j].idHex); continue; }
       const rest = Hs.filter((h) => !M.includes(h) && M.some((m) => parentsOf(m).includes(h.idHex)));
       const lk = latest(rest);
       return { pending: true, M, lastKnown: lk ? hostDev(lk) : null };
@@ -277,19 +302,23 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     const rank = (e: ParsedEntry): [number, string] => [e.body?.kind === 'claim' && e.body.ranHere !== null ? 0 : 1, e.idHex];
     const better = (y: ParsedEntry, x: ParsedEntry): boolean => { const a = rank(y); const b = rank(x); return a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]); };
     const dom = (y: ParsedEntry, x: ParsedEntry): boolean => {
-      if (y === x) return false;
+      // a line never takes in one that beats it, however much longer it is: the person said to carry on from the other
+      if (y === x || beats(x, y)) return false;
       const r = relOf(x.idHex, y.idHex); if (!r || !r.prefix) return false;
       const kx = key(x, r.basis === 'combine'); const ky = key(y, r.basis === 'combine');
-      return lt(kx, ky) || (!lt(ky, kx) && better(y, x));
+      return lt(kx, ky) || (!lt(ky, kx) && (beats(y, x) || better(y, x)));
     };
     // WHY the fallback (review F3): with mixed bases the order could cycle and leave no copy on top; decide must never throw for any entry set a member can sign.
     // Every tip then stands as its own version: wrongly showing "two versions" is acceptable, wrongly absorbing a copy never is.
     const topRaw = M.filter((x) => !M.some((y) => dom(y, x)));
-    const top = topRaw.length ? topRaw : M;
+    const top = topRaw.length ? [...topRaw] : M;
     const clusters: Cluster[] = top.map((t) => ({ entries: [t], host: t, losers: [], roots: [], minRoot: '', branches: [], minBranch: '', closure: new Set(), key: '' }));
     for (const x of M.filter((m) => !top.includes(m))) {
-      const doms = top.filter((t) => dom(t, x) || M.some((y) => dom(y, x) && dom(t, y))).sort((a, b) => cmp(a.idHex, b.idHex));
-      const cl = clusters.find((q) => q.host === (doms[0] || top[0])) as Cluster;
+      const doms = top.filter((t) => !beats(x, t) && (dom(t, x) || M.some((y) => dom(y, x) && dom(t, y)))).sort((a, b) => cmp(a.idHex, b.idHex));
+      const into = doms[0] ?? (beats(x, top[0]) ? null : top[0]);
+      // reached only through a line that x beats: x stands on its own (showing one version too many is safe, hiding one is not)
+      if (into === null) { clusters.push({ entries: [x], host: x, losers: [], roots: [], minRoot: '', branches: [], minBranch: '', closure: new Set(), key: '' }); continue; }
+      const cl = clusters.find((q) => q.host === into) as Cluster;
       cl.entries.push(x); cl.losers.push(x);
     }
     // Rule 8: a version is named by its ROOTS, never by the current winner. The main one is the cluster with the lowest root.
@@ -297,8 +326,11 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     // WHICH cluster is "the chat" must be content that later entries cannot change (review F2a): lowest root, then lowest branch entry. (Not the current
     // winner's id, which changes with every entry written on that side.)
     assignKeys(clusters);
-    clusters.sort((a, b) => cmp(a.minRoot, b.minRoot) || cmp(a.minBranch, b.minBranch) || cmp(a.host.idHex, b.host.idHex));
-    return { clusters, M };
+    // The order rule over whole clusters (a cluster has every Continue-here of the lines it took in); a cluster that another beats is never the chat.
+    const contOf = (cl: Cluster): Set<string> => new Set(cl.entries.flatMap((e) => [...continuesOf(e)]));
+    const passedOver = new Set(clusters.filter((x) => clusters.some((y) => strictlyMore(contOf(y), contOf(x)) && y.roots.some((r) => x.roots.includes(r)))));
+    clusters.sort((a, b) => Number(passedOver.has(a)) - Number(passedOver.has(b)) || cmp(a.minRoot, b.minRoot) || cmp(a.minBranch, b.minBranch) || cmp(a.host.idHex, b.host.idHex));
+    return { clusters, M, compare: [...compare].sort(), passedOver };
   };
 
   // ---- per-version attributes need the version label of an entry ----
@@ -335,6 +367,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
         // WHY roots too: an id made from a claim while it was still the only tip (branch = the claim itself) must keep resolving once the claim is taken over and its branch is the takeover. Forks sharing that root all share the alias; the first (the chat's own) cluster takes it.
         topClusters = res.clusters.map((cl) => ({ id: cl === main ? chat : rootVersionId(chat, cl.key), entries: new Set(cl.entries.map((x) => x.idHex)) }));
         info.stableId = rootVersionId(chat, main.key);
+        if (res.compare.length) info.compare = res.compare;
       }
       info.hostEntry = main.host.idHex; info.roots = main.branches;
       const hd = hostDev(main.host);
@@ -349,7 +382,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
         for (const e of cl.entries) entryVersion[e.idHex] = cid;
         for (const l of cl.losers) relVoid.set(l.idHex, cl.host.idHex);
         status[cl.host.idHex] = 'host';
-        versions[cid] = { id: cid, host: null, hostEntry: null, pending: false, deleted: false, talkOnly: false, deliberate: false, fromSplit: [cl.minRoot], from: V, roots: cl.branches, stableId: cid };
+        versions[cid] = { id: cid, host: null, hostEntry: null, pending: false, deleted: false, talkOnly: false, deliberate: false, fromSplit: [cl.minRoot], from: V, roots: cl.branches, stableId: cid, ...(res.passedOver.has(cl) ? { passedOver: true } : {}) };
         if (cl.host.body?.kind === 'takeover' && cl.host.body.knowing) deliberateOf.add(cid);
         queue.push([cid, cl.entries]);
       }
@@ -451,7 +484,9 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
       // A tail with a finished reply becomes a second version (never thrown away).
       tv = tailVersionId(chat, E.idHex);
       const prior = versions[tv];
-      versions[tv] = Object.assign(prior ?? ({} as VersionInfo), { id: tv, host: null, hostEntry: null, pending: false, deleted: false, talkOnly: false, deliberate: E.body?.kind === 'takeover' && E.body.knowing, tail: true, rel: rel.idHex, roots: [E.idHex], from: ver, atLines: headOf(E).lines, upTo: (rel.body as ReleasedBody).lastReplyEndInTail });
+      versions[tv] = Object.assign(prior ?? ({} as VersionInfo), { id: tv, host: null, hostEntry: null, pending: false, deleted: false, talkOnly: false, deliberate: E.body?.kind === 'takeover' && E.body.knowing, tail: true, rel: rel.idHex, roots: [E.idHex], from: ver,
+        // WHY 0 for a takeover naming several lines: the one it did not carry on from may differ from the start, so its second version is the whole line
+        atLines: !isLoser && parentsOf(E).length > 1 ? 0 : headOf(E).lines, upTo: (rel.body as ReleasedBody).lastReplyEndInTail });
     }
     tails.push({ entry: E.idHex, onLineage: lineage.has(E.idHex), by: hostDev(E), kind: E.body?.kind === 'takeover' ? 'takeover' : 'claim', owner, loser: isLoser, fate, version: tv, release: rel ? rel.idHex : null });
   };

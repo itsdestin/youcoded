@@ -3,16 +3,8 @@ package com.youcoded.app.ui
 import java.net.NetworkInterface
 
 /**
- * Whether Tailscale is switched on on this phone, read from the phone's own network connections.
- *
- * WHY (Destin, 2026-11-10: the "Tailscale not connected" warning "still lets me click desktop to connect" and showed with
- * Tailscale on): the Connect to Desktop screen used to ask the backend, which looks for the `tailscale` program a computer
- * has. That program does not exist inside the Android app, so the answer was always "not connected". A phone with Tailscale
- * on has a VPN connection carrying a Tailscale address, and that can be read without any permission.
- *
- * The rule, deliberately narrow so a mobile carrier is not mistaken for Tailscale (carriers hand out the same 100.64.x.x
- * range on the mobile-data connection): Tailscale's own IPv6 range on any connection, or a 100.64.0.0/10 address on a VPN
- * connection (Android names those tun0, tun1, …). Pure Kotlin apart from [isOn]; unit tested (TailscaleProbeTest).
+ * Is Tailscale on, read from network interfaces (the phone has no `tailscale` program). Carriers use
+ * 100.64/10 too, so that range counts only on a VPN (tun*); Tailscale's IPv6 range counts anywhere.
  */
 object TailscaleProbe {
     /** One address the phone holds: the connection's name ("tun0", "wlan0", "rmnet1") and the address as text. */

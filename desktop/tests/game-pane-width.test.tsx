@@ -1,24 +1,8 @@
 // @vitest-environment jsdom
-// desktop/tests/game-pane-width.test.tsx
-//
-// ONE INVARIANT: `applyGameDefaultWidth` keeps the SAME identity when the
-// games-pane width changes.
-//
-// Why that is worth a test file of its own. ArcadeShell calls this function
-// from an effect, so its identity is part of that effect's trigger list. It
-// used to be recreated on every ThemeProvider render, which meant committing a
-// drag of the pane's edge — a gamePaneWidth state change — handed the effect a
-// new identity and re-ran it. The effect it re-ran also stopped play: the
-// player was 40 pipes into Flappy, dragged the pane wider to see more board,
-// let go of the mouse, and the game vanished with the run uncounted. Resetting
-// the width by double-clicking the handle, and shrinking the window far enough
-// to clamp the pane, did the same thing.
-//
-// This is the root-cause half of the fix. The other half — that stopping play
-// is its own effect, keyed on the open game alone — is the ast-grep rule
-// arcade-stop-play-keyed-on-open-game (plus a count in arcade-authority.test.ts),
-// because it is a fact about how the effect is WRITTEN and no amount of
-// rendering can pin it.
+// `applyGameDefaultWidth` must keep the SAME identity when the games-pane width changes: ArcadeShell calls it
+// from an effect, and a new identity re-runs the effect that stops play, so resizing the pane would end the
+// game. That stop-play is its own effect keyed on the open game is the ast-grep rule
+// arcade-stop-play-keyed-on-open-game.
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
 import { ThemeProvider, useTheme } from '../src/renderer/state/theme-context';

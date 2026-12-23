@@ -1,26 +1,10 @@
-// statusline-rate-limits.test.ts — the 5-hour / 7-day usage figures come from
-// Claude Code's own `rate_limits` status-line payload, and from nowhere else.
-//
-// WHY this file exists: until 2026-09 the usage chips were fed by
-// hook-scripts/usage-fetch.js, which read the user's Claude.ai OAuth token out
-// of ~/.claude/.credentials.json (or the macOS Keychain) and called
-// api.anthropic.com/api/oauth/usage with it. Anthropic's Claude Code terms
-// (code.claude.com/docs/en/legal-and-compliance) forbid third-party apps from
-// collecting or intermediating that token, so the script was deleted and the
-// status line now reads `rate_limits` from the JSON Claude Code already pipes
-// to it (docs: code.claude.com/docs/en/statusline#rate-limit-usage).
-//
-// Two things are pinned here:
-//   1. The legal invariant — no shipped hook script names the credentials file,
-//      the usage endpoint, or usage-fetch.js, and no usage-fetch.js exists. A regex over the source is the right tool for THIS
-//      half: the thing being forbidden is the presence of the code at all.
-//   2. The data contract — statusline.sh writes ~/.claude/.usage-cache.json in
-//      the exact shape the readers (ipc-handlers buildStatusData, StatusBar's
-//      usage-5h/usage-7d chips, UsageCard) parse:
-//      { five_hour: { utilization: <0-100>, resets_at: <ISO string> },
-//        seven_day: { ... } }, converted from CC's used_percentage and
-//      epoch-SECONDS resets_at. This half runs the shipped parser, because a
-//      regex would pass just as happily on a ms/seconds mix-up.
+// The 5h/7d usage figures come only from Claude Code's `rate_limits` status-line payload
+// (code.claude.com/docs/en/statusline#rate-limit-usage). Pinned:
+//   1. No shipped hook script reads the user's Claude.ai OAuth token or the usage endpoint;
+//      Anthropic's terms forbid third-party apps from doing so.
+//   2. statusline.sh writes ~/.claude/.usage-cache.json as
+//      { five_hour: { utilization, resets_at: <ISO> }, seven_day }, converted from
+//      used_percentage and epoch-SECONDS resets_at. The shipped parser is run.
 
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'child_process';
@@ -50,15 +34,10 @@ describe('no shipped hook script touches the Claude.ai OAuth token', () => {
   });
 
   it('never names the credentials file or the OAuth usage endpoint', () => {
-    // WHY still a source read (restored in the review of u9, 2026-09-16): the only
-    // automated guard that no shipped script can reach the token; these are shell
-    // scripts — not an ast-grep language here.
+    // A source read: shell scripts are not an ast-grep language here.
     for (const f of shipped) {
       const src = readSource(f);
-      // Comments explaining WHY the old code is gone may say "usage-fetch.js"
-      // and "api/oauth/usage" — that is the point of them. What must never
-      // reappear is code that can reach the token: the credentials file name,
-      // the Keychain item, or the bearer header.
+      // Comments may name the old script and endpoint; code that could reach the token must not.
       expect(src, f).not.toMatch(/\.credentials\.json/);
       expect(src, f).not.toMatch(/Claude Code-credentials/);
       expect(src, f).not.toMatch(/claudeAiOauth/);
@@ -67,10 +46,7 @@ describe('no shipped hook script touches the Claude.ai OAuth token', () => {
   });
 
   it('statusline.sh no longer shells out to a usage fetcher', () => {
-    // The bash half: no `node "$USAGE_FETCH"`, no toolkit_root lookup whose
-    // only purpose was to find it.
-    // WHY still a source read (restored in the review of u9, 2026-09-16): a shell
-    // script — not an ast-grep language here.
+    // No leftover bash lookup for the deleted script.
     expect(scriptSource).not.toMatch(/USAGE_FETCH/);
     expect(scriptSource).not.toMatch(/toolkit_root/);
   });

@@ -1,9 +1,6 @@
-/* Buddy-specific CSS scopes. Loaded globally but only apply when
-   body[data-mode="buddy-chat"] or buddy-mascot is active. */
+/* Buddy window scopes (body[data-mode^="buddy"]). */
 
-/* Three buddy modes, one per window: buddy-mascot, buddy-chat, buddy-bar. A
-   fourth, buddy-overlay (the whole floater inside one window), was unioned
-   into every rule here until 2026-09-16; no platform ever loaded it. */
+/* One mode per window: buddy-mascot, buddy-chat, buddy-bar. */
 
 body[data-mode="buddy-chat"],
 body[data-mode="buddy-mascot"],
@@ -12,18 +9,8 @@ body[data-mode="buddy-bar"] {
   --canvas: transparent;
 }
 
-/* Force html + #root transparent too. When the active theme sets
-   color-scheme: dark (Midnight, Dark), the browser's initial viewport canvas
-   paints a dark default, which bleeds through Electron's transparent:true
-   window and shows up as a dark rectangle behind the mascot. Setting
-   background:transparent on body alone is insufficient — the viewport
-   canvas layer is above the body's own paint. Overriding color-scheme to
-   `normal` restores the true transparent canvas on both buddy windows.
-
-   index.tsx sets data-mode="buddy-mascot|buddy-chat" on <html> before
-   React mounts so these rules apply on the very first paint — avoids
-   a dark-square flash that would otherwise persist on the transparent
-   Electron window. */
+/* html and #root transparent too, and color-scheme normal: a dark theme's color-scheme paints an opaque viewport canvas
+   through the transparent window. data-mode is on <html> before React mounts, to avoid a first-paint dark square. */
 html[data-mode="buddy-mascot"],
 html[data-mode="buddy-chat"],
 html[data-mode="buddy-bar"] {
@@ -41,51 +28,9 @@ html[data-mode="buddy-bar"] #root {
   background: transparent !important;
 }
 
-/* Buddy chat bubble: layered CSS frosted-glass effect. The "glass" look
-   is assembled from five visual cues, NONE of which require native OS
-   blur APIs (which fail on frameless Electron windows + depend on user
-   Windows settings we can't guarantee):
-     1. Translucent panel tint — theme --panels-opacity, CLAMPED into a
-        narrow high-opacity band [0.88, 0.94]. Glass themes in the main
-        app dial --panels-opacity way down (e.g. 0.75) assuming
-        backdrop-filter will smear the content behind into a real blur —
-        but backdrop-filter can't reach the desktop through a transparent
-        Electron window, so low opacity in the buddy floater just
-        exposes raw unblurred desktop and wrecks readability. The clamp
-        keeps the bubble always ≥88% opaque (readable) while preserving
-        theme INTENT: glassier themes land at the 0.88 floor, flat themes
-        at the 0.94 ceiling. Narrow band = consistent look across themes.
-        The frosted grain overlay (::before, #5 below) + gradient
-        compensate for the extra translucency by making the surface
-        texture read as glass instead of just "slightly see-through."
-     2. Linear gradient overlay — subtle light-catch at the top edge,
-        subtle weight at the bottom; the tonal variation is what makes the
-        surface read as "glass" rather than "flat color"
-     3. Inset box-shadow top highlight — 1px of bright white at the upper
-        edge simulates light hitting the curve of a glass pane
-     4. Soft outer drop shadow — floats the bubble off the desktop
-     5. Frosted grain texture — inline SVG feTurbulence noise overlaid
-        via ::before with mix-blend-mode:overlay. This is the big "it
-        reads as frosted glass" tell — grain breaks up the otherwise
-        smooth surface and implies real-glass material, which is why
-        every production glassmorphism implementation includes it.
-   Combined, these signal "frosted glass" convincingly even without a real
-   desktop-blur backdrop. Same pattern used by Fluent / Material /
-   Apple HIG design systems for glass surfaces.
-   backdrop-filter stays for content INSIDE the bubble (e.g. bubbles
-   scrolling past the input area get subtly blurred under it when theme
-   has --panels-blur > 0). overflow:hidden clips the chat + message box
-   to the rounded corner curve during scroll.
-   isolation:isolate establishes a stacking context so the ::before
-   noise layer with z-index:-1 stays confined between the panel
-   background and the chat UI, without bleeding into the parent.
-
-   WHY this lives on .buddy-chat-panel and not #root: the panel chrome has
-   to be on the SAME element as the open/close animation, otherwise the glass
-   rectangle pops into existence with the window and only its contents
-   animate — which made the bouncy entrance invisible (Destin 2026-07-16).
-   BuddyChatApp puts .buddy-chat-panel on the animated div, which is #root's
-   only child at 100%×100%, so the geometry is unchanged. */
+/* The chat panel's glass look without OS blur (it fails on frameless transparent windows): tint, gradient, inset
+   highlights, drop shadow and an SVG noise grain. isolation keeps the grain (z-index:-1) between background and UI. It
+   is on .buddy-chat-panel, not #root, so the chrome animates with open/close instead of popping in first. */
 html[data-mode="buddy-chat"] .buddy-chat-panel {
   background:
     linear-gradient(
@@ -95,33 +40,25 @@ html[data-mode="buddy-chat"] .buddy-chat-panel {
       rgba(255, 255, 255, 0) 60%,
       rgba(0, 0, 0, 0.04) 100%
     ),
-    /* WHY solid: Destin, 2026-10-30, "i want to try making the main chat window … opaque" — the
-       desktop no longer shows through the chat (it was 88–94% of the theme's panel colour). */
+    /* Solid: the desktop does not show through the chat. */
     var(--panel) !important;
-  /* No backdrop-filter: a solid panel has nothing behind it worth blurring, and the header and
-     message box now carry their own frost over the conversation. */
-  /* WHY the theme's popup corner, not a fixed 18px (guide principle 2: corners come from the
-     theme's shape setting): the same var(--radius-xl) .layer-surface gives every popup. */
+  /* The theme's popup corner, as every popup. */
   border-radius: var(--radius-xl);
   border: 1px solid color-mix(in srgb, var(--edge) 60%, transparent);
   box-shadow:
-    /* Top-edge light catch — 1px inset white simulates light on glass curve */
+    /* Top-edge light catch. */
     inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    /* Barely-there inner rim glow, all around */
+    /* Faint inner rim. */
     inset 0 0 0 1px rgba(255, 255, 255, 0.04),
-    /* Floating drop shadow */
+    /* Drop shadow. */
     0 10px 30px rgba(0, 0, 0, 0.22);
   overflow: hidden;
-  /* Stacking context for the ::before grain overlay (see comment above) */
+  /* Stacking context for the grain overlay. */
   position: relative;
   isolation: isolate;
 }
 
-/* Frosted grain overlay: tiled SVG fractalNoise converted to white-with-
-   alpha-from-luminance via feColorMatrix, overlaid with mix-blend-mode
-   so the grain picks up the panel tint underneath. z-index:-1 inside
-   the panel's isolated stacking context keeps it ABOVE the panel tint and
-   BELOW the chat UI. 120×120 tile with stitchTiles avoids visible seams. */
+/* Grain: tiled SVG noise as white-with-alpha, above the tint and below the UI. stitchTiles avoids seams. */
 html[data-mode="buddy-chat"] .buddy-chat-panel::before {
   content: '';
   position: absolute;
@@ -135,74 +72,37 @@ html[data-mode="buddy-chat"] .buddy-chat-panel::before {
   opacity: 0.5;
 }
 
-/* Theme engine appends <div id="theme-effects-overlay"> to <body> whenever
-   the active theme declares effects (vignette, scan-lines, noise). It is
-   position:fixed inset:0 — on an 80×80 mascot window Golden Sunbreak's
-   vignette 0.3 renders as a dark radial rectangle behind the mascot (what
-   user saw as "a perfect square, slightly transparent, edges clearly
-   visible"). Buddy windows should never show theme effects — they are
-   single-image surfaces, not the main canvas. Hide the overlay in both
-   buddy modes. (The #theme-bg + #theme-pattern siblings are only rendered
-   by App.tsx's React tree which buddy never mounts, so those don't need a
-   rule here — but leaving the existing body[data-mode=...] #theme-bg rule
-   in globals.css as a belt-and-suspenders guard.) */
+/* Theme effects (vignette etc.) are fixed overlays that paint a dark rectangle on a tiny mascot window: hide them in
+   buddy windows. */
 html[data-mode="buddy-mascot"] #theme-effects-overlay,
 html[data-mode="buddy-chat"] #theme-effects-overlay,
 html[data-mode="buddy-bar"] #theme-effects-overlay {
   display: none !important;
 }
 
-/* "The chat surface is small text" — true of the whole BODY because the chat
-   window's body IS the chat. overflow:hidden is redundant here for the panel
-   (the glass-chrome rule above already sets it) but kept for clarity. */
+/* The chat window's body IS the chat. */
 body[data-mode="buddy-chat"] {
   font-size: 13px;
   overflow: hidden;
 }
 
-/* Compact bubbles inside buddy chat */
+/* Compact bubbles. */
 body[data-mode="buddy-chat"] .user-bubble,
 body[data-mode="buddy-chat"] .assistant-bubble {
   padding: 9px 13px;
   font-size: 13px;
   line-height: 1.5;
-  /* In the ~320px buddy window the bubble's max-width (80–85% of a ~280px
-     row) is ~220–240px. An unbreakable token (a long URL, a deep file path,
-     a hash) in that space pushes the bubble's border past its max-width
-     because neither `whitespace-pre-wrap` (user bubble) nor Markdown's
-     default anchor styling (assistant bubble) breaks mid-token. Result:
-     text spills past the rounded corner and clips against the window edge.
-     `overflow-wrap: anywhere` lets the browser break at any grapheme when
-     there's no natural break opportunity within the bubble — the same
-     behavior the main app gets from the wider chat column. Main's bubbles
-     keep their current behavior because this rule is scoped to buddy. */
+  /* In a ~220px bubble an unbreakable URL or path spills past the corner. */
   overflow-wrap: anywhere;
 }
 
-/* Markdown-rendered links inside the assistant bubble don't get `break-all`
-   (see MarkdownContent.tsx `a` override — unlike LinkableText in the user
-   bubble, which does). In buddy's tight bubble width that leaves long URLs
-   un-broken and spilling out. Force mid-URL breaks for anchors specifically
-   so the bubble's overflow-wrap rule above isn't undone by a long <a> href
-   with no whitespace inside. Scoped to buddy only — main keeps the cleaner
-   "break only when needed" behavior. */
+/* Markdown anchors need it too. */
 body[data-mode="buddy-chat"] .assistant-bubble a,
 body[data-mode="buddy-chat"] .user-bubble a {
   word-break: break-all;
 }
 
-/* Buddy chat input bar: flatten the InputBar's nested wrappers so ONLY
-   the form pill (bg-inset.rounded-xl — same as the main app's pill)
-   shows. The main-app InputBar has three layers (outer strip > padding
-   wrapper > form pill); the outer strip is a full-width footer panel
-   that reads as a distracting "external container" inside the tight
-   buddy bubble. We strip the outer strip's chrome/margin/padding AND
-   the padding wrapper inside it, leaving just the pill as a clean
-   single element.
-   !important because [data-input-style="minimal"] / [data-input-style="floating"]
-   / [data-chrome-style="floating"] theme variants already use !important
-   on .input-bar-container (margin, border-radius, padding, box-shadow).
-   We need to beat all of them. */
+/* Flatten the InputBar's wrappers so only the pill shows. !important to beat the input-style and chrome-style variants. */
 body[data-mode="buddy-chat"] .input-bar-container {
   background: transparent !important;
   border: none !important;
@@ -210,45 +110,20 @@ body[data-mode="buddy-chat"] .input-bar-container {
   margin: 0 !important;
   padding: 0 !important;
   border-radius: 0 !important;
-  /* [data-input-style="floating"] theme variants set overflow:hidden on
-     .input-bar-container — harmless in the main app (the strip is full
-     width so nothing clips) but in buddy the strip is the same bounds as
-     the pill, so the pill's drop shadow gets chopped at the container
-     edge, reading as a "rectangular container cutting off the shadow."
-     Let shadows escape. */
+  /* Variants set overflow:hidden, which chops the pill's shadow here. */
   overflow: visible !important;
-  /* theme-engine.ts injects `backdrop-filter: blur(...)` on
-     `[data-wallpaper] .input-bar-container` (theme-engine.ts:376) so the
-     main-app footer strip reads as glass over a wallpaper. In buddy the
-     container is a zero-radius invisible wrapper with width ≈ bubble
-     width — the injected blur paints a RECTANGULAR glass strip behind
-     the pill, which is the "rectangular corners around the text input
-     container" bug. Backdrop-filter stays on the form pill itself (via
-     its own rounded shape), so no glass is lost — just the rectangle. */
+  /* theme-engine.ts blurs .input-bar-container over wallpapers; here that paints a rectangle behind the pill. The form
+     keeps its own blur. */
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
-/* Strip the padding wrapper that sits between .input-bar-container and
-   the form pill. Tailwind `px-2 sm:px-3 pb-1 sm:pb-1.5` → 8px horizontal
-   + 4px bottom. In the tight 320px buddy bubble, that + BuddyChat's
-   own root padding stacks to ~18px of dead space around the pill,
-   which reads as a second container framing the pill. Drop it. */
+/* That padding reads as a second container around the pill. */
 body[data-mode="buddy-chat"] .input-bar-container > div:last-child {
   padding: 0 !important;
 }
 
-/* Form pill: drop shadow + subtle border for contrast against the
-   frosted-glass bubble background. The main-app pill relies on
-   bg-panel behind it for contrast; in the buddy there's no panel
-   footer, just glass, so the pill needs its own rim.
-   Border-radius bumped from Tailwind's `rounded-xl` (12px) to 18px so
-   the pill's corners match the bubble's curvature — at 12px inside an
-   18px bubble, the pill reads as visibly squarer than its container,
-   which is the "sharp/rectangular corners" the user observed. */
-/* WHY var(--radius-xl), not 18px (guide principle 2): the panel above now takes the theme's
-   popup corner, so the pill follows the same token and keeps matching its curvature. It is also
-   the main message box's own corner (InputBar's rounded-xl). */
+/* The pill follows the panel's corner; it needs its own shadow and border with no footer panel behind it. */
 body[data-mode="buddy-chat"] .input-bar-container form {
   border-radius: var(--radius-xl) !important;
   box-shadow:
@@ -256,18 +131,14 @@ body[data-mode="buddy-chat"] .input-bar-container form {
     0 0 0 1px color-mix(in srgb, var(--edge) 50%, transparent);
 }
 
-/* Buddy-chat floating surfaces (anything using .layer-surface inside the
-   buddy: menus, popovers) get the same drop shadow + rim-ring styling, so the
-   floating elements inside the small window read as a coherent set. The
-   box-shadow ring restores the edge where an inline `border:none` strips it.
-   !important because layer-surface already sets box-shadow. */
+/* .layer-surface popups get the same shadow and ring (some set border:none inline). */
 body[data-mode="buddy-chat"] .layer-surface {
   box-shadow:
     0 2px 8px rgba(0, 0, 0, 0.18),
     0 0 0 1px color-mix(in srgb, var(--edge) 50%, transparent) !important;
 }
 
-/* Strip tables / headings / blockquotes in buddy markdown */
+/* Smaller tables, headings and quotes. */
 body[data-mode="buddy-chat"] .prose h1,
 body[data-mode="buddy-chat"] .prose h2,
 body[data-mode="buddy-chat"] .prose h3,
@@ -284,7 +155,7 @@ body[data-mode="buddy-chat"] .prose blockquote {
   margin: 0;
 }
 
-/* Thin scrollbar in buddy chat */
+/* Thin scrollbar. */
 body[data-mode="buddy-chat"] ::-webkit-scrollbar { width: 4px; }
 body[data-mode="buddy-chat"] ::-webkit-scrollbar-thumb {
   background: var(--scrollbar-thumb);
@@ -294,25 +165,15 @@ body[data-mode="buddy-chat"] ::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-hover);
 }
 
-/* Action bar reveal. The BrowserWindow stays shown; reveal/dismiss is CSS so
-   it can animate (Electron show/hide cannot). Click-through while hidden is
-   enforced main-side via setIgnoreMouseEvents.
-
-   The bar now appears only alongside the chat (buddy-bar-visibility.ts), i.e.
-   on a deliberate mascot click rather than an incidental hover — so the reveal
-   gets a real entrance: the buttons pop in one after another, left to right.
-   The root only carries the fade; the pop lives on the buttons. */
+/* Action bar reveal is CSS so it can animate; click-through while hidden is set in main (setIgnoreMouseEvents). */
 body[data-mode="buddy-bar"] .buddy-bar-root {
   transition: opacity 140ms ease;
-  /* The panel sits at the bottom of its window, beside his hands; the room
-     above it is for the button hints (BAR_TOOLTIP_ROOM in buddy-geometry.ts). */
+  /* Bottom of its window, beside his hands; room above for hints (BAR_TOOLTIP_ROOM). */
   align-items: flex-end;
   padding-bottom: 8px;
   box-sizing: border-box;
 }
-/* Taskbar style: the bar hangs directly under the chat (computeTrayLayout), so
-   the panel sits at the TOP of its window, 8px under the chat, and the hints
-   open below it. At the bottom, the hint room became a 34px gap. */
+/* Taskbar style: the bar hangs under the chat, so the panel sits at the top and hints open below. */
 body[data-mode="buddy-bar"] .buddy-bar-root[data-under="1"] {
   align-items: flex-start;
   padding-top: 8px;
@@ -323,14 +184,8 @@ body[data-mode="buddy-bar"] .buddy-bar-root[data-visible="0"] {
   pointer-events: none;
 }
 
-/* Staggered pop-in (Destin 2026-07-16). `backwards` fill is load-bearing: it
-   holds each button at the 0% keyframe through its delay, so buttons 2 and 3
-   stay invisible until their turn instead of flashing in at full size first.
-   The overshoot comes from the ease-out-back curve rather than extra keyframe
-   stops — a two-stop track keeps the animation from fighting BarButton's
-   inline `scale(0.92)` busy transform, which resumes control the moment the
-   animation ends (no `forwards`). Re-runs on every reveal because the
-   [data-visible="1"] selector stops matching while hidden. */
+/* Staggered pop-in. `backwards` fill holds buttons invisible through their delay. No `forwards`, so BarButton's inline
+   busy transform resumes. Overshoot from the easing, not extra keyframes. */
 body[data-mode="buddy-bar"] .buddy-bar-root[data-visible="1"] .buddy-bar-btn {
   animation: buddy-btn-pop 300ms cubic-bezier(0.34, 1.62, 0.64, 1) backwards;
 }
@@ -348,12 +203,8 @@ body[data-mode="buddy-bar"] .buddy-bar-root[data-visible="1"] .buddy-bar-btn:nth
   to { opacity: 1; transform: scale(1); }
 }
 
-/* The bar's buttons are the app's shared Button and Tooltip, in the popup
-   surface or not (BuddyBarApp; buddy-rebuild-review4#C-4: "it should match
-   other youcoded design standards"). Only two things here are the buddy's own:
-   the root fills the window and centres the row, and the floater's press
-   bounce (Destin 2026-07-17) — the independent `scale` property, so it never
-   fights the pop-in's `transform` above. */
+/* The app's shared Button and Tooltip; only layout and the press bounce are the buddy's (independent `scale`, so it does
+   not fight the pop-in's transform). */
 .buddy-bar-root {
   width: 100vw;
   height: 100vh;
@@ -367,22 +218,17 @@ body[data-mode="buddy-bar"] .buddy-bar-root[data-visible="1"] .buddy-bar-btn:nth
 }
 .buddy-bar-btn:active { scale: 0.94; }
 .buddy-bar-btn[data-busy="1"] { scale: 0.92; }
-/* The button strip's panel is solid, like the chat (Destin, 2026-10-30: "the button strip above the
-   chat window is still transparent"). Over a wallpaper theme .layer-surface turns see-through and
-   frosted; here the desktop would show through, and there is nothing of the app's to frost. */
+/* Solid like the chat: a see-through panel would show the desktop. */
 body[data-mode="buddy-bar"] .layer-surface {
   background-color: var(--panel) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
-/* ── Alive & responsive (spec §5) ──
-   All mascot motion is transforms INSIDE the fixed 80×80 window.
-   `scale` (hover/grab) and `translate` (flat-art breathing) are independent
-   CSS properties so the animations compose without clobbering each other.
-   (Rig mascots breathe internally — the motion-style loop on #rig-root.) */
+/* Mascot motion: transforms inside the fixed 80x80 window. `scale` and `translate` compose without clobbering. Rig
+   mascots breathe internally. */
 body[data-mode="buddy-mascot"] .mascot-wrap {
-  position: relative; /* anchors the edge-pinned peek mittens */
+  position: relative; /* anchors the peek mittens */
   width: 100%;
   height: 100%;
   transition: scale 120ms ease;
@@ -412,22 +258,13 @@ body[data-mode="buddy-mascot"] .mascot-bounce {
   100% { translate: 0 0; }
 }
 
-/* ── Dock/peek staging (spec §6.2) ──
-   The 80×80 window stays flush on-screen at the edge; the ARTWORK translates
-   past the edge. Bottom/top: a plain sink (~42% visible = face + gripping
-   hands from the 'peek' pose). Sides: the "75° wider" staging,
-   opened up to ~55% visible (2026-07-16 dev test: at 18% the head clipped
-   entirely — only mittens showed), shifted up, leaning ∓75° via the independent `rotate`
-   property (composes with the wrapper scale + flat-art translate); the
-   edge-pinned mittens (PeekHands) are OUTSIDE this element so they stay
-   planted on the frame while the body sags between them. */
+/* Dock/peek: the window stays flush at the edge and the ARTWORK slides past it. Bottom/top sink (face and hands
+   visible). Sides lean ∓75° via `rotate` (composes with scale and translate); the mittens (PeekHands) are outside this
+   element so they stay planted. */
 body[data-mode="buddy-mascot"] .mascot-sink {
   width: 100%;
   height: 100%;
-  /* Bouncier than the original 1.2 overshoot (Destin 2026-07-17): peek is now
-     something you DO — drop him on an edge and he snaps into it — so the snap
-     wants to land with some spring rather than glide politely. The overshoot
-     carries him a little past the sink and back. */
+  /* Springy snap on purpose. */
   transition: transform 380ms cubic-bezier(0.34, 1.5, 0.5, 1);
 }
 body[data-mode="buddy-mascot"] .mascot-lean {
@@ -435,46 +272,19 @@ body[data-mode="buddy-mascot"] .mascot-lean {
 }
 body[data-mode="buddy-mascot"] .mascot-sink[data-dock-mode="peeking"][data-dock-edge="bottom"] { transform: translateY(45%); }
 body[data-mode="buddy-mascot"] .mascot-sink[data-dock-mode="peeking"][data-dock-edge="top"] { transform: translateY(-45%); }
-/* Side peeks: the sink slides the box past the edge (18% visible), shifted up
-   so the body sags below the hand line; the LEAN layer inside rotates the
-   body ∓75° about its own (already-moved) center, tipping the head back out
-   over the edge — the approved "75° wider" staging.
-
-   The up-shift IS the head-to-hands relationship, so it's the one number to
-   tune here (Destin 2026-07-17: "the head is slightly too high relative to the
-   hands", twice). The rig's face sits at viewBox y≈10, i.e. dead center of the
-   -5..25 box, and a rotation about that center leaves it there — so the face
-   renders at 50% − shift of the window, against mittens pinned at 13.5%/86.5%.
-   Walked down over two rounds: -22.6% (face at 27.4%, crowding the top mitten)
-   → -16% (34%, still reading high) → -11% (39%, head sitting just under the
-   grip line). */
+/* Side peeks: slide past the edge, shifted up so the body sags below the hands; .mascot-lean rotates it. The up-shift
+   sets the head-to-hands relationship: it is the one number to tune. */
 body[data-mode="buddy-mascot"] .mascot-sink[data-dock-mode="peeking"][data-dock-edge="right"] { transform: translate(45%, -11%); }
 body[data-mode="buddy-mascot"] .mascot-sink[data-dock-mode="peeking"][data-dock-edge="right"] .mascot-lean { rotate: -75deg; }
 body[data-mode="buddy-mascot"] .mascot-sink[data-dock-mode="peeking"][data-dock-edge="left"] { transform: translate(-45%, -11%); }
 body[data-mode="buddy-mascot"] .mascot-sink[data-dock-mode="peeking"][data-dock-edge="left"] .mascot-lean { rotate: 75deg; }
-/* Swing-out whip: leaving a side peek releases the lean THROUGH ±14° past
-   vertical (~230ms, set by BuddyMascot), then the transition settles it to 0
-   — the "whips around the edge" read from the workbench. */
+/* Leaving a side peek swings through ±14° past vertical, then settles. */
 body[data-mode="buddy-mascot"] .mascot-sink[data-swing="right"] .mascot-lean { rotate: 14deg; }
 body[data-mode="buddy-mascot"] .mascot-sink[data-swing="left"] .mascot-lean { rotate: -14deg; }
 
-/* Chat open/close: fade + scale instead of popping (spec §5). Origin is the
-   top edge — the chat normally hangs BELOW the mascot, so growing downward
-   from there reads as the panel dropping out of the buddy.
-
-   History: a plain 120ms fade read as flat (2026-07-16); a spring that passed full size had its edges clipped by the
-   window (2026-07-17); the inward dip that replaced it read as jitter (2026-10-30). Below is the current answer. */
-/* The chat grows out of the buddy (buddy-rebuild-questions#Q-7, "the chat grows out of the buddy and tucks back
-   in, quickly"): main says which side of the chat he is on (buddy:chat-state `mascot`), and the panel scales from
-   that edge. Transform and opacity only.
-
-   WHY one long glide instead of the spring (Destin, 2026-10-30: "a bit odd/jittery … still having it feel
-   premium/polished"): the old open reached full size at about 135ms, then dipped to 97% and came back within the
-   next ~120ms. At that speed the eye reads the dip as a shudder, not a bounce. Now the panel covers most of its
-   distance at once and slows smoothly into place over 300ms (an "expo-out" curve), with no reversal. That keeps the
-   lively start that replaced the old flat fade (2026-07-16) and never passes full size, so nothing is clipped at the
-   window edge (2026-07-17). The fade finishes before the movement does, so the text is solid while it settles.
-   Close: 130ms accelerating away. Main hides the window at 140ms, so it must end before then. */
+/* The chat grows from the side the buddy is on (buddy:chat-state `mascot`), transform and opacity only. One ease-out, no
+   overshoot: it reads as jitter and past full size it clips at the window edge. Close 130ms: main hides the window at
+   140ms. */
 body[data-mode="buddy-chat"] .buddy-chat-pre { opacity: 0; }
 body[data-mode="buddy-chat"] .buddy-chat-enter {
   animation: buddy-chat-fade-in 180ms cubic-bezier(0.3, 0, 0.2, 1) both,
@@ -504,9 +314,7 @@ body[data-mode="buddy-chat"] .buddy-chat-panel[data-mascot="below"].buddy-chat-e
   from { opacity: 1; transform: none; }
   to { opacity: 0; transform: translateY(calc(var(--buddy-chat-from, -8px) / 2)) scale(0.97); }
 }
-/* The size button (buddy-rebuild-tryit2#U-1): the panel fades out (90ms, the same CHAT_RESIZE_FADE_MS main waits),
-   the window changes size and place while it is invisible, and the panel grows back in from its centre. WHY no
-   overshoot on the way back in any more: the old curve passed full size and came back, the same small shudder. */
+/* Size button: fade out (CHAT_RESIZE_FADE_MS), resize while invisible, grow back from centre, no overshoot. */
 body[data-mode="buddy-chat"] .buddy-chat-resize-out {
   animation: buddy-chat-resize-out 90ms cubic-bezier(0.4, 0, 1, 1) forwards;
   transform-origin: 50% 50%;
@@ -525,7 +333,7 @@ body[data-mode="buddy-chat"] .buddy-chat-resize-in {
   from { transform: scale(0.97); }
   to { transform: none; }
 }
-/* Reduced motion: the same timing with no movement, only the fade. */
+/* Reduced motion: fade only. */
 @media (prefers-reduced-motion: reduce) {
   body[data-mode="buddy-chat"] .buddy-chat-enter,
   body[data-mode="buddy-chat"] .buddy-chat-resize-in { animation: buddy-chat-fade-in 180ms ease-out both; }
@@ -536,52 +344,36 @@ body[data-mode="buddy-chat"] .buddy-chat-resize-in {
   to { opacity: 0; }
 }
 
-/* ── The small main chat (buddy rebuild, 2026-10-25) ──
-   The buddy hosts the main window's ChatView, SessionStrip and InputBar
-   (BuddyChat.tsx). Destin's note on buddy-rebuild-questions#Q-2: "super
-   optimized for the small window … maximize visible text and reduce scroll
-   burden". So everything below SHRINKS SPACE, never text: the 13px chat size
-   above stays, the gutters, bubble padding, row gaps and the chrome around
-   them get smaller. Scoped to the buddy chat window; the main window is
-   untouched. */
+/* The small main chat (BuddyChat.tsx reuses ChatView, SessionStrip, InputBar): shrink SPACE, never text. */
 html[data-mode="buddy-chat"] .buddy-chat-header {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
   z-index: 20;
-  /* Clear: only the floating header bar inside it is drawn, so messages slide all the way up
-     behind the bar and stay plainly visible around and above it. Destin, 2026-10-30: "the header
-     bar itself should be blurred, and the area around it/above it should not be". The panel-
-     coloured fade this replaced hid them. */
+  /* Clear, so messages slide up behind the floating bar and stay visible around it. */
   background: transparent;
   padding-bottom: 2px;
 }
-/* The floating header bar: frosted glass over the conversation. With Reduced effects (no blur)
-   it is nearly solid instead, so text never sits unblurred behind the buttons. */
+/* Frosted header bar; nearly solid under Reduced effects. */
 html[data-mode="buddy-chat"] .buddy-chat-header .header-bar {
   background-color: color-mix(in srgb, var(--panel) 94%, transparent) !important;
 }
-/* WHY gated here and a literal blur: the theme engine's glass sheet only runs over a wallpaper,
-   but what sits behind these two is the conversation itself, in every theme. Gating on
-   [data-reduced-effects] keeps the app's "turn the glass off" switch working (react-renderer
-   rule: no blur Reduced effects cannot remove); the literal px is because Chromium does not
-   repaint a blur written through a variable. */
+/* Gated on [data-reduced-effects] (the theme engine's glass only runs over wallpapers, but the conversation is behind
+   this in every theme). Literal px: Chromium does not repaint a blur set through a variable. */
 html[data-mode="buddy-chat"]:not([data-reduced-effects]) .buddy-chat-header .header-bar {
   background-color: color-mix(in srgb, var(--panel) 62%, transparent) !important;
   backdrop-filter: blur(14px) saturate(1.2) !important;
   -webkit-backdrop-filter: blur(14px) saturate(1.2) !important;
 }
-/* The message box: the same frost, so replies scrolling under it show through blurred. Its own
-   rounded shape carries the blur (the wrapper around it has none — see .input-bar-container). */
+/* The message box's frost, on its own rounded shape. */
 html[data-mode="buddy-chat"]:not([data-reduced-effects]) .input-bar-container form {
   background-color: color-mix(in srgb, var(--inset) 62%, transparent) !important;
   backdrop-filter: blur(14px) saturate(1.2) !important;
   -webkit-backdrop-filter: blur(14px) saturate(1.2) !important;
 }
 html[data-mode="buddy-chat"] .buddy-chat-header .header-bar {
-  /* The main window's .header-bar is absolutely placed over its chrome; here it
-     is the header's only content, so it flows and gives the header its height. */
+  /* Here the header bar is the only content, so it flows and gives the header height. */
   position: relative !important;
   inset: auto !important;
   display: flex;
@@ -599,13 +391,7 @@ html[data-mode="buddy-chat"] .buddy-chat-bottom {
   background: transparent !important;
   z-index: 20;
 }
-/* WHY the scroll's own padding: the main window's chat clears its header and
-   message box with --top/--bottom-chrome-height plus roomy extra space (24px
-   top, a float gap below). The buddy keeps the clearance and drops the extra. */
-/* Messages fade out over the last few pixels before the window's top and bottom edges instead
-   of being cut off by them (Destin, 2026-10-30: "messages should begin fading away just a tiny
-   bit before they reach the top/bottom of the window"). A mask on the scroller, not a painted
-   band, so the frosted header bar and message box still see the real messages behind them. */
+/* Messages fade at the window's edges. A mask, not a band, so the header and box frost still see them. */
 html[data-mode="buddy-chat"] .chat-scroll {
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 18px, #000 calc(100% - 18px), transparent);
   mask-image: linear-gradient(to bottom, transparent, #000 18px, #000 calc(100% - 18px), transparent);
@@ -614,8 +400,7 @@ html[data-mode="buddy-chat"] .chat-scroll {
   padding-top: calc(var(--top-chrome-height, 34px) + 2px) !important;
   padding-bottom: calc(var(--bottom-chrome-height, 56px) + var(--queued-strip-height, 0px) + 6px) !important;
 }
-/* Side gutters 16px → 6px: at 320px wide the main window's gutters cost a
-   tenth of every line. */
+/* Side gutters 16px to 6px. */
 html[data-mode="buddy-chat"] .timeline-entry > .px-4,
 html[data-mode="buddy-chat"] .chat-scroll .in-view.px-4 {
   padding-left: 6px !important;
@@ -625,32 +410,26 @@ html[data-mode="buddy-chat"] .timeline-entry > .py-2 {
   padding-top: 4px !important;
   padding-bottom: 4px !important;
 }
-/* Bubbles use nearly the full row: the main window's 80–85% caps leave
-   a dead column that is wasted width in a small window. */
+/* Bubbles use nearly the full row. */
 html[data-mode="buddy-chat"] .assistant-bubble {
   max-width: 96% !important;
 }
 html[data-mode="buddy-chat"] .user-bubble {
   max-width: 88% !important;
 }
-/* 8px 13px: 10px sides read as text touching the bubble's edge (buddy-rebuild-review2#R-3). */
+/* Less side padding reads as touching the edge. */
 body[data-mode="buddy-chat"] .user-bubble,
 body[data-mode="buddy-chat"] .assistant-bubble {
   padding: 8px 13px;
   line-height: 1.45;
 }
-/* The All sessions menu takes the window's whole width (less a 6px margin):
-   at the main window's min(24rem, 88vw) a session name kept ~90px. */
+/* The All sessions menu takes the window's width. */
 html[data-mode="buddy-chat"] .session-menu {
   width: calc(100vw - 12px) !important;
   left: 6px !important;
 }
-/* Message times (buddy-rebuild-gaps#G-1, contract R25): only the newest
-   message keeps its time; every other one folds its time away and shows it
-   after the pointer has rested on the message for 0.6 s. Folded with height
-   and opacity, not display, so the delay can run. WHY restored (2026-10-30):
-   the 2026-10-26 refactor of this file dropped the block by accident, and every
-   message showed its time again — the final review caught it. */
+/* Only the newest message keeps its time; others show it after a 0.6s hover. Height and opacity, not display, so the
+   delay runs. */
 html[data-mode="buddy-chat"] .timeline-entry .bubble-timestamp {
   max-height: 0;
   margin-top: 0;
@@ -670,9 +449,7 @@ html[data-mode="buddy-chat"] .timeline-entry:nth-last-child(1 of .timeline-entry
   opacity: 1;
   transition: none;
 }
-/* A warning with buttons (AttentionBanner): at 320px the buttons beside the
-   sentence squeezed it to two or three words a line. The sentence takes the
-   full row and the buttons wrap beneath it, right-aligned. */
+/* Banner sentence takes the full row, buttons wrap below. */
 html[data-mode="buddy-chat"] .attention-bubble {
   flex-wrap: wrap;
   row-gap: 6px;
@@ -685,12 +462,7 @@ html[data-mode="buddy-chat"] .chat-scroll .in-view.px-4 {
   padding-left: 6px !important;
   padding-right: 6px !important;
 }
-/* The All sessions menu in the small window (buddy-rebuild-tryit#T-8):
-   - each row's name and folder line start where "All sessions" does — the
-     main window's rows begin with a drag grip, which the buddy hides, so they
-     sat 8px further left;
-   - its height follows the window, so it grows and shrinks with the size
-     button instead of keeping the height it opened at. */
+/* All sessions rows: no drag grip indent, and height follows the window. */
 html[data-mode="buddy-chat"] .session-menu [data-session-id] {
   padding-left: 8px;
 }

@@ -1,5 +1,4 @@
-// Shared announcement types + helpers. Used by both main (fetcher) and
-// renderer (status bar). Lives in src/shared/ so no Node-only imports.
+// Used by both main and renderer, so no Node-only imports.
 
 export interface Announcement {
   message: string | null;
@@ -7,8 +6,7 @@ export interface Announcement {
   expires?: string;
 }
 
-// Today's date in YYYY-MM-DD, local time, zero-padded. Matches the
-// announcements.txt prefix format so string comparison works.
+// Local date, zero-padded, so a string comparison with announcements.txt's date prefix works.
 function todayYYYYMMDD(): string {
   const d = new Date();
   return (
@@ -20,21 +18,15 @@ function todayYYYYMMDD(): string {
   );
 }
 
-// True when a dated announcement should no longer be shown. An announcement
-// with expires == today is still visible; it drops off at local midnight.
-// Undefined/null/empty expires means "no expiry" — never expired.
+// expires == today is still visible; it drops off at local midnight. No expiry means never expired.
 export function isExpired(expires: string | null | undefined): boolean {
   if (!expires) return false;
   return expires < todayYYYYMMDD();
 }
 
-// WHY (2026-10 security audit SC-8): the announcement text comes from a file on
-// GitHub and is printed RAW by the terminal statusline. A terminal escape
-// sequence inside it could retitle the window, draw a fake link or (in some
-// terminals) write the clipboard. We remove ANSI/OSC escape sequences first
-// (so their payload text goes too), then every remaining control character
-// (C0, DEL, C1) and the invisible text-direction overrides, and cap the length.
-// Plain words, punctuation, emoji and non-English text are untouched.
+// The announcement text comes from a file on GitHub and is printed RAW by the terminal statusline, where an escape sequence
+// could retitle the window, draw a fake link or write the clipboard. Strip escape sequences first (so their payload goes too),
+// then control characters and text-direction overrides, and cap the length.
 export const MAX_ANNOUNCEMENT_LENGTH = 300;
 export function sanitizeAnnouncementText(input: string): string {
   return String(input ?? '')

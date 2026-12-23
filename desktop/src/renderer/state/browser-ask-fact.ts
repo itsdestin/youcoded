@@ -1,9 +1,8 @@
-// The Browser's open card as a per-conversation fact (card #205). The computer publishes it (session:live `browser-ask`); a phone has no
-// Browser of its own, so this is the only way it learns the assistant is waiting on an approval. Kept in its own file, applied by
-// chatReducer's wrapper, so the reducer's cases stay as they were.
+// The Browser's open approval card as a per-conversation fact (session:live `browser-ask`): a
+// phone has no Browser of its own, so this is how it learns the assistant is waiting.
 import type { ChatAction, ChatState } from './chat-types';
 
-/** Returns the new state for BROWSER_ASK_CHANGED (the same state when the card did not change), or null for any other action. */
+/** Null for any other action; the same state when the card did not change. */
 export function applyBrowserAsk(state: ChatState, action: ChatAction): ChatState | null {
   if (action.type !== 'BROWSER_ASK_CHANGED') return null;
   const session = state.get(action.sessionId);

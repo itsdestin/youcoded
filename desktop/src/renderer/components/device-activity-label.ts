@@ -1,22 +1,8 @@
-// desktop/src/renderer/components/device-activity-label.ts
-// Pure derivation of the "Your devices" row activity label from real sync
-// recency (2026-07-17 sync-menu-recency spec). Renderer-safe — no fs/os/window,
-// no Node APIs — because this same module ships to the Android WebView. Mirrors
-// the style of sync-dot-state.ts (its sibling): all logic lives here as pure
-// functions so the exact wording bands are unit-pinned and never drift.
-//
-// WHY this replaced the frozen "last seen {launch time}": lastSeen is a
-// launch-time heartbeat that only propagates over git, so a device that is on
-// and actively syncing still read "last seen a few hours ago" on every other
-// device. lastSyncByDevice (carried over the SyncHub Durable Object, keyed by
-// machineId) gives the real "last successful sync" time instead.
+// The "Your devices" row activity label, from real sync recency: lastSeen is only
+// a launch-time heartbeat. Renderer-safe: also ships to the Android WebView.
 
-// Relative time from a MILLISECOND epoch timestamp. `now` is injectable so the
-// helper stays pure/testable (no hidden Date.now() read). Full words on purpose
-// — the "Your devices" list is spec'd as plain text with no status glyphs, and
-// the recency band ("Last synced 12 minutes ago") reads better spelled out.
-// This is the SINGLE wording ladder for the sync menu — both the recency band
-// below and the launch-time fallback route through it (no duplicate ladder).
+// Relative time from a millisecond epoch, spelled out. The sync menu's one
+// wording ladder.
 export function relativeMs(ms: number, now: number = Date.now()): string {
   if (!ms || !Number.isFinite(ms)) return 'unknown';
   const seconds = Math.floor((now - ms) / 1000);
@@ -45,26 +31,17 @@ export interface DeviceActivityInput {
 const RECENT_WINDOW_MS = 5 * 60_000;
 
 /**
- * The activity label for one device row. Bands:
- *   self + syncing      → "Syncing…"        (live, local-only)
- *   synced < 5 min ago  → "Synced just now"
- *   synced ≥ 5 min ago  → "Last synced {relative} ago"
- *   no sync record      → "last seen {relative}"  (launch-time fallback)
- *
- * Clock-skew safe: `at` is SERVER time compared against the viewer's local
- * clock, so we clamp `max(0, now − at)` — a device whose clock runs ahead can
- * never render a negative/future age (same guard as friends-data.ts).
+ * The activity label for one device row. `lastSyncAt` is server time, so clamp
+ * against a skewed local clock.
  */
 export function deviceActivityLabel(input: DeviceActivityInput, now: number = Date.now()): string {
   // Self mid-sync trumps everything — it's the one live signal the row shows.
   if (input.isSelf && input.syncInProgress) return 'Syncing…';
 
-  // No sync record → degrade to the old launch-time wording. This is the
-  // graceful path when the main process predates lastSyncByDevice, or a peer
-  // has never synced: nothing breaks, the row just reads the heartbeat.
+  // No sync record (older main process, never synced): the launch-time heartbeat.
   if (input.lastSyncAt == null) return `last seen ${relativeMs(input.gitLastSeen, now)}`;
 
-  // Clamp so a skewed/future timestamp reads "just now", never a negative age.
+  // A future timestamp reads "just now".
   const age = Math.max(0, now - input.lastSyncAt);
   if (age < RECENT_WINDOW_MS) return 'Synced just now';
   return `Last synced ${relativeMs(input.lastSyncAt, now)}`;

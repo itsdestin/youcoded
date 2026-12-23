@@ -1,34 +1,22 @@
 // kept-card-binding.ts — may a KEPT card answer the menu that is on screen?
 //
-// A kept card is a permission card whose hook socket died while Claude Code's
-// own menu may still be live (chat-reducer PERMISSION_EXPIRED 'hook-closed').
-// Its buttons type a row number into that menu. The danger (review 2026-09-23,
-// F1/P1): the card's ask may already have been answered in the terminal, and
-// the menu now on screen belongs to the NEXT ask (a parallel tool call). So the
-// card offers buttons only when the menu's own prompt box shows THIS call —
-// its full file path, its whole command, its MCP server/tool and arguments —
-// in the layout Claude Code uses for that tool. Anything it cannot confirm:
-// no buttons (Dismiss and the terminal remain).
+// A kept card is a permission card whose hook socket died while Claude Code's own menu may still be live
+// (chat-reducer PERMISSION_EXPIRED 'hook-closed'); its buttons type a row number into that menu. The card's ask
+// may already have been answered in the terminal, with the menu now on screen belonging to the NEXT ask. So
+// buttons appear only when the menu's prompt box shows THIS call (full path, whole command, MCP server/tool and
+// arguments) in Claude Code's layout for that tool; otherwise no buttons (Dismiss and the terminal remain).
 //
-// What this CANNOT tell apart: two asks for the same tool with the same
-// visible input (e.g. the same command twice in parallel). The prompt looks
-// identical, so a kept card for the first may answer the second. It is the
-// same request, but it is a different call — stated here rather than claimed
-// away.
+// It CANNOT tell apart two asks for the same tool with the same visible input (the same command twice in
+// parallel): a kept card for the first may answer the second.
 //
-// Layouts, measured on Claude Code 2.1.281 (tests/fixtures/plan-menu/
-// app-screen-* and cc-2.1.281-prompt-*.json):
-//   Write   "Create file" / "Overwrite file", then the path on its own line —
-//           relative to the session folder when inside it
+// Layouts, measured on Claude Code 2.1.281 (tests/fixtures/plan-menu/app-screen-* and cc-2.1.281-prompt-*.json):
+//   Write   "Create file" / "Overwrite file", then the path on its own line, relative to the session folder
+//           when inside it
 //   Edit    "Edit file", then the path on its own line
-//   Bash    "Bash command", then the command (wrapped lines may carry a "│"
-//           gutter), then the description line
-//   MCP     "Tool use", then "<server> — <Tool Title>: (MCP)", then one
-//           `key: "value"` line per argument
-// ASSUMED (not triggerable on 2.1.281 — Grep/Glob are not separate tools
-// there, a personal Skill ran without a prompt, NotebookEdit was not tried):
-//   NotebookEdit like Edit; any other tool shows its name, case-insensitive,
-//   and each short string argument somewhere in its box.
+//   Bash    "Bash command", then the command (wrapped lines may carry a "│" gutter), then the description line
+//   MCP     "Tool use", then "<server> — <Tool Title>: (MCP)", then one `key: "value"` line per argument
+// ASSUMED, not triggerable on 2.1.281: NotebookEdit like Edit; any other tool shows its name,
+// case-insensitive, and each short string argument somewhere in its box.
 
 import { parseInkSelect, rebindButtons, type PromptButton } from '../../shared/ink-select-parser';
 

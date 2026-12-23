@@ -1,16 +1,5 @@
-// Reading and writing a dot-path field of a plain JSON object, safely.
-//
-// WHY (2026-09-10 security review): the `settings:set` handler in remote-server.ts
-// — reachable by a paired remote device — walked a client-supplied dot-path and
-// assigned into it. A field of `__proto__.polluted` therefore wrote onto
-// Object.prototype, changing every object in the main process. This helper is
-// wired into that remote handler (and its settings:get reader), and — since the
-// 2026-09-16 simplification pass (audit D6) — into the LOCAL settings:get/set in
-// ipc-handlers.ts as well, so both surfaces walk a dot-path the same way.
-//
-// A segment that is empty, `__proto__`, `constructor` or `prototype` is refused;
-// arrays are traversed (not clobbered), so an array-typed setting like
-// `permissions.allow` survives a walk through it.
+// Reading and writing a dot-path field of a JSON object. Security: the path can come from a remote device, so
+// `__proto__`/`constructor`/`prototype` segments are refused (prototype pollution). Use for every settings walk.
 
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -23,16 +12,12 @@ function splitPath(field: string): string[] {
   return keys;
 }
 
-/** A non-null object — includes arrays, which are legitimate settings values
- *  (`permissions.allow`), so a walk through one must NOT replace it. Excludes
- *  primitives and null. */
+/** Includes arrays (`permissions.allow`), which a walk must not replace. */
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-/** Read `field` (a dot-path) out of `root`, or undefined if any step is missing.
- *  Refuses the same segments as the setter, so a read of `__proto__` cannot leak
- *  the prototype object, and reads only OWN properties (never inherited ones). */
+/** Read a dot-path, or undefined. Security: OWN properties only. */
 export function getJsonPath(root: unknown, field: string): unknown {
   let cursor: unknown = root;
   for (const key of splitPath(field)) {
@@ -42,19 +27,14 @@ export function getJsonPath(root: unknown, field: string): unknown {
   return cursor;
 }
 
-/** Set `field` (a dot-path) in `root`, creating plain objects along the way (but
- *  never replacing an existing array/object it walks through). `undefined`
- *  deletes the leaf. Mutates and returns `root`. Throws on an unsafe segment
- *  BEFORE writing anything. */
+/** Set a dot-path, mutating `root`; null/undefined deletes the leaf. Throws on an unsafe segment
+ *  BEFORE writing. */
 export function setJsonPath(root: Record<string, unknown>, field: string, value: unknown): Record<string, unknown> {
   const keys = splitPath(field);
   let cursor: Record<string, unknown> = root;
   for (let i = 0; i < keys.length - 1; i++) {
     const k = keys[i];
     const next = cursor[k];
-    // Only replace a NON-object (primitive/null/undefined) with a fresh object;
-    // an existing array or object is walked into, so a numeric-index write like
-    // `permissions.allow.0` mutates the array instead of clobbering it to `{}`.
     if (!isObject(next)) cursor[k] = {};
     cursor = cursor[k] as Record<string, unknown>;
   }

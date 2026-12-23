@@ -1,9 +1,5 @@
-// releaseWebgl (src/renderer/components/terminal-webgl.ts) hands a hidden terminal's
-// graphics context back to the browser through two private members of the INSTALLED
-// @xterm/addon-webgl. jsdom has no WebGL, so the addon cannot be activated here; this
-// pins the names in the package's own built code instead, so a bump that renames them
-// fails here rather than quietly leaving every hidden terminal's context to garbage
-// collection (and the 16-context limit back in play).
+// releaseWebgl uses two private members of the installed @xterm/addon-webgl. jsdom has no
+// WebGL, so pin the names in its built code: a rename would leak contexts (limit 16).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';

@@ -1,14 +1,11 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
 import crypto from 'crypto';
 
 // We test the provider's public interface.
 // The provider uses dynamic import for validateCommunityTheme (renderer code),
 // so we test the provider logic in isolation with mocked fetch.
-
-const THEMES_DIR = path.join(os.homedir(), '.claude', 'wecoded-themes');
 
 describe('ThemeMarketplaceProvider', () => {
   // We test slug validation and filter logic without the full provider

@@ -1,16 +1,12 @@
-// WHY this exists: every session total in the status bar (tokens, cost, code
-// changes) is derived from the session's own recorded events and rebuilt by
-// replay on resume. That is only true if the record actually carries the
-// per-turn usage and the per-edit patch. Pin both — a silent regression here
-// would make a resumed session report smaller numbers than it showed live,
-// which is the exact class of quiet wrongness this work exists to remove.
+// Status-bar totals are rebuilt by replaying the session record on resume, so it must carry
+// per-turn usage and per-edit patches, or a resumed session reports smaller numbers.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { SessionStore } from '../src/main/harness/session-store';
 import { NativeHome } from '../src/main/native-home';
-import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf } from '../src/shared/types';
+import type { TranscriptEventType, DataOf, EventOf } from '../src/shared/types';
 import { ev as mkEv } from './helpers/transcript-events';
 
 describe('native session record completeness', () => {
@@ -51,10 +47,8 @@ describe('native session record completeness', () => {
     });
   });
 
-  // A specialist's whole spend reaches the parent as ONE subagent-usage event
-  // on the parent's own stream. If that event didn't survive the disk
-  // round-trip, a resumed session would silently forget every specialist it
-  // ever ran — the same quiet shrinkage this file exists to prevent for turns.
+  // A specialist's whole spend is ONE subagent-usage event on the parent's stream; losing it on
+  // disk makes a resumed session forget that spend.
   it('round-trips a subagent-usage report', async () => {
     await store.create({ v: 1, sessionId: 's1', harnessId: 'h1', binding: { providerId: 'anthropic', modelId: 'claude' }, cwd, createdAt: 1 });
     await store.append(cwd, ev('subagent-usage', {

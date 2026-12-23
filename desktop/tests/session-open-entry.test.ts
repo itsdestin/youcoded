@@ -100,3 +100,15 @@ describe('session:open for a computer window', () => {
     expect(def.remoteAllowed).not.toBe(false);
   });
 });
+
+describe('a page that has just loaded', () => {
+  it('a window that asks for the list is handed the last status (plan limits); a phone is not, its own hello carries it', async () => {
+    const handStatusTo = vi.fn();
+    bindSessionOps({ stampProviderTypes: async (rows: unknown[]) => rows, sessionManager: { listSessions: () => [] }, handStatusTo } as any);
+    const list = findChannel('session:list')!;
+    await list.handler(undefined, { door: 'remote', audienceId: -1000 } as any);
+    expect(handStatusTo).not.toHaveBeenCalled();
+    await list.handler(undefined, { door: 'desktop', windowId: 4 } as any);
+    expect(handStatusTo).toHaveBeenCalledExactlyOnceWith(4);
+  });
+});

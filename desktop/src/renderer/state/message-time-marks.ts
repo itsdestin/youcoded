@@ -1,14 +1,11 @@
-// Which messages keep their time on a phone (card #213, density-review D-5).
+// Which messages keep their time on a phone.
 //
-// WHY (Destin, 2026-11-02: "there's a smarter/smoother way to hide times on old messages while allowing users to see
-// them when needed"): on a phone every bubble's time line costs about a line of text. A time is worth its line only where
-// it tells you something new — the newest message ("how long ago was this?"), and the first message after a break
-// ("this part was later / another day"). Every other time is hidden on a phone, and a tap on the message shows it
-// (ChatTimelineRow). The computer is unchanged: phone-density.css hides nothing above the phone breakpoint.
+// On a phone only the newest message and the first after a break show their time; a tap shows
+// the others. The computer shows them all.
 import type { AssistantTurn, TimelineEntry } from './chat-types';
 import { timelineEntryKey } from './first-draw-plan';
 
-/** A pause this long starts a new part of the conversation, so its first message keeps its time. */
+/** A pause this long makes the next message keep its time. */
 export const TIME_BREAK_MS = 30 * 60 * 1000;
 
 function timeOf(entry: TimelineEntry, turns: ReadonlyMap<string, AssistantTurn>): number | undefined {

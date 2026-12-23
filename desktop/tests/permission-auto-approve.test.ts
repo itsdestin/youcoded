@@ -67,14 +67,8 @@ describe('title hook exemption is anchored to the exact command', () => {
   });
 });
 
-// §5.2a of the doc-comments build design (decided option 1): a doc-comment
-// mutation tool targeting a plain-text file is auto-approved unconditionally;
-// a Word/Excel target is deliberately left to the ordinary ask. `serverId`
-// (adversarial review 2026-09-27, finding #2) is a stand-in for the random,
-// per-session id `deployClaudeCodeDocCommentsMcp` mints for real — these
-// tests exercise the MATCHING logic against a fixed id so results are
-// deterministic; `claude-code-doc-comments-mcp.test.ts` covers the id itself
-// actually being random per deployment.
+// A doc-comment mutation on a plain-text file is auto-approved; a Word/Excel target is left to the
+// ordinary ask. A fixed `serverId` stands in for the random per-session one, for determinism.
 describe('shouldAutoApproveDocComment', () => {
   const SERVER_ID = 'youcoded-doc-comments-deadbeef';
   const OTHER_SERVER_ID = 'youcoded-doc-comments-c0ffee00';
@@ -111,11 +105,8 @@ describe('shouldAutoApproveDocComment', () => {
     expect(shouldAutoApproveDocComment(REPLY_TOOL, undefined, undefined, SERVER_ID)).toBe(false);
   });
 
-  // Adversarial review 2026-09-27, finding #2: a tool name composed under a
-  // DIFFERENT session's server id (or one this session has no record of at
-  // all) must never match, even for a plain-text target — this is what
-  // makes the auto-approve unambiguous per session rather than a fixed,
-  // guessable string.
+  // A tool name composed under another session's server id (or an unknown one) never matches, even for
+  // plain text.
   describe('server-id matching (finding #2)', () => {
     it('a tool name composed under a DIFFERENT session\'s server id never matches, even for a plain-text target', () => {
       const otherSessionsReplyTool = docCommentsMcpToolName(OTHER_SERVER_ID, 'ReplyToComment');
@@ -127,16 +118,8 @@ describe('shouldAutoApproveDocComment', () => {
     });
   });
 
-  // Review finding #5 (docs/active/reviews/2026-09-27-doc-comments-t9ab-
-  // review.md): `nativeFormatFor` decided purely from the path string, so a
-  // `.txt`-named symlink pointing at a real `.docx` hit the UNCONDITIONAL
-  // plain-text auto-approve below no matter the permission mode. Fixed with
-  // a fail-safe (`isPathItselfASymlink`, permission-auto-approve.ts's own
-  // WHY): this function can't resolve a symlink's real target here (it would
-  // have to become async/filesystem-touching on a hot, synchronous,
-  // pre-response hook path, and still couldn't follow a workspace-relative
-  // path with no cwd to resolve against), so an ABSOLUTE path that is itself
-  // a symlink is refused a free ride through EITHER branch instead.
+  // A `.txt` symlink to a real `.docx` must not take the plain-text auto-approve: an ABSOLUTE path that
+  // is itself a symlink is refused (isPathItselfASymlink).
   describe('a .txt symlink pointing at a real .docx never auto-approves (finding #5)', () => {
     let root: string;
     beforeEach(async () => { root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-auto-approve-symlink-')); });
@@ -166,21 +149,13 @@ describe('shouldAutoApproveDocComment', () => {
     });
 
     it('a relative .txt symlink path cannot be checked here (no cwd) — documented, pre-existing limitation, unchanged by this fix', () => {
-      // Not exercised against a real symlink: `isPathItselfASymlink` bails
-      // out on any non-absolute path before ever touching the filesystem —
-      // this pins that a relative path keeps its EXISTING (pre-fix)
-      // behavior, whatever the actual file on disk turns out to be.
+      // A relative path is not checked for a symlink: the function returns before touching the filesystem.
       expect(shouldAutoApproveDocComment(REPLY_TOOL, { path: 'notes.txt' }, undefined, SERVER_ID)).toBe(true);
     });
   });
 
-  // Claude Code's own live `permission_mode` (verified against the installed
-  // 2.1.283 CLI binary's embedded hook-input schema — see
-  // youcoded/docs/cc-dependencies.md's "Hook payload permission_mode field"
-  // entry) is what §5.2a's "same tier as Edit/Write" actually turns on for a
-  // Word/Excel target. A plain-text target ignores it entirely (already
-  // covered above with no mode argument at all — these cases confirm mode
-  // still doesn't matter there either).
+  // Claude Code's live `permission_mode` (youcoded/docs/cc-dependencies.md) decides Word/Excel targets
+  // like Edit/Write; a plain-text target ignores it.
   describe('with Claude Code\'s live permission_mode', () => {
     it('auto-approves a Word/Excel target in acceptEdits mode — matches Edit/Write\'s own auto-accept', () => {
       expect(shouldAutoApproveDocComment(REPLY_TOOL, { path: 'docs/report.docx' }, 'acceptEdits', SERVER_ID)).toBe(true);
@@ -215,11 +190,7 @@ describe('shouldAutoApproveDocComment', () => {
       expect(shouldAutoApproveDocComment(REPLY_TOOL, { path: 'notes.md' }, 'default', SERVER_ID)).toBe(true);
     });
 
-    // A real-shaped PermissionRequest hook payload (per the CLI's own
-    // embedded schema: the common base fields intersected with the
-    // PermissionRequest-specific ones) — proves the exact snake_case field
-    // name main.ts reads (`permission_mode`) against something closer to
-    // what actually arrives on the wire, not just a bare string argument.
+    // A real-shaped PermissionRequest payload, pinning the snake_case `permission_mode` main.ts reads.
     it('reads a realistic full PermissionRequest hook payload the same way main.ts extracts it', () => {
       const realShapedPayload = {
         session_id: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',

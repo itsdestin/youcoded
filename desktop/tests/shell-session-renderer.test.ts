@@ -1,20 +1,6 @@
-// What the renderer draws for a shell session (local-engine upgrades §F, T5).
-//
-// A shell session is a plain terminal the app opened for the user — no model, no
-// transcript, no assistant. "Run in terminal" creates one AND selects it, so the
-// user is sitting inside a session every renderer branch has to have an opinion
-// about. Everything wrong here is wrong in a way the user sees: a composer that
-// sends nowhere, a red "Model unknown" chip on a session that has no model, a
-// toggle that strands them on an empty chat pane, or a Claude Code slash command
-// typed at their shell prompt.
-//
-// The pure functions are CALLED here — that is the real behaviour. The App.tsx /
-// HeaderBar / SessionStrip branches (App.tsx cannot be mounted in a unit test)
-// used to be pinned here as source text. WHY they are not any more (Plan B,
-// 2026-09-16): they are ast-grep rules in youcoded-dev's scripts/ast-grep/rules/ —
-// shell-session-view-forced, shell-session-view-toggle-hidden,
-// shell-session-no-claude-ui, shell-session-permission-cycle-guarded,
-// runtime-union-has-no-shell and session-strip-runtime-never-shell.
+// What the renderer draws for a shell session (a plain terminal, no model or transcript): no composer that
+// sends nowhere, no "Model unknown" chip, no toggle to an empty chat pane, no slash command typed at the
+// prompt. The screen around these pure functions is in app-chats-and-screens.test.tsx.
 import { describe, it, expect } from 'vitest';
 import { sessionRuntimeLabel } from '../src/renderer/components/header/session-runtime-label';
 import { modelChipFor, supportsAliasCycling } from '../src/renderer/components/model-chip';

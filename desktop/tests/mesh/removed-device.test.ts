@@ -340,7 +340,8 @@ describe('a believed removal never destroys anything and heals when the relay ac
     const dir = path.join(W.devs.get('C')!.dir, 'mesh');
     const keysBefore = fs.readFileSync(path.join(dir, 'keys.bin')); const rosterBefore = fs.readFileSync(path.join(dir, 'roster.log'));
     await W.boot('C', { removedRetryMs: 300 });
-    await until(() => learned('C'), 'C believes it (it cannot tell the chain is incomplete)', 30_000);
+    // WHY both: the service marks itself removed before the note reaches the disk (it stops its link in between), so on a busy machine the file was not there yet
+    await until(() => learned('C') && fs.existsSync(path.join(dir, 'removal.json')), 'C believes it (it cannot tell the chain is incomplete) and has noted it', 30_000);
     expect((await W.get('C').deviceNotices()).map((n) => n.kind)).toEqual(['removed-here']);
     expect(fs.existsSync(path.join(dir, 'removal.json'))).toBe(true);
     // believing it destroyed nothing: same identity, same keys file, same device list, nothing archived or dropped

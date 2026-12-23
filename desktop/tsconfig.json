@@ -17,7 +17,8 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "jsx": "react-jsx",
-    "moduleResolution": "bundler"
+    "moduleResolution": "bundler",
+    "noUnusedLocals": true
   },
   "include": ["src/**/*"],
   // WHY the two *.test.ts(x) globs: this is the BUILD config (rootDir "src",

@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
-// T6 of the doc-comments build (docs/active/specs/2026-09-26-doc-comments-
-// build-design.md §2.3): CommentCard's "Text no longer found" line — the one
-// piece of new UI this task adds to the already-approved card. T14 computes
-// `DocComment.status` ('anchored' | 'detached'); these pins are the render
-// contract for what the card does with it, independent of how status gets
-// set (use-quote-marks.test.tsx / use-code-comment-anchors.test.tsx already
-// pin that part).
+// What CommentCard does with `DocComment.status`. How status is computed is pinned in
+// use-quote-marks.test.tsx and use-code-comment-anchors.test.tsx.
 import '@testing-library/jest-dom/vitest';
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 import { CommentCard } from '../src/renderer/components/comments/CommentCard';
@@ -106,19 +101,13 @@ describe('CommentCard — a comment whose saved text/cell can no longer be found
   });
 
   it('a still-empty draft never shows the detached note, even if status were somehow set', () => {
-    // Defensive: a draft's `status` is never actually set by the real
-    // anchoring passes (it has no persisted selector yet), but the card
-    // itself must not show "text no longer found" under a comment the user
-    // hasn't finished writing.
+    // A draft never gets a status, but must not show "text no longer found" if it did.
     renderCard(baseComment({ status: 'detached', text: '', replies: [] }));
     expect(screen.queryByText(/no longer found/i)).toBeNull();
   });
 });
 
-// Bug fix (Destin, testing the dev instance): a resolved comment used to
-// collapse to one truncated line and drop every reply, so a resolved
-// thread's replies were unreachable in "show resolved" view. Docs-style:
-// full text + every reply stay visible (muted), and there's no reply box.
+// A resolved thread keeps full text and every reply visible (muted), with no reply box.
 describe('CommentCard — a resolved comment with replies (Docs-style resolved thread)', () => {
   it('shows the full comment text and every reply, still reads "Resolved by …", and offers no reply box', () => {
     renderCard(baseComment({
@@ -140,10 +129,7 @@ describe('CommentCard — a resolved comment with replies (Docs-style resolved t
   });
 });
 
-// F3 (T14 review, performance.md rule 4): a comment in a file too large for
-// use-quote-marks.ts/use-code-comment-anchors.ts to check gets its OWN
-// status — 'unchecked' — rather than reusing 'detached', which would falsely
-// claim the text is specifically gone.
+// A file too large to check gets 'unchecked': 'detached' would falsely claim the text is gone.
 describe('CommentCard — a comment in a file too large to check (status "unchecked")', () => {
   it('shows the honest "too large to check" line, never the "no longer found" one', () => {
     renderCard(baseComment({ status: 'unchecked' }));
@@ -170,16 +156,9 @@ describe('CommentCard — a comment in a file too large to check (status "unchec
   });
 });
 
-// Bug fix (Destin, testing the dev instance: "the chat input sometimes
-// steals focus in the middle of me typing a comment"). Root cause: `isDraft`
-// used to be recomputed from the LIVE `comment.text` on every render, so the
-// first keystroke (making `comment.text` non-empty) flipped the JSX from
-// <Textarea> to a plain <p>, unmounting the focused box mid-sentence — see
-// CommentCard.tsx's own WHY on `editingDraft`. Both harnesses below wire
-// `onTextChange` exactly the way CommentsMargin/CodeCommentsRail do (a
-// parent that re-renders CommentCard with a freshly updated `comment`
-// object on every keystroke), so a regression here reproduces the same way
-// it did in the real store.
+// The draft box must not turn into a <p> on the first keystroke (deriving "is draft" from the live text
+// did, and lost focus). The harnesses republish a new `comment` object per keystroke, as the margin and
+// rail do.
 describe('CommentCard — typing into a fresh draft never loses the box (focus-steal regression)', () => {
   // A stand-in for CommentsMargin/CodeCommentsRail: owns `comment` in state
   // and republishes a NEW object on every keystroke, the same shape
@@ -262,16 +241,9 @@ describe('CommentCard — typing into a fresh draft never loses the box (focus-s
   });
 });
 
-// Draft's send control (Destin, 2026-09-28): same round-arrow send button
-// ReplyField uses inside the field, instead of a Cancel/Delete row below the
-// box — so Escape and a blur-while-empty are now the ONLY ways to drop a
-// never-posted draft (the bottom "Delete" button this replaces is gone).
+// A draft sends with the in-field round arrow; there is no Delete row, so Escape or blur-while-empty drop it.
 describe("CommentCard — a draft's send control (no bottom Delete button)", () => {
-  // `editingDraft` only INITIALIZES true for a comment that starts empty
-  // (CommentCard.tsx's own WHY) — a real draft always starts that way, so
-  // this harness starts empty too and types via `onTextChange`, the same
-  // shape CommentsMargin/CodeCommentsRail hand it in production (and the
-  // same pattern the focus-steal regression harness above uses).
+  // `editingDraft` initialises true only for an empty comment, so the harness starts empty and types.
   function DraftBox({ onDelete, onCommit }: { onDelete: () => void; onCommit: () => void }) {
     const [comment, setComment] = useState<DocComment>(baseComment({ id: 'c-draft-2', text: '', replies: [] }));
     return (

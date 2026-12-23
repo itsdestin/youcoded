@@ -1,8 +1,4 @@
-// theme-icon-swap.ts — the active theme's icons on the window, taskbar, Mac Dock and tray.
-// The window:set-icon table entry (ipc/window.ts) hands every call here: theme-context (renderer)
-// sends the theme's icon bundle (shared/theme-icons.ts) or null whenever the active theme changes.
-// WHY its own file (brand rounds 27–31): the window icon is one of four places the icon goes, and
-// the taskbar, Dock and tray halves are larger than the rest of the window family put together.
+// The active theme's icons on the window, taskbar, Mac Dock and tray (window:set-icon, ipc/window.ts).
 import { app, nativeImage, type BrowserWindow } from 'electron';
 import os from 'os';
 import path from 'path';
@@ -49,27 +45,23 @@ let currentIcons: ThemeIconSet | null = null;
 let watching = false;
 function applyMacDock(): void {
   if (process.platform !== 'darwin' || !app.dock) return;
-  // WHY the Darwin check: before macOS 26 there is no Liquid Glass and no icon look, so the
-  // theme's icon always shows, as it did before (app-icon.ts → chooseDockIcon).
+  // Before macOS 26 there is no icon look, so the theme's icon always shows.
   const look: MacIconLook = hasLiquidGlass(os.release()) ? readMacIconLook() : 'default';
   const choice = chooseDockIcon(look, !!currentIcons, !!currentIcons?.macGlass);
   const img = choice === 'glass' ? loadIcon(currentIcons?.macGlass) ?? loadIcon(currentIcons?.app)
     : choice === 'app' ? loadIcon(currentIcons?.app) : null;
-  // WHY null resets: Electron hands macOS no picture, so it shows the app's own bundled icon —
-  // the Liquid Glass one on macOS 26. Setting icon-mac.png instead would flatten it.
-  // (Electron's typings say NativeImage | string, but its DockSetIcon treats null as "reset".)
+  // null (despite the typings) resets to the bundled icon; setting icon-mac.png would flatten
+  // the Liquid Glass one.
   app.dock.setIcon(img ? fitForMacDock(img) : (null as unknown as Electron.NativeImage));
 }
 
 /** Put the theme's icons on the window, taskbar, Mac Dock and tray (null = the app's own). */
 export function applyThemeIcons(mainWindow: BrowserWindow | null, icons: ThemeIconSet | null): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  // WHY on the first call, not at import: the look watcher hooks app events, and the first theme
-  // arrives once the window is up.
+  // Not at import: the look watcher hooks app events.
   if (!watching) { watching = true; watchMacIconLook(applyMacDock); }
   currentIcons = icons && typeof icons === 'object' && typeof icons.app === 'string' ? icons : null;
-  // Window and taskbar button. WHY the .ico on Windows: it carries a sharper drawing for each small
-  // size, where one big PNG shrunk to 16px blurs the eyes.
+  // Windows gets the .ico: it has a sharp drawing per small size.
   const winIcon = (process.platform === 'win32' ? loadIcon(currentIcons?.windows) : null) ?? loadIcon(currentIcons?.app);
   mainWindow.setIcon(winIcon ?? loadDefaultAppIcon(ASSETS_DIR));
   // The taskbar BUTTON follows the shortcut, not the window (windows-taskbar-icon.ts). Only a
@@ -77,7 +69,6 @@ export function applyThemeIcons(mainWindow: BrowserWindow | null, icons: ThemeIc
   const winIco = process.platform === 'win32' && winIcon ? themeAssetFile(currentIcons?.windows) : null;
   void applyWindowsTaskbarIcon(mainWindow, winIco);
   applyMacDock();
-  // The buddy's tray icon follows the theme too (not on the Mac — buddy-tray.ts).
   const trayIdle = themeAssetFile(currentIcons?.tray);
   setBuddyTrayTheme(trayIdle ? { idle: trayIdle, alert: themeAssetFile(currentIcons?.trayAlert) ?? undefined } : null);
 }

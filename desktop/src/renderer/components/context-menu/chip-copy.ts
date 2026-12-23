@@ -1,12 +1,6 @@
-// A file chip in a message shows only the file NAME, but copying it should give
-// the FULL PATH (Destin, 2026-10-14): a copied sentence or message is usually
-// pasted somewhere that needs to find the file, and a bare name can't.
-//
-// The pill variant of FilepathToken stamps its full path in CHIP_PATH_ATTR. Every
-// copy route asks this module, so they can't disagree:
-//   - Ctrl/Cmd+C and the OS Copy command → installChipCopy's 'copy' listener
-//   - right-click → Copy with a selection → selectionTextWithChipPaths
-//   - right-click → Copy on a whole message → chipPathOf (inside readableText)
+// A file chip shows only the file NAME, but copying it gives the FULL PATH, so what is pasted
+// can find the file. FilepathToken stamps the path; Ctrl/Cmd+C, right-click Copy and
+// whole-message Copy all go through this module.
 
 const CHIP_PATH_ATTR = 'data-copy-path';
 const CHIP_SELECTOR = `[${CHIP_PATH_ATTR}]`;
@@ -34,22 +28,13 @@ function chipsIn(range: Range): HTMLElement[] {
 }
 
 /**
- * The selection's text with each file chip it touches written as its full path
- * — even when only part of the chip's name was highlighted, since a half name
- * is useless. Returns null when the selection touches no chip, so callers keep
- * the browser's own copy untouched.
- *
- * WHY it re-selects each stretch between chips and reads Selection.toString():
- * that is the browser's own rendered text (line breaks between paragraphs, list
- * items, code lines), which Range.toString() and textContent both lose. The
- * original selection is put back before returning, in the same task, so nothing
- * is ever drawn in between.
+ * The selection's text with each touched chip as its full path (even if half selected), or null
+ * if it touches none. It re-selects the stretches between chips because only
+ * Selection.toString() keeps rendered line breaks; the selection is restored in the same task.
  */
 export function selectionTextWithChipPaths(sel: Selection | null): string | null {
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
-  // WHY the try: this runs while building the right-click menu and inside every
-  // copy; an unexpected selection must fall back to the ordinary copy, never
-  // break the menu or the copy.
+  // try: this runs inside every copy and menu build; fall back to the ordinary copy.
   let range: Range;
   let chips: HTMLElement[];
   try {
@@ -100,8 +85,7 @@ export function selectionTextWithChipPaths(sel: Selection | null): string | null
   return out;
 }
 
-/** The selection as HTML, chips swapped for their paths — so pasting into a
- *  rich editor (a doc, an email) keeps bold, lists and links as before. */
+/** The selection as HTML with chips swapped for paths, so rich pastes keep formatting. */
 function selectionHtmlWithChipPaths(sel: Selection): string {
   const frag = sel.getRangeAt(0).cloneContents();
   frag.querySelectorAll<HTMLElement>(CHIP_SELECTOR).forEach((c) => {

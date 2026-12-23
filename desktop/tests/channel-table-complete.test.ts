@@ -1,10 +1,6 @@
-// The end of the move into the channel table: NO feature channel is served by hand-written code on either door.
-//
-// WHY this exists: the table is only the one place a feature lives if nothing else is allowed to grow beside it. A
-// stray `ipcMain.handle` / `ipcMain.on` for the computer's windows, or a `case '<feature>:...'` in the phone's switch in
-// remote-server.ts, would be a second copy of a feature that drifts from the table's (the exact problem the move fixed).
-// This reads the source as code and fails on either, except for the few named, reasoned exceptions below; every
-// exception must still exist, so the list can only shrink.
+// NO feature channel is served by hand-written code on either door: a stray `ipcMain.handle`/`on`, or a
+// feature `case` in remote-server.ts, would be a second copy that drifts from the channel table. Reads the
+// source as code; each named exception must still exist, so the list only shrinks.
 import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,16 +15,12 @@ function sources(dir: string): string[] {
     e.isDirectory() ? sources(path.join(dir, e.name)) : e.name.endsWith('.ts') ? [path.join(dir, e.name)] : []);
 }
 
-// WHY (R4-1, closing the R3-8 review leftovers): the first version of this scan only saw `ipcMain.handle/on/once(...)`
-// written out in full, and only string `case 'x:y':` labels inside remote-server.ts. Each of those is one easy way round
-// the guard (`ipcMain.handleOnce`, `const m = ipcMain; m.handle(...)`, `const { handle } = ipcMain`, `case IPC.X:`, a
-// second `switch` in another file). The scanners below take the file's text, so the self-tests at the bottom can feed
-// them each evasion and prove every one is caught.
+// The scanners take file text so the self-tests below can feed them each evasion (handleOnce, aliasing,
+// destructuring, `case IPC.X:`, a second switch in another file).
 
-/** What stands for the Electron ipcMain object in this file: bare names (`ipcMain`, a parameter typed `IpcMain*`, a variable assigned from an
- *  alias) and PROPERTY names proven to hold it (`this.bus = ipcMain`, `{ ipc: ipcMain }`, a class field or constructor parameter
- *  property typed `IpcMain*`). Property names are matched by name inside this one file only, so an unrelated `.on(` object that was
- *  never assigned ipcMain is not flagged. (R4-1: the first version also treated every object named `ipc` as ipcMain.) */
+/** What stands for ipcMain in a file: bare names (`ipcMain`, parameters typed `IpcMain*`, aliases) and
+ *  property names proven to hold it (`this.bus = ipcMain`, `{ ipc: ipcMain }`, typed fields), matched per
+ *  file, so an unrelated `.on(` object is not flagged. */
 function ipcAliases(sf: ts.SourceFile): { names: Set<string>; props: Set<string> } {
   const names = new Set<string>(['ipcMain']);
   const props = new Set<string>();
@@ -59,9 +51,7 @@ function ipcAliases(sf: ts.SourceFile): { names: Set<string>; props: Set<string>
   return { names, props };
 }
 
-// WHY one parse per file: both scanners below read every file of desktop/src/main, and parsing is nearly all of the scan's cost.
-// Parsing each file twice made the beforeAll scan time out (over 90 s) once with the machine at load ~80 (2026-11-15); the
-// last parse is reused when the same file and text come straight back.
+// One parse per file (both scanners read every main file, and parsing is nearly all the cost).
 let lastParse: { file: string; text: string; sf: ts.SourceFile } | null = null;
 function parse(file: string, text: string): ts.SourceFile {
   if (lastParse && lastParse.file === file && lastParse.text === text) return lastParse.sf;
@@ -108,10 +98,8 @@ export function scanIpcRegistrations(file: string, text: string): string[] {
   return out;
 }
 
-/** What a `case` label looks like when it names a channel: a string with a colon (`'x:y'`); anything that is not a plain literal (`IPC.X`, a
- *  template, a call, a computed expression); an identifier that holds such a string in this file (`const CH = 'x:y'; case CH:`); or an
- *  IMPORTED identifier (its value lives elsewhere, so it cannot be shown to be harmless). Numbers and local numeric/enum tags are not
- *  channels. */
+/** A `case` label that names a channel: a string with a colon, any non-literal (`IPC.X`, template, call),
+ *  an identifier holding such a string, or an imported identifier. Numbers and local enum tags are not. */
 function channelShapedLabel(e: ts.Expression, ctx: { strings: Map<string, string>; imported: Set<string> }): string | null {
   if (ts.isStringLiteralLike(e)) return e.text.includes(':') ? e.text : null;
   if (ts.isNumericLiteral(e) || (ts.isPrefixUnaryExpression(e) && ts.isNumericLiteral(e.operand))) return null;
@@ -149,9 +137,8 @@ export function scanChannelCases(file: string, text: string, strict = false): st
 
 const rel = (file: string) => path.relative(root, file).split(path.sep).join('/');
 
-// WHY the scan runs ONCE and is warmed in beforeAll under its own budget (test-suite-hygiene: a file's one-time cost never lands inside
-// the first test): it parses every file of desktop/src/main (measured about 1 s on a quiet machine, over 30 s under full-suite load), and five tests read the result.
-// WHY the wall limit is the hang-only one (2026-11-18): it is pure CPU, and a 90 s wall budget still failed at load 58-149.
+// The scan parses all of desktop/src/main (pure CPU, over 30 s under load): run once, warmed in beforeAll,
+// with a hang-only wall limit.
 const SCAN_BUDGET_MS = CPU_BOUND_WALL_LIMIT_MS;
 let scanned: { registrations: string[]; cases: string[] } | null = null;
 function scan() {
@@ -181,10 +168,8 @@ const ALLOWED_REGISTRATIONS: Record<string, string> = {
     'the computer door itself: the ONE place every table entry is registered with Electron',
   'ipc-handlers.ts: IPC.REMOTE_REHYDRATE':
     'connection housekeeping: preload\'s shape parity with the phone\'s Refresh button (the phone\'s Refresh is filled by session:open, one-core R5-2); a window IS the copy and says so here',
-  // The hitch recorder (main/hitch-recorder.ts, 2026-10-05) is the one deliberate exception: a recorder of the app's own
-  // performance, created in whenReady, listening on a desktop-only fire-and-forget channel no phone can name (the phone door
-  // only ever dispatches table entries, and remote-server.ts/remote-shim.ts/Kotlin never mention it: hitch-recorder-wiring.test.ts).
-  // The other two are its trace wrapper around ipcMain.handle/on, which names the channel main last started.
+  // Deliberate exception: the hitch recorder, a desktop-only performance channel no phone can name
+  // (hitch-recorder-wiring.test.ts), plus its trace wrapper around ipcMain.handle/on.
   'hitch-recorder.ts: HITCH_CHANNEL':
     'desktop-only: the renderer preload\'s performance batches; not a feature, no phone/Android lane (pinned in hitch-recorder-wiring.test.ts)',
   'hitch-recorder.ts: <detached handle>':

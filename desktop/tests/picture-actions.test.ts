@@ -1,6 +1,6 @@
-// Card #143 a: Copy image / Save image as — the computer fetches the picture itself (see picture-actions.ts WHY).
-// Security review 2026-11-13: the address is chat content, so the guarded network path, the streamed cap, picture-only Save and
-// the refusal of file: addresses are each pinned here.
+// Copy image / Save image as: the computer fetches the picture itself (see picture-actions.ts). The
+// address is chat content, so the guarded network path, streamed cap, picture-only Save and file:
+// refusal are pinned.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -91,6 +91,8 @@ describe('Copy and Save', () => {
     net.fetch.mockResolvedValue(reply(PNG));
     expect(await runPictureAction('copy', 'https://example.com/a.png', null)).toEqual({ ok: true });
     expect(h.written).toHaveLength(1);
+    // The website's own bytes never reach the clipboard, only the picture we redrew.
+    expect(await h.written[0][0].items['image/png'].text()).toBe('png');
   });
   it('saves the picture bytes, naming the file from the DETECTED type, never the address ending', async () => {
     net.fetch.mockResolvedValue(reply(JPG, 'image/jpeg'));

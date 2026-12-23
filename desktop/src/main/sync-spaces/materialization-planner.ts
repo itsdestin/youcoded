@@ -1,8 +1,6 @@
 // desktop/src/main/sync-spaces/materialization-planner.ts
-// PURE decision core (no I/O — same pattern as resolve-local-project.ts,
-// buildSavedFolderProjects, discoverContext). Given the synced registry + what's
-// on this device, decide what to reconcile, and which spaces the engine should
-// actually run.
+// PURE: from the synced registry and this device's state, decide what to reconcile and which
+// spaces the engine runs.
 import type { ProjectRegistryEntry } from './project-registry';
 import type { SyncSpace } from './types';
 
@@ -15,12 +13,8 @@ function spaceProjectName(s: SyncSpace): string {
   return s.id.startsWith('project:') ? s.id.slice('project:'.length) : '';
 }
 
-/** Reconcile the synced registry against local state.
- *  - toMaterialize: active + not local (deduped). Skipping already-local names
- *    avoids clobbering a live folder — a same-named local project already
- *    converges to the same repo via ensureRemote + the unrelated-histories merge.
- *  - toStop: stopped + currently live here (the mid-session case). A stopped
- *    project with no live space is already detached — nothing to do. */
+/** toMaterialize: active and not local (an existing local folder is never clobbered).
+ *  toStop: stopped but still live here. */
 export function planReconcile(
   registry: ProjectRegistryEntry[],
   localProjectNames: string[],
@@ -43,10 +37,8 @@ export function planReconcile(
   return { toMaterialize, toStop };
 }
 
-/** The spaces the engine should run: everything EXCEPT project spaces whose
- *  registry record is `stopped`. Personal and unregistered project folders pass
- *  through. This is the single enforcement point for "stopped stays stopped" —
- *  route every raw `roots.spaces()` add/sync/backup loop through it. */
+/** The spaces to run: all but `stopped` projects. The single enforcement point: route every
+ *  raw `roots.spaces()` add/sync/backup loop through it. */
 export function activeManagedSpaces(
   registry: ProjectRegistryEntry[],
   spaces: SyncSpace[],
