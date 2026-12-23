@@ -61,6 +61,11 @@ export const MAX_CONNECTIONS = 16;
 export const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 /** Digits of the matching number, a constant on both sides. One guess succeeds with probability 10^-SAS_DIGITS. */
 export const SAS_DIGITS = 6;
+
+/** A device name as shown on a screen with the matching number. WHY: a device in the middle knows the number on the other screen and could write it inside its
+ *  name, so a run of that many digits (any script, however spaced or punctuated) is dropped. */
+const NUMBER_IN_NAME = new RegExp(`\\p{N}(?:[\\p{Z}\\p{P}\\p{S}\\p{M}]*\\p{N}){${SAS_DIGITS - 1},}`, 'gu');
+export const nameBesideNumber = (name: string): string => sanitizeDeviceName(name.replace(NUMBER_IN_NAME, ''));
 const SAS_NONCE_BYTES = 16;
 const HALF_OPEN_TTL_MS = 60_000;
 

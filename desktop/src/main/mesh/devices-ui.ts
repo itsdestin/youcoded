@@ -8,7 +8,7 @@
 // the last preview for that device showed, and that every channel refuses a visiting browser (ipc/mesh.ts).
 import { toHex } from './crypto/bytes';
 import { deviceIdFor } from './crypto/identity';
-import { INVITE_LIFETIME_MS, type DeviceSummary } from './crypto/pairing';
+import { INVITE_LIFETIME_MS, nameBesideNumber, type DeviceSummary } from './crypto/pairing';
 import { MeshCryptoError } from './crypto/errors';
 import { JoinRefused } from './join-sets';
 import type { SessionProxy } from './watch/proxy';
@@ -195,7 +195,7 @@ export class MeshDevicesUi {
   }
 
   private combineView(them: { devices: Array<Pick<DeviceSummary, 'name'>>; counts: MeshHoldings | null }, mine: MeshHoldings | null): NonNullable<MeshHosting['combine']> {
-    return { together: them.devices.map((d) => ({ name: d.name })), theirs: them.counts, mine };
+    return { together: them.devices.map((d) => ({ name: nameBesideNumber(d.name) })), theirs: them.counts, mine };
   }
 
   async setCloudCaching(on: boolean): Promise<MeshAck> {
@@ -212,7 +212,7 @@ export class MeshDevicesUi {
     const mine = this.#svc.roster.verified ? this.#svc.roster.activeDevices().map((d) => ({ id: toHex(d.deviceId), name: d.name })) : [];
     const by = new Map<string, string>([[self, this.#svc.selfName()]]);
     for (const d of [...mine, ...theirs]) if (!gone.has(d.id)) by.set(d.id, d.name);
-    return [...by.values()].sort((a, b) => a.localeCompare(b));
+    return [...by.values()].map(nameBesideNumber).sort((a, b) => a.localeCompare(b));
   }
 
   private hostingView(): MeshHosting | null {
@@ -220,7 +220,7 @@ export class MeshDevicesUi {
     if (!h) return null;
     const prompt = this.#svc.pairingPrompt();
     if (prompt) {
-      h.who = { name: prompt.name, platform: prompt.platform };
+      h.who = { name: nameBesideNumber(prompt.name), platform: prompt.platform };
       h.number = prompt.sas;
       h.combine = prompt.joining ? this.combineView(prompt.joining, this.#svc.holdingCounts()) : undefined;
       // WHY "prompt" stands for the joining device when it brings no set of its own: it has no signed id yet
@@ -237,7 +237,7 @@ export class MeshDevicesUi {
     else stage = 'waiting';
     // WHY the code is dropped once it has been used, declined or has run out (review F12): there is no reason to keep sending it
     const live = stage === 'waiting' || stage === 'asking';
-    return { stage, code: live ? h.code : '', expiresAtMs: h.expiresAtMs, ...(h.who ? { who: h.who } : {}), ...(h.number ? { number: h.number } : {}), ...(prompt ? { id: prompt.conn } : {}), ...(h.combine ? { combine: h.combine } : {}), ...(prompt?.joining?.willRemove.length ? { willRemove: prompt.joining.willRemove.map((d) => ({ name: d.name, platform: d.platform })) } : {}) , ...(h.network ? { network: h.network } : {}) };
+    return { stage, code: live ? h.code : '', expiresAtMs: h.expiresAtMs, ...(h.who ? { who: h.who } : {}), ...(h.number ? { number: h.number } : {}), ...(prompt ? { id: prompt.conn } : {}), ...(h.combine ? { combine: h.combine } : {}), ...(prompt?.joining?.willRemove.length ? { willRemove: prompt.joining.willRemove.map((d) => ({ name: nameBesideNumber(d.name), platform: d.platform })) } : {}) , ...(h.network ? { network: h.network } : {}) };
   }
 
   private joiningView(): MeshJoining | null {
@@ -246,7 +246,7 @@ export class MeshDevicesUi {
     if (j.failed) return { stage: 'failed', failure: failureFromJoin(j.failed, j.refusal) };
     if (j.done) return { stage: 'done' };
     // the other device's name is only ever sent with the number the person compares
-    const shown = (sas: string | undefined) => (sas ? { number: sas, ...(j.hostName ? { hostName: j.hostName } : {}) } : {});
+    const shown = (sas: string | undefined) => (sas ? { number: sas, ...(j.hostName ? { hostName: nameBesideNumber(j.hostName) } : {}) } : {});
     if (j.stage === 'merging' || j.stage === 'await-welcome') return { stage: 'adding', ...shown(j.sas) };
     const p = this.#svc.joinPrompt();
     if (p) {
