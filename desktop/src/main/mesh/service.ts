@@ -77,6 +77,7 @@ import { offHolder } from './files/off-holder';
 import { INTERNAL_PROJECT_IDS, PERSONAL_FILES_ID, PERSONAL_PAGES_ID } from './files/internal-projects';
 import { containedIn } from './entry-copy';
 import { pickCarried } from './carried-mode';
+import { carryWaiting } from './waiting-words';
 import { cleanedSetting } from './control/settings';
 import { isRecordKey, fieldFits, SETTING_FIELDS, SET_PREFS_KEY, type SettingValue } from './control/settings';
 import { HostChange } from './host-change';
@@ -162,7 +163,7 @@ export interface MeshServiceOptions {
   /** test seam: a kill at a named step of deleting a version */
   eraseStep?: (name: string) => void;
   /** test seam: the app's sessions, as deleting a version sees them */
-  sessions?: Pick<MoveHostApp, 'hasSession' | 'replyRunning' | 'messageWaiting' | 'endSession'>;
+  sessions?: Pick<MoveHostApp, 'hasSession' | 'replyRunning' | 'messageWaiting' | 'endSession' | 'dropUnsent' | 'watchedWaiting' | 'takeInWaiting'>;
   /** How long a chat file the app has no session for must have been left alone before a deletion may remove it (tests: 0). */
   fileQuietMs?: number;
   /** Where the older sync keeps its copies of chats, and the chat search index. Absent: there are none (tests). */
@@ -1259,6 +1260,7 @@ export class MeshService {
     this.o.onChatsChange?.();
     const dec = await hc.decision(chat);
     this.#side?.changed(chat);
+    this.bg('keep a waiting message with its chat (tried again at the next change)', carryWaiting(this, { chat, flags: async () => (await hc.decision(chat)).control.flags, hostHere: dec.versions[dec.main]?.host === toHex(this.id.deviceId), self: toHex(this.id.deviceId), app: this.o.sessions ?? moveHost(), ids: () => this.localIdsOf(chat), setFlag: (name, on) => this.flagChat(chat, name, on), copyOf: async (file) => { const c = await this.attachmentCopy(file, { chats: [chat] }); return c?.use ? c.copy ?? null : null; } }));
     if (Object.keys(dec.control.flags).some((n) => n.startsWith('erase:'))) { this.#erasing.add(chat); this.eraseSoon(chat); }
     const mv = dec.versions[dec.main];
     // WHY a removed device stops here: it is in no Mesh any more, so nothing a paired device wrote may gate, end or place anything of its own.

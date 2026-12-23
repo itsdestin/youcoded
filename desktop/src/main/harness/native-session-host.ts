@@ -373,7 +373,9 @@ export class NativeSessionHost extends EventEmitter {
     if (this.holdsDelivery(sessionId)) { this.holdWaiting(sessionId, entry); return undefined; }
     const i = entry.queue.findIndex((q) => !q.held);
     if (i < 0 || entry.queue[i].ready === false) return undefined;
-    return entry.queue.splice(i, 1)[0];
+    const [item] = entry.queue.splice(i, 1);
+    this.saveHeld(sessionId, entry);
+    return item;
   }
 
   /** Where held messages are kept across a restart of the chat or the app. Null in tests without a native home. */
@@ -381,9 +383,28 @@ export class NativeSessionHost extends EventEmitter {
   /** Kept messages of a chat that has no session here. */
   async unsentOf(sessionId: string): Promise<HeldMessage[]> { return this.live.has(sessionId) ? [] : (await this.heldStore?.load(sessionId)) ?? []; }
   async dropUnsent(sessionId: string, id: string): Promise<void> {
-    if (!this.live.has(sessionId)) await this.heldStore?.save(sessionId, (await this.unsentOf(sessionId)).filter((q) => q.id !== id));
+    const entry = this.live.get(sessionId);
+    if (!entry) { await this.heldStore?.save(sessionId, (await this.unsentOf(sessionId)).filter((q) => q.id !== id)); return; }
+    const i = entry.queue.findIndex((q) => q.id === id);
+    if (i < 0) return;
+    entry.queue.splice(i, 1);
+    this.saveHeld(sessionId, entry);
+    this.announceQueue(sessionId);
   }
-  private saveHeld(sessionId: string, entry: LiveEntry): void { if (!entry.parentSessionId) void this.heldStore?.save(sessionId, entry.queue.filter((q) => q.held)); }
+  /** Messages typed on another computer for a chat that now runs here (mesh/waiting-words.ts): kept, never sent by themselves. */
+  async takeInWaiting(sessionId: string, rows: HeldMessage[]): Promise<void> {
+    const kept = (await this.heldStore?.load(sessionId)) ?? [];
+    const fresh = rows.filter((r) => !kept.some((q) => q.id === r.id));
+    if (!this.live.has(sessionId)) { await this.heldStore?.save(sessionId, [...kept, ...fresh]); return; }
+    const entry = this.live.get(sessionId)!;
+    const back = rows.filter((r) => !entry.queue.some((q) => q.id === r.id)).map((r) => ({ ...r, ready: true, held: true }));
+    if (!back.length) return;
+    entry.queue.push(...back);
+    this.saveHeld(sessionId, entry);
+    this.announceQueue(sessionId);
+  }
+  // WHY every waiting message and not only the held ones: an app that is killed loses whatever is only in memory
+  private saveHeld(sessionId: string, entry: LiveEntry): void { if (!entry.parentSessionId) void this.heldStore?.save(sessionId, entry.queue); }
   private holdWaiting(sessionId: string, entry: LiveEntry): void {
     if (!entry.queue.some((q) => !q.held)) return;
     for (const q of entry.queue) q.held = true;
@@ -1392,6 +1413,7 @@ export class NativeSessionHost extends EventEmitter {
       // The head stays unready until the IPC reply has had a macrotask to flush.
       const queued = { id: queueId, text, attachments, ...(modelAttachments ? { modelAttachments } : {}), ready: false, at: Date.now() };
       entry.queue.push(queued);
+      this.saveHeld(sessionId, entry);
       this.announceQueue(sessionId); // every screen shows it, not only the sender's
       setImmediate(() => {
         queued.ready = true;
@@ -1424,8 +1446,8 @@ export class NativeSessionHost extends EventEmitter {
     if (!entry) return false;
     const idx = entry.queue.findIndex((q) => q.id === queueId);
     if (idx === -1) return false;
-    const [gone] = entry.queue.splice(idx, 1);
-    if (gone.held) this.saveHeld(sessionId, entry);
+    entry.queue.splice(idx, 1);
+    this.saveHeld(sessionId, entry);
     this.announceQueue(sessionId);
     return true;
   }
@@ -1438,10 +1460,9 @@ export class NativeSessionHost extends EventEmitter {
     if (idx === -1) return false;
     const [item] = entry.queue.splice(idx, 1);
     item.ready = true; // its IPC ack flushed long before a button could be pressed
-    const wasHeld = item.held;
     delete item.held;
     entry.queue.unshift(item);
-    if (wasHeld) this.saveHeld(sessionId, entry);
+    this.saveHeld(sessionId, entry);
     this.announceQueue(sessionId); // "send now" moves it to the front
     if (entry.inFlight) this.interrupt(sessionId);
     else this.kickReadyQueue(sessionId, entry); // (an idle chat has no stop to drain after)
@@ -1458,7 +1479,7 @@ export class NativeSessionHost extends EventEmitter {
     if (!item) return;
     this.announceQueue(sessionId);
     return { ...item, restore: () => {
-      if (this.live.get(sessionId) === entry && !entry.quiescing) { entry.queue.unshift(item); this.announceQueue(sessionId); }
+      if (this.live.get(sessionId) === entry && !entry.quiescing) { entry.queue.unshift(item); this.saveHeld(sessionId, entry); this.announceQueue(sessionId); }
       else log('ERROR', 'NativeSessionHost', 'claimed message could not be restored after delivery failure', { sessionId, queueId: item.id });
     } };
   }

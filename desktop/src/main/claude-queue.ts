@@ -286,6 +286,33 @@ export class ClaudeQueue {
       return true;
     }).then(() => undefined);
   }
+  /** Messages typed on another computer for a chat that now runs here: listed as not sent, under the ids they had there. */
+  takeIn(alias: QueueAlias, rows: Array<{ id: string; text: string; content: string; attachments: string[]; timestamp: number }>): Promise<void> {
+    return this.serial(async () => {
+      if (!this.restored) throw Error('Queue service has not restored'); validAlias(alias);
+      const old = [...this.records.values()].find(q => q.aliases.some(a => sameAlias(a, alias)));
+      const r: QueueJournal = old ? structuredClone(old) : { version: 2, sendEpoch: randomUUID(), queueId: randomUUID(), revision: 0, alias: structuredClone(alias), aliases: [structuredClone(alias)], live: null, paused: true, items: [], tombstones: [], cancelledCheckouts: [], boundaryHighWater: 0, quarantines: [], clear: null };
+      r.legacyCheckoutEpoch ??= r.sendEpoch;
+      // (one row the saved list cannot hold must not stop the others: the words came from another computer)
+      const fresh = rows.filter(row => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id) && !!(row.text || row.attachments.length) && !r.items.some(i => i.queueItemId === row.id)).slice(0, this.maxItems - r.items.length);
+      if (!fresh.length) return;
+      // (a message that left this computer and comes back keeps its id, so its old "gone" mark goes)
+      r.tombstones = r.tombstones.filter(t => !fresh.some(row => row.id === t.queueItemId));
+      r.items.push(...fresh.map(row => ({ queueItemId: row.id, sendId: randomUUID(), sendEpoch: r.sendEpoch, originalText: row.text, displayContent: row.content, attachments: [...row.attachments], timestamp: row.timestamp, status: 'waiting' as const, held: true })));
+      await this.commit(r, old ? old.revision : null);
+    });
+  }
+  /** Another computer has this message now: forget it here, whether or not the chat is open. One already being delivered stays. */
+  dropTaken(alias: QueueAlias, itemId: string): Promise<void> {
+    const r = [...this.records.values()].find(q => q.aliases.some(a => sameAlias(a, alias)));
+    if (!r) return Promise.resolve();
+    return this.transition(r.queueId, q => {
+      const i = q.items.find(x => x.queueItemId === itemId);
+      if (!i || i.status !== 'waiting' || i.attempt || i.checkout) return null;
+      this.retire(q, i, 'removed');
+      return true;
+    }).then(() => undefined);
+  }
   /** A chat that returns under a new conversation id takes the messages kept under its earlier ones. Call before `bind`. */
   adopt(alias: QueueAlias, earlier: QueueAlias[]): Promise<void> {
     return this.serial(async () => {

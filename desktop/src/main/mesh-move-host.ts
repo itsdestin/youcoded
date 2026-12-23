@@ -13,6 +13,8 @@ export interface MoveHostDeps {
   settling?(sessionId: string): Promise<boolean | 'closed'> | null;
   unsent?: MoveHostApp['unsent'];
   dropUnsent?: MoveHostApp['dropUnsent'];
+  watchedWaiting?: MoveHostApp['watchedWaiting'];
+  takeInWaiting?: MoveHostApp['takeInWaiting'];
   startingFor?(conversationId: string): boolean;
   /** The computer's own record of a session: a reply being written or about to be (a send taken whose line is not recorded yet), and messages waiting to be sent. */
   busy(sessionId: string): { reply: boolean; waiting: boolean };
@@ -110,6 +112,8 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     settling: (sessionId) => d.settling?.(sessionId) ?? null,
     unsent: (runtime, ids) => d.unsent?.(runtime, ids) ?? Promise.resolve([]),
     dropUnsent: (runtime, ids, id) => d.dropUnsent?.(runtime, ids, id) ?? Promise.resolve(),
+    watchedWaiting: (chat) => d.watchedWaiting?.(chat) ?? [],
+    takeInWaiting: (runtime, id, rows) => d.takeInWaiting?.(runtime, id, rows) ?? Promise.resolve(),
     async startSession(a) {
       if (sessionOf(a.chat)) return true;
       failures.delete(a.chat);

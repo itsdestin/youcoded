@@ -43,7 +43,7 @@ import { bindBuddy } from './ipc/buddy';
 import { bindRemoteAdmin } from './ipc/remote-admin';
 import { registerDesktopChannels } from './ipc/channel-table';
 import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart } from './mesh/watch/app-bridge';
-import { RemoteChats, bindRemoteChats } from './mesh-remote-chats';
+import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi, meshSettled } from './mesh/active';
 import { prepareTalkOnlySettings } from './talk-only-settings';
@@ -1307,6 +1307,9 @@ export function registerIpcHandlers(
   // Permission mode is pushed too: a screen that read early would otherwise keep a stale chip.
   nativeHost.on('queue-changed', (e: { sessionId: string; queue: { queueId: string; content: string; timestamp: number; attachments?: string[] }[] }) => {
     publish(e.sessionId, IPC.SESSION_LIVE, { sessionId: e.sessionId, kind: 'queue', queue: e.queue });
+    // (a waiting message's files travel to the person's other computers like a sent one's: it may be continued there)
+    const waitingFiles = e.queue.flatMap((q) => q.attachments ?? []);
+    if (waitingFiles.length) activeMeshUi()?.keepAttachments('native', e.sessionId, waitingFiles);
   });
   // Startup readiness is a retained host fact, so every window/phone gates the same unsent draft.
   nativeHost.on('startup-state', (e: { sessionId: string; state: import('../shared/native-startup').NativeStartupState }) => {
@@ -1668,6 +1671,12 @@ export function registerIpcHandlers(
     dropUnsent: async (rt, ids, id) => byKind(rt, {
       'claude-code': async () => { await claudeQueues?.dropUnsent(ids, id); },
       native: async () => { for (const s of ids) await runtime?.nativeHost.dropUnsent(s, id); },
+      antigravity: async () => {},
+    })(),
+    watchedWaiting: (chat) => boundRemoteChats()?.waitingOf(chat) ?? [],
+    takeInWaiting: async (rt, id, rows) => byKind(rt, {
+      'claude-code': async () => { await claudeQueues?.takeIn(id, rows); },
+      native: async () => { await runtime?.nativeHost.takeInWaiting(id, rows.map((r) => ({ id: r.id, text: r.text, attachments: r.attachments, at: r.timestamp }))); },
       antigravity: async () => {},
     })(),
     // WHY under the app's own data folder, one folder per chat: a talk-only chat needs a real folder to run in that holds nothing of the person's (never $HOME). The name is a hash, never chat words.
