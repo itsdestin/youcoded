@@ -91,6 +91,8 @@ interface Note {
   id?: string;
   /** since the chat came here: devices that have already answered in full */
   paid?: string[];
+  /** Devices that gave everything they listed and only said they may lack something themselves. */
+  hearsay?: string[];
   /** the device that last ran the chat, as far as this device has noticed */
   ranBy?: string;
   /** what the runtime's folders last agreed on with the copy here */
@@ -135,7 +137,7 @@ export class SideFiles {
     this.#lineage = new Lineage(path.join(o.dir, 'lineage'));
     this.#holder = new FetchHolder({
       link: o.link, isMember: o.isMember, online: o.online, home: '', port: { allProjects: () => [] } as never, log: o.log,
-      side: { dir: path.join(o.dir, 'out'), pack: (b, file, signal) => this.#pack(b, file, signal) },
+      side: { dir: path.join(o.dir, 'out'), pack: (b, file, signal, asker) => this.#pack(b, file, signal, asker) },
     });
     this.#client = new FetchClient({ link: o.link, isOnline: async (d) => o.online(d), log: o.log, ...o.client });
   }
@@ -631,7 +633,9 @@ export class SideFiles {
         }
       }
       // the holder says it is missing some itself: this device is not complete either
-      if (listing.partial && note.missing.files === 0) note.missing = { files: 1, bytes: 0 };
+      const heard = listing.partial && note.missing.files === 0;
+      note.hearsay = [...(note.hearsay ?? []).filter((d) => d !== from), ...(heard ? [from] : [])];
+      if (heard) note.missing = { files: 1, bytes: 0 };
       const whole = note.missing.files === 0;
       // WHY only from the chat's own device: another one (the super-host) may be behind it, so the question stays open
       if (from === c.host && (whole || p.level === 'look')) note.done = { stamp: c.stamp, level: p.level };
@@ -643,7 +647,7 @@ export class SideFiles {
     }
   }
 
-  async #pack(b: SideBody, file: string, signal: AbortSignal): Promise<'no-such-chat' | 'no-room' | null> {
+  async #pack(b: SideBody, file: string, signal: AbortSignal, asker: string): Promise<'no-such-chat' | 'no-room' | null> {
     const id = splitChatId(b.chat);
     const [c] = id ? await this.#o.chats([b.chat]) : [];
     if (!id || !c) return 'no-such-chat';        // only chats that are in the Mesh and not deleted
@@ -661,7 +665,9 @@ export class SideFiles {
       if (free < need + DISK_MARGIN) return 'no-room';
     }
     // says it lacks something, unless only a device not heard from for a month could supply it
-    const lacks = !!note && (!!note.owes?.length || note.missing.files > 0) && !(note.since && this.#now() - note.since > GIVE_UP_MS && ![note.from, ...(note.owes ?? [])].some((d) => !!d && this.#o.online(d)));
+    // WHY not what the asker owes us, nor what we only have on another's word: passed on, two devices told each other "a file is missing" for ever with nothing to give
+    const unsure = (d: string): boolean => d !== asker && !note?.hearsay?.includes(d);
+    const lacks = !!note && (!!note.owes?.some(unsure) || (note.missing.files > 0 && (!note.from || unsure(note.from)))) && !(note.since && this.#now() - note.since > GIVE_UP_MS && ![note.from, ...(note.owes ?? [])].some((d) => !!d && this.#o.online(d)));
     await packBundle(list, b.want, file, signal, lacks || !!note?.diskLow || !!note?.unread, async (key, f) => this.#lineage.observe(b.chat, key, await versionOfFile(key, f)));
     await this.#lineage.flush();
     return null;
