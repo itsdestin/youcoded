@@ -96,7 +96,7 @@ export function usePresence(isLeader: boolean = true) {
     // Incognito connects HIDDEN (sees friends, is not shown). Main refuses to connect if the
     // server cannot do that, so the fallback is "see no one", never "be seen".
     const shouldConnect = signedIn && isLeader;
-    // .catch: a phone's call is refused as unsupported; that is not an error.
+    // .catch: an older computer refuses a phone's call; that is not an error.
     if (!shouldConnect) {
       void window.claude.social.presenceDisconnect().catch(() => {});
       return;
@@ -111,7 +111,7 @@ export function usePresence(isLeader: boolean = true) {
       void window.claude.social.presenceConnect({ hidden: incognito }).catch(() => {});
       timer = setTimeout(() => {
         if (!alive || liveEventsRef.current !== heardAtStart) return;
-        // Capped: a remote browser is refused presence and never hears an event.
+        // Capped: an older computer refuses a remote browser presence, so no event ever comes.
         if (n + 1 >= CONNECT_REASSERT_MAX) return;
         attempt(n + 1);
       }, CONNECT_REASSERT_MS[Math.min(n, CONNECT_REASSERT_MS.length - 1)]);

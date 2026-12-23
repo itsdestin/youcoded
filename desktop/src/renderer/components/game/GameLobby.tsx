@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useGameState, useGameDispatch } from '../../state/game-context';
-import { useAccount } from '../../state/account-context';
+import { signInFailureText, useAccount } from '../../state/account-context';
 import BrailleSpinner from '../BrailleSpinner';
 import { GameConnection } from '../../state/game-types';
 import { Button, CARD_LEVEL_1, Callout, ErrorState, FieldError, LoadingState, SectionLabel, SettingRow } from '../ui';
@@ -316,7 +316,7 @@ function SignInScreen() {
       {/* knowledge-debt #6: surface a failed sign-in instead of silently
           swallowing it. FieldError: the design guide's error line. */}
       {signInError && !signInPending && (
-        <FieldError as="p" size="2xs" className="text-center max-w-xs">Sign-in failed: {signInError}. Try again.</FieldError>
+        <FieldError as="p" size="2xs" className="text-center max-w-xs">{signInFailureText(signInError)}</FieldError>
       )}
     </div>
   );
