@@ -192,6 +192,21 @@ describe('HookRelay', () => {
       r.stop();
     });
 
+    // The relay script passes Claude Code `decision` alone, so "Always allow" rules must ride inside it.
+    it.each([
+      ['allow', [{ type: 'addRules', rules: [], behavior: 'allow', destination: 'session' }, { type: 'setMode', mode: 'acceptEdits', destination: 'session' }]],
+      ['deny', [{ type: 'addRules', rules: [], behavior: 'allow', destination: 'session' }]],
+    ])('a %s with updatedPermissions reaches Claude Code correctly', async (behavior, updates) => {
+      const r = new HookRelay((relay as any).pipeName + '-always-' + behavior, 60_000);
+      await r.start();
+      const { client, event, received } = await connectAsk(r, 'sess-a');
+      r.respond(event.payload._requestId, { decision: { behavior }, updatedPermissions: updates });
+      const out = JSON.parse((await received).trim());
+      expect(out.decision).toEqual(behavior === 'allow' ? { behavior, updatedPermissions: [updates[0]] } : { behavior });
+      r.stop();
+      client.destroy();
+    });
+
     it('an ask from a session this app owns is still held (card shown, hold armed)', async () => {
       const r = new HookRelay((relay as any).pipeName + '-owned', 60_000);
       r.setSessionGate((sid) => sid === 'ours');
