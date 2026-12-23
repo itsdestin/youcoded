@@ -2196,6 +2196,8 @@ export function installShim(): void {
       removePairedDevice: (host: string, port: number) =>
         hasAndroidHost() ? invokeAndroidHost('android:remove-paired-device', { host, port }) : Promise.resolve(),
       scanQr: () => hasAndroidHost() ? invokeAndroidHost('android:scan-qr') : Promise.resolve(null),
+      // Android's share sheet for one of the phone's own files (components/artifact-views/download-file.ts).
+      shareFile: (path: string): Promise<{ ok: boolean; reason?: string }> => hasAndroidHost() ? invokeAndroidHost('android:share-file', { path }) : Promise.resolve({ ok: false }),
       // What another app shared into this one, once (hooks/use-shared-into-app.ts).
       takeShared: (): Promise<SharedIn | null> => hasAndroidHost() ? invokeAndroidHost('android:take-shared') : Promise.resolve(null),
       // Paths the message box can send. Connected to a computer, the phone's own paths mean nothing there, so the

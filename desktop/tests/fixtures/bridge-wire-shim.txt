@@ -30,6 +30,7 @@ android.openTailscale |  | {"opened":false} | {"opened":false} | {"opened":false
 android.removePairedDevice |  | "<undefined>" | "<undefined>" | "<undefined>"
 android.savePairedDevice |  | "<undefined>" | "<undefined>" | "<undefined>"
 android.scanQr |  | null | null | null
+android.shareFile |  | {"ok":false} | {"ok":false} | {"ok":false}
 android.sharedPaths |  | [] | [] | []
 android.tailscaleStatus |  | {"on":null} | {"on":null} | {"on":null}
 android.takeShared |  | null | null | null

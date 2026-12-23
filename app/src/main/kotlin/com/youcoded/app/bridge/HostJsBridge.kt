@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
+import com.youcoded.app.runtime.ShareOut
+import com.youcoded.app.runtime.RuntimeInstaller
 import com.youcoded.app.runtime.PairedDeviceStore
 import com.youcoded.app.ui.CleartextPolicy
 import com.youcoded.app.runtime.PhoneVoice
@@ -98,6 +100,26 @@ class HostJsBridge(
                     android.net.Uri.parse("https://play.google.com/store/apps/details?id=com.tailscale.ipn")).addFlags(flags)
                 val opened = listOfNotNull(app, store).any { intent -> runCatching { context.startActivity(intent) }.isSuccess }
                 reply(id, JSONObject().put("opened", opened))
+            }
+            // "Share" on one of the phone's own files: Android's share sheet, with a one-off copy of a checked file.
+            "android:share-file" -> when (val decision = ShareOut.decide(p.optString("path"), RuntimeInstaller(context).home)) {
+                is ShareOut.Decision.Refused -> reply(id, JSONObject().put("ok", false).put("reason", decision.message))
+                is ShareOut.Decision.Allowed -> io.launch {
+                    try {
+                        val copy = ShareOut.copy(decision.file, context.cacheDir, java.util.UUID.randomUUID().toString())
+                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.mediafiles", copy)
+                        val type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(copy.extension.lowercase()) ?: "application/octet-stream"
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType(type)
+                            .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        send.clipData = android.content.ClipData.newRawUri(copy.name, uri)
+                        context.startActivity(android.content.Intent.createChooser(send, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        reply(id, JSONObject().put("ok", true))
+                    } catch (e: Exception) {
+                        android.util.Log.w("HostJsBridge", "could not share a file", e)
+                        reply(id, JSONObject().put("ok", false))
+                    }
+                }
             }
             "android:scan-qr" -> main.post { ui.scanQr { url -> reply(id, JSONObject().put("url", url ?: JSONObject.NULL)) } }
             // The headless backend has no file dialog, so the app picks and copies files where it can read them.
@@ -231,7 +253,7 @@ class HostJsBridge(
         val TYPES = listOf(
             "android:get-about", "android:get-paired-devices",
             "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
-            "android:tailscale-status", "android:open-tailscale",
+            "android:tailscale-status", "android:open-tailscale", "android:share-file",
             "android:take-pending-session", "android:take-shared", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",
             "speech:status", "speech:speak", "speech:stop",
         )

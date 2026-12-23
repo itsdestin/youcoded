@@ -30,10 +30,10 @@ import { DiscardConfirmDialog } from './git/DiscardConfirmDialog';
 import { runGuardedDiscard } from './git/discard-guard';
 import { fileTypeGroup } from '../../shared/artifacts/categorization';
 import type { FileTypeGroup } from '../../shared/artifacts/categorization';
-import { getCapabilities, isRemoteMode } from '../platform';
+import { getCapabilities } from '../platform';
 import { useFileVersionsScreen } from './artifact-views/use-file-versions-screen';
 import { HistoryGlyph } from './office/office-icons';
-import { downloadFile } from './artifact-views/download-file';
+import { downloadFile, fileExit } from './artifact-views/download-file';
 import { formatRelativeTime } from '../utils/format-time';
 import { Button, CloseButton, Dialog, EmptyState, ErrorState, FieldError, Pill, SearchFilterPill, SectionLabel, Tooltip } from './ui';
 import { FileFilterPopover } from './project-view/FileFilterPopover';
@@ -1031,7 +1031,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
           />
         )}
         {active && editState.versions && <IconBtn title="Earlier versions" glyph={<HistoryGlyph className="w-4 h-4" />} onClick={() => editRef.current?.openVersions()} />}
-        {active && isRemoteMode() && <IconBtn name="download" title="Download" onClick={handleDownload} />}
+        {active && fileExit() && <IconBtn name={fileExit() === 'Share' ? 'share' : 'download'} title={fileExit()!} onClick={handleDownload} />}
         {active && <IconBtn name={copiedPath ? 'check' : 'copypath'} title={copiedPath ? 'Copied' : 'Copy path'} onClick={handleCopyPath} />}
         {active && canOpenInOs && <IconBtn title="Reveal in folder" glyph={<RevealFolderIc />} onClick={handleReveal} />}
         {/* Expand is a no-op at phone width (the drawer is the whole screen), so it is not offered. */}
