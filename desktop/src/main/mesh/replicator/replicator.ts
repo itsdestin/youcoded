@@ -93,6 +93,8 @@ export interface ReplicatorOptions {
   /** Bytes of lines this process will take in for the versions one other device writes (review 5, finding 6); default `MAX_WRITER_BYTES`. */
   writerBytesBudget?: number;
   /** Bounds of the serve queue (review 7): defaults `MAX_QUEUED_WANTS`, `MAX_QUEUED_PER_PEER`, `QUEUED_WANT_TTL_MS`. */
+  /** When a chat last had a line (ms; 0 unknown): old chats are copied newest first. */
+  recencyOf?: (chatId: string) => number;
   serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number; bytesPerWindow?: number };
 }
 
@@ -153,6 +155,7 @@ export class Replicator {
       sendLive: (kind, body, to) => o.link.sendLive({ group: GROUP_LIVE, kind, body, ...(to ? { to } : {}) }),
       want: (wire, peer, opts) => self.want(wire, peer, opts),
       reconsider: (wire) => self.reconsider(wire),
+      recency: (wire) => self.recency(wire),
       isStopped: () => self.#stopped,
       advertise: () => { void self.broadcastHeads().catch((e: unknown) => self.#fail({ what: 'tell the other devices what this device holds', cause: e, where: 'mesh.replicator' })); },
     };
@@ -698,12 +701,17 @@ export class Replicator {
     }
     return out;
   }
+  private recency(wire: Buffer): number {
+    const d = this.#directory.describe(wire);
+    return Math.max(this.#ctx.runOf(wire).appendedAt ?? 0, d ? this.#o.recencyOf?.(d.chatId) ?? 0 : 0);
+  }
   private async sendSum(): Promise<void> {
     const entries = await this.myEntries();
     this.#ctx.sendLive(KIND_SUM, sumBody({ count: entries.length, digest: digestOf(entries), ask: true }));
   }
   private async sendHeads(to: PeerInfo | null, ask: boolean, known?: HeadEntry[]): Promise<void> {
-    const entries = known ?? await this.myEntries();
+    // WHY newest first: the other device asks in the order it hears them, so the chats a person is most likely to open arrive first
+    const entries = [...(known ?? await this.myEntries())].sort((a, b) => this.recency(b.version) - this.recency(a.version));
     const pages = Math.max(1, Math.ceil(entries.length / HEADS_PER_PAGE));
     for (let i = 0; i < pages; i++) this.#ctx.sendLive(KIND_HEADS, headsBodyOf({ page: i, of: pages, ask: ask && i === 0, heads: entries.slice(i * HEADS_PER_PAGE, (i + 1) * HEADS_PER_PAGE) }), to?.id);
   }
@@ -853,7 +861,7 @@ export class Replicator {
   }
 
   // ------------------------------------------------------------------ comparing and asking
-  private async want(wire: Buffer, peer: PeerInfo, opts: { haveLines?: number; through?: number | null; restart?: boolean } = {}): Promise<void> {
+  private async want(wire: Buffer, peer: PeerInfo, opts: { haveLines?: number; through?: number | null; restart?: boolean; urgent?: boolean } = {}): Promise<void> {
     const v = await this.localOf(wire);
     if (!v) return;
     const run = this.#ctx.runOf(wire);
@@ -873,7 +881,7 @@ export class Replicator {
     }
     // WHY paced here (review 7, finding 7): a device learning of hundreds of chats at once asked for all of them in one instant; the peer answers only WANTS_IN_PER_SECOND (burst 250) and the rest waited for the
     // stall timer, seconds each. Asks now leave at most ASKS_PER_SECOND a second over all peers, and only while the connection's shared send budget has room (review 8), the rest a moment later, so none is dropped.
-    if (!(this.#ctx.budget.hasMessageRoom() && this.#ctx.askRate.take())) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs())); return; }
+    if (!(this.#ctx.budget.hasMessageRoom() && (opts.urgent || this.#ctx.askRate.take()))) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs())); return; }
     const head = await this.#o.store.head(v.local);
     let have = opts.haveLines ?? (repairFrom(head) ?? head.lines);
     let hash: string | null = null;
@@ -1213,6 +1221,7 @@ export class Replicator {
       }
       const res = await this.#o.store.append(v.local, 0, head.lines, lines);
       if (res !== 'ok') throw new Error(`append answered ${res}`);
+      if (head.lines > 0) run.appendedAt = this.#ctx.clock.now();
       // WHY lowered to the head this append starts from (review 5, finding 3): after a refill or a move the copy is SHORTER than what was pushed before, and `pushedThrough` stayed at the old, higher count, so the
       // new line was never pushed and the peers said `in-sync` one line short until the next hello. Everything below this head either was pushed or came back from a peer; the new lines start here.
       run.pushedThrough = run.pushedThrough === null ? head.lines : Math.min(run.pushedThrough, head.lines);

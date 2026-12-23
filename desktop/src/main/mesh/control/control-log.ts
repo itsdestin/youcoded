@@ -91,6 +91,8 @@ export class ControlLog {
 
   constructor(o: ControlLogOptions) { this.#o = o; this.#group = controlGroup(o.setId, o.scope?.name); }
   /** Does this key belong to this log? (The chat log owns every key that is not a record's.) */
+  /** When this chat last had a line, as far as entries already read say (0 = not known). */
+  lastLineAt(chat: string): number { return this.#cache.get(chat)?.chat.summary?.lastLineAt ?? 0; }
   private owns(key: string): boolean { return this.#o.scope ? this.#o.scope.owns(key) : true; }
   private async ownedChats(): Promise<string[]> { return (await this.#o.store.controlChats()).filter((c) => this.owns(c)); }
 

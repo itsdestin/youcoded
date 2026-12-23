@@ -1087,6 +1087,7 @@ export class MeshService {
       crypto: { self: id.deviceId, sign: (m) => signWith(id, m), knows: (d) => this.roster.knownSignKeyFor(d) !== undefined, verify: (d, m, sig) => { const k = this.roster.knownSignKeyFor(d); return !!k && verifySig(k, m, sig); }, verifyFormer: (d, m, sig) => { const k = this.roster.knownSignKeyFor(d); return !!k && verifySig(k, m, sig); } },
       devices: () => this.roster.activeDevices().map((d) => d.deviceId).filter((d) => !d.equals(id.deviceId)), 
       discoveryMs: this.o.headsEveryMs,
+      recencyOf: (chat) => this.#ctl?.lastLineAt(chat) ?? 0,
       clock: this.#clock,
       // the writer's own chat file is the last source for lines that its copy lost and no other device holds
       sourceRefill: (wire, from, to) => (this.#feed ? this.#feed.resupply(wire, from, to) : Promise.resolve(null)),
