@@ -56,7 +56,7 @@ export interface ControlStoreLike {
 interface ControlLink {
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; yields?: boolean; keep?: string }): boolean;
   sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer }): Promise<{ counter: number }>;
-  follow(group: string): void;
+  follow(group: string, news?: boolean): void;
 }
 export interface ControlFrame { group: string; header: { kind: string; from: Buffer }; body: unknown }
 export interface ControlLogOptions {
@@ -104,7 +104,7 @@ export class ControlLog {
   }
 
   /** Follow the control group and tell the peers what this device holds. Call once after the link is up. */
-  async start(): Promise<void> { this.#o.link.follow(this.#group); await this.announce(); }
+  async start(): Promise<void> { this.#o.link.follow(this.#group, !this.#o.scope?.name); await this.announce(); }
 
   // ---------------------------------------------------------------- making entries (the API the service and the host code call)
   claim(chat: string, a: { head: { segment: number; lines: number; hash: string }; ranHere?: boolean; combine?: { rule: number; lines: number; hash: string } }): Promise<SignedEntry> {
