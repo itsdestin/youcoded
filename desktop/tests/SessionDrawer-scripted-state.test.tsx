@@ -247,6 +247,25 @@ describe('SessionDrawer while a tapped file is being looked up', () => {
 
   });
 
+  // Both float over the bottom of the file: the button once sat on the bar's "Load the whole file".
+  it.each([[false, '36px'], [true, '104px']])('lifts the Comments button above the Large file bar (cut short: %s)', async (truncated, bottom) => {
+    setViewport(false);
+    const tracked = {
+      id: 'a1', path: 'server.md', kind: 'internal', absolutePath: null, lastModified: '', status: 'active',
+      versions: [{ id: 'v1', kind: 'create', at: '', sessionId: SESSION }], comments: [], tags: [],
+    };
+    Object.assign((window as any).claude.artifacts, {
+      get: vi.fn().mockResolvedValue({ ok: true, content: '# notes', orphan: false, binary: false, truncated, sizeBytes: 9_000_000, mtimeMs: 1 }),
+      onChanged: () => () => {},
+    });
+    listSession.mockResolvedValue({ ok: true, artifacts: [tracked] });
+    mocks.state = { ...baseState(null), sessionArtifacts: { [SESSION]: [tracked] }, activeArtifactBySession: { [SESSION]: 'a1' } };
+    renderDrawer();
+    const button = await screen.findByRole('button', { name: /^Comments/ });
+    if (truncated) await screen.findByText('Large file');
+    await waitFor(() => expect((button.closest('.inset-x-0') as HTMLElement).style.bottom).toContain(bottom));
+  });
+
   it('shows the note on a phone-width screen as well', async () => {
     setViewport(true);
     mocks.state = baseState('report.xlsx');

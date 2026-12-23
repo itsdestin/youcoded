@@ -347,7 +347,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   const editRef = useRef<ActiveArtifactHandle>(null);
   useFileVersionsScreen(editRef, (id) => dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: id }));
   useOfficeEditScreen(editRef, (id) => dispatch({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: id }), allArtifacts.map((a) => a.id));
-  const [editState, setEditState] = useState<{ isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean }>({ isEditable: false, editing: false });
+  const [editState, setEditState] = useState<{ isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean; banner?: boolean }>({ isEditable: false, editing: false });
   const [commentsState, setCommentsState] = useState<CommentsHeaderState>({ available: false, active: false, count: 0, paneVisible: false, actionsRight: 8, actionsWidth: 240, paneLeft: 256, actionsBottom: 36 });
   // The floating buttons stand on the strip under the file, which can wrap onto more lines.
   const [footerEl, setFooterEl] = useState<HTMLDivElement | null>(null);
@@ -358,7 +358,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     ro.observe(footerEl);
     return () => ro.disconnect();
   }, [footerEl]);
-  const floatBottom = Math.max(36, footerHeight);
+  // A bar over the foot of the file (Large file, View only) takes the buttons' spot: stand above it.
+  const floatBottom = Math.max(36, footerHeight) + (editState.banner ? 68 : 0);
   // Entering Comments mode folds the file list away however it was entered
   // (the Comments button, clicking a highlight, a sent pill) — the floating
   // comment actions share Edit's hide-while-the-list-is-open rule, so with the
@@ -1252,7 +1253,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                     // actions' measured bottom, so the two rows line up.
                     style={{
                       right: commentsState.paneVisible ? commentsState.paneLeft + 16 : 16,
-                      bottom: commentsState.paneVisible ? commentsState.actionsBottom - floatBottom : 0,
+                      bottom: commentsState.paneVisible ? Math.max(0, commentsState.actionsBottom - floatBottom) : 0,
                     }}
                   >
                   {commentsState.available && !editState.editing && (

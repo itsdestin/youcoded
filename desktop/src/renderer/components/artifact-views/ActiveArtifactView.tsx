@@ -202,7 +202,8 @@ export interface ActiveArtifactViewProps {
   sessionId: string;
   onContentChange: (content: string | null) => void;
   // Fires whenever editability / edit-mode changes so the host header can update.
-  onEditStateChange?: (s: { isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean }) => void;
+  /** `banner`: a bar floats over the bottom of the file, so the host lifts its own floating buttons. */
+  onEditStateChange?: (s: { isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean; banner?: boolean }) => void;
   /** Fires when the Comments button's state changes; the host draws the
    *  button (and the floating actions, unless commentsActionsInPane). */
   onCommentsStateChange?: (s: CommentsHeaderState) => void;
@@ -667,14 +668,6 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     return () => { window.removeEventListener('beforeunload', handler); release(); };
   }, [dirty]);
 
-  // Tells the host header so it can swap pencil and save/cancel.
-  // Text files only. A PDF the assistant remade has a copy, offered only once the file is gone. Office files have their own history, and during
-  // an edit a restore would fight the draft.
-  const textFile = !office && !rendersFromBytesOnly(artifact.path) && !contentInfo?.binary;
-  useEffect(() => {
-    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: textFile && !editing && canSeeVersions() });
-  }, [isEditable, editing, office, textFile, onEditStateChange]);
-
   // Read mode routes by file type (heavy viewers are lazy). Edit mode always routes to an
   // editor: most read viewers have no edit UI.
   const ViewerComponent = editing
@@ -805,6 +798,14 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   // The partial-file bar takes the same spot and already means no editing.
   const showOlderEncodingNote = !editing && !showPartialBanner && contentInfo?.olderEncoding === true
     && isTextContentViewer(ViewerComponent);
+  // Tells the host header so it can swap pencil and save/cancel.
+  // Text files only. A PDF the assistant remade has a copy, offered only once the file is gone. Office files have their own history, and during
+  // an edit a restore would fight the draft.
+  const textFile = !office && !rendersFromBytesOnly(artifact.path) && !contentInfo?.binary;
+  useEffect(() => {
+    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: textFile && !editing && canSeeVersions(), banner: showPartialBanner || showOlderEncodingNote });
+  }, [isEditable, editing, office, textFile, showPartialBanner, showOlderEncodingNote, onEditStateChange]);
+
   // A missing file offers its earlier versions only when there is one to bring back.
   const [canRecreate, setCanRecreate] = useState(false);
   const missing = !editing && readState.phase === 'missing';
