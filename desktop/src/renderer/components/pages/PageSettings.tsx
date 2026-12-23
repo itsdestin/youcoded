@@ -14,7 +14,7 @@
 // label over one card per group. Settings save as you change them, so no Save.
 import React, { useState } from 'react';
 import type { PageSummary } from '../../../shared/pages-types';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, SectionLabel, Tooltip } from '../ui';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, ErrorState, SectionLabel, Tooltip } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import { TrashIcon } from '../project-view/icons';
 import { PageGlyph } from './page-icons';
@@ -202,15 +202,19 @@ function DeletePage({ page }: { page: PageSummary }) {
   const [choice, setChoice] = useState<Record<string, 'keep' | 'delete'>>({});
   const others = (id: string) => mine.find((j) => j.id === id)?.links.filter((l) => !(l.kind === 'page' && l.id === page.id)) ?? [];
   const chosen = (id: string): 'keep' | 'delete' => choice[id] ?? (others(id).length > 0 ? 'keep' : 'delete');
+  const [problem, setProblem] = useState<string | null>(null);
   const remove = async () => {
     const b = bridge();
     if (!b?.deletePage) return;
-    publishPages(await b.deletePage(page.id, mine.filter((j) => chosen(j.id) === 'delete').map((j) => j.id)));
+    setProblem(null);
+    try { publishPages(await b.deletePage(page.id, mine.filter((j) => chosen(j.id) === 'delete').map((j) => j.id))); }
+    catch (e) { setProblem(e instanceof Error ? e.message : String(e)); return; }
     const a = automationsBridge();
     if (a) publishAutomations(await a.list());
   };
   return (
     <FootConfirm label="Delete page" confirmLabel="Delete" onConfirm={() => { void remove(); }} defaultAsking={photoView() === 'delete'}>
+      {problem && <div className="mb-2"><ErrorState variant="inline" message="This page could not be deleted." details={problem} onRetry={() => { void remove(); }} /></div>}
       <div>Delete &ldquo;{page.name}&rdquo;? The page and its earlier versions are removed. Its chats stay in Resume. This can&rsquo;t be undone.</div>
       {mine.length > 0 && (
         <div className="mt-2 flex flex-col gap-1.5" data-page-delete-automations>

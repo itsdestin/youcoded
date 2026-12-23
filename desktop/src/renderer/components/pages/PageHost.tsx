@@ -323,7 +323,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const [reloadTick, setReloadTick] = useState(0);
   const beforePutBack = useCallback(async () => {
     putBackPageRef.current = pageId;
-    if (pageId !== null) await savePageNow(pageId);
+    if (pageId === null) return true;
+    await savePageNow(pageId);
+    return !unsavedPageData(pageId);
   }, [pageId]);
   const afterPutBack = useCallback((changed: boolean) => {
     putBackPageRef.current = null;
