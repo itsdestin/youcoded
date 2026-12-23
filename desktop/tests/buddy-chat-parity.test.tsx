@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 /** The buddy is a small version of the main chat: what its message box, list and queue do must match. */
+import { openTerminalView } from '../src/renderer/utils/open-terminal-view';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, act, fireEvent } from '@testing-library/react';
 
@@ -120,6 +121,8 @@ describe('buddy buttons whose screen is in the main window', () => {
     openMain.mockClear();
     act(() => { window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); }); // "Manage models…"
     expect(openMain).toHaveBeenLastCalledWith({ show: 'providers', keyBox: false });
+    act(() => { openTerminalView('s1'); }); // a card's "Open terminal view"
+    expect(openMain).toHaveBeenLastCalledWith({ show: 'terminal' });
   });
 });
 

@@ -3,7 +3,7 @@ import { fingerSized } from '../../device';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ToolCallState } from '../../../shared/types';
 import { Button, Textarea } from '../ui';
-import { isTypingTarget, isInteractiveTarget } from '../../utils/is-typing-target';
+import { isTypingTarget, isInteractiveTarget, keepTypedTextOnEsc } from '../../utils/is-typing-target';
 import { useCardKeysLive } from '../../state/card-keys-context';
 import { usePopupOpen } from '../../hooks/use-esc-close';
 import { useCompactSurface } from '../../state/compact-surface-context';
@@ -261,6 +261,7 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
                 e.target.style.height = `${e.target.scrollHeight}px`;
               }}
               onKeyDown={(e) => {
+                keepTypedTextOnEsc(e);
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); handleSubmit(); }
               }}
               // Full row width, like the choices above it — a short box reads as an afterthought.

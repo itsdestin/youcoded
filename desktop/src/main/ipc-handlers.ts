@@ -1,5 +1,6 @@
 import { setBrowserAskListener } from './ipc/browser';
 import { withOwnBrowserToken } from './assistant-browser/claude-code-browser-mcp';
+import { spendPrefill } from '../shared/handoff-draft';
 import type { AgySideUpdateEvent } from '../shared/agy-side-update';
 import { createSessionNamingOps } from './session-naming-ops';
 import { app, IpcMain, BrowserWindow, webContents } from 'electron';
@@ -19,7 +20,7 @@ import { createTranscriptPager } from './transcript-pager';
 import { HookRelay } from './hook-relay';
 import { IPC, type TranscriptEvent, type HookEvent, type SpecialistsEvent, type ShellEvent } from '../shared/types';
 import { conversationModelOf } from '../shared/model-ids';
-import { setPermissionOverrides, forgetSessionAttention } from './app-signals';
+import { setPermissionOverrides, forgetSessionAttention, setUntrackClosedChat } from './app-signals';
 import { LocalSkillProvider } from './skill-provider';
 import { CommandProvider } from './command-provider';
 import { IntegrationInstaller } from './integration-installer';
@@ -28,7 +29,8 @@ import { RemoteServer } from './remote-server';
 import { TranscriptWatcher } from './transcript-watcher';
 import { createStatusFeed } from './status-feed';
 import { createWindowDelivery } from './window-delivery';
-import { createKeepAwake } from './keep-awake';
+import { bringForward } from './live-window';
+import { createKeepAwake, resumeKeepAwake } from './keep-awake';
 import { createClaudeTopicWatch } from './claude-topic-watch';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
 // The first-party harness: providers and keys, the model catalog, and the live sessions it owns and persists.
@@ -37,6 +39,7 @@ import { bindAppearance, settleThemeDefault, watchThemes } from './ipc/appearanc
 import { bindWindow } from './ipc/window';
 import { bindShell } from './ipc/shell';
 import { bindApp } from './ipc/app';
+import { bindDev } from './ipc/dev';
 import { bindUi } from './ipc/ui';
 import { bindIntegrations } from './ipc/integrations';
 import { bindBuddy } from './ipc/buddy';
@@ -85,7 +88,7 @@ import { getGithubClient } from './github-client';
 import { log } from './logger';
 import { attachStartupDialogLog } from './startup-dialog-log';
 // Analytics opt-out, the saved-folder store, and the description length cap shared with the synced project registry.
-import { setPermissionOverridesSink } from './prefs-service';
+import { setPermissionOverridesSink, readDefaults } from './prefs-service';
 import { withResumeModel } from './conversations/resume-model';
 import type { SessionInfo } from '../shared/types';
 import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/session-capabilities';
@@ -446,13 +449,15 @@ export function registerIpcHandlers(
     // Antigravity chats have no PTY worker either: start `agy acp` through AgyManager now that createSession minted the SessionInfo.
     // A resume re-attaches through AgyManager.resume (saved header -> session/resume -> session/load -> re-seed); a fresh chat creates.
     if (info.provider === 'antigravity') {
+      // A page chat's note: Antigravity takes it as instructions when it makes a conversation.
+      const told = prepared.page ? { instructions: prepared.page.note } : {};
       try {
         // WHY announced before the first event: noteTranscriptEvent needs the cwd to build the record's project and transcript path.
         if (opts.resumeSessionId) {
           // An effort level picked on an unopened chat applies as it reopens.
-          const resumed = await runtime.agy.resume(info.id, { ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}) });
+          const resumed = await runtime.agy.resume(info.id, { ...told, ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}) });
           info.cwd = resumed.cwd; // the saved chat's own folder wins over whatever the Resume row passed
-        } else await runtime.agy.create(info.id, { cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
+        } else await runtime.agy.create(info.id, { ...told, cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
         noteSessionStarted(info.id, info.cwd, 'antigravity');
         sessionIdMap.set(info.id, info.id);
         runtime.records.followOwnTasks(info.id);
@@ -622,19 +627,33 @@ export function registerIpcHandlers(
     // A duplicate open is shown by the window that owns it. With no owner (started by a phone or a handoff) its events
     // go to the primary window, so that one is asked; if closed, none is.
     const owner = windowRegistry?.getOwner(result.id);
+    let elsewhere = false;
     if (!started && event) {
       const target = owner != null ? webContents.fromId(owner)
         : (!mainWindow.isDestroyed() ? mainWindow.webContents : undefined);
       if (target) {
         target.send(IPC.SESSION_FOCUS_REQUEST, result.id);
-        BrowserWindow.fromWebContents(target)?.focus();
+        const shownIn = BrowserWindow.fromWebContents(target);
+        if (shownIn) bringForward(shownIn);
+        // Said in the reply so the asking window adds no tab of its own for a chat it will never be sent.
+        elsewhere = target.id !== event.sender.id;
       }
     }
-    return started ? result : { ...result, reused: true as const };
+    return started ? result : { ...result, reused: true as const, ...(elsewhere ? { elsewhere: true as const } : {}) };
   };
 
   // Chats whose program ended with an error: still on screen, and theirs to close.
   const crashedChats = new Set<string>();
+  // An ended chat keeps the id it is saved under, for what is still set on its leftover tab. null = it ended before
+  // it had one, and saving under the screen's own id would seed a junk record that syncs to every device.
+  const endedChats = new Map<string, string | null>();
+  const storeIdOf = (sessionId: string): string | null => {
+    const live = sessionIdMap.get(sessionId);
+    if (live) return live;
+    const ended = endedChats.get(sessionId);
+    return ended === undefined ? sessionId : ended;
+  };
+
   // The teardown behind session:destroy (table entry, main/ipc/session.ts): the computer's windows AND a
   // phone run this one body, so a phone's close also releases the hold and forgets it for Welcome back.
   const destroySession = async (sessionId: string): Promise<boolean> => {
@@ -699,8 +718,7 @@ export function registerIpcHandlers(
 
   bindRemoteAdmin({ config: remoteConfig, server: remoteServer, applyKeepAwake });
   if (remoteConfig) {
-    // Apply saved keep-awake on startup
-    if (remoteConfig.keepAwakeHours > 0) applyKeepAwake(remoteConfig.keepAwakeHours);
+    resumeKeepAwake(remoteConfig, applyKeepAwake);
     // remote:rehydrate is connection housekeeping: the phone's answer is in remote-server.ts, and a window is the copy.
     ipcMain.handle(IPC.REMOTE_REHYDRATE, async () => ({ ok: false, code: 'not-remote' }));
 
@@ -823,6 +841,7 @@ export function registerIpcHandlers(
     welcomeBackTracked.delete(desktopId);
     welcomeBackStore?.untrack(desktopId);
   };
+  setUntrackClosedChat(untrackWelcomeBack); // main.ts's window close (app-signals.ts)
   const resumeAdmission = createResumeAdmission<SessionInfo>({
     acquire: (id) => leaseWiring!.client.acquire(id),
     release: (id) => leaseWiring!.client.release(id),
@@ -965,6 +984,20 @@ export function registerIpcHandlers(
     leaseWiring.setHolderTakeover((sid, from, transferNonce) => { void holderTakeover(sid, from, transferNonce); });
   }
 
+  // Ticket rewording without Claude Code: the default model, else an open chat's, else the one that names chats.
+  // Never a provider the person has not picked for something; `onlyDefault` stops at the first of the three.
+  bindDev({
+    ownModel: async (prompt, onlyDefault) => {
+      const start = (await readDefaults()).startModel;
+      // Only a default from the person's own providers carries one; only the app's own chats have a binding.
+      const chosen = start && 'providerId' in start ? { providerId: start.providerId, modelId: start.modelId } : null;
+      const binding = chosen ?? (onlyDefault ? null
+        : sessionManager.listSessions().map((s) => runtime.nativeHost.getBinding(s.id)).reverse().find((b) => !!b)
+          ?? runtime.namingSettings.read().model);
+      return binding ? runtime.generateOnce(binding, prompt, 30_000) : null;
+    },
+  });
+
   // A window reports its sessions' attention state and presence.
   bindApp({
     presence: (door, id, said) => {
@@ -992,6 +1025,7 @@ export function registerIpcHandlers(
     // WHY: certify the operation before the record and screens consume a live
     // CC summary, without mutating the saved transcript line.
     const event = liveFacts.prepareTranscript(sourceEvent);
+    spendPrefill(sessionManager.getSession(event.sessionId), event);
     notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
     noteAutomationProposal(event);
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
@@ -1038,6 +1072,7 @@ export function registerIpcHandlers(
   // Native transcript events ride the SAME channel as CC's — the reducer
   // consumes an identical event shape regardless of runtime.
   nativeHost.on('transcript-event', (event: TranscriptEvent) => {
+    spendPrefill(sessionManager.getSession(event.sessionId), event);
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
     limitResume.noteTranscript(event);
     notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
@@ -1078,10 +1113,14 @@ export function registerIpcHandlers(
   void runtime.agy.sweepToolFiles();
   runtime.agy.bindPublishers({
     transcript: (sessionId, event) => {
+      spendPrefill(sessionManager.getSession(sessionId), event);
+      notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
+      noteAutomationProposal(event);
       publish(sessionId, IPC.TRANSCRIPT_EVENT, event);
       // WHY the conversation record is fed from this one line, like native's: it is what makes the chat a Conversation Store row (Resume list,
       // search metadata, sync). The desktop id IS the record id (identity-mapped, like native), so no id lookup is needed.
       noteTranscriptEvent(sessionId, event, 'antigravity');
+      void runtime.usage?.noteSpent(event, { modelId: 'Antigravity', providerType: 'antigravity' });
       // Welcome back: a chat with a message in it comes back after "Resume on Next Launch". Its own id is the conversation id (identity-mapped).
       if (event.type === 'user-message') trackWelcomeBack(sessionId, sessionId, 'antigravity');
       // The "Conversation cleared" line comes from the computer's record on every screen, exactly as for the built-in assistant above.
@@ -1154,6 +1193,10 @@ export function registerIpcHandlers(
   }
 
   // Listen for hook events to extract the desktop→claude session ID mapping
+  // Is another live chat writing this conversation? Then it stays open whatever this one does.
+  const writtenElsewhere = (desktopId: string, conversationId: string): boolean =>
+    [...sessionIdMap.entries()].some(([did, cid]) => did !== desktopId && cid === conversationId && !!sessionManager.getSession(did));
+
   if (hookRelay) {
     hookRelay.on('hook-event', (event: { sessionId: string; payload: Record<string, unknown> }) => {
       runningWork.noteHook(event.sessionId, event.payload ?? {});
@@ -1205,6 +1248,8 @@ export function registerIpcHandlers(
 
       writerGenerations.set(desktopId, (writerGenerations.get(desktopId) ?? 0) + 1);
       sessionIdMap.set(desktopId, claudeId);
+      // Nor is the old conversation open any more (unless another chat writes it): other devices' copies may land again.
+      if (current && current !== claudeId && !writtenElsewhere(desktopId, current)) noteSessionEnded(current);
       // A page's chat (pages-finish step 3) learns which saved conversation it is, so the page can reopen it.
       void getPagesService()?.assistantChats.conversationKnown(desktopId, claudeId).catch(() => {}); // benign: only the page's chat list misses this update; the chat itself is unaffected
       welcomeBackStore?.remap(desktopId, claudeId);
@@ -1278,9 +1323,7 @@ export function registerIpcHandlers(
       // after noteSessionEnded's own quiescence-gated materialize.
       requestChatsearchRefresh();
       // Release the lease, unless another live session writes this conversation or a handoff owns the release.
-      const anotherWriter = [...sessionIdMap.entries()].some(([did, cid]) =>
-        did !== sessionId && cid === claudeId && !!sessionManager.getSession(did));
-      if (!anotherWriter && !resumeAdmission.isHandingOff(claudeId)) {
+      if (!writtenElsewhere(sessionId, claudeId) && !resumeAdmission.isHandingOff(claudeId)) {
         // WHY: all destroy callers share this event. Its early emission by
         // SessionManager must not release a transferred writer's hub lease.
         if (!transferredExit.onExit(sessionId, claudeId, stop) && leaseWiring)
@@ -1288,6 +1331,7 @@ export function registerIpcHandlers(
       }
       lastModelSeen.delete(claudeId);
     }
+    if (claudeId || !endedChats.has(sessionId)) endedChats.set(sessionId, claudeId ?? null);
     sessionIdMap.delete(sessionId);
     admittedResumes.delete(sessionId);
     awaitingFirstResumeHook.delete(sessionId);
@@ -1307,7 +1351,8 @@ export function registerIpcHandlers(
   // session:menu-lock / :set-flag / :set-tag are table entries (main/ipc/session.ts).
 
   const naming = createSessionNamingOps({
-    runtime, sessionIdMap,
+    runtime, storeIdOf, topicDir,
+    isShell: (id) => sessionManager.getSession(id)?.provider === 'shell',
     onRenamed: (desktopId, name) => {
       sendForSession(desktopId, IPC.SESSION_RENAMED, [desktopId, name]);
       broadcastRename(desktopId, name);
@@ -1381,6 +1426,7 @@ export function registerIpcHandlers(
     localFallbackDir: () => app.getPath('userData'),
     noteOwnWrite,
     automationsForDeletedPage: (pageId, del) => automationsService.pageDeleted(pageId, del),
+    automationsListed: true,
     // Approvals and key POINTERS live beside the model-provider keys in userData, never a sync space (a key is machine-bound ciphertext).
     // officeListed: the built-in Office page is listed and pinnable only where the add-on is installed (pages-store.ts).
     // A page's files (pages-finish step 2): this computer's Open / Save / Choose folder windows and its bin.
@@ -1464,7 +1510,7 @@ export function registerIpcHandlers(
     sessionManager, sessionIdMap, nativeHost, stampProviderTypes, windowRegistry, welcomeBackStore,
     createSession: (sender, opts) => createSession(sender ? { sender } : null, opts),
     queueAction: claudeQueues ? (id,action) => claudeQueues!.action(id,action) : undefined,
-    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, publish, liveFacts, screens, limitResume, handStatusTo: statusFeed.handTo,
+    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, storeIdOf, publish, liveFacts, screens, limitResume, handStatusTo: statusFeed.handTo,
     naming,
   });
   // Last, so a table entry can never shadow a hand-written handler (Electron throws on a second one at startup).

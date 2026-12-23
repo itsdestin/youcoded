@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
+import com.youcoded.app.runtime.ShareOut
+import com.youcoded.app.runtime.RuntimeInstaller
 import com.youcoded.app.runtime.PairedDeviceStore
 import com.youcoded.app.ui.CleartextPolicy
 import com.youcoded.app.runtime.PhoneVoice
@@ -33,6 +35,8 @@ class HostJsBridge(
         fun ensureMicPermission(done: (Boolean?) -> Unit)
         /** Show the system file picker (several files, any type); call [done] with the chosen content URIs (empty: cancelled). */
         fun pickFiles(done: (List<android.net.Uri>) -> Unit)
+        /** Show the system "save as" box and write [text] there; [done] gets whether it was saved, or why it could not be. */
+        fun saveTextFile(name: String, text: String, done: (saved: Boolean, error: String?) -> Unit)
         /** Whether the page has an overlay open (the back button closes it) or not (back leaves the app). */
         fun setBackStackEmpty(empty: Boolean)
     }
@@ -43,7 +47,6 @@ class HostJsBridge(
     private val main = Handler(Looper.getMainLooper())
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var voice: VoiceRecognizer? = null
-    private var micDenied = false
     // Android's TextToSpeech, made on first use.
     private var phoneVoice: PhoneVoice? = null
     private fun phoneVoice(): PhoneVoice = phoneVoice ?: PhoneVoice(context) { event -> push("speech:event", event) }.also { phoneVoice = it }
@@ -100,6 +103,26 @@ class HostJsBridge(
                 val opened = listOfNotNull(app, store).any { intent -> runCatching { context.startActivity(intent) }.isSuccess }
                 reply(id, JSONObject().put("opened", opened))
             }
+            // "Share" on one of the phone's own files: Android's share sheet, with a one-off copy of a checked file.
+            "android:share-file" -> when (val decision = RuntimeInstaller(context).let { ShareOut.decide(p.optString("path"), it.home, it.userData) }) {
+                is ShareOut.Decision.Refused -> reply(id, JSONObject().put("ok", false).put("reason", decision.message))
+                is ShareOut.Decision.Allowed -> io.launch {
+                    try {
+                        val copy = ShareOut.copy(decision.file, context.cacheDir, java.util.UUID.randomUUID().toString())
+                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.mediafiles", copy)
+                        val type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(copy.extension.lowercase()) ?: "application/octet-stream"
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType(type)
+                            .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        send.clipData = android.content.ClipData.newRawUri(copy.name, uri)
+                        context.startActivity(android.content.Intent.createChooser(send, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        reply(id, JSONObject().put("ok", true))
+                    } catch (e: Exception) {
+                        android.util.Log.w("HostJsBridge", "could not share a file", e)
+                        reply(id, JSONObject().put("ok", false))
+                    }
+                }
+            }
             "android:scan-qr" -> main.post { ui.scanQr { url -> reply(id, JSONObject().put("url", url ?: JSONObject.NULL)) } }
             // The headless backend has no file dialog, so the app picks and copies files where it can read them.
             "android:pick-files" -> main.post {
@@ -117,6 +140,12 @@ class HostJsBridge(
                         }
                         reply(id, JSONObject().put("paths", paths))
                     }
+                }
+            }
+            // "Save as document": the page builds the words; only the app can put a file where the person chooses.
+            "android:save-text-file" -> main.post {
+                ui.saveTextFile(p.optString("name", "Chat.md"), p.optString("text")) { saved, error ->
+                    if (error != null) reply(id, null, error) else reply(id, JSONObject().put("saved", saved))
                 }
             }
             // What another app shared (ShareActivity), once. `url` lets a page connected to a computer read the bytes.
@@ -141,15 +170,13 @@ class HostJsBridge(
                 ui.ensureMicPermission { granted ->
                     when (granted) {
                         true -> {
-                            micDenied = false
                             (voice ?: VoiceRecognizer.create(context) { event -> push("voice:event", event) }.also { voice = it }).start()
                             reply(id, JSONObject().put("ok", true))
                         }
                         // The composer reads a pushed error to return to idle (a reply alone looks like success).
                         false -> {
-                            micDenied = true
-                            val msg = "Microphone permission was not granted."
-                            push("voice:event", JSONObject().put("type", "readiness").put("readiness", voiceReadiness()))
+                            // Android may no longer ask after two refusals, so name the other way in.
+                            val msg = "Microphone permission was not granted. You can allow it in Android's settings for YouCoded."
                             push("voice:event", JSONObject().put("type", "error").put("message", msg))
                             reply(id, JSONObject().put("ok", false).put("error", msg))
                         }
@@ -197,8 +224,6 @@ class HostJsBridge(
     private fun voiceReadiness(): JSONObject = when {
         !android.speech.SpeechRecognizer.isRecognitionAvailable(context) ->
             JSONObject().put("state", "unavailable").put("reason", "This phone has no speech recognition service installed.")
-        micDenied && context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED ->
-            JSONObject().put("state", "unavailable").put("reason", "Microphone permission was not granted.")
         else -> JSONObject().put("state", "ready").put("engine", "your phone's speech recognition")
     }
 
@@ -235,8 +260,8 @@ class HostJsBridge(
         /** Every type [invoke] answers. Pinned against the shim by desktop/tests/android-host-channels.test.ts. */
         val TYPES = listOf(
             "android:get-about", "android:get-paired-devices",
-            "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
-            "android:tailscale-status", "android:open-tailscale",
+            "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files", "android:save-text-file",
+            "android:tailscale-status", "android:open-tailscale", "android:share-file",
             "android:take-pending-session", "android:take-shared", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",
             "speech:status", "speech:speak", "speech:stop",
         )

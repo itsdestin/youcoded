@@ -13,6 +13,7 @@ import { getCapabilities } from '../platform';
 import { reportFailure } from '../utils/report-failure';
 import { refusedWhileDisconnected } from './not-connected';
 import { attachmentsLeftOut, NO_REPLY_TO_COPY } from '../utils/notice-words';
+import { MODES_SAVED_EVENT } from './modes-saved';
 
 /** A host with a record draws the shared lines itself; this screen must not too. */
 const hostDraws = (): boolean => getCapabilities().sessionRecord;
@@ -74,6 +75,18 @@ const USAGE_CARD: ReadonlySet<string> = new Set(['/cost', '/usage']);
 /** The commands the switch below carries out itself. */
 const BUILT_INS: ReadonlySet<string> = new Set([...SCREEN_ONLY, '/compact', '/clear', '/reset', '/new']);
 
+/** A file ending people paste. A list, not "any dot": a command file may be named like `deploy.prod`. */
+const FILE_NAME = /\.(md|markdown|txt|log|csv|json|ya?ml|toml|xml|ini|conf|html?|css|[cm]?[jt]sx?|py|rs|go|java|kt|c|h|cpp|sh|sql|pdf|docx?|xlsx?|pptx?|odt|png|jpe?g|gif|webp|svg|mp[34]|zip)$/i;
+
+/** A path at the top level (`/README.md`), or one whose first folder has a space (`/My Files/notes.md`):
+ *  neither shows a second '/' in the first word (card #62). The spaced kind is told from a skill given a
+ *  path (`/journal docs/notes.md`) by its capital letter and by ending in a file name. */
+function isPathLike(text: string, word: string): boolean {
+  if (FILE_NAME.test(word)) return true;
+  const line = text.split('\n', 1)[0].trim();
+  return /^\/[A-Z][^/]* [^ /]*\//.test(line) && FILE_NAME.test(line);
+}
+
 /** Route a slash command. */
 export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
   const trimmed = input.raw.trim();
@@ -95,7 +108,7 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
   // An absolute path is not a command (no command or skill id contains '/'). Only the
   // command word is tested, so path arguments work.
   // Guard: tests/slash-command-dispatcher-filepath.test.ts.
-  if (cmd.includes('/', 1)) {
+  if (cmd.includes('/', 1) || isPathLike(trimmed, cmd)) {
     return { handled: false };
   }
 
@@ -181,20 +194,20 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
         }
       }
 
-      // Saved so chips update.
+      // Saved so chips update; the event makes them read it now (hooks/useModelModes.ts).
       const modesApi = window.claude?.modes;
-      if (cmd === '/fast' && modesApi) {
-        // Exact match: "/fast only" must not turn Fast mode on.
-        const on = /^(on|true|1)$/i.test(args.trim());
+      const save = (mode: { fast: boolean } | { effort: string }, what: string, where: string) => {
         // The chip follows the saved value, so a failed save must be told.
-        Promise.resolve(modesApi.set({ fast: on })).catch((cause: unknown) =>
-          reportFailure({ what: 'save Fast mode', cause, where: 'slash-command-dispatcher./fast', show: 'toast' }));
-      } else if (cmd === '/effort' && modesApi) {
-        const lvl = args.trim().toLowerCase();
-        if (['low', 'medium', 'high', 'max', 'auto'].includes(lvl)) {
-          Promise.resolve(modesApi.set({ effort: lvl })).catch((cause: unknown) =>
-            reportFailure({ what: 'save the effort level', cause, where: 'slash-command-dispatcher./effort', show: 'toast' }));
-        }
+        Promise.resolve(modesApi!.set(mode))
+          .then(() => window.dispatchEvent(new Event(MODES_SAVED_EVENT)))
+          .catch((cause: unknown) => reportFailure({ what, cause, where, show: 'toast' }));
+      };
+      const value = args.trim().toLowerCase();
+      // Exact match: "/fast only" changes nothing that can be known here, so it saves nothing.
+      if (cmd === '/fast' && modesApi && ['on', 'true', '1', 'off', 'false', '0'].includes(value)) {
+        save({ fast: ['on', 'true', '1'].includes(value) }, 'save Fast mode', 'slash-command-dispatcher./fast');
+      } else if (cmd === '/effort' && modesApi && ['low', 'medium', 'high', 'max', 'auto'].includes(value)) {
+        save({ effort: value }, 'save the effort level', 'slash-command-dispatcher./effort');
       }
       if (cmd === '/fast' || cmd === '/effort') {
         // Straight to the PTY, as for /model.

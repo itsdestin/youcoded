@@ -59,9 +59,18 @@ export type SpecialistResumeOutcome =
    *  the only place to catch it; hiring again does go through a card. */
   | { status: 'definition-changed'; agentType: string };
 
+interface LocalVision {
+  /** 'ready' = the vision file is there; 'available' = published but not added; 'none' = none found. */
+  state: 'ready' | 'available' | 'none';
+  /** The vision file's size, for the button's own label. */
+  bytes: number | null;
+}
+
 // Runtime services injected into tools that need process-level collaborators.
 // Structural, so tests inject fakes and tools never import the implementations.
 export interface ToolServices {
+  /** For a model the app's own engine runs. Absent in tests and evals. */
+  localVision?: (modelId: string) => Promise<LocalVision | null>;
   search?: { search(query: string, signal: AbortSignal): Promise<{ results: Array<{ title: string; url: string; snippet?: string }>; source: string }> };
   /** Keeps the content a Write or Edit is about to replace (artifacts/file-versions.ts). Never rejects.
    *  Desktop and the phone app; absent in tests and evals. */
@@ -78,6 +87,11 @@ export interface ToolServices {
    *  presence attaches the media tools (harness-session.ts syncMediaTools). */
   media?: {
     run(req: { sessionId: string; tool: 'make_picture' | 'make_sound' | 'make_video'; args: Record<string, unknown>; cwd: string; chatRowId?: string | null; signal?: AbortSignal }): Promise<{ text: string; isError?: boolean; mediaId?: string }>;
+  };
+  /** The page tools (ListPages, ReadPageData, UpdatePageData) for a chat in `cwd`; null where Pages are not offered.
+   *  Its presence attaches them (session-tools.ts build()). */
+  pages?: {
+    server(cwd: string): import('../mcp/mcp-manager').ReadyServer | null;
   };
   /** Prints a page to PDF bytes. Computer only; its presence attaches MakeDocument (tools/make-document.ts). */
   documents?: {
@@ -194,6 +208,8 @@ export interface ToolContext {
   supportsVision?: boolean;
   /** The model is one the app's own engine runs, so a missing vision file is something the person can look into. */
   localEngine?: boolean;
+  /** That model's vision file as it is on disk now; asked only when a picture has to be refused. */
+  localVision?: () => Promise<LocalVision | null>;
   /** toolOutputScale() of the session's context window: Read, Bash, Grep and Glob size their output
    *  limits by it. Absent → 1. */
   outputScale?: number;

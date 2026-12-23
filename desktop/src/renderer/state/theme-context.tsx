@@ -17,9 +17,9 @@ import midnightJson from '../themes/builtin/midnight.json';
 import cremeJson from '../themes/builtin/creme.json';
 import youcodedJson from '../themes/builtin/youcoded.json';
 import youcodedNightJson from '../themes/builtin/youcoded-night.json';
-import youcodedWall from '../themes/builtin/assets/youcoded-wallpaper.jpg';
+import youcodedWall from '../themes/builtin/assets/youcoded-wallpaper.webp';
 import youcodedWallTerminal from '../themes/builtin/assets/youcoded-wallpaper-terminal.webp';
-import youcodedNightWall from '../themes/builtin/assets/youcoded-night-wallpaper.jpg';
+import youcodedNightWall from '../themes/builtin/assets/youcoded-night-wallpaper.webp';
 import youcodedNightWallTerminal from '../themes/builtin/assets/youcoded-night-wallpaper-terminal.webp';
 
 import ycRig from '../themes/builtin/assets/youcoded-mascot-rig.svg?raw';

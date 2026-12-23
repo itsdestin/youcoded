@@ -20,6 +20,7 @@ import { autoCompactSizes } from '../claude-auto-compact';
 import { AUTO_COMPACT_BUSY, isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlResult } from '../../shared/claude-control-types';
 import type { SessionRecords } from '../session-record';
 import { menuAnswerLock } from '../menu-answer-lock';
+import { terminalInputHold } from '../terminal-input-hold';
 import { stopWorkflow } from '../../shared/workflow-stop-driver';
 import { shareInFlight } from '../share-in-flight';
 import { perfMark } from '../perf-marks';
@@ -60,6 +61,8 @@ export interface SessionOps {
   transcriptPage(req: TranscriptPageRequest): Promise<TranscriptPageResult>;
   /** The phantom-record gate: may a write reach the conversation store for this id? */
   canWriteStoreRecord(sessionId: string): boolean;
+  /** The id a chat's record is saved under; null when it ended before it had one (nothing may be written). */
+  storeIdOf(sessionId: string): string | null;
   /** The one way a session-scoped push leaves the core: the session's windows, every phone, and its record. */
   publish: Publish;
   /** The computer's reading of a Claude Code session's live facts. */
@@ -133,6 +136,8 @@ export async function sessionProviderFor(resolved: string): Promise<SessionProvi
 /** `<audience key>:<session id>` for each phone just sent a session's terminal alone, so its ordinary open leaves it out (session:open). */
 const ptyCutServed = new Set<string>();
 const SAVE_REFUSED = 'Could not save — conversation storage is not available on this device.';
+/** A failed write keeps its own reason; "not available" is only for no store at all. */
+const notSaved = (res: { error?: string }) => ({ ok: false as const, error: res.error ? `Could not save: ${res.error}` : SAVE_REFUSED });
 
 /** After a meta write: tell the owning window and every phone, and refresh the search index. */
 function announceMeta(resolved: string, change: Record<string, unknown>): void {
@@ -271,8 +276,9 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_INPUT, kind: 'on',
     handler: ({ sessionId, text, sendId }, ctx) => {
       const o = ops();
-      // Only a write that reached the terminal is a fact worth announcing (a refused one changed nothing).
-      if (o.sessionManager.sendInput(sessionId, text)) {
+      const deliver = () => {
+        // Only a write that reached the terminal is a fact worth announcing (a refused one changed nothing).
+        if (!o.sessionManager.sendInput(sessionId, text)) return;
         o.liveFacts?.noteInput(sessionId, text);
         // A submitted line counts as a message; a bare prompt answer (Enter, a number, y/n) does not.
         if (typeof text === 'string' && text.includes('\r') && !/^\s*(\d{1,2}|y|n|yes|no)?\s*$/i.test(text)) noteMilestone('first_message');
@@ -280,7 +286,9 @@ const sessionEntries: MainChannelDef[] = [
         o.limitResume?.noteInput(sessionId, text);
         // Recorded so a phone that lost its connection can learn the send arrived.
         if (sendId !== undefined) ctx.runtime?.records.noteSend(sessionId, sendId);
-      }
+      };
+      // Held while a workflow is being stopped by keystrokes (terminal-input-hold.ts).
+      if (!terminalInputHold.offer(sessionId, deliver)) deliver();
     },
   }),
   defineChannel({ name: IPC.SESSION_RESIZE, kind: 'on', handler: ({ sessionId, cols, rows }) => { const o = ops(); o.sessionManager.resizeSession(sessionId, cols, rows); /* the computer's screen copy follows the PTY worker's size report (pty-size), not this request */ } }),
@@ -434,8 +442,9 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_SET_FLAG, kind: 'handle',
     handler: async ({ sessionId, flag, value }) => {
       if (!SESSION_FLAG_NAMES.includes(flag as SessionFlagName)) return { ok: false as const, error: `unknown flag: ${flag}` };
-      const { sessionIdMap, nativeHost } = ops();
-      const resolved = sessionIdMap.get(sessionId) || sessionId;
+      const { nativeHost } = ops();
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { ok: false as const, error: SAVE_REFUSED };
       try {
         // Flags are STORE-ONLY. Phantom-record gate: only write when `resolved` is a CLAUDE id (the mapping
         // is known) or the id is not a live desktop session (Resume Browser rows pass claude ids for past
@@ -443,7 +452,7 @@ const sessionEntries: MainChannelDef[] = [
         // flag-only record keyed by the desktop UUID — synced to every device and never pruned.
         if (ops().canWriteStoreRecord(sessionId)) {
           const res = await noteFlagChanged(resolved, flag, !!value, nativeHost.isNativeSessionId(resolved));
-          if (!res.ok) return { ok: false as const, error: SAVE_REFUSED };
+          if (!res.ok) return notSaved(res);
         }
         announceMeta(resolved, { flag, value: !!value });
         return { ok: true as const };
@@ -454,15 +463,16 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_SET_TAG, kind: 'handle',
     handler: async ({ sessionId, tagId, value }) => {
       if (typeof tagId !== 'string' || !tagId.startsWith('tag_')) return { ok: false as const, error: `invalid tag id: ${tagId}` };
-      const { sessionIdMap, nativeHost } = ops();
-      const resolved = sessionIdMap.get(sessionId) || sessionId;
+      const { nativeHost } = ops();
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { ok: false as const, error: SAVE_REFUSED };
       const key = tagFlagKey(tagId);
       try {
         // Same phantom-record gate as set-flag. Tags are stored as `tag:<id>` flags; the provider is derived,
         // not hardcoded, so the write lands in the bucket get-meta / browse read it back from.
         if (ops().canWriteStoreRecord(sessionId)) {
           const res = await noteFlagChanged(resolved, key, !!value, nativeHost.isNativeSessionId(resolved));
-          if (!res.ok) return { ok: false as const, error: SAVE_REFUSED };
+          if (!res.ok) return notSaved(res);
         }
         announceMeta(resolved, { flag: key, value: !!value });
         return { ok: true as const };
@@ -472,14 +482,15 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({
     name: IPC.SESSION_SET_NOTE, kind: 'handle',
     handler: async ({ sessionId, note }) => {
-      const { sessionIdMap, nativeHost } = ops();
-      const resolved = sessionIdMap.get(sessionId) || sessionId;
+      const { nativeHost } = ops();
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { ok: false as const, error: SAVE_REFUSED };
       const text = String(note ?? '');
       if (text.length > 8000) return { ok: false as const, error: 'note exceeds 8000 characters' };
       try {
         if (ops().canWriteStoreRecord(sessionId)) {
           const res = await noteSessionNote(resolved, text, nativeHost.isNativeSessionId(resolved));
-          if (!res.ok) return { ok: false as const, error: SAVE_REFUSED };
+          if (!res.ok) return notSaved(res);
         }
         announceMeta(resolved, { note: text });
         return { ok: true as const };
@@ -492,7 +503,10 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_GET_META, kind: 'handle',
     handler: async ({ sessionId }) => {
       const store = getConversationStore();
-      const resolved = ops().sessionIdMap.get(sessionId) || sessionId;
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { tags: [], note: '', supported: false, unsupportedReason: "This session ended before anything was saved, so it can't be tagged." };
+      // The writes above skip a terminal and still answer ok, so what was typed would be dropped without a word.
+      if (ops().sessionManager.getSession(sessionId)?.provider === 'shell') return { tags: [], note: '', supported: false, unsupportedReason: "Terminals aren't saved, so they can't have notes or tags.", renamable: true };
       // `unreadable` is not "none": a blank would become the baseline for a note write and lose the
       // real note. An absent record is a real "none".
       if (!store) return { tags: [], note: '', supported: true, unreadable: "conversation storage isn't available" };
@@ -532,6 +546,8 @@ const sessionEntries: MainChannelDef[] = [
       if (!o.screens?.hasTerminal(id) || o.screens.queueInputBlock(id) !== null) return { ok: false as const, reason: 'busy' as const };
       const holder = 'workflow-stop';
       if (!menuAnswerLock.acquire(id, holder)) return { ok: false as const, reason: 'busy' as const };
+      const release = terminalInputHold.begin(id);
+      if (!release) { menuAnswerLock.release(id, holder); return { ok: false as const, reason: 'busy' as const }; }
       try {
         return await stopWorkflow(typeof name === 'string' && name ? name : undefined, {
           read: () => o.screens?.screenText(id) ?? null,
@@ -542,6 +558,7 @@ const sessionEntries: MainChannelDef[] = [
         });
       } finally {
         menuAnswerLock.release(id, holder);
+        release();
       }
     },
   }),

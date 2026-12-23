@@ -35,7 +35,7 @@ import {
   ModelFolderIndex, resolveFolders, toInstalledRow, driveNameFor, folderRefusal, isDirectory,
   type ExternalModel, type ResolvedFolder,
 } from './model-folders';
-import { classifyLoadFailure, engineLoadReason, isRouterLoadFailure, loadFailureText, type LoadFailure } from './load-failure';
+import { classifyLoadFailure, driveAwayFailure, engineLoadReason, isRouterLoadFailure, loadFailureText, type LoadFailure } from './load-failure';
 import * as os from 'os';
 import { ManifestBackfill, defaultBackfillLookups, isStaleBackfillMiss } from '../models/manifest-backfill';
 import type { BackfillCandidate, BackfillLookups } from '../models/manifest-backfill';
@@ -62,6 +62,8 @@ export interface LocalEngineHook {
   fetchImpl(): typeof fetch;          // supervisor.trackedFetch — idle accounting sees every request
   /** Can the router actually SERVE this model right now? Fails OPEN. */
   ensureServable(modelId: string): Promise<boolean>;
+  /** The drive's name when the model lives on an added folder that is not reachable, else null. */
+  awayDrive?(modelId: string): Promise<string | null>;
   /** Report a finished reply's speed from the engine's final streamed frame. `null` (no timings)
    *  CLEARS the reading rather than leaving an older reply's number under a newer one. */
   recordReply(timings: ReplyTimings | null): void;
@@ -168,6 +170,7 @@ export class EngineManager extends EventEmitter {
   ) {
     super();
     this.folderIndex = opts.folderIndex ?? new ModelFolderIndex();
+    this.swapWait = { pollMs: opts.configApplyPollMs ?? 1_000, maxMs: opts.configApplyMaxWaitMs ?? 10 * 60_000 };
     this.settingsApply = new SettingsApply({
       busy: () => this.supervisor?.busy() ?? false,
       // Per model: busy() is engine-wide, and a chat tab holds its model open without any request.
@@ -190,6 +193,7 @@ export class EngineManager extends EventEmitter {
   // The index is IN MEMORY. Hot paths (preset writer, the 10 s model poll, spawnConfig) read it synchronously
   // and never touch a drive; only refreshFolders() does: single-flight, per-folder time-boxed, capped per caller.
   private readonly folderIndex: ModelFolderIndex;
+  private readonly swapWait: { pollMs: number; maxMs: number };
   /** External sections the preset file was last written with; ensureServable rewrites only when they differ. */
   private writtenExternalSig = '[]';
 
@@ -602,7 +606,9 @@ export class EngineManager extends EventEmitter {
   /** One model's stored settings, including `pendingApply` and `lastLoadError`.
    *  An untouched model reads as all defaults. */
   modelSettings(modelId: string): StoredModelSettings {
-    return modelSettingsFor(readEngineConfig(this.home).models, modelId);
+    const stored = modelSettingsFor(readEngineConfig(this.home).models, modelId);
+    const unread = stored.pendingApply && this.supervisor?.status() === 'running' && !this.supervisor.presetInForce();
+    return unread ? { ...stored, presetOff: true } : stored;
   }
 
   /** Save one model's settings. The preset file is NOT rewritten here: any `?reload=1` unloads a changed
@@ -730,6 +736,19 @@ export class EngineManager extends EventEmitter {
     this.loadedSeen = now;
   }
 
+  /** Why a model left memory without being asked to (the engine died, a load failed), for the chat's strip.
+   *  Forgotten once it loads again or is unloaded on purpose. */
+  private readonly unloadReasons = new Map<string, string>();
+
+  private withReasons(models: EngineModel[]): EngineModel[] {
+    return models.map((m) => {
+      if (m.state === 'loaded') this.unloadReasons.delete(m.id);
+      else if (m.unloadReason) this.unloadReasons.set(m.id, m.unloadReason);
+      const why = m.state === 'unloaded' ? this.unloadReasons.get(m.id) : undefined;
+      return why ? { ...m, unloadReason: why } : m;
+    });
+  }
+
   /** Why a model failed to load, decided in load-failure.ts from the router's answer and the engine's output.
    *  Null when the answer is not a load failure. Also records it as the model's `lastLoadError`. */
   async explainLoadFailure(modelId: string, status: number, body: string, seen = this.loadNoteSeen(modelId)): Promise<LoadFailure | null> {
@@ -742,10 +761,16 @@ export class EngineManager extends EventEmitter {
       reason = engineLoadReason(this.supervisor?.loadFailureOutput() ?? '', modelId);
     }
     let failure = classifyLoadFailure({ status, routerMessage, engineReason: reason });
-    // A missing drive is a known fact, not inferred from the engine's words.
+    // An update that was skipped at launch: the newer engine it needs is one press away.
+    if (failure.code === 'newer-engine' && this.currentInstall() && this.currentInstall()!.version !== ENGINE_VERSION) {
+      failure = { ...failure, code: 'engine-outdated', plain: 'The local engine is out of date. Update it in Assistant settings → Local models.' };
+    }
     const away = await this.driveAwayFor(modelId);
-    if (away) failure = { kind: 'permanent', code: 'drive-away', plain: `${away} isn't connected. Plug it in to load this model.`, engineWords: failure.engineWords };
+    if (away) failure = driveAwayFailure(away, failure.engineWords);
     void this.noteLoadError(modelId, loadFailureText(failure), seen);
+    this.unloadReasons.set(modelId, failure.plain);
+    const latest = this.latestModels();
+    if (latest) this.emit('models-changed', latest);
     return failure;
   }
 
@@ -827,14 +852,18 @@ export class EngineManager extends EventEmitter {
       let bootedBackend: EngineBackend = backend;
       let installed: InstalledEngine;
       this.lastBootFailed = false;
+      const hadEngine = this.currentInstall() !== null;
       try {
         installed = await this.installAndVerify(asset, onProgress, opts.beforeReveal);
-      } catch (bootErr) {
+      } catch (bootErr: any) {
         // One CPU retry when Vulkan won't START (no/old driver, headless). A failed download, checksum or
-        // unpack rethrows: Try again resumes it. Never on a background update: that user has a working
-        // graphics engine, and CPU would silently become their saved choice.
-        const cpuAsset = backend === 'vulkan' && !opts.auto ? pickAsset(process.platform, process.arch, 'cpu') : null;
-        if (!cpuAsset || !this.lastBootFailed) throw bootErr;
+        // unpack rethrows: Try again resumes it. Only for a FIRST install: with an engine already working
+        // (Update), CPU would delete it, run far slower and silently become the saved choice.
+        const cpuAsset = backend === 'vulkan' && !opts.auto && !hadEngine ? pickAsset(process.platform, process.arch, 'cpu') : null;
+        if (!this.lastBootFailed) throw bootErr;
+        if (!cpuAsset) {
+          throw hadEngine ? new Error(`Kept the current engine, because the new one would not start. ${bootErr?.message ?? bootErr}`) : bootErr;
+        }
         installed = await this.installAndVerify(cpuAsset, onProgress);
         bootedBackend = 'cpu';
       }
@@ -865,18 +894,48 @@ export class EngineManager extends EventEmitter {
     const preexisting = fs.existsSync(path.join(dir, '.complete'));
     const installed = await this.acquisition.install(asset, onProgress, { beforeReveal });
     try {
+      this.trying = true;
+      await this.waitForReplyBeforeSwap(installed, onProgress);
       await this.verifyBoot(installed);
       return installed;
     } catch (bootErr) {
       this.lastBootFailed = true;
-      if (!preexisting) {
-        if (this.supervisor) { try { await this.supervisor.stop(); } catch { /* already dead */ } }
+      if (!preexisting) await this.dropSupervisor(installed);
+      throw bootErr;
+    } finally {
+      this.trying = false;
+    }
+  }
+
+  /** Set while one supervisor is being taken out and the next put in; every request waits it out. */
+  private swapping: Promise<void> | null = null;
+
+  /** The one way a supervisor is taken out of service. `replace` must move `this.supervisor` off the old one, and
+   *  runs before anything waiting is let through, so a discarded build cannot be picked up again. */
+  private async retireSupervisor(replace: () => void): Promise<void> {
+    let done: () => void = () => {};
+    this.swapping = new Promise<void>((r) => { done = r; });
+    try {
+      await this.supervisor?.retire(async () => {
+        const inst = this.currentInstall();
+        if (!inst) throw new Error('The local engine is not installed.');
+        await this.rebuildSupervisor(inst);
+        return this.supervisor!;
+      });
+    } finally {
+      try { replace(); } finally { this.swapping = null; done(); }
+    }
+  }
+
+  /** Stop and delete a build that failed its check. */
+  private async dropSupervisor(failed: InstalledEngine): Promise<void> {
+    try {
+      await this.retireSupervisor(() => {
         this.supervisor = null;
         this.supervisorBinary = null;
-        this.acquisition.discard(installed);
-      }
-      throw bootErr;
-    }
+        this.acquisition.discard(failed);
+      });
+    } catch { /* benign: it was already dead, and the build is gone either way */ }
   }
 
   /** Bring an installed engine up to the pin at launch, in the background: new model architectures need a
@@ -942,8 +1001,23 @@ export class EngineManager extends EventEmitter {
     } catch { /* benign: losing the count only means one more background try */ }
   }
 
+  /** Set while a new engine is being tried (install, switch): ordinary requests keep using whatever is current,
+   *  so listing models cannot stop the build under test or test the old one in its place. */
+  private trying = false;
+
+  /** Booting a different binary stops the running engine, so let a streaming reply finish first. Bounded like a
+   *  saved setting (settings-apply.ts): a stream that never releases its hold cannot block the install for good. */
+  private async waitForReplyBeforeSwap(installed: InstalledEngine, onProgress: (p: EngineInstallProgress) => void): Promise<void> {
+    const busy = (): boolean => this.supervisorBinary !== installed.binaryPath && (this.supervisor?.busy() ?? false);
+    if (!busy()) return;
+    onProgress({ kind: 'waiting' });
+    const deadline = Date.now() + this.swapWait.maxMs;
+    while (busy() && Date.now() < deadline) await new Promise((r) => setTimeout(r, this.swapWait.pollMs));
+  }
+
   /** Boot once and wait for /health. The engine is LEFT RUNNING (idle shutdown reaps it). */
   private async verifyBoot(installed: InstalledEngine): Promise<void> {
+    this.onInstallProgress({ kind: 'checking' });
     await this.rebuildSupervisor(installed, true);
     await this.supervisor!.ensureRunning();
   }
@@ -1032,7 +1106,7 @@ export class EngineManager extends EventEmitter {
 
   /** `fromInstaller` is the install's own test boot, which runs INSIDE the swap and must not wait on it. */
   private async rebuildSupervisor(installed: InstalledEngine, fromInstaller = false): Promise<void> {
-    if (fromInstaller) return this.rebuildSupervisorNow(installed);
+    if (fromInstaller) return this.rebuildSupervisorNow(installed, true);
     // Counted until one macrotask AFTER resolving: callers call ensureRunning() next, and until then the
     // supervisor reads 'stopped', so a background update could swap the binary under this start.
     this.startsPending++;
@@ -1049,9 +1123,16 @@ export class EngineManager extends EventEmitter {
     }
   }
 
-  private async rebuildSupervisorNow(installed: InstalledEngine): Promise<void> {
+  private async rebuildSupervisorNow(installed: InstalledEngine, fromInstaller = false): Promise<void> {
+    while (this.swapping) await this.swapping;
     if (this.supervisor && this.supervisorBinary === installed.binaryPath) return;
-    if (this.supervisor) await this.supervisor.stop();
+    // Never replace an engine that is answering, or while one is being tried; the next request after that swaps.
+    if (!fromInstaller && this.supervisor && (this.trying || this.supervisor.busy?.())) return;
+    if (this.supervisor) await this.retireSupervisor(() => this.createSupervisor(installed));
+    else this.createSupervisor(installed);
+  }
+
+  private createSupervisor(installed: InstalledEngine): void {
     this.supervisor = new EngineSupervisor({
       binaryPath: installed.binaryPath,
       port: this.port,
@@ -1109,13 +1190,14 @@ export class EngineManager extends EventEmitter {
     // Per-model residency, which the model-state coordinator turns into per-session banners.
     this.supervisor.on('models-changed', (models) => {
       this.clearLoadErrorsOfLoaded(models);
-      this.emit('models-changed', models);
+      this.emit('models-changed', this.withReasons(models));
     });
   }
 
   /** Best-effort per-model unload — used when the last session bound to a model
    *  goes away (frees its memory immediately, ahead of the 5-min sleep). */
   async unloadModel(modelId: string): Promise<void> {
+    this.unloadReasons.delete(modelId);
     if (!this.supervisor) return;
     await this.supervisor.unloadModel(modelId);
   }
@@ -1150,7 +1232,7 @@ export class EngineManager extends EventEmitter {
     return this.supervisor?.inFlightFor(modelId) ?? 0;
   }
 
-  latestModels(): EngineModel[] | null { return this.supervisor?.latestModels() ?? null; } // null = not running
+  latestModels(): EngineModel[] | null { const l = this.supervisor?.latestModels(); return l ? this.withReasons(l) : null; } // null = not running
 
   /** The router's own word on one model's residency; `null` = could not be
    *  determined, NEVER "unloaded" (EngineSupervisor.routerModelState). */
@@ -1231,12 +1313,14 @@ export class EngineManager extends EventEmitter {
       ensureRunning: async () => {
         const inst = this.currentInstall();
         if (!inst) {
-          throw new Error('Local models need a one-time engine install — open Assistant settings → Local models and press Install.');
+          // 'not-set-up': the chat card shows this sentence with Switch model and Open settings.
+          throw Object.assign(new Error('Local models need a one-time engine install — open Assistant settings → Local models and press Install.'), { errorCode: 'not-set-up' });
         }
         await this.rebuildSupervisor(inst);
         return this.supervisor!.ensureRunning();
       },
       ensureServable: async (modelId: string) => this.ensureServable(modelId),
+      awayDrive: (modelId) => this.driveAwayFor(modelId),
       recordReply: (timings) => this.recordReply(timings),
       slotFor: (modelId, key, helper) => this.slotPins.slotFor(modelId, key, helper),
       // Bound lazily: the supervisor may not exist yet when the registry is
@@ -1348,6 +1432,7 @@ export class EngineManager extends EventEmitter {
       this.emit('status-changed');
       await this.setBackendUnguarded(backend);
     } finally {
+      this.trying = false;
       this.installEnded();
     }
   }
@@ -1379,7 +1464,9 @@ export class EngineManager extends EventEmitter {
       throw new Error(deviceRefusal);
     }
 
-    // 2. It boots.
+    // 2. It boots. From here until the verdict, nothing else may swap the engine.
+    this.trying = true;
+    await this.waitForReplyBeforeSwap(installed, onProgress);
     try {
       await this.verifyBoot(installed);
     } catch (bootErr) {
@@ -1442,12 +1529,8 @@ export class EngineManager extends EventEmitter {
     if (!preexisting) {
       // Drop the supervisor only if it points at the deleted binary; otherwise it is the old engine,
       // possibly mid-reply, and stop() has no in-flight guard.
-      if (this.supervisor && this.supervisorBinary === installed.binaryPath) {
-        try { await this.supervisor.stop(); } catch { /* already dead */ }
-        this.supervisor = null;
-        this.supervisorBinary = null;
-      }
-      this.acquisition.discard(installed);
+      if (this.supervisorBinary === installed.binaryPath) await this.dropSupervisor(installed);
+      else this.acquisition.discard(installed);
     }
     // Installed engine and offered switch changed back; nothing else pushes that.
     this.emit('status-changed');
@@ -1609,9 +1692,15 @@ export class EngineManager extends EventEmitter {
   // Per-tier default model and last-used stats: do NOT add until the model picker consumes them,
   // a write-only stat is dead state.
 
+  /** Unloading a model would cut its reply off. A model that is only loading may be deleted. */
+  refuseWhileAnswering(id: string): void {
+    if ((this.supervisor?.answeringFor(id) ?? 0) > 0) throw new Error(`${id} is answering a message right now. Delete it when it has finished.`);
+  }
+
   /** Delete a model (all parts). Unload, then WAIT for the process to exit: Windows refuses to remove an
    *  open file (EBUSY/EPERM) and unload returns early. Removes retry, which also covers antivirus. */
   async deleteModel(id: string, shownFiles?: readonly string[]): Promise<void> {
+    this.refuseWhileAnswering(id);
     const cfg = readEngineConfig(this.home);
     // Added folders have a narrower delete; the app's own folder wins an id clash.
     if (cfg.modelFolders.length > 0 && !(await this.ownFolderHolds(cfg.cacheDir, id))) {

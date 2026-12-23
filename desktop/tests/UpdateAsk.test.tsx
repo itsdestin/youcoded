@@ -7,7 +7,10 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 const update = vi.fn(async (id: string, _kind: string, confirmed?: boolean) => (id === 'bold' && !confirmed
   ? { ok: false, needsOk: { id, name: 'Bold', kind: 'skill', abilities: ['Connects to the internet'] } }
   : { ok: true }));
-vi.mock('../src/renderer/state/marketplace-context', () => ({ useMarketplace: () => ({ update }) }));
+vi.mock('../src/renderer/state/marketplace-context', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/renderer/state/marketplace-context')>(),
+  useMarketplace: () => ({ update }),
+}));
 
 import UpdateButton from '../src/renderer/components/marketplace/UpdateButton';
 import UpdateAll from '../src/renderer/components/marketplace/UpdateAll';
@@ -33,7 +36,7 @@ describe('asking before an update', () => {
 
   it('says what the new version can do and waits for a yes', async () => {
     render(<><UpdateButton id="bold" kind="skill" /><UpdateAll /></>);
-    await screen.findByText(/2 need your OK/);
+    await screen.findByText(/Bold, Mine need your OK/);
     fireEvent.click(screen.getByText('Update'));
     expect(await screen.findByText('Connects to the internet')).toBeTruthy();
     fireEvent.click(screen.getByText('Keep mine'));

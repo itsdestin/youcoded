@@ -136,7 +136,7 @@ export interface SessionInfo {
 }
 
 // A refused resume creates no session; distinct from startup errors and offline (which may still make one).
-export type SessionCreateResult = (SessionInfo & { reused?: true }) | { status: 'lease-denied'; device?: string };
+export type SessionCreateResult = (SessionInfo & { reused?: true; /** Another window shows this chat. */ elsewhere?: true }) | { status: 'lease-denied'; device?: string };
 
 // Only admitted attempts carry a real session; saved-copy is consent, not confirmation.
 export type HandoffAttemptResult =
@@ -583,6 +583,9 @@ export interface SessionContext {
     /** There, but it could not be read, so the assistant did not get it. */
     unreadable?: boolean;
   } | null;
+  /** Several every-project files: Antigravity's (its folder's and each plugin's rules), or the one file and
+   *  what it `@`-imports. */
+  globalInstructionFiles?: Array<ProjectInstructionSummary & { plugin?: string }>;
   /** Where the every-project file lives, set by engines that read it: the pop-up offers to create it there. */
   userInstructionsPath?: string;
   /** Commands, rules-folder files and helpers read from `.claude` folders (never an engine's built-ins). */
@@ -592,14 +595,16 @@ export interface SessionContext {
   skills?: SessionContextSkill[] | null;
   /** Whether the model was told its skills exist (false below the catalog threshold; /name still works). */
   skillsOffered?: boolean;
+  /** YouCoded's engine only: this model takes no tools, so the chat says it can only talk. */
+  noTools?: true;
+  /** YouCoded's engine only: part of this chat could not be written to disk; the system's words for why. */
+  notSaved?: string;
   /** Tools available to the assistant this session. */
   tools?: string[] | null;
   /** MCP servers dropped at session start to fit the tools budget. */
   droppedMcpServers?: string[] | null;
 
   // ── Antigravity only (assembledBy 'antigravity'). All optional: older records and the other engines never carry them. ──
-  /** Antigravity can read several every-project files (its folder's and each plugin's rules). */
-  globalInstructionFiles?: Array<{ path: string; truncated: boolean; note?: string | null; plugin?: string }>;
   /** What the engine itself reported: effort, mode, plan name and its own version, each in its own words. */
   engineFacts?: { effort?: string; mode?: string; plan?: string; version?: string };
   /** Offered commands no scanned folder explains. No claim of origin. */
@@ -1022,7 +1027,7 @@ export interface BuddyShowResult {
 }
 
 /** A screen only the main window has, asked for from a buddy button. */
-type BuddyScreen = 'resume' | 'providers' | 'model';
+type BuddyScreen = 'resume' | 'providers' | 'model' | 'terminal';
 /** `keyBox`: open the OpenRouter key box too ("Paste a new key").
  *  @public (app-channel-types.ts and preload.ts, by import()) */
 export type BuddyOpenMainRequest = { resume?: string; show?: BuddyScreen; keyBox?: boolean };
@@ -1110,6 +1115,8 @@ export interface SessionMetaResult {
   supported?: boolean;
   /** Why writes are unsupported, from the answering backend; hosts differ. */
   unsupportedReason?: string;
+  /** Unsupported, but the name can still be changed (a terminal's tab). */
+  renamable?: boolean;
   /** Tags/note could NOT be read. WHY separate from `supported`: read as "no note", a later write would replace the
    *  real one. */
   unreadable?: string;

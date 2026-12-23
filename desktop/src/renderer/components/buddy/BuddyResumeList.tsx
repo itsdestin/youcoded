@@ -8,6 +8,8 @@ import { AgyNoticeDeclined, createWithAgyNotice } from '../../state/agy-notice';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { isClaudeCode } from '../../../shared/session-capabilities';
 import { RESUMING_CLAUDE, RESUMING_NATIVE } from '../../../shared/session-title';
+import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
+import { withReason } from '../../utils/ipc-error';
 
 interface PastSession {
   sessionId: string;
@@ -131,7 +133,10 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
       if (!info) { setResuming(null); return; }
       onResumed(info.id);
     } catch (e) {
-      if (!(e instanceof AgyNoticeDeclined)) setError("Couldn't resume this conversation.");
+      if (!(e instanceof AgyNoticeDeclined)) {
+        const agy = agyErrorCopy(e instanceof Error ? e.message : String(e));
+        setError(agy ? agyNoticeText(agy) : withReason('resume this conversation', e));
+      }
       setResuming(null);
     }
   }, [rowChoice, askTakeover, onResumed]);

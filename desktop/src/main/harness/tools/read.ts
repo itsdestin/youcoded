@@ -8,10 +8,26 @@ import { deliverableImageMediaType, UNDELIVERABLE_IMAGE_EXTENSIONS, MAX_ATTACHME
 import { readPdfAsToolResult } from '../pdf-text';
 import { officeKindFor, readOfficeText } from '../office-text';
 import { IMAGE_LIMITS_DEFAULT } from '../capability-profile';
+import type { ToolContext } from './types';
+import { formatGb } from '../../../shared/format-bytes';
 import { fingerprintFile, fingerprintFileInPieces, fingerprintOf } from './file-fingerprint';
 import { formatBytes, formatMbWhole } from '../../../shared/format-bytes';
 
 const BINARY_SNIFF_BYTES = 8000;
+
+/** Why a local model was not shown a picture, and the one thing that fixes it (card #368). The settings row
+ *  offers "Add vision (size)" only when the file is published and missing, so only then is it named. */
+async function localVisionWhy(ctx: ToolContext): Promise<string> {
+  // benign: without an answer the general sentence below is still true
+  const vision = await ctx.localVision?.().catch(() => null);
+  if (vision?.state === 'available') {
+    const size = vision.bytes ? ` (${formatGb(vision.bytes)})` : '';
+    return `this local model's vision file has not been added. The user can add it in Assistant settings → Local models with the "Add vision${size}" button on this model, then start a new chat.`;
+  }
+  if (vision?.state === 'ready') return 'this chat was started without vision, though the model\u2019s vision file is there now. The user can start a new chat to use it.';
+  if (vision?.state === 'none') return 'this local model reads text only: no vision file was found for it. The user can switch to a model that sees images.';
+  return `vision is not set up for this local model. The user can check Assistant settings → Local models ("Add vision" on the model, where offered).`;
+}
 
 // Read runs in the Electron MAIN process: an unbounded readFileSync can OOM the whole app.
 // Refuse before reading.
@@ -36,6 +52,20 @@ export function readSizeError(sizeBytes: number, filePath: string): string | nul
   }
   // offset/limit cannot help once refused: point at tools that stream.
   return `Read rejected: ${filePath}: file is ${mb} MB (limit 50 MB). Use Grep to search it, or Bash head/tail to sample it.`;
+}
+
+/** Windows "Unicode" text starts with a UTF-16 byte-order mark; its zero bytes would read as binary below. */
+function decodeUtf16(buf: Buffer): string | null {
+  const little = buf[0] === 0xff && buf[1] === 0xfe;
+  if (!little && !(buf[0] === 0xfe && buf[1] === 0xff)) return null;
+  const body = buf.subarray(2, buf.length - (buf.length % 2));
+  return (little ? body : Buffer.from(body).swap16()).toString('utf16le');
+}
+
+/** Latin-1, Windows-1252 and the like: decoding them as UTF-8 turns letters into replacement marks. */
+function isUtf8(buf: Buffer): boolean {
+  try { new TextDecoder('utf-8', { fatal: true }).decode(buf); return true; }
+  catch { return false; } // benign: the answer is "not UTF-8"
 }
 
 // A NUL byte in the first 8 KB is our binary heuristic — matches CC's refusal.
@@ -165,7 +195,7 @@ export const ReadTool = defineTool({
     // convert an SVG to a PNG it still cannot see.
     if ((imageMediaType || undeliverableExt) && !ctx.supportsVision) {
       const why = ctx.localEngine
-        ? `vision is not set up for this local model. The user can check Assistant settings → Local models ("Add vision" on the model, where offered).`
+        ? await localVisionWhy(ctx)
         : 'the current model cannot view images.';
       return { text: `Read rejected: ${args.file_path} is an image and ${why} Continue without it, or ask the user to describe it.`, isError: true };
     }
@@ -237,8 +267,13 @@ export const ReadTool = defineTool({
       }
     }
     const buf = await fs.promises.readFile(abs);
-    if (looksBinary(buf)) return { text: `Read rejected: ${args.file_path}: it is a binary file.`, isError: true };
-    const raw = buf.toString('utf8');
+    const utf16 = decodeUtf16(buf);
+    if (utf16 === null && looksBinary(buf)) return { text: `Read rejected: ${args.file_path}: it is a binary file.`, isError: true };
+    const raw = utf16 ?? buf.toString('utf8');
+    // Said on the result, or the model rewrites the file and believes the marks are its real letters.
+    const encodingNote = utf16 !== null ? '\n[This file is UTF-16. To change it, use a shell command that keeps that encoding.]'
+      : isUtf8(buf) ? ''
+      : '\n[This file is not UTF-8: each \ufffd stands for a byte that could not be read. To change it, use a shell command that keeps its bytes.]';
     const all = raw.split('\n');
     // Drop the phantom element after a trailing newline so line counts are honest.
     if (raw.endsWith('\n')) all.pop();
@@ -251,6 +286,6 @@ export const ReadTool = defineTool({
     ctx.readRegistry.set(canonical, fingerprint);
     const page = numberedSlice(all, offset, limit, maxChars);
     ctx.servedReads?.set(servedKey, { mtimeMs: st.mtimeMs, fingerprint, callIndex: ctx.toolCallIndex ?? 0, from: offset, to: page.last });
-    return { text: page.text, bounds: page.bounds };
+    return { text: page.text + encodingNote, bounds: page.bounds };
   },
 });

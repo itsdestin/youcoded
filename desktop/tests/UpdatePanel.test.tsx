@@ -4,6 +4,8 @@ import { act, render, screen, waitFor, fireEvent, cleanup } from '@testing-libra
 import '@testing-library/jest-dom/vitest';
 import UpdatePanel from '../src/renderer/components/UpdatePanel';
 import { resetAutoInstallStoreForTests } from '../src/renderer/components/BetaChannelToggle';
+import { clearQuitRefused, previewQuitRefused } from '../src/renderer/components/office/office-store';
+import { setConnectionMode } from '../src/renderer/platform';
 
 // The StatusBar version pill popup: update-available and up-to-date modes, the forceRefresh flag,
 // changelog fallback, error fallback to GitHub, and closing.
@@ -242,6 +244,52 @@ describe('UpdatePanel — the version pill popup', () => {
     });
   });
 
+  describe('UpdatePanel — from a browser or paired phone', () => {
+    beforeEach(() => setConnectionMode('remote'));
+    afterEach(() => setConnectionMode('local'));
+
+    it('says where to update, offers no button that cannot work, and asks the computer for nothing', async () => {
+      render(<UpdatePanel open={true} onClose={() => {}} updateStatus={UPDATE_STATUS_AVAILABLE} />);
+      expect(await screen.findByText('Update YouCoded on the computer itself.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /update now|restart to update/i })).toBeNull();
+      expect(window.claude.update.changelog).not.toHaveBeenCalled();
+      expect(window.claude.update.getCachedDownload).not.toHaveBeenCalled();
+    });
+
+    it('up to date, it sends you to the notes on GitHub', async () => {
+      render(<UpdatePanel open={true} onClose={() => {}} updateStatus={UPDATE_STATUS_OK} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Open on GitHub' }));
+      expect(window.claude.shell.openChangelog).toHaveBeenCalled();
+      expect(window.claude.update.changelog).not.toHaveBeenCalled();
+    });
+  });
+
+  // Offline, the saved notes are from before the update that is waiting.
+  describe('UpdatePanel — an update whose notes could not be fetched', () => {
+    const STALE = {
+      markdown: '## [1.1.1]',
+      entries: [{ version: '1.1.1', date: '2026-04-18', body: '### Fixed\n- Thing A' }],
+      fromCache: true,
+    };
+
+    it('does not present the installed version\'s notes as the update\'s, and Try again fetches again', async () => {
+      const changelog = vi.mocked(window.claude.update.changelog);
+      changelog.mockResolvedValueOnce(STALE as any);
+      render(<UpdatePanel open={true} onClose={() => {}} updateStatus={UPDATE_STATUS_AVAILABLE} />);
+      expect(await screen.findByText(/Couldn't load the release notes/)).toBeInTheDocument();
+      expect(screen.queryByText(/Thing A/)).toBeNull();
+      expect(screen.getByRole('button', { name: 'Open on GitHub' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByText(/Thing B/)).toBeInTheDocument();
+    });
+
+    it('still shows saved notes that do cover the update', async () => {
+      vi.mocked(window.claude.update.changelog).mockResolvedValue({ ...CHANGELOG_OK, fromCache: true } as any);
+      render(<UpdatePanel open={true} onClose={() => {}} updateStatus={UPDATE_STATUS_AVAILABLE} />);
+      expect(await screen.findByText(/Thing B/)).toBeInTheDocument();
+    });
+  });
+
   describe('UpdatePanel — close behavior', () => {
     it('calls onClose when Escape is pressed', async () => {
       const onClose = vi.fn();
@@ -313,7 +361,7 @@ describe('UpdatePanel — the update button after a failure', () => {
   beforeEach(() => {
     (window as any).claude = {
       update: {
-        changelog: vi.fn().mockResolvedValue({ markdown: null, entries: [], fromCache: false }),
+        changelog: vi.fn().mockResolvedValue({ markdown: '# x', entries: [{ version: '1.1.2', body: 'b' }], fromCache: false }), // notes load: this block's Try again is the update's
         onProgress: vi.fn().mockReturnValue(() => {}),
         onInstallProgress: vi.fn().mockReturnValue(() => {}),
         getCachedDownload: vi.fn().mockResolvedValue(null),
@@ -358,7 +406,7 @@ describe('UpdatePanel — the update button after a failure', () => {
     });
 
     it('a launch that failed is still called a launch failure', async () => {
-      (window as any).claude.update.launch = vi.fn().mockResolvedValue({ success: false, error: 'dmg-corrupt' });
+      (window as any).claude.update.launch = vi.fn().mockResolvedValue({ success: false, error: 'spawn-failed' });
       await clickUpdate({ cached: true });
       fireEvent.click(await screen.findByRole('button', { name: /launch installer/i }));
 
@@ -541,7 +589,7 @@ describe('UpdatePanel — the update button after a failure', () => {
     });
 
     it('shows no command block on platforms that never send one', async () => {
-      await launchWith({ success: false, error: 'dmg-corrupt' });
+      await launchWith({ success: false, error: 'spawn-failed' });
 
       expect(await screen.findByText("The installer didn't start.")).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /run in terminal/i })).toBeNull();
@@ -584,6 +632,16 @@ describe('UpdatePanel — what it promises and how a failed Restart is worded', 
     expect(screen.queryByText(INSTALLS)).not.toBeInTheDocument();
   });
 
+  it('gives the button back when unsaved files hold the restart', async () => {
+    mountApi({ supported: true, enabled: true }, { restartToUpdate: vi.fn().mockResolvedValue({ restarting: true }) });
+    render(<UpdatePanel open onClose={() => {}} updateStatus={READY} />);
+    fireEvent.click(await screen.findByRole('button', { name: /restart to update/i }));
+    expect(await screen.findByRole('button', { name: 'Restarting YouCoded…' })).toBeDisabled();
+    act(() => previewQuitRefused()); // main's "unsaved changes" push
+    expect(await screen.findByRole('button', { name: /restart to update/i })).toBeEnabled();
+    act(() => clearQuitRefused());
+  });
+
   it('a Restart that cannot check the release says that, with no bug report, and Try again restarts', async () => {
     const restartToUpdate = vi.fn().mockRejectedValue(new Error("Error invoking remote method 'update:restart-to-update': Error: unconfirmed: could not confirm this release is still current"));
     mountApi({ supported: true, enabled: true }, { restartToUpdate });
@@ -598,7 +656,7 @@ describe('UpdatePanel — what it promises and how a failed Restart is worded', 
   });
 
   it('a Restart that fails for no installer reason is not called an installer failure; it shows the general error with the real text', async () => {
-    mountApi({ supported: true, enabled: true }, { restartToUpdate: vi.fn().mockRejectedValue(new Error("Error invoking remote method 'update:restart-to-update': Error: network-failed: could not confirm this release is still current")) });
+    mountApi({ supported: true, enabled: true }, { restartToUpdate: vi.fn().mockRejectedValue(new Error("Error invoking remote method 'update:restart-to-update': Error: spawn-failed: the update could not be prepared for installing")) });
     render(<UpdatePanel open onClose={() => {}} updateStatus={READY} />);
     fireEvent.click(await screen.findByRole('button', { name: /restart to update/i }));
     expect(await screen.findByText("Couldn't restart to update.")).toBeInTheDocument();
@@ -608,7 +666,19 @@ describe('UpdatePanel — what it promises and how a failed Restart is worded', 
     expect(screen.getByRole('button', { name: /diagnose/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
     fireEvent.click(screen.getByText('Details'));
-    expect(screen.getByText(/could not confirm this release is still current/)).toBeInTheDocument();
+    expect(screen.getByText(/could not be prepared for installing/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['appimage-not-writable', "YouCoded is in a folder it can't change, so the update couldn't be installed."],
+    ['dmg-corrupt', "macOS couldn't open the installer."],
+    ['file-missing', 'The downloaded update is no longer on this computer.'],
+    ['unsupported-platform', "This copy of YouCoded can't install updates itself."],
+  ])('a Restart that fails with %s says so, never "Couldn\'t restart to update"', async (code, sentence) => {
+    mountApi({ supported: true, enabled: true }, { restartToUpdate: vi.fn().mockRejectedValue(new Error(`${code}: detail`)) });
+    render(<UpdatePanel open onClose={() => {}} updateStatus={READY} />);
+    fireEvent.click(await screen.findByRole('button', { name: /restart to update/i }));
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
   });
 
   it('a Restart that fails with a code that has its own sentence keeps that sentence', async () => {

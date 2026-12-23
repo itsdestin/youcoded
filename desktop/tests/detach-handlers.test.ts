@@ -17,6 +17,10 @@ type FakeWin = {
   id: number;
   closed: boolean;
   focused: boolean;
+  minimized: boolean;
+  isMinimized(): boolean;
+  restore(): void;
+  show(): void;
   sent: Array<{ channel: string; payload: any }>;
   positions: Array<[number, number]>;
   ignoreMouse: boolean[];
@@ -39,7 +43,10 @@ const sessions: Record<string, any> = { s1: { id: 's1', cwd: '/p' }, s2: { id: '
 
 function fakeWindow(id: number): FakeWin {
   const w: FakeWin = {
-    id, closed: false, focused: false, sent: [], positions: [], ignoreMouse: [],
+    id, closed: false, focused: false, minimized: false,
+    isMinimized: () => w.minimized,
+    restore() { w.minimized = false; },
+    show() {}, sent: [], positions: [], ignoreMouse: [],
     js: async () => false,
     webContents: {
       id,
@@ -88,21 +95,27 @@ const acquired = (w: FakeWin) => w.sent.filter((m) => m.channel === IPC.SESSION_
 const lost = (w: FakeWin) => w.sent.filter((m) => m.channel === IPC.SESSION_OWNERSHIP_LOST);
 
 describe('detach: dragging a conversation into a window of its own', () => {
-  it('opens a new window near the cursor, moves ownership to it, and closes the source window if that left it empty', () => {
+  it('opens no window for a chat that has ended', async () => {
+    fakeWindow(1);
+    await call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 'gone' }, 1);
+    expect(created).toEqual([]);
+  });
+
+  it('opens a new window near the cursor, moves ownership to it, and closes the source window if that left it empty', async () => {
     const src = fakeWindow(1); fakeWindow(2); // a peer exists, so the emptied source may close
     registry.assignSession('s1', 1);
-    call(IPC.SESSION_DETACH_START, { sessionId: 's1', screenX: 800, screenY: 400 }, 1);
+    await call(IPC.SESSION_DETACH_START, { sessionId: 's1', screenX: 800, screenY: 400 }, 1);
     expect(created).toHaveLength(1);
     expect(created[0].opts).toMatchObject({ x: 740, y: 360, width: 900, height: 700 });
     expect(registry.getOwner('s1')).toBe(created[0].win.id);
-    expect(lost(src)).toEqual([{ channel: IPC.SESSION_OWNERSHIP_LOST, payload: { sessionId: 's1' } }]);
+    expect(lost(src)).toEqual([{ channel: IPC.SESSION_OWNERSHIP_LOST, payload: { sessionId: 's1', draftMoved: false } }]);
     expect(src.closed).toBe(true);
   });
 
-  it('holds the new window\'s pushes for the conversation from the moment it owns it, until its fill is answered', () => {
+  it('holds the new window\'s pushes for the conversation from the moment it owns it, until its fill is answered', async () => {
     fakeWindow(1); fakeWindow(2);
     registry.assignSession('s1', 1);
-    call(IPC.SESSION_DETACH_START, { sessionId: 's1', screenX: 0, screenY: 0 }, 1);
+    await call(IPC.SESSION_DETACH_START, { sessionId: 's1', screenX: 0, screenY: 0 }, 1);
     const fresh = created[0].win;
     // WHY: a push reaching the new window before its answer would apply to a conversation with no history.
     expect(fills.filling(`w${fresh.id}`, 's1')).toBe(true);
@@ -112,10 +125,10 @@ describe('detach: dragging a conversation into a window of its own', () => {
     expect(got).toEqual([1]);
   });
 
-  it('queues the handoff for a window that has not mounted yet, and delivers it exactly once when it pulls', () => {
+  it('queues the handoff for a window that has not mounted yet, and delivers it exactly once when it pulls', async () => {
     fakeWindow(1); fakeWindow(2);
     registry.assignSession('s1', 1);
-    call(IPC.SESSION_DETACH_START, { sessionId: 's1', screenX: 0, screenY: 0 }, 1);
+    await call(IPC.SESSION_DETACH_START, { sessionId: 's1', screenX: 0, screenY: 0 }, 1);
     const fresh = created[0].win;
     expect(acquired(fresh)).toEqual([]); // nothing pushed at a window that cannot listen yet
     const first = call(IPC.DETACH_CLAIM_PENDING, undefined, fresh.id);
@@ -123,36 +136,88 @@ describe('detach: dragging a conversation into a window of its own', () => {
     expect(call(IPC.DETACH_CLAIM_PENDING, undefined, fresh.id)).toEqual([]);
   });
 
-  it('does nothing when the caller no longer owns the session (a stale claim)', () => {
+  it('does nothing when the caller no longer owns the session (a stale claim)', async () => {
     fakeWindow(1); fakeWindow(2);
     registry.assignSession('s1', 2);
-    call(IPC.SESSION_DETACH_START, { sessionId: 's1', screenX: 0, screenY: 0 }, 1);
+    await call(IPC.SESSION_DETACH_START, { sessionId: 's1', screenX: 0, screenY: 0 }, 1);
     expect(registry.getOwner('s1')).toBe(2);
   });
 
-  it('keeps the source window open when it still holds another conversation', () => {
+  // A crashed chat keeps its tab, but the computer no longer has it: moving it must not flash up a window or close this one.
+  it('leaves every window as it was when the conversation has ended', async () => {
+    const src = fakeWindow(1); fakeWindow(2);
+    await call(IPC.SESSION_DETACH_START, { sessionId: 'crashed', screenX: 0, screenY: 0 }, 1);
+    await call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 'crashed' }, 1);
+    await call(IPC.SESSION_DRAG_DROPPED, { sessionId: 'crashed', targetWindowId: 2, insertIndex: 0 }, 1);
+    expect(created).toEqual([]);
+    expect(src.closed).toBe(false);
+  });
+
+  it('keeps the source window open when it still holds another conversation', async () => {
     const src = fakeWindow(1); fakeWindow(2);
     registry.assignSession('s1', 1); registry.assignSession('s2', 1);
-    call(IPC.SESSION_DETACH_START, { sessionId: 's1', screenX: 0, screenY: 0 }, 1);
+    await call(IPC.SESSION_DETACH_START, { sessionId: 's1', screenX: 0, screenY: 0 }, 1);
     expect(src.closed).toBe(false);
     expect(registry.getOwner('s2')).toBe(1);
   });
 
-  it('refuses a malformed handoff draft instead of silently dropping the text', () => {
+  it('refuses a malformed handoff draft instead of silently dropping the text', async () => {
     fakeWindow(1);
     registry.assignSession('s1', 1);
-    call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1', draft: { text: 5 } }, 1);
+    await call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1', draft: { text: 5 } }, 1);
     expect(created).toHaveLength(0);
     expect(registry.getOwner('s1')).toBe(1);
   });
 
-  it('carries a valid unsent draft to the new window', () => {
+  it('carries a valid unsent draft to the new window', async () => {
     fakeWindow(1);
     registry.assignSession('s1', 1);
-    call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1', draft: { text: 'hi', attachments: ['/a.png'] } }, 1);
+    await call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1', draft: { text: 'hi', attachments: ['/a.png'] } }, 1);
     const fresh = created[0].win;
     const [handoff] = call(IPC.DETACH_CLAIM_PENDING, undefined, fresh.id);
     expect(handoff.sessionInfo).toMatchObject({ initialInput: 'hi', initialAttachments: ['/a.png'] });
+  });
+});
+
+// The box lives in the source window, so the computer asks it: otherwise a dragged chat arrives empty and, if the
+// source window closes, the words are gone.
+describe('an unsent message goes with the chat, whichever way it is moved', () => {
+  const draft = { text: 'half typed', attachments: ['/a.png'] };
+  const asked = (w: FakeWin) => { w.js = async (code) => (code.includes('__youcodedMovingDraft') && code.includes('"s1"') ? draft : false); };
+
+  it.each([
+    ['dragged outside the window', IPC.SESSION_DETACH_START, { sessionId: 's1', screenX: 0, screenY: 0 }, 1],
+    ['torn off mid-drag', IPC.SESSION_DETACH_LIVE, { sessionId: 's1' }, 1],
+    ['dropped on another window', IPC.SESSION_DRAG_DROPPED, { sessionId: 's1', targetWindowId: 2, insertIndex: 0 }, 1],
+    ['Move to new window', IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1' }, 1],
+    ['pulled in by the window it landed on', IPC.SESSION_DRAG_ADOPT, { sessionId: 's1' }, 2],
+  ])('%s', async (_name, channel, payload, from) => {
+    const src = fakeWindow(1); const tgt = fakeWindow(2);
+    asked(src);
+    pending.claim(2);
+    registry.assignSession('s1', 1);
+    await call(channel, payload, from);
+    await vi.waitFor(() => expect(registry.getOwner('s1')).not.toBe(1)); // tear-off answers before the move lands
+    const owner = registry.getOwner('s1')!;
+    const handoff = owner === 2 ? acquired(tgt)[0].payload : call(IPC.DETACH_CLAIM_PENDING, undefined, owner)[0];
+    expect(handoff.sessionInfo).toMatchObject({ initialInput: 'half typed', initialAttachments: ['/a.png'] });
+    expect(lost(src)[0].payload).toEqual({ sessionId: 's1', draftMoved: true });
+    expect(sessions.s1).not.toHaveProperty('initialInput'); // the shared record never holds someone's draft
+  });
+
+  it('a window that cannot answer does not stop the move, and keeps its copy', async () => {
+    vi.useFakeTimers();
+    try {
+      const src = fakeWindow(1); const tgt = fakeWindow(2);
+      src.js = () => new Promise(() => {});
+      pending.claim(2);
+      registry.assignSession('s1', 1);
+      const moving = call(IPC.SESSION_DRAG_DROPPED, { sessionId: 's1', targetWindowId: 2, insertIndex: 0 }, 1);
+      await vi.advanceTimersByTimeAsync(2000);
+      await moving;
+      expect(acquired(tgt)).toHaveLength(1);
+      expect(lost(src)[0].payload).toEqual({ sessionId: 's1', draftMoved: false });
+    } finally { vi.useRealTimers(); }
   });
 });
 
@@ -172,35 +237,35 @@ describe('drag-release-stuck: the desktop never started this window\'s drag', ()
 });
 
 describe('drag-adopt: the window a drop landed on claims the conversation', () => {
-  it('moves the session from its registered owner to the window that asked, pushing to a window that is already listening', () => {
+  it('moves the session from its registered owner to the window that asked, pushing to a window that is already listening', async () => {
     const src = fakeWindow(1); const tgt = fakeWindow(2);
     registry.assignSession('s1', 1);
     pending.claim(2); // window 2 has mounted
-    call(IPC.SESSION_DRAG_ADOPT, { sessionId: 's1' }, 2);
+    await call(IPC.SESSION_DRAG_ADOPT, { sessionId: 's1' }, 2);
     expect(registry.getOwner('s1')).toBe(2);
     expect(lost(src)).toHaveLength(1);
     expect(acquired(tgt)).toEqual([{ channel: IPC.SESSION_OWNERSHIP_ACQUIRED, payload: expect.objectContaining({ sessionId: 's1', freshWindow: false }) }]);
     expect(src.closed).toBe(true); // emptied, and a peer exists
   });
 
-  it('ignores a session nobody owns (a forged message cannot create ownership)', () => {
+  it('ignores a session nobody owns (a forged message cannot create ownership)', async () => {
     fakeWindow(1); fakeWindow(2);
-    call(IPC.SESSION_DRAG_ADOPT, { sessionId: 's1' }, 2);
+    await call(IPC.SESSION_DRAG_ADOPT, { sessionId: 's1' }, 2);
     expect(registry.getOwner('s1')).toBeUndefined();
   });
 
-  it('ignores a window adopting what it already owns', () => {
+  it('ignores a window adopting what it already owns', async () => {
     const w = fakeWindow(1);
     registry.assignSession('s1', 1);
-    call(IPC.SESSION_DRAG_ADOPT, { sessionId: 's1' }, 1);
+    await call(IPC.SESSION_DRAG_ADOPT, { sessionId: 's1' }, 1);
     expect(registry.getOwner('s1')).toBe(1);
     expect(w.sent).toEqual([]);
   });
 
-  it('never trusts a source named in the payload: the source is whoever the registry says owns it', () => {
+  it('never trusts a source named in the payload: the source is whoever the registry says owns it', async () => {
     fakeWindow(1); fakeWindow(2); fakeWindow(3);
     registry.assignSession('s1', 1);
-    call(IPC.SESSION_DRAG_ADOPT, { sessionId: 's1', from: 3 }, 2);
+    await call(IPC.SESSION_DRAG_ADOPT, { sessionId: 's1', from: 3 }, 2);
     expect(registry.getOwner('s1')).toBe(2);
   });
 });
@@ -232,11 +297,23 @@ describe('drop-resolve: which window did the drop land on', () => {
 });
 
 describe('live tear-off: the new window follows the cursor until release', () => {
-  it('detach-live opens a click-through window, defers closing the source, and drag-ended finishes the job', () => {
+  // A release that beats the reply counts as a plain drop and opens a second window.
+  it('answers with the new window before the source has answered about its unsent message', () => {
+    const src = fakeWindow(1); fakeWindow(2);
+    src.js = () => new Promise(() => {});
+    registry.assignSession('s1', 1);
+    vi.useFakeTimers();
+    try {
+      expect(call(IPC.SESSION_DETACH_LIVE, { sessionId: 's1' }, 1)).toEqual({ windowId: created[0].win.id });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('detach-live opens a click-through window, defers closing the source, and drag-ended finishes the job', async () => {
     const src = fakeWindow(1); fakeWindow(2);
     registry.assignSession('s1', 1);
-    const { windowId } = call(IPC.SESSION_DETACH_LIVE, { sessionId: 's1', offsetX: 10, offsetY: 5 }, 1);
+    const { windowId } = await call(IPC.SESSION_DETACH_LIVE, { sessionId: 's1', offsetX: 10, offsetY: 5 }, 1);
     const fresh = created[0].win;
+    await vi.waitFor(() => expect(registry.getOwner('s1')).toBe(fresh.id));
     expect(windowId).toBe(fresh.id);
     expect(created[0].opts.inactive).toBe(true);
     expect(fresh.ignoreMouse).toEqual([true]);
@@ -252,20 +329,23 @@ describe('live tear-off: the new window follows the cursor until release', () =>
     expect(fresh.positions).toHaveLength(1);
   });
 
-  it('drag-dropped on another window hands the session over without a new window', () => {
+  it('drag-dropped on another window hands the session over without a new window', async () => {
     const src = fakeWindow(1); const tgt = fakeWindow(2);
     registry.assignSession('s1', 1);
     pending.claim(2);
-    call(IPC.SESSION_DRAG_DROPPED, { sessionId: 's1', targetWindowId: 2, insertIndex: 0 }, 1);
+    await call(IPC.SESSION_DRAG_DROPPED, { sessionId: 's1', targetWindowId: 2, insertIndex: 0 }, 1);
     expect(created).toHaveLength(0);
     expect(registry.getOwner('s1')).toBe(2);
     expect(acquired(tgt)).toHaveLength(1);
     expect(src.closed).toBe(true);
   });
 
-  it('focus-and-switch focuses the window and tells it to switch, only when both exist', () => {
+  it('focus-and-switch focuses the window and tells it to switch, only when both exist', async () => {
     const w = fakeWindow(1);
+    w.minimized = true;
     call(IPC.WINDOW_FOCUS_AND_SWITCH, { windowId: 1, sessionId: 's1' });
+    // focus() alone leaves a minimized window in the taskbar, so the pick would seem to do nothing.
+    expect(w.minimized).toBe(false);
     expect(w.focused).toBe(true);
     expect(acquired(w)[0].payload).toMatchObject({ sessionId: 's1', refocusOnly: true, freshWindow: false });
     const w2 = fakeWindow(2);
@@ -275,28 +355,28 @@ describe('live tear-off: the new window follows the cursor until release', () =>
 });
 
 describe('a move that cannot happen leaves no empty window (phone-started or stale chats)', () => {
-  it('moves a chat nobody owns (started from a phone) out to the new window', () => {
+  it('moves a chat nobody owns (started from a phone) out to the new window', async () => {
     const src = fakeWindow(1);
-    call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1' }, src.id);
+    await call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1' }, src.id);
     expect(created).toHaveLength(1);
     expect(created[0].win.closed).toBe(false);
     expect(registry.getOwner('s1')).toBe(created[0].win.id);
   });
 
-  it('closes the new window when the chat belongs to someone else', () => {
+  it('closes the new window when the chat belongs to someone else', async () => {
     const src = fakeWindow(1);
     const other = fakeWindow(2);
     registry.assignSession('s1', other.id);
-    call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1' }, src.id);
+    await call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1' }, src.id);
     expect(created[0].win.closed).toBe(true);
     expect(registry.getOwner('s1')).toBe(other.id);
   });
 
-  it('a double click does not leave a second empty window', () => {
+  it('a double click does not leave a second empty window', async () => {
     const src = fakeWindow(1);
     registry.assignSession('s1', src.id);
-    call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1' }, src.id);
-    call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1' }, src.id);
+    await call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1' }, src.id);
+    await call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1' }, src.id);
     expect(created[0].win.closed).toBe(false);
     expect(created[1].win.closed).toBe(true);
   });

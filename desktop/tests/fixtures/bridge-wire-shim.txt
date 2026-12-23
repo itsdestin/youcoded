@@ -30,6 +30,7 @@ android.openTailscale |  | {"opened":false} | {"opened":false} | {"opened":false
 android.removePairedDevice |  | "<undefined>" | "<undefined>" | "<undefined>"
 android.savePairedDevice |  | "<undefined>" | "<undefined>" | "<undefined>"
 android.scanQr |  | null | null | null
+android.shareFile |  | {"ok":false} | {"ok":false} | {"ok":false}
 android.sharedPaths |  | [] | [] | []
 android.tailscaleStatus |  | {"on":null} | {"on":null} | {"on":null}
 android.takeShared |  | null | null | null
@@ -177,6 +178,9 @@ automations.save#2 | automations:save {"job":{"sessionId":"s","id":"i","toEnd":t
 automations.setEnabled#0 | automations:set-enabled {} wait 30000 | = | = | reject unsupported
 automations.setEnabled#1 | automations:set-enabled {"id":"s0","enabled":"s1"} wait 30000 | = | = | reject unsupported
 automations.setEnabled#2 | automations:set-enabled {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"enabled":{"raw":true}} wait 30000 | = | = | reject unsupported
+automations.transcript#0 | automations:transcript {} wait 30000 | = | = | reject unsupported
+automations.transcript#1 | automations:transcript {"id":"s0","runId":"s1","before":"s2"} wait 30000 | = | = | reject unsupported
+automations.transcript#2 | automations:transcript {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"runId":{"raw":true},"before":3} wait 30000 | = | = | reject unsupported
 browser.ackFrame |  | "<undefined>" | "<undefined>" | "<undefined>"
 browser.answer#0 | browser:answer {} wait 30000 | = | = | reject unsupported
 browser.answer#1 | browser:answer {"sessionId":"s0","promptId":"s1","answer":"s2"} wait 30000 | = | = | reject unsupported
@@ -746,6 +750,9 @@ openrouter.status | openrouter:sign-in-status "<undefined>" wait 30000 | = | = |
 pageShare.add#0 | pageshare:add {} wait 30000 | = | = | reject unsupported
 pageShare.add#1 | pageshare:add {"0":"s","1":"2","inspectId":"s0","mode":"s1"} wait 30000 | = | = | reject unsupported
 pageShare.add#2 | pageshare:add {"inspectId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mode":{"raw":true}} wait 30000 | = | = | reject unsupported
+pageShare.answerNotes#0 | pageshare:answer-notes {} wait 30000 | = | = | reject unsupported
+pageShare.answerNotes#1 | pageshare:answer-notes {"pageId":"s0","allow":"s1","hash":"s2"} wait 30000 | = | = | reject unsupported
+pageShare.answerNotes#2 | pageshare:answer-notes {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"allow":{"raw":true},"hash":3} wait 30000 | = | = | reject unsupported
 pageShare.browse | pageshare:browse "<undefined>" wait 30000 | = | = | reject unsupported
 pageShare.chooseFile | pageshare:choose-file "<undefined>" wait 30000 | = | = | reject unsupported
 pageShare.discard#0 | pageshare:discard {} wait 30000 | = | = | reject unsupported
@@ -760,6 +767,9 @@ pageShare.keepChanges#2 | pageshare:keep-changes {"pageId":{"sessionId":"s","id"
 pageShare.listing#0 | pageshare:listing {} wait 30000 | = | = | reject unsupported
 pageShare.listing#1 | pageshare:listing {"pageId":"s0"} wait 30000 | = | = | reject unsupported
 pageShare.listing#2 | pageshare:listing {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+pageShare.notes#0 | pageshare:notes {} wait 30000 | = | = | reject unsupported
+pageShare.notes#1 | pageshare:notes {"pageId":"s0"} wait 30000 | = | = | reject unsupported
+pageShare.notes#2 | pageshare:notes {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 pageShare.onUpdateChanged |  | fn | fn | fn
 pageShare.packageBytes#0 | pageshare:package-bytes {} wait 30000 | = | = | reject unsupported
 pageShare.packageBytes#1 | pageshare:package-bytes {"prepId":"s0"} wait 30000 | = | = | reject unsupported
@@ -963,6 +973,9 @@ session.create#2 | session:create {"sessionId":"s","id":"i","toEnd":true,"raw":t
 session.destroy#0 | session:destroy {} wait 30000 | = | = | reject unsupported
 session.destroy#1 | session:destroy {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
 session.destroy#2 | session:destroy {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+session.exportDocument#0 | session:export-document "<undefined>" wait 120000 | = | = | reject unsupported
+session.exportDocument#1 | session:export-document "s0" wait 120000 | = | = | reject unsupported
+session.exportDocument#2 | session:export-document {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 120000 | = | = | reject unsupported
 session.forgetReopen#0 | session:forget-reopen {} wait 30000 | = | = | reject unsupported
 session.forgetReopen#1 | session:forget-reopen {"ids":"s0"} wait 30000 | = | = | reject unsupported
 session.forgetReopen#2 | session:forget-reopen {"ids":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
@@ -1294,6 +1307,9 @@ theme.writeFile#0 | theme:write-file {} wait 30000 | = | = | "<undefined>"
 theme.writeFile#1 | theme:write-file {"slug":"s0","content":"s1"} wait 30000 | = | = | "<undefined>"
 theme.writeFile#2 | theme:write-file {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"content":{"raw":true}} wait 30000 | = | = | "<undefined>"
 tts.ack |  | "<undefined>" | "<undefined>" | "<undefined>"
+tts.cancelDownload#0 | tts:download {"cancel":true} wait 30000 | = | = | reject unsupported
+tts.cancelDownload#1 | tts:download {"lang":"s0","cancel":true} wait 30000 | = | = | reject unsupported
+tts.cancelDownload#2 | tts:download {"lang":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"cancel":true} wait 30000 | = | = | reject unsupported
 tts.download#0 | tts:download {} wait 30000 | = | = | reject unsupported
 tts.download#1 | tts:download {"lang":"s0"} wait 30000 | = | = | reject unsupported
 tts.download#2 | tts:download {"lang":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
@@ -1323,6 +1339,8 @@ update.setAutoInstall#2 | update:set-auto-install {"enabled":{"sessionId":"s","i
 update.setBetaChannel#0 | update:set-beta-channel {} wait 30000 | = | = | reject unsupported
 update.setBetaChannel#1 | update:set-beta-channel {"enabled":"s0"} wait 30000 | = | = | reject unsupported
 update.setBetaChannel#2 | update:set-beta-channel {"enabled":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+usage.accounts | usage:accounts "<undefined>" wait 30000 | = | = | reject unsupported
+usage.history | usage:history "<undefined>" wait 30000 | = | = | reject unsupported
 voiceVocabulary.get |  | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop.
 voiceVocabulary.save |  | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop.
 wall.close#0 | wall:close {} wait 30000 | = | = | reject unsupported

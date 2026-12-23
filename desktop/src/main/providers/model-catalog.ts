@@ -40,6 +40,16 @@ function needsNetwork(providers: ProviderStatus[]): boolean {
     || (p.type === 'openai-compatible' && !!p.baseUrl && !isLocalEndpoint(p.baseUrl))));
 }
 
+/** False for a models.dev row every chat message would fail on: embeddings (which list 'text' out), and models
+ *  that take no text or answer with sound, pictures or video. Modalities not listed = kept. */
+function canChat(id: string, row: Record<string, any>): boolean {
+  if (id.includes('embed')) return false;
+  const { input, output } = isObj(row.modalities) ? row.modalities : {} as Record<string, unknown>;
+  if (Array.isArray(input) && !input.includes('text')) return false;
+  if (!Array.isArray(output)) return true;
+  return output.includes('text') && !output.some((m) => m === 'audio' || m === 'video' || m === 'image');
+}
+
 /** One OpenRouter-shaped row → CatalogModel, or null. Also reads a custom endpoint's /models.
  *  Exported so harness/eval/reasoning-live.ts reads a row exactly as the app does. */
 export function openrouterRow(row: unknown, providerId: string): CatalogModel | null {
@@ -219,7 +229,7 @@ export class ModelCatalog {
     if (!models) return [];
     const out: CatalogModel[] = [];
     for (const [id, row] of Object.entries(models)) {
-      if (!isObj(row)) continue;
+      if (!isObj(row) || !canChat(id, row)) continue;
       const m: CatalogModel = {
         id,
         providerId,
@@ -229,6 +239,8 @@ export class ModelCatalog {
       if (isObj(row.limit) && typeof row.limit.output === 'number' && row.limit.output > 0) m.maxOutputTokens = row.limit.output;
       if (typeof row.tool_call === 'boolean') m.supportsTools = row.tool_call;
       if (typeof row.reasoning === 'boolean') m.supportsReasoning = row.reasoning;
+      const input = isObj(row.modalities) ? row.modalities.input : undefined;
+      if (Array.isArray(input)) m.supportsVision = input.includes('image');
       const reasoning = factsFromModelsDev(row, kind, id);
       if (reasoning) m.reasoning = reasoning;
       // models.dev cost is already USD per 1M tokens.
@@ -352,6 +364,27 @@ export class ModelCatalog {
     return lists.flat();
   }
 
+  /** The loaded model lists, waiting only briefly for them: a usage screen must not sit behind two slow fetches. */
+  private async listsSoon(): Promise<CacheShape> {
+    // A saved copy of any age will do for naming and pricing past work.
+    this.memo ??= this.readCache();
+    if (this.memo) return this.memo;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<CacheShape>((r) => { timer = setTimeout(() => r(EMPTY_CACHE), 2000); });
+    try { return await Promise.race([this.ensureFresh().then((r) => r.shape), late]); }
+    finally { clearTimeout(timer); }
+  }
+
+  /** A model's name and pay-per-use price as its maker publishes it, whatever account actually ran it: how a
+   *  monthly plan's work gets its dollar estimate. Null when the model is not listed. */
+  async listPrice(vendor: DirectProviderType, modelId: string): Promise<{ label: string; pricing?: CatalogModel['pricing'] } | null> {
+    const rows = this.modelsdevModels((await this.listsSoon()).modelsdev, vendor, vendor, vendor);
+    // Transcripts carry dated and context-tagged ids (`claude-…-20250929`, `…[1m]`) the list may not.
+    const plain = modelId.replace(/\[.*\]$/, '');
+    const hit = [modelId, plain, plain.replace(/-\d{8}$/, '')].map((id) => rows.find((m) => m.id === id)).find(Boolean);
+    return hit ? { label: hit.label, ...(hit.pricing ? { pricing: hit.pricing } : {}) } : null;
+  }
+
   /** What Add provider can search: models.dev OpenAI-compatible providers with models, not on this
    *  computer, one per address. Offline with nothing cached → []. Never throws. */
   async services(): Promise<ServiceEntry[]> {
@@ -365,7 +398,7 @@ export class ModelCatalog {
       if (!normalizeEndpoint(entry.api) || isLocalEndpoint(entry.api)) continue;
       // Only the entry get() would match, else the picker would not show a listed service's models.
       if (this.modelsdevKeyForAddress(payload, entry.api) !== key) continue;
-      const models = isObj(entry.models) ? Object.entries(entry.models).filter(([, r]) => isObj(r)) as [string, Record<string, any>][] : [];
+      const models = isObj(entry.models) ? Object.entries(entry.models).filter(([id, r]) => isObj(r) && canChat(id, r)) as [string, Record<string, any>][] : [];
       if (models.length === 0) continue;
       const rows = models.map(([id, r]) => {
         const m: NonNullable<ServiceEntry['models']>[number] = { id, label: typeof r.name === 'string' && r.name ? r.name : id };

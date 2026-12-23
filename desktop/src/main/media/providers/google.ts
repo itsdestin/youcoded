@@ -38,7 +38,7 @@ export async function makePicture(req: PictureRequest): Promise<PictureResult> {
     if (failed === 429 && /rate.?limit|too many requests|requests per minute/i.test(msg)) {
       throw new MediaProviderError('busy', 'Google is busy right now.', detail);
     }
-    throw unknownError(failed, text, parsed, req.key);
+    throw unknownError('Google', failed, text, parsed, req.key);
   }
   if (!parsed || typeof parsed !== 'object') throw unreadable('Reply was not JSON', text, req.key);
 

@@ -4,24 +4,28 @@ import {
   CentralIndex, CentralIndexProject, INDEX_SCHEMA_VERSION,
 } from '../../shared/artifacts/types';
 import { mutateFileUnderLock } from './cas-write';
+import { isRecord, parseStoreText } from '../store-file';
 
 const INDEX_FILE = 'youcoded-projects-index.json';
 
 const MAX_RETRIES = 5;
 
-function parseIndex(raw: string | null): CentralIndex {
-  if (raw === null) return { $schema: INDEX_SCHEMA_VERSION, projects: [] };
-  return JSON.parse(raw) as CentralIndex;
+const isIndex = (v: unknown): boolean => isRecord(v) && Array.isArray(v.projects);
+
+// A damaged index is kept aside (the usual notice says so) and started fresh: it only lists projects, and rethrowing
+// would break Projects and file tracking on every later open.
+function parseIndex(path: string, raw: string | null): CentralIndex {
+  return parseStoreText<CentralIndex>(path, raw, isIndex) ?? { $schema: INDEX_SCHEMA_VERSION, projects: [] };
 }
 
 export async function readIndex(claudeDir: string): Promise<CentralIndex> {
   const path = join(claudeDir, INDEX_FILE);
   try {
     const raw = await fs.readFile(path, 'utf8');
-    return parseIndex(raw);
+    return parseIndex(path, raw);
   } catch (e: any) {
     if (e.code === 'ENOENT') {
-      return { $schema: INDEX_SCHEMA_VERSION, projects: [] };
+      return parseIndex(path, null);
     }
     throw e;
   }
@@ -35,7 +39,7 @@ async function mutateIndex(
   const path = join(claudeDir, INDEX_FILE);
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     const ok = await mutateFileUnderLock(path, (raw) => {
-      const idx = parseIndex(raw);
+      const idx = parseIndex(path, raw);
       mutate(idx);
       return JSON.stringify(idx, null, 2);
     });

@@ -41,13 +41,14 @@ describe('what each provider offers', () => {
 
   it('tests a direct key at that company\'s address, and remembers the last check for every checkable type', async () => {
     const seen: Array<{ url: string; headers?: unknown }> = [];
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => { seen.push({ url, headers: init?.headers }); return { ok: true, status: 200 }; }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => { seen.push({ url, headers: init?.headers }); return { ok: true, status: 200, json: async () => ({ data: [] }) }; }));
     const reg = await registry({ get: () => ({ verdict: 'verified', checkedAt: 1 }), recordCheck: () => {}, clear: () => {}, adoptOrClear: () => {} });
     const ids: Record<string, string> = {};
     for (const type of ['anthropic', 'openai', 'google', 'openai-compatible'] as const) {
       ids[type] = await reg.upsert({ type, label: type, baseUrl: type === 'openai-compatible' ? 'https://x.example/v1' : undefined, enabled: true });
       await reg.setKey(ids[type], 'k 1');
-      expect(await reg.testConnection(ids[type])).toEqual({ ok: true, message: 'Connected.', verdict: 'verified' });
+      // A custom address also reports how many models answered, so setup can say when there are none.
+      expect(await reg.testConnection(ids[type])).toEqual({ ok: true, message: 'Connected.', verdict: 'verified', ...(type === 'openai-compatible' ? { models: 0 } : {}) });
     }
     expect(seen).toEqual([
       { url: 'https://api.anthropic.com/v1/models', headers: { 'x-api-key': 'k 1', 'anthropic-version': '2023-06-01' } },

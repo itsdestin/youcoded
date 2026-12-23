@@ -305,7 +305,7 @@ class PagesService {
     for (const p of pages) {
       now.add(p.id);
       // Manifest only: approval state changes are closed for separately, per connection.
-      const manifest = (p.connections ?? []).map(({ approved: _a, savedKey: _k, ...rest }) => rest);
+      const manifest = (p.connections ?? []).map(({ approved: _a, savedKey: _k, cannotRun: _c, ...rest }) => rest);
       const sig = `${p.htmlStamp}|${JSON.stringify(manifest)}`;
       const before = this.seenSignature.get(p.id);
       this.seenSignature.set(p.id, sig);

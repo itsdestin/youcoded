@@ -16,6 +16,7 @@ const PLAN_READ_TOOLS = new Set([
   'Read', 'Glob', 'Grep', 'TodoWrite', 'WebFetch', 'WebSearch', 'Skill', 'ModelSearch', 'BashOutput',
   'SendUserFile', 'SendUserLink', 'NotifyUser', 'ReadFileComments',
   'BrowserSnapshot', 'BrowserScreenshot', 'BrowserWait', 'BrowserZoom',
+  'mcp__youcoded-pages__ListPages', 'mcp__youcoded-pages__ReadPageData',
 ]);
 
 /** Plan mode's refusal, or null when the call may be judged by the ordinary rules. It sits ABOVE
