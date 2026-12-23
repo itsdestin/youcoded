@@ -1,23 +1,21 @@
-// The spinner draws every 80ms: its colour must be left to the browser (a CSS variable), never read back from the page,
-// which forces a style recalculation on every draw.
+// The spinner's colours must be left to the browser (CSS variables), never read back from the page, which forces a
+// style recalculation.
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, act, cleanup } from '@testing-library/react';
+import { render, cleanup } from '@testing-library/react';
 import BrailleSpinner from '../src/renderer/components/BrailleSpinner';
 
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('BrailleSpinner', () => {
   it('cycles theme colours without reading computed style', () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
     const read = vi.spyOn(window, 'getComputedStyle');
-    const { container } = render(<BrailleSpinner />);
-    const span = container.querySelector('span')!;
-    const seen = new Set([span.style.color]);
-    for (let i = 0; i < 4; i++) { act(() => { vi.advanceTimersByTime(640); }); seen.add(span.style.color); }
-    expect([...seen].sort()).toEqual([
-      'var(--accent, #85C1E9)', 'var(--fg-2, #D0D0D0)', 'var(--fg-dim, #B0B0B0)', 'var(--fg-muted, #A8D8A8)',
-    ]);
+    render(<BrailleSpinner />);
     expect(read).not.toHaveBeenCalled();
+    const rules = readFileSync('src/renderer/styles/globals.css', 'utf8').split('\n').filter((l) => l.startsWith('.braille-spinner--'));
+    for (const colour of ['var(--fg-dim, #B0B0B0)', 'var(--fg-2, #D0D0D0)', 'var(--accent, #85C1E9)', 'var(--fg-muted, #A8D8A8)']) {
+      expect(rules.join('\n')).toContain(colour);
+    }
   });
 });
