@@ -165,6 +165,14 @@ export function useEscClose(
 }
 
 /**
+ * Escape for a text field, while it has focus or is open. The provider takes Escape before any
+ * field sees it, so a field that does not register here closes the screen around it instead.
+ */
+export function useEscInField(active: boolean, onEscape: () => void): void {
+  useEscClose(active, onEscape, { notPopup: true });
+}
+
+/**
 * A stable `() => boolean`: is a popup open? Window-level key listeners on the chat (question
 * cards, message box) ask it, so Enter meant for a popup never answers a card or sends a
 * draft. A panel beside the chat does not count. Read at key time, never subscribed.

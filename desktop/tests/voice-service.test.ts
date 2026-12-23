@@ -450,6 +450,45 @@ describe('voice-service: exactly one ending per start', () => {
     expect((ends[0] as { message: string }).message).toContain('did not return your words');
   });
 
+  it('7f. each pass of a long finish gets the words clock afresh', async () => {
+    const h = harness();
+    await h.service.start(1);
+    h.worker.say({ type: 'ready' });
+    h.service.stop();
+    for (let i = 0; i < 10; i++) { // 30 s in all, past one words clock
+      h.worker.say({ type: 'pass-begin', segmentSeconds: 15 });
+      vi.advanceTimersByTime(3_000);
+      h.worker.say({ type: 'pass-end', segmentSeconds: 15, ms: 3_000 });
+    }
+    expect(h.endings()).toEqual([]);
+    h.worker.say({ type: 'final', text: 'all of it' });
+    expect(h.endings()).toEqual([{ type: 'final', text: 'all of it' }]);
+  });
+
+  it('7g. a load failure on damaged files sends the download card back', async () => {
+    const h = harness();
+    const assets = (h.service as any).deps.assets;
+    const removeIfDamaged = vi.fn(async () => { assets.installed = () => null; return true; });
+    assets.removeIfDamaged = removeIfDamaged;
+    await h.service.start(1);
+    h.worker.say({ type: 'error', stage: 'load', message: 'bad model' });
+    await vi.waitFor(() => expect(h.events.some((e: any) => e.event.type === 'readiness' && e.event.readiness.state === 'needs-download')).toBe(true));
+    expect(removeIfDamaged).toHaveBeenCalledTimes(1);
+  });
+
+  it('7h. Cancel stops the download and puts the download card back, without an error', async () => {
+    const h = harness({ installed: false });
+    const assets = (h.service as any).deps.assets;
+    let report!: (p: any) => void;
+    assets.install = vi.fn((on: any, signal: AbortSignal) => new Promise((_res, rej) => { report = on; signal.addEventListener('abort', () => rej(signal.reason)); }));
+    const running = h.service.download(1);
+    report({ phase: 'downloading', receivedBytes: 1, totalBytes: 10, percent: 10 });
+    h.service.cancelDownload();
+    await expect(running).resolves.toBeUndefined();
+    report({ phase: 'downloading', receivedBytes: 2, totalBytes: 10, percent: 20 }); // a late slice must not bring the bar back
+    expect(h.service.status().state).toBe('needs-download');
+  });
+
   it('8. a second window is refused, with a reason a person can act on', async () => {
     const h = harness();
     await h.service.start(1);

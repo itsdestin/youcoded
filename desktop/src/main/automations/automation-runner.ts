@@ -53,12 +53,15 @@ export async function confirmStartOver(run: EngineRun): Promise<void> {
   if (!a.allow) throw new RunStopped('Stopped: YouCoded was closed before it finished.');
 }
 
+/** How the message below begins; "Open conversation" knows the app wrote it by this. */
+export const RESUME_NOTE_START = 'This run was cut off when YouCoded was closed';
+
 /** What a picked-up run is told. WHY here and not in an engine: both engines (the app's own models and Claude
  *  Code) must word the half-done-step question identically, so it lives once beside confirmStartOver.
  *  What a picked-up run is told. The half-done step asks the person first (Destin, 2026-11-14: "okay to
  *  ask"): an email may already have been sent, a file already moved. */
 export async function resumeMessage(run: EngineRun, cutOff: { action: string; detail?: string }[]): Promise<string> {
-  const lines = ['This run was cut off when YouCoded was closed and is now continuing. Carry on from where you stopped. Do not repeat steps that already finished.'];
+  const lines = [`${RESUME_NOTE_START} and is now continuing. Carry on from where you stopped. Do not repeat steps that already finished.`];
   for (const step of cutOff) {
     const what = step.detail ? `${step.action}: ${step.detail}` : step.action;
     const a = await run.ask({ action: 'Run a step again that may have already run', detail: what });
@@ -400,6 +403,8 @@ export class AutomationRunner {
         runsToday: counts.runsToday,
         usage: { dollars: counts.dollars, tokens: counts.tokens },
         ...(runs[0] ? { lastRun: this.wordRun(runs[0], now) } : {}),
+        // WHY not read off lastRun: a "Skipped: still going" line becomes the newest one while the run goes on.
+        ...(this.isRunning(job.id) ? { going: true } : {}),
         ...(job.enabled && job.start.kind === 'schedule' ? { next: wordWhen(nextDue(job.start, now), now) } : {}),
         ...(w && waitingRun ? {
           waiting: {

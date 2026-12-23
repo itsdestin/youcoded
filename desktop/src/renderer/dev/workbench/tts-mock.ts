@@ -62,6 +62,7 @@ export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ rea
         if (story() === 'downloading') { setTimeout(() => handlers.forEach((h) => h({ type: 'readiness', lang: 'en', state: { state: 'downloading', percent: 42 } })), 0); return new Promise(() => {}); }
         return Promise.resolve({ ok: true });
       },
+      cancelDownload: async () => ({ ok: true }),
       speak: async () => ({ ok: true as const, via: 'builtin' as const }),
       stop: async () => ({ ok: true as const }),
       ack: () => {},

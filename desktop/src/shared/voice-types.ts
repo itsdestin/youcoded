@@ -49,6 +49,8 @@ export interface VoiceBridge {
   status: () => Promise<VoiceReadiness>;
   /** Fetch the speech model; progress arrives as `readiness` events. */
   download: () => Promise<void>;
+  /** Stop a running download; what arrived is kept. */
+  cancelDownload: () => Promise<void>;
   start: () => Promise<void>;
   /** Close the mic and deliver `final`. */
   stop: () => Promise<void>;

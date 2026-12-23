@@ -5,6 +5,8 @@ import { ReadAloudHost } from '../src/renderer/components/read-aloud/ReadAloudHo
 import UserMessage from '../src/renderer/components/UserMessage';
 import { buildContextMenu } from '../src/renderer/components/context-menu/build-menu';
 import { readAloud } from '../src/renderer/components/read-aloud/instance';
+import { FilepathToken } from '../src/renderer/components/FilepathToken';
+import { speakableFromElement } from '../src/renderer/components/read-aloud/speakable';
 import { useIsReading } from '../src/renderer/components/read-aloud/ReadAloudChip';
 
 beforeEach(() => {
@@ -50,6 +52,36 @@ describe('the card for a message in another language', () => {
     await act(async () => { screen.getByRole('button', { name: 'Use Bella' }).click(); });
     expect(readAloud().get().phase).toBe('reading');
     await act(async () => { await readAloud().stop(); });
+  });
+});
+
+describe('a cloud voice that needs something fixed', () => {
+  it('offers Cloud providers beside Try again, and opens them', async () => {
+    (window as any).claude.tts.status = async () => ({ settings: { mode: 'cloud' }, basic: { state: 'ready' }, defaultTier: 'basic', cloud: { ready: false, reason: 'No cloud voice is connected.' }, makers: [] });
+    const opened = vi.fn(); window.addEventListener('youcoded:open-model-providers', opened);
+    render(<ReadAloudHost sessionId="s1" visible />);
+    await act(async () => { await readAloud().start('k1', 'Hello there.', 's1', { mode: 'cloud' }); });
+    await act(async () => { screen.getByRole('button', { name: 'Open Cloud providers' }).click(); });
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(readAloud().get().phase).toBe('idle');
+    window.removeEventListener('youcoded:open-model-providers', opened);
+  });
+  it('offers the billing page when the account is out of credit', async () => {
+    const openExternal = vi.fn(async () => {}); (window as any).claude.shell = { openExternal };
+    (window as any).claude.tts.status = async () => ({ settings: { mode: 'cloud' }, basic: { state: 'ready' }, defaultTier: 'basic', cloud: { ready: true }, makers: [] });
+    (window as any).claude.tts.speak = async () => ({ ok: false, kind: 'failed', error: 'OpenRouter is out of credit.', help: { billingUrl: 'https://openrouter.ai/settings/credits' } });
+    render(<ReadAloudHost sessionId="s1" visible />);
+    await act(async () => { await readAloud().start('k1', 'Hello there.', 's1', { mode: 'cloud' }); });
+    await act(async () => { (await screen.findByRole('button', { name: 'Open billing page' })).click(); });
+    expect(openExternal).toHaveBeenCalledWith('https://openrouter.ai/settings/credits');
+    await act(async () => { readAloud().dismissFailure(); });
+  });
+});
+
+describe('what is read out of a sentence that names a file', () => {
+  it('says the file name where its chip is drawn, and still skips other buttons', () => {
+    const { container } = render(<p>I saved the report to <FilepathToken path="docs/budget.pdf" sessionId="s1" />, with <FilepathToken path="docs/notes.md" sessionId="s1" variant="inline" label="my notes" />.<button>Copy</button><button data-file-path="/p/sent.pdf">sent.pdf Open</button></p>);
+    expect(speakableFromElement(container).trim()).toBe('I saved the report to budget.pdf, with my notes.');
   });
 });
 
