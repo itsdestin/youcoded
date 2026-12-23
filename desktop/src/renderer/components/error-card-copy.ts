@@ -73,7 +73,8 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
       const line = code === 'local-unreachable' ? `${localDown(providerType)}.`
         : code === 'overloaded' ? `${who} is overloaded right now.`
         : code === 'rate-limited' ? `${who} is limiting how fast requests can be sent right now.`
-        : code === 'network' ? `Couldn't reach ${whoMid}. Check your internet connection.`
+        // No "check your internet": the app just did, and an offline computer gets its own card.
+        : code === 'network' ? `Couldn't reach ${whoMid}.`
         : code === 'provider-timeout' || code === 'upstream-error' ? `${who} didn't finish answering.`
         : code === 'garbled-response' ? `${who} sent back a reply the app couldn't read.`
         : `${who} had a problem on its side.`;

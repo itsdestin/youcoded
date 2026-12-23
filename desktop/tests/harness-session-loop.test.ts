@@ -4150,6 +4150,17 @@ describe('HarnessSession sorts a provider failure before deciding to retry', () 
     }
   });
 
+  it('a connection that drops during the retries ends as no-internet, not as the provider being unreachable', async () => {
+    const prompts: any[] = [];
+    let online = true;
+    const session = new HarnessSession(makeOpts({ tools: [], decide: async () => ALLOW, retryDelays: [1, 1], checkInternet: async () => { const was = online; online = false; return was; } }),
+      async () => failing(prompts, [networkDown(), networkDown(), networkDown()]) as any);
+    const events = collect(session);
+    await session.send('hi');
+    expect(prompts).toHaveLength(3);
+    expect((events.find(e => e.type === 'session-error') as any)?.data).toMatchObject({ errorCode: 'no-internet' });
+  });
+
   it('a network failure while online keeps today\'s retry ladder and the turn completes', async () => {
     const prompts: any[] = [];
     const session = new HarnessSession(makeOpts({ tools: [], decide: async () => ALLOW, retryDelays: [1, 1, 1], checkInternet: async () => true }),

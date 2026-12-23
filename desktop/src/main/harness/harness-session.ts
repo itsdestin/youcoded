@@ -2387,15 +2387,16 @@ export class HarnessSession extends EventEmitter {
         // A refused thinking level: learn the accepted ones and re-run once.
         if (!this.abort?.signal.aborted && this.reasoningPolicy.noteRejection(err)) { retractAttempt?.(); continue; }
         const waitMs = this.abort?.signal.aborted ? null : retryWaitMs(err, attempt, this.retryDelays);
-        if (waitMs === null) throw err;
-        if (lastChance) throw err;
-        if (spent && !this.opts.free && attemptWasCostly(costForUsage({ ...spent, cacheReadTokens: 0, cacheCreationTokens: 0 }, this.opts.pricing))) lastChance = true;
-        // On a first network failure, ask whether the computer is offline before the retry ladder (not for local
-        // servers).
-        if (attempt === 0 && classifyFailure(err, this.profile.providerType).code === 'network'
+        const givingUp = waitMs === null || lastChance;
+        // On the first network failure, and again when giving up (the connection may have dropped since), ask whether
+        // the computer is offline: the card may not blame a provider for that, nor the connection for a provider (not
+        // for local servers).
+        if ((attempt === 0 || givingUp) && !this.abort?.signal.aborted && classifyFailure(err, this.profile.providerType).code === 'network'
           && !(await (this.opts.checkInternet ?? realCheckInternet)().catch(() => true))) {
           throw new NoInternetError(err);
         }
+        if (waitMs === null || lastChance) throw err;
+        if (spent && !this.opts.free && attemptWasCostly(costForUsage({ ...spent, cacheReadTokens: 0, cacheCreationTokens: 0 }, this.opts.pricing))) lastChance = true;
         // Erase the failed attempt first.
         retractAttempt?.();
         if (!this.opts.isSpecialistChild && waitMs >= 1000) this.emitEvent('assistant-thinking', { stallWarning: { retryInMs: waitMs, willRetry: true, reason: classifyFailure(err, this.profile.providerType).code } });
