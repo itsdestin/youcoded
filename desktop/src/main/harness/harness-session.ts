@@ -471,7 +471,6 @@ export class HarnessSession extends EventEmitter {
   private lastAttempt: AttemptId | undefined;
 
   private readRegistry = new Map<string, string>();  // canonical path → content fingerprint at last Read (tools/file-fingerprint.ts)
-  /** What Read served. Clear wherever history is cut or replaced, or Read vouches for text the model no longer sees. */
   /** Ids of the calls this chat has shown; compaction can drop them from the history. */
   private usedCallIds = new Set<string>();
   private takenCallIds(): Set<string> {
@@ -481,6 +480,7 @@ export class HarnessSession extends EventEmitter {
     }
     return taken;
   }
+  /** What Read served. Clear wherever history is cut or replaced, or Read vouches for text the model no longer sees. */
   private servedReads = new Map<string, ServedRead>();
   /** Cleared wherever servedReads is. */
   private servedSkills = new Set<string>();
