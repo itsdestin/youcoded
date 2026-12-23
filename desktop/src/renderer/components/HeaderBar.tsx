@@ -537,7 +537,7 @@ export default React.memo(function HeaderBar({
               gamePanelOpen
                 ? 'bg-accent text-on-accent'
                 : challengePending && !gamePanelOpen
-                  ? 'text-amber-700'
+                  ? 'text-warning-fg'
                   : ON_INSET_CONTROL
             }`}
             // steps(8): a smooth infinite animation costs real CPU on high-refresh panels (see

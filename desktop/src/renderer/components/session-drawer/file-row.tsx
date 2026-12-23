@@ -93,8 +93,8 @@ function versionsInSession(artifact: ArtifactRecord, sessionId: string): Version
 
 // Session-scoped status word: deleted (unchanged short-circuit), viewed (this
 // session's versions are all 'read'), delivered (this session's versions are
-// all 'read'/'delivered' with at least one 'delivered'), edited (>1 modifying
-// version THIS session), created (exactly one). Falls back to the
+// all 'read'/'delivered' with at least one 'delivered'), created (one modifying
+// version THIS session, and it was a write), otherwise edited. Falls back to the
 // record-global count only if this session somehow has zero version events
 // for the artifact — that shouldn't happen (the artifact wouldn't be in this
 // session's list at all), but an empty label would be worse than the old
@@ -107,7 +107,8 @@ export function statusInfo(artifact: ArtifactRecord, isDeleted: boolean, session
   const modifying = versions.filter((v) => v.type !== 'read' && v.type !== 'delivered').length;
   if (modifying === 0) return versions.some((v) => v.type === 'delivered') ? 'delivered' : 'viewed';
   if (modifying > 1) return 'edited';
-  return 'created';
+  // By the kind of the one change, not the count: one edit of a file already there is not "created".
+  return versions.some((v) => v.type === 'create') ? 'created' : 'edited';
 }
 
 // Session-scoped row timestamp: the latest version THIS session logged for

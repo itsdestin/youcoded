@@ -14,7 +14,7 @@ export function isAgyHelperAsk(tool: ToolCallState): boolean {
 
 const BOX_LINES = 9;
 
-function Whole({ text, what }: { text: string; what: string }) {
+export function Whole({ text, what }: { text: string; what: string }) {
   const box = useRef<HTMLPreElement>(null);
   const [overflows, setOverflows] = useState(false);
   // Measured, since fit depends on width; before paint so buttons do not move.

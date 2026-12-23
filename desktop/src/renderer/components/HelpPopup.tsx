@@ -101,7 +101,8 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               icon={<BugIcon />}
               title="Report a bug or request a feature"
               description="Send it to the YouCoded team"
-              onClick={() => { onOpenBug(); onClose(); }}
+              // Stays open: the popup stacks above and closing it comes back here (card #142).
+              onClick={onOpenBug}
             />
             <SettingRow
               icon={<ClipboardListIcon />}
@@ -127,7 +128,7 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               icon={<CodeBracketsIcon />}
               title="Contribute to YouCoded"
               description="Start with a conversation, not code"
-              onClick={() => { onOpenContribute(); onClose(); }}
+              onClick={onOpenContribute}
             />
           </div>
         </section>}

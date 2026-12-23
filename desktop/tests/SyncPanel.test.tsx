@@ -434,6 +434,14 @@ describe('Backup & sync — a partial status must not crash the app', () => {
     expect(await screen.findByText('All synced')).toBeInTheDocument();
   });
 
+  it('a device list that cannot be read is not counted as "0 Devices"', async () => {
+    installClaudeMock([]);
+    (window as any).claude.syncSpaces.listDevices.mockRejectedValue(new Error('timed out'));
+    await renderOpen();
+    expect(await screen.findByText("Couldn\u2019t load your devices.")).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Devices/ }).textContent).toBe('Devices');
+  });
+
   it('names the files a conflict was saved in', async () => {
     installClaudeMock([]);
     (window as any).claude.session.browse.mockResolvedValue([{ sessionId: 'abc', name: 'Trip plan', lastModified: 1 }]);
