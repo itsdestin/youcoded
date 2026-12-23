@@ -41,7 +41,8 @@ import {
 } from './accepted-history-capture';
 import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf, InjectedMeta, FloorStop } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
-import { CANCELED_TOOL_TEXT } from '../../shared/tool-result-words';
+import { CallIds, withCallIds } from './unique-call-ids';
+import { CANCELED_TOOL_TEXT, noSuchToolText } from '../../shared/tool-result-words';
 import type { HarnessManifest } from '../../shared/harness-manifest';
 import type { PermissionDecision, PermissionRule } from '../../shared/permission-types';
 import { adminRuleFor } from '../../shared/admin-approval';
@@ -471,6 +472,15 @@ export class HarnessSession extends EventEmitter {
 
   private readRegistry = new Map<string, string>();  // canonical path → content fingerprint at last Read (tools/file-fingerprint.ts)
   /** What Read served. Clear wherever history is cut or replaced, or Read vouches for text the model no longer sees. */
+  /** Ids of the calls this chat has shown; compaction can drop them from the history. */
+  private usedCallIds = new Set<string>();
+  private takenCallIds(): Set<string> {
+    const taken = new Set(this.usedCallIds);
+    for (const m of this.history) {
+      if (m.role === 'assistant' && Array.isArray(m.content)) for (const p of m.content) if (p.type === 'tool-call') taken.add(p.toolCallId);
+    }
+    return taken;
+  }
   private servedReads = new Map<string, ServedRead>();
   /** Cleared wherever servedReads is. */
   private servedSkills = new Set<string>();
@@ -1761,6 +1771,7 @@ export class HarnessSession extends EventEmitter {
 
         for (const call of step.toolCalls) {
           // Lets the store cite the transcript instead of copying.
+          this.usedCallIds.add(call.toolCallId);
           const uuid = this.emitEvent('tool-use', { toolUseId: call.toolCallId, toolName: call.toolName, toolInput: call.input });
           this.capture.recordEvent(uuid);
           if (assistantOriginIndex >= 0) this.modelHistory.addOrigin(assistantOriginIndex, uuid);
@@ -2085,7 +2096,9 @@ export class HarnessSession extends EventEmitter {
     }
     const result = ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages) });  // WHY: base64 once per image, not per step in the SDK; streamArgs.messages stays Buffers for the anchor/token checks
 
+    const callIds = new CallIds(this.takenCallIds());
     const read = await this.stream.read(result, {
+      callIds,
       messages: streamArgs.messages as ModelMessage[], systemText: this.systemText,
       abortSignal: this.abort!.signal, isFirstAttempt, signed: !!chatGptBinding,
       reportPartial, registerRetraction,
@@ -2123,7 +2136,8 @@ export class HarnessSession extends EventEmitter {
     if (!chatGptBinding && acceptanceBinding === dispatchBinding) {
       try { rawResponseMessages = (await result.response).messages as ModelMessage[]; } catch { /* benign: a failed read only means this step keeps no thinking; the step itself already succeeded */ }
     }
-    const responseMessages = openAIContinuationMessages(sdkResponseMessages, reasoningTokens);
+    const responseMessages = withCallIds(openAIContinuationMessages(sdkResponseMessages, reasoningTokens), callIds.pairs);
+    rawResponseMessages = withCallIds(rawResponseMessages, callIds.pairs);
     // Keep the SDK's metadata on calls and results, so Responses can rebuild the group.
     const responseParts = responseMessages.flatMap(message => Array.isArray(message.content) ? message.content as any[] : []);
     for (const call of toolCalls) {
@@ -2245,7 +2259,10 @@ export class HarnessSession extends EventEmitter {
    *  question which returns EndTurnResult — both let the loop unwind. */
   private async runOneTool(call: ToolCall, recentCalls: string[]): Promise<ToolResultPayload | 'interrupted' | EndTurnResult> {
     const tool = this.toolByName.get(call.toolName);
-    if (!tool) return { text: `Unknown tool ${call.toolName}. Available: ${[...this.toolByName.keys()].join(', ')}.`, isError: true };
+    if (!tool) {
+      const off = !!this.opts.blockedTools?.has(call.toolName) || (!!this.opts.noConnectedServices && call.toolName.startsWith('mcp__'));
+      return { text: noSuchToolText(call.toolName, off, this.toolByName.keys()), isError: true };
+    }
 
     // 1. Validate (zod) — invalid args are a RESULT the model repairs from, not
     //    a crash, and precede permissions (never ask about garbage).
