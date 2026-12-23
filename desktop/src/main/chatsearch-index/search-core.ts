@@ -13,7 +13,10 @@ const ANCHOR_MAX = 60;
 const MAX_HITS = 500;
 
 interface Best { rank: number; whole: boolean; ts: string; text: string }
-interface Conversation { provider: ChatsearchProvider; found: Set<string>; whole: Set<string>; best: Best }
+/** Which words were found (and found whole), and the message to show for them. */
+interface Tally { found: Set<string>; whole: Set<string>; best: Best }
+/** `own`: the person's messages alone. `all`: with the assistant's replies too. */
+interface Conversation { provider: ChatsearchProvider; own?: Tally; all?: Tally }
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 
@@ -49,7 +52,7 @@ export function createContentMatcher(query: string) {
 
   return {
     terms,
-    add(provider: ChatsearchProvider, turn: IndexTurn): void {
+    add(provider: ChatsearchProvider, turn: IndexTurn, reply = false): void {
       const line = oneLine(turn.text);
       const hits = terms.map((t) => ({ t, m: findWord(line, t) })).filter((h) => h.m);
       if (!hits.length) return;
@@ -58,32 +61,39 @@ export function createContentMatcher(query: string) {
       // Higher is better: the phrase, then how many of the words this one message holds.
       const rank = findWord(line, phrase) ? terms.length + 1 : found.length;
       const best: Best = { rank, whole: whole.length === found.length, ts: turn.ts, text: turn.text };
-      const existing = conversations.get(turn.conversationId);
-      if (!existing) {
-        conversations.set(turn.conversationId, { provider, found: new Set(found), whole: new Set(whole), best });
-        return;
-      }
-      for (const t of found) existing.found.add(t);
-      for (const t of whole) existing.whole.add(t);
-      // Then whole words; ties go to the newest message: it is the one closest to where the preview opens.
-      const b = existing.best;
-      const better = best.rank - b.rank || Number(best.whole) - Number(b.whole);
-      if (better > 0 || (better === 0 && turn.ts >= b.ts)) existing.best = best;
+      const count = (tally: Tally | undefined): Tally => {
+        if (!tally) return { found: new Set(found), whole: new Set(whole), best };
+        for (const t of found) tally.found.add(t);
+        for (const t of whole) tally.whole.add(t);
+        // Then whole words; ties go to the newest message: it is the one closest to where the preview opens.
+        const b = tally.best;
+        const better = best.rank - b.rank || Number(best.whole) - Number(b.whole);
+        if (better > 0 || (better === 0 && turn.ts >= b.ts)) tally.best = best;
+        return tally;
+      };
+      let conversation = conversations.get(turn.conversationId);
+      if (!conversation) conversations.set(turn.conversationId, conversation = { provider });
+      conversation.all = count(conversation.all);
+      if (!reply) conversation.own = count(conversation.own);
     },
     results(): ContentHit[] {
       return [...conversations]
-        .filter(([, c]) => c.found.size === terms.length)
+        .filter(([, c]) => c.all!.found.size === terms.length)
         .map(([id, c]) => {
-          const tier: ContentHit['tier'] = c.best.rank > terms.length ? 0 : c.best.rank === terms.length ? 1 : 2;
-          return { id, c, tier, partial: c.whole.size < terms.length };
+          // A chat answers from the person's own words when they hold every searched word.
+          const reply = c.own?.found.size !== terms.length;
+          const tally = reply ? c.all! : c.own!;
+          const tier: ContentHit['tier'] = tally.best.rank > terms.length ? 0 : tally.best.rank === terms.length ? 1 : 2;
+          return { id, provider: c.provider, tally, tier, reply, partial: tally.whole.size < terms.length };
         })
-        // Whole words first, then the tier.
-        .sort((a, b) => Number(a.partial) - Number(b.partial) || a.tier - b.tier || b.c.best.ts.localeCompare(a.c.best.ts))
+        // The person's own words first, then whole words, then the tier.
+        .sort((a, b) => Number(a.reply) - Number(b.reply) || Number(a.partial) - Number(b.partial)
+          || a.tier - b.tier || b.tally.best.ts.localeCompare(a.tally.best.ts))
         .slice(0, MAX_HITS)
-        .map(({ id, c, tier, partial }) => ({
-          id, provider: c.provider, tier, ...(partial ? { partial } : {}),
-          snippet: snippetOf(c.best.text, phrase, terms),
-          anchor: anchorOf(c.best.text, terms),
+        .map(({ id, provider, tally, tier, reply, partial }) => ({
+          id, provider, tier, ...(partial ? { partial } : {}), ...(reply ? { reply } : {}),
+          snippet: snippetOf(tally.best.text, phrase, terms),
+          anchor: anchorOf(tally.best.text, terms),
         }));
     },
   };

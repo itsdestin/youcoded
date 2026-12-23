@@ -8,6 +8,8 @@ export interface ContentHit {
   tier: 0 | 1 | 2;
   /** Some word was only found as the start of a longer one: listed after the whole-word matches. */
   partial?: boolean;
+  /** The words were only found with the assistant's replies counted: listed after what the person said. */
+  reply?: boolean;
   /** One line of the message around the match. */
   snippet: string;
   /** A literal piece of that message, so the preview can find it again. */

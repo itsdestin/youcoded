@@ -71,9 +71,9 @@ export function splitSearchResults<T extends PastSessionLike>(
   sortDir: 'asc' | 'desc',
   search: string,
   tagLabelById: Record<string, string>,
-  contentHits: ReadonlyMap<string, { tier: number; partial?: boolean }>,
+  contentHits: ReadonlyMap<string, { tier: number; partial?: boolean; reply?: boolean }>,
 ): { details: T[]; inside: T[] } {
-  const rank = (id: string) => { const hit = contentHits.get(id); return hit ? hit.tier + (hit.partial ? 10 : 0) : 99; };
+  const rank = (id: string) => { const hit = contentHits.get(id); return hit ? hit.tier + (hit.partial ? 10 : 0) + (hit.reply ? 100 : 0) : 999; };
   const sorted = sortSessions(filtered, sortDir);
   const details = sorted.filter((s) => matchesDetails(s, search, tagLabelById));
   const inside = sorted
