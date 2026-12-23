@@ -1,4 +1,4 @@
-// Large files stay out of history as notes (files/large.ts). Step 1: the note and its safety rules; the file itself does not travel yet. The limit is tiny here.
+// Large files stay out of history as notes (files/large.ts): the note's safety rules. Nothing is fetched here (as on a phone), so a waiting device stays waiting. The limit is tiny.
 import { randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -8,7 +8,7 @@ import { takeBackFromMesh } from '../../../src/main/mesh/files/mesh-roots';
 import { FilesWorld, listFiles } from './world';
 
 const LIMIT = 4000;
-const world = async (): Promise<FilesWorld> => { const w = new FilesWorld(['A', 'B'], { extra: { largeFileBytes: LIMIT } }); await w.all(); w.write('A', 'seed.txt', 's\n'); await w.quiesce(); return w; };
+const world = async (): Promise<FilesWorld> => { const w = new FilesWorld(['A', 'B'], { autoLarge: false, extra: { largeFileBytes: LIMIT } }); await w.all(); w.write('A', 'seed.txt', 's\n'); await w.quiesce(); return w; };
 const file = (w: FilesWorld, n: string, rel: string): string => path.join(w.devs.get(n)!.root, rel);
 const bytes = (w: FilesWorld, n: string, rel: string): Buffer | null => { try { return fs.readFileSync(file(w, n, rel)); } catch { return null; } };
 const big = (): Buffer => randomBytes(20_000);
@@ -39,7 +39,7 @@ describe('a large file', () => {
   }, 900_000);
 
   it('a synced file that grows past the size limit stays on the other devices', async () => {
-    const w = new FilesWorld(['A', 'B'], { maxFileBytes: 100_000, extra: { largeFileBytes: LIMIT } }); await w.all();
+    const w = new FilesWorld(['A', 'B'], { autoLarge: false, maxFileBytes: 100_000, extra: { largeFileBytes: LIMIT } }); await w.all();
     const small = randomBytes(2000); fs.writeFileSync(file(w, 'A', 'v.mp4'), small); await round(w);
     expect(bytes(w, 'B', 'v.mp4')!.equals(small)).toBe(true);
     const grown = randomBytes(150_000); fs.writeFileSync(file(w, 'A', 'v.mp4'), grown); await round(w);
@@ -49,7 +49,7 @@ describe('a large file', () => {
   }, 900_000);
 
   it('a folder holding nothing but files still on their way is not "emptied"', async () => {
-    const w = new FilesWorld(['A', 'B'], { extra: { largeFileBytes: LIMIT } }); await w.all();
+    const w = new FilesWorld(['A', 'B'], { autoLarge: false, extra: { largeFileBytes: LIMIT } }); await w.all();
     fs.writeFileSync(file(w, 'A', 'v.mp4'), big()); await round(w);
     await expect(w.devs.get('B')!.project.pump()).resolves.toBeTruthy();
     expect(bytes(w, 'B', 'v.mp4')).toBeNull();

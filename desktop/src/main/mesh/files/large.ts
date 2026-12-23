@@ -25,13 +25,20 @@ export interface Seen { sha: string; size: number; mtimeMs: number; ino: number 
 const sameStat = (a: Seen, st: fs.Stats): boolean => a.size === st.size && a.mtimeMs === st.mtimeMs && a.ino === st.ino;
 
 /** Fingerprint a file, reading it in pieces (never whole in memory). Null when it changed while being read: it is looked at again later. */
-async function fingerprint(file: string): Promise<Seen | null> {
+export async function fingerprint(file: string): Promise<Seen | null> {
   const before = await fs.promises.lstat(file);
   if (!before.isFile()) return null;
   const h = createHash('sha256');
   await new Promise<void>((resolve, reject) => { fs.createReadStream(file, { highWaterMark: 1024 * 1024 }).on('data', (d) => h.update(d)).on('error', reject).on('end', resolve); });
   const seen = { sha: h.digest('hex'), size: before.size, mtimeMs: before.mtimeMs, ino: before.ino };
   return sameStat(seen, await fs.promises.lstat(file)) ? seen : null;
+}
+
+/** A large file being copied beside its name (another disk); never synced, so one left by a stop is harmless. */
+export const LARGE_TEMP = '.yc-large-';
+export async function syncFile(file: string): Promise<void> {
+  const fh = await fs.promises.open(file, 'r+');
+  try { await fh.sync(); } finally { await fh.close(); }
 }
 
 /** Which blobs of a history are notes. Remembered by blob id (a blob never changes). */
@@ -71,6 +78,9 @@ export interface LargeHost {
   root: string; git: CarrierGit; notes: Notes; limit: number;
   /** A path this device may not put into history at all (a secret, behind a shortcut, an odd name). */
   keptOut(rel: string): Promise<boolean>;
+  /** Where fingerprints are kept between starts, so a video is not read again at every start. */
+  seenFile: string;
+  save(file: string, bytes: Buffer): Promise<void>;
   /** Test hook, as everywhere in the carrier. */
   crash?: (point: string) => void;
 }
@@ -80,7 +90,19 @@ export interface LargeHost {
  * `unsettled` = still being written. Everything is judged against the LAST COMMIT, not the index, so a stop half way is simply done again.
  */
 export class LargeStage {
-  private readonly seen = new Map<string, Seen>();
+  private seen: Map<string, Seen> | null = null;
+  private seenChanged = false;
+  private async remembered(): Promise<Map<string, Seen>> {
+    if (this.seen) return this.seen;
+    let read: unknown = {};
+    try { read = JSON.parse(await fs.promises.readFile(this.h.seenFile, 'utf8')); } catch { /* benign: none saved, or damaged: files are read again */ }
+    return this.seen = new Map(Object.entries(read as Record<string, Seen>));
+  }
+  async saveSeen(): Promise<void> {
+    if (!this.seen || !this.seenChanged) return;
+    this.seenChanged = false;
+    await this.h.save(this.h.seenFile, Buffer.from(JSON.stringify(Object.fromEntries(this.seen))));
+  }
   private inHead: { commit: string; notes: Awaited<ReturnType<Notes['in']>> } | null = null;
   /** Large files left out of this save altogether (still being written). */
   notYet = new Set<string>();
@@ -98,11 +120,18 @@ export class LargeStage {
   }
   /** The file's fingerprint, read again only when its size, time or inode changed. */
   async fingerprintOf(rel: string, st: fs.Stats): Promise<string | null> {
-    const had = this.seen.get(rel);
+    const seen = await this.remembered();
+    const had = seen.get(rel);
     if (had && sameStat(had, st)) return had.sha;
     const now = await fingerprint(`${this.h.root}/${rel}`);
-    if (now) this.seen.set(rel, now); else this.seen.delete(rel);
+    if (now) seen.set(rel, now); else seen.delete(rel);
+    this.seenChanged = true;
     return now?.sha ?? null;
+  }
+  /** A file this app has just written and checked: its fingerprint need not be read back. */
+  async know(rel: string, sha: string): Promise<void> {
+    const st = await this.lstat(rel);
+    if (st) { (await this.remembered()).set(rel, { sha, size: st.size, mtimeMs: st.mtimeMs, ino: st.ino }); this.seenChanged = true; }
   }
   private async index(args: string[], paths: string[]): Promise<void> {
     if (paths.length) await this.h.git.run(['update-index', ...args, '-z', '--stdin'], { input: paths.join('\0') + '\0' });
@@ -138,5 +167,6 @@ export class LargeStage {
       if (!st?.isFile() || st.size <= this.h.limit || await this.h.keptOut(rel)) continue;
       if (unsettled.has(rel)) this.notYet.add(rel); else await this.record(rel, (st.mode & 0o111) ? '100755' : '100644', st.size, st);
     }
+    await this.saveSeen();
   }
 }

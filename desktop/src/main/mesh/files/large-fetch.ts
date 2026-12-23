@@ -1,0 +1,208 @@
+// Fetching and serving large files (files/large.ts keeps them out of history). One file at a time, pulled piece by piece from a device that is on; the pieces travel as bulk traffic, so on the relay
+// ordinary messages keep their share and on same-wifi they go straight across. A partial file is a plain prefix in `.youcoded/mesh-files/large/`, so it continues after anything that stops it.
+import fs from 'fs';
+import path from 'path';
+import type { CborValue } from '../crypto/cbor';
+import { fingerprint, syncFile } from './large';
+import { ensureDirOne } from '../fs-durable';
+import { freeBytesNear } from './fetch-place';
+import { KIND_LARGE_GET, KIND_LARGE_PIECE, LARGE_PIECE_BYTES, type LargeGetBody, type LargePieceBody } from './wire';
+import type { FilesLink, MeshProject } from './project';
+import { reportFailure } from '../../report-failure';
+
+/** What a file that is not here shows. `not-here` can be asked for; `cant-now` (no device that has it is on, or it stopped part-way) continues by itself. */
+export type LargeState = 'not-here' | 'downloading' | 'cant-now' | 'no-room';
+export interface LargeRow { path: string; size: number; state: LargeState; /** bytes here so far */ done: number; /** an older version of the file is here and still opens */ hasOld: boolean; /** with `no-room`: bytes still needed */ need?: number }
+
+interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; state: LargeState; done: number; need?: number }
+interface Active { item: Item; peer: string; asked: Map<number, number>; got: Map<number, Buffer>; wake: () => void; gone: boolean }
+
+export interface LargeOptions {
+  link: FilesLink & { directTo?(deviceHex: string): boolean };
+  auto: boolean;
+  project(id: string): MeshProject | null;
+  /** Devices that are on. */
+  peers(): string[];
+  group(projectId: string): string;
+  log?: (m: string) => void;
+  /** Test seams. */
+  freeBytes?: (near: string) => Promise<number>; pieceWaitMs?: number; retryMs?: number;
+}
+
+const key = (project: string, sha: string): string => `${project}:${sha}`;
+/** Room left free on the disk beyond the file itself. */
+const SPARE_BYTES = 200 * 1024 * 1024;
+
+export class LargeTransfers {
+  private readonly items = new Map<string, Item>();
+  private active: Active | null = null;
+  private busy: Promise<void> | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private serving = new Map<string, Promise<void>>();
+  private queued = 0;
+  private stopped = false;
+  constructor(private readonly o: LargeOptions) {}
+
+  // ---- what is wanted ----------------------------------------------------------------------------------------------------------------
+  private refreshing: Promise<void> = Promise.resolve();
+  refresh(projectId: string): Promise<void> {
+    return this.refreshing = this.refreshing.then(() => this.refreshNow(projectId)).catch((cause) => reportFailure({ what: 'look at which large files a project is waiting for', cause, where: 'mesh.files' }));
+  }
+  private async refreshNow(projectId: string): Promise<void> {
+    const p = this.o.project(projectId); if (!p) return;
+    const wanted = await p.largeWanted();
+    const seen = new Set<string>();
+    for (const w of wanted) {
+      const k = key(projectId, w.sha);
+      let it = this.items.get(k);
+      if (!it) {
+        const done = await sizeOf(path.join(p.largeDir, `${w.sha}.part`));
+        it = { project: projectId, sha: w.sha, size: w.size, paths: [], hasOld: false, tapped: done !== null, state: 'not-here', done: done ?? 0 };
+        this.items.set(k, it);
+      }
+      if (!seen.has(k)) { it.paths = []; it.hasOld = false; seen.add(k); }
+      it.paths.push(w.path); it.hasOld ||= w.hasOld;
+    }
+    for (const [k, it] of this.items) if (it.project === projectId && !seen.has(k)) { this.items.delete(k); await fs.promises.rm(path.join(p.largeDir, `${it.sha}.part`), { force: true }); }
+    this.run();
+  }
+  drop(projectId: string): void { for (const [k, it] of this.items) if (it.project === projectId) this.items.delete(k); }
+
+  /** The files of a project that are not (wholly) here, and how much is still to come. */
+  rows(projectId: string): { rows: LargeRow[]; files: number; bytes: number } {
+    const rows: LargeRow[] = []; let bytes = 0;
+    for (const it of this.items.values()) {
+      if (it.project !== projectId) continue;
+      bytes += it.size - it.done;
+      for (const p of it.paths) rows.push({ path: p, size: it.size, state: it.state, done: it.done, hasOld: it.hasOld, ...(it.need !== undefined ? { need: it.need } : {}) });
+    }
+    return { rows: rows.sort((a, b) => (a.path < b.path ? -1 : 1)), files: rows.length, bytes };
+  }
+
+  /** A person (or an assistant) asked for this file. False: it is not one that is waiting. */
+  async get(projectId: string, rel: string): Promise<boolean> {
+    await this.refresh(projectId);
+    const it = [...this.items.values()].find((i) => i.project === projectId && i.paths.includes(rel));
+    const p = this.o.project(projectId);
+    if (!it || !p) return false;
+    it.tapped = true;
+    // WHY an empty partial now: it is what says "this one was asked for" after a restart
+    await ensureDirOne(p.largeDir).catch(() => fs.promises.mkdir(p.largeDir, { recursive: true }));
+    await (await fs.promises.open(path.join(p.largeDir, `${it.sha}.part`), 'a')).close();
+    if (it.state === 'not-here') it.state = 'downloading';
+    this.run();
+    return true;
+  }
+  /** A device came on: try again what could not be had. */
+  retry(): void { for (const it of this.items.values()) if (it.state === 'cant-now' || it.state === 'no-room') it.state = 'not-here'; this.run(); }
+  stop(): void { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.active?.wake(); }
+  /** Resolves when nothing is being fetched. */
+  async idle(): Promise<void> { await this.refreshing; while (this.busy) { await this.busy; await this.refreshing; } }
+
+  private run(): void {
+    if (this.busy || this.stopped) return;
+    const next = [...this.items.values()].filter((i) => (this.o.auto || i.tapped) && (i.state === 'not-here' || i.state === 'downloading')).sort((a, b) => Number(b.tapped) - Number(a.tapped))[0];
+    if (!next) return;
+    this.busy = this.download(next).catch((cause) => { next.state = 'cant-now'; reportFailure({ what: 'fetch a large project file (it is tried again)', cause, where: 'mesh.files' }); })
+      .finally(() => {
+        this.busy = null;
+        if ([...this.items.values()].some((i) => i.state === 'cant-now' || i.state === 'no-room') && !this.timer && !this.stopped) {
+          this.timer = setTimeout(() => { this.timer = null; this.retry(); }, this.o.retryMs ?? 30_000); this.timer.unref?.();
+        }
+        this.run();
+      });
+  }
+
+  // ---- receiving ---------------------------------------------------------------------------------------------------------------------
+  private async download(it: Item): Promise<void> {
+    const p = this.o.project(it.project); if (!p) { this.items.delete(key(it.project, it.sha)); return; }
+    await fs.promises.mkdir(p.largeDir, { recursive: true });
+    const part = path.join(p.largeDir, `${it.sha}.part`);
+    it.state = 'downloading'; delete it.need;
+    let have = (await sizeOf(part)) ?? 0;
+    if (have !== it.size) {
+      if (have > it.size) have = 0;
+      have -= have % LARGE_PIECE_BYTES;
+      if (await p.largeCopyHere(it.sha, part)) have = it.size;
+      else {
+        const free = await (this.o.freeBytes ?? freeBytesNear)(p.largeDir);
+        if (free < it.size - have + SPARE_BYTES) { it.state = 'no-room'; it.need = it.size - have + SPARE_BYTES - free; return; }
+        await (await fs.promises.open(part, 'a')).close();
+        await fs.promises.truncate(part, have); it.done = have;
+        for (const peer of this.o.peers()) { have = await this.pull(it, peer, part, have); if (have === it.size || this.stopped) break; }
+        if (have !== it.size) { it.state = 'cant-now'; return; }
+      }
+    }
+    it.done = it.size;
+    const got = await fingerprint(part);
+    if (got?.sha !== it.sha) { await fs.promises.rm(part, { force: true }); it.done = 0; it.state = 'cant-now'; this.o.log?.('a fetched large file did not match its fingerprint: thrown away'); return; }
+    await syncFile(part);
+    await p.placeLarge(it.sha, part);
+    this.items.delete(key(it.project, it.sha));
+    await this.refresh(it.project);
+  }
+
+  /** Pull from one device from `have` on; returns how far the file got. Pieces are written strictly in order. */
+  private async pull(it: Item, peer: string, part: string, have: number): Promise<number> {
+    const total = Math.ceil(it.size / LARGE_PIECE_BYTES);
+    let write = have / LARGE_PIECE_BYTES; let ask = write;
+    const a: Active = { item: it, peer, asked: new Map(), got: new Map(), wake: () => undefined, gone: false };
+    this.active = a;
+    const fh = await fs.promises.open(part, 'r+');
+    const wait = this.o.pieceWaitMs ?? 30_000;
+    let heard = Date.now();
+    try {
+      while (write < total && !a.gone && !this.stopped && this.items.get(key(it.project, it.sha)) === it) {
+        const window = this.o.link.directTo?.(peer) ? 16 : 6;
+        while (ask < total && ask - write < window && this.send(peer, it.project, KIND_LARGE_GET, { project: it.project, sha: it.sha, index: ask })) { a.asked.set(ask, Date.now()); ask++; }
+        const piece = a.got.get(write);
+        if (piece) {
+          await fh.write(piece, 0, piece.length, write * LARGE_PIECE_BYTES);
+          a.got.delete(write); a.asked.delete(write); write++; heard = Date.now();
+          it.done = Math.min(it.size, write * LARGE_PIECE_BYTES);
+          continue;
+        }
+        if (Date.now() - heard > wait * 3 || !this.o.peers().includes(peer)) break;
+        const now = Date.now();
+        for (const [i, at] of a.asked) if (!a.got.has(i) && now - at > wait && this.send(peer, it.project, KIND_LARGE_GET, { project: it.project, sha: it.sha, index: i })) a.asked.set(i, now);
+        await new Promise<void>((resolve) => { const t = setTimeout(resolve, Math.min(wait, 250)); a.wake = () => { clearTimeout(t); resolve(); }; });
+      }
+    } finally { this.active = null; await fh.close(); }
+    return Math.min(it.size, write * LARGE_PIECE_BYTES);
+  }
+
+  onPiece(sender: string, b: LargePieceBody): void {
+    const a = this.active;
+    if (!a || a.peer !== sender || a.item.sha !== b.sha || a.item.project !== b.project || !a.asked.has(b.index)) return;
+    // a piece must be exactly as long as its place in the file says
+    if (!b.bytes || b.bytes.length !== Math.min(LARGE_PIECE_BYTES, a.item.size - b.index * LARGE_PIECE_BYTES)) a.gone = true;
+    else a.got.set(b.index, b.bytes);
+    a.wake();
+  }
+
+  // ---- serving -----------------------------------------------------------------------------------------------------------------------
+  /** WHY one at a time per device and a bounded queue: a piece is read only when it can be sent, so memory never follows the number of requests. */
+  onGet(sender: string, b: LargeGetBody): void {
+    if (this.queued >= 64) return;   // the asker asks again
+    this.queued++;
+    const run = (this.serving.get(sender) ?? Promise.resolve()).then(() => this.answer(sender, b))
+      .catch((cause) => reportFailure({ what: 'send a piece of a large file to another device', cause, where: 'mesh.files' }))
+      .finally(() => { this.queued--; });
+    this.serving.set(sender, run);
+  }
+  private async answer(sender: string, b: LargeGetBody): Promise<void> {
+    const p = this.o.project(b.project);
+    const bytes = p ? await p.largePiece(b.sha, b.index * LARGE_PIECE_BYTES, LARGE_PIECE_BYTES) : null;
+    const body = { project: b.project, sha: b.sha, index: b.index, ...(bytes?.length ? { bytes } : {}) };
+    for (let tries = 0; tries < 600 && !this.stopped; tries++) {
+      if (this.send(sender, b.project, KIND_LARGE_PIECE, body)) return;
+      const ms = this.o.link.roomInMs?.() ?? 0; if (ms <= 0) return;   // not for lack of room (offline): the asker asks again
+      await new Promise((r) => setTimeout(r, Math.min(ms, 1000)));
+    }
+  }
+  private send(to: string, project: string, kind: string, body: CborValue): boolean { return this.o.link.sendLive({ group: this.o.group(project), kind, body, to: Buffer.from(to, 'hex'), bulk: true }); }
+}
+
+async function sizeOf(file: string): Promise<number | null> {
+  try { return (await fs.promises.stat(file)).size; } catch { /* benign: not there */ return null; }
+}

@@ -44,7 +44,7 @@ import { rewriteOlderPersonalHistory } from './personal-history';
 import { freeBytesNear } from './fetch-place';
 import { formatMbWhole } from '../../../shared/format-bytes';
 import { HereRecord } from './here';
-import { LargeStage } from './large';
+import { LARGE_TEMP, LargeStage, syncFile } from './large';
 import { consolidateHistory, dirBytes, dropUnreadableRefs, materialize, link as linkQuarantine, shrinkQuarantine, packLoose, SHARED_ALTERNATE } from './store-share';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
@@ -108,6 +108,8 @@ export interface ProjectOptions {
   maxFileBytes?: number;
   /** Files over this stay out of history as a note (files/large.ts). Absent: off, until the files themselves can be fetched. */
   largeFileBytes?: number;
+  /** Told when large files are waiting for their bytes (files/large-fetch.ts fetches them). */
+  onArriving?: (projectId: string) => void;
   /** Test seam: the room free near a path. Default: the real, async statfs. */
   freeBytes?: (near: string) => Promise<number>;
   /** Does the user's file system fold names (collision check)? Default: Windows and macOS. */
@@ -244,11 +246,11 @@ export class MeshProject {
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
     this.here = new HereRecord(this.root, path.join(this.meshDir, 'here.json'));
-    this.large = new LargeStage({ crash: o.crash, root: this.root, git: this.sgit, notes: this.hist.notes, limit: o.largeFileBytes ?? Number.MAX_SAFE_INTEGER,
+    this.large = new LargeStage({ seenFile: path.join(this.meshDir, 'large-seen.json'), save: async (file, bytes) => { await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir)); await writeFileDurable(file, bytes, 0o600, true); }, crash: o.crash, root: this.root, git: this.sgit, notes: this.hist.notes, limit: o.largeFileBytes ?? Number.MAX_SAFE_INTEGER,
       keptOut: async (rel) => (await this.secretsStaged([rel])).length > 0 || cannotTravel(rel) || this.neverHere(rel) || this.cannotTouch(rel) });
     this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: oldGitFlush, travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
       // WHY "*.key" is let back in here: whether one is a presentation or a secret is told by looking at it (keynote.ts), which git cannot
-      extraIgnores: ['!*.key', ...MAYBE_GENERATED.map((d) => `!${d}/`), ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : [])] });
+      extraIgnores: ['!*.key', `*${LARGE_TEMP}*`, ...MAYBE_GENERATED.map((d) => `!${d}/`), ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : [])] });
   }
 
   /** WHY by the project's id and not an option: every way a project is started (first share, restart, repair) must keep the same things out. */
@@ -362,6 +364,7 @@ export class MeshProject {
       catch (e) { this.log(`could not tidy the carrier references: ${(e as Error).message.slice(0, 120)}`); }
       await ensureDir(this.meshDir);
       await this.loadState();
+      this.tellArriving();
       await this.continueOlderHistory();
       // WHY after it: an older history whose every commit is now in this one is a second copy of it on the disk
       try { await removeCoveredOldHistories(this.root, this.histDir, justSetAside); }
@@ -529,6 +532,89 @@ export class MeshProject {
       return Object.keys(this.state.held ?? {}).flatMap((p) => { const n = notes.get(p); return n ? [{ path: p, size: n.note.size }] : []; });
     });
   }
+  // ---- large files: what waits, what can be served, putting an arrived one in place (files/large-fetch.ts drives these) -------------------------------------
+  get largeDir(): string { return path.join(this.meshDir, 'large'); }
+  private async headNotes(): Promise<Awaited<ReturnType<LargeStage['notesOf']>>> { const head = await this.head(); return head ? this.large.notesOf(head) : new Map(); }
+  largeWanted(): Promise<Array<{ path: string; sha: string; size: number; hasOld: boolean }>> {
+    return this.serial(async () => {
+      await this.loadState();
+      const notes = await this.headNotes(); const out: Array<{ path: string; sha: string; size: number; hasOld: boolean }> = [];
+      for (const [p, h] of Object.entries(this.state.held ?? {})) { const n = notes.get(p); if (n && h.why === 'arriving') out.push({ path: p, sha: n.note.sha, size: n.note.size, hasOld: !!(await this.lstatOrNull(path.join(this.root, p))) }); }
+      return out;
+    });
+  }
+  /** A file on this disk whose bytes are exactly `sha`, and which the history names: the only thing another device is ever given. */
+  private async largeSource(sha: string): Promise<string | null> {
+    for (const [rel, n] of await this.headNotes()) {
+      if (n.note.sha !== sha || await this.cannotTouch(rel)) continue;
+      const st = await this.lstatOrNull(path.join(this.root, rel));
+      if (st?.isFile() && st.size === n.note.size && (await this.large.fingerprintOf(rel, st)) === sha) return path.join(this.root, rel);
+    }
+    return null;
+  }
+  /** One piece for another device; null when this device no longer has that exact file. Outside the queue: it only reads. */
+  async largePiece(sha: string, offset: number, length: number): Promise<Buffer | null> {
+    const file = await this.largeSource(sha); if (!file) return null;
+    const fh = await fs.promises.open(file, 'r');
+    try { const buf = Buffer.alloc(length); const { bytesRead } = await fh.read(buf, 0, length, offset); return buf.subarray(0, bytesRead); } finally { await fh.close(); }
+  }
+  /** The same bytes already here under another name (a rename, the same file twice): copied, not fetched. */
+  async largeCopyHere(sha: string, to: string): Promise<boolean> {
+    const file = await this.largeSource(sha); if (!file) return false;
+    await fs.promises.copyFile(file, to); return true;
+  }
+  /** `part` holds the checked bytes of `sha`, already forced to disk: put it at every path that waits for it. WHY in this order: it counts as arrived only once it is on disk under its own name. */
+  placeLarge(sha: string, part: string): Promise<void> {
+    return this.serial(async () => {
+      await this.loadState();
+      const notes = await this.headNotes(); const held = { ...this.state.held }; const copies: string[] = []; let from = part;
+      for (const [rel, h] of Object.entries(held)) {
+        if (h.why !== 'arriving' || notes.get(rel)?.note.sha !== sha) continue;
+        if (await this.cannotTouch(rel)) continue;
+        const full = path.join(this.root, rel);
+        await ensureDir(path.dirname(full));
+        const had = await this.lstatOrNull(full);
+        if (had?.isDirectory()) continue;
+        if (had?.isFile() && (await this.large.fingerprintOf(rel, had)) === sha) { delete held[rel]; continue; }
+        const old = !!had && !!h.base && await this.fileIs(rel, h.base);
+        // the slow part first: the bytes ready on the same disk as their name
+        const onSameDisk = from === part && (await fs.promises.stat(part)).dev === (await fs.promises.stat(path.dirname(full))).dev;
+        const ready = onSameDisk ? part : `${full}${LARGE_TEMP}${process.pid}`;
+        if (!onSameDisk) { await fs.promises.copyFile(from, ready); await syncFile(ready); }
+        // then look at the real name again and act at once
+        const now = await this.lstatOrNull(full);
+        if (now) {
+          // what was last written here leaves through the trash; anything else, or anything that changed just now, is the person's own and stays under a copy name
+          if (old && had && now.size === had.size && now.mtimeMs === had.mtimeMs && now.ino === had.ino) { if ((await this.removeFile(rel)) === 'left') { if (!onSameDisk) await fs.promises.rm(ready, { force: true }); continue; } }
+          else copies.push(await this.moveAside(rel));
+        }
+        await fs.promises.rename(ready, full);
+        from = full;
+        this.o.crash?.('large:after-place');
+        await syncDir(path.dirname(full));
+        await this.large.know(rel, sha); await this.here.see([rel]);
+        delete held[rel];
+      }
+      await this.saveHeld(held); await this.large.saveSeen();
+      if (from !== part) await fs.promises.rm(part, { force: true });
+      if (copies.length) this.emit({ type: 'merged', project: this.o.projectId, copies });
+    });
+  }
+  /** The same note is leaving one name and arriving at another: the file itself is moved. */
+  private async moveLarge(from: string, oid: string, to: string[]): Promise<boolean> {
+    if (!to.length || !(await this.fileIs(from, oid))) return false;
+    for (const rel of to) {
+      if (await this.cannotTouch(rel) || await this.lstatOrNull(path.join(this.root, rel))) continue;
+      await ensureDir(path.dirname(path.join(this.root, rel)));
+      await this.here.forget(from);
+      await fs.promises.rename(path.join(this.root, from), path.join(this.root, rel));
+      await this.here.see([rel]);
+      await this.pruneEmptyDirs(path.dirname(path.join(this.root, from)));
+      return true;
+    }
+    return false;
+  }
+  private tellArriving(): void { if (Object.values(this.state.held ?? {}).some((h) => h.why === 'arriving')) this.o.onArriving?.(this.o.projectId); }
   /** Was this path at or under a name the last save left out? Only for counting deletions; before writing or removing, blocked() asks the disk. */
   private leftOutHere(rel: string): boolean { return (this.state.leftOut ?? []).some((l) => rel === l.path || rel.startsWith(`${l.path}/`)); }
   /** What an incoming version never does in this folder: hidden duplicate copies, secrets, names this device does not write. */
@@ -1004,6 +1090,7 @@ export class MeshProject {
       const full = path.join(this.root, c.path);
       try {
         if (await this.blocked(c.path)) continue;
+        if (was && await this.hist.notes.of(was) && await this.moveLarge(c.path, was, changes.filter((n) => n.next?.oid === was).map((n) => n.path))) continue;
         const st = await this.lstatOrNull(full);
         if (await isUnreadable(full)) { keptLocal.push(c.path); continue; }
         // remove the file only when it is still exactly the old version; anything else is a newer local edit and stays
@@ -1021,6 +1108,7 @@ export class MeshProject {
     // WHY saved before the history moves: from then on the next save must know these are waiting, not deleted
     this.state.toTrash = toTrash;
     await this.saveHeld(held);
+    this.tellArriving();
     this.o.crash?.('apply:after-files');
     // the index now matches the new head; a crash before the ref moves is finished by recover()
     await this.sgit.run(['read-tree', to]);
