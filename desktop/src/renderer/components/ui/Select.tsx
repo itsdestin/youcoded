@@ -32,7 +32,8 @@ export type SelectProps = {
   escapeHost?: boolean;
   /** On a `bg-inset` card, where the default field fill is invisible: the model picker's fill. */
   onCard?: boolean;
-  /** In a row that is already a surface: the words and the arrow, no box of its own. */
+  /** In a row that is already a surface: the words and the arrow, no box of its own. Its list wraps
+   *  long options, since what tells them apart (a price) can come last. */
   plain?: boolean;
 };
 
@@ -258,6 +259,7 @@ export function Select({
                   index={i}
                   label={opt.label}
                   disabled={!!opt.disabled}
+                  wrap={plain}
                   selected={opt.value === value}
                   active={i === activeIndex}
                   rowRef={i === activeIndex ? activeRef : undefined}
@@ -274,7 +276,7 @@ export function Select({
 }
 
 const SelectRow = React.memo(function SelectRow(p: {
-  index: number; label: string; disabled: boolean; selected: boolean; active: boolean;
+  index: number; label: string; disabled: boolean; wrap: boolean; selected: boolean; active: boolean;
   rowRef?: React.Ref<HTMLDivElement>;
   onHover: (i: number) => void; onPick: (i: number) => void;
 }) {
@@ -289,7 +291,8 @@ const SelectRow = React.memo(function SelectRow(p: {
       onClick={() => p.onPick(index)}
       className={[
         // coarse-roomy, not coarse-hit: rows are flush, so an overflowing hit box would steal taps.
-        'px-2.5 py-1.5 coarse-roomy rounded-md text-2xs cursor-pointer truncate',
+        'px-2.5 py-1.5 coarse-roomy rounded-md text-2xs cursor-pointer',
+        p.wrap ? 'break-words' : 'truncate',
         disabled ? 'opacity-50 cursor-not-allowed' : '',
         selected
           ? 'bg-accent text-on-accent font-medium'

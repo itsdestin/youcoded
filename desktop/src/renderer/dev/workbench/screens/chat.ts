@@ -85,6 +85,7 @@ export const CHAT: readonly ScreenEntry[] = [
   ...(['here', 'about', 'not-here', 'unknown', 'unsaved', 'maybe-charged'] as const).map((k) => ({ ...chat(`chat#media-sound-${k}`, 'view'), session: 'wb-2', params: { seed: `bubbles-media-sound-${k}` } })),
   ...(['approve-sound', 'approve-sound-openrouter', 'no-provider-sound'] as const).map((k) => ({ ...chat(`chat#media-ask-${k}`, 'view'), session: 'wb-1', params: { mediaAsk: k } })),
   { ...chat('chat#media-ask-approve-sound-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { mediaAsk: 'approve-sound', platform: 'android' } },
+  ...(['', '-makers'] as const).map((open) => ({ ...chat(`chat#media-ask-approve-video-phone${open}`, 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { mediaAsk: 'approve-video', platform: 'android' }, ...(open ? { open: ['Who makes it'] } : {}) })),
   { ...chat('chat#media-sound-playing', 'view'), session: 'wb-2', params: { seed: 'bubbles-media-sound-here', soundDemo: 'playing' }, open: ['Play'] },
   { ...chat('chat#media-sound-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-sound-here', platform: 'android' } },
   { ...chat('chat#media-sound-phone-playing', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-sound-here', platform: 'android', soundDemo: 'playing' }, open: ['Play'] },

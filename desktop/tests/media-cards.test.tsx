@@ -108,6 +108,19 @@ describe('the money card, drawn from the fact', () => {
     fireEvent.keyDown(window, { key: 'Enter' });
     expect(answer).not.toHaveBeenCalled();
   });
+  it('no price is ever cut short: not in the Cost row, not in the open list of makers', () => {
+    (globalThis as any).__narrow = true;
+    draw({ ...approve, media: 'video', makers: [
+      { id: 'veo-fast', label: 'Google Veo 3.1 Fast', service: 'OpenRouter', priceUsd: 0.8, priceKnown: true, approximate: true },
+      { id: 'veo-lite', label: 'Google Veo 3.1 Lite', service: 'OpenRouter', priceUsd: 0.4, priceKnown: true, approximate: true },
+    ], makerId: 'veo-fast' });
+    const cost = screen.getByText('About $0.80, charged to your OpenRouter account');
+    expect(cost.closest('.truncate')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Who makes it'));
+    const rows = screen.getAllByRole('option');
+    expect(rows.map((r) => r.textContent)).toEqual(['Google Veo 3.1 Fast, from OpenRouter · about $0.80', 'Google Veo 3.1 Lite, from OpenRouter · about $0.40']);
+    for (const row of rows) expect(row.closest('.truncate')).toBeNull();
+  });
   it('at phone width the maker can still be picked', () => {
     (globalThis as any).__narrow = true;
     draw(approve);
