@@ -112,6 +112,16 @@ function section(title: string, items: Array<string | null>): string | null {
   return kept.length ? `${title}\n${kept.map((s) => `- ${s}`).join('\n')}` : null;
 }
 
+/** The notification sentence follows the NotifyUser tool across a model switch (the prompt is otherwise never
+ *  reassembled). Put back where sharedDoctrine had it, so a chat that switches back sends the same bytes
+ *  and the provider's cached copy still matches. A prompt without these working rules is left alone. */
+export function followNotifySentence(prompt: string, wanted: boolean): string {
+  const line = `- ${NOTIFY_INSTRUCTION}\n`;
+  if (prompt.includes(line)) return wanted ? prompt : prompt.replace(line, () => '');
+  const before = `- ${ADMIN_WORK_GUIDANCE}`;
+  return wanted ? prompt.replace(before, () => line + before) : prompt;
+}
+
 export function sharedDoctrine(o: DoctrineOpts): string {
   const parts: Array<string | null> = o.compact
     ? [
