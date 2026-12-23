@@ -58,6 +58,14 @@ describe('Projects: find in the open file', () => {
     expect(input).not.toHaveFocus();
   });
 
+  it('Ctrl+F moves the keyboard to the search already open, with its words selected', async () => {
+    await openMatch();
+    const input = await screen.findByRole('textbox', { name: 'Find in document' }) as HTMLInputElement;
+    await act(async () => { fireEvent.keyDown(window, { key: 'f', ctrlKey: true }); });
+    expect(input).toHaveFocus();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'needle'.length]);
+  });
+
   it('Escape closes the search first, then the file; Ctrl+F brings an empty search back', async () => {
     await openMatch();
     await screen.findByRole('textbox', { name: 'Find in document' });

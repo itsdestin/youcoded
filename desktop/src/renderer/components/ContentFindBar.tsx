@@ -59,7 +59,7 @@ function computeSheetRanges(root: HTMLElement, query: string): Range[] {
   return out;
 }
 
-export function ContentFindBar({ containerRef, onClose, resetKey, highlightName = 'artifact-find', placeholder = 'Find in document', positionClassName = 'top-2 right-2', scrollRef, layout = 'floating', chatFind, initialQuery = '' }: {
+export function ContentFindBar({ containerRef, onClose, resetKey, highlightName = 'artifact-find', placeholder = 'Find in document', positionClassName = 'top-2 right-2', scrollRef, layout = 'floating', chatFind, initialQuery = '', focusRequest = 0 }: {
   containerRef: React.RefObject<HTMLElement | null>;
   onClose: () => void;
   resetKey: string; // changes when the active artifact changes → reset the search
@@ -79,6 +79,8 @@ export function ContentFindBar({ containerRef, onClose, resetKey, highlightName 
   // Open already searching (a file opened from a search result). Does not take focus: on a phone
   // that would raise the keyboard over the match.
   initialQuery?: string;
+  // Raised each time the keyboard asks for this bar again: take focus and select what is there.
+  focusRequest?: number;
 }) {
   const HL = highlightName;
   const HL_CURRENT = `${highlightName}-current`;
@@ -111,6 +113,11 @@ export function ContentFindBar({ containerRef, onClose, resetKey, highlightName 
   useEffect(() => () => { if (recoveryTimerRef.current != null) clearTimeout(recoveryTimerRef.current); }, []);
 
   useEffect(() => { if (!initialQuery) inputRef.current?.focus(); }, []);
+  useEffect(() => {
+    if (!focusRequest) return;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [focusRequest]);
   // Spreadsheets draw only visible cells, so their viewer registers a find adapter
   // (artifact-find-bridge.ts). adapterVersion re-reads it when a viewer registers or leaves.
   const [adapterVersion, setAdapterVersion] = useState(0);

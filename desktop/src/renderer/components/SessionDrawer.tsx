@@ -883,7 +883,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   const fileName = active ? (active.path.split('/').pop() ?? active.path) : '';
 
   return (
-    <aside ref={asideRef} className={asideClass}>
+    <aside ref={asideRef} className={asideClass} data-find-owner={active ? '' : undefined}>
       <ScreenMark name="chat/files" />
       {resizeHandle}
       {unsavedDialog}
