@@ -221,6 +221,33 @@ export function mayReplaceFile(input: Record<string, unknown> | undefined): bool
   return others?.Overwrite === true || others?.Append === true;
 }
 
+// The two notices the native engine writes on a cut result (tool-result-room.ts, truncate.ts composeNotice).
+const ROOM_CUT_RE = /\n\[(?:truncated — [\d,]+ (?:more characters|characters from the middle) were dropped|output truncated: showing )/;
+const MORE_LEFT_RE = /\n\[showing (?:\d+ of \d+ chars, and )?\d+ of \d+ (?:pages|lines) — [^\n]*\]\s*$/;
+
+type ReadCall = Pick<ToolCallState, 'toolName' | 'input' | 'response' | 'status'>;
+
+/**
+ * Did this Read hand the assistant only part of the file? Cut to fit the model counts always. A first page-sized
+ * answer counts when nobody asked for a range and no later call in `others` went on to read more of the file.
+ */
+export function isPartialRead(t: ReadCall, others: readonly ReadCall[] = []): boolean {
+  if (t.toolName !== 'Read' || t.status !== 'complete' || typeof t.response !== 'string') return false;
+  if (ROOM_CUT_RE.test(t.response)) return true;
+  const ranged = (i: Record<string, unknown> | undefined) => i?.offset != null || i?.limit != null || i?.pages != null;
+  if (ranged(t.input) || !MORE_LEFT_RE.test(t.response)) return false;
+  return !others.slice(others.indexOf(t) + 1).some((o) => o.toolName === 'Read' && o.input?.file_path === t.input?.file_path && ranged(o.input));
+}
+
+/** "read 3 files", "read part of 7 files", "read 12 files, 7 only in part". */
+function readDone(items: ToolCallState[], all: ToolCallState[]): string {
+  const part = items.filter((t) => isPartialRead(t, all)).length;
+  const n = items.length;
+  if (part === 0) return KIND_TABLE.Read.done(n);
+  if (part === n) return n === 1 ? 'read part of a file' : `read part of ${n} files`;
+  return `${KIND_TABLE.Read.done(n)}, ${part} only in part`;
+}
+
 /** A CALL's bucket: Task is a hire only with no `task_id` and not `list`; otherwise its
 *  result says note ("Steer delivered to …") or resume (tools/task.ts). */
 function callKindKey(t: Pick<ToolCallState, 'toolName' | 'input' | 'response' | 'status'>): string {
@@ -314,6 +341,7 @@ export function buildToolGroupHeadline(tools: ToolCallState[]): string {
   const namedPhrase = namedKinds.map((k) => {
     const items = buckets.get(k)!;
     const phrasing = phrasingFor(items[0].toolName, k);
+    if (k === 'Read') return readDone(items, tools);
     if (!phrasing.notDone) return phrasing.done(items.length);
     // A file kind counts only what went through.
     const through = items.filter((t) => toolOutcome(t) !== 'failed').length;

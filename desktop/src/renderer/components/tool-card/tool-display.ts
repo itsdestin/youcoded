@@ -9,7 +9,7 @@ import { describeChatsearchCall, COPY } from '../../../shared/chatsearch-refs';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
 import { linkedAgentName } from '../../../shared/linked-agents';
 import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_USER_TOOL, notifyFieldsOf } from '../../../shared/notify-user';
-import { mayReplaceFile, toolActionLabel } from '../../utils/tool-group-summary';
+import { isPartialRead, mayReplaceFile, toolActionLabel } from '../../utils/tool-group-summary';
 import { appToolDisplay } from '../../utils/app-tool-words';
 
 export function basename(filepath: string): string {
@@ -155,7 +155,7 @@ export function friendlyToolDisplay(
     // File names only: raw device paths are long; the expanded card has the full path.
     case 'Read': {
       const fp = asString(input.file_path);
-      const label = toolActionLabel('Read', active);
+      const label = isPartialRead(tool) ? 'Read part of a file' : toolActionLabel('Read', active);
       let detail = fp ? `· ${basename(fp)}` : '';
       const offset = typeof input.offset === 'number' ? input.offset : undefined;
       const limit = typeof input.limit === 'number' ? input.limit : undefined;
