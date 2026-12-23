@@ -3,7 +3,8 @@
 // - Only relative refs; http(s) and data: already work. A failed fetch leaves the ref.
 // - Fetched with artifacts:read-binary for its allowlist, deny list and size cap, so a page
 //   cannot lift files the viewers could not read.
-// - url(...) inside fetched CSS is not followed; at most MAX_ASSETS refs.
+// - In a fetched stylesheet, url(...) pictures and fonts are inlined too, found from the
+//   stylesheet's folder; @import is not followed. At most MAX_ASSETS files in all.
 
 import { isAndroid, isRemoteMode } from '../../platform';
 
@@ -30,6 +31,10 @@ const IMAGE_MIME: Record<string, string> = {
 const FONT_MIME: Record<string, string> = {
   woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf',
 };
+
+const extOfRef = (ref: string) => ref.split(/[?#]/)[0].split('.').pop()?.toLowerCase() ?? '';
+/** url(x), url('x') or url("x") in a stylesheet. */
+const CSS_URL = /url\(\s*(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^"'()\s]+))\s*\)/gi;
 
 function isRelativeRef(ref: string | null): ref is string {
   if (!ref) return false;
@@ -94,17 +99,21 @@ export async function inlineLocalAssets(html: string, htmlAbsPath: string, stopp
     const mark = `yc-asset-${crypto.getRandomValues(new Uint32Array(3)).join('-')}`;
     const uris: string[] = [];
     const take = () => (budget-- > 0);
+    const standIn = (uri: string) => `${mark}-${uris.push(uri) - 1}-`;
+    const sheets: Array<{ style: HTMLStyleElement; css: string; path: string }> = [];
 
     // <link rel="stylesheet" href> → <style>
     for (const link of Array.from(doc.querySelectorAll('link[rel~="stylesheet" i][href]'))) {
       const ref = link.getAttribute('href');
       if (!isRelativeRef(ref) || !hasExt(ref, STYLESHEET_EXT) || !take()) continue;
       jobs.push(async () => {
-        const bytes = await fetchBytes(resolveRelativeRef(htmlAbsPath, ref));
+        const path = resolveRelativeRef(htmlAbsPath, ref);
+        const bytes = await fetchBytes(path);
         if (!bytes) return;
         const style = doc.createElement('style');
         style.textContent = decodeText(bytes);
         link.replaceWith(style);
+        sheets.push({ style, css: style.textContent, path });
       });
     }
     // <script src> → inline script (same sandbox trust as a remote script).
@@ -128,20 +137,55 @@ export async function inlineLocalAssets(html: string, htmlAbsPath: string, stopp
       const attr = el.tagName === 'LINK' ? 'href' : 'src';
       const ref = el.getAttribute(attr);
       if (!isRelativeRef(ref) || !take()) continue;
-      const ext = ref.split(/[?#]/)[0].split('.').pop()?.toLowerCase() ?? '';
+      const ext = extOfRef(ref);
       const mime = IMAGE_MIME[ext] ?? FONT_MIME[ext];
       if (!mime) continue;
       jobs.push(async () => {
         const bytes = await fetchBytes(resolveRelativeRef(htmlAbsPath, ref));
         const uri = bytes && await toDataUri(bytes, mime);
-        if (uri) el.setAttribute(attr, `${mark}-${uris.push(uri) - 1}-`);
+        if (uri) el.setAttribute(attr, standIn(uri));
       });
     }
 
     if (jobs.length === 0) return html;
-    let next = 0;
-    const lane = async () => { while (next < jobs.length && !stopped()) await jobs[next++](); };
-    await Promise.all(Array.from({ length: isRemoteMode() || isAndroid() ? jobs.length : MAX_READS }, lane));
+    const run = async (list: Array<() => Promise<void>>) => {
+      let next = 0;
+      const lane = async () => { while (next < list.length && !stopped()) await list[next++](); };
+      await Promise.all(Array.from({ length: isRemoteMode() || isAndroid() ? list.length : MAX_READS }, lane));
+    };
+    await run(jobs);
+
+    // Pictures and fonts the stylesheets name, known only now that they are read. Each file once.
+    const inCss = new Map<string, string>(); // file path → stand-in
+    const cssJobs: Array<() => Promise<void>> = [];
+    const wanted = new Set<string>();
+    /** The disk path and type behind one url(), or null when it is left as written. */
+    const target = (sheetPath: string, ref: string) => {
+      const mime = IMAGE_MIME[extOfRef(ref)] ?? FONT_MIME[extOfRef(ref)];
+      return mime && isRelativeRef(ref) ? { path: resolveRelativeRef(sheetPath, ref), mime } : null;
+    };
+    for (const sheet of sheets) {
+      for (const m of sheet.css.matchAll(CSS_URL)) {
+        const t = target(sheet.path, m[1] ?? m[2] ?? m[3]);
+        if (!t || wanted.has(t.path) || !take()) continue;
+        wanted.add(t.path);
+        cssJobs.push(async () => {
+          const bytes = await fetchBytes(t.path);
+          const uri = bytes && await toDataUri(bytes, t.mime);
+          if (uri) inCss.set(t.path, standIn(uri));
+        });
+      }
+    }
+    await run(cssJobs);
+    for (const sheet of sheets) {
+      sheet.style.textContent = sheet.css.replace(CSS_URL, (whole, dq?: string, sq?: string, bare?: string) => {
+        const ref = dq ?? sq ?? bare ?? '';
+        const t = target(sheet.path, ref);
+        const found = t && inCss.get(t.path);
+        // The #name after an SVG file says which part of it to draw.
+        return found ? `url("${found}${ref.includes('#') ? ref.slice(ref.indexOf('#')) : ''}")` : whole;
+      });
+    }
     if (stopped()) return html;
     const doctype = /^\s*<!doctype/i.test(html) ? '<!DOCTYPE html>\n' : '';
     // data: addresses need no escaping inside the attribute.
