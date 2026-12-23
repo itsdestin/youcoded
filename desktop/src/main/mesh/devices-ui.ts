@@ -563,6 +563,13 @@ export class MeshDevicesUi {
     return { ok: true, sessionId, ...(resume ? { resume } : {}) };
   }
 
+  /** "Resume conversation" on another version: the new chat, and what the window needs to open it. */
+  async resumeSecondVersion(chatId: string, version: string): Promise<MeshContinueResult> {
+    const r = await this.#svc.resumeVersion(chatId, version);
+    if (!r.ok) return { ok: false, failure: { reason: r.why === 'not-here' ? 'error' : r.why } };
+    return { ok: true, sessionId: r.chat.slice(r.chat.indexOf(':') + 1), resume: { projectSlug: defaultProjectFolder(r.runtime, r.cwd)!, projectPath: r.cwd, provider: providerOfKind(r.runtime), model: r.model } };
+  }
+
   // ---------------------------------------------------------------- "copy this chat's project to this device" (engine only; the screens come later)
   /** The confirmation's facts for the chat's project, or a named failure. Reads and asks the other devices; changes nothing here. */
   /** The folder on THIS device for a project folder a chat records (a project copied here lives at this device's own place; otherwise the same path). */

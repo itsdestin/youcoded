@@ -45,7 +45,15 @@ export function SecondVersion({ versions, chatId, provider, id, title, name }: P
       if (left.length <= 1) setOpen(false);
     } catch { setFailure({ reason: 'error' }); setDeleting(null); } finally { setBusy(false); }
   };
-  const resume = bridge?.resumeSecondVersion ? (v: MeshSecondVersion) => void act(v, (c, x) => bridge.resumeSecondVersion!(c, x)) : null;
+  // the new chat opens like any resumed chat
+  const resumeAndOpen = async (chat: string, version: string): Promise<MeshAck> => {
+    const r = await bridge!.resumeSecondVersion!(chat, version);
+    if (!r.ok) return r;
+    if (r.resume) window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: { claudeSessionId: r.sessionId, projectSlug: r.resume.projectSlug, projectPath: r.resume.projectPath, provider: r.resume.provider } }));
+    return { ok: true };
+  };
+  // Antigravity keeps its chats in its own form, which cannot yet be written from a copy
+  const resume = bridge?.resumeSecondVersion && !chatId.startsWith('antigravity:') ? (v: MeshSecondVersion) => void act(v, resumeAndOpen) : null;
   const ask = bridge?.deleteSecondVersion ? (v: MeshSecondVersion) => { setFailure(null); setDeleting(v); } : null;
   const failed = failure && <FailureNotice failure={failure} onReport={() => setReport(true)} />;
 

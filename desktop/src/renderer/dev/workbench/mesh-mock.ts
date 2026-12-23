@@ -315,7 +315,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
     directGet: async () => ({ enabled: true, available: true }),
     directSet: async (enabled: boolean) => ({ enabled, available: true }),
     setCloudCaching: async (on: boolean) => { set({ cloudCaching: on }); return ok; },
-    resumeSecondVersion: async () => ok,
+    resumeSecondVersion: async () => ({ ok: true as const, sessionId: 'resumed-version' }),
     deleteSecondVersion: async () => ok,
     setKeepOldChats: async (on: boolean) => { set({ keepOldChats: on }); return ok; },
     directAskShown: async () => ({ shown: true }),
