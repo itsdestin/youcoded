@@ -11,7 +11,8 @@ vi.mock('../src/renderer/components/development/BugReportPopup', () => ({
   BugReportPopup: (p: { open: boolean; context?: unknown }) => { if (p.open) report(p.context); return null; },
 }));
 
-import { ChatProvider } from '../src/renderer/state/chat-context';
+import { ChatProvider, useChatDispatch } from '../src/renderer/state/chat-context';
+import { useEffect } from 'react';
 import AssistantTurnBubble from '../src/renderer/components/AssistantTurnBubble';
 import type { AssistantTurn, AssistantTurnSegment } from '../src/renderer/state/chat-types';
 
@@ -25,6 +26,16 @@ const draw = (t: AssistantTurn, latest: boolean) => render(
     <AssistantTurnBubble turn={t} toolGroups={new Map()} toolCalls={new Map()} sessionId="s" showTimestamps={false} latest={latest} />
   </ChatProvider>,
 );
+
+// The chat's program has quit.
+function Quit() {
+  const dispatch = useChatDispatch();
+  useEffect(() => {
+    dispatch({ type: 'SESSION_INIT', sessionId: 's' });
+    dispatch({ type: 'ATTENTION_STATE_CHANGED', sessionId: 's', state: 'session-died' });
+  }, [dispatch]);
+  return null;
+}
 
 beforeEach(() => { (window as any).claude = { capabilities: {}, session: {} }; });
 afterEach(() => { cleanup(); send.mockClear(); report.mockClear(); });
@@ -61,6 +72,24 @@ describe('a Claude Code error reply', () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's', ptyText: 'continue', content: 'continue', paths: [] }));
     fireEvent.click(getByRole('button', { name: 'Report bug' }));
     expect(report).toHaveBeenLastCalledWith({ surface: 'Chat', error: WORDS });
+  });
+
+  it('keeps the thinking around the words, and drops Try again once the program has quit', () => {
+    const t = turn('overloaded');
+    t.segments = [{ type: 'reasoning', content: 'weighing it up', messageId: 'r1' } as AssistantTurnSegment, ...t.segments];
+    const { container, getByText, getByRole } = draw(t, true);
+    expect(getByText(WORDS)).toBeInTheDocument();
+    expect(container.querySelectorAll('.assistant-bubble')).toHaveLength(1);
+    expect(getByRole('button', { name: /reasoning/i })).toBeInTheDocument();
+    cleanup();
+    const ended = render(
+      <ChatProvider>
+        <Quit />
+        <AssistantTurnBubble turn={turn('overloaded')} toolGroups={new Map()} toolCalls={new Map()} sessionId="s" showTimestamps={false} latest />
+      </ChatProvider>,
+    );
+    expect(ended.getByRole('button', { name: 'Report bug' })).toBeInTheDocument();
+    expect(ended.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
   it.each([

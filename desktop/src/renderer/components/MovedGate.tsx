@@ -23,7 +23,7 @@ function Gate({ title, detail, below, children }: { title: string; detail?: stri
       <ThemeMascot small={false} variant="idle" fallback={AppIcon} className="w-16 h-16 text-fg-dim mb-6" />
       <p className={`text-sm text-fg font-medium ${detail ? 'mb-1' : 'mb-6'}`}>{title}</p>
       {detail && <p className="text-xs text-fg-muted mb-6 max-w-sm text-center">{detail}</p>}
-      <div className="flex gap-3">{children}</div>
+      <div className="flex flex-wrap justify-center gap-3">{children}</div>
       {below}
     </div>
   );

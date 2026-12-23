@@ -103,7 +103,7 @@ function LiveClaudeSignInNotice({ words }: { words?: string }) {
   if (status?.state === 'signed-in' && status.apiKey) {
     return (
       <>
-        <ChatNoticeBubble tone="danger" line="Claude didn't accept the API key set on this computer." details={words}
+        <ChatNoticeBubble tone="danger" line={`Claude didn't accept the API key set on ${canSignIn ? 'this' : 'your host'} computer.`} details={words}
           buttons={<Button size="sm" onClick={() => setReporting(true)}>Report bug</Button>} />
         <BugReportPopup open={reporting} onClose={() => setReporting(false)} context={{ surface: 'Chat', error: words }} />
       </>
