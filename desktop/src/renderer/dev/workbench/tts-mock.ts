@@ -39,7 +39,8 @@ function installFakeSpeechEngine(): void {
 export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ readAloud: ReadAloudSettings }>; prefsSet: (p: Partial<ReadAloudSettings>) => Promise<{ readAloud: ReadAloudSettings }> } {
   let settings: ReadAloudSettings = { mode: story() === 'cloud' || story() === 'openrouter' ? 'cloud' : story() === 'device' || story() === 'phone' || story() === 'browser' || story() === 'novoice' || story() === 'none' ? 'device' : story() === 'basic-offer' ? 'basic' : null, deviceVoice: null, basicVoice: voiceDemo(), basicByLang: {}, speed: SPEED_DEFAULT, makerId: story() === 'openrouter' ? 'openrouter-voice' : null, voice: story() === 'openrouter' ? 'Kore' : null };
     installFakeSpeechEngine();
-  let handler: (e: TtsEvent | DeviceTtsEvent) => void = () => {};
+  // Several listeners, as the real bridges allow: the read-aloud store and the settings card both listen.
+  const handlers = new Set<(e: TtsEvent | DeviceTtsEvent) => void>();
   const status = async (): Promise<TtsStatus> => {
     const s = story();
     return {
@@ -58,13 +59,13 @@ export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ rea
     tts: {
       status,
       download: () => {
-        if (story() === 'downloading') { setTimeout(() => handler({ type: 'readiness', lang: 'en', state: { state: 'downloading', percent: 42 } }), 0); return new Promise(() => {}); }
+        if (story() === 'downloading') { setTimeout(() => handlers.forEach((h) => h({ type: 'readiness', lang: 'en', state: { state: 'downloading', percent: 42 } })), 0); return new Promise(() => {}); }
         return Promise.resolve({ ok: true });
       },
       speak: async () => ({ ok: true as const, via: 'builtin' as const }),
       stop: async () => ({ ok: true as const }),
       ack: () => {},
-      onEvent: (cb) => { handler = cb; return () => {}; },
+      onEvent: (cb) => { handlers.add(cb); return () => { handlers.delete(cb); }; },
     },
     prefsGet: async () => ({ readAloud: settings }),
     prefsSet: async (p) => { settings = { ...settings, ...p }; return { readAloud: settings }; },

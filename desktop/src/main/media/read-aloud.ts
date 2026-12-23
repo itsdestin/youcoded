@@ -45,6 +45,8 @@ interface Reading {
   inFlight: boolean; ended: boolean; timer: ReturnType<typeof setTimeout> | null; sentences: readonly string[];
 }
 
+/** Paused readings remembered at once (a number each). */
+const IDLED_KEEP = 100;
 /** Stop and a request can cross in either order; a late one must not restart a stopped reading. */
 const STOPPED_KEEP_MS = 10 * 60 * 1000;
 
@@ -74,8 +76,9 @@ export class CloudReadAloud {
   private beginning = new Set<string>();
   /** So Stop also clears a waiting limit card. */
   private beginAborts = new Map<string, AbortController>();
-  /** Where an idle-ended reading stopped, so Play resumes there as a new charge. */
-  private idledAt = new Map<string, { from: number; at: number }>();
+  /** Where an idle-ended reading stopped, so Play resumes there as a new charge. Kept however long the pause
+   *  lasts (the page only asks again on Play); Stop drops it, and the oldest go past IDLED_KEEP. */
+  private idledAt = new Map<string, number>();
   constructor(private readonly d: CloudReadDeps) {}
 
   /** Null when no service has an account. */
@@ -113,7 +116,7 @@ export class CloudReadAloud {
       if (this.beginning.has(req.readId)) return BUSY;
       // Only the remembered place may start part-way.
       const idled = this.idledAt.get(req.readId);
-      if (req.from !== 0 && !(idled && idled.from === req.from)) return OUT_OF_PLACE;
+      if (req.from !== 0 && idled !== req.from) return OUT_OF_PLACE;
       // Forgotten only once the resume starts, so a declined Play can be pressed again.
       this.beginning.add(req.readId);
       let begun: Reading | Extract<TtsSpeakResult, { ok: false }>;
@@ -130,7 +133,6 @@ export class CloudReadAloud {
   private pruneStopped() {
     const cut = Date.now() - STOPPED_KEEP_MS;
     for (const [id, at] of this.stopped) if (at < cut) this.stopped.delete(id);
-    for (const [id, v] of this.idledAt) if (v.at < cut) this.idledAt.delete(id);
   }
   private async releaseUnused(readId: string, r: Reading) {
     this.clear(readId, r);
@@ -232,6 +234,7 @@ export class CloudReadAloud {
 
   async stop(readId: string): Promise<void> {
     this.stopped.set(readId, Date.now());
+    this.idledAt.delete(readId);
     this.beginAborts.get(readId)?.abort();
     const r = this.readings.get(readId);
     if (!r) return;
@@ -244,7 +247,10 @@ export class CloudReadAloud {
     const r = this.readings.get(readId);
     if (!r) return;
     this.clear(readId, r);
-    if (r.idled && r.nextFrom < r.sentences.length) this.idledAt.set(readId, { from: r.nextFrom, at: Date.now() });
+    if (r.idled && r.nextFrom < r.sentences.length) {
+      this.idledAt.set(readId, r.nextFrom);
+      if (this.idledAt.size > IDLED_KEEP) this.idledAt.delete(this.idledAt.keys().next().value!);
+    }
     try {
       if (r.spentUsd > 0) await this.d.ledger.settle(r.chatKey, r.chargeId, r.spentUsd);
       else await this.d.ledger.markUnconfirmed(r.chatKey, r.chargeId);
