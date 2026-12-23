@@ -99,6 +99,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
 
   // Re-syncs whenever the configured contextSize changes.
   const [ctxDraft, setCtxDraft] = useState<number | null>(null);
+  const [ctxTooSmall, setCtxTooSmall] = useState(false);
   useEffect(() => { if (status) setCtxDraft(status.contextSize); }, [status?.contextSize]);
 
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -139,7 +140,8 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
   const commitContext = async () => {
     if (ctxDraft == null || !status) return;
     const n = Math.floor(ctxDraft);
-    if (!Number.isFinite(n) || n < 1024) { setCtxDraft(status.contextSize); return; }
+    // The box goes back to the value in force, with why.
+    if (!Number.isFinite(n) || n < 1024) { setCtxDraft(status.contextSize); setCtxTooSmall(true); return; }
     if (n === status.contextSize) return;
     await run(() => window.claude.engine.setContext(n));
   };
@@ -511,13 +513,15 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                     step={1024}
                     value={ctxDraft ?? ''}
                     disabled={busy}
-                    onChange={(e) => setCtxDraft(e.target.value === '' ? null : Number(e.target.value))}
+                    onChange={(e) => { setCtxDraft(e.target.value === '' ? null : Number(e.target.value)); setCtxTooSmall(false); }}
                     onBlur={() => void commitContext()}
                     onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void commitContext(); }}
                     className="w-24"
                   />
                 )}
               />
+
+              {ctxTooSmall && <FieldError as="p">Context length must be at least 1024 tokens.</FieldError>}
 
               {/* A change is held while a reply streams (up to ten minutes). Two sentences: with no reply in progress it lands a
                   poll later. */}

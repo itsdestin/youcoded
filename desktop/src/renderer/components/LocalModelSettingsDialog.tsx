@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CARD_LEVEL_1, FieldError, Callout, AnchorTip, Toggle, TextInput, Select, SettingRow, Dialog, FoldRow } from './ui';
 import type { ModelSettingsWrite, StoredModelSettings } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
+import { announce } from '../utils/announce';
 
 
 // How often an open dialog re-asks main. Settable so tests need not wait.
@@ -11,6 +12,8 @@ export function setModelSettingsPollMs(ms: number): number {
   POLL.ms = ms;
   return previous;
 }
+
+const TOO_SMALL = 'Context length must be at least 1024 tokens.';
 
 const GPU_LAYER_CHOICES = ['auto', '0', '8', '16', '24', '32', '48', '64', 'all'] as const;
 
@@ -24,6 +27,10 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
   const [ctxDraft, setCtxDraft] = useState('');
   const [flagsDraft, setFlagsDraft] = useState('');
   const [advanced, setAdvanced] = useState(false);
+  const [ctxTooSmall, setCtxTooSmall] = useState(false);
+  // X and Escape close at once; a refusal that arrives after that is said as a notice instead.
+  const closed = useRef(false);
+  const sayIfClosed = (message: string) => { if (closed.current) announce(`${name}: ${message}`, { tone: 'error', durationMs: 8000 }); };
   // A count, not a flag: saves can overlap.
   const savesInFlight = useRef(0);
   const saveTick = useRef(0);
@@ -83,6 +90,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
     catch (e) {
       const message = plainMessage(e, 'Could not save.');
       setSaveErrors((prev) => (prev.includes(message) ? prev : [...prev, message]));
+      sayIfClosed(message);
     }
     finally { savesInFlight.current -= 1; }
   };
@@ -92,13 +100,18 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
     const raw = ctxDraft.trim();
     if (raw === '') { if (settings.contextLength != null) void save({ contextLength: null }); return; }
     const n = Math.floor(Number(raw));
-    if (!Number.isFinite(n) || n < 1024) { setCtxDraft(settings.contextLength == null ? '' : String(settings.contextLength)); return; }
+    if (!Number.isFinite(n) || n < 1024) {
+      setCtxDraft(settings.contextLength == null ? '' : String(settings.contextLength));
+      setCtxTooSmall(true);
+      sayIfClosed(TOO_SMALL);
+      return;
+    }
     if (n !== settings.contextLength) void save({ contextLength: n });
   };
 
   const commitFlags = () => { if (settings && flagsDraft !== settings.extraFlags) void save({ extraFlags: flagsDraft }); };
   // Escape unmounts the focused box without a blur, so what was typed is saved on the way out.
-  const close = () => { commitContext(); commitFlags(); onClose(); };
+  const close = () => { closed.current = true; commitContext(); commitFlags(); onClose(); };
 
   const gpuValue = settings ? (settings.gpuLayers === 'auto' ? 'auto' : String(settings.gpuLayers)) : 'auto';
 
@@ -131,13 +144,14 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
             step={1024}
             placeholder="Same as engine"
             value={ctxDraft}
-            onChange={(e) => setCtxDraft(e.target.value)}
+            onChange={(e) => { setCtxDraft(e.target.value); setCtxTooSmall(false); }}
             onBlur={commitContext}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) commitContext(); }}
             className="w-32"
           />
         )}
       />
+      {ctxTooSmall && <FieldError as="p">{TOO_SMALL}</FieldError>}
       <SettingRow
         variant="item"
         title="Keep loaded"

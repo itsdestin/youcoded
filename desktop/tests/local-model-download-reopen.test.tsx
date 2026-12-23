@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // Local models reopened mid-download, a download refused before its first byte, and the small form and search dead ends.
+import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import { LocalModelBrowser } from '../src/renderer/components/LocalModelBrowser';
@@ -129,6 +130,44 @@ describe('typed settings are not lost', () => {
     await act(async () => { fireEvent.keyDown(box, { key: 'Escape' }); });
     expect(onClose).toHaveBeenCalled();
     expect(setSettings).toHaveBeenCalledWith('m', { contextLength: 8192 });
+  });
+
+  // Main only rejects a bad option after running the engine, by which time the dialog is gone.
+  it('a setting refused after the dialog closed is still said', async () => {
+    claude([], {
+      settings: vi.fn().mockResolvedValue({ contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '' }),
+      setSettings: vi.fn().mockRejectedValue(new Error('Unknown option --tmep.')),
+    });
+    const said: string[] = [];
+    const listen = (e: Event) => said.push((e as CustomEvent).detail.message);
+    window.addEventListener('youcoded:notice', listen);
+    function Host() {
+      const [open, setOpen] = React.useState(true);
+      return open ? <ModelSettingsDialog open modelId="m" name="M" onClose={() => setOpen(false)} /> : <p>closed</p>;
+    }
+    render(<EscCloseProvider><Host /></EscCloseProvider>);
+    await waitFor(() => expect(screen.getByText('Advanced')).toBeTruthy());
+    fireEvent.click(screen.getByText('Advanced'));
+    const box = screen.getByLabelText('Extra engine flags');
+    fireEvent.change(box, { target: { value: '--tmep 1' } });
+    await act(async () => { fireEvent.keyDown(box, { key: 'Escape' }); });
+    expect(screen.getByText('closed')).toBeTruthy();
+    expect(said).toContain('M: Unknown option --tmep.');
+    window.removeEventListener('youcoded:notice', listen);
+  });
+
+  it('a context length under 1024 says why it went back', async () => {
+    const setSettings = vi.fn();
+    claude([], { settings: vi.fn().mockResolvedValue({ contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '' }), setSettings });
+    render(<ModelSettingsDialog open modelId="m" name="M" onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByLabelText('Context length for this model')).toBeTruthy());
+    const box = screen.getByLabelText('Context length for this model');
+    fireEvent.change(box, { target: { value: '32' } });
+    fireEvent.blur(box);
+    expect(screen.getByText('Context length must be at least 1024 tokens.')).toBeTruthy();
+    fireEvent.change(box, { target: { value: '3' } });
+    expect(screen.queryByText('Context length must be at least 1024 tokens.')).toBeNull();
+    expect(setSettings).not.toHaveBeenCalled();
   });
 
   it('Enter in the local app address box connects', async () => {
