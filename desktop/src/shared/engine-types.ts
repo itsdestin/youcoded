@@ -79,6 +79,8 @@ export type EngineInstallProgress =
   | { kind: 'download'; receivedBytes: number; totalBytes: number | null }
   | { kind: 'verify' }
   | { kind: 'unpack' }
+  /** Downloaded; the swap waits for the reply now streaming, which stopping the engine would cut off. */
+  | { kind: 'waiting' }
   | { kind: 'done'; version: string; backend: EngineBackend }
   | { kind: 'error'; message: string };
 

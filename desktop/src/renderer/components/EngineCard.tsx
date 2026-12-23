@@ -38,7 +38,7 @@ interface EngineStatusView {
 
 type Progress =
   | { kind: 'download'; receivedBytes: number; totalBytes: number | null }
-  | { kind: 'verify' } | { kind: 'unpack' }
+  | { kind: 'verify' } | { kind: 'unpack' } | { kind: 'waiting' }
   | { kind: 'done' } | { kind: 'error'; message: string };
 
 // Same 1000-based units as Hugging Face and the file manager.
@@ -367,6 +367,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
       {busy && (progress?.kind === 'verify' || progress?.kind === 'unpack') && (
         <p className="mt-2 text-3xs text-fg-dim">{progress.kind === 'verify' ? 'Verifying download…' : 'Unpacking…'}</p>
       )}
+      {busy && progress?.kind === 'waiting' && <p className="mt-2 text-3xs text-fg-dim">Applies after the current reply.</p>}
       {error && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={error.message} onRetry={error.retry} />}
       {updateAvailable && !busy && (
         <p className="mt-2 text-3xs text-fg-dim">
