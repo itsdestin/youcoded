@@ -22,6 +22,16 @@ describe('StallProfiler', () => {
     expect(fs.existsSync(dir)).toBe(false);
   });
 
+  it('by default samples at most 20 times a second (each sample wakes an idle computer)', async () => {
+    const post = vi.spyOn(inspector.Session.prototype, 'post');
+    const p = new StallProfiler({ dir: tmp() });
+    p.start();
+    const set = post.mock.calls.find((c) => String(c[0]) === 'Profiler.setSamplingInterval');
+    post.mockRestore();
+    await p.stop();
+    expect((set![1] as unknown as { interval: number }).interval).toBeGreaterThanOrEqual(50_000);
+  });
+
   it('a 2 s+ stall saves a loadable .cpuprofile named with the stall timestamp and length', async () => {
     const dir = tmp();
     const p = new StallProfiler({ dir, sampleIntervalUs: 1000 });

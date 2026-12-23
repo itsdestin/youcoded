@@ -35,7 +35,7 @@ import { RemoteConfig } from './remote-config';
 import { LocalSkillProvider } from './skill-provider';
 import { shouldAutoApprove, shouldAutoApproveDocComment } from './permission-auto-approve';
 import { trackOutsideComments, judgeCommentAsk } from './cc-outside-comments';
-import { getPermissionOverrides, setForgetSessionAttention } from './app-signals';
+import { getPermissionOverrides, setForgetSessionAttention, untrackClosedChat } from './app-signals';
 import { IPC, type SessionOwnershipAcquired } from '../shared/types';
 import { log, rotateLog } from './logger';
 import { applyWindowsUserToolsToEnv, userLocalToolsBinDir } from './prerequisite-installer';
@@ -321,7 +321,7 @@ setForgetSessionAttention(attention.forgetSession); // ipc-handlers reaches it t
 function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
   // Ends the chats a closing window's person agreed to end.
   const endSessions = {
-    untrack: (sid: string) => welcomeBackStore?.untrack(sid),
+    untrack: (sid: string) => untrackClosedChat(sid),
     destroySession: (sid: string) => sessionManager.destroySession(sid),
     releaseSession: (sid: string) => windowRegistry.releaseSession(sid),
   };

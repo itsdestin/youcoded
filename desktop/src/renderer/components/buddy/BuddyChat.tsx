@@ -142,10 +142,12 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   // Ask first, as the main window does, unless "Don't show again" is set (one stored setting for both).
   const [closePromptFor, setClosePromptFor] = useState<string | null>(null);
   const destroySession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
+  const chatStore = useChatStore();
   const closeSession = useCallback((id: string) => {
-    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1') destroySession(id);
+    // Waiting messages are lost with the chat, so it asks even with "Don't show again" on.
+    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !chatStore.getState().get(id)?.queuedMessages.length) destroySession(id);
     else setClosePromptFor(id);
-  }, [destroySession]);
+  }, [destroySession, chatStore]);
   // These screens exist only in the main window, so the buddy brings it up with that screen open.
   const openResume = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'resume' }); }, []);
   const openModelPicker = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'model' }); }, []);
@@ -174,7 +176,6 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
 
   // The same blocked-send gate as App.tsx: never type into a Claude Code menu. With no terminal
   // here, the toast's terminal action opens the main window.
-  const chatStore = useChatStore();
   const chatStateRef = useRef<Map<string, SessionChatState>>(chatStore.getState());
   useEffect(() => {
     chatStateRef.current = chatStore.getState();
@@ -252,6 +253,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         <CloseChatPrompt
           chatId={closePromptFor}
           name={sessions.find((s) => s.id === closePromptFor)?.name}
+          waitingMessages={closePromptFor ? chatStore.getState().get(closePromptFor)?.queuedMessages.length : 0}
           onDismiss={() => setClosePromptFor(null)}
           onClose={destroySession}
         />

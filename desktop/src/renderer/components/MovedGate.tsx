@@ -30,7 +30,7 @@ export default function MovedGate({ device, onExit, onResume, canResume = true }
   return (
     <Gate
       title={`This session was taken over on ${device ?? 'another device'}.`}
-      detail="Claude Code ended here when the conversation moved. You can resume it on this device, or close it out."
+      detail="This chat stopped here when it moved. You can resume it on this device, or close it out."
     >
       <Button variant="secondary" size="lg" onClick={onExit} className="py-1.5">
         Exit session
