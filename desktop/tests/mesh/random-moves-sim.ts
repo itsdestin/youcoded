@@ -47,16 +47,15 @@ const NAMES = ['A', 'B', 'C', 'D'];
 
 // Faults of a move. 'refuse': the new device cannot take it. 'start': it fails to start there (after the move). 'old-drops' / 'new-drops': that device loses the network as its session is ended / started.
 // 'old-wont-end': ending the old session fails once. 'old-stuck': it fails every time until the end of the sequence. 'slow-exit': the program takes long to exit and writes while closing. 'late-write': something the program started writes just after it exited.
-// 'mute-target' / 'mute-old': nothing the new / old device sends on the live line arrives during the move (its answers, a readiness one included, are lost). 'seal': TIED TO TODAY (the old device cannot write its seal).
-const FAULTS = ['seal', 'refuse', 'start', 'old-drops', 'new-drops', 'old-wont-end', 'old-stuck', 'slow-exit', 'late-write', 'mute-target', 'mute-old'] as const;
+// 'mute-target' / 'mute-old': nothing the new / old device sends on the live line arrives during the move (its answers, a readiness one included, are lost).
+const FAULTS = ['refuse', 'start', 'old-drops', 'new-drops', 'old-wont-end', 'old-stuck', 'slow-exit', 'late-write', 'mute-target', 'mute-old'] as const;
 type Fault = typeof FAULTS[number];
 export type Step =
   // 'queue': a message is left waiting in that app (typed while it was busy); it is sent with the next thing said there.
   | { k: 'say' | 'unanswered' | 'stopped' | 'begin' | 'tool' | 'finish' | 'queue' | 'close' | 'open' | 'offline' | 'online' | 'restart'; d: number; settle: boolean }
   | { k: 'move'; by: number; to: number; fault: Fault | null; settle: boolean }
-  // 'bare': TIED TO TODAY. A move whose answer named no copy, so the taker goes by the log's seal alone. Not drawn at random (no weight); written into a sequence by hand.
   // 'probe': type on a device; where the app refuses, take the way it offers, then type.
-  | { k: 'continue' | 'remove' | 'bare' | 'lose' | 'probe'; d: number; settle: boolean }
+  | { k: 'continue' | 'remove' | 'lose' | 'probe'; d: number; settle: boolean }
   // 'lag': what this device sends arrives late and out of order (0 = on time again). 'kill': its app dies just before its n-th write to disk from now, and is started again after that step.
   | { k: 'lag'; d: number; ms: number; settle: boolean }
   | { k: 'kill'; d: number; after: number; settle: boolean }
@@ -117,12 +116,7 @@ interface Mark { id: string; on: string }
 export class Broken extends Error { after: string[] = []; constructor(readonly kind: string, detail: string) { super(`${kind}: ${detail}`); } }
 /** THE PROMISES TODAY'S CODE BREAKS, by name, and what mends each (docs/active/plans/2026-12-22-mesh-move-rebuild.md). Each build step must shorten this list: delete the line, and the sweep holds the code to it.
  *  A broken promise on the list is noted and the sequence goes on, so what lies behind it is still checked. MESH_SIM_STRICT=1 holds to every promise. */
-export const EXPECTED: Record<string, string> = {
-  'started-before-old-exited': 'the new device starts before the old program has closed (step 6: one hand-over after proof of exit)',
-  'closing-lines-left-behind': 'what the program writes while closing or just after stays out of the main chat (step 6: the final line is read after exit)',
-  'failed-move-left-on-target': 'after a kill, a move whose start fails there answers "cannot start" but the chat stays with that device (step 6: that is then the design, and the screen says so)',
-  'moves-refused-by-clock': 'two devices whose clocks differ refuse each other\'s moves as stale (step 7: STALE_MS goes with the old moves)',
-};
+export const EXPECTED: Record<string, string> = {};
 const marksOf = (text: string): string[] => text.match(/«[pr]\d+»/g) ?? [];
 const order = (m: string): number => Number(m.slice(2, -1)) * 2 + (m[1] === 'r' ? 1 : 0);
 
@@ -141,7 +135,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   let broke: Broken | null = null;
   const hit = new Set<string>();
   // (the exception for a killed app holds only in a run where one was killed)
-  const expected = (kind: string): boolean => { if (!(kind in EXPECTED) || process.env.MESH_SIM_STRICT || (kind === 'failed-move-left-on-target' && !killedRuns.size)) return false; hit.add(kind); trace?.(`    (expected) ${kind}`); return true; };
+  const expected = (kind: string): boolean => { if (!(kind in EXPECTED) || process.env.MESH_SIM_STRICT) return false; hit.add(kind); trace?.(`    (expected) ${kind}`); return true; };
   const breaks = (kind: string, detail: string): void => { if (!expected(kind)) broke ??= new Broken(kind, detail); };
   /** Faults: the device whose app dies before its n-th write; the devices that are dead until restarted. */
   const armed: Record<string, number> = {}; const dead = new Set<string>();
@@ -170,7 +164,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const chatFiles = (d: string): string[] => fs.readdirSync(dev[d].claudeDir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(dev[d].claudeDir, f));
   /** What the app does on "resume": a fresh file under a fresh id that starts as a copy of the resumed one, and says which file the session writes. */
   const resume = async (d: string, from: string): Promise<void> => {
-    const other = live().find((x) => x !== d && online(x) && app[x].open);
+    // (a copy left open from pairing asks before it takes anything: it is not the chat's program)
+    const other = live().find((x) => x !== d && online(x) && app[x].open && !(extra.has(x) && held(x)));
     if (other && online(d)) breaks('started-before-old-exited', `${d} starts the chat while ${other} still runs it`);
     if (exited && exited.d !== d) { const has = new Set(marksOf(fs.readFileSync(from, 'utf8'))); const miss = exited.marks.filter((m) => !has.has(m)); if (miss.length && !cut) breaks('final-line-not-handed', `${d} starts without ${miss.join('')} that ${exited.d} had written`); }
     const fresh = path.join(path.dirname(from), `${randomUUID()}.jsonl`); const sid = path.basename(fresh, '.jsonl');
@@ -318,7 +313,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   };
   const note = (d: string, kind: 'p' | 'r', num: number): string => { const id = `«${kind}${num}»`; written.push({ id, on: d }); return id; };
   /** What the last move or "Continue here" told the person, checked once the world is quiet. */
-  let told: { what: string; on: string; ok: boolean; wasOpen: boolean; owner: string | null; run: string } | null = null;
+  let told: { what: string; on: string; ok: boolean; wasOpen: boolean; owner: string | null; run: string; /** the refusal says the chat went there all the same (it would not start) */ went?: boolean } | null = null;
   const honest = async (): Promise<void> => {
     // (an app killed AFTER it answered runs nothing when it comes back: that says nothing about the answer)
     if (!told || live().some((d) => !online(d)) || removed.has(told.on) || dead.has(told.on) || runOf(told.on) !== told.run) return;
@@ -326,7 +321,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     if (told.ok && !runs) breaksNow('dishonest', `${told.what} said it worked, but ${told.on} does not run the chat`);
     if (!told.ok && runs && !told.wasOpen) breaksNow('dishonest', `${told.what} was refused, but ${told.on} runs the chat`);
     const owner = await hostOf(told.on);
-    if (!told.ok && told.owner && owner !== told.owner) breaksNow(told.what.startsWith('Continue') ? 'refused-but-owner-changed' : 'failed-move-left-on-target', `${told.what} was refused, but the owner changed from ${told.owner} to ${owner ?? 'nobody'}`);
+    if (!told.ok && told.owner && owner !== told.owner && !(told.went && owner === told.on)) breaksNow('refused-but-owner-changed', `${told.what} was refused, but the owner changed from ${told.owner} to ${owner ?? 'nobody'}`);
   };
   /** `d` is gone: what no other device's screen ever showed went with it. */
   const gone = (d: string): void => { if (claim?.on === d) claim = null; for (const m of written) if (![...(seenBy[m.id] ?? [])].some((x) => x !== d) && m.on === d) exempt.add(m.id); };
@@ -361,15 +356,13 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       const by = at(s.by); const to = at(s.to);
       if (by === to) return;
       const holder = live().find((x) => app[x].open && !(extra.has(x) && held(x)));
-      let restore: (() => void) | null = null;
-      if (s.fault === 'seal' && holder && typeof dev[holder].svc.sealHead === 'function') { const sp = vi.spyOn(dev[holder].svc, 'sealHead').mockRejectedValue(new Error('the disk said no')); restore = () => sp.mockRestore(); }
-      else if (s.fault && s.fault !== 'seal' && s.fault !== 'mute-target' && s.fault !== 'mute-old') { const on = s.fault.startsWith('old-') || s.fault === 'slow-exit' || s.fault === 'late-write' ? holder : to; if (on) app[on].fault = s.fault; }
+      if (s.fault && s.fault !== 'mute-target' && s.fault !== 'mute-old') { const on = s.fault.startsWith('old-') || s.fault === 'slow-exit' || s.fault === 'late-write' ? holder : to; if (on) app[on].fault = s.fault; }
       const wasOpen = app[to].open; const owner = await hostOf(by);
       const waited = !!holder && !!app[holder].waiting;
       const muted = s.fault === 'mute-target' ? to : s.fault === 'mute-old' ? holder : undefined;
       if (muted) dev[muted].carrier.passFilter = () => 'drop';
       const r = await drive(by, `move to ${to}`, () => dev[by].svc.moveChatTo(idOf(to), CHAT));
-      restore?.(); for (const x of live()) if (app[x].fault !== 'old-stuck') app[x].fault = null;
+      for (const x of live()) if (app[x].fault !== 'old-stuck') app[x].fault = null;
       // (a network lost in the middle of a move can leave the asker without an answer to give: "no answer" then claims nothing either way)
       if (muted) dev[muted].carrier.passFilter = null;
       const ok = !(r instanceof Error) && (r as { ok?: boolean }).ok === true;
@@ -379,7 +372,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (ok && claim && (!holder || claim.aware.has(holder))) claim = null;
       if (!(r instanceof Error) && !ok) unnamed(`the move to ${to} asked on ${by}`, (r as { reason?: string }).reason, s.fault);
       const unanswered = !!muted && !(r instanceof Error) && (r as { reason?: string }).reason === 'no-answer';
-      told = dead.size || unanswered || (r instanceof Error) ? null : { what: `the move to ${to} asked on ${by}`, on: to, ok, wasOpen, owner, run: runOf(to) };
+      told = dead.size || unanswered || (r instanceof Error) ? null : { what: `the move to ${to} asked on ${by}`, on: to, ok, wasOpen, owner, run: runOf(to), went: (r as { reason?: string }).reason === 'cannot-start' };
       trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r)}`);
       return;
     }
@@ -417,13 +410,6 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         const listed = chatFiles(d).find((f) => path.basename(f) === `${dev[d].svc.placedSessionOf?.(CHAT) ?? SESSION}.jsonl`);
         if (s.settle && listed) return resume(d, listed);
         await drive(d, `open on ${d}`, () => dev[d].svc.startChatHere(CHAT)); return;
-      }
-      case 'bare': {
-        const h = await hostOf(d);
-        if (!h || h === d || !online(d) || typeof dev[d].svc.takeOver !== 'function') return;
-        const r = await drive(d, `bare take-over on ${d}`, () => dev[d].svc.takeOver(CHAT, { reason: 'chip', knowing: true }), /^(checking|already-host|no-such-chat|nothing-to-continue|chat-body-on-no-device|chat-too-big)/);
-        trace?.(`    -> ${r instanceof Error ? r.message : 'taken'}`);
-        return;
       }
       case 'continue': {
         // (the screens offer it only for a chat on another device, or on none)
@@ -577,7 +563,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     if (to) {
       let r: unknown;
       for (let tries = 0; tries < 3; tries++) { exited = null; r = await drive(host, `final move to ${to}`, () => dev[host!].svc.moveChatTo(idOf(to), CHAT)); if ((r as { ok?: boolean }).ok) break; await settle(); }
-      if (!(r as { ok?: boolean }).ok) breaksNow((r as { reason?: string }).reason === 'stale' && seq.skew?.some(Boolean) ? 'moves-refused-by-clock' : 'refused-for-ever', `all online and quiet, but the move from ${host} to ${to} answers ${JSON.stringify(r)}`);
+      if (!(r as { ok?: boolean }).ok) breaksNow('refused-for-ever', `all online and quiet, but the move from ${host} to ${to} answers ${JSON.stringify(r)}`);
       else {
       claim = null;   // (asked of the device that runs it, after everyone agreed)
       await settle(); trace?.(`--- moved ${host} to ${to}`); await show();

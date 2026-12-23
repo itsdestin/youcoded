@@ -137,7 +137,10 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
     const named = mv?.hostEntry ? await copyFor(d.store, chatId, mv.hostEntry, byId, stored) : undefined;
     // WHY another device's copy does not stand in while the host is still paired: the host's own copy, even half-arrived, is what the chat is
     const hostLongest = stored.filter((c) => c.writer === hostId).sort(byLength)[0];
-    let chosen = (named && (named.writer === hostId || mv?.hostRemoved) ? named : hostLongest) ?? named ?? (mv?.hostRemoved ? [...stored].sort(byLength)[0] : undefined);
+    // WHY a hand-over's copy stands whoever wrote it: it names the exact line that was given, and the new device may hold nothing of its own yet, or an older copy
+    const he = mv?.hostEntry ? byId.get(mv.hostEntry)?.body : undefined; const handed = he?.kind === 'takeover' && he.reason === 'hand-over';
+    const asItIs = !!named && (named.writer === hostId || !!mv?.hostRemoved || handed);
+    let chosen = (asItIs ? named : hostLongest) ?? named ?? (mv?.hostRemoved ? [...stored].sort(byLength)[0] : undefined);
     if (chosen && mv?.hostRemoved) chosen = await carriedForward(d.store, chatId, chosen, stored);
     // SECOND VERSIONS are worked out here by reading, never recorded: a copy is listed when it has a line no other listed copy has. So a line that lost is listed
     // whole, however late its last lines arrive, and an older piece of the chat is not listed. The same copies give the same list on every device.
@@ -151,7 +154,7 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
       for (const w of kept) if (!inOne) inOne = await containedIn(d.store, chatId, x, w);
       if (inOne) hidden.add(x.id); else kept.push(x);
     }
-    const mainCopy = chosen && (chosen.writer === hostId || mv?.hostRemoved) ? list.find((x) => x.v.version === chosen.id) : undefined;
+    const mainCopy = chosen && (chosen.writer === hostId || mv?.hostRemoved || (asItIs && chosen === named)) ? list.find((x) => x.v.version === chosen.id) : undefined;
     // (counted over every copy, hidden ones too: lines still unsent, and when anything last arrived, are facts about the disk)
     const waiting = list.reduce((n, x) => n + x.v.waiting, 0); const lastUsedMs = list.reduce<number | null>((m, x) => (x.lastMs === null ? m : m === null ? x.lastMs : Math.max(m, x.lastMs)), null);
     if (chosen) list = list.filter((x) => !hidden.has(x.v.version));

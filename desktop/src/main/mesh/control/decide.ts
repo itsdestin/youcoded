@@ -130,7 +130,14 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
   for (const e of c.list) if (roster.isKnown(dev(e)) && e.seenHex.every((s) => ready.has(s))) ready.add(e.idHex);
 
   // Every ready entry counts, whether or not its writer has since been removed (see the header, "a removed device's past").
-  const valid = (e: ParsedEntry): boolean => ready.has(e.idHex);
+  // A hand-over moves a chat only when its signer hosts what it hands over: nobody else may give a chat away. It may also name other claims (the app's own notes of the
+  // same chat on several devices), never another device's takeover, which is a person's doing.
+  const theirsToGive = (e: ParsedEntry): boolean => {
+    if (e.body?.kind !== 'takeover' || e.body.reason !== 'hand-over') return true;
+    const named = e.body.parent.map((p) => all.get(p));
+    return named.some((x) => !!x?.body && HOST_KINDS.has(x.body.kind) && hostDev(x) === dev(e)) && named.every((x) => !!x?.body && (x.body.kind === 'claim' || (x.body.kind === 'takeover' && x.body.to === dev(e))));
+  };
+  const valid = (e: ParsedEntry): boolean => ready.has(e.idHex) && theirsToGive(e);
   const cv = c.list.filter(valid);
 
   // Rule 14: the latest entry of a kind; concurrent ones, the lower id.
@@ -242,7 +249,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
   const continuesOf = (e: ParsedEntry): Set<string> => {
     let out = contMemo.get(e.idHex);
     if (!out) {
-      out = new Set([e.idHex, ...hostAncestors(e.idHex)].filter((x) => { const h = all.get(x); return !!h && valid(h) && h.body?.kind === 'takeover' && h.body.reason !== 'chip'; }));
+      out = new Set([e.idHex, ...hostAncestors(e.idHex)].filter((x) => { const h = all.get(x); return !!h && valid(h) && h.body?.kind === 'takeover' && h.body.reason !== 'chip' && h.body.reason !== 'hand-over'; }));
       contMemo.set(e.idHex, out);
     }
     return out;

@@ -478,28 +478,19 @@ export class MeshDevicesUi {
     // (a repeat press, or the screen asking again while the chat arrives, finds it already here and keeps what the first one saw)
     if (before && !before.isThisDevice && before.deviceName) this.#filesOn.set(chatId, before.deviceName);
     const filesOn = this.#filesOn.get(chatId) ?? null;
-    // WHY the device the chat runs on is asked first (Destin, move follow-ups): a reply being written there must not be cut. An OFF device cannot answer, so the existing "device is off" flow is unchanged.
-    const hold = await svc.holdForContinue(chatId, false);
-    // WHY a flag (two-computer run 18): the other device is "busy" because it is moving this very chat HERE (its "Move to <this device>" pressed at the same moment). The chat has then arrived by the other press: the outcome asked for
-    // is the outcome that happened, so nothing is taken over a second time and nothing is shown as an error.
-    let arrivedByOtherPress = false;
-    // WHY every refusal (not only the two reasons the screen knows): an unreadable control log answers `error`, and carrying on to take over the chat then would skip the check that the device it runs on is not mid-reply
-    if (hold.refused && !hold.refused.ok) {
-      const why = hold.refused.reason;
-      if (why === 'reply-running' || why === 'message-waiting' || why === 'chat-checking' || why === 'no-answer') return fail(why);
-      // WHY `busy` is looked into and not guessed (two devices wanting one chat): another move holds the chat. The cause is told only when it is KNOWN: the chat now runs on another device than before. Otherwise the general notice, never an invented cause.
-      if (why === 'busy') {
-        for (let look = 0; look < 6; look++) {
-          const now = (await this.chatFacts())?.find((c) => c.chatId === chatId);
-          if (now && before && now.device !== before.device && !now.isThisDevice) return { ok: false, failure: { reason: 'chat-moved-first', detail: now.deviceName } };
-          if (now && before && now.device !== before.device && now.isThisDevice) { arrivedByOtherPress = true; break; }
-          if (look < 5) await new Promise<void>((r) => setTimeout(r, 500));
-        }
+    // WHY the device the chat runs on gives it away when it is on (only it knows the last line, and whether a reply is being written there). "Continue here" alone takes a chat: the device is off, or nobody runs it.
+    if (before && !before.isThisDevice && before.deviceName && before.deviceOnline) {
+      const r = await svc.moveChatTo(svc.status().deviceId, chatId, false, undefined, { start: false, talk: projectMissing });
+      if (!r.ok) {
+        // WHY looked into and not guessed (two devices wanting one chat): the cause is told only when it is KNOWN, i.e. the chat now runs somewhere else than before
+        const now = r.reason === 'busy' || r.reason === 'stale' ? (await this.chatFacts())?.find((c) => c.chatId === chatId) : undefined;
+        if (now && now.device !== before.device && !now.isThisDevice) return { ok: false, failure: { reason: 'chat-moved-first', detail: now.deviceName } };
+        // WHY a flag-free fall-through when it arrived anyway (two-computer run 18: the other device's "Move to <this device>" pressed at the same moment): the outcome asked for is the outcome that happened
+        if (!now?.isThisDevice) return { ok: false, failure: moveFailure(r.reason) };
       }
-      if (!arrivedByOtherPress) return fail('error');
-    }
-    if (!arrivedByOtherPress) try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true, ...(hold.fin ? { final: hold.fin } : {}) }); } catch (e) {
-      svc.releaseContinue(chatId, hold.held);
+      // WHY checked: an answer can arrive before the hand-over it speaks of, and resuming without it would resume the older file
+      if (!(await this.chatFacts())?.find((c) => c.chatId === chatId)?.isThisDevice) return fail('chat-arriving');
+    } else try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true }); } catch (e) {
       const m = e instanceof Error ? e.message : '';
       // already ours (a second press, or the first finished after the screen was drawn): carry on to the id below
       if (!m.startsWith('already-host')) {
@@ -512,7 +503,6 @@ export class MeshDevicesUi {
         return fail('error');
       }
     }
-    svc.releaseContinue(chatId, hold.held);
     // WHY remembered: if the program exits the moment the window starts it, the chat goes back where it came from (confirmStart)
     if (before && !before.isThisDevice && before.deviceOnline) this.#cameFrom.set(chatId, before.device); else if (!before?.isThisDevice) this.#cameFrom.delete(chatId);
     if (svc.hostStatus(chatId)?.outcome === 'waiting') await svc.placeForPress(chatId);
@@ -642,9 +632,10 @@ export class MeshDevicesUi {
     const row = (await this.#svc.chats()).find((r) => r.chatId === t.chat);
     // WHY no question to the device when it is this one: bringing a chat here asks nobody; the engine checks it itself
     // WHY bringing a chat HERE asks only the device it runs on ("is a reply running?"): the engine's own take-over checks the rest
-    let asked: { ok: boolean; reason?: string; notes: string[] };
-    if (t.target.isThis) { const h = await this.#svc.holdForContinue(t.chat, true); asked = h.refused && !h.refused.ok ? h.refused : { ok: true, notes: h.notes }; }
-    else asked = await this.#svc.moveChatTo(t.target.id, t.chat, true);
+    let asked: { ok: boolean; reason?: string };
+    const r = await this.#svc.moveChatTo(t.target.id, t.chat, true);
+    // WHY only what the running device says when the chat would come HERE: this device's own project and model cases have their own screens
+    asked = t.target.isThis && !r.ok && !['reply-running', 'message-waiting', 'chat-checking', 'busy', 'error'].includes(r.reason) ? { ok: true } : r;
     const replyRunning = !asked.ok && (asked.reason === 'reply-running' || asked.reason === 'message-waiting');
     // WHY the sign-in stop is held back while the project is missing here (DECISIONS §7): the offer to copy the project must stay reachable on an unsigned device; the copy runs, and the sign-in sentence comes when the chat would move (the takeover door refuses it)
     const projectMissingHere = !!row?.project && !(await this.#svc.projectIsHereFor(row.project).catch(() => true /* benign: not knowing claims nothing, so the stop stays */));
@@ -836,7 +827,7 @@ function moveFailure(reason: string): MeshFailure {
     case 'offline': return { reason: 'device-offline' };
     case 'no-answer': return { reason: 'no-answer' };
     case 'busy': return { reason: 'target-busy' };
-    case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'claude-missing': case 'cannot-start': case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': return { reason };
+    case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'claude-missing': case 'cannot-start': case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': case 'chat-arriving': return { reason };
     default: return { reason: 'error' };
   }
 }

@@ -122,8 +122,8 @@ export class ControlLog {
 
   // ---- Phase 5 (host changes): the entries a device writes when hosting changes, and the answer decide gives. The RULES for when to write each are in decide.ts's header;
   // the service decides WHEN (a user tapped Continue here, a takeover learned of, a pending chat needs a relation).
-  takeover(chat: string, a: { parent: string[]; segment: number; atLines: number; atHash: string; reason: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean }): Promise<SignedEntry> {
-    return this.make(chat, { kind: 'takeover', to: this.#o.identity.deviceId, ...a });
+  takeover(chat: string, a: { parent: string[]; segment: number; atLines: number; atHash: string; reason: 'chip' | 'host-offline' | 'host-removed' | 'no-connection' | 'hand-over'; knowing?: boolean; to?: Buffer; mode?: string }): Promise<SignedEntry> {
+    return this.make(chat, { kind: 'takeover', ...a, to: a.to ?? this.#o.identity.deviceId });
   }
   relation(chat: string, a: { a: string; b: string; prefix: boolean; basis?: 'combine' }): Promise<SignedEntry> { return this.make(chat, { kind: 'relation', ...a }); }
   bound(chat: string, runtimeSessionId: string): Promise<SignedEntry> { return this.make(chat, { kind: 'bound', runtimeSessionId }); }

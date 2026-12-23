@@ -43,7 +43,8 @@ const MAX_MODEL = 80;
 const MAX_PROJECT_ID = 256;
 
 interface Head { segment: number; lines: number; hash: string }
-const TAKEOVER_REASONS = ['chip', 'host-offline', 'host-removed', 'no-connection'] as const;
+// `hand-over`: written by the device that ran the chat (decide.ts takes it from no other); it is how a chat moves. The rest are written by the device taking it.
+const TAKEOVER_REASONS = ['chip', 'host-offline', 'host-removed', 'no-connection', 'hand-over'] as const;
 type TakeoverReason = (typeof TAKEOVER_REASONS)[number];
 /** Which of the two tails one device can owe for one takeover (design 5.4 rule 10c). */
 /** The copy's COMBINE chain at the moment of the claim (combine-chain.ts): `rule` = which counting rule made it, `lines` = how many lines counted, `hash` = the chain value after them. */
@@ -55,7 +56,7 @@ export interface RenamedBody { kind: 'renamed'; title: string }
 export interface FlagBody { kind: 'flag'; name: string; on: boolean }
 export interface SegmentBody { kind: 'segment'; segment: number; previousHead: Head | null }
 /** WHY `parent` is a list: a takeover names the host entry it takes over AND every host entry its own device wrote that is still a tip (rule 4). Empty only for `host-removed` (rule 9). */
-export interface TakeoverBody { kind: 'takeover'; parent: string[]; to: string; segment: number; atLines: number; atHash: string; knowing: boolean; reason: TakeoverReason }
+export interface TakeoverBody { kind: 'takeover'; parent: string[]; to: string; segment: number; atLines: number; atHash: string; knowing: boolean; reason: TakeoverReason; /** hand-over only: the permission mode the chat had when it left */ mode?: string }
 /** "a and b are host entries neither of which names the other as parent: is one a prefix of the other?" (rule 5). */
 /** WHY `basis`: absent = the two heads' RAW chains were compared (the original rule). 'combine' = their `combine` heads were compared (design 5.4 rule 5, 5.1 combining), so invisible bookkeeping lines never count as a difference. Only two claims that both carry a current `combine` can be related this way, and only the host of the longer one may write it (decide.ts). */
 export interface RelationBody { kind: 'relation'; a: string; b: string; prefix: boolean; basis?: 'combine' }
@@ -136,14 +137,14 @@ const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
   },
   [KIND_SEGMENT]: (b) => { const m = asMap(b, 'segment'); onlyKeys(m, ['segment', 'previousHead'], 'segment'); return { kind: 'segment', segment: asUint(m.segment, 'segment', 1 << 20), previousHead: m.previousHead === null ? null : readHead(m.previousHead, 'previousHead') }; },
   [KIND_TAKEOVER]: (b) => {
-    const m = asMap(b, 'takeover'); onlyKeys(m, ['parent', 'to', 'segment', 'atLines', 'atHash', 'knowing', 'reason'], 'takeover');
+    const m = asMap(b, 'takeover'); onlyKeys(m, ['parent', 'to', 'segment', 'atLines', 'atHash', 'knowing', 'reason', 'mode'], 'takeover');
     const reason = asText(m.reason, 'reason', 16) as TakeoverReason;
     if (!TAKEOVER_REASONS.includes(reason)) throw new MeshCryptoError('malformed', 'takeover reason');
     const parent = [...new Set(idList(m.parent, 'parent', MAX_PARENTS))].sort();
     // WHY: an empty parent list means "there was no host entry left to take over", which only a host-removed takeover can honestly say (rule 4).
     if (parent.length === 0 && reason !== 'host-removed') throw new MeshCryptoError('malformed', 'takeover: no parent');
     if (typeof m.knowing !== 'boolean') throw new MeshCryptoError('malformed', 'takeover knowing');
-    return { kind: 'takeover', parent, to: hex(asBytes(m.to, 'to', 16)), segment: asUint(m.segment, 'segment', 1 << 20), atLines: asUint(m.atLines, 'atLines'), atHash: id32(m.atHash, 'atHash'), knowing: m.knowing, reason };
+    return { kind: 'takeover', parent, to: hex(asBytes(m.to, 'to', 16)), segment: asUint(m.segment, 'segment', 1 << 20), atLines: asUint(m.atLines, 'atLines'), atHash: id32(m.atHash, 'atHash'), knowing: m.knowing, reason, ...(m.mode === undefined ? {} : { mode: asText(m.mode, 'mode', 32) }) };
   },
   [KIND_RELATION]: (b) => {
     const m = asMap(b, 'relation'); onlyKeys(m, ['a', 'b', 'prefix', 'basis'], 'relation');
@@ -194,7 +195,7 @@ export type NewEntry =
   | { kind: 'renamed'; title: string }
   | { kind: 'flag'; name: string; on: boolean }
   | { kind: 'segment'; segment: number; previousHead?: Head | null }
-  | { kind: 'takeover'; parent: string[]; to: Buffer; segment: number; atLines: number; atHash: string; knowing?: boolean; reason: TakeoverReason }
+  | { kind: 'takeover'; parent: string[]; to: Buffer; segment: number; atLines: number; atHash: string; knowing?: boolean; reason: TakeoverReason; mode?: string }
   | { kind: 'relation'; a: string; b: string; prefix: boolean; basis?: 'combine' }
   | { kind: 'version'; from: string; atLines: number; deliberate: boolean; splitBy?: string[] }
   | { kind: 'bound'; runtimeSessionId: string }
@@ -214,7 +215,7 @@ function bodyValue(n: NewEntry): CborValue {
     case 'renamed': return { title: cleanText(n.title, MAX_TITLE) };
     case 'flag': return { name: n.name, on: n.on };
     case 'segment': return { segment: n.segment, previousHead: n.previousHead ? headValue(n.previousHead) : null };
-    case 'takeover': return { parent: [...new Set(n.parent)].sort().map(bytes32), to: n.to, segment: n.segment, atLines: n.atLines, atHash: bytes32(n.atHash), knowing: n.knowing === true, reason: n.reason };
+    case 'takeover': return { parent: [...new Set(n.parent)].sort().map(bytes32), to: n.to, segment: n.segment, atLines: n.atLines, atHash: bytes32(n.atHash), knowing: n.knowing === true, reason: n.reason, ...(n.mode === undefined ? {} : { mode: n.mode }) };
     case 'relation': return { a: bytes32(n.a), b: bytes32(n.b), prefix: n.prefix, ...(n.basis ? { basis: n.basis } : {}) };
     case 'version': return { from: bytes32(n.from), atLines: n.atLines, deliberate: n.deliberate, splitBy: (n.splitBy ?? []).map(bytes32) };
     case 'bound': return { runtimeSessionId: n.runtimeSessionId };
@@ -243,7 +244,8 @@ function checkShape(e: SignedEntry): ParsedBody | null {
   // WHY: a `claim` says "this device hosts this chat". If any member could name another device as host, one device could make another the host of every chat.
   if (body?.kind === 'claim' && body.host !== hex(e.device)) throw new ControlRefused('host-not-author');
   // WHY the same for takeover: `to` is the new host; if any member could name another device there, one device could make another host every chat.
-  if (body?.kind === 'takeover' && body.to !== hex(e.device)) throw new ControlRefused('host-not-author');
+  // (a `hand-over` names another device: it counts only when its signer is the device giving the chat away, decide.ts)
+  if (body?.kind === 'takeover' && body.reason !== 'hand-over' && body.to !== hex(e.device)) throw new ControlRefused('host-not-author');
   return body;
 }
 
