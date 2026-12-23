@@ -501,8 +501,11 @@ export function registerIpcHandlers(
     }
     // large files of this project that are not here (main/mesh/files): said once at start, only when there are some
     if (opts.provider === 'claude' && !opts.talkOnly && opts.cwd) {
-      const missing = await activeMeshUi()?.missingAt(opts.cwd);
-      if (missing?.rows.length) opts = { ...opts, contextNote: [opts.contextNote, startNote(missing.rows)].filter(Boolean).join('\n\n') };
+      // a note that cannot be made never fails a start
+      try {
+        const missing = await activeMeshUi()?.missingAt(opts.cwd);
+        if (missing?.rows.length) opts = { ...opts, contextNote: [opts.contextNote, startNote(missing.rows)].filter(Boolean).join('\n\n') };
+      } catch (cause) { log('WARN', 'IPC', 'could not list the project files that are not on this device', { error: String(cause) }); }
       checkWindow();
     }
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
