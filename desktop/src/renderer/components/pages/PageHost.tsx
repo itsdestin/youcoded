@@ -31,11 +31,10 @@ import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
 import { HOME_TAB, officeDocFor, previewOfficeComments, previewOfficeTabs, revealInline, selectTab, useOfficeTabs } from '../office/office-store';
 import { OfficeAlerts } from '../office/OfficeAlerts';
 import { PageGlyph, PagesIcon, PinGlyph } from './page-icons';
-import { copyText } from '../context-menu/clipboard';
 import { PagesEmptyCard } from './PagesEmptyCard';
 import type { PageStartSessionRequest } from './PageCreateDialog';
 import { usePages, setPagePinned, refreshPages, publishPages } from './use-pages';
-import { discardPageSave, flushPageSave, queuePageSave, retryPageSave, savePageNow, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
+import { copyUnsavedPageData, discardPageSave, flushPageSave, queuePageSave, retryPageSave, savePageNow, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
 import { decidePageOpen, PAGE_FRAME_NAME } from '../../../shared/page-open-rule';
 import { getCapabilities, isAndroid } from '../../platform';
 import { usePageSockets } from './use-page-sockets';
@@ -126,7 +125,7 @@ const WORKBENCH_PAGE_CHAT = 'wb-1';
 type Load =
   | { state: 'idle' }
   | { state: 'loading' }
-  | { state: 'ready'; page: PageDocument; doc: string }
+  | { state: 'ready'; page: PageDocument; doc: string; tick: number }
   | { state: 'failed'; failure: PageLoadFailure };
 
 /** The page's assistant, floating over a page's bottom right (step 3 design, round 3: Destin picked
@@ -351,7 +350,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         try { frameDataRef.current = JSON.stringify(data ?? null); } catch { frameDataRef.current = 'null'; }
         const seeNow = paneIsGlass();
         // The document's policy is built from THIS page's connections.
-        setLoad({ state: 'ready', page: r.page, doc: prepareHostedDocument(r.page.html, readThemeCss(document.documentElement, seeNow), PAGE_KIT_CSS, data, r.page.connections ?? [], seeNow) });
+        setLoad({ state: 'ready', tick: reloadTick, page: r.page, doc: prepareHostedDocument(r.page.html, readThemeCss(document.documentElement, seeNow), PAGE_KIT_CSS, data, r.page.connections ?? [], seeNow) });
       } else setLoad({ state: 'failed', failure: r.failure });
     }, () => {
       if (!cancelled) setLoad({ state: 'failed', failure: { kind: 'unreadable', message: 'The page could not be read.' } });
@@ -592,6 +591,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const loadedPage = load.state === 'ready' ? load.page : null;
   const saveProblems = usePageSaveProblems();
   const saveProblem = saveProblems.find((p) => p.pageId === pageId) ?? saveProblems[0];
+  // The notice takes its own room above the page: laid over it, the page's title and buttons drew through the words.
+  const [noticeHeight, setNoticeHeight] = useState(0);
+  // The open page still shows what was discarded, so it is read and drawn again.
+  const discardSave = (id: string) => { void discardPageSave(id).then(() => { if (id === pageId) setReloadTick((n) => n + 1); }); };
   const awaitingApproval = needsApproval(loadedPage ?? summary);
 
   // The page's assistant (pages-finish step 3): its own chat, started or reopened when its button is pressed.
@@ -623,6 +626,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const bannerShown = usePageBannerShown(summary?.id ?? null);
   // WHY the room: the banner sits across the top of the page's pane; one line on a computer, more on a phone where its words wrap.
   const bannerInset = bannerShown && load.state === 'ready' && !awaitingApproval ? (phoneLayout ? 84 : 52) : 0;
+  const frameInset = bannerInset + (saveProblem ? noticeHeight : 0);
   // WHY a ref and only [chatOpen, page] as triggers: `open` changes with the chat's status, and re-running on that
   // would retry a failed start by itself, over and over; a failure waits for Try again.
   const openAssistantRef = useRef(assistant.open);
@@ -837,7 +841,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
             <div className="absolute inset-0"><AutomationsView visible={open && isAutomations} /></div>
           )}
           {open && <>
-          {saveProblem && <PageSaveNotice problem={saveProblem} />}
+          {saveProblem && <PageSaveNotice problem={saveProblem} top={bannerInset} onDiscard={discardSave} onHeight={setNoticeHeight} />}
           {load.state === 'idle' && loaded && !failed && !isBuiltinBody && !listOnTop && <ScreenMark name="pages" />}
           {load.state === 'ready' && pageId && <ScreenMark name={`pages/${pageFocus ? 'focus' : 'page'}/${pageId}`} />}
           {load.state === 'idle' && !loaded && <LoadingState what="pages" />}
@@ -879,6 +883,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           )}
           {load.state === 'ready' && !awaitingApproval && ((wallFrame.mode === 'srcdoc' && !foreignPageNeedsWall(summary?.foreign)) || wallFrame.mode === 'ready') && (
             <iframe
+              // WHY: a reload asked for on purpose (Discard, Put back) must be a new frame even when the document reads
+              // the same, or the page keeps what it was showing.
+              key={load.tick}
               ref={frameRef}
               // WHY one or the other: on the computer the page loads from its own walled-off address; elsewhere it is the in-page
               // frame it has always been. Never both, and never a silent fall back from one to the other.
@@ -887,7 +894,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               // pages by it, and refuses to let one navigate itself away (design §4).
               name={PAGE_FRAME_NAME}
               sandbox="allow-scripts allow-forms"
-              style={bannerInset ? { top: bannerInset, height: `calc(100% - ${bannerInset}px)` } : undefined}
+              style={frameInset ? { top: frameInset, height: `calc(100% - ${frameInset}px)` } : undefined}
               className={`scroll-mask-frame absolute inset-0 w-full h-full border-0 ${seeThrough ? '' : 'bg-canvas'}`}
               title={title}
             />
@@ -960,19 +967,31 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
 }
 
 /** Unsaved data: retrying, or (final) held until copied or discarded. */
-function PageSaveNotice({ problem }: { problem: SaveProblem }) {
+function PageSaveNotice({ problem, top, onDiscard, onHeight }: { problem: SaveProblem; top: number; onDiscard: (pageId: string) => void; onHeight: (px: number) => void }) {
   const text = `Latest changes to “${problem.name}” are not saved. ${problem.message}`;
-  const copy = { label: 'Copy unsaved data', onClick: () => { void copyText(JSON.stringify(unsavedPageData(problem.pageId)?.data ?? null)); } };
+  const copy = { label: 'Copy unsaved data', onClick: () => copyUnsavedPageData(problem.pageId) };
+  // The words wrap differently on every width, so the room it needs is measured.
+  const boxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => onHeight(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [onHeight]);
   return (
-    <div className="absolute inset-x-0 top-0 z-10 p-3">
-      {problem.final ? (
-        <Callout tone="danger" role="alert" actions={<>
-          <Button variant="secondary" size="sm" onClick={() => discardPageSave(problem.pageId)}>Discard</Button>
-          <Button variant="primary" size="sm" onClick={copy.onClick}>{copy.label}</Button>
-        </>}>{text}</Callout>
-      ) : (
-        <ErrorState message={`${text} Still trying.`} onRetry={() => retryPageSave(problem.pageId)} moreActions={[copy]} />
-      )}
+    <div ref={boxRef} className="absolute inset-x-0 z-10 p-3" style={{ top }}>
+      {/* Solid behind the see-through tint: it can still lie over a built-in screen. */}
+      <div className="rounded-lg bg-panel">
+        {problem.final ? (
+          <Callout tone="danger" role="alert" actions={<>
+            <Button variant="secondary" size="sm" onClick={() => onDiscard(problem.pageId)}>Discard</Button>
+            <Button variant="primary" size="sm" onClick={copy.onClick}>{copy.label}</Button>
+          </>}>{text}</Callout>
+        ) : (
+          <ErrorState message={`${text} Still trying.`} onRetry={() => retryPageSave(problem.pageId)} moreActions={[copy]} />
+        )}
+      </div>
     </div>
   );
 }

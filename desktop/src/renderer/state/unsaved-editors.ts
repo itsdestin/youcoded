@@ -1,4 +1,4 @@
-// This window's unsaved edits (open text file, parked draft, Office document). Main reads the
+// This window's unsaved edits (open text file, parked draft, Office document, page data that cannot be saved). Main reads the
 // names (`office:other-unsaved`) and refuses a quit or last-window close while any exist
 // (main/unsaved-quit.ts): a beforeunload veto comes only after sessions are stopped, and a
 // parked draft has no editor to veto anything.
@@ -17,6 +17,8 @@ export interface UnsavedEdit {
   name: string;
   /** Parked drafts only (no editor on screen). */
   parked?: { available(): Promise<DraftFileStatus>; save(o?: ParkedSaveOptions): Promise<ParkedSaveResult> };
+  /** Page data that could not be saved (pages/page-saves.ts): nothing to save it to, so it can be copied. */
+  copyData?: () => void;
   /** Office's resolves once main dropped its recovery journal. */
   discard(): void | Promise<void>;
 }
