@@ -63,7 +63,6 @@ function splitPartyError(msg: string | null): { words: string; detail: string | 
 
 function ErrorScreen({ connection }: { connection: GameConnection }) {
   const state = useGameState();
-  const dispatch = useGameDispatch();
   const { hint } = classifyPartyError(state.partyError);
   const { words, detail } = splitPartyError(state.partyError);
   // Track retries so we can offer a harder reload after repeated failures —
@@ -82,11 +81,9 @@ function ErrorScreen({ connection }: { connection: GameConnection }) {
   };
 
   // An error is the one notice box (design guide) in place of the whole pane: connection error then hint, Retry
-  // filled and last; "Reload app" only after two retries.
-  const more = [
-    ...(retryCount >= 2 ? [{ label: 'Reload app', onClick: () => reloadAfterOfficeSave() }] : []),
-    { label: 'Dismiss', onClick: () => dispatch({ type: 'CLEAR_CHALLENGE' }) },
-  ];
+  // filled and last; "Reload app" only after two retries. No Dismiss: there is no lobby to go back to
+  // while disconnected, so it left a bare spinner.
+  const more = retryCount >= 2 ? [{ label: 'Reload app', onClick: () => reloadAfterOfficeSave() }] : [];
   return (
     <div className="flex-1 flex flex-col justify-center px-4 py-8 space-y-2">
       <ErrorState
