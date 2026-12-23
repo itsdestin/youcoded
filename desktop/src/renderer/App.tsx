@@ -120,6 +120,7 @@ import { TerminalScrollButtons } from './components/TerminalToolbar';
 import { InitializingCover } from './components/InitializingCover';
 import { composerDisabled, composerDisabledReason, usePendingPromptActive, startedIds, announcedAsStarted } from './state/startup-dialog-store';
 import MovedGate, { EndedGate } from './components/MovedGate';
+import { getVisibleScreenText, lastLines } from './hooks/terminal-registry';
 import { readBuddyStyle } from './components/BuddyStyleRow';
 import QuitSessionsPrompt from './components/QuitSessionsPrompt';
 import { fetchReopenList, forgetReopenList, resolveNativeBinding } from './state/welcome-back'; import { COPY } from '../shared/chatsearch-refs'; import { CLOSE_PROMPT_SUPPRESS_KEY } from './components/CloseSessionPrompt';
@@ -763,7 +764,7 @@ function AppInner() {
       if (crashed && crashed.provider !== 'shell' && !isPending(`close:${id}`)) {
         const messages = chatStore.getState().get(id)?.timeline ?? [];
         const talked = !!crashed.resumeSessionId || messages.some((e) => e.kind === 'user');
-        registry.dispatch({ type: 'ended', id, info: { talked, readable: messages.length > 0, resume } });
+        registry.dispatch({ type: 'ended', id, info: { talked, readable: messages.length > 0, resume, said: lastLines(getVisibleScreenText(id)) } });
         forgetPendingSwitch(id);
         return;
       }
@@ -1855,6 +1856,7 @@ function AppInner() {
     const was = sessions.find((s) => s.id === id);
     return {
       talked: info.talked,
+      said: info.said,
       onClose: () => dismissEnded(id),
       onAgain: () => {
         // Only Claude Code resumes under a new id; the others reuse this one, so closing it would end the new chat.
@@ -2097,7 +2099,7 @@ function AppInner() {
   useAppScreens({ sessionId, setSettingsOpen, setActiveView, setClosePromptFor, openDrawer: handleOpenDrawer, setModelPickerOpen, setPreferencesOpen, setResumeRequested, setOpenTasksPopupOpen, toggleView: handleToggleView, openSessionFiles: (id) => dispatchArtifact({ type: 'DRAWER_OPENED', sessionId: id }), selectSession: handleSelectSession, gamePanelOpen: gameState.panelOpen, toggleGamePanel, openProjects: () => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }), openPagesView: () => dispatchArtifact({ type: 'PAGE_VIEW_OPENED' }), openPagesLibrary: () => dispatchArtifact({ type: 'PAGES_VIEW_OPENED' }), createPage: () => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' }), themeNewChat: () => setPageCreate(THEME_NEW_CHAT), showTakeover: (phase) => { void askTakeover('Devins laptop', phase); }, openWelcomeForm, showNativeResumeModel: () => { setPendingNativeBinding(null); setPendingNativeResume({ claudeSessionId: 'shoot-native-resume', projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded' }); }, setQuitPrompt, gateSkip, gateSmallModel: welcomeForm.gateSmallModel, gateFullAuto, gateAgyAuto, setPublishThemeSlug, setShareSkillId, setTourOpen, setResumeNotice, setPendingTab, setHandoffNote });
   const openResumeBrowser = useCallback(() => setResumeRequested(true), []);
   // A buddy button whose screen is here (hooks/useBuddyShow.ts; its effect must follow the picker's reset on a chat switch).
-  const showForBuddy = useBuddyShow({ sessionId, has: (id) => registry.has(id), openResume: openResumeBrowser, openModelPicker });
+  const showForBuddy = useBuddyShow({ sessionId, has: (id) => registry.has(id), openResume: openResumeBrowser, openModelPicker, openTerminal: showTerminalView });
 
   // Any chat opening (resumed, another window's, a phone's) is the person moving on: the old error must not return when it closes.
   const hasSessions = sessions.length > 0;
