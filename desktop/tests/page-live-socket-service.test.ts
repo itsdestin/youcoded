@@ -72,7 +72,8 @@ beforeEach(async () => {
 });
 afterEach(() => {
   service.stop();
-  rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  // The service is still saving an approval as it stops: give that write time to land.
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 describe('a live socket and the approvals it stands on', () => {
