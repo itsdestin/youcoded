@@ -3,6 +3,7 @@
 // a page's links and window.open come to the host, which opens an allowed site or asks first. Its
 // document is fixed at load; theme and data changes are posted in, so a page keeps its state. A
 // pinned button opens a page "focused": same band, no list.
+import type { SessionInfo } from '../../../shared/types';
 import { openTab } from '../../utils/open-tab';
 import WallpaperBackdrop from '../WallpaperBackdrop';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -52,7 +53,7 @@ import { PageUpdateBanner, KeepChangesTray, RailUpdateDot, usePageBannerShown, u
 // WHY: lets a design drawing (photo-only build) fill the strip above the chat's message box; null in the real app.
 import { useDrawnTray } from './sharing/share-drawing-tray';
 import { PageNotesStrip, usePageNotes } from './sharing/PageNotes';
-import { writeComposerDraft } from '../composer-draft-recovery';
+import { addToStoredDraft } from '../composer-draft-recovery';
 import { AddPageButton } from './sharing/PageAdd';
 import { PageSettingsDialog } from './PageSettings';
 import { PageOpenWebsite } from './PageOpenWebsite';
@@ -117,7 +118,7 @@ interface PageHostProps {
   /** Page settings' Edit in chat, the same as the library's (step 1 review). */
   onEditPage?: (page: PageSummary) => void;
   /** The app's open chats (id and name), for the page assistant's title, and to notice its chat was closed. */
-  sessions?: ReadonlyArray<{ id: string; name: string }>;
+  sessions?: ReadonlyArray<Pick<SessionInfo, 'id' | 'name'> & Partial<Pick<SessionInfo, 'provider' | 'cwd' | 'model' | 'providerType'>>>;
   /** A chat's permission mode and its cycle, from App (which owns every session's mode), for the page chat's chip. */
   chatPermission?: (sessionId: string) => { mode: PermissionMode | NativePermissionMode | 'unknown'; cycle: () => void } | null;
 }
@@ -194,6 +195,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // The ask in the photo-only build: the analytics practice page (allowed to reach
   // YouCoded's service, not GitHub) wanting to open a GitHub address whose end
   // carries more than a plain link would.
+  // The question belongs to the page that asked: "Open" would otherwise be recorded for the next one.
+  // Only when leaving a page: the photo-only build sets the page and its question in one step.
+  const askPageRef = useRef(pageId);
+  useEffect(() => { if (askPageRef.current !== null && askPageRef.current !== pageId) setOpenAsk(null); askPageRef.current = pageId; }, [pageId]);
   // YouCoded's own file chooser (pages-finish step 2), shown to a page used from a
   // phone's browser; in the photo-only build, on the Budget practice page.
   const [chooser, setChooser] = useState<FileChooserMode | null>(null);
@@ -614,7 +619,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const assistantPage = open && summary && summary.home.kind !== 'builtin' ? summary : null;
   const assistant = usePageAssistant(assistantPage);
   const chatSessionId = isWorkbenchMode() ? WORKBENCH_PAGE_CHAT : assistant.sessionId;
-  const chatSessionName = sessions?.find((s) => s.id === chatSessionId)?.name ?? 'New chat';
+  const chatSession = sessions?.find((s) => s.id === chatSessionId);
+  const chatSessionName = chatSession?.name ?? 'New chat';
+  // A chat another window holds is not in this window's list; the page's own list of chats still knows its engine.
+  const chatInfo = chatSession ?? assistant.chats.find((c) => c.sessionId === chatSessionId);
   // Edit in chat (Page settings, the library): the page opens with its assistant open.
   const pageChatAsk = useArtifactSelector((s) => s.pageChatAsk);
   useEffect(() => { if (pageChatAsk > 0) setChatOpen(true); }, [pageChatAsk]);
@@ -628,14 +636,15 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const drawnTray = useDrawnTray();
   // The notes that came with someone else's page, asked about above the message box (PageNotes.tsx).
   const pageNotes = usePageNotes(open && chatOpen && summary ? summary.id : null, summary);
-  const [keepMessage, setKeepMessage] = useState<string | null>(null);
+  const [keepMessage, setKeepMessage] = useState<{ pageId: string; text: string } | null>(null);
   const [draftTick, setDraftTick] = useState(0);
-  const onKeepChanges = (message: string) => { setKeepMessage(message); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
+  const onKeepChanges = (text: string) => { if (!summary) return; setKeepMessage({ pageId: summary.id, text }); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
   useEffect(() => {
-    if (!keepMessage || !chatSessionId) return;
-    writeComposerDraft(`composer:${chatSessionId}`, { text: keepMessage, attachments: [] });
+    // Only into that page's own chat: the update can finish after another page is shown.
+    if (!keepMessage || !chatSessionId || keepMessage.pageId !== pageId) return;
+    addToStoredDraft(chatSessionId, { text: keepMessage.text, attachments: [] });
     setKeepMessage(null); setDraftTick((n) => n + 1);
-  }, [keepMessage, chatSessionId]);
+  }, [keepMessage, chatSessionId, pageId]);
   const bannerShown = usePageBannerShown(summary?.id ?? null);
   // WHY the room: the banner sits across the top of the page's pane; one line on a computer, more on a phone where its words wrap.
   const bannerInset = bannerShown && load.state === 'ready' && !awaitingApproval ? (phoneLayout ? 84 : 52) : 0;
@@ -745,9 +754,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           </div>
         ) : undefined}
         icon={summary ? <PageGlyph icon={summary.icon} customIcon={summary.customIcon} className="w-4 h-4" /> : <PagesIcon className="w-4 h-4" />}
-        // One row of its own: the phone's top bar puts this inside a heading, where each part would start a new line.
-        title={<span className="flex items-center gap-2 min-w-0">
-          <span className="truncate">{title || 'Pages'}</span>
+        // Its own gap: a phone's header puts this inside a heading, where the name and its buttons would
+        // otherwise sit inline, touching. A phone wraps the buttons under a long name instead of crushing
+        // the name to "Tr…"; the computer's one-line band never wraps.
+        title={<span className={`flex items-center gap-x-2 gap-y-1 min-w-0 ${phoneLayout ? 'flex-wrap' : ''}`}>
+          <span className="truncate max-w-full">{title || 'Pages'}</span>
           {/* Freshness is the app's, not the page's: the app made the request. */}
           {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
           {summary && !awaitingApproval && <PageCodeChanged page={summary} />}
@@ -917,7 +928,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {/* WHY (pages sharing, approved update banner): the notice for a page that has a newer version; the frame above gives up its room. */}
           {load.state === 'ready' && !awaitingApproval && summary && <PageUpdateBanner pageId={summary.id} name={summary.name} onKeepChanges={onKeepChanges} />}
           {showChat && summary && (
-            <PageChatPane key={`${chatSessionId}:${draftTick}`} page={summary} sessionId={chatSessionId} sessionName={chatSessionName}
+            <PageChatPane key={`${chatSessionId}:${draftTick}`} page={summary} sessionId={chatSessionId} chat={chatInfo} sessionName={chatSessionName}
               status={isWorkbenchMode() ? 'ready' : assistant.status} error={assistant.error}
               chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
               onNewChat={assistant.startNew} onRetry={assistant.open}

@@ -4,6 +4,7 @@
 //
 // All `desktopOnly`: the buddy has no Android or remote presence (a phone's shim refuses first). main.ts binds
 // the window manager and registry, ipc-handlers.ts the helper.
+import { bringForward } from '../live-window';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -168,9 +169,7 @@ export const buddyChannels: MainChannelDef[] = [
         if (request?.resume) throw new Error('Main window unavailable for handoff.');
         return;
       }
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
+      bringForward(win);
       // A handoff goes through main's read/draft flow (focusing the old writer would skip the freshness check).
       if (typeof request?.resume === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(request.resume)) {
         win.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_RESUME', sessionId: request.resume });
@@ -180,7 +179,7 @@ export const buddyChannels: MainChannelDef[] = [
       if (sid) win.webContents.send(IPC.SESSION_FOCUS_REQUEST, sid);
       // A buddy button whose screen only the main window has. Renderer input: only known screens get through.
       const show = request?.show;
-      if (show === 'resume' || show === 'providers' || show === 'model' || show === 'terminal') {
+      if (show === 'resume' || show === 'providers' || show === 'model' || show === 'terminal' || show === 'specialists' || show === 'agents') {
         win.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_SHOW', show, keyBox: request?.keyBox === true, sessionId: sid });
       }
     },

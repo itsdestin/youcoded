@@ -7,9 +7,9 @@ import * as jpeg from 'jpeg-js';
 
 export interface ResizeJob { bytes: Uint8Array; width: number; height: number; format: 'png' | 'jpeg' }
 export interface Decoded { data: Uint8Array; width: number; height: number }
-/** `undecodable` = not PNG/JPEG; `failed` = a PNG/JPEG whose decode or encode threw. Kept apart so the message
- *  never invents a cause. */
-export type ResizeReply = { ok: true; bytes: Uint8Array } | { ok: false; reason: 'undecodable' | 'failed' };
+/** `undecodable` = not PNG/JPEG; `memory` = over the JPEG memory cap; `failed` = any other throw. Kept apart so
+ *  the message never invents a cause. */
+export type ResizeReply = { ok: true; bytes: Uint8Array } | { ok: false; reason: 'undecodable' | 'memory' | 'failed' };
 
 /** jpeg-js needs up to 900 MB to open a 50 MP phone photo. Allowed only on a computer with memory to spare:
  *  the phone app runs this same code, where that much could get the whole app closed. */
@@ -66,8 +66,9 @@ export function runResizeJob(job: ResizeJob, decoder: typeof decodeImage = decod
     const rgba = decoded.width === job.width && decoded.height === job.height ? decoded.data : boxDownscale(decoded.data, decoded.width, decoded.height, job.width, job.height);
     const out = encodeImage(rgba, job.width, job.height, job.format);
     return { ok: true, bytes: new Uint8Array(out.buffer, out.byteOffset, out.byteLength) };
-  } catch {
-    return { ok: false, reason: 'failed' };
+  } catch (e) {
+    // jpeg-js's own words for hitting maxMemoryUsageInMB.
+    return { ok: false, reason: String(e).includes('maxMemoryUsageInMB') ? 'memory' : 'failed' };
   }
 }
 

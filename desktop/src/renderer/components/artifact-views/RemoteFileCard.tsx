@@ -26,7 +26,7 @@ export function RemoteFileCard({ path, sizeBytes, reason, projectRoot, artifactI
   projectRoot?: string;
   artifactId?: string;
 }) {
-  const name = path.split('/').pop() ?? path;
+  const name = path.split(/[\\/]/).pop() ?? path;
   const kind = describeKind(path);
   const limit = kind === 'Text'
     ? formatFileSize(REMOTE_TEXT_PREVIEW_MAX_BYTES)

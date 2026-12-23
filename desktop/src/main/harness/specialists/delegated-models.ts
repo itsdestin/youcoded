@@ -12,6 +12,12 @@ const AUTOMATIC_DELEGATED_MODELS: Record<string, Record<DelegatedTier, string>> 
   openrouter: { budget: 'deepseek/deepseek-v4-flash-0731', frontier: 'moonshotai/kimi-k3' },
 };
 
+/** What an unset tier resolves to for a chat on this provider, for the hire card: {} means neither tier has one,
+*  so an unset tier will not start. */
+export function automaticDelegatedModels(providerId: string | undefined): Partial<Record<DelegatedTier, string>> {
+  return { ...(providerId ? AUTOMATIC_DELEGATED_MODELS[providerId] : undefined) };
+}
+
 const FILE = 'delegated-models.json';
 type DelegatedModelsFile = { v: 1; budget?: ModelBinding; frontier?: ModelBinding };
 const EMPTY: DelegatedModelsFile = { v: 1 };

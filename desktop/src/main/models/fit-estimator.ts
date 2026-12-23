@@ -411,8 +411,11 @@ export function checkMemoryForLoad(input: MemoryCheckInputs): MemoryVerdict {
     };
   }
 
+  // A model that fits entirely on a separate graphics chip does not wait on free system memory, and setup
+  // has already said it runs fast there: warning "may not fit in available memory" would contradict that.
+  const onOwnChip = input.poolIsDedicatedVram === true && fit.fit === 'fits';
   // `available` already excludes resident models: don't subtract `loadedBytes`.
-  if (need > input.availableBytes) {
+  if (!onOwnChip && need > input.availableBytes) {
     if (input.dismissed && input.dismissed.contextLength === input.contextLength) {
       return { verdict: 'ok', headline: '', detail: '' };
     }

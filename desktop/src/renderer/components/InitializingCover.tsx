@@ -33,6 +33,18 @@ export function InitializingCover({ sessionId, onOpenTerminal, children }: {
     return () => { clearTimeout(t); unsub(); };
   }, [sessionId]);
 
+  // A start that hangs may simply have no internet; named only when the app's own check confirms it.
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    setOffline(false);
+    if (!slow) return;
+    let alive = true;
+    Promise.resolve(window.claude?.network?.check?.())
+      .then((r: { online?: boolean } | undefined) => { if (alive) setOffline(r?.online === false); })
+      .catch(() => { /* benign: a failed check proves nothing, so the general words stay */ });
+    return () => { alive = false; };
+  }, [slow]);
+
   return (
     // z-10: below the glass chrome (z-20).
     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-canvas">
@@ -47,7 +59,7 @@ export function InitializingCover({ sessionId, onOpenTerminal, children }: {
       ) : children}
       {slow && !unreadable && (
         <div className="mt-4 text-xs text-fg-muted text-center max-w-xs flex flex-col items-center gap-2">
-          <p>Something may be wrong. The terminal may show what it is waiting on.</p>
+          <p>{offline ? 'No internet connection.' : 'Something may be wrong. The terminal may show what it is waiting on.'}</p>
           {/* Switching to terminal view also clears the cover. */}
           <Button variant="secondary" size="sm" onClick={onOpenTerminal}>Check terminal view</Button>
         </div>

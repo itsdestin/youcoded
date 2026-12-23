@@ -66,6 +66,7 @@ export function listPickerFolders(file?: string): PickerFolder[] {
       ...(lastUsedAt ? { lastUsedAt } : {}),
       exists: fs.existsSync(f.path),
       ...(projectsPrefix && pathKey(f.path).startsWith(projectsPrefix) ? { managed: true as const } : {}),
+      ...(pathKey(f.path) === pathKey(os.homedir()) ? { home: true as const } : {}),
     };
   });
   // Managed projects always appear, deduped by normalized path; addedAt:0 sorts them
