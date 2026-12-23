@@ -160,7 +160,7 @@ export const DEVICE_TABLE: DeviceRow[] = [
 
   // ── Your own assistants ────────────────────────────────────────────────────────────────────────────────────────────
   { id: 'own-assistants', name: 'Make, change and delete your own assistants', group: 'Setup and settings',
-    channels: ['assistants:save', 'assistants:remove'], apis: [], capability: 'projectWrites',
+    channels: ['assistants:save', 'assistants:remove'], apis: [],
     doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The files live on the computer or phone that made them; a paired phone or browser lists and picks them only. Not tried on a phone.' },
 

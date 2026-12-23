@@ -51,9 +51,9 @@ const POLL_TIMEOUT_MS = 15 * 60 * 1000;
 
 const SIGN_IN_ON_COMPUTER = "To sign in, open YouCoded on your computer.";
 
-/** The line under a Sign in button. A message that is already a whole sentence stands alone. */
+/** The line under a Sign in button. A paired screen cannot try again, so that message stands alone. */
 export function signInFailureText(error: string, again = "Try again."): string {
-  return error.endsWith(".") ? error : `Sign-in failed: ${error}. ${again}`;
+  return error === SIGN_IN_ON_COMPUTER ? error : `${error} ${again}`;
 }
 
 export function AccountProvider({

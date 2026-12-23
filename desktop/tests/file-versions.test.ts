@@ -273,7 +273,7 @@ describe('password and key files are never copied', () => {
 // The whole road the file view takes: a tool write, then the two channels the dialog calls.
 describe('the file view’s channels', () => {
   const call = async (name: string, payload: object) =>
-    (artifactsChannels.find((c) => c.name === name)!.handler as (p: object, ctx: object) => Promise<any>)(payload, {});
+    (artifactsChannels.find((c) => c.name === name)!.handler as (p: object, ctx: object) => Promise<any>)(payload, { desktop: { sendToWindows: () => {} } });
 
   it('lists what a Write replaced, puts it back, and keeps the list through a rename', async () => {
     useStore(installFileVersions(userData));

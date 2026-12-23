@@ -131,8 +131,8 @@ describe('which of these a phone may call', () => {
   const entries = CHANNEL_TABLE.filter((d) => inFamily(d.name));
   const phoneOpen = (d: (typeof entries)[number]) => !d.desktopOnly && d.remoteAllowed !== false;
 
-  it('the table holds all 73 channels of the group', () => {
-    expect(entries).toHaveLength(73); // 23 artifacts + 5 project + 3 chatsearch + 9 git + 31 pages (12 + 4 socket + 3 video + plaid + 2 program + 5 files + 3 assistant + delete) + 2 singles
+  it('the table holds all 76 channels of the group', () => {
+    expect(entries).toHaveLength(76); // 23 artifacts + 5 project + 3 chatsearch + 9 git + 31 pages (12 + 4 socket + 3 video + plaid + 2 program + 5 files + 3 assistant + delete) + 5 singles (file:upload, fs:read-head and the picker's three)
   });
 
   it('exactly these are open to a phone; everything else is refused', () => {
