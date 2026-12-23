@@ -70,10 +70,12 @@ beforeEach(async () => {
   });
   await writePage([HOME, WEATHER]);
 });
-afterEach(() => {
+afterEach(async () => {
   service.stop();
-  // The service is still saving an approval as it stops: give that write time to land.
-  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  // An approval can still be saving as the service stops, and a file written mid-removal leaves the folder
+  // "not empty": each attempt looks again (rmSync's own retries only repeat the last folder removal).
+  await vi.waitFor(() => rmSync(root, { recursive: true, force: true }), { timeout: 5_000 });
+});
 });
 
 describe('a live socket and the approvals it stands on', () => {
