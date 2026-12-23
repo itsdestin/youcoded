@@ -76,7 +76,7 @@ import { useSessionPreviewListener } from '../hooks/useSessionPreviewListener';
 import { helperAsksOf } from '../utils/specialist-cards';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { useBrowserExpanded } from '../state/browser-store';
-import { summariseAndContinue, restartEngineAndContinue } from '../state/native-slash-actions';
+import { continueTurn, summariseAndContinue, restartEngineAndContinue } from '../state/native-slash-actions';
 import { HistoryTopMarker } from './HistoryTopMarker';
 import { useOlderHistory } from './chat/use-older-history';
 import ErrorBoundary from './ErrorBoundary';
@@ -148,7 +148,7 @@ const MODEL_LOADING_DEMOS: Record<string, Omit<React.ComponentProps<typeof Model
   unloaded: { ...DEMO_BASE, modelState: 'sleeping', everResident: true },
 };
 
-// Try again, Keep going and Stop are one-way sends: offline they would vanish without a word, so say so instead.
+// Retry and Stop are one-way sends: offline they would vanish without a word, so say so instead.
 function whenConnected(send: () => void): void {
   if (!refusedWhileDisconnected()) send();
 }
@@ -604,7 +604,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       if (!(e.ctrlKey || e.metaKey) || (e.key !== 'f' && e.key !== 'F')) return;
       if (e.defaultPrevented) return;
       // Projects and a page cover the chat (App marks its column): a search box opened under them is never seen.
-      if (document.querySelector('[data-screen-open="true"]')) return;
+      // A page's own chat pane is beside the page, so only what is over the screen covers it.
+      const inPagePane = !!scrollContainerRef.current?.closest('[data-page-chat]');
+      if (inPagePane ? popupOpen({ coveringOnly: true, aboveScreen: true }) : document.querySelector('[data-screen-open="true"]')) return;
       const drawer = document.querySelector('.framed-shell .drawer-pane');
       // The drawer owns find while pointed at, or typed in with a file open (its list alone has no search).
       if (drawer && (drawer.matches(':hover') || document.activeElement?.closest('.drawer-pane [data-find-owner]'))) return;
@@ -614,7 +616,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [visible]);
+  }, [visible, popupOpen]);
 
   // A click on a "quoted words" chip (chat-ref-highlight.ts) scrolls to a message that may still be a spacer.
   // Release the stick here: a programmatic scroll does not un-pin, so when the spacer became its real body the
@@ -1064,7 +1066,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                     onRetry={state.attentionState === 'stalled'
                       ? () => whenConnected(() => window.claude.native.retry(sessionId))
                       : state.attentionState === 'error' && provider === 'native'
-                        ? () => whenConnected(() => window.claude.native.continueTurn(sessionId))
+                        ? () => { void continueTurn(sessionId); }
                         : undefined}
                     onSummarise={ownEngine ? () => { void summariseAndContinue({ sessionId, dispatch, getSession: getSessionForRows }); } : undefined}
                     onRestartEngine={ownEngine ? () => restartEngineAndContinue(sessionId) : undefined}
@@ -1082,13 +1084,13 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 return <KeepGoingRow
                   line="This reply didn't finish."
                   button={unfinished === 'cut-off' ? 'Keep going' : 'Try again'}
-                  onKeepGoing={() => window.claude.native.continueTurn(sessionId)} />;
+                  onKeepGoing={() => { void continueTurn(sessionId); }} />;
               }
               // One line: why it stopped, with Keep going (the turn draws no note of its own then).
               if (stoppedTurn) {
                 return <KeepGoingRow
                   line={stopReasonCopy(stoppedTurn.stopReason!, provider, stoppedTurn.usage?.spendPausedUsd)}
-                  onKeepGoing={() => whenConnected(() => window.claude.native.continueTurn(sessionId))} />;
+                  onKeepGoing={() => { void continueTurn(sessionId); }} />;
               }
               return null;
             })()}

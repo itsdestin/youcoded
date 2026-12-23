@@ -13,7 +13,7 @@ import { clearChatNotice } from './chat-notice-store';
 import { refusedWhileDisconnected } from './not-connected';
 import { announceFailed } from '../utils/announce';
 import { raiseBusy, raiseNotice, raiseNotRunning, raiseWhichSkill, raiseCommandNotHere, browseSkillsAction } from './raise-notice';
-import { busyWith, notRunning, NOTHING_TO_COMPACT, NOTHING_OLDER_TO_SUMMARISE, MESSAGE_UNSURE, MESSAGES_WAITING, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed, commandUnreadable } from '../utils/notice-words';
+import { busyWith, notRunning, CONTINUE_REFUSED, NOTHING_TO_COMPACT, NOTHING_OLDER_TO_SUMMARISE, MESSAGE_UNSURE, MESSAGES_WAITING, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed, commandUnreadable } from '../utils/notice-words';
 
 // Only these two failure reasons have their own sentence. Can't-do-now refusals are strip
 // notices; a failed compact or clear is a card in the chat. Never guess a cause
@@ -118,12 +118,21 @@ async function runNativeClear({ sessionId, dispatch, getSession }: Omit<NativeAc
   return false;
 }
 
+/** Try again / Keep going. The computer refuses while the chat is starting or already working, so say so. */
+export async function continueTurn(sessionId: string): Promise<void> {
+  if (refusedWhileDisconnected()) return;
+  let ran: boolean | undefined;
+  // benign: no answer means the reply may be running, and the chat shows it if so.
+  try { ran = await window.claude.native.continueTurn(sessionId); } catch { return; }
+  if (ran === false) raiseNotice(sessionId, 'warn', 'continue-refused', CONTINUE_REFUSED);
+}
+
 /** "Summarise and continue" on the too-long card: compact as /compact does (every refusal is said), then run
  *  the model again on what is left. */
 export async function summariseAndContinue(deps: NativeActionDeps): Promise<void> {
   if (refusedWhileDisconnected()) return;
   const ok = await runNativeSlashAction({ kind: 'compact' }, { ...deps, nothingToCompact: NOTHING_OLDER_TO_SUMMARISE });
-  if (ok) window.claude.native.continueTurn(deps.sessionId);
+  if (ok) await continueTurn(deps.sessionId);
 }
 
 const restartingFor = new Set<string>();
@@ -141,7 +150,7 @@ export async function restartEngineAndContinue(sessionId: string): Promise<void>
   } finally {
     restartingFor.delete(sessionId);
   }
-  window.claude.native.continueTurn(sessionId);
+  await continueTurn(sessionId);
 }
 
 /** More buttons than this would not fit the strip; past it the sentence naming the choices is shown instead. */

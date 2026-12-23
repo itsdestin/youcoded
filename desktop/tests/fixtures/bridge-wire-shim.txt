@@ -630,9 +630,9 @@ native.clear#2 | native:clear {"sessionId":{"sessionId":"s","id":"i","toEnd":tru
 native.compact#0 | native:compact {} wait 900000 | = | = | reject unsupported
 native.compact#1 | native:compact {"sessionId":"s0","focus":"s1"} wait 900000 | = | = | reject unsupported
 native.compact#2 | native:compact {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"focus":{"raw":true}} wait 900000 | = | = | reject unsupported
-native.continueTurn#0 | native:continue-turn {} | true | true | true
-native.continueTurn#1 | native:continue-turn {"sessionId":"s0"} | true | true | true
-native.continueTurn#2 | native:continue-turn {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | true | true | true
+native.continueTurn#0 | native:continue-turn {} wait 30000 | = | = | reject unsupported
+native.continueTurn#1 | native:continue-turn {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
+native.continueTurn#2 | native:continue-turn {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 native.getContextPreferences | native:get-context-preferences "<undefined>" wait 30000 | = | reject boom | reject unsupported
 native.getPermissionMode#0 | native:get-permission-mode {} wait 30000 | = | = | reject unsupported
 native.getPermissionMode#1 | native:get-permission-mode {"sessionId":"s0"} wait 30000 | = | = | reject unsupported
