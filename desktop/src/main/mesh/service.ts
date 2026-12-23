@@ -2706,6 +2706,8 @@ export class MeshService {
    * names the chat. An id with no alias is the chat's own.
    */
   chatKeyFor(kind: MeshChatKind, conversationId: string): string { const k = `${kind}:${conversationId}`; return this.#aliasOf.get(k) ?? k; }
+  /** Every conversation id `chat` has had on this device. */
+  localIdsOf(chat: string): string[] { const own = chat.slice(chat.indexOf(':') + 1); return [own, ...[...this.#aliasOf].filter(([, c]) => c === chat).map(([alias]) => alias.slice(alias.indexOf(':') + 1)).filter((id) => id !== own)]; }
   /** The ids of the older files this device placed for `chat` (the journals), not counting the one it is bound to now. */
   leftoverSessionsOf(chat: string): string[] { const now = this.placedSessionOf(chat); const out: string[] = []; for (const [alias, c] of this.#aliasOf) { const id = alias.slice(alias.indexOf(':') + 1); if (c === chat && id !== now) out.push(id); } return out; }
   /**

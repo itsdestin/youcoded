@@ -11,6 +11,8 @@ import { kindOfChatId, providerOfKind, byKind, type MeshChatKind } from '../shar
 export interface MoveHostDeps {
   /** Is a live Claude Code session already resuming this conversation (started by this device's own window, perhaps not yet registered as the chat's session)? */
   settling?(sessionId: string): Promise<boolean | 'closed'> | null;
+  unsent?: MoveHostApp['unsent'];
+  dropUnsent?: MoveHostApp['dropUnsent'];
   startingFor?(conversationId: string): boolean;
   /** The computer's own record of a session: a reply being written or about to be (a send taken whose line is not recorded yet), and messages waiting to be sent. */
   busy(sessionId: string): { reply: boolean; waiting: boolean };
@@ -97,6 +99,8 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     cameUp: async (conversationId) => (await d.cameUp?.(conversationId)) ?? true,
     startFailure: (chat) => failures.get(chat),
     settling: (sessionId) => d.settling?.(sessionId) ?? null,
+    unsent: (runtime, ids) => d.unsent?.(runtime, ids) ?? Promise.resolve([]),
+    dropUnsent: (runtime, ids, id) => d.dropUnsent?.(runtime, ids, id) ?? Promise.resolve(),
     async startSession(a) {
       if (sessionOf(a.chat)) return true;
       failures.delete(a.chat);

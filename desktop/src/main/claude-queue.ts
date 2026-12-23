@@ -269,6 +269,44 @@ export class ClaudeQueue {
       return { interrupt: active }; // intent for a future adapter, not an Escape side effect
     });
   }
+  /** Messages kept for a conversation that runs nowhere here: typed, never handed to Claude. */
+  keptFor(alias: QueueAlias): QueueItem[] {
+    if (!this.restored) return [];
+    const r = [...this.records.values()].find(q => !q.live && q.aliases.some(a => sameAlias(a, alias)));
+    return structuredClone(r?.items.filter(i => !i.attempt?.receipt && !i.checkout) ?? []);
+  }
+  dropKept(alias: QueueAlias, itemId: string): Promise<void> {
+    const r = [...this.records.values()].find(q => !q.live && q.aliases.some(a => sameAlias(a, alias)));
+    if (!r) return Promise.resolve();
+    return this.transition(r.queueId, q => {
+      const i = q.items.find(x => x.queueItemId === itemId);
+      if (q.live || !i || i.attempt?.receipt) return null;
+      this.retire(q, i, i.attempt ? 'dismissed' : 'removed');
+      if (i.attempt) q.quarantines = q.quarantines.filter(x => x !== i.attempt!.attemptId);
+      return true;
+    }).then(() => undefined);
+  }
+  /** A chat that returns under a new conversation id takes the messages kept under its earlier ones. Call before `bind`. */
+  adopt(alias: QueueAlias, earlier: QueueAlias[]): Promise<void> {
+    return this.serial(async () => {
+      if (!this.restored) return;
+      validAlias(alias);
+      const find = (a: QueueAlias) => [...this.records.values()].find(q => q.aliases.some(x => sameAlias(x, a)));
+      for (const old of earlier) {
+        const from = find(old); const into = find(alias);
+        if (!from || from === into || from.live || !from.items.length) continue;
+        if (!into) { const r = structuredClone(from); r.alias = structuredClone(alias); r.aliases = this.requiredAliases(r, alias); await this.commit(r, from.revision); continue; }
+        if (into.live || !sameAlias(into.alias, alias)) continue;
+        const moving = from.items.filter(i => !i.attempt && !i.checkout);
+        if (!moving.length) continue;
+        const r = structuredClone(into);
+        r.items.unshift(...structuredClone(moving).map(i => ({ ...i, sendEpoch: r.sendEpoch, held: true })));
+        await this.commit(r, into.revision);
+        const rest = structuredClone(from); rest.items = rest.items.filter(i => i.attempt || i.checkout);
+        await this.commit(rest, from.revision);
+      }
+    });
+  }
   /** Every waiting message becomes "not sent": it stays listed and goes only when the person presses Send now. */
   holdAll(id: string): Promise<void> {
     return this.transition(id, r => {

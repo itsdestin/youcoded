@@ -2,7 +2,7 @@
 // Events are forwarded at once and appended behind, on one chain per chat: the UI never waits for disk, and two writes
 // to one chat never interleave.
 import type { Allowance } from '../../shared/work-limit';
-import { HeldQueueStore } from './held-queue';
+import { HeldQueueStore, type HeldMessage } from './held-queue';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import * as path from 'path';
@@ -378,6 +378,11 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Where held messages are kept across a restart of the chat or the app. Null in tests without a native home. */
   private heldStore: HeldQueueStore | null = null;
+  /** Kept messages of a chat that has no session here. */
+  async unsentOf(sessionId: string): Promise<HeldMessage[]> { return this.live.has(sessionId) ? [] : (await this.heldStore?.load(sessionId)) ?? []; }
+  async dropUnsent(sessionId: string, id: string): Promise<void> {
+    if (!this.live.has(sessionId)) await this.heldStore?.save(sessionId, (await this.unsentOf(sessionId)).filter((q) => q.id !== id));
+  }
   private saveHeld(sessionId: string, entry: LiveEntry): void { if (!entry.parentSessionId) void this.heldStore?.save(sessionId, entry.queue.filter((q) => q.held)); }
   private holdWaiting(sessionId: string, entry: LiveEntry): void {
     if (!entry.queue.some((q) => !q.held)) return;

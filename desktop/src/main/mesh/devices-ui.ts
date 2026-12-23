@@ -15,7 +15,7 @@ import type { SessionProxy } from './watch/proxy';
 import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
-import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -454,6 +454,18 @@ export class MeshDevicesUi {
     void this.#svc.noteStartFailed(chatId, detail ?? 'No session appeared on this device in time.', this.#cameFrom.get(chatId) ?? null).catch((cause) => reportFailure({ what: 'keep why a chat did not start', cause, where: 'mesh.devices-ui' }));
     return { ok: false, failure: { reason, here: true, stayed: chatId, ...(detail ? { detail } : {}) } };
   }
+
+  /** Messages typed here for a chat that left before they went. Empty while it runs here: its own strip lists them. */
+  async unsent(req: MeshUnsentRequest): Promise<MeshUnsentRow[]> {
+    const chat = /^[0-9a-f]{2,128}$/.test(req.version) ? this.#svc.chatOfVersion(req.version) : null;
+    const app = moveHost();
+    if (!chat || !app?.unsent || app.hasSession(chat)) return [];
+    const ids = this.#svc.localIdsOf(chat);
+    if (req.drop !== undefined) await app.dropUnsent?.(kindOfChatId(chat), ids, req.drop);
+    return app.unsent(kindOfChatId(chat), ids);
+  }
+  /** The other ids a Claude conversation's chat has had on this device. */
+  earlierIds(conversationId: string): string[] { const chat = this.#svc.chatKeyFor('claude-code', conversationId); return this.#svc.localIdsOf(chat).filter((id) => id !== conversationId); }
 
   async continueHere(req: MeshContinueRequest): Promise<MeshContinueResult> {
     // WHY logged (two-computer run 19r): a tester's presses "did nothing" and nothing recorded whether the app ever got them. No chat words, no ids.

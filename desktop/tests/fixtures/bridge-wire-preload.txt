@@ -603,6 +603,9 @@ mesh.trashRestore#0 | invoke mesh:trash-restore {"ids":"<undefined>"} | = | = | 
 mesh.trashRestore#1 | invoke mesh:trash-restore {"ids":"s0"} | = | = | =
 mesh.trashRestore#2 | invoke mesh:trash-restore {"ids":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 mesh.trashRestoreAll | invoke mesh:trash-restore-all {} | = | = | =
+mesh.unsent#0 | invoke mesh:unsent  | = | = | =
+mesh.unsent#1 | invoke mesh:unsent "s0" | = | = | =
+mesh.unsent#2 | invoke mesh:unsent {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 mesh.uploadAttachment#0 | invoke mesh:upload-attachment  | = | = | =
 mesh.uploadAttachment#1 | invoke mesh:upload-attachment "s0" | = | = | =
 mesh.uploadAttachment#2 | invoke mesh:upload-attachment {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =

@@ -1650,6 +1650,16 @@ export function registerIpcHandlers(
     cameUp: (conversationId) => firstStarts.outcome(conversationId),
     startWhy: (conversationId) => firstStarts.why(conversationId),
     settling: (sessionId) => firstStarts.pending(sessionId),
+    unsent: async (rt, ids) => byKind(rt, {
+      'claude-code': async () => (await claudeQueues?.unsent(ids)) ?? [],
+      native: async () => (await Promise.all(ids.map(async (id) => (await runtime?.nativeHost.unsentOf(id)) ?? []))).flat().map((q) => ({ id: q.id, content: q.text, text: q.text, attachments: [...q.attachments], timestamp: q.at ?? 0 })),
+      antigravity: async () => [],
+    })(),
+    dropUnsent: async (rt, ids, id) => byKind(rt, {
+      'claude-code': async () => { await claudeQueues?.dropUnsent(ids, id); },
+      native: async () => { for (const s of ids) await runtime?.nativeHost.dropUnsent(s, id); },
+      antigravity: async () => {},
+    })(),
     // WHY under the app's own data folder, one folder per chat: a talk-only chat needs a real folder to run in that holds nothing of the person's (never $HOME). The name is a hash, never chat words.
     talkOnlyDir: talkOnlyScratchDir,
     // WHY a fresh read, never the 60 s memory (see signInForTakeover): the answer decides whether a chat may be taken over

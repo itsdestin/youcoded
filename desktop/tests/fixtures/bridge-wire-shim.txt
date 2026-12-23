@@ -560,6 +560,9 @@ mesh.trashRestore#0 | mesh:trash-restore {} wait 30000 | = | = | reject unsuppor
 mesh.trashRestore#1 | mesh:trash-restore {"ids":"s0"} wait 30000 | = | = | reject unsupported
 mesh.trashRestore#2 | mesh:trash-restore {"ids":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 mesh.trashRestoreAll | mesh:trash-restore-all {} wait 30000 | = | = | reject unsupported
+mesh.unsent#0 | mesh:unsent "<undefined>" wait 120000 | = | = | reject unsupported
+mesh.unsent#1 | mesh:unsent "s0" wait 120000 | = | = | reject unsupported
+mesh.unsent#2 | mesh:unsent {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 120000 | = | = | reject unsupported
 mesh.uploadAttachment#0 | mesh:upload-attachment "<undefined>" wait 30000 | = | = | reject unsupported
 mesh.uploadAttachment#1 | mesh:upload-attachment "s0" wait 30000 | = | = | reject unsupported
 mesh.uploadAttachment#2 | mesh:upload-attachment {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported

@@ -1,5 +1,6 @@
 // The seam between the Mesh's "run it there" code and the app's own sessions (the move-chat twin of watch/app-bridge.ts, which another builder is editing, so this lives beside it, not in it).
 // Only functions. The app binds them once (main/mesh-move-host.ts, from ipc-handlers.ts); the Mesh asks. With nothing bound every answer is the safe one: nothing is running, nothing can be started.
+import type { MeshUnsentRow } from '../../shared/mesh-devices-types';
 import { type MeshChatKind } from '../../shared/mesh-chat-kind';
 type StartRefusal = 'project-missing' | 'model-missing' | 'signed-out' | 'claude-missing' | 'cannot-start';
 /** `provider`: the provider id the chat ran on (an assistant chat is started only on that same provider and model; null = not known, which an assistant chat refuses). */
@@ -26,6 +27,9 @@ export interface MoveHostApp {
   startSession(a: MoveStart & { sessionId: string }): Promise<boolean>;
   /** Did the session last started for this conversation come up (false: it exited at once)? Asked after a window's own "Continue here" start. */
   cameUp?(conversationId: string): Promise<boolean | 'closed'>;
+  /** Messages kept here for a chat that runs elsewhere, under any of the conversation ids it has had on this device. */
+  unsent?(runtime: MeshChatKind, conversationIds: string[]): Promise<MeshUnsentRow[]>;
+  dropUnsent?(runtime: MeshChatKind, conversationIds: string[], id: string): Promise<void>;
   /** A session that has just started and may still exit at once: whether it came up. Null when nothing is being judged. */
   settling?(sessionId: string): Promise<boolean | 'closed'> | null;
   /** Is a reply being written in ANY live session on this device? WHY (mesh/awake.ts): the device is kept awake per reply. Optional so a fake without it simply never holds the device awake. */
