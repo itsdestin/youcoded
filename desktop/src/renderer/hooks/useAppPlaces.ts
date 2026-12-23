@@ -17,7 +17,7 @@ export function useAppPlaces() {
     return () => window.removeEventListener(OPEN_REMOTE_ACCESS_EVENT, open);
   }, []);
   // The Assistant settings page a card or panel asked for.
-  const [assistantPageAutoOpen, setAssistantPageAutoOpen] = useState<'specialists' | 'assistants' | null>(null);
+  const [assistantPageAutoOpen, setAssistantPageAutoOpen] = useState<'specialists' | 'assistants' | 'local' | null>(null);
 
   // "Manage models…" deep in the model picker asks by window event.
   useEffect(() => {

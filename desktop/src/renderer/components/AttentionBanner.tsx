@@ -37,7 +37,7 @@ interface Props {
   /** Opens Settings → Model Providers. When the provider error is a
    *  configuration problem (missing/disabled key), the bubble shows an
    *  "Open settings" button that calls this so the user can fix it in one hop. */
-  onOpenProviderSettings?: () => void;
+  onOpenProviderSettings?: (page?: 'local') => void;
   /** When the turn parked, on this client's clock. Drives the count-up. */
   stalledSince?: number | null;
   /** Stalled card only: end the turn, keeping everything written so far.
@@ -275,7 +275,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
         // message text. Plain-words label (no glyph) per standing preference.
         <Button
           size="sm"
-          onClick={onOpenProviderSettings}
+          onClick={() => onOpenProviderSettings?.()}
           className="ml-auto shrink-0"
         >
           Open settings
@@ -312,7 +312,7 @@ const ACTION_LABEL: Record<ErrorCardAction, string> = {
  *  the last one filled — the card's main action (guide: Status and notices). */
 function SortedErrorCard({ copy, providerType, anthropicRequestId, rawError, handlers }: {
   copy: ReturnType<typeof errorCardCopy> & object; providerType: string | null; anthropicRequestId?: string | null; rawError: string;
-  handlers: { onRetry?: () => void; onOpenProviderSettings?: () => void; onSwitchProviders?: () => void; onSummarise?: () => void; onRestartEngine?: () => void | Promise<unknown> };
+  handlers: { onRetry?: () => void; onOpenProviderSettings?: (page?: 'local') => void; onSwitchProviders?: () => void; onSummarise?: () => void; onRestartEngine?: () => void | Promise<unknown> };
 }) {
   const billing = billingUrl(providerType);
   // The card opens its own bug report, carrying the provider's exact words (as
@@ -322,7 +322,9 @@ function SortedErrorCard({ copy, providerType, anthropicRequestId, rawError, han
   const [restarting, setRestarting] = React.useState(false);
   const restart = handlers.onRestartEngine;
   const press: Partial<Record<ErrorCardAction, (() => void) | undefined>> = {
-    'try-again': handlers.onRetry, 'open-settings': handlers.onOpenProviderSettings, 'switch-model': handlers.onSwitchProviders,
+    'try-again': handlers.onRetry, 'switch-model': handlers.onSwitchProviders,
+    // The tab the card's own sentence names; every other card means Cloud providers.
+    'open-settings': handlers.onOpenProviderSettings && (() => handlers.onOpenProviderSettings?.(copy.line.includes('Assistant settings → Local models') ? 'local' : undefined)),
     'summarise': handlers.onSummarise, 'report-bug': () => setReporting(true), 
     'restart-engine': restart ? () => { setRestarting(true); void Promise.resolve(restart()).finally(() => setRestarting(false)); } : undefined,
     'billing': billing ? openPage(billing) : undefined,
