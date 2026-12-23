@@ -17,7 +17,7 @@ import { describeChatsearchCall } from '../../shared/chatsearch-refs';
 import { AgyCallExtras } from './tool-views/AgyAskDetails';
 import { ToolAskCard, isWaitingAsk } from './ToolAskCard';
 import { endedTag } from '../utils/tool-outcome';
-import { notRunKind } from '../../shared/tool-result-words';
+import { checkStopReason, notRunKind } from '../../shared/tool-result-words';
 import { shellEndKind } from '../state/native-run-facts';
 import { KindIcon } from './ask-card/glyphs';
 import { isCommand, stepCount, stepGlyph, stepWords } from './tool-card/step-words';
@@ -150,6 +150,7 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
   const headerClass = isCompactSkill
     ? 'w-full flex items-center gap-1.5 px-3 py-1.5 text-left select-none'
     : 'w-full flex items-center gap-1.5 px-3 py-1.5 text-left hover:bg-inset/50 transition-colors select-none';
+  const blockedWhy = notRun === 'checked' ? checkStopReason(tool.error) : null;
   const headerContent = (
     <>
       {step && nestedAsk && <QuestionIcon className="w-3.5 h-3.5 shrink-0 text-warning-fg" />}
@@ -219,6 +220,7 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
       )}
 
 
+      {blockedWhy && <div className={`pb-2 text-xs leading-snug text-fg-2 break-words ${step ? 'pl-8 pr-2.5' : 'px-3'}`}>{blockedWhy}</div>}
       {expanded && <AgyCallExtras tool={tool} />}
 
       {/* Remote access batch 2 (§7): the ask was answered on another device while

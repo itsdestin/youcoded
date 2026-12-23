@@ -172,8 +172,9 @@ describe('a command', () => {
   it('is shown once and whole, however long, with what else was sent', async () => {
     const command = Array.from({ length: 400 }, (_, i) => `echo line-${i}`).join('\n');
     const text = await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: command, Cwd: '/other', toolSummary: 'List files' } });
+    fireEvent.click(screen.getByRole('button', { name: /Show the command/ }));
     expect(written()).toBe(command);
-    expect(text.split('echo line-399')).toHaveLength(2);
+    expect(document.body.textContent!.split('echo line-399')).toHaveLength(2);
     expect(text).toContain('Cwd/other');
     cleanup();
     await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: `echo ${'x'.repeat(5000)}; rm a` } });
@@ -228,7 +229,9 @@ describe('a sub-agent YouCoded knows by name', () => {
     const ask = await askOf(chat, { name: 'run_command', kind: 'execute', rawInput: { CommandLine: command, Cwd: '/other', toolSummary: 'List files' } });
     expect(chat.waiting()).toHaveLength(1);
     const text = draw(ask);
-    for (const part of ['Line counter is asking.', command, 'Cwd/other']) expect(text).toContain(part);
+    for (const part of ['Line counter is asking.', 'Delete a', 'Cwd/other']) expect(text).toContain(part);
+    fireEvent.click(screen.getByRole('button', { name: /Show the command/ }));
+    expect(screen.getByTestId('ask-command').textContent).toContain(command);
     expect(text).not.toContain('A helper');
     cleanup();
     // The sub-agent's own card says it is waiting, and has no Yes beside the short summary.

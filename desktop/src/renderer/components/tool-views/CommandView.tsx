@@ -143,7 +143,8 @@ export function CommandView({ tool, sessionId }: { tool: ToolCallState; sessionI
         {command && <div className="absolute top-0 right-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 touch-reveal transition-opacity"><CopyButton text={command} /></div>}
       </div>
       {refused && <div className="text-xs text-fg-2">{note ? `You wrote: “${note}”` : 'You said no, so this did not run.'}</div>}
-      {checked !== null && <div className="text-xs text-fg-2">Full auto blocked this, so it didn’t run.{checked && ` ${checked}`}</div>}
+      {/* With a reason, the row above already says why. */}
+      {checked === '' && <div className="text-xs text-fg-2">Full auto blocked this, so it didn’t run.</div>}
       {stopped && <div className="text-xs text-fg-muted">You stopped this.</div>}
       {/* An admin run's strip is on the row itself (AdminRunStrip), so it is not drawn twice. */}
       {run?.status === 'running' && !run.admin && (

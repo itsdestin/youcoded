@@ -1,3 +1,4 @@
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { commandTitle } from '../src/shared/command-title';
 import { alwaysChoices } from '../src/renderer/components/tool-card/always-choices';
@@ -65,5 +66,17 @@ describe('a command\'s switches', () => {
     expect(why({ persistent_env: false, dangerouslyDisableSandbox: false, run_in_background: false })).toBeUndefined();
     expect(why({ dangerouslyDisableSandbox: true })).toBe('It runs outside the sandbox.');
     expect(why({ persistent_env: true, run_in_background: true })).toBe('It keeps running in the background. Settings it makes stay for later commands.');
+  });
+});
+
+describe('a command with several parts', () => {
+  const ask = (command: string) => toolWords({ toolUseId: 't', toolName: 'Bash', status: 'awaiting-approval', input: { command, description: 'Tidy up' } } as never);
+  const drawn = (command: string) => renderToStaticMarkup(ask(command).thing as never);
+  it('keeps the assistant’s title and lists what it does, the risky part marked', () => {
+    expect(ask('npm run build && rm -rf old').title).toBe('Tidy up?');
+    expect(drawn('npm run build && rm -rf old')).toMatch(/Build the project.*data-risky="true".*Delete old/s);
+  });
+  it('with one part shows the command itself', () => {
+    expect(drawn('node scripts/tidy.mjs')).toContain('data-testid="ask-command"');
   });
 });

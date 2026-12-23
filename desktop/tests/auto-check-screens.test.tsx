@@ -81,8 +81,9 @@ describe('a step the check stopped', () => {
     render(<ChatProvider><ToolCard tool={stop(stopped)} sessionId="s1" /></ChatProvider>);
     expect(screen.getByText('Blocked')).toBeTruthy();
     expect(screen.queryByText('Failed')).toBeNull();
+    expect(screen.getByText(REASON)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Blocked/ }));
-    expect(screen.getByText(new RegExp(REASON))).toBeTruthy();
+    expect(screen.getAllByText(new RegExp(REASON))).toHaveLength(1);
     expect(document.body.textContent).not.toMatch(/work around|safer way/);
   });
 

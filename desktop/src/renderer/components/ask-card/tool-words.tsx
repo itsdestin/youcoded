@@ -69,7 +69,7 @@ export function agyExtras(tool: ToolCallState): { why: string; rest?: ReactNode 
   return { why: why.join(' '), rest: Object.keys(left).length ? <div className="pt-2" data-testid="also-sent">{facts(left)}</div> : undefined };
 }
 
-/** A command nobody described, as a list of what it does. Null when the list would hide which part is risky. */
+/** A command with several parts, as a list of what it does; `title` is for one nobody described. Null when the list would hide which part is risky. */
 function explained(command: string): { title: string; folder?: string; thing: ReactNode } | null {
   const read = commandSteps(command);
   if (!read) return null;
@@ -98,7 +98,7 @@ function coreWords(tool: ToolCallState, cwd?: string): AskWords {
     const description = asString(input.description);
     const known = toolName === 'Bash' ? commandTitle(command) : null;
     const { command: _c, description: _d, run_in_background: background, persistent_env: keepsEnv, dangerouslyDisableSandbox: unboxed, timeout: _t, ...more } = input;
-    const list = toolName === 'Bash' && !known && !description.trim() ? explained(command) : null;
+    const list = toolName === 'Bash' && !known ? explained(command) : null;
     // Said only when on: off is how every command runs.
     const why = [list?.folder && `It all happens in the ${list.folder} folder.`, background === true && 'It keeps running in the background.', keepsEnv === true && 'Settings it makes stay for later commands.', unboxed === true && 'It runs outside the sandbox.'].filter(Boolean).join(' ');
     return {
