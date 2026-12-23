@@ -19,7 +19,7 @@ import { usePageAssistant } from './use-page-assistant';
 import { Button, Callout, LoadingState, ErrorState, SectionLabel, Tooltip } from '../ui';
 import { ON_INSET_CONTROL } from '../header/control-states';
 import { ScreenBand } from '../ScreenBand';
-import type { PageDocument, PageFetchRequest, PageFetchResult, PageFileEncoding, PageFilesRequest, PageFilesResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PagesBridge, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
+import type { PageDocument, PageFetchRequest, PageFetchResult, PageFileEncoding, PageFilesRequest, PageFilesResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
 import { MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, MAX_PINNED_PAGES, OFFICE_PAGE_ID, PAGE_CHATS_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
 import { OfficeView } from '../office/OfficeView';
 import { AutomationsView, openAutomationsAt, type AutomationsPhoto } from '../automations/AutomationsView';
@@ -50,6 +50,7 @@ import { PageShareButton } from './sharing/PageSharing';
 import { PageUpdateBanner, KeepChangesTray, RailUpdateDot, usePageBannerShown, useKeepPending } from './sharing/PageUpdates';
 // WHY: lets a design drawing (photo-only build) fill the strip above the chat's message box; null in the real app.
 import { useDrawnTray } from './sharing/share-drawing-tray';
+import { PageNotesStrip, usePageNotes } from './sharing/PageNotes';
 import { writeComposerDraft } from '../composer-draft-recovery';
 import { AddPageButton } from './sharing/PageAdd';
 import { PageSettingsDialog } from './PageSettings';
@@ -64,10 +65,7 @@ import {
   PAGE_OPEN_MESSAGE, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
 } from './page-theme';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
-
-function pagesBridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
+import { pagesBridge } from './pages-bridge';
 
 /** A page's script wrote these: forward only a flat object of strings. */
 function isSocketPlan(v: unknown): v is NonNullable<PageFetchRequest['socket']> {
@@ -561,7 +559,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     const bridge = pagesBridge();
     if (!bridge) return;
     let cancelled = false;
-    bridge.get(pageId).then((r) => {
+    // WHY dataOnly: this runs on every list change, and a large page was read and sent again each time.
+    bridge.get(pageId, { dataOnly: true }).then((r) => {
       if (cancelled || !r.ok || unsavedPageData(pageId)) return;
       let json = '';
       try { json = JSON.stringify(r.page.data ?? null); } catch { return; }
@@ -611,6 +610,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const [keepBump, setKeepBump] = useState(0);
   const [keepPending, setKeepPending] = useKeepPending(open && summary ? summary.id : null, keepBump);
   const drawnTray = useDrawnTray();
+  // The notes that came with someone else's page, asked about above the message box (PageNotes.tsx).
+  const pageNotes = usePageNotes(open && chatOpen && summary ? summary.id : null, summary);
   const [keepMessage, setKeepMessage] = useState<string | null>(null);
   const [draftTick, setDraftTick] = useState(0);
   const onKeepChanges = (message: string) => { setKeepMessage(message); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
@@ -904,7 +905,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
               onNewChat={assistant.startNew} onRetry={assistant.open}
               onHide={() => setChatOpen(false)}
-              tray={keepPending ? <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} /> : drawnTray ?? undefined}
+              notice={<>
+                <PageNotesStrip control={pageNotes} sessionId={chatSessionId} onNewChat={() => { void assistant.startNew(); }} />
+                {keepPending && <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} />}
+              </>}
+              tray={keepPending ? undefined : drawnTray ?? undefined}
               beforePutBack={beforePutBack} afterPutBack={afterPutBack}
               permission={chatSessionId ? chatPermission?.(chatSessionId) ?? null : null}
               className={`screen-pane screen-pane--panel page-chat-floating absolute right-3 bottom-3 z-10 rounded-xl bg-canvas${seeThrough ? ' panel-glass' : ''}`}
@@ -1003,7 +1008,7 @@ function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; curren
     >
       <PageGlyph icon={page.icon} customIcon={page.customIcon} className="w-4 h-4 shrink-0" />
       <span className="flex-1 min-w-0 truncate">{page.name}</span>
-      {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-500" role="img" aria-label="Waiting for you" data-rail-waiting />}
+      {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-700" role="img" aria-label="Waiting for you" data-rail-waiting />}
       {/* WHY: an update for this page is seen without opening it (stays after "Later"). */}
       <RailUpdateDot pageId={page.id} />
       <Tooltip text={cannotPin ? `Up to ${MAX_PINNED_PAGES} pinned pages` : page.pinned ? 'Unpin from the top bar' : 'Pin to the top bar'} placement="bottom">

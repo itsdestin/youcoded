@@ -773,7 +773,7 @@
     "stop": 2
   },
   "main/pages/pages-store.ts": {
-    "list": 3,
+    "list": 1,
     "inForce": 1,
     "codeMovedSince": 1,
     "setPinned": 1,

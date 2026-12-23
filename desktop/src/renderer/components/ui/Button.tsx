@@ -5,8 +5,8 @@ import { Tooltip } from './Tooltip';
  * The one button: never hand-roll `bg-accent text-on-accent` (design rule 1). The recipes are owner-approved.
  */
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-outline' | 'charge' | 'on-accent' | 'on-accent-outline' | 'on-accent-solid' | 'raised' | 'toggle';
-export type ButtonSize = 'sm' | 'md' | 'lg' | 'xl' | 'icon' | 'icon-sm' | 'icon-xs' | 'icon-lg';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-outline' | 'charge' | 'on-accent' | 'on-accent-outline' | 'on-accent-solid' | 'raised' | 'toggle' | 'ghost-remove';
+export type ButtonSize = 'sm' | 'md' | 'footer' | 'lg' | 'xl' | 'icon' | 'icon-sm' | 'icon-xs' | 'icon-lg';
 
 /**
  * The one focus ring, imported by the other controls. The offset paints a canvas-coloured
@@ -49,12 +49,15 @@ const BUTTON_VARIANT: Record<ButtonVariant, string> = {
   'on-accent-solid': 'border border-transparent bg-on-accent text-accent hover:bg-on-accent/90 active:bg-on-accent/80',
   // A control ON a picture or chip: solid fill so it shows over any image.
   raised: 'bg-panel border border-edge text-fg-2 hover:bg-edge',
+  // A bin: ghost that turns red on hover (guide "A remove is a bin, red on hover"). A variant because a
+  // className `hover:text-destructive-fg` loses to ghost's `hover:text-fg` in the stylesheet.
+  'ghost-remove': 'text-fg-dim hover:text-destructive-fg hover:bg-inset active:bg-edge',
   // ghost with an aria-pressed "on" state.
   toggle: 'text-fg-dim hover:text-fg hover:bg-inset active:bg-edge aria-pressed:bg-inset aria-pressed:text-fg',
 };
 
 /**
- * sm: inline row actions. md: forms and footers. lg: page CTAs. xl: first-run sign-in pills,
+ * sm: inline row actions. md: forms and footers. footer: the taller full-width buttons pinned to a popup's bottom. lg: page CTAs. xl: first-run sign-in pills,
  * the one pill exception. icon: square (aria-label required). icon-sm: on chip-height bars.
  * icon-xs: 16px on a thumbnail, with the touch hit area.
  * icon-lg: 48px round, floating over content (a page's chat button).
@@ -62,6 +65,7 @@ const BUTTON_VARIANT: Record<ButtonVariant, string> = {
 const BUTTON_SIZE: Record<ButtonSize, string> = {
   sm: 'text-2xs px-2.5 py-1',
   md: 'text-xs px-3 py-1.5',
+  footer: 'text-xs px-3 py-2.5',
   lg: 'text-sm px-4 py-2',
   xl: 'text-base px-6 py-3 font-semibold rounded-full',
   icon: 'w-7 h-7 p-0',

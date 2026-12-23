@@ -7,8 +7,8 @@ export type ToolGroupId = 'read' | 'change' | 'commands' | 'web' | 'browser' | '
 /** The switches on the form. A tool belonging to a switched-off group is not attached to the chat at all.
  *  `connected` has no fixed names: it is every tool from a connected (MCP) service. */
 export const TOOL_GROUPS: ReadonlyArray<{ id: ToolGroupId; label: string; hint: string; tools: readonly string[] }> = [
-  { id: 'read', label: 'Read files', hint: 'Open and search files', tools: ['Read', 'Glob', 'Grep', 'ReadFileComments'] },
-  { id: 'change', label: 'Change files', hint: 'Create and edit files and comments', tools: ['Write', 'Edit', 'AddComment', 'ReplyToComment', 'ResolveComment', 'ReopenComment', 'MoveComment', 'MakeDocument'] },
+  { id: 'read', label: 'Read files', hint: 'Open and search files', tools: ['Read', 'Glob', 'Grep', 'ReadFileComments', 'mcp__youcoded-pages__ListPages', 'mcp__youcoded-pages__ReadPageData'] },
+  { id: 'change', label: 'Change files', hint: 'Create and edit files and comments', tools: ['Write', 'Edit', 'AddComment', 'ReplyToComment', 'ResolveComment', 'ReopenComment', 'MoveComment', 'MakeDocument', 'mcp__youcoded-pages__UpdatePageData'] },
   // An outside agent (AskAgent) can do anything a command can, so the same switch holds it back.
   { id: 'commands', label: 'Run commands', hint: 'Commands and other agents can also read and change files, and go online', tools: ['Bash', 'BashOutput', 'KillShell', 'AskAgent'] },
   { id: 'web', label: 'Web', hint: 'Search and read web pages', tools: ['WebSearch', 'WebFetch'] },

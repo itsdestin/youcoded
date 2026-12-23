@@ -1071,6 +1071,12 @@ contextBridge.exposeInMainWorld('claude', {
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CHATGPT_CANCEL_SIGN_IN)),
     signOut: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CHATGPT_SIGN_OUT)),
   },
+  // What was used, by day, provider and model (usage view). The computer's window only.
+  usage: {
+    supported: true,
+    history: () => unwrapInvokeError(ipcRenderer.invoke(IPC.USAGE_HISTORY)),
+    accounts: () => unwrapInvokeError(ipcRenderer.invoke(IPC.USAGE_ACCOUNTS)),
+  },
   // Like `chatgpt`; follows the native runtime. The key never crosses to the renderer.
   openrouter: {
     supported: process.env.YOUCODED_NATIVE !== '0',
@@ -1197,7 +1203,7 @@ contextBridge.exposeInMainWorld('claude', {
   // Shape: shared/pages-types.ts PagesBridge.
   pages: {
     list: () => ipcRenderer.invoke(IPC.PAGES_LIST),
-    get: (id: string) => ipcRenderer.invoke(IPC.PAGES_GET, { id }),
+    get: (id: string, opts?: { dataOnly?: boolean }) => ipcRenderer.invoke(IPC.PAGES_GET, { id, ...(opts?.dataOnly ? { dataOnly: true } : {}) }),
     setPinned: (id: string, pinned: boolean) => ipcRenderer.invoke(IPC.PAGES_SET_PINNED, { id, pinned }),
     setData: (id: string, data: unknown, edit?: unknown) => ipcRenderer.invoke(IPC.PAGES_SET_DATA, { id, data, edit }),
     onChanged: (cb: (pages: any[]) => void) => {
@@ -1253,6 +1259,8 @@ contextBridge.exposeInMainWorld('claude', {
     browse: () => ipcRenderer.invoke(IPC.PAGESHARE_BROWSE),
     updateApply: (pageId: string, choice: string, contentId?: string) => ipcRenderer.invoke(IPC.PAGESHARE_UPDATE_APPLY, { pageId, choice, contentId }),
     keepChanges: (pageId: string, action: string) => ipcRenderer.invoke(IPC.PAGESHARE_KEEP_CHANGES, { pageId, action }),
+    notes: (pageId: string) => ipcRenderer.invoke(IPC.PAGESHARE_NOTES, { pageId }),
+    answerNotes: (pageId: string, allow: boolean, hash: string) => ipcRenderer.invoke(IPC.PAGESHARE_ANSWER_NOTES, { pageId, allow, hash }),
     onUpdateChanged: (cb: (list: any[]) => void) => {
       const handler = (_e: any, list: any[]) => cb(list);
       ipcRenderer.on(IPC.PAGESHARE_UPDATE_CHANGED, handler);
