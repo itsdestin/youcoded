@@ -1,5 +1,6 @@
 // @ts-ignore mammoth.browser lacks type declarations
 import mammoth from 'mammoth/mammoth.browser';
+import { carryDocxColors, paintDocxColors } from './docx-colors';
 import DocxConvertWorker from './docx-convert.worker?worker';
 import type { DocxConvertReply } from './docx-convert.worker';
 
@@ -22,8 +23,9 @@ const MAMMOTH_OPTIONS = { includeEmbeddedStyleMap: false } as const;
 /** Convert on the page: only when no worker can be started. */
 async function convertOnPage(bytes: Uint8Array): Promise<string> {
   // mammoth wants an ArrayBuffer; pass the bytes' underlying buffer.
-  const result = await mammoth.convertToHtml({ arrayBuffer: bytes.buffer }, MAMMOTH_OPTIONS);
-  return result.value;
+  const carried = await carryDocxColors(bytes.buffer as ArrayBuffer);
+  const result = await mammoth.convertToHtml({ arrayBuffer: carried.bytes }, { ...MAMMOTH_OPTIONS, styleMap: carried.styleMap });
+  return paintDocxColors(result.value);
 }
 
 /** Word → HTML off the page. Falls back to the page ONLY when a Worker cannot be created;

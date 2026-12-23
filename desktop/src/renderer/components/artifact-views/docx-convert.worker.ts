@@ -1,5 +1,6 @@
 // @ts-ignore mammoth.browser lacks type declarations
 import mammoth from 'mammoth/mammoth.browser';
+import { carryDocxColors, paintDocxColors } from './docx-colors';
 
 export type DocxConvertReply = { ok: true; html: string } | { ok: false; error: string };
 
@@ -13,8 +14,9 @@ scope.onmessage = async ({ data }) => {
   try {
     // Ignore an embedded style map (see MAMMOTH_OPTIONS in docx-convert-jobs.ts; importing it
     // would pull the worker constructor into the worker).
-    const result = await mammoth.convertToHtml({ arrayBuffer: data.bytes }, { includeEmbeddedStyleMap: false });
-    scope.postMessage({ ok: true, html: result.value });
+    const { bytes, styleMap } = await carryDocxColors(data.bytes);
+    const result = await mammoth.convertToHtml({ arrayBuffer: bytes }, { includeEmbeddedStyleMap: false, styleMap });
+    scope.postMessage({ ok: true, html: paintDocxColors(result.value) });
   } catch (e: any) {
     scope.postMessage({ ok: false, error: String(e?.message ?? e) });
   }
