@@ -95,6 +95,25 @@ describe('what Add provider saves', () => {
     await waitFor(() => expect(bridge().upsert).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: saved })));
   });
 
+  it('adds /v1 to a bare address when only that answers', async () => {
+    const saved: string[] = [];
+    bridge().upsert.mockImplementation(async (c: { baseUrl: string }) => { saved.push(c.baseUrl); return 'new-id'; });
+    bridge().test.mockImplementation(async () => (saved.at(-1)!.endsWith('/v1')
+      ? { ok: true, message: 'Connected.' } : { ok: false, message: 'Mine returned no model list (HTTP 404). Check the address.' }));
+    await openCustomForm('localhost:11434');
+    submitAdd();
+    await waitFor(() => expect(bridge().test).toHaveBeenCalledTimes(2));
+    expect(saved).toEqual(['http://localhost:11434', 'http://localhost:11434/v1']);
+  });
+
+  it('keeps a bare address as typed when /v1 answers no better', async () => {
+    bridge().test.mockResolvedValue({ ok: false, message: "Couldn't reach Mine." });
+    await openCustomForm('localhost:11434/');
+    submitAdd();
+    await waitFor(() => expect(bridge().upsert).toHaveBeenCalledTimes(3));
+    expect(bridge().upsert.mock.calls.at(-1)![0].baseUrl).toBe('http://localhost:11434/');
+  });
+
   it('refuses something that is not a web address, in words', async () => {
     await openCustomForm('my server');
     submitAdd();

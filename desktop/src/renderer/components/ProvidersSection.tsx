@@ -486,13 +486,13 @@ function ProviderForm({ initial, onDone, onCancel }: {
           return;
         }
       }
-      const id = await safeProviders.upsert({
-        ...(initial ? { id: initial.id } : {}),
-        type: choice.kind === 'direct' ? choice.type : 'openai-compatible',
+      const config = {
+        type: choice.kind === 'direct' ? choice.type : 'openai-compatible' as const,
         label: name,
         ...(address ? { baseUrl: address } : {}),
         enabled: initial?.enabled ?? true,
-      });
+      };
+      const id = await safeProviders.upsert({ ...(initial ? { id: initial.id } : {}), ...config });
       try {
         if (key) await safeProviders.setKey(id, key);
       } catch (e) {
@@ -501,8 +501,17 @@ function ProviderForm({ initial, onDone, onCancel }: {
         throw e;
       }
       // A failed check never unsaves what was typed.
-      const res = await safeProviders.test(id);
-      await onDone({ tone: res.ok ? 'ok' : 'bad', text: res.message }, { id, label: name, baseUrl: address });
+      let res = await safeProviders.test(id);
+      let savedUrl = address;
+      // Ollama, LM Studio and most servers answer under /v1, which people leave off: keep that form only if it works.
+      if (!res.ok && choice.kind === 'other' && address && new URL(address).pathname === '/') {
+        const withV1 = `${address.replace(/\/+$/, '')}/v1`;
+        await safeProviders.upsert({ ...config, id, baseUrl: withV1 });
+        const again = await safeProviders.test(id);
+        if (again.ok) { res = again; savedUrl = withV1; }
+        else await safeProviders.upsert({ ...config, id, baseUrl: address });
+      }
+      await onDone({ tone: res.ok ? 'ok' : 'bad', text: res.message }, { id, label: name, baseUrl: savedUrl });
     } catch (e) {
       setError(plainMessage(e, editing ? 'Could not save the provider.' : 'Could not add the provider.'));
       setBusy(false);
