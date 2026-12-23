@@ -142,6 +142,12 @@ describe('startDeviceFlow', () => {
     };
     await expect(startDeviceFlow(fetchFn)).rejects.toThrow('network');
   });
+
+  // GitHub answered, so the internet connection is not the thing to blame.
+  test('an answer without a code throws "refused", not "network"', async () => {
+    const fetchFn: FetchLike = async () => ({ ok: false, status: 422, json: async () => ({ error: 'unauthorized_client' }) });
+    await expect(startDeviceFlow(fetchFn)).rejects.toThrow('refused');
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -227,6 +233,13 @@ describe('pollForToken', () => {
     await expect(
       pollForToken('DC', { intervalMs: 1, expiresAt: future(), fetchFn, sleepFn: async () => {} }),
     ).resolves.toEqual({ token: 'gho_late' });
+  });
+
+  test('GitHub answering with error pages every time is not blamed on the connection', async () => {
+    const fetchFn: FetchLike = async () => ({ ok: false, status: 502, json: async () => { throw new SyntaxError('<html>'); } });
+    await expect(
+      pollForToken('DC', { intervalMs: 1, expiresAt: future(), fetchFn, sleepFn: async () => {} }),
+    ).rejects.toThrow('refused');
   });
 
   test("an OAuth error we do not know is reported by GitHub's own code, not as a connection problem", async () => {

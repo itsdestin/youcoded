@@ -14,7 +14,7 @@ import { startedHere } from '../state/screen-place'; // a chat started here coun
 
 // Error codes where a fresh download may succeed; for the rest the browser link is the way out.
 // verify-failed: main deleted the bad file. install-cancelled: retry raises the password prompt.
-const RETRIABLE_ERROR_CODES = new Set(['network-failed', 'disk-full', 'file-missing', 'verify-failed', 'install-cancelled']);
+const RETRIABLE_ERROR_CODES = new Set(['network-failed', 'disk-full', 'file-missing', 'verify-failed', 'install-cancelled', 'unconfirmed']);
 function isRetriableErrorCode(code: string): boolean {
   return RETRIABLE_ERROR_CODES.has(code);
 }
@@ -38,6 +38,8 @@ function updateErrorMessage(code: string): string {
   // Not "damaged": a real signed release, just older than one already run here.
   if (code === 'older-than-installed') return "This update is older than a version you've already run on this computer, so it wasn't installed.";
   if (code === 'disk-full') return "There isn't enough free space on this computer for the update.";
+  // Usually offline, but the release's signed file can also answer with an error: say the cause only as an "if".
+  if (code === 'unconfirmed') return "Couldn't check the update, so it wasn't installed. If you're offline, reconnect and try again.";
   // Linux packages need an administrator password.
   if (code === 'install-cancelled') return 'The password prompt was closed, so nothing was installed.';
   if (code === 'install-failed') return "Your package manager wouldn't install the update.";
@@ -316,7 +318,8 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
       const code = downloadErrorCode(e);
       const known = updateErrorMessage(code) !== 'Launch failed' || code === 'busy';
       setInstallState(known
-        ? { kind: 'error', code, stage: 'launch' }
+        // 'unconfirmed' keeps the step, so Try again restarts.
+        ? { kind: 'error', code, stage: code === 'unconfirmed' ? 'restart' : 'launch' }
         : { kind: 'error', code: 'restart-failed', stage: 'restart', output: plainMessage(e) });
     }
   }, [onClose]);
@@ -463,6 +466,11 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
                   </span>
                 </Button>
               </div>
+            ) : installState.kind === 'error' && installState.code === 'unconfirmed' ? (
+              // No bug report: there is nothing to report about being offline.
+              <ErrorState mode="recoverable" message={updateErrorMessage('unconfirmed')}
+                onRetry={installState.stage === 'restart' ? handleRestart : handleUpdate}
+                moreActions={[{ label: 'Open in browser instead', onClick: handleFallbackBrowser }]} />
             ) : installState.kind === 'error' && installState.stage === 'restart' ? (
               <ErrorState
                 title="Couldn't restart to update."

@@ -113,7 +113,7 @@ export interface DeviceFlow {
   interval: number;
 }
 
-/** Throws `Error('network')` on any transport or shape failure. */
+/** Throws `Error('network')` when GitHub can't be reached, `Error('refused')` when it answered without a code. */
 export async function startDeviceFlow(
   fetchFn: FetchLike = defaultFetch,
 ): Promise<DeviceFlow> {
@@ -135,9 +135,9 @@ export async function startDeviceFlow(
   try {
     data = await res.json();
   } catch {
-    throw new Error('network');
+    throw new Error('refused');
   }
-  if (!data || !data.device_code) throw new Error('network');
+  if (!data || !data.device_code) throw new Error('refused');
 
   return {
     deviceCode: data.device_code,
@@ -160,8 +160,8 @@ export interface PollOptions {
  *  away the code the person is typing. */
 const MAX_FAILED_POLLS = 6;
 
-/** Poll until the user approves. Rejects with Error 'expired', 'denied', 'network', 'cancelled' or
- *  'github-error:<code>'. */
+/** Poll until the user approves. Rejects with Error 'expired', 'denied', 'network', 'refused', 'cancelled'
+ *  or 'github-error:<code>'. */
 export async function pollForToken(
   deviceCode: string,
   opts: PollOptions,
@@ -186,6 +186,7 @@ export async function pollForToken(
     if (opts.signal?.aborted) throw new Error('cancelled');
 
     let data: any;
+    let answered = false;
     try {
       const res = await fetchFn(TOKEN_URL, {
         method: 'POST',
@@ -200,6 +201,7 @@ export async function pollForToken(
         }).toString(),
         signal: opts.signal,
       });
+      answered = true;
       data = await res.json();
     } catch {
       // An abort mid-request makes fetch throw: that is a cancel, not a network failure.
@@ -208,7 +210,8 @@ export async function pollForToken(
     }
     // No answer, an error page, or JSON that says neither: ask again.
     if (!data?.access_token && typeof data?.error !== 'string') {
-      if (++failed >= MAX_FAILED_POLLS) throw new Error('network');
+      // The connection is to blame only when nothing answered.
+      if (++failed >= MAX_FAILED_POLLS) throw new Error(answered ? 'refused' : 'network');
       continue;
     }
     failed = 0;
