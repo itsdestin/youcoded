@@ -260,7 +260,7 @@ export class PageSharingService {
           : undefined;
         const r = await publishGist(this.gistDeps(), { name, bytes: built.bytes, contentId, existing });
         const share: ShareState = { ...(record?.share ?? {}), version, lastContentId: contentId, history, mode: 'link', link: { gistId: r.gistId, url: r.url }, sharedDiskId: await diskContentId(session.pageDir).catch(() => undefined /* benign: without the reference the Sharing row simply never says "changed" */) };
-        await writeRecord(session.pageDir, { ...base, share }); // record last
+        await this.saveShare(session.pageDir, base, share); // record last
         return { ok: true, mode: 'private', url: r.url, version, contentId, unchanged: !r.updated };
       }
       // Everyone: the same content already sent. A listing address means it is live: nothing new. A pull request address means it
@@ -276,12 +276,19 @@ export class PageSharingService {
       if (reg.status === 'rejected') return fail('REJECTED', reg.reason);
       const listing = { id: packageId, url: reg.status === 'live' ? reg.listingUrl : reg.prUrl };
       // The private link ends only once the listing is confirmed live; until then people holding it are not stranded.
-      const keepLink = !mayRemovePrivateLink(reg) ? record?.share?.link : undefined;
-      if (mayRemovePrivateLink(reg) && record?.share?.link) await deleteGist(this.gistDeps(), record.share.link.gistId).catch(() => false); // benign: a gist that could not be removed stays until its owner deletes it by hand
+      // One that GitHub would not remove is still live, so the record keeps knowing it.
+      const oldLink = record?.share?.link;
+      const removed = !!oldLink && mayRemovePrivateLink(reg) && await deleteGist(this.gistDeps(), oldLink.gistId).catch(() => false); // benign: false keeps the link in the record
+      const keepLink = removed ? undefined : oldLink;
       const share: ShareState = { version, lastContentId: contentId, history, mode: 'public', ...(keepLink ? { link: keepLink } : {}), listing, sharedDiskId: await diskContentId(session.pageDir).catch(() => undefined /* benign: without the reference the Sharing row simply never says "changed" */) };
-      await writeRecord(session.pageDir, { ...base, share });
+      await this.saveShare(session.pageDir, base, share);
       return { ok: true, mode: 'public', status: reg.status, prUrl: reg.prUrl, ...(reg.status === 'live' ? { listingUrl: reg.listingUrl } : {}), version, contentId, unchanged: false };
     } catch (e) { return this.mapError(e); }
+  }
+
+  /** WHY read again: GitHub can take minutes, and an answer about notes or programs written meanwhile must survive. */
+  private async saveShare(pageDir: string, base: ShareRecord, share: ShareState): Promise<void> {
+    await writeRecord(pageDir, { ...((await readRecord(pageDir)) ?? base), share });
   }
 
   private registryDeps(client: GithubClient): RegistryDeps {

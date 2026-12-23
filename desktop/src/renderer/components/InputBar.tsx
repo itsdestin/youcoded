@@ -290,9 +290,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     skipDraftSaveRef.current = true;
     const saved = readComposerDraft(`composer:${sessionId}`);
     const recovered=readQueueTransferDraft(sessionId);
-    const restored = draftsRef.current.get(sessionId) ?? (saved ? {
-      text: saved.text, attachments: chipsFor(saved.attachments ?? []),
-    } : recovered ? {text:tokenizeComposeRefs(recovered.text),attachments:chipsFor(recovered.files)} : undefined);
+    // Saved copy first, as draftOf does: the box beside a page may have typed here since.
+    const restored = (saved ? { text: saved.text, attachments: chipsFor(saved.attachments ?? []) } : draftsRef.current.get(sessionId))
+      ?? (recovered ? {text:tokenizeComposeRefs(recovered.text),attachments:chipsFor(recovered.files)} : undefined);
     setText(restored?.text ?? '');
     setAttachments(restored?.attachments ?? []);
     draftStorageSession.current=sessionId;prevSessionRef.current = sessionId;

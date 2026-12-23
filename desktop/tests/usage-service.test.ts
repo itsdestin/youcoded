@@ -140,3 +140,20 @@ describe('UsageService', () => {
     expect(rows.map((r) => [r.provider, r.tokens]).sort()).toEqual([['claude-code', 10], ['openrouter', 1_000_000]]);
   });
 });
+
+it('reads the view while a new model is counted during the name lookup', async () => {
+  const who = { modelId: 'm', providerType: 'openrouter' };
+  let late = false;
+  const s: UsageService = service({
+    catalog: {
+      listPrice: async () => null,
+      // A reply lands (or Claude Code's records are still being read) while names are looked up.
+      get: async () => {
+        if (!late) { late = true; await s.noteSpent(turn({ costUsd: 1 }, 'late'), who); }
+        return [];
+      },
+    },
+  });
+  await s.noteSpent(turn({ costUsd: 1 }, 'first'), who);
+  expect((await today(s)).map((e) => e.model)).toContain('first');
+});

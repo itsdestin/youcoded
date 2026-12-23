@@ -53,6 +53,21 @@ async function turn(prompt) {
     log({ answer });
     say(`Answer was ${answer.outcome.optionId ?? answer.outcome.outcome}.`);
     send({ id: promptId, result: { stopReason: 'end_turn' } });
+  } else if (mode === 'permission-diff') {
+    // The change arrives with the step; the question that follows carries only a note.
+    update({ sessionUpdate: 'tool_call', toolCallId: 't3', title: 'Edit a.txt', kind: 'edit', content: [{ type: 'diff', path: '/w/a.txt', oldText: 'keep me', newText: 'replaced' }] });
+    log({ answer: await ask({ toolCallId: 't3', rawInput: { reason: 'tidy up' } }, OPTIONS) });
+    send({ id: promptId, result: { stopReason: 'end_turn' } });
+  } else if (mode === 'permission-raw') {
+    // The change is in the step's own fields; the question repeats only the file, or adds another field.
+    update({ sessionUpdate: 'tool_call', toolCallId: 't4', title: 'Edit a.txt', kind: 'edit', rawInput: { path: '/w/a.txt', new_string: 'replaced' } });
+    log({ answer: await ask({ toolCallId: 't4', rawInput: { path: '/w/a.txt' } }, OPTIONS) });
+    log({ answer: await ask({ toolCallId: 't4', rawInput: { reason: 'tidy up' } }, OPTIONS) });
+    send({ id: promptId, result: { stopReason: 'end_turn' } });
+  } else if (mode === 'permission-huge') {
+    update({ sessionUpdate: 'tool_call', toolCallId: 't5', title: 'Edit a.txt', kind: 'edit', rawInput: { reason: 'tidy up' }, content: [{ type: 'diff', path: '/w/a.txt', oldText: '', newText: 'x'.repeat(100_000) }] });
+    log({ answer: await ask({ toolCallId: 't5' }, OPTIONS) });
+    send({ id: promptId, result: { stopReason: 'end_turn' } });
   } else if (mode === 'crash') {
     say('Starting.');
     process.stderr.write('boom: lost the connection\n');

@@ -170,10 +170,10 @@ export function browserToolOf(toolName: string): typeof BROWSER_TOOL_LABEL_NAMES
   return (BROWSER_TOOL_LABEL_NAMES as readonly string[]).includes(m[1]) ? m[1] as typeof BROWSER_TOOL_LABEL_NAMES[number] : null;
 }
 
-/** Request/answer shapes of the browser:* channels (main/ipc/browser.ts). */
 /** "Ask about this": the page's address and highlighted text, or the path of a picture of it. */
 export interface BrowserCapture { url?: string; text?: string; path?: string }
 
+/** Request/answer shapes of the browser:* channels (main/ipc/browser.ts). */
 export interface BrowserChannelTypes {
   'browser:state': { request: { sessionId: string }; response: BrowserSessionState | null };
   'browser:info': { request: void; response: BrowserInfo };
