@@ -49,5 +49,10 @@ export const automationsChannels: MainChannelDef[] = [
       return r.started ? { ok: true } : { ok: false, message: r.message };
     },
   }),
+  defineChannel({
+    name: IPC.AUTOMATIONS_TRANSCRIPT, kind: 'handle',
+    handler: async (p) => (await getAutomationsService()?.transcript(str(p?.id), str(p?.runId), typeof p?.before === 'number' ? p.before : undefined))
+      ?? { ok: false as const, error: 'Automations are not available here.' },
+  }),
   defineChannel({ name: IPC.AUTOMATIONS_REMOVE, kind: 'handle', handler: async (p) => (await getAutomationsService()?.remove(str(p?.id))) ?? [] }),
 ];

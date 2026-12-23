@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { AppIcon, ThemeMascot } from './Icons';
 import type { SessionProvider } from '../../shared/types';
 import { Button } from './ui';
+import { FoldRow } from './ui/FoldRow';
+import { BugReportPopup } from './development/BugReportPopup';
 
 // Shown when another device took over a session: the local CC session is destroyed but its
 // tab stays and shows this. A page, not a timeline marker, because SESSION_REMOVE wipes the
@@ -16,13 +18,14 @@ interface Props {
   canResume?: boolean;
 }
 
-function Gate({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
+function Gate({ title, detail, below, children }: { title: string; detail?: string; below?: ReactNode; children: ReactNode }) {
   return (
     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-canvas px-6">
       <ThemeMascot small={false} variant="idle" fallback={AppIcon} className="w-16 h-16 text-fg-dim mb-6" />
       <p className={`text-sm text-fg font-medium ${detail ? 'mb-1' : 'mb-6'}`}>{title}</p>
       {detail && <p className="text-xs text-fg-muted mb-6 max-w-sm text-center">{detail}</p>}
-      <div className="flex gap-3">{children}</div>
+      <div className="flex flex-wrap justify-center gap-3">{children}</div>
+      {below}
     </div>
   );
 }
@@ -31,7 +34,7 @@ export default function MovedGate({ device, onExit, onResume, canResume = true }
   return (
     <Gate
       title={`This session was taken over on ${device ?? 'another device'}.`}
-      detail="Claude Code ended here when the conversation moved. You can resume it on this device, or close it out."
+      detail="This chat stopped here when it moved. You can resume it on this device, or close it out."
     >
       <Button variant="secondary" size="lg" onClick={onExit} className="py-1.5">
         Exit session
@@ -45,8 +48,14 @@ export default function MovedGate({ device, onExit, onResume, canResume = true }
   );
 }
 
+/** A report on a chat that ended by itself. Screen text of a chat that had talked may be the conversation, so only a
+ *  start that failed sends it along. */
+export function EndedReport({ open, onClose, talked, said }: { open: boolean; onClose: () => void; talked: boolean; said?: string }) {
+  return <BugReportPopup open={open} onClose={onClose} context={{ surface: 'Chat', ...(said && !talked ? { error: said } : {}) }} />;
+}
+
 /** The same cover for a chat that crashed or could not start. `talked`: there is a conversation to reopen. */
-export function EndedGate({ talked, provider, onClose, onAgain }: { talked: boolean; provider?: SessionProvider; onClose: () => void; onAgain: () => void }) {
+export function EndedGate({ talked, provider, said, onClose, onAgain }: { talked: boolean; provider?: SessionProvider; said?: string; onClose: () => void; onAgain: () => void }) {
   // A chat that never started may simply have had no internet. Said only when the app's own connection
   // check confirms it (docs/error-message-standards.md), in the No internet card's words. Only for the chats
   // that need it: a local model or a plain terminal works offline, so its failure is something else.
@@ -60,14 +69,27 @@ export function EndedGate({ talked, provider, onClose, onAgain }: { talked: bool
       .catch(() => { /* benign: a failed check proves nothing, so the general words stay */ });
     return () => { alive = false; };
   }, [talked, needsInternet]);
+  const [reporting, setReporting] = useState(false);
   return (
-    <Gate title={offline ? 'No internet connection.' : 'Session ended unexpectedly.'}>
+    <Gate
+      title={offline ? 'No internet connection.' : 'Session ended unexpectedly.'}
+      // The cover hides the terminal, so the program's own reason is carried onto it.
+      below={said && (
+        <FoldRow className="mt-4 w-full max-w-sm" title="Details">
+          <p className="text-2xs text-fg-2 font-mono whitespace-pre-wrap break-all select-text max-h-40 overflow-y-auto scroll-mask">{said}</p>
+        </FoldRow>
+      )}
+    >
+      <Button variant="secondary" size="lg" onClick={() => setReporting(true)}>
+        Report bug
+      </Button>
       <Button variant="secondary" size="lg" onClick={onClose}>
         Close
       </Button>
       <Button size="lg" onClick={onAgain}>
         {talked ? 'Resume' : 'Try again'}
       </Button>
+      <EndedReport open={reporting} onClose={() => setReporting(false)} talked={talked} said={said} />
     </Gate>
   );
 }

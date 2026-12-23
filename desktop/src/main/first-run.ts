@@ -49,7 +49,7 @@ export interface FirstRunNativeDeps {
     upsert(input: { type: any; label: string; baseUrl?: string; enabled: boolean }): Promise<string>;
     setKey(id: string, key: string): Promise<void>;
     remove(id: string): Promise<void>;
-    testConnection(id: string, candidateKey?: string): Promise<{ ok: boolean; message: string; verdict?: 'verified' | 'rejected' | 'unchecked' }>;
+    testConnection(id: string, candidateKey?: string): Promise<{ ok: boolean; message: string; verdict?: 'verified' | 'rejected' | 'unchecked'; models?: number | null; status?: number }>;
   };
   engine: { installed(): boolean; install(): Promise<unknown> };
   models: {
@@ -164,6 +164,11 @@ export async function setupIsUsable(io: {
 }
 
 
+/** An address with no path of its own, like http://localhost:11434. */
+function isBareAddress(url: string): boolean {
+  try { return new URL(url).pathname === '/'; } catch { return false; } // benign: not an address, tried as typed
+}
+
 export class FirstRunManager extends EventEmitter {
   private state: FirstRunState;
   private running = false;
@@ -233,17 +238,6 @@ export class FirstRunManager extends EventEmitter {
     // A stale lastError would leave a live "Try again" button while this run is installing.
     if (this.state.lastError) this.updateState({ lastError: undefined });
     try {
-      const disk = checkDiskSpace();
-      if (!disk.sufficient) {
-        this.updateState({
-          lastError: `Insufficient disk space: ${disk.availableMB} MB available (need >= 500 MB)`,
-          stopReason: 'disk',
-        });
-        this.noteSetupFailure('disk');
-        this.running = false;
-        return;
-      }
-
       // Resuming at an interactive step: detect again and reset auth mode, so the login buttons show.
       // LAUNCH_WIZARD is not re-detected: every prerequisite already passed.
       const step = this.state.currentStep;
@@ -378,6 +372,8 @@ export class FirstRunManager extends EventEmitter {
         continue;
       }
 
+      if (this.noRoomToDownload()) return;
+
       this.updatePrereq(name, { status: 'installing' });
       this.updateState({
         statusMessage: `Installing ${label}...`,
@@ -438,6 +434,7 @@ export class FirstRunManager extends EventEmitter {
     // Skipped with a box (iPhone): Node lives in the box, and probing the phone only flashes the card.
     const node = claudeBox() ? { installed: true } : await detectNode();
     if (!node.installed) {
+      if (this.noRoomToDownload('node')) return { url: null };
       this.updatePrereq('claude', { status: 'installing' });
       this.updatePrereq('node', { status: 'installing' });
       this.updateState({ statusMessage: 'Installing Node.js...' });
@@ -455,6 +452,8 @@ export class FirstRunManager extends EventEmitter {
       }
       const nodeNow = await detectNode();
       this.updatePrereq('node', { status: 'installed', version: nodeNow.version });
+      // Cancelled while Node.js was installing: keep it, start nothing further.
+      if (round !== this.authRound) return this.abandonInstall();
     }
 
     // Claude Code installs here, after the click; the card shows it while the 'claude' row is installing.
@@ -462,6 +461,7 @@ export class FirstRunManager extends EventEmitter {
     // The Node step above may have set this row to installing for the card.
     if (present.installed) this.updatePrereq('claude', { status: 'installed', version: present.version });
     if (!present.installed) {
+      if (this.noRoomToDownload('claude')) return { url: null };
       this.updatePrereq('claude', { status: 'installing' });
       this.updateState({ statusMessage: 'Installing Claude Code...' });
       // iPhone only: the box reports its download stage and share, throttled to once a second.
@@ -543,6 +543,22 @@ export class FirstRunManager extends EventEmitter {
     return { url };
   }
 
+
+  /** True, with the disk card shown, when there is too little room for a download about to start. Asked only
+   *  then: an API key or a browser sign-in needs almost no space. `row` = the download a sign-in was about to start. */
+  private noRoomToDownload(row?: 'node' | 'claude'): boolean {
+    const disk = checkDiskSpace();
+    if (disk.sufficient) return false;
+    const detail = `Insufficient disk space: ${disk.availableMB} MB available (need >= 500 MB)`;
+    if (row) {
+      // A failed row is what gives the sign-in step its card and Try again.
+      this.updatePrereq(row, { status: 'failed', error: detail });
+      this.updatePrereq('auth', { status: 'waiting' });
+    }
+    this.updateState({ lastError: detail, stopReason: 'disk', ...(row ? { authMode: 'none' as const } : {}) });
+    this.noteSetupFailure('disk');
+    return true;
+  }
 
   /** The plain reason behind a failed install, when there is one. */
   private async stopReasonFor(error: string | undefined): Promise<'offline' | 'disk' | undefined> {
@@ -655,30 +671,58 @@ export class FirstRunManager extends EventEmitter {
     }
   }
 
-  /** Add the app as an OpenAI-compatible provider and check it answers. A provider that never
-   *  answered is removed again, so a typo leaves no dead entry in Settings. */
+  /** Add the app as an OpenAI-compatible provider and check it lists a model. A provider that did not
+   *  pass is removed again, so a typo leaves no dead entry in Settings. */
   async handleConnectLocalApp(baseUrl: string, name: string, deps: FirstRunNativeDeps): Promise<{ ok: boolean; message?: string }> {
-    const url = String(baseUrl ?? '').trim();
+    const url = String(baseUrl ?? '').trim().replace(/\/+$/, '');
     const label = /^https?:\/\//i.test(name) ? 'Local endpoint' : name;
     let id: string | null = null;
     let created = false;
+    // benign: an entry left behind answers nothing and can be removed in Settings
+    const drop = async () => { if (id && created) await deps.providers.remove(id).catch(() => {}); };
     this.startWay();
     this.noteSetupChoice('local');
     try {
-      const existing = (await deps.providers.list()).find((p) => p.type === 'openai-compatible' && p.baseUrl === url);
-      if (existing) id = existing.id;
-      else { id = await deps.providers.upsert({ type: 'openai-compatible', label, baseUrl: url, enabled: true }); created = true; }
-      const check = await deps.providers.testConnection(id);
-      if (!check.ok) {
-        if (created) await deps.providers.remove(id).catch(() => { /* best effort */ });
-        this.noteSetupFailure('localnoanswer');
-        return { ok: false, message: `Couldn't connect to ${label}: ${check.message}` };
+      const saved = await deps.providers.list();
+      // Why it failed, across both addresses: an app with no models says more than a wrong page beside it.
+      let noModels = false;
+      let notAModelService = false;
+      let refused = '';
+      let unanswered = '';
+      // Ollama prints its address without /v1, which is where its models are: a bare address is tried both ways.
+      for (const address of isBareAddress(url) ? [url, `${url}/v1`] : [url]) {
+        const existing = saved.find((p) => p.type === 'openai-compatible' && p.baseUrl === address);
+        created = !existing;
+        id = existing?.id ?? await deps.providers.upsert({ type: 'openai-compatible', label, baseUrl: address, enabled: true });
+        const check = await deps.providers.testConnection(id);
+        // An app with nothing downloaded still answers, and finishing there leaves setup with nothing to talk to.
+        if (check.ok && check.models !== 0 && check.models !== null) {
+          log('INFO', 'first-run', 'Connected to a local model app', { label });
+          this.finishNativeSetup({ authMode: 'local', setupProvider: id });
+          return { ok: true };
+        }
+        await drop();
+        if (check.ok && check.models === 0) noModels = true;
+        else if (check.status === 401 || check.status === 403) refused = check.message;
+        else if (check.ok || check.status === 404) notAModelService = true;
+        else {
+          // Busy, loading or broken: the address may well be right, so the check's own words are kept.
+          unanswered = check.message;
+          if (!check.status) break; // nothing there: the other path is the same place
+        }
       }
-      log('INFO', 'first-run', 'Connected to a local model app', { label });
-      this.finishNativeSetup({ authMode: 'local', setupProvider: id });
-      return { ok: true };
+      this.noteSetupFailure(noModels ? 'localnomodels' : 'localnoanswer');
+      const app = label === 'Local endpoint' ? null : label;
+      return {
+        ok: false,
+        message: noModels
+          ? `${app ?? 'The app at that address'} is running but has no models. Download one in ${app ?? 'it'}, then connect again.`
+          : !refused && !unanswered && notAModelService
+            ? `Something answered at ${url}, but it is not a model service. Check the address.`
+            : `Couldn't connect to ${label}: ${refused || unanswered}`,
+      };
     } catch (err) {
-      if (id && created) await deps.providers.remove(id).catch(() => { /* best effort */ });
+      await drop();
       const detail = err instanceof Error ? err.message : String(err);
       this.noteSetupFailure('localerror');
       return { ok: false, message: `Couldn't connect to ${label}: ${detail}` };
@@ -690,8 +734,10 @@ export class FirstRunManager extends EventEmitter {
   /** A download from the local setup card finishes setup: the app opens and keeps downloading (the band
    *  reads the record written here). Only on the sign-in step, and only the first download. */
   async handleSetupDownloadProgress(p: DownloadProgress, deps: FirstRunNativeDeps): Promise<void> {
-    // Bytes, not the start event: a download the server refuses must leave setup where it is.
-    if (this.setupDownloadClaimed || this.state.currentStep !== 'AUTHENTICATE' || p.state !== 'downloading' || p.receivedBytes <= 0) return;
+    // Bytes, not the start event: a download the server refuses must leave setup where it is. 'done' alone means the
+    // model was already on the computer, and Download must still finish setup.
+    const arriving = p.state === 'done' || (p.state === 'downloading' && p.receivedBytes > 0);
+    if (this.setupDownloadClaimed || this.state.currentStep !== 'AUTHENTICATE' || !arriving) return;
     this.setupDownloadClaimed = true;
     this.noteSetupChoice('download');
     let label = p.repo.split('/').pop() ?? p.repo;

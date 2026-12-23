@@ -2,7 +2,7 @@
 // fork the context, install/uninstall must mutate one source of truth.
 
 import { usePhoneLayout } from '../../hooks/use-phone-layout';
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useMarketplace } from "../../state/marketplace-context";
 import { useEscClose } from "../../hooks/use-esc-close";
 import { ScreenBand } from "../ScreenBand";
@@ -44,6 +44,8 @@ export default function LibraryScreen({
   // The phone's one page surface (globals.css → "The phone page surface"), as every other tab.
   const phonePage = usePhoneLayout();
   const mp = useMarketplace();
+  const { rereadInstalled } = mp;
+  useEffect(() => { rereadInstalled?.(); }, [rereadInstalled]);
 
   // What a tab shows INSTEAD of its sections while it has nothing real to show.
   // installedSkills and themeEntries are [] both while loading and after a failed load, so say which instead of
@@ -172,11 +174,14 @@ export default function LibraryScreen({
   // A list holds anything, installed or not.
   function renderListCard(item: SkillEntry | (typeof mp.themeEntries)[number]) {
     const isTheme = "slug" in item && !("id" in item);
+    const installed = isTheme ? !!(item as any).installed : mp.installedSkills.some((s) => s.id === (item as SkillEntry).id || s.pluginName === (item as SkillEntry).id);
     return (
       <MarketplaceCard
         key={isTheme ? `theme:${(item as any).slug}` : (item as SkillEntry).id}
         item={isTheme ? { kind: "theme", entry: item as any } : { kind: "skill", entry: item as SkillEntry }}
-        installed={isTheme ? !!(item as any).installed : mp.installedSkills.some((s) => s.id === (item as SkillEntry).id || s.pluginName === (item as SkillEntry).id)}
+        installed={installed}
+        // Never "Update" beside an Install mark (the installed list can fail to load on its own).
+        updateAvailable={installed && !!mp.updateAvailable[isTheme ? (item as any).slug : (item as SkillEntry).id]}
         onOpen={openLibraryEntry}
       />
     );

@@ -14,6 +14,7 @@ import { goPhone, type PhoneDest } from './header/phone-tabs';
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
 import { ChatIcon, GamepadIcon, GlobeIcon } from './Icons';
 import { MarketplaceIcon } from './screen-icons';
+import { useUpdates } from '../state/updates-store';
 
 /** The four tabs of the phone's bar. */
 export type PhoneTab = 'sessions' | 'projects' | 'pages' | 'marketplace' | 'settings';
@@ -39,6 +40,7 @@ export function ScreenMenuFooter(props: Props & { current?: PhoneTab | null }) {
   const { rows } = useOverflowRows(props, (fn) => fn);
   const { pages } = usePages();
   const waitingFor = useAutomationsWaiting();
+  const updates = useUpdates();
   const pick = (k: string) => rows.find((r) => r.key === k)!;
   const tile = (k: string, dest: PhoneDest): PlaceTile => {
     const r = pick(k);
@@ -51,7 +53,7 @@ export function ScreenMenuFooter(props: Props & { current?: PhoneTab | null }) {
     // Where Pages are not offered, Marketplace takes its tab so there are still four.
     pagesOffered()
       ? tile('pages', 'pages')
-      : { key: 'marketplace', label: 'Marketplace', icon: <MarketplaceIcon />, onOpen: () => goPhone('marketplace'), current: props.current === 'marketplace' },
+      : { key: 'marketplace', label: 'Marketplace', icon: <MarketplaceIcon />, count: updates.length, onOpen: () => goPhone('marketplace'), current: props.current === 'marketplace' },
     tile('settings', 'settings'),
   ];
   const games = tile('games', 'games');

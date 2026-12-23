@@ -354,8 +354,19 @@ describe('ProviderRegistry', () => {
       // The raw router error is `model 'X' not found (provider error 400)`, which
       // reads as "your 29 GB download is corrupt" and invites a needless
       // re-download. Name the model, name the real cause, name the remedy.
-      await expect(reg.languageModel({ providerId: 'local', modelId: 'gone-Q4_K_M' }))
-        .rejects.toThrow(/could not find the model file for 'gone-Q4_K_M'.*re-download/s);
+      const err = await reg.languageModel({ providerId: 'local', modelId: 'gone-Q4_K_M' }).then(() => null, (e: Error) => e);
+      expect(err?.message).toMatch(/could not find the model file for 'gone-Q4_K_M'.*re-download/s);
+      // Try again can never work: the card offers Switch model and Open settings.
+      expect(classifyFailure(err, 'local-engine')).toEqual({ kind: 'account', code: 'not-set-up' });
+    });
+
+    // "It may have been deleted" sent people to re-download gigabytes that only needed plugging in.
+    it('languageModel(local): a model on an unplugged drive says to plug it in', async () => {
+      const reg = new ProviderRegistry(new NativeHome(root), secrets, makeHook({ ensureServable: async () => false, awayDrive: async () => 'USB stick' }));
+      await reg.init();
+      const err = await reg.languageModel({ providerId: 'local', modelId: 'far-Q4_K_M' }).then(() => null, (e: Error) => e);
+      expect(err?.message).toBe("USB stick isn't connected. Plug it in to load this model.");
+      expect(classifyFailure(err, 'local-engine')).toEqual({ kind: 'model-load', code: 'drive-away' });
     });
 
     it('languageModel(local): with NO hook, keeps Plan A behavior (not-available error)', async () => {
@@ -864,12 +875,33 @@ describe('saved key checks for direct keys and custom endpoints', () => {
     await reg.setKey(id, 'sk-good');
     expect((await reg.list()).find((p) => p.id === id)!.health).toBeUndefined();
   });
+  it('Google answers a wrong key with HTTP 400, which reads as a refused key', async () => {
+    const id = await reg.upsert({ type: 'google', label: 'Google', enabled: true });
+    const body = { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT',
+      details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'API_KEY_INVALID', domain: 'googleapis.com' }] } };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status: 400 })));
+    expect(await reg.testConnection(id, 'typo')).toEqual({ ok: false, verdict: 'rejected', message: 'The API key was rejected — check it and try again.' });
+  });
+  it('another HTTP 400 is not blamed on the key', async () => {
+    const id = await reg.upsert({ type: 'google', label: 'Google', enabled: true });
+    answer(400);
+    expect(await reg.testConnection(id, 'k')).toEqual({ ok: false, message: 'The provider responded with HTTP 400.' });
+  });
+  it('a busy or failing service leaves a typed key "unchecked", so a good key is not turned away', async () => {
+    const id = await reg.upsert({ type: 'anthropic', label: 'Anthropic', enabled: true });
+    for (const status of [408, 429, 500, 529]) {
+      answer(status);
+      expect(await reg.testConnection(id, 'sk-ant-x')).toEqual({
+        ok: false, verdict: 'unchecked', message: `Anthropic couldn't be checked just now (HTTP ${status}). Try again in a moment.`,
+      });
+    }
+  });
   it('a server error is not a verdict about the key', async () => {
     const id = await reg.upsert({ type: 'google', label: 'Google', enabled: true });
     await reg.setKey(id, 'k');
     answer(500);
     const r = await reg.testConnection(id);
-    expect(r.verdict).toBeUndefined();
+    expect(r.verdict).toBe('unchecked');
     expect((await reg.list()).find((p) => p.id === id)!.health).toBeUndefined();
   });
   it('says in words what a check could not do', async () => {
@@ -890,10 +922,45 @@ describe('saved key checks for direct keys and custom endpoints', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid.', details: [{ reason: 'API_KEY_INVALID' }] } }), { status: 400 })));
     expect(await reg.testConnection(id)).toMatchObject({ ok: false, verdict: 'rejected', message: 'The API key was rejected — check it and try again.' });
   });
+  it.each([
+    ['anthropic', 401, '{}'],
+    ['openai', 401, '{}'],
+    ['google', 400, JSON.stringify({ error: { code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid.', details: [{ reason: 'API_KEY_INVALID' }] } })],
+  ] as const)('a %s key that chat refuses reads refused in Settings, until a reply gets through', async (type, status, body) => {
+    const id = await reg.upsert({ type, label: type, enabled: true });
+    await reg.setKey(id, 'sk-bad');
+    const verdict = async () => (await reg.list()).find((p) => p.id === id)!.health?.verdict;
+    const send = async () => generateText({ model: await reg.languageModel({ providerId: id, modelId: 'm' }), prompt: 'hi', maxRetries: 0 }).catch(() => { /* the reply body is not the point */ });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status, headers: { 'content-type': 'application/json' } })));
+    await send();
+    expect(await verdict()).toBe('rejected');
+    answer(200);
+    await send();
+    expect(await verdict()).toBe('verified');
+  });
+  it('a 403 says the provider refused the check, and does not call the key rejected', async () => {
+    const id = await reg.upsert({ type: 'openai', label: 'OpenAI', enabled: true });
+    await reg.setKey(id, 'sk-good');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { message: 'Country, region, or territory not supported' } }), { status: 403 })));
+    const r = await reg.testConnection(id);
+    expect(r).toEqual({ ok: false, message: 'OpenAI refused the check. It said: “Country, region, or territory not supported”' });
+    answer(403);
+    expect((await reg.testConnection(id)).message).toBe('OpenAI refused the check (HTTP 403).');
+    expect((await reg.list()).find((p) => p.id === id)!.health).toBeUndefined();
+  });
   it('a keyless custom endpoint records nothing', async () => {
     const id = await reg.upsert({ type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', enabled: true });
     answer(401);
     await reg.testConnection(id);
     expect((await reg.list()).find((p) => p.id === id)!.health).toBeUndefined();
+  });
+  it('a late refusal from a chat still holding the old key does not mark the new one', async () => {
+    const id = await reg.upsert({ type: 'openai', label: 'openai', enabled: true });
+    await reg.setKey(id, 'sk-old');
+    const old = await reg.languageModel({ providerId: id, modelId: 'm' });
+    await reg.setKey(id, 'sk-new');
+    answer(401);
+    await generateText({ model: old, prompt: 'hi', maxRetries: 0 }).catch(() => { /* the reply body is not the point */ });
+    expect((await reg.list()).find((p) => p.id === id)!.health?.verdict).toBeUndefined();
   });
 });

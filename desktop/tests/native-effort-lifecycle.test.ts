@@ -59,6 +59,35 @@ describe('per-chat thinking level', () => {
     expect(sent[0].anthropic.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
   });
 
+  // A level the service refused used to stay in the model menu, though it could never be sent (card #375).
+  it('stops offering a level the service refused, in this chat and the next one on that model', async () => {
+    let refuse = true;
+    const refusing = async () => new MockLanguageModelV4({ doStream: async () => {
+      if (refuse) {
+        refuse = false;
+        throw new Error("Invalid value for reasoning_effort: 'max'. Supported values are: 'low', 'medium' and 'high'.");
+      }
+      return { stream: simulateReadableStream({ chunks: [
+        { type: 'stream-start', warnings: [] },
+        { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage: { inputTokens: { total: 3 }, outputTokens: { total: 2 } } },
+      ] as any }) };
+    } });
+    const h = new NativeSessionHost(new SessionStore(new NativeHome(root)), refusing as any,
+      async () => ({ contextLength: 200_000, totalSlots: null }), async () => 'anthropic', async () => null,
+      undefined, undefined, undefined, undefined, undefined, undefined, new NativeHome(root),
+      undefined, undefined, {}, async () => FACTS);
+    const records = new Map<string, any>();
+    h.on('session-context', (e: any) => records.set(e.sessionId, e.context));
+    await h.create({ sessionId: 'r1', cwd: root, binding });
+    await h.setEffort('r1', 'max');
+    h.send('r1', 'hello');
+    await vi.waitFor(() => expect(records.get('r1')?.effort).toEqual({ chosen: 'high', levels: ['low', 'medium', 'high'], canTurnOff: true }));
+    await h.drain('r1');
+    await h.create({ sessionId: 'r2', cwd: root, binding });
+    await vi.waitFor(() => expect(records.get('r2')?.effort?.levels).toEqual(['low', 'medium', 'high']));
+    await h.destroyAll();
+  });
+
   it('a choice applies to the very next step, reaches every screen, and survives a reopen', async () => {
     const records: any[] = [];
     host.on('session-context', (e: any) => records.push(e.context));

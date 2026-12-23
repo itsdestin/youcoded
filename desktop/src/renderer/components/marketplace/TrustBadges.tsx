@@ -65,7 +65,7 @@ export function ShieldIcon({ status, size = 12 }: { status: ScanStatus; size?: n
 
 const SHIELD_TONE: Record<ScanStatus, string> = {
   checked: 'text-fg-dim',
-  caution: 'text-amber-400',
+  caution: 'text-warning-fg',
   unchecked: 'text-fg-muted',
 };
 

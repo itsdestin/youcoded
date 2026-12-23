@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { guideOffHere } from './guide/guide-state';
 import type { FirstRunState } from '../../shared/first-run-types';
 import BrailleSpinner from './BrailleSpinner';
 import { describeStep, isStopped, stoppedSentence } from './first-run/describe-step';
@@ -114,6 +115,11 @@ function AuthScreen({
   const [keyOpen, setKeyOpen] = useState(authMode === 'apikey');
   // The way last pressed, so the offline notice's Try again repeats that sign-in.
   const [lastWay, setLastWay] = useState<WayIn | null>(null);
+  // Cancel on the Antigravity download only leaves the wait: it keeps downloading, and a later finish must
+  // not open Google's sign-in on someone who has moved on.
+  const [agyWaitLeft, setAgyWaitLeft] = useState(false);
+  const agyCancelled = useRef(false);
+  const leaveAgyWait = (left: boolean) => { agyCancelled.current = left; setAgyWaitLeft(left); };
   // The tool install fills the first 30% of the bar, the download the rest; nothing ticks on a
   // timer, so a frozen install looks frozen. The waiting line keeps the card around it.
   const card = 'brand-card w-full p-6 flex flex-col items-center gap-4';
@@ -132,12 +138,13 @@ function AuthScreen({
     );
   }
 
-  if (agyInstall.installing) {
+  if (agyInstall.installing && !agyWaitLeft) {
     return (
       <div className={card}>
         <StatusStrip tone="busy" className="w-full" detail="Your browser opens to sign in as soon as it finishes.">
           Installing Antigravity…
         </StatusStrip>
+        <Button variant="ghost" onClick={() => leaveAgyWait(true)}>Cancel</Button>
       </div>
     );
   }
@@ -173,6 +180,7 @@ function AuthScreen({
 
   const pick = (w: WayIn) => {
     setLastWay(w);
+    if (w === 'antigravity') leaveAgyWait(false);
     if (w === 'claude') onOAuth();
     else if (w === 'chatgpt') onChatGpt();
     else if (w === 'openrouter') onOpenRouter();
@@ -180,7 +188,9 @@ function AuthScreen({
       // The Antigravity notice comes before handing Google an account (useAgyInstall asks it before
       // installing). Where YouCoded cannot install it, Google's page opens.
       if (antigravity === 'not-installed' && !offer.installHere) void window.claude.shell.openExternal(AGY_INSTALL_PAGE);
-      else if (antigravity === 'not-installed') void agyInstall.install().then((ok) => { if (ok) { offer.look(); gateAgyNotice(onAntigravity); } });
+      // Still downloading after a Cancel: back to that wait, not a second install.
+      else if (agyInstall.installing) return;
+      else if (antigravity === 'not-installed') void agyInstall.install().then((ok) => { if (ok) { offer.look(); if (!agyCancelled.current) gateAgyNotice(onAntigravity); } });
       else gateAgyNotice(onAntigravity);
     }
     else if (w === 'local') setLocalOpen(true);
@@ -189,7 +199,7 @@ function AuthScreen({
   return (
     <div className="w-full flex flex-col gap-3">
       <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} antigravityInstallHere={offer.installHere} onPick={pick} offline={offline} lastWay={lastWay} />
-      {agyInstall.error !== null && <FieldError as="p" size="2xs" className="text-center">{`${AGY_INSTALL_FAILED} ${agyInstall.error}`.trim()}</FieldError>}
+      {agyInstall.error !== null && !agyWaitLeft && <FieldError as="p" size="2xs" className="text-center">{`${AGY_INSTALL_FAILED} ${agyInstall.error}`.trim()}</FieldError>}
       <p className="text-sm text-fg-muted text-center">You can change this at any time.</p>
     </div>
   );
@@ -224,11 +234,12 @@ function SetupStopped({ sentence, detail, busy, onRetry, onWithoutGit }: { sente
 }
 
 
-function CompletionCard() {
+function CompletionCard({ reopened }: { reopened: boolean }) {
   return (
     <div className="flex flex-col items-center gap-2 text-center">
       <h2 className="brand-heading text-2xl text-fg">You're all set</h2>
-      <p className="text-sm text-fg-dim">Your assistant will show you around once the app opens.</p>
+      {/* The tour is armed for a new install only, and never in the phone app (App.tsx, guide-state.ts). */}
+      {!reopened && !guideOffHere() && <p className="text-sm text-fg-dim">Your assistant will show you around once the app opens.</p>}
       <div className="flex items-center justify-center gap-2 text-xs text-fg-muted pt-1">
         <BrailleSpinner size="sm" />
         <span>Opening YouCoded…</span>
@@ -344,7 +355,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
         <BrandWordmark size="clamp(44px, min(9.5vh, 17vw), 88px)" tagline="stack" />
 
         {launching ? (
-          <CompletionCard />
+          <CompletionCard reopened={!!state?.reopened} />
         ) : (
           <div className="flex flex-col items-center gap-4 w-full max-w-md">
             {state && (

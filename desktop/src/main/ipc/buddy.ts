@@ -32,7 +32,7 @@ interface BuddyDeps {
   getMainWindow(): BrowserWindow | null;
   /** The Linux/KDE helper: what the settings popup and the consent gate read and change. */
   helper: {
-    refresh(): Promise<{ needed: boolean; supported: boolean; installed: boolean; reason?: string }>;
+    refresh(): Promise<{ needed: boolean; supported: boolean; installed: boolean; reason?: string; unanswered?: boolean }>;
     showRefusal(status: { needed: boolean; supported: boolean; installed: boolean; reason?: string } | null): string | null;
     install(): Promise<{ ok: boolean; error?: string }>;
     remove(): Promise<{ ok: boolean; error?: string }>;
@@ -133,8 +133,10 @@ export const buddyChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.BUDDY_SHOW, kind: 'handle', desktopOnly: true,
     handler: async (request) => {
-      const refusal = helper().showRefusal(await helper().refresh());
-      if (refusal) return { ok: false, reason: refusal };
+      const status = await helper().refresh();
+      const refusal = helper().showRefusal(status);
+      // `unanswered`: not a "no", so the caller keeps the saved preference and may ask again.
+      if (refusal) return { ok: false, reason: refusal, ...(status.unanswered ? { unanswered: true } : {}) };
       // Renderer input: only known styles get through, else the current one stays.
       const style = request?.style;
       manager().show(style === 'tray' || style === 'floating' ? style : undefined);
@@ -178,7 +180,7 @@ export const buddyChannels: MainChannelDef[] = [
       if (sid) win.webContents.send(IPC.SESSION_FOCUS_REQUEST, sid);
       // A buddy button whose screen only the main window has. Renderer input: only known screens get through.
       const show = request?.show;
-      if (show === 'resume' || show === 'providers' || show === 'model') {
+      if (show === 'resume' || show === 'providers' || show === 'model' || show === 'terminal') {
         win.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_SHOW', show, keyBox: request?.keyBox === true, sessionId: sid });
       }
     },

@@ -7,6 +7,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { randomUUID, createHash } from 'crypto';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
+import { log } from '../logger';
 import { authorizeBytesRead } from '../artifacts/read-service';
 import { nativeFormatFor, type NativeFormat } from './native-format';
 import type {
@@ -110,6 +111,16 @@ async function locateInProject(projectRoot: string, filePath: string): Promise<L
   return { sidecarPath, realProjectRoot, sourceAbsolutePath: realAbs };
 }
 
+/** Where a file's comments are kept under `dir`, one of the folders above it. */
+function sidecarUnder(dir: string, realAbs: string): string {
+  return path.join(dir, ...SIDECAR_DIR, `${path.relative(dir, realAbs)}.json`);
+}
+
+function looseSidecar(resolved: string): string {
+  const hash = createHash('sha256').update(resolved).digest('hex');
+  return path.join(os.homedir(), ...FALLBACK_DIR, `${hash}.json`);
+}
+
 /**
  * A file with no project: a per-machine, never-synced store keyed by a hash of its resolved path (a
  * moved file loses its comments). A relative path is refused, since it would resolve against this
@@ -121,8 +132,7 @@ async function locateFallback(absoluteFilePath: string): Promise<{ ok: true; sid
   }
   const abs = path.resolve(absoluteFilePath);
   const resolved = (await realpathWithNonexistentTail(abs)) ?? abs;
-  const hash = createHash('sha256').update(resolved).digest('hex');
-  return { ok: true, sidecarPath: path.join(os.homedir(), ...FALLBACK_DIR, `${hash}.json`) };
+  return { ok: true, sidecarPath: looseSidecar(resolved) };
 }
 
 async function resolveSidecarPath(args: {
@@ -434,6 +444,71 @@ export async function moveComment(args: {
   });
 }
 
+// Moving: the store is keyed by path, so a renamed or moved file has to take its comments along.
+
+/** Moves one sidecar, unless there is nothing in it or the destination already has comments of its own. */
+async function moveSidecar(from: string, to: string, newPath: (old: string) => string): Promise<boolean> {
+  // The same file on a disk that ignores case: the comments are still found where they are.
+  if (process.platform !== 'linux' && from.toLowerCase() === to.toLowerCase()) return false;
+  // Looked at before locking: a lock creates folders, and most files have no comments.
+  if (!(await hasComments(from))) return false;
+  let moved = false;
+  await mutateFileUnderLock(from, async (raw) => {
+    const source = parseSidecar(raw);
+    if (!source.ok || source.file.comments.length === 0) return null;
+    await mutateFileUnderLock(to, (there) => {
+      const target = parseSidecar(there);
+      if (!target.ok || target.file.comments.length > 0) return null;
+      moved = true;
+      return JSON.stringify({ ...source.file, comments: source.file.comments.map((c) => ({ ...c, path: newPath(c.path) })) });
+    });
+    // Only once the copy is written.
+    if (moved) await fs.unlink(from);
+    return null;
+  });
+  return moved;
+}
+
+/** True when the sidecar holds comments. */
+async function hasComments(sidecarPath: string): Promise<boolean> {
+  const raw = await fs.readFile(sidecarPath, 'utf8').catch((e) => { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; });
+  const parsed = parseSidecar(raw);
+  return parsed.ok && parsed.file.comments.length > 0;
+}
+
+/**
+ * After a file was renamed, or moved into the project `intoProject`. Never fails the change that already
+ * happened; comments that could not be moved stay where they were.
+ */
+export async function moveFileComments(args: { from: string; to: string; intoProject?: string }): Promise<void> {
+  try {
+    const real = async (p: string) => (await realpathWithNonexistentTail(path.resolve(p))) ?? path.resolve(p);
+    const [from, to] = [await real(args.from), await real(args.to)];
+    // Any folder above the file may be the project its comments were made in.
+    const above: string[] = [];
+    for (let dir = path.dirname(from); ; dir = path.dirname(dir)) {
+      above.push(dir);
+      if (path.dirname(dir) === dir) break;
+    }
+    const inProject = (dir: string) => (old: string) => (path.isAbsolute(old) ? args.to : path.relative(dir, to).split(path.sep).join('/'));
+    if (args.intoProject) {
+      const root = await fs.realpath(args.intoProject);
+      const target = sidecarUnder(root, to);
+      const relative = () => path.relative(root, to).split(path.sep).join('/');
+      for (const dir of above) {
+        if (await moveSidecar(sidecarUnder(dir, from), target, inProject(root))) return;
+      }
+      await moveSidecar(looseSidecar(from), target, relative);
+      return;
+    }
+    // A rename stays in the same folder, so each store keeps its own.
+    for (const dir of above) await moveSidecar(sidecarUnder(dir, from), sidecarUnder(dir, to), inProject(dir));
+    await moveSidecar(looseSidecar(from), looseSidecar(to), () => args.to);
+  } catch (err) {
+    log('WARN', 'DocComments', 'could not move the comments with a renamed or moved file', { error: String((err as Error).message) });
+  }
+}
+
 // Watching: WHERE to watch, from the same location logic reads and writes use.
 
 /** A project watches its whole comments folder (one watcher for many files); the fallback watches one
@@ -448,6 +523,7 @@ export type CommentsWatchTarget =
 export async function resolveWatchTarget(args: {
   path: string;
   projectRoot?: string;
+  sessionFolders?: readonly string[];
 }): Promise<{ ok: true; target: CommentsWatchTarget } | Refusal> {
   // Native first, decided the same way as every other entry point (on the resolved path).
   if (await resolveNativeFormat(args.path, args.projectRoot)) {
@@ -456,7 +532,7 @@ export async function resolveWatchTarget(args: {
     // Security: a watch with no projectRoot passes the same gate as a read, or any caller could learn
     // that an arbitrary file exists and when it changes.
     if (!args.projectRoot) {
-      const auth = await authorizeBytesRead(resolved.absolutePath);
+      const auth = await authorizeBytesRead(resolved.absolutePath, args.sessionFolders);
       if (!auth.ok) return { ok: false, error: 'path-not-tracked' };
     }
     return {

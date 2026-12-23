@@ -1362,6 +1362,16 @@ describe('ChatGptAuth: models()', () => {
     expect(modelsCalls()).toHaveLength(2);
   });
 
+  it('the model list and usage reads give up on a stalled connection', async () => {
+    await h.seedSignedIn({ models: { rows: cachedRows, at: new Date(T0 - 2 * HOUR).toISOString() } });
+    const auth = h.build();
+    await auth.refreshModels({ asked: true });
+    await auth.refreshUsage();
+    const reads = h.fetch.calls.filter((c) => c.url === chatGptModelsUrl(APP_VERSION) || c.url === CHATGPT_USAGE_URL);
+    expect(reads.length).toBeGreaterThanOrEqual(2);
+    for (const c of reads) expect(c.init.signal).toBeInstanceOf(AbortSignal);
+  });
+
   it('a 401/403 on the manifest is silent: the cached rows stand and the account is untouched', async () => {
     h.fetch.routes.push([chatGptModelsUrl(APP_VERSION), () => json(403, { error: { message: 'no' } })]);
     await h.seedSignedIn({ models: { rows: cachedRows, at: new Date(T0 - 2 * HOUR).toISOString() } });

@@ -14,6 +14,7 @@ import { startedHere } from '../state/screen-place'; // a chat started here coun
 import { featureWorks } from '../feature-gate';
 import { copyText } from './context-menu/clipboard';
 import { announceFailed } from '../utils/announce';
+import { useOfficeAlerts } from './office/office-store';
 
 // Error codes where a fresh download may succeed; for the rest the browser link is the way out.
 // verify-failed: main deleted the bad file. install-cancelled: retry raises the password prompt.
@@ -143,6 +144,12 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
     | { kind: 'error'; code: string; stage: 'download' | 'launch' | 'restart'; command?: string; output?: string };
 
   const [installState, setInstallState] = useState<InstallState>({ kind: 'idle' });
+  // Unsaved files hold the restart after main has already answered "restarting": give the button back, or it
+  // spins behind the unsaved list and stays spinning after Keep editing.
+  const { quitRefused } = useOfficeAlerts();
+  useEffect(() => {
+    if (quitRefused) setInstallState((prev) => (prev.kind === 'restarting' ? { kind: 'idle' } : prev));
+  }, [quitRefused]);
   const [reportMode, setReportMode] = useState<'report' | 'diagnose' | null>(null);
   const launchJobRef = useRef<string | null>(null);
   const openRef = useRef(open);

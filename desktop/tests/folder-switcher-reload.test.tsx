@@ -59,3 +59,21 @@ describe('the project picker never stays silently empty', () => {
     expect(screen.queryByText("Couldn't load your projects.")).toBeNull();
   });
 });
+
+// The buddy's only way to add a folder: a list that cannot be saved must not swallow the pick.
+describe('browsing for a folder', () => {
+  it('uses the picked folder even when saving it to the list fails, and says so', async () => {
+    list.mockResolvedValue(folders);
+    (window as any).claude.folders.add = vi.fn(async () => { throw new Error('EACCES: permission denied'); });
+    (window as any).claude.dialog = { openFolder: vi.fn(async () => '/home/me/new') };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const onChange = vi.fn();
+    render(<FolderSwitcher value="/home/me/proj" onChange={onChange} />);
+    await act(async () => {});
+    await openList();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Browse for folder…' })); });
+    expect(onChange).toHaveBeenCalledWith('/home/me/new');
+    expect(screen.queryByRole('button', { name: 'Browse for folder…' })).toBeNull();
+    warn.mockRestore();
+  });
+});

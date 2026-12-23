@@ -51,6 +51,18 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
   });
 
+  it('a model app on this computer with no models is not told to come back online', async () => {
+    bridge(
+      vi.fn().mockResolvedValue([{ id: 'p1', type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', ready: true }]),
+      vi.fn().mockResolvedValue([]),
+    );
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+
+    expect(await screen.findByText('No models from Ollama. Check that it is running and has a model downloaded.')).toBeInTheDocument();
+    expect(screen.queryByText(/back online/i)).toBeNull();
+  });
+
   // iPhone sweep F-5: setup finished offline saved the key but the catalogue could not load.
   it('a saved provider whose models are not loaded yet says so, never "none set up"', async () => {
     bridge(
@@ -1099,5 +1111,24 @@ describe('ModelPicker — a model that is still downloading', () => {
     expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
     act(() => progress({ ...download, receivedBytes: 40 }));
     expect(screen.getByText('Downloading 40%')).toBeInTheDocument();
+  });
+});
+
+describe('ModelPicker — a greyed model whose reason has a fix', () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (window as any).claude; });
+
+  it('makes "Sign in to use" the link to where you sign in', async () => {
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: {
+        list: vi.fn().mockResolvedValue([{ id: 'chatgpt', type: 'chatgpt', label: 'ChatGPT', ready: false, enabled: true }]),
+        catalog: vi.fn().mockResolvedValue([{ id: 'gpt-x', providerId: 'chatgpt', label: 'GPT X' }]),
+      },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    const onManage = vi.fn();
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="flat" hideSearch onManageModels={onManage} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'ChatGPT: Sign in to use' }));
+    expect(onManage).toHaveBeenCalled();
   });
 });

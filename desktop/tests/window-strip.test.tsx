@@ -43,6 +43,20 @@ describe('window controls before and instead of the app header', () => {
     expect(close).toHaveBeenCalled();
   });
 
+  // The in-app close prompt died with the app: without an answer here the X does nothing, forever.
+  it.each([['Close', true], ['Cancel', false]])('the crash screen answers a close: %s', async (button, goes) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let ask!: (r: { requestId: string; sessions: number }) => void;
+    const answerClose = vi.fn(async () => {});
+    Object.assign((window as any).claude.window, { onCloseRequest: (cb: typeof ask) => { ask = cb; return () => {}; }, answerClose });
+    render(<RootErrorBoundary><Broken /></RootErrorBoundary>);
+    act(() => ask({ requestId: 'r1', sessions: 2 }));
+    expect(screen.getByText(/2 conversations will stop/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: button === 'Close' ? 'Close window' : button }));
+    expect(answerClose).toHaveBeenCalledWith(goes ? { requestId: 'r1', close: true, reopen: true } : { requestId: 'r1', close: false });
+    expect(screen.queryByText(/conversations will stop/)).toBeNull();
+  });
+
   it('the public bug report does not carry the name of the person\'s account folder', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const Leaky = (): React.ReactElement => {

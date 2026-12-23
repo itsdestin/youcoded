@@ -352,8 +352,17 @@ describe('ModelDownloader — the vision folder', () => {
     const last = events[events.length - 1];
     expect(last.state).toBe('error');
     expect(last.message).toBe(
-      'The model downloaded, but its vision file did not: Hugging Face responded with HTTP 404. '
+      'The model downloaded, but its vision file did not: This file is no longer on Hugging Face. '
       + "You can add it later from the model's row in Local Models.");
+  });
+
+  // A bare "HTTP 401" with a Resume button that can never work told nobody anything.
+  it.each([401, 403])('a model that needs an account says so in words (%i)', async (status) => {
+    const dl = new ModelDownloader(dir, (async () => new Response('no', { status })) as typeof fetch);
+    const events: DownloadProgress[] = [];
+    const id = await dl.start('unsloth/V-GGUF', visionQuant(), (p) => events.push(p));
+    await expect(dl.wait(id)).rejects.toThrow();
+    expect(events[events.length - 1].message).toBe("Hugging Face only gives this file to a signed-in account, which YouCoded can't use yet.");
   });
 
   it('closes an unpunctuated error before continuing the sentence', async () => {
@@ -381,7 +390,7 @@ describe('ModelDownloader — the vision folder', () => {
     await expect(dl.wait(id)).rejects.toThrow();
     const last = events[events.length - 1];
     expect(last.state).toBe('error');
-    expect(last.message).toBe('Hugging Face responded with HTTP 404.');
+    expect(last.message).toBe('This file is no longer on Hugging Face.');
   });
 
     // ── The flat/folder name collision, refused from BOTH ends ────────────────

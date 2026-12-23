@@ -12,7 +12,7 @@ vi.mock('electron', () => {
   // getAllWindows is static: broadcastToAllWindows needs an iterable or the tag handlers throw first.
   const BrowserWindowMock: any = vi.fn(() => ({ loadURL: vi.fn(), on: vi.fn(), webContents: { send: vi.fn() } }));
   BrowserWindowMock.getAllWindows = vi.fn(() => []);
-  BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn() }));
+  BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn(), show: vi.fn(), isMinimized: () => false }));
   return {
     // whenReady must never resolve — otherwise main.ts runs its entire init chain
     // (createWindow, RemoteServer, SyncService, etc.) which hits unmocked APIs.
@@ -456,7 +456,7 @@ describe('session:create resumed admission', () => {
 
   it.each([{ from: 1, kind: 'main' }, { from: 2, kind: 'main' }, { from: 3, kind: 'buddy' }])('focuses an existing writer from $kind window $from, but not a new buddy session', async ({ from, kind }) => {
     const { webContents } = await import('electron');
-    const ownerContents = { send: vi.fn() };
+    const ownerContents = { id: 1, send: vi.fn() };
     vi.mocked(webContents.fromId).mockReturnValue(ownerContents as any);
     const ipc = { handle: vi.fn(), on: vi.fn() };
     const info = { id: 'c1', cwd: '/tmp', provider: 'claude', status: 'active' };
@@ -475,7 +475,10 @@ describe('session:create resumed admission', () => {
     // First creation stores its identity before any hook or native await.
     expect(await create({ sender: { id: kind === 'buddy' ? from : 1 } }, { name: 'Resume', cwd: '/tmp', skipPermissions: false, resumeSessionId: 'c1' })).toBe(info);
     expect(ownerContents.send).not.toHaveBeenCalled();
-    expect(await create({ sender: { id: from } }, { name: 'Resume', cwd: '/tmp', skipPermissions: false, resumeSessionId: 'c1' })).toMatchObject({ ...info, reused: true });
+    const again = await create({ sender: { id: from } }, { name: 'Resume', cwd: '/tmp', skipPermissions: false, resumeSessionId: 'c1' });
+    expect(again).toMatchObject({ ...info, reused: true });
+    // Window 1 owns it. Any other asker is told so, or it would add a tab that never updates and whose X ends the real chat.
+    expect((again as any).elsewhere).toBe(from === 1 ? undefined : true);
     expect(ownerContents.send).toHaveBeenCalledWith('session:focus-request', info.id);
     expect(manager.createSession).toHaveBeenCalledOnce();
     expect(registry.assignSession).toHaveBeenCalledOnce();
@@ -516,7 +519,7 @@ describe('session:create resumed admission', () => {
     vi.mocked(webContents.fromId).mockReset();
     vi.mocked(webContents.fromId).mockImplementation((id: number) => (id === 7 ? leaderContents : undefined) as any);
     const focus = vi.fn();
-    (BrowserWindow as any).fromWebContents = vi.fn(() => ({ focus }));
+    (BrowserWindow as any).fromWebContents = vi.fn(() => ({ focus, show: vi.fn(), isMinimized: () => false }));
     const ipc = { handle: vi.fn(), on: vi.fn() };
     const info = { id: 'c2', cwd: '/tmp', provider: 'claude', status: 'active' };
     let live: typeof info | undefined;
@@ -907,6 +910,22 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
   });
 });
 
+// Closing a whole window drops its chats from Welcome back from main.ts. The same chat opened again must be remembered again.
+describe('Welcome back after a window closed with its chats', () => {
+  it('forgets through the same path, so a reopened chat is tracked again', async () => {
+    const { untrackClosedChat } = await import('../src/main/app-signals');
+    const store = { ready: Promise.resolve(), track: vi.fn(), untrack: vi.fn(), remap: vi.fn(), offerIds: vi.fn(() => []), forget: vi.fn() };
+    const { handler } = setup({ createSession: vi.fn(() => ({ id: 'desk-1', name: 'x', cwd: '/tmp', status: 'active', provider: 'claude' })) }, store);
+    const resume = (id: string) => handler('session:create')({ sender: { id: 1 } }, { name: 'x', cwd: '/tmp', skipPermissions: false, resumeSessionId: id });
+    await resume('conv-1');
+    expect(store.track).toHaveBeenCalledTimes(1);
+    untrackClosedChat('desk-1');
+    expect(store.untrack).toHaveBeenCalledWith('desk-1');
+    await resume('conv-2');
+    expect(store.track).toHaveBeenCalledTimes(2);
+  });
+});
+
 // Mocks wired through the REAL registerIpcHandlers; handler(channel) returns what it registered.
 function setup(sessionManagerOverrides: Record<string, unknown> = {}, welcomeBackStore?: unknown) {
   const mockIpcMain = { handle: vi.fn(), on: vi.fn() };
@@ -1155,6 +1174,15 @@ describe('session:create Claude Code resume names the pill', () => {
     return (channel: string, payload: object) => handler(channel)({ sender: { id: 1 } }, { sessionId: 'desktop-cc-1', ...payload });
   };
   const record = (id: string) => path.join(tmpConvRoot, 'claude', `${id}.json`);
+
+  // Nothing is saved for a terminal, so the Close prompt must not offer a note, tags, Pin or Complete.
+  it('tells the screen a terminal cannot be noted or tagged', async () => {
+    const { handler } = setup({
+      getSession: vi.fn(() => ({ id: 'desktop-cc-1', name: 'fish', cwd: tmpHome, status: 'active', provider: 'shell' })),
+    });
+    expect(await handler('session:get-meta')({ sender: { id: 1 } }, { sessionId: 'desktop-cc-1' }))
+      .toMatchObject({ supported: false, unsupportedReason: "Terminals aren't saved, so they can't have notes or tags." });
+  });
 
   it('saves a crashed chat\'s note on its conversation', async () => {
     const ask = await crash({ resumeSessionId: CONV });
@@ -1498,6 +1526,31 @@ describe('Welcome back tracking hooks', () => {
     } finally { onSpy.mockRestore(); }
   });
 
+  // A page reload or a window move rebuilds the box from the chat's info: text already sent must not be in it.
+  it("a chat's opening text is dropped once it has had a message", async () => {
+    const { TranscriptWatcher } = await import('../src/main/transcript-watcher');
+    const listeners: Array<(...args: any[]) => void> = [];
+    const onSpy = vi.spyOn(TranscriptWatcher.prototype, 'on').mockImplementation(function (this: any, event: string | symbol, cb: any) {
+      if (event === 'transcript-event') listeners.push(cb);
+      return this;
+    } as any);
+    try {
+      const info: any = { id: 'p1', provider: 'claude', cwd: '/tmp', status: 'active', initialInput: '/page-builder ' };
+      const manager: any = {
+        createSession: vi.fn(() => info), getSession: vi.fn(() => info), listSessions: vi.fn(() => [info]),
+        destroySession: vi.fn(() => true), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
+      };
+      registerWithRuntime(registerIpcHandlers, { handle: vi.fn(), on: vi.fn() } as any, manager, mainWindow(), skillProvider(),
+        undefined as any, { on: vi.fn(), start: vi.fn() } as any, undefined, undefined, undefined, undefined, undefined, makeFakeStore() as any);
+      const say = (data: object, type = 'user-message') => listeners[0]({ type, sessionId: 'p1', uuid: 'u', timestamp: 1, data });
+      say({ text: 'hello' }, 'assistant-text');
+      say({ text: 'a helper finished', injected: 'specialist-report' });
+      expect(info.initialInput).toBe('/page-builder ');
+      say({ text: '/page-builder a tracker', slashCommand: true });
+      expect(info.initialInput).toBeUndefined();
+    } finally { onSpy.mockRestore(); }
+  });
+
   it('a hook that arrives after its chat closed is not mapped or watched again', () => {
     const hookRelay = { on: vi.fn(), start: vi.fn() };
     const manager: any = {
@@ -1558,10 +1611,14 @@ describe('Welcome back tracking hooks', () => {
     const open = (ipc.handle as any).mock.calls.find((c: any) => c[0] === 'session:create')[1];
     await open({ sender: { id: 1 } }, { name: 'Resume', cwd: '/tmp', skipPermissions: false, resumeSessionId: 'conv-old' });
     store.remap.mockClear();
+    const ended = vi.spyOn(conversationsService, 'noteSessionEnded').mockImplementation(() => {});
 
     const hookEvent = (hookRelay.on as any).mock.calls.findLast((c: any) => c[0] === 'hook-event')![1] as any;
     // /clear rotation: SessionStart reports a NEW claude id for the same desktop session.
     hookEvent({ sessionId: 'desktop-c3', payload: { session_id: 'conv-new', hook_event_name: 'SessionStart', source: 'clear' } });
     expect(store.remap).toHaveBeenCalledWith('desktop-c3', 'conv-new');
+    // The cleared conversation is no longer open here, so other devices' copies of it may land again.
+    expect(ended.mock.calls).toEqual([['conv-old']]);
+    ended.mockRestore();
   });
 });

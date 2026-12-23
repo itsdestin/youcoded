@@ -282,8 +282,8 @@ Providers discount the repeated part of a request only while its opening bytes m
 - **The glob is deliberately not `shared/subject-glob.ts`.** That matcher exists for bash command strings and lets `*` cross path separators ("git push*" must match "git push origin x"). For a file glob that is wrong: `src/*.ts` would match `src/deep/nested.ts` and inject a rule into work it does not govern. Here `**` crosses separators and `*` does not. That distinction went untested until a mutation survived — every test had used `**` — so it is now pinned explicitly.
 - **Injection is messages, once per rule while its exact source-labelled message remains in model history, bounded by the profile.** A successful clear, summary or resume reconciles loaded rules against retained messages; a failed rewrite leaves them alone. Summary prose mentioning a rule does not count as the rule itself. This reconciliation runs at history-replacement boundaries, never per streamed token. A mid-session system-prompt edit would discard the KV cache prefix every local model reuses, turning a cheap follow-up turn into a full re-prefill of the whole conversation. Re-sending a rule after every `Read` of a matching file would dominate the conversation and blow the window it was sized against — and repetition does not make a model follow a rule harder. `Bash` is skipped when collecting touched paths: its permission subject is a command string, not a path. For a first validated `Write`/`Edit` with new rules, the driver pairs every announced call (completed results remain real, unstarted calls say not run), appends the bounded source-labelled rules, and asks the model again **before** any file change; only a newly issued call can execute through the usual guards and permission policy. Post-step injection still applies to reads. `fitInjection` announces cuts, because a silently truncated procedure is worse than none — the model follows the fragment believing it is whole.
 - **Sizing is a function of the WINDOW, not the provider.** `injectionBudgetTokens` and `exposeSkillCatalog` derive from the effective context window (so an 8k model loaded at `-c 128000` is judged on its real ceiling), and an unmeasured window is treated as small. Frontier hosted providers (anthropic/openai/google/openrouter) are exempt: we never DISCOVER their window, so `null` there means "not measured", not "small", and sizing them down would strip the catalog from every cloud session. `openai-compatible` is deliberately NOT exempt — `provider-registry` documents it as the Ollama / LM Studio shape, so an unmeasured one is a local model in disguise.
-- **Startup instruction files are selected in every ancestor folder through filesystem root, broad to narrow** — one per folder (`AGENTS.md` preferred over `CLAUDE.md`), including folders above a Git boundary. `prepareProjectInstructions` reads them asynchronously before construction, fitting the entire source-labelled chain to one `profile.injectionBudgetTokens` allotment; `fitProjectInstructions` preserves headings where space allows and announces cuts or omitted headings where it cannot. The captured content is held for the session's prompt and on-demand context-panel text, not re-read after a disk edit. There is no dedicated personal-global location or import expansion. Guard: `prompt-assembly.test.ts`, `session-context.test.ts`, `injection-budget.test.ts`.
-- **The outline notice says only what actually happened** — "outlined", never "omitted", once every heading survives; it branches on preview depth (depth 0 has no first lines to claim); "headings omitted entirely" is reserved for the ONE path where they truly are. **Sizing is fixed at session start — `setBinding` does NOT re-apply it** (the prompt is never reassembled; that freeze IS the KV-cache prefix), so a mid-session swap leaves instructions sized for the STARTING model. Guard: `injection-budget.test.ts` (notice-accuracy block).
+- **Startup instruction files are selected in every ancestor folder through filesystem root, broad to narrow** — one per folder (`AGENTS.md` preferred over `CLAUDE.md`), including folders above a Git boundary. `prepareProjectInstructions` reads them asynchronously before construction, fitting the entire source-labelled chain to one `profile.injectionBudgetTokens` allotment; `fitProjectInstructions` preserves headings where space allows and announces cuts or omitted headings where it cannot. The captured content is held for the session's prompt and on-demand context-panel text, not re-read after a disk edit. `~/.claude/CLAUDE.md` is read first as the every-project file. `@path` lines in any of these (and in a nested instructions file) are followed as Claude Code follows them (`injection/instruction-imports.ts`): relative to the file that says it, four hops, each file once, size-capped, each after its importer, fitted after it. Claude Code asks before a project file reaches outside the working folder; we have no such question, so an untrusted import must resolve (links followed) inside the chat's folder, the file's own folder or its git project (never a home-folder repo), and key/.env files are refused for everyone. Refusals are listed in the context pop-up. Guard: `prompt-assembly.test.ts`, `session-context.test.ts`, `injection-budget.test.ts`, `instruction-imports.test.ts`, `every-project-instructions.test.ts`.
+- **The outline notice says only what actually happened** — "outlined", never "omitted", once every heading survives; it branches on preview depth (depth 0 has no first lines to claim); "headings omitted entirely" is reserved for the ONE path where they truly are. **Sizing is fixed at session start — `setBinding` does NOT re-apply it** (the prompt is never reassembled; that freeze IS the KV-cache prefix; the one exception is the NotifyUser sentence, which `followNotifySentence` moves with the tool when a switch crosses between a model on this computer and one elsewhere), so a mid-session swap leaves instructions sized for the STARTING model. Guard: `injection-budget.test.ts` (notice-accuracy block).
 - **`native:*` four-surface parity was only pinned on 2026-07-28.** `ipc-channels.test.ts` covered `remote-shim.ts` (and the then-separate Kotlin `SessionService.kt`) per-PREFIX — `dev:*` and `account:*` each had a block, `native:*` never did. Verified by deleting `native:invoke-skill` from the shim: the whole file still went green. A native command that works on desktop and dies on the remote web client is exactly what program §9 exit criterion (c) forbids, and nothing would have said so.
 
 ### Progress, token accounting and /clear — corrections made 2026-07-28/29
@@ -537,8 +537,9 @@ Guards: `tool-arg-errors.test.ts`, `native-tools-polish.test.ts`, `read-pdf.test
 
 Design: workspace `docs/archive/specs/2026-07-30-native-mcp-design.md`. Nine tasks built a
 registry store, a single-server client, a refcounted connection manager, a per-tool adapter,
-budget-gated session wiring, and projection into Claude Code's `~/.claude.json` — all on branch
-`feat/native-mcp-phase1`, not yet merged to master.
+budget-gated session wiring, and projection into Claude Code's `~/.claude.json`. The screen over
+them is Settings → Assistant settings → Connections (`mcp-connections.ts`, `ipc/mcp.ts`, browser
+sign-in in `mcp-oauth.ts`).
 
 - **Registry** (`harness/mcp/mcp-registry.ts`) persists WHICH servers exist to the synced
   `~/.youcoded/mcp.json`, split the same way `providers.json`/`search-providers.json` are: only
@@ -580,7 +581,9 @@ budget-gated session wiring, and projection into Claude Code's `~/.claude.json` 
   plus the `mcpServers` array reference so an unchanged binding doesn't re-tokenize every
   server's schema on every turn.
 - **Projection** (`mcp-reconciler.ts`) writes the registry's enabled servers into
-  `~/.claude.json`'s `mcpServers` so Claude Code sessions see them too. **Ownership is tracked
+  `~/.claude.json`'s `mcpServers` so Claude Code sessions see them too. A saved key or value is
+  never written there: the entry asks the running app for it (`connection-key-handout.ts`), so
+  Claude Code outside the app can use a keyed connection only while YouCoded is open. **Ownership is tracked
   in a TOP-LEVEL `_youcodedOwnedMcpServers: string[]` key, not a per-entry marker** — the
   original plan called for a per-entry flag, but Claude Code's tolerance for an unknown
   top-level key is demonstrated (Destin's real file carries 59 of them), while its tolerance for
@@ -590,32 +593,15 @@ budget-gated session wiring, and projection into Claude Code's `~/.claude.json` 
   manifest — is SKIPPED, never overwritten, and reported via `skippedCollisions`; that is the
   adopt-candidate case, and adopt itself is phase 2.
 
-**Deliberately deferred, not a phase-1 oversight:**
-- The plugin-manifest scan (the pre-existing `~/.claude/plugins/*/mcp-manifest.json` walk that
-  has fed `~/.claude.json` since decomposition v3) was **not** migrated to feed the YouCoded
-  registry, despite the original plan's own Step 4 saying it would. No production
-  registry-write path exists yet (`McpRegistry.upsert()` has zero production callers), and the
-  manifest schema (`platform`, and since 2026-09-23 a `platforms` list that wins over it; `auto`,
-  `command_windows`, `{{plugin_root}}` template expansion, with `${PACKAGE_DIR}` as an alias)
-  has no lossless equivalent in the registry's `McpServerEntry`/`McpTransport` shape.
-  **Consequence, stated plainly: a marketplace-installed MCP server is visible in Claude Code
-  sessions but NOT in native sessions today** — the stated cross-runtime parity goal is not yet
-  met for that path.
-- No settings UI, no adopt flow, no `mcp:*` IPC channel. Phase 1 is configured entirely by
-  hand-editing `~/.youcoded/mcp.json` — developer-operable only, per the design spec's own
-  phasing. The registry is read only in the main process; nothing crosses to the renderer, so
-  `ipc-channels.test.ts` has no `mcp:*` row to pin — its absence is not an oversight.
-- **Phase 1 cannot configure a secret-bearing server at all.** `McpRegistry.upsert()` — the ONLY
-  path that produces a `secretRef` — has zero production callers, so hand-editing a raw
-  `env`/`headers` key straight into `~/.youcoded/mcp.json` was, before a fix pass, the one way to
-  make a token-requiring server (Gmail, any OAuth-style API) work — and it worked by leaking
-  plaintext into the synced registry file, exactly the failure mode envRefs/headerRefs exists to
-  prevent. `fromStored()` (`mcp-registry.ts`) now builds a server entry from known fields only, so
-  a hand-written `env`/`headers` key is inert (silently dropped, never reaches `resolveEntry`'s
-  spread). Net effect: a stdio/http server needing a secret genuinely cannot be configured by hand
-  in phase 1 — it needs `upsert()`, which needs a settings UI, which is phase 2. Not a regression
-  (there was never a SAFE way to do this), but worth stating plainly since the unsafe way used to
-  quietly work.
+**Still not built:**
+- The plugin-manifest scan (the `~/.claude/plugins/*/mcp-manifest.json` walk that feeds
+  `~/.claude.json`) does not feed the registry: the manifest schema (`platform`/`platforms`,
+  `auto`, `command_windows`, `{{plugin_root}}` and `${PACKAGE_DIR}` expansion) has no lossless
+  equivalent in `McpServerEntry`/`McpTransport`. **So a marketplace-installed MCP server is visible
+  in Claude Code sessions but NOT in the app's own assistant.**
+- No "adopt" of an entry someone added to Claude Code by hand.
+- A secret only ever enters through `McpRegistry.upsert()`: `fromStored()` builds an entry from
+  known fields, so a hand-written `env`/`headers` key in the synced `mcp.json` is ignored.
 - **Connection failures are visible; budget drops remain diagnostic.** `McpManager.acquire()`
   returns redacted `unavailableServers` and logs each unavailable connection. Native startup
   blocks sending and shows those failures above the composer, with explicit Retry / Continue

@@ -51,13 +51,19 @@ let store: ConversationStore | null = null;
 let namingStore: NamingStore | null = null;
 // WHY: IPC meta handlers are live before the store starts, so writes made while 'starting' are
 // buffered and flushed in arrival order, answering honestly once it is ready or unavailable.
-export type MetaWriteResult = { ok: boolean };
+export type MetaWriteResult = { ok: boolean; /** Why the write itself failed; absent = there is no store. */ error?: string };
 let storePhase: 'starting' | 'ready' | 'unavailable' = 'starting';
 const pendingMetaWrites: Array<{ run: () => Promise<void>; resolve: (r: MetaWriteResult) => void }> = [];
 
+function writeFailed(e: unknown): { ok: false; error: string } {
+  const error = e instanceof Error ? e.message : String(e);
+  log('WARN', 'ConversationStore', 'save failed', { error });
+  return { ok: false, error };
+}
+
 async function metaWrite(run: () => Promise<void>): Promise<MetaWriteResult> {
   if (storePhase === 'ready') {
-    try { await run(); return { ok: true }; } catch { return { ok: false }; }
+    try { await run(); return { ok: true }; } catch (e) { return writeFailed(e); }
   }
   if (storePhase === 'unavailable') return { ok: false };
   return new Promise((resolve) => pendingMetaWrites.push({ run, resolve }));
@@ -68,7 +74,7 @@ async function settlePendingMetaWrites(): Promise<void> {
   const drained = pendingMetaWrites.splice(0);
   for (const w of drained) {
     if (storePhase !== 'ready') { w.resolve({ ok: false }); continue; }
-    try { await w.run(); w.resolve({ ok: true }); } catch { w.resolve({ ok: false }); }
+    try { await w.run(); w.resolve({ ok: true }); } catch (e) { w.resolve(writeFailed(e)); }
   }
 }
 let projectsDir = '';
@@ -345,8 +351,8 @@ export async function setManualSessionName(
   const at = new Date().toISOString();
   try {
     await namingStore.mutate(sessionProvider, sessionId, (cur) => ({ ...cur, manual: name, manualAt: at }));
-  } catch {
-    return { ok: false, error: 'Could not save — conversation storage is not available on this device.' };
+  } catch (e) {
+    return { ok: false, error: `Could not save: ${writeFailed(e).error}` };
   }
   // After ownership is durable, so a crash between leaves the user owning the name.
   await metaWrite(() => store!.setTitle(sessionProvider, sessionId, name));

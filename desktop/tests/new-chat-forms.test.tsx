@@ -235,3 +235,46 @@ describe('the buddy and Pages form asks first, like the other forms', () => {
     await waitFor(() => expect(sessionCreate).toHaveBeenCalledOnce());
   });
 });
+
+// The computer refuses a chat in a folder that is gone, and Try again only asks for the same one.
+describe('a saved project folder that is gone', () => {
+  const gone = [{ path: '/p', nickname: 'p', exists: false }];
+  const refused = async () => {
+    await screen.findByText('This folder is missing. Pick another folder.');
+    expect((create() as HTMLButtonElement).disabled).toBe(true);
+  };
+
+  it('buddy and Pages', async () => {
+    bridge();
+    (window as any).claude.folders.list = async () => gone;
+    acknowledge();
+    render(<BuddyNewSessionForm onCreated={vi.fn()} onCancel={vi.fn()} />);
+    await refused();
+  });
+
+  it('session menu', async () => {
+    bridge();
+    (window as any).claude.folders.list = async () => gone;
+    render(
+      <ArtifactProvider value={{ state: {} as any, dispatch: vi.fn() } as any}>
+        <SessionStrip sessions={[{ id: 'a', name: 'alpha', cwd: '/p', status: 'active', permissionMode: 'normal' } as any]} activeSessionId="a" onSelectSession={vi.fn()} onCreateSession={vi.fn()} onCloseSession={vi.fn()}
+          onOpenResumeBrowser={vi.fn()} onReorderSessions={vi.fn()} myWindowId={1} defaultProjectFolder="/p" defaultSkipPermissions={false} defaultModel="opus" />
+      </ArtifactProvider>,
+    );
+    fireEvent.click(await screen.findByLabelText('All sessions'));
+    fireEvent.click(await screen.findByText('New session'));
+    await refused();
+  });
+
+  it('welcome screen', async () => {
+    await mountAgyApp({ sessions: [], beforeRender: () => {
+      acknowledge();
+      (window as any).__workbenchStore.setState((s: any) => ({ ...s, defaults: { ...s.defaults, projectFolder: '/p', startModel: undefined } }));
+      const { folders } = window.claude as any;
+      window.claude.folders = new Proxy(folders, { get: (t, k) => (k === 'list' ? async () => gone : Reflect.get(t, k)) });
+    } });
+    await screen.findByLabelText('Settings', {}, { timeout: 15_000 });
+    if (!screen.queryByRole('button', { name: /^(Start|Create) session$/ })) fireEvent.click((await screen.findAllByRole('button', { name: /^New session$/i })).at(-1)!);
+    await refused();
+  });
+});

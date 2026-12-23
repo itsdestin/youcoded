@@ -860,6 +860,13 @@ html[data-term-layout="phone"] {
   white-space: nowrap;
 }
 
+/* Reduce visual effects holds the status dot still: its endless pulse redraws the header even on an idle window.
+   !important beats SessionDot's inline animation. Keep the attribute and media bodies identical. */
+[data-reduced-effects] .session-dot { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .session-dot { animation: none !important; }
+}
+
 /* A dot near the dragged pill is not drawn (SessionStrip). !important beats the inline transition. */
 .session-pill--veiled { opacity: 0 !important; transition-duration: 0s !important; }
 
@@ -1089,7 +1096,17 @@ html[data-term-layout="phone"] {
   .touch-reveal {
     opacity: 1 !important;
   }
+
+  /* The same, but quiet: a control that is on every message (a reply's copy button) must not shout. */
+  .touch-faint {
+    opacity: 0.55 !important;
+  }
 }
+
+/* A reply's copy button sits in its bubble's corner and shows under the pointer. Styled from here so the bubble
+   keeps exactly a reply's own classes, which notice cards share (tests/chat-notice-bubbles.test.tsx). */
+.assistant-bubble:has(> [data-reply-copy]) { position: relative; }
+.assistant-bubble:hover > [data-reply-copy] { opacity: 1; }
 
 /* Hover lift only behind (hover: hover): a tap leaves :hover stuck on Android. transform, not `scale`, which the
    transition would not animate. */
@@ -1165,8 +1182,8 @@ pre.yc-code code {
    twice). The drawer behind is opaque, so nothing is lost. Not for marketplace cards, whose wallpaper blur shows.
    (0,3,0) beats theme-engine's injected rule. Guard: tests/drawer-card-glass.test.ts. */
 [data-wallpaper] .command-drawer .layer-surface {
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 /* Scroll strip without a scrollbar. */
@@ -1237,8 +1254,8 @@ pre.yc-code code {
 [data-input-style="minimal"] .input-bar-container {
   border-top: none;
   background: transparent !important;
-  backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 [data-input-style="terminal"] .input-bar-container {
@@ -1379,7 +1396,7 @@ html[data-phone-swipe] :is(.screen-view, .phone-page-shell, [data-swipe-away]) *
    copy (painted once; no backdrop-filter on phone pages). Must be a stacking context. !important so layouts and the
    theme engine cannot make tabs differ. ── */
 .phone-page, [data-chrome-style] .screen-view.phone-page { background-color: var(--panel) !important; }
-.phone-page, .phone-page::before { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+.phone-page, .phone-page::before { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 /* Veil over the backdrop; phone pages only. */
 .phone-page-veil { display: none; }
 .phone-page .phone-page-veil { display: block; position: absolute; inset: 0; z-index: -1; pointer-events: none; background-color: color-mix(in srgb, var(--panel) 58%, transparent); }
@@ -1387,7 +1404,7 @@ html[data-phone-swipe] :is(.screen-view, .phone-page-shell, [data-swipe-away]) *
 /* The tab bar has no fill, so Marketplace and Library end above it too. */
 .phone-page:has(> .phone-place-foot--floating) { padding-bottom: var(--place-foot-h, 0px); }
 /* The drawer paints nothing: the shell is the page. */
-.phone-page .settings-drawer { background-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+.phone-page .settings-drawer { background-color: transparent !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 /* Tab switches swap in place with no slide (the attribute lasts only for the switch). */
 html[data-phone-tab] .session-menu,
 html[data-phone-tab] .screen-view { animation: none !important; }
@@ -1677,8 +1694,8 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
    --top-chrome-bottom / --bottom-chrome-height that others read. The donut is collapsed instead. */
 [data-chrome-style='float'] .chrome-glass {
   background-color: transparent !important;
-  backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
   clip-path: polygon(0 0, 100% 0, 100% 0, 0 0);
 }
 
@@ -1706,6 +1723,12 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   /* Set --bottom-chrome-total too, on the SAME element: inherited from :root it resolves against the inline 0px and the
      bottom strip never paints. */
   --bottom-chrome-total: calc(var(--frame-edge) + var(--vvp-offset, 0px));
+}
+/* Terminal view, the inert bottom bar: its 0px height is NOT published (useChromeMeasurements), so what sits at the
+   bottom of a computer's terminal view takes its zero here: the side pane's frame and the guide's bubble. */
+html[data-term-layout="computer"] .terminal-panel-shell,
+html[data-term-layout="computer"][data-view-mode="terminal"] [data-guide-bubble] {
+  --bottom-chrome-height: 0px;
 }
 /* Welcome screen: same donut with a bottom band as tall as the header (--top-chrome-height, not -bottom). Both vars here
    for the same substitution reason. */

@@ -170,6 +170,9 @@ automations.save#2 | invoke automations:save {"job":{"sessionId":"s","id":"i","t
 automations.setEnabled#0 | invoke automations:set-enabled {"id":"<undefined>","enabled":"<undefined>"} | = | = | =
 automations.setEnabled#1 | invoke automations:set-enabled {"id":"s0","enabled":"s1"} | = | = | =
 automations.setEnabled#2 | invoke automations:set-enabled {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"enabled":{"raw":true}} | = | = | =
+automations.transcript#0 | invoke automations:transcript {"id":"<undefined>","runId":"<undefined>","before":"<undefined>"} | = | = | =
+automations.transcript#1 | invoke automations:transcript {"id":"s0","runId":"s1","before":"s2"} | = | = | =
+automations.transcript#2 | invoke automations:transcript {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"runId":{"raw":true},"before":3} | = | = | =
 browser.ackFrame#0 | send browser:frame-ack {"sessionId":"<undefined>"} | "<undefined>" | "<undefined>" | "<undefined>"
 browser.ackFrame#1 | send browser:frame-ack {"sessionId":"s0"} | "<undefined>" | "<undefined>" | "<undefined>"
 browser.ackFrame#2 | send browser:frame-ack {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | "<undefined>" | "<undefined>" | "<undefined>"
@@ -1035,6 +1038,9 @@ session.create#2 | invoke session:create {"sessionId":"s","id":"i","toEnd":true,
 session.destroy#0 | invoke session:destroy {"sessionId":"<undefined>"} | = | = | =
 session.destroy#1 | invoke session:destroy {"sessionId":"s0"} | = | = | =
 session.destroy#2 | invoke session:destroy {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+session.exportDocument#0 | invoke session:export-document  | = | = | =
+session.exportDocument#1 | invoke session:export-document "s0" | = | = | =
+session.exportDocument#2 | invoke session:export-document {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 session.forgetReopen#0 | invoke session:forget-reopen {"ids":"<undefined>"} | = | = | =
 session.forgetReopen#1 | invoke session:forget-reopen {"ids":"s0"} | = | = | =
 session.forgetReopen#2 | invoke session:forget-reopen {"ids":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
@@ -1380,6 +1386,9 @@ theme.writeFile#2 | invoke theme:write-file {"slug":{"sessionId":"s","id":"i","t
 tts.ack#0 | send tts:ack {"readId":"<undefined>","seq":"<undefined>"} | "<undefined>" | "<undefined>" | "<undefined>"
 tts.ack#1 | send tts:ack {"readId":"s0","seq":"s1"} | "<undefined>" | "<undefined>" | "<undefined>"
 tts.ack#2 | send tts:ack {"readId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"seq":{"raw":true}} | "<undefined>" | "<undefined>" | "<undefined>"
+tts.cancelDownload#0 | invoke tts:download {"lang":"<undefined>","cancel":true} | = | = | =
+tts.cancelDownload#1 | invoke tts:download {"lang":"s0","cancel":true} | = | = | =
+tts.cancelDownload#2 | invoke tts:download {"lang":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"cancel":true} | = | = | =
 tts.download#0 | invoke tts:download {"lang":"<undefined>"} | = | = | =
 tts.download#1 | invoke tts:download {"lang":"s0"} | = | = | =
 tts.download#2 | invoke tts:download {"lang":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
@@ -1418,6 +1427,7 @@ update.setBetaChannel#2 | invoke update:set-beta-channel {"enabled":{"sessionId"
 usage.accounts | invoke usage:accounts  | = | = | =
 usage.history | invoke usage:history  | = | = | =
 voice.cancel | invoke voice:cancel  | = | = | =
+voice.cancelDownload | invoke voice:download {"cancel":true} | = | = | =
 voice.download | invoke voice:download  | = | = | =
 voice.micAccess | invoke voice:mic-access  | = | = | =
 voice.onEvent |  | fn | fn | fn

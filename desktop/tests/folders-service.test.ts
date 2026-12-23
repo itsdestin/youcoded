@@ -310,3 +310,20 @@ describe('folder order: synced projects', () => {
     fail.mockRestore();
   });
 });
+
+// An emptied list is the person's choice, not a first use.
+describe('removing Home when it is the only saved folder', () => {
+  it('stays removed, whether or not the list was ever written', () => {
+    expect(removeFolder(os.homedir(), file)).toBe(true);
+    expect(listPickerFolders(file)).toEqual([]);
+    fs.rmSync(file);
+    listPickerFolders(file);
+    expect(removeFolder(os.homedir(), file)).toBe(true);
+    expect(listPickerFolders(file)).toEqual([]);
+  });
+
+  it('still offers Home after a damaged list was set aside', () => {
+    fs.writeFileSync(file, '[{"path":');
+    expect(listPickerFolders(file).map((f) => f.nickname)).toEqual(['Home']);
+  });
+});

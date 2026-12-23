@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Dialog, SettingRow, SegmentedTabs, Callout, Button, SectionLabel, FoldRow, ErrorState } from './ui';
-import { EveryProjectFile, FileRow, folderOf, ruleWhen } from './SessionContextFiles';
+import { EveryProjectFile, FileRow, SkippedImports, folderOf, ruleWhen } from './SessionContextFiles';
 import { ContextEditorOverlay } from './project-view/ContextEditorOverlay';
 import { getCapabilities } from '../platform';
 import { UnifiedDiff } from './diff/UnifiedDiff';
@@ -8,6 +8,7 @@ import MarkdownContent from './MarkdownContent';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
 import type { SessionContext, SessionContextSkill } from '../state/chat-types';
 import type { SessionContextFile } from '../../shared/types';
+import type { ProjectInstructionSummary } from '../../shared/project-instruction-summary';
 import { wasTrimmed, useSessionContextText } from './session-context-facts';
 
 // SessionContextPopup — "What the assistant was given": what this chat started
@@ -369,8 +370,9 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
   const [check, setCheck] = useState(0);
 
   // Older records have one file; newer ones list the broad-to-narrow chain.
-  const projectFiles = context.projectInstructionFiles ?? (context.projectInstructions ? [context.projectInstructions] : []);
-  const rules = projectFiles[projectFiles.length - 1] ?? null;
+  const projectFiles: ProjectInstructionSummary[] = context.projectInstructionFiles ?? (context.projectInstructions ? [context.projectInstructions] : []);
+  // The last file the folders name: imports follow the file that asked, so they are not "this project's" file.
+  const rules = projectFiles.filter((f) => !f.importedBy).at(-1) ?? null;
   const skills = context.skills ?? [];
   // A record from before `scope` existed has none; those go to Global.
   const projectSkills = skills.filter((s) => s.scope === 'project');
@@ -381,6 +383,8 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
   // Shared with the strip, so an amber line can never open a panel saying
   // everything fit — see session-context-facts.ts for what counts.
   const trimmed = wasTrimmed(context);
+  // An `@` line left out means these are not the full rules, though nothing was cut to fit.
+  const leftOut = projectFiles.some((f) => !!f.skippedImports?.length);
   // Claude Code and Antigravity build their own instructions, so what YouCoded
   // cannot see is worded as theirs, never as empty. Three engines: no two-way test.
   const otherEngine = context.assembledBy === 'claude-code' || context.assembledBy === 'antigravity';
@@ -388,7 +392,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
   const userRules = context.userInstructions ?? null;
   // Every-project files: one for Claude Code and YouCoded (userInstructions), several for Antigravity (its own and each
   // enabled plugin's). An unreadable one was never given, so it is not counted.
-  const globalRules = context.globalInstructionFiles ?? (userRules && !userRules.unreadable ? [userRules] : []);
+  const globalRules: Array<ProjectInstructionSummary & { plugin?: string }> = context.globalInstructionFiles ?? (userRules && !userRules.unreadable ? [userRules] : []);
   const everyProjectPath = context.userInstructionsPath;
   const ofScope = (files: SessionContextFile[] | undefined, scope: 'global' | 'project') => (files ?? []).filter((f) => f.scope === scope);
   // Rules folder, commands and helpers, each on the tab where its folder applies. The rules folder sits under
@@ -398,7 +402,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
     return [
       { key: 'rules', label: `${whose} rules folder`, files: ofScope(context.ruleFiles, scope), title: (f: SessionContextFile) => f.name, about: ruleWhen },
       { key: 'commands', label: `${whose} commands`, files: ofScope(context.commandFiles, scope), title: (f: SessionContextFile) => `/${f.name}`, about: (f: SessionContextFile) => f.description },
-      { key: 'helpers', label: `${whose} helpers`, files: ofScope(context.helperFiles, scope), title: (f: SessionContextFile) => f.name, about: (f: SessionContextFile) => f.description },
+      { key: 'helpers', label: `${whose} specialists`, files: ofScope(context.helperFiles, scope), title: (f: SessionContextFile) => f.name, about: (f: SessionContextFile) => f.description },
     ].filter((g) => (g.key === 'rules') === (which === 'rules') && g.files.length > 0).map((g) => (
       <Group key={g.key} label={g.label} count={g.files.length}>
         <CappedRows
@@ -425,14 +429,14 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
     countWord(globalRules.length + ofScope(context.ruleFiles, 'global').length, 'rules file'),
     countWord(globalSkills.length, 'skill'),
     countWord(ofScope(context.commandFiles, 'global').length, 'command'),
-    countWord(ofScope(context.helperFiles, 'global').length, 'helper'),
+    countWord(ofScope(context.helperFiles, 'global').length, 'specialist'),
     countWord(tools.length, 'tool'),
   ].filter(Boolean).join(' · ');
   const projectGiven = [
     countWord(projectFiles.length + ofScope(context.ruleFiles, 'project').length, 'rules file'),
     countWord(projectSkills.length, 'skill'),
     countWord(ofScope(context.commandFiles, 'project').length, 'command'),
-    countWord(ofScope(context.helperFiles, 'project').length, 'helper'),
+    countWord(ofScope(context.helperFiles, 'project').length, 'specialist'),
   ].filter(Boolean).join(' · ');
 
   const skillsWarning = skillsHidden && (
@@ -487,7 +491,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                     <>
                       <span className="font-medium text-fg">Everything fit.</span>{' '}
                       {rules
-                        ? `The assistant has this project’s full rules, ${skillsWord} and ${toolsWord}.`
+                        ? `The assistant has this project’s ${leftOut ? '' : 'full '}rules, ${skillsWord} and ${toolsWord}.`
                         : `The assistant has ${skillsWord} and ${toolsWord}.`}
                     </>
                   )}
@@ -499,12 +503,12 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
               <section>
                 <SectionLabel className="mb-2">What was left out</SectionLabel>
                 <div className="space-y-1.5">
-                  {userRules?.truncated && (
+                  {globalRules.some(f => f.truncated) && (
                     <SettingRow
                       variant="item"
                       icon={<Dot ok={false} />}
                       title="Your rules"
-                      description={shortenedSummary([userRules])}
+                      description={shortenedSummary(globalRules)}
                       onClick={() => setTab('global')}
                     />
                   )}
@@ -597,16 +601,19 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
               ) : globalRules.length > 0 ? (
                 <div className="space-y-2">
                   {globalRules.map((file) => (
-                    <RulesCard
-                      key={file.path}
-                      file={file}
-                      kind="user"
-                      // Antigravity can name several every-project files, so the row says which.
-                      id={context.globalInstructionFiles ? file.path : undefined}
-                      label={'plugin' in file && file.plugin ? `From the “${file.plugin}” plugin` : 'Read before every chat, in every project'}
-                      sessionId={sessionId}
-                      openFile={openFile}
-                    />
+                    <React.Fragment key={file.path}>
+                      <RulesCard
+                        file={file}
+                        kind="user"
+                        // There can be several every-project files, so the row says which.
+                        id={context.globalInstructionFiles ? file.path : undefined}
+                        label={file.importedBy ? `Imported by ${basename(file.importedBy)}`
+                          : file.plugin ? `From the “${file.plugin}” plugin` : 'Read before every chat, in every project'}
+                        sessionId={sessionId}
+                        openFile={openFile}
+                      />
+                      <SkippedImports skipped={file.skippedImports} />
+                    </React.Fragment>
                   ))}
                 </div>
               ) : (
@@ -736,17 +743,20 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                 <Note title="No rules file for this project" />
               ) : (
                 <div className="space-y-2">
-                  {projectFiles.map((file, i) => (
-                    <RulesCard
-                      key={file.path}
-                      file={file}
-                      kind="project"
-                      id={context.projectInstructionFiles ? file.path : undefined}
-                      // By folder, not position: several files can all be "this project".
-                      label={instructionLabel(file.path, i === projectFiles.length - 1 || ruleFolder(file.path).join('/') === ruleFolder(projectFiles[projectFiles.length - 1].path).join('/'))}
-                      sessionId={sessionId}
-                      openFile={openFile}
-                    />
+                  {projectFiles.map((file) => (
+                    <React.Fragment key={file.path}>
+                      <RulesCard
+                        file={file}
+                        kind="project"
+                        id={context.projectInstructionFiles ? file.path : undefined}
+                        // By folder, not position: several files can all be "this project".
+                        label={file.importedBy ? `Imported by ${basename(file.importedBy)}`
+                          : instructionLabel(file.path, file === rules || (!!rules && ruleFolder(file.path).join('/') === ruleFolder(rules.path).join('/')))}
+                        sessionId={sessionId}
+                        openFile={openFile}
+                      />
+                      <SkippedImports skipped={file.skippedImports} />
+                    </React.Fragment>
                   ))}
                 </div>
               )}

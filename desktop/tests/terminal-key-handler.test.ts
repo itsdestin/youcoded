@@ -68,6 +68,34 @@ describe('createTerminalKeyHandler', () => {
     expect(term.paste).not.toHaveBeenCalled();
   });
 
+  it('Ctrl+V on a page with no clipboard reading (remote, plain http) leaves the browser to paste', () => {
+    vi.stubGlobal('navigator', {});
+    const term = fakeTerminal();
+    const e = keyEvent('v');
+    // false: xterm sends no control code; no preventDefault: the native paste event still fires.
+    expect(createTerminalKeyHandler(term)(e)).toBe(false);
+    expect(e.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('on a Russian layout Ctrl+C still copies and Ctrl+V still pastes', async () => {
+    const term = fakeTerminal('selected text');
+    const handler = createTerminalKeyHandler(term);
+    expect(handler(keyEvent('с', { code: 'KeyC' }))).toBe(false);
+    expect(clipboard.writeText).toHaveBeenCalledWith('selected text');
+    expect(handler(keyEvent('м', { code: 'KeyV' }))).toBe(false);
+    await vi.waitFor(() => expect(term.paste).toHaveBeenCalledWith('clip-text'));
+  });
+
+  it('Ctrl+Shift+C copies the highlight, and without one is left alone', () => {
+    const term = fakeTerminal('selected text');
+    const handler = createTerminalKeyHandler(term);
+    const e = keyEvent('C', { shiftKey: true });
+    expect(handler(e)).toBe(false);
+    expect(e.preventDefault).toHaveBeenCalled();
+    expect(clipboard.writeText).toHaveBeenCalledWith('selected text');
+    expect(createTerminalKeyHandler(fakeTerminal())(keyEvent('C', { shiftKey: true }))).toBe(true);
+  });
+
   it('Ctrl+C with a selection copies and blocks xterm handling', () => {
     const term = fakeTerminal('selected text');
     const handler = createTerminalKeyHandler(term);

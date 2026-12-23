@@ -311,7 +311,9 @@ function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, su
             </div>
           )}
           <div className="min-w-0">
-            <h3 className="font-medium text-fg truncate text-sm sm:text-base">{title}</h3>
+            {/* Two lines on a phone: one line cut "Oracle AI Data Platform Work…" alike on three different plugins.
+                Wider cards keep `truncate`: a one-line clamp breaks at a word and shows less of the name. */}
+            <h3 className="font-medium text-fg text-sm sm:text-base max-sm:break-words max-sm:line-clamp-2 sm:truncate">{title}</h3>
             {isLocalTheme && (
               <div className="mt-1 inline-flex items-center gap-1 group relative">
                 <span className="text-3xs px-2 py-0.5 rounded-full bg-accent/15 text-accent border border-accent/30">
@@ -335,7 +337,7 @@ function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, su
                   role="tooltip"
                   className="pointer-events-none absolute top-full left-0 mt-1 w-64 z-20 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity layer-surface p-3 text-xs text-fg-2 leading-relaxed"
                 >
-                  Local only. Built by you with Claude — not in the marketplace, so it can't be shared or re-downloaded. Deleting it removes the files permanently. You can publish it later from the theme detail view.
+                  Only on this device until you publish it from the theme's detail view. Deleting it removes the files permanently.
                 </div>
               </div>
             )}

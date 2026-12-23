@@ -386,6 +386,26 @@ describe('ProjectHero when a save is refused', () => {
   });
 });
 
+// A new chat in a folder that is not there would silently start in the home folder.
+describe('ProjectHero with a missing folder', () => {
+  beforeEach(() => setViewport(false));
+
+  it('says the folder is missing and does not offer a new conversation there', () => {
+    const { props } = renderHero({ project: { ...baseProject, missing: true } });
+    expect(screen.getByText('Folder missing')).toBeTruthy();
+    const button = screen.getByRole('button', { name: 'New conversation' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(props.onNewConversation).not.toHaveBeenCalled();
+  });
+
+  it('says nothing for a folder that is there', () => {
+    renderHero();
+    expect(screen.queryByText('Folder missing')).toBeNull();
+    expect((screen.getByRole('button', { name: 'New conversation' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
 // Projects itself closes on Escape, and the app's Escape listener takes the key before any field sees it.
 describe('Escape while editing on the project card', () => {
   const view = (over: Record<string, any> = {}) => {

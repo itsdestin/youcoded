@@ -41,6 +41,16 @@ describe('keep awake across restarts', () => {
     expect(c.save).toHaveBeenCalled();
   });
 
+  it('ends within a minute of waking when the end time passed during sleep', () => {
+    const c = config();
+    createKeepAwake(c as never)(4);
+    vi.setSystemTime(Date.now() + 10 * HOUR); // asleep: the clock moved, timers did not
+    vi.advanceTimersByTime(60_000);
+    expect(blocker.stop).toHaveBeenCalledTimes(1);
+    expect(c.keepAwakeHours).toBe(0);
+    expect(c.save).toHaveBeenCalled();
+  });
+
   it('a failed save when the time is up does not crash the app', () => {
     const c = config({ save: vi.fn(() => { throw new Error('ENOSPC'); }) });
     createKeepAwake(c as never)(1);

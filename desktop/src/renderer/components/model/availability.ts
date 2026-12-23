@@ -15,6 +15,8 @@ export interface ProviderRow {
   /** Absent in older fixtures. */
   enabled?: boolean;
   hasKey?: boolean;
+  /** Custom endpoints only. */
+  baseUrl?: string;
 }
 
 /** `agy` is on Antigravity's own rows only: what main observed, never a guess. */

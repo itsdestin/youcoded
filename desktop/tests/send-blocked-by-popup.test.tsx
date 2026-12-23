@@ -115,6 +115,27 @@ describe('InputBar while Claude Code shows a pop-up', () => {
     expect(onToast).not.toHaveBeenCalled();
   });
 
+  // Send anyway waits for the pop-up to close; the one message box may be showing another chat by then.
+  it('Send anyway sends nothing once another chat is shown, and that chat keeps its draft', async () => {
+    screenText = POPUP;
+    const onBlocked = vi.fn();
+    (global as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+    mount(undefined, onBlocked); cleanup();
+    const ui = (id: string) => <ChatProvider><SkillProvider><InputBar sessionId={id} provider="claude" onSendBlocked={onBlocked} /></SkillProvider></ChatProvider>;
+    const view = render(ui('sess-1'));
+    const box = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: 'for the first chat' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    act(() => onBlocked.mock.calls[0][0]());
+    view.rerender(ui('sess-2'));
+    fireEvent.change(box(), { target: { value: 'half written' } });
+    screenText = BOX;
+    // settle: long enough for the message box to read as clear; nothing more may be sent.
+    await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
+    expect(sendInput.mock.calls).toEqual([['sess-1', '\x1b']]);
+    expect(box().value).toBe('half written');
+  });
+
   it('sends normally when the message box is live', async () => {
     screenText = BOX;
     const box = mount();

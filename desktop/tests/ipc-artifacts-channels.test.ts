@@ -169,6 +169,14 @@ describe('what each door forces on a read', () => {
     expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: undefined, refusePrivate: true, raw: false });
   });
 
+  it('read-binary: the attached-picture read is asked for only by an exact true', async () => {
+    const c = chan(IPC.ARTIFACTS_READ_BINARY);
+    await c.handler({ absolutePath: '/x', attachment: 'yes' }, remoteCtx());
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: undefined, refusePrivate: true, raw: false });
+    await c.handler({ absolutePath: '/x', attachment: true }, remoteCtx());
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { attachment: true, maxBytes: undefined, refusePrivate: true, raw: false });
+  });
+
   it('list-folder and search-content: refusePrivate only for a phone', async () => {
     await chan(IPC.ARTIFACTS_LIST_FOLDER).handler({ projectId: 'p', relDir: 'd', opts: { limit: 2 } }, remoteCtx());
     expect(m.listFolder).toHaveBeenLastCalledWith('p', 'd', { limit: 2, refusePrivate: true });
@@ -433,6 +441,23 @@ describe('save', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(await save({ artifactId: 'rec1', content: 'v2' })).toMatchObject({ ok: true, mtimeMs: expect.any(Number) });
     expect(fs.readFileSync(path.join(root, 'a.md'), 'utf8')).toBe('v2');
+  });
+
+  it('saves a file whose name is close to the system limit', async () => {
+    const name = `${'a'.repeat(237)}.md`;
+    fs.writeFileSync(path.join(root, name), 'old');
+    expect((await save({ artifactId: name, content: 'new' })).ok).toBe(true);
+    expect(fs.readdirSync(root)).toEqual([name]);
+  });
+
+  // Replacing the file by rename would get round the lock the person put on it.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('does not replace a file locked as read-only', async () => {
+    const f = path.join(root, 'locked.md');
+    fs.writeFileSync(f, 'old');
+    fs.chmodSync(f, 0o444);
+    expect(await save({ artifactId: 'locked.md', content: 'new' })).toEqual({ ok: false, error: 'not-writable' });
+    expect(fs.readFileSync(f, 'utf8')).toBe('old');
+    expect(sendToWindows).not.toHaveBeenCalled();
   });
 
   it('returns the authorizer refusal untouched and writes nothing', async () => {
