@@ -41,6 +41,26 @@ describe('a code block carries the height its placeholder comes from', () => {
   });
 });
 
+describe('a long fence that closes while being streamed', () => {
+  it('keeps its <pre> and replaces what is inside as one piece', () => {
+    const open = '```ts\n' + Array.from({ length: 60 }, (_, i) => `const v${i} = ${i};`).join('\n') + '\n';
+    const view = render(<MarkdownContent content={'```ts\n'} incremental live />);
+    view.rerender(<MarkdownContent content={open} incremental live />);
+    const pre = view.container.querySelector('pre')!;
+    const code = pre.querySelector('code')!;
+    // The last lines are react-markdown's own nodes; patched into the whole block they would be reused, and every
+    // other new node slotted in one at a time.
+    const tail = [...code.childNodes].filter((n) => !(n as Element).classList?.contains('yc-fence-chunk'));
+    expect(code.querySelector('.yc-fence-chunk')).not.toBeNull();
+    expect(tail.length).toBeGreaterThan(0);
+    view.rerender(<MarkdownContent content={open + '```\n'} incremental live />);
+    expect(view.container.querySelector('pre')).toBe(pre);
+    expect(code.querySelector('.yc-fence-chunk')).toBeNull();
+    expect(tail.filter((n) => n.isConnected)).toEqual([]);
+    expect(code.textContent).toContain('const v0 = 0;');
+  });
+});
+
 describe('the stylesheet no longer computes the height from an inherited custom property', () => {
   const css = readSource(join(RENDERER, 'styles', 'globals.css'));
   const rule = css.match(/\.yc-code-block \{[^}]*\}/s)?.[0] ?? '';

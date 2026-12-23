@@ -152,6 +152,17 @@ describe('typesetting', () => {
   });
 });
 
+describe('a formula already on screen', () => {
+  it('is left in place when text arrives after it', async () => {
+    const view = await typesetRender('Area \\(x^2\\) is', { incremental: true, live: true });
+    const drawn = view.container.querySelector('.katex');
+    expect(drawn).not.toBeNull();
+    view.rerender(<MarkdownContent content={'Area \\(x^2\\) is large'} incremental live />);
+    expect(view.container.textContent).toContain('is large');
+    expect(view.container.querySelector('.katex')).toBe(drawn);
+  });
+});
+
 describe('a streaming reply', () => {
   const REPLY = 'Energy:\n\n$$\nE = mc^2\n$$\n\nwhere \\(m\\) is mass and $5 is a price.\n\n\\[\n\\frac{1}{2}\n\\]\n';
 
