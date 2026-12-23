@@ -55,6 +55,12 @@ describe('BuddyResumeList admission', () => {
     expect(takeover).not.toHaveBeenCalled();
   });
 
+  it('says why a resume failed, without the bridge wrapper text', async () => {
+    create.mockRejectedValue(new Error("Error invoking remote method 'session:create': Error: The folder is gone."));
+    await start();
+    expect(await screen.findByText("Couldn't resume this conversation. The folder is gone.")).toBeInTheDocument();
+  });
+
   it('declining a claim denial never reports a resumed session', async () => {
     create.mockResolvedValue({ status: 'lease-denied', device: 'laptop' });
     const { onResumed } = await start();
