@@ -1,5 +1,6 @@
 // Joining two groups, the harder shapes: chains, two joins at once, super-hosts, and history. Real services over the stand-in relay (or the real Worker: join-world.ts init).
 import { afterEach, describe, expect, it } from 'vitest';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { hasAll, makeChat } from './join-chats';
 import { JoinWorld, sameRoster, sleep, until } from './join-world';
 import { rosterGate } from './roster-gate';
@@ -76,6 +77,7 @@ describe('super-hosts', () => {
       expect(all.map((n) => W.get(n).superHostId())).toEqual([W.deviceId('A'), W.deviceId('A'), W.deviceId('A')]);
       expect(said[holder].at(-1)).toBe(false);
       expect(W.get(holder).status().superHostStoodDown).toBe(W.deviceId('A'));
+      expect((await new MeshDevicesUi(W.get(holder)).state()).superHostStoodDown).toEqual({ id: W.deviceId('A'), name: 'A' });
     }, 240_000);
   }
 

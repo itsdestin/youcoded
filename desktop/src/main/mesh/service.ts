@@ -508,6 +508,7 @@ export class MeshService {
   /** The owner's own switch: relay fallback OFF (never hold). Saved in <mesh>/relay-fallback.json. */
   #fallbackOff = false;
   #stoodDown: string | null = null;
+  #saidLeft = false;
   #holdPolicy: HoldingPolicy | null = null;
   #holdWake: { cancel(): void } | null = null;
   readonly o: MeshServiceOptions;
@@ -672,6 +673,8 @@ export class MeshService {
 
   /** How many durable frames the link holds in memory waiting for a connection (a set of one keeps none). */
   outboxFrames(): number { return this.#link?.outboxSize() ?? 0; }
+  /** Messages and holds this device sent in the relay's current window (file pieces share it). */
+  sendWindow(): { messages: number; holds: number } { return this.#link?.budget.used() ?? { messages: 0, holds: 0 }; }
   /** A set of one opens NO relay connection (owner rule: a one-device person costs the relay nothing). It is asked for here, by "Add a device" and "Join" (and by an address learned late): the live parts restart on the real carrier.
    *  The offline stand-in kept nothing (see `standIn` in link.ts): the heal protocols (heads, requests, the feed's own re-offer) bring a new device up to date once it is paired. Returns once the relay is ready, or after a bounded wait
    *  (the caller then sees the ordinary not-ready state). With no relay address at all it does nothing: there is nothing to open, and nothing throws. Safe to call again and from two places at once. */
@@ -1016,7 +1019,11 @@ export class MeshService {
       const core = this.#core;
       if (!core || this.#stopped) return;
       // A companion of a set that joined another one finds out here (a `moved` entry of its own set). NOT awaited: following it restarts this service, which waits for this very step to end.
-      this.bg('follow a device set that was joined to another (it is looked at again at the next change)', this.#join.maybeMove().then(() => undefined));
+      this.bg('follow a device set that was joined to another (it is looked at again at the next change)', this.#join.maybeMove().then(() => {
+        // WHY: being left behind changes no device list, so nothing else would tell this device's windows
+        const left = this.#join.leftBehind() !== null;
+        if (left !== this.#saidLeft) { this.#saidLeft = left; this.o.onRosterChange?.(); }
+      }));
       // WHY not stopped for good (convergence): a removal this roster shows can later turn out to have no effect (its signer was itself removed
       // at the same moment, see roster.ts VOID), so a device that sees itself removed only goes QUIET (no secrets made, nothing sent of its own,
       // no notes) and still reads and answers roster traffic; it resumes by itself if the removal is voided. A removal by the RELAY is final.
@@ -2929,8 +2936,8 @@ export class MeshService {
     } catch { /* benign: the relay did not answer in time; the screen shows what the same-wifi path knows and "last on" for the rest, and the 30-day offer waits (presenceOkSince is cleared below) */ }
     this.#presenceOkSince = ok ? (this.#presenceOkSince ?? this.now()) : null;
     on.delete(toHex(this.id.deviceId));
+    if (ok) this.seen.reachedRelay(RELAY_KEEPS_MS);
     for (const d of on) if (this.isMember(d)) this.seen.note(d);
-    if (ok) this.seen.setOwnUp();
     return [...on].filter((d) => this.isMember(d));
   }
   /** Since when the relay has been answering "who is on" (ms), or null. */
@@ -3305,6 +3312,8 @@ export class MeshService {
     const last = Math.max(0, ...others.map((d) => this.seen.get(d) ?? this.seen.firstSeen(d)));
     return others.length > 0 && last > 0 && this.now() - last > RELAY_KEEPS_MS ? last : null;
   }
+  /** True when this device itself was away longer than the relay keeps things and has heard nobody since. */
+  disconnectedTooLong(): boolean { return this.seen.longGap && this.othersSilentSince() !== null; }
   /** Who moved this device into the set it is in, or null (data for the "devices joined" notice). */
   joinedBy(): ReturnType<JoinFlow['joined']> { return this.#join.joined(); }
 

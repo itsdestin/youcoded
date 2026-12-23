@@ -4,7 +4,7 @@
 // timing runs are research output, not regression checks, and are not ported.
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { CODE_ALPHABET, CODE_LENGTH, Existing, INVITE_LIFETIME_MS, MAX_CONNECTIONS, MAX_FAILURES, MAX_MESSAGE_BYTES, MIN_ROOM_BYTES, NewDevice, PROMPT_LIFETIME_MS, SAS_DIGITS, generateCode, normalizeCode, shortAuthString, type AddPromptInfo, type ExistingState, type Invite, type PairingSuccess } from './pairing';
+import { CODE_ALPHABET, CODE_LENGTH, Existing, INVITE_LIFETIME_MS, MAX_CONNECTIONS, MAX_FAILURES, MAX_MESSAGE_BYTES, MIN_ROOM_BYTES, NewDevice, PROMPT_LIFETIME_MS, SAS_DIGITS, generateCode, nameBesideNumber, normalizeCode, shortAuthString, type AddPromptInfo, type ExistingState, type Invite, type PairingSuccess } from './pairing';
 import { CPace } from './cpace';
 import { decode, encode } from './cbor';
 import { FrameReceiver, FrameSender } from './frames';
@@ -588,4 +588,15 @@ describe('a long roster pairs (3,000 entries)', () => {
     expect(add.seen.length).toBeLessThanOrEqual(MAX_SEEN);
     expect(verifyRosterLog(N.result.roster).devices.size).toBe(14);
   }, 300_000); // WHY 300_000: ~9 s alone (3,000 signatures), but it overran 60 s at load 50 on 32 threads (2026-11-25); only a hang should reach it
+});
+
+describe('a name shown beside the matching number', () => {
+  it('cannot carry a number of that length, in any script or spacing', () => {
+    const six = '1234567890'.slice(0, SAS_DIGITS);
+    for (const n of [six, six.split('').join(' '), `${six.slice(0, 3)}-${six.slice(3)}`, '４８２９１３', '٤٨٢٩١٣', '④⑧②⑨①③', '4.8·2_9/1 3']) expect(nameBesideNumber(`Desktop ${n}`)).toBe('Desktop');
+    expect(nameBesideNumber(six)).toBe('Unnamed device');
+  });
+  it('leaves ordinary names alone', () => {
+    for (const n of ['Desktop', 'iPhone 15 Pro', 'Pixel 9 (2025)', 'DESKTOP-4F8K2Q1', 'Room 12345']) expect(nameBesideNumber(n)).toBe(n);
+  });
 });
