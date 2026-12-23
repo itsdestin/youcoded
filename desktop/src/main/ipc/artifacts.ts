@@ -29,6 +29,7 @@ import {
 } from '../artifacts/read-service';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { isVisitor, refuseUnknownRoot, refuseUnknownProject, refuseUnseenRecording } from './file-gates';
+import { originalFileName } from '../../shared/upload-name';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { getMediaSupport } from '../media/service';
 
@@ -67,6 +68,10 @@ const toCanonicalAbs = (projectRoot: string, p: string): string => {
 
 // A crashed or closed renderer never sends unwatch; release its refs on destroy.
 const watchedSenders = new Set<number>();
+
+/** The file an import would write: it can replace one already there. */
+const writtenFile = (p: { sourcePath?: unknown; destDir?: unknown } | undefined): string | undefined =>
+  (typeof p?.sourcePath === 'string' && typeof p.destDir === 'string' ? path.join(p.destDir, originalFileName(p.sourcePath)) : undefined);
 
 export const artifactsChannels: MainChannelDef[] = [
   // ── Reads ────────────────────────────────────────────────────────────────────
@@ -416,9 +421,9 @@ export const artifactsChannels: MainChannelDef[] = [
   // the names the dialog showed the user.
   defineChannel({
     name: IPC.ARTIFACTS_IMPORT_FILE, kind: 'handle', remoteOnError: readFailure,
-    // Into a project the computer shows; neither end may be on the private list.
+    // Into a project the computer shows; neither end, nor the file it would write, may be on the private list.
     remoteGuard: async (p, ctx) => (await refuseUnknownRoot(p?.projectRoot, ctx))
-      ?? (await isPhoneDeniedFile(p?.sourcePath, p?.destDir) ? { ok: false as const, error: KEPT_ON_COMPUTER } : undefined),
+      ?? (await isPhoneDeniedFile(p?.sourcePath, p?.destDir, writtenFile(p)) ? { ok: false as const, error: KEPT_ON_COMPUTER } : undefined),
     handler: ({ projectRoot, sourcePath, destDir, opts }) => importFile({
       projectRoot, sourcePath, destDir,
       mode: opts.mode,

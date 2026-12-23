@@ -1,4 +1,7 @@
 // Pins main/ipc/git.ts: every git:* channel refuses a folder that is not a saved folder or indexed project (so a renderer can't stage/commit/discard anywhere), refuses a phone private files, and mutations only announce git:changed on success.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -188,6 +191,16 @@ describe('git:watch / git:unwatch', () => {
 });
 
 describe('from a paired phone', () => {
+  it('may not name a folder, whose private files would be staged or listed with it', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-git-folder-'));
+    try {
+      fs.mkdirSync(path.join(root, 'src')); fs.writeFileSync(path.join(root, 'a.txt'), 'x');
+      const guard = (relPath: string) => chan('git:stage').remoteGuard({ projectRoot: root, relPath }, { door: 'remote' });
+      expect(await guard('src')).toEqual({ ok: false, error: 'bad-request' });
+      expect(await guard('src/..')).toEqual({ ok: false, error: 'bad-request' });
+      expect(await guard('a.txt')).toBeUndefined();
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
+  });
   const phone = (id = -4) => ({ door: 'remote', broadcast: vi.fn(), remote: { watchSubscriberId: () => id, currentWatchId: () => id } });
 
   it('refuses a private file by its present or its former name', async () => {

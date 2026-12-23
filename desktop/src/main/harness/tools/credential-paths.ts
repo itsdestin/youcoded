@@ -149,6 +149,15 @@ const PHONE_DENY_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx', '.kdbx'];
 
 const PHONE_DENY_PATTERNS = APP_SECRET_PATTERNS;
 
+/** The app's own data folder (any `youcoded-<profile>` too): sign-ins, cookies and page storage under names no list can keep up with. */
+const APP_DATA_FOLDER = /^(?:\.config|library\/application support|appdata\/(?:roaming|local))\/youcoded[^/]*(?:\/|$)/;
+/** What a chat shows from inside it. */
+const APP_DATA_SHOWN = /^(?:\.config|library\/application support|appdata\/(?:roaming|local))\/youcoded[^/]*\/(?:no folder|image-cache|queue-files)(?:\/|$)/;
+/** Where programs keep their own data; a browser's sign-in files count under any of them, listed browser or not. */
+const PROGRAM_DATA = /^(?:\.config|\.var\/app|\.mozilla|library\/application support|appdata)\//;
+/** Leftover and backup copies: `marketplace-auth.json.2403.tmp`, `.claude.json.backup`. */
+const PHONE_DENY_COPIES = [...APP_SECRET_BASENAMES, '.credentials.json', 'youcoded-remote.json', '.remote-devices.json'].map((b) => `${b}.`);
+
 /** True when a phone must be refused this file. `canonical` is a canonicalize()'d absolute path (forward slashes,
  *  `..` resolved), `home` the same-canonicalized home directory. */
 export function isPhoneDeniedPath(canonical: string, home: string): boolean {
@@ -161,6 +170,15 @@ export function isPhoneDeniedPath(canonical: string, home: string): boolean {
   if (!base.endsWith('.pub') && PHONE_DENY_KEY_PREFIXES.some((k) => base.startsWith(k))) return true;
   if (PHONE_DENY_EXTENSIONS.some((ext) => base.endsWith(ext))) return true;
   if (PHONE_DENY_PATTERNS.some((re) => re.test(base))) return true;
+  if (PHONE_DENY_COPIES.some((start) => base.startsWith(start))) return true;
+  // A running program's environment holds its keys.
+  if (c.startsWith('/proc/')) return true;
+  const h = home.toLowerCase().replace(/\/$/, '');
+  if (c.startsWith(`${h}/`)) {
+    const rel = c.slice(h.length + 1);
+    if (APP_DATA_FOLDER.test(rel) && !APP_DATA_SHOWN.test(rel)) return true;
+    if (PROGRAM_DATA.test(rel) && (BROWSER_CRED_BASENAMES.has(base) || parts.includes('local storage'))) return true;
+  }
   return PHONE_DENY_SUBPATHS.some((sub) => c.includes(sub));
 }
 
@@ -173,6 +191,7 @@ export const PHONE_DENY_SEARCH_GLOBS: readonly string[] = [
   ...PHONE_DENY_KEY_PREFIXES.map((k) => `!${k}*`),
   ...PHONE_DENY_SUBPATHS.map((sub) => `!**${sub}${sub.endsWith('/') ? '**' : ''}`),
   '!youcoded-remote*.json', '!.remote-devices*.json',
+  ...PHONE_DENY_COPIES.map((start) => `!${start}*`),
 ];
 
 /**

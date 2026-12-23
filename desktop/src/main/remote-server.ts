@@ -141,7 +141,7 @@ export function authOkMessage(who: { deviceId: string; secret?: string }, focusS
       // An iPhone has Claude Code only if its iOS can run the box (claude-box.ts).
       ...(local && hostOs() === 'ios' ? { claudeCode: canRunClaudeCode() } : {}),
       // A paired screen changes files as the computer does; private files stay refused (phone-read-deny.ts).
-      ...(local ? {} : { projectWrites: true, contentSearch: true, pickHostFiles: true, git: true, themePictures: themeFiles !== null, themeRigs: themeFiles !== null }),
+      ...(local ? {} : { projectWrites: true, contentSearch: true, pickHostFiles: true, git: true }),
       sessionRecord: true,
       nativeSessions: process.env.YOUCODED_NATIVE !== '0',
       // Set by the host, not the transport.
@@ -149,7 +149,8 @@ export function authOkMessage(who: { deviceId: string; secret?: string }, focusS
     },
     // A phone with no place of its own opens the computer's session.
     focus: { sessionId: focusSessionId },
-    // Where a paired screen loads theme pictures (remote-theme-files.ts).
+    // Where a paired screen loads theme pictures (remote-theme-files.ts). The page turns its pictures on when it reads this; an
+    // older phone app would look for them among its own themes.
     ...(themeFiles !== null ? { themeFiles } : {}),
     // Requests sent right behind the sign-in are held and answered after it.
     pipelined: true,

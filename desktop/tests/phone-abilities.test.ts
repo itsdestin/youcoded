@@ -336,7 +336,8 @@ describe('native sessions from a phone: remote access is identical to the deskto
     const c: any = authOkMessage({ deviceId: 'd' }).capabilities;
     expect(c).toMatchObject({ nativeWindows: false, openInOs: false, openExternal: false, git: true, themePictures: false, themeRigs: false, buddy: false, projectWrites: true, contentSearch: true, pickHostFiles: true, sessionRecord: true, nativeSessions: true });
     const withPictures: any = authOkMessage({ deviceId: 'd' }, null, false, '/theme-files/t/');
-    expect(withPictures).toMatchObject({ themeFiles: '/theme-files/t/', capabilities: { themePictures: true, themeRigs: true } });
+    // The yes is the page's own, on reading the address: an older phone app would look for the pictures among its own themes.
+    expect(withPictures).toMatchObject({ themeFiles: '/theme-files/t/', capabilities: { themePictures: false, themeRigs: false } });
   });
 });
 

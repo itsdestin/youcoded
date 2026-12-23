@@ -297,6 +297,17 @@ describe('fs:list, fs:search and fs:places (the picker)', () => {
 
 describe('artifacts:import-file from a phone', () => {
   const add = (sourcePath: string, projectRoot = project) => phone('artifacts:import-file', { projectRoot, sourcePath, destDir: projectRoot, opts: { mode: 'copy', onCollision: 'keep-both' } });
+
+  it('may not replace a key already in the project, whatever the new file holds', async () => {
+    const key = path.join(project, 'id_rsa'); const had = fs.existsSync(key) ? fs.readFileSync(key) : null;
+    fs.writeFileSync(key, 'the real key');
+    const up = await phone('file:upload', { name: 'id_rsa', data: Buffer.from('other').toString('base64') });
+    try {
+      const answer = await phone('artifacts:import-file', { projectRoot: project, sourcePath: up.path, destDir: project, opts: { mode: 'copy', onCollision: 'replace', disclosedCollisions: ['id_rsa'] } });
+      expect(fs.readFileSync(key, 'utf8')).toBe('the real key');
+      expect(answer).toMatchObject({ ok: false, error: KEPT });
+    } finally { fs.rmSync(up.path, { force: true }); if (had) fs.writeFileSync(key, had); else fs.rmSync(key, { force: true }); }
+  });
   it('copies a file on the computer, and an attachment under its own name', async () => {
     expect(await add(path.join(stranger, 'plain.txt'))).toMatchObject({ ok: true, relPath: 'plain.txt' });
     const up = await phone('file:upload', { name: 'from-phone.txt', data: Buffer.from('hi').toString('base64') });

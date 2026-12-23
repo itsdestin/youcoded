@@ -1098,16 +1098,20 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           markConnection('signed-in');
           if (msg.pipelined === true) rememberPipelines(getWsUrl());
           hostBinaryFrames = msg.binaryFrames === true;
+          const themeFiles = typeof msg.themeFiles === 'string' && msg.themeFiles.startsWith('/theme-files/') ? msg.themeFiles : null;
           // What this screen may do, before anything announces the connection. Replaced on EVERY auth:ok; an older
           // host gets conservative defaults.
           const bridge = window.claude;
           if (bridge) {
             bridge.capabilities = normalizeCapabilities(msg.capabilities);
-            // The Android app's page is on another address than the computer, where a mascot's drawing cannot be fetched.
-            if (targetUrl) bridge.capabilities.themeRigs = false;
+            if (themeFiles) {
+              bridge.capabilities.themePictures = true;
+              // The Android app's page is on another address than the computer, where a mascot's drawing cannot be fetched.
+              bridge.capabilities.themeRigs = !targetUrl;
+            }
             bridge.protocolVersion = normalizeProtocolVersion(msg.protocolVersion);
           }
-          setThemeFilesBase(typeof msg.themeFiles === 'string' && msg.themeFiles.startsWith('/theme-files/') ? absoluteHostUrl(msg.themeFiles) : null);
+          setThemeFilesBase(themeFiles ? absoluteHostUrl(themeFiles) : null);
           // Read by App through `remote.focus`.
           hostFocusSessionId = typeof msg.focus?.sessionId === 'string' ? msg.focus.sessionId : null;
           reconnectDelay = 1000;

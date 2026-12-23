@@ -39,6 +39,7 @@ export default function HostFilePicker() {
   if (browsing || asked.kind === 'folder') return <PickerWindow kind={asked.kind} onDone={asked.answer} />;
   return (
     <WhereMenu
+      key={asked.id}
       anchor={asked.anchor ?? null}
       onClose={() => asked.answer([])}
       onComputer={() => setBrowsing(true)}

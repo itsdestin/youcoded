@@ -1863,7 +1863,10 @@ function AppInner() {
     ]).catch(() => [[], []] as [any[], any[]]);
     if (epoch !== sessionEpochRef.current) return { launched: [], needModel: [] };
     recoveryBatchRef.current = true;
+    // Another screen may have answered this offer while it stood here.
+    const openAlready = new Set((await window.claude.session.list().catch(() => [])).map((s: { resumeSessionId?: string }) => s.resumeSessionId));
     const results = await Promise.all(rows.map(async (r) => {
+      if (openAlready.has(r.sessionId)) return 'launched';
       let binding: ModelBinding | undefined;
       if (r.provider === 'native') {
         binding = resolveNativeBinding(r.lastUsedModel, providers as any[], catalog as any[]) ?? undefined;

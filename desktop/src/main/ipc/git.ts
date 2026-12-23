@@ -11,6 +11,7 @@ import { resolveRepoRoot, invalidateRepoRootCache } from '../git/git-exec';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { isVisitor } from './file-gates';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
@@ -48,7 +49,9 @@ const refusePrivateFile = async (p: { projectRoot?: unknown; relPath?: unknown; 
   const root = p.projectRoot;
   const named = [p.relPath, p.prevPath].filter((v) => v !== undefined);
   if (named.some((v) => typeof v !== 'string' || v.length === 0)) return { ok: false, error: 'bad-request' };
-  return (await isPhoneDeniedFile(...named.map((v) => path.resolve(root, v as string)))) ? { ok: false, error: KEPT_ON_COMPUTER } : undefined;
+  const files = named.map((v) => path.resolve(root, v as string));
+  for (const file of files) if ((await fs.promises.stat(file).catch(() => null))?.isDirectory()) return { ok: false, error: 'bad-request' };
+  return (await isPhoneDeniedFile(...files)) ? { ok: false, error: KEPT_ON_COMPUTER } : undefined;
 };
 
 const mutating = async (ctx: MainChannelCtx, projectRoot: string, run: () => Promise<{ ok: boolean; error?: string }>) =>
