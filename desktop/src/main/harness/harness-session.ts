@@ -92,6 +92,9 @@ function isExistingFile(absPath: string): boolean {
   try { return fs.statSync(absPath).isFile(); } catch { return false; }
 }
 
+/** What a saved rule can honour in this shell: PowerShell reads neither chains nor a download's website. */
+export const shellGrants = (label: string): { chains: boolean; sites: boolean } => ({ chains: label !== 'PowerShell', sites: label !== 'PowerShell' });
+
 /** The rules an "Always allow" persists. The renderer picks only a width; patterns are re-derived here, since
  *  remembered rules override the deny-list. Empty = remember nothing. Routed helper asks must use this too. */
 export function rememberedRulesFor(
@@ -99,7 +102,7 @@ export function rememberedRulesFor(
   subject: string | undefined,
   scope: GrantScope | undefined,
   cwd?: string,
-  opts: { chains?: boolean } = {},
+  opts: { chains?: boolean; sites?: boolean } = {},
 ): PermissionRule[] {
   toolName = permissionToolName(toolName);
   if (toolName === 'Bash' && typeof subject === 'string') {
@@ -2349,7 +2352,7 @@ export class HarnessSession extends EventEmitter {
         // The card sent a width, not a pattern — rememberedRuleFor derives the
         // rule here, in main. null means this command may not be remembered at
         // any width, so nothing is emitted.
-        for (const rule of rememberedRulesFor(call.toolName, subject, d.grantScope, this.opts.cwd, { chains: getShell().label !== 'PowerShell' })) {
+        for (const rule of rememberedRulesFor(call.toolName, subject, d.grantScope, this.opts.cwd, shellGrants(getShell().label))) {
           this.emit('remember-rule', rule);
           // WHY: they chose "this website only", so this first run is guarded too. (guardDownload re-checks the command's own website.)
           if (rule.match === 'download-host') ask_savedDownloadHost = rule.pattern?.split(' ')[1];
