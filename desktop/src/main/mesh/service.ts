@@ -1664,6 +1664,7 @@ export class MeshService {
       replyRunning: (chat) => moveHost()?.replyRunning(chat) ?? false,
       messageWaiting: (chat) => moveHost()?.messageWaiting(chat) ?? false,
       providerOf: (chat) => moveHost()?.providerOf(chat) ?? null,
+      savedProvider: (chat) => this.#providers.get(chat),
       modeOf: (chat) => moveHost()?.modeOf?.(chat) ?? null,
       // WHY the feed is poked first (in finalTranscriptOf): whatever the program wrote to the chat's file must be in the store before the last line is named
       finalOf: (chat) => this.handOverCopy(chat),

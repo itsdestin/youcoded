@@ -119,6 +119,9 @@ function analyseLineFresh(runtime: RuntimeKind, line: Uint8Array): LineInfo {
       info.kind = type === 'user-message' || type === 'user-interrupt' ? 'user' : 'assistant';
     }
     info.nativeEnd = type === 'turn-complete' || type === 'user-interrupt';
+    // the chat's model: the last finished turn's, or before any, the one its first line (which has no type) started on
+    const model = type === 'turn-complete' ? o.data?.model : type === null ? o.binding?.modelId : undefined;
+    if (typeof model === 'string' && model !== '') info.model = model;
     return info;
   }
 

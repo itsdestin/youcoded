@@ -98,6 +98,8 @@ export interface MoveTargetPort {
   /** Is a message waiting to be sent, or sent and not yet proven to have arrived? */
   messageWaiting(chat: string): boolean;
   providerOf(chat: string): string | null;
+  /** The provider this device last ran the chat on, for a chat not open here. */
+  savedProvider?(chat: string): Promise<string | null>;
   modeOf(chat: string): string | null;
   /** This device's own final copy of the chat, after everything in the chat's file was copied into the store. Throws 'behind' when the store cannot catch up; null: none to name. */
   finalOf(chat: string): Promise<FinalCopy | null>;
@@ -266,7 +268,7 @@ export class ChatMover {
   }
   private async giveHeld(id: string, chat: string, to: string, check: boolean, wish: MoveWish, asker: string): Promise<AnswerBody> {
     const p = this.#o.port;
-    const w: MoveWish = { ...wish, prov: p.providerOf(chat) ?? wish.prov };
+    const w: MoveWish = { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
     const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => ({ id, ok: false, reason: why === 'offline' || why === 'no-answer' ? 'chat-unreachable' : why });
     let fin = check ? null : await p.finalOf(chat);
     if (!check && !fin) return no(id, 'chat-checking');
