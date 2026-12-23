@@ -11,7 +11,6 @@
   "main/artifacts/cas-write.ts": {
     "acquireLock": 1,
     "sweepStaleTmp": 2,
-    "atomicWrite": 1,
     "readComparand": 1
   },
   "main/artifacts/folder-listing.ts": {
@@ -1164,9 +1163,6 @@
   },
   "renderer/components/DeliverablesCard.tsx": {
     "SentLinkTile": 1
-  },
-  "renderer/components/FolderSwitcher.tsx": {
-    "FolderSwitcher": 1
   },
   "renderer/components/HelpPopup.tsx": {
     "writeTipsArmed": 1
