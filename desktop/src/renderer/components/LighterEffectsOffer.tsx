@@ -8,7 +8,7 @@ import { useHoldGuide } from './guide/guide-hold';
 import { useScreenOpen } from '../shoot-mode';
 import { useTheme } from '../state/theme-context';
 
-const MESSAGE = 'This computer can’t speed up animations, so the app may feel slow. Reducing visual effects helps. You can change this any time in Settings.';
+const MESSAGE = 'GPU acceleration is unavailable, so your app may feel slow. You can enable reduced visual effects to keep things responsive. Change this any time in settings.';
 /** Survives relaunches, shared by every window. */
 export const LIGHTER_OFFER_OFF_KEY = 'youcoded-reduce-effects-offer-off';
 
