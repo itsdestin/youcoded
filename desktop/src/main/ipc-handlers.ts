@@ -1087,6 +1087,7 @@ export function registerIpcHandlers(
       // WHY the conversation record is fed from this one line, like native's: it is what makes the chat a Conversation Store row (Resume list,
       // search metadata, sync). The desktop id IS the record id (identity-mapped, like native), so no id lookup is needed.
       noteTranscriptEvent(sessionId, event, 'antigravity');
+      void runtime.usage?.noteSpent(event, { modelId: 'Antigravity', providerType: 'antigravity' });
       // Welcome back: a chat with a message in it comes back after "Resume on Next Launch". Its own id is the conversation id (identity-mapped).
       if (event.type === 'user-message') trackWelcomeBack(sessionId, sessionId, 'antigravity');
       // The "Conversation cleared" line comes from the computer's record on every screen, exactly as for the built-in assistant above.
