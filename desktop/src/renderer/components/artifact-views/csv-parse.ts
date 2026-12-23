@@ -19,7 +19,8 @@ export function detectDelimiter(text: string, ext?: string): string {
   return ',';
 }
 
-export function parseDelimited(text: string, delim: string): string[][] {
+/** `maxRows` stops reading there: the preview shows only its first rows, and a big file has many more. */
+export function parseDelimited(text: string, delim: string, maxRows = Infinity): string[][] {
   // Excel's "CSV UTF-8" starts with a byte-order mark, which would hide a first quoted header.
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
   const rows: string[][] = [];
@@ -29,7 +30,7 @@ export function parseDelimited(text: string, delim: string): string[][] {
   let i = 0;
   const pushField = () => { row.push(field); field = ''; };
   const pushRow = () => { pushField(); rows.push(row); row = []; };
-  while (i < text.length) {
+  while (i < text.length && rows.length < maxRows) {
     const ch = text[i];
     if (inQuotes) {
       if (ch === '"') {

@@ -173,15 +173,14 @@ describe('ChatView — the archive-boundary scan runs per appended entry, not pe
     expect(controller).not.toHaveBeenCalled();
     r.unmount();
   });
-  it('a source and mounted Markdown mismatch leaves the Find counter pending instead of a wrong count', () => {
-    // This suite's MarkdownContent mock shows literal syntax; the real renderer
-    // strips it. The adapter must notice that mismatch before reporting a hit.
+  it('a source and mounted Markdown mismatch is counted from the screen, never blanking Find', async () => {
+    // This suite's MarkdownContent mock shows literal syntax; the real renderer strips it. The source says no
+    // "**" is on screen, the screen says two: the screen is what the person is looking at.
     mocks.state = sessionState({ timeline: [{ kind: 'assistant-turn', turnId: 'a' }], assistantTurns: new Map([['a', textTurn('a', '**bold**')]]) });
     const view = render(<ChatView sessionId="s1" visible sessionActive />);
     fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
-    fireEvent.change(screen.getByLabelText('Find in chat'), { target: { value: 'bold' } });
-    const counter = view.container.querySelector('.find-row .tabular-nums');
-    expect(counter?.textContent).toBe('');
+    fireEvent.change(screen.getByLabelText('Find in chat'), { target: { value: '**' } });
+    await vi.waitFor(() => expect(view.container.querySelector('.find-row .tabular-nums')?.textContent).toBe('1/2'));
     view.unmount();
   });
 
