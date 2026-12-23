@@ -6,11 +6,12 @@ import { ClaudeQueueRuntime } from './claude-queue-runtime';
 import { randomUUID } from 'node:crypto';
 import { IPC } from '../shared/backend-contract';
 import { noteMilestone } from './analytics-service';
+import { activeMeshUi } from './mesh/active';
 import { meshMoveHold } from './ipc/watched';
 /** Shared desktop/headless wiring; root getter remains lazy until the first CLI preparation. */
 export function wireClaudeQueues(manager: SessionManager, records: SessionRecords, screens: SessionScreens, publish: Publish, root: () => string, keepAttachments?: (sessionId: string, paths: string[]) => void): ClaudeQueueRuntime | undefined {
  const bridge=manager.claudeBridgeForQueues?.(); if(!bridge)return undefined;
- return new ClaudeQueueRuntime({userDataRoot:root,keepAttachments,bridge,manager,inputSafe:id=>screens.queueInputSafe(id),muted:id=>meshMoveHold(id)==='',inputBlock:id=>screens.queueInputBlock(id),waitInputSafe:(id,deadline)=>screens.waitForQueueInputSafe(id,deadline),working:id=>records.facts(id)?.working===true,boxDraft:id=>screens.boxDraft(id),
+ return new ClaudeQueueRuntime({userDataRoot:root,keepAttachments,bridge,manager,inputSafe:id=>screens.queueInputSafe(id),muted:id=>meshMoveHold(id)==='',earlierIds:c=>activeMeshUi()?.earlierIds(c)??[],inputBlock:id=>screens.queueInputBlock(id),waitInputSafe:(id,deadline)=>screens.waitForQueueInputSafe(id,deadline),working:id=>records.facts(id)?.working===true,boxDraft:id=>screens.boxDraft(id),
   turnUserUuid:id=>records.facts(id)?.turnUserUuid,
   // WHY the two routes: with the stopped message's id the chat is told exactly as a confirmed direct Stop is; with none, the same interrupt marker a
   // transcript "[Request interrupted by user]" line produces ends the turn (the reducer needs no id for it).

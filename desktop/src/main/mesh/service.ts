@@ -706,7 +706,7 @@ export class MeshService {
     // WHY checked after every wait (review): a stop() that arrives while this restart is running must stay a stop; setting `#stopped = false` below would bring a stopped service back to life
     if (this.#halted) return;
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#side = null; this.#sharedProjects.clear(); this.#registering.clear(); this.#mover = null; this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#side = null; this.#sharedProjects.clear(); this.#registering.clear(); this.#mover?.stop(); this.#mover = null; this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
     this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear();
@@ -1573,7 +1573,7 @@ export class MeshService {
       if (seq === null) return;
       const chat = meshHost()?.chatIdForSession(sessionId); if (!chat) return;
       // WHY (live bug: the chat showed twice after it came back here): a session of this chat now runs HERE, so a watch tab this device still has of it (from when the chat ran elsewhere) is closed, once per session
-      if (!this.#adopted.has(`${sessionId}|${chat}`)) { this.#adopted.add(`${sessionId}|${chat}`); meshWatcher()?.closeWatchesOf?.(chat, sessionId); this.shownHere(chat, sessionId); }
+      if (!this.#adopted.has(`${sessionId}|${chat}`)) { this.#adopted.add(`${sessionId}|${chat}`); this.bg('close the watch tab of a chat that now runs here', this.adoptWatches(chat, sessionId)); }
       this.noteProvider(chat);
       for (const v of this.watchVersionsOf(chat)) this.#watching?.router.publish(v, seq, push);
     });
@@ -1661,7 +1661,10 @@ export class MeshService {
       const go = (): Promise<boolean> => this.startChatHere(chat, wish.talk ? { talkOnly: true, filesOn: this.deviceName(from) } : undefined).catch((e: unknown) => { thrown = e instanceof Error ? e.message : String(e); return false; });
       // WHY one second try and no more: what may pass by itself does; `ensureRunning` runs one start per chat at a time
       const ok = await go() || await go();
-      return ok ? { ok: true } : { ok: false, reason: 'cannot-start', detail: moveHost()?.startFailure?.(chat) ?? thrown ?? 'No session appeared on this device in time.' };
+      if (ok) { this.clearStartFailed(chat); return { ok: true }; }
+      const detail = this.#noStart.get(chat) ?? moveHost()?.startFailure?.(chat) ?? thrown ?? 'No session appeared on this device in time.';
+      await this.noteStartFailed(chat, detail, from);
+      return { ok: false, reason: 'cannot-start', detail };
     };
     const refusalOf = (e: unknown): MoveRefusal => { const m = e instanceof Error ? e.message : ''; return m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : m.startsWith('claude-missing') ? 'claude-missing' : m.startsWith('signed-out') ? 'signed-out' : 'error'; };
     return {
@@ -1671,6 +1674,7 @@ export class MeshService {
       replyRunning: (chat) => moveHost()?.replyRunning(chat) ?? false,
       messageWaiting: (chat) => moveHost()?.messageWaiting(chat) ?? false,
       providerOf: (chat) => moveHost()?.providerOf(chat) ?? null,
+      savedProvider: (chat) => this.#providers.get(chat),
       modeOf: (chat) => moveHost()?.modeOf?.(chat) ?? null,
       // WHY the feed is poked first (in finalTranscriptOf): whatever the program wrote to the chat's file must be in the store before the last line is named
       finalOf: (chat) => this.handOverCopy(chat),
@@ -1744,6 +1748,25 @@ export class MeshService {
       },
     };
   }
+  /** WHY not before the program is up: one that exits at once leaves no tab of its own, and the watch tab is where the failure is shown. */
+  private async adoptWatches(chat: string, sessionId: string): Promise<void> {
+    const settling = moveHost()?.settling?.(sessionId);
+    if (settling && (await settling) === false) { this.#adopted.delete(`${sessionId}|${chat}`); return; }
+    meshWatcher()?.closeWatchesOf?.(chat, sessionId); this.shownHere(chat, sessionId);
+  }
+  /** Chats this device was to start and could not, until a start works. WHY memory only: after a restart the chat simply starts when opened. */
+  readonly #startFailed = new Map<string, { detail: string; signedOut: boolean; from: string | null }>();
+  async noteStartFailed(chat: string, detail: string, from: string | null): Promise<void> {
+    const signedOut = (await moveHost()?.signInRefusal?.(kindOfChatId(chat))) === 'signed-out';
+    this.#startFailed.set(chat, { detail, signedOut, from: from === toHex(this.id.deviceId) ? null : from ?? this.#startFailed.get(chat)?.from ?? null });
+    this.o.onChatsChange?.();
+  }
+  clearStartFailed(chat: string): void { if (this.#startFailed.delete(chat)) this.o.onChatsChange?.(); }
+  async startFailedOf(chat: string): Promise<{ version: string; detail: string; signedOut: boolean; from: string | null } | null> {
+    if (moveHost()?.hasSession(chat)) { this.#startFailed.delete(chat); return null; }
+    const f = this.#startFailed.get(chat);
+    return f ? { ...f, version: (await this.hostChange.decision(chat)).main ?? '' } : null;
+  }
   /** Helpers' work and attachments, fetched before the program starts. It goes on without them after a while: the start must answer within the time the other device listens. */
   private async sideFilesBeforeStart(chat: string, from: string): Promise<void> {
     const stop = new AbortController(); const t = this.#clock.setTimeout(() => stop.abort(), SIDE_FILES_WAIT_MS);
@@ -1793,7 +1816,9 @@ export class MeshService {
     // WHY one start per chat at a time, and options never mixed (R5 review): the asked/restricted marks below belong to ONE start. A second call with the SAME options simply shares the running start's answer; one with DIFFERENT options
     // waits for it and then makes its own start (which finds the chat already running if the first one worked, and answers true then).
     // WHY: a chat being given away must not get a program again (a watcher's open would start one)
-    if ((this.#mover?.sendHeld(chat) ?? null) !== null) return Promise.resolve(false);
+    const to = this.#mover?.sendHeld(chat) ?? null;
+    this.#noStart.delete(chat);
+    if (to !== null) { this.#noStart.set(chat, `This chat is being moved to ${to}.`); return Promise.resolve(false); }
     const key = `${o?.talkOnly ? 1 : 0}${o?.restricted ? 1 : 0}`;
     const flying = this.#starting.get(chat);
     if (flying && flying.key === key) return flying.run;
@@ -1808,10 +1833,12 @@ export class MeshService {
     return flying ? flying.run.then(go, go) : go();
   }
   readonly #starting = new Map<string, { key: string; run: Promise<boolean> }>();
+  /** Why the last start here never reached the program, or gave up on it. */
+  readonly #noStart = new Map<string, string>();
   private startChatHereChecked(chat: string): Promise<boolean> {
     return this.startChatHereUnchecked(chat).catch((e) => {
       // WHY loud and not a guess: an unreadable provider record means this device cannot know which provider the chat ran on; the chat stays where it is and the log says why
-      if (e instanceof ChatProviderRecordDamaged) { this.o.log('chat-provider-record-damaged', {}); return false; }
+      if (e instanceof ChatProviderRecordDamaged) { this.o.log('chat-provider-record-damaged', {}); this.#noStart.set(chat, 'The record of which provider this chat uses on this device is damaged.'); return false; }
       throw e;
     });
   }
@@ -1903,6 +1930,7 @@ export class MeshService {
   private ensureSessionHere(chat: string): Promise<boolean> {
     return ensureRunning({
       app: () => moveHost(),
+      why: (c, reason) => { this.#noStart.set(c, reason); },
       factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: (await this.#modelChoices.get(c)) ?? row.model, provider: await this.#providers.get(c) } : null; },
       // WHY a chat this device handed away is not "mine" even while its own log copy still says so: the session would come back right after the hand-over
       stillMine: async (c) => { if (this.removedHere()) return true; if (await this.#newsPending(c)) return false; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
@@ -2689,6 +2717,8 @@ export class MeshService {
    * names the chat. An id with no alias is the chat's own.
    */
   chatKeyFor(kind: MeshChatKind, conversationId: string): string { const k = `${kind}:${conversationId}`; return this.#aliasOf.get(k) ?? k; }
+  /** Every conversation id `chat` has had on this device. */
+  localIdsOf(chat: string): string[] { const own = chat.slice(chat.indexOf(':') + 1); return [own, ...[...this.#aliasOf].filter(([, c]) => c === chat).map(([alias]) => alias.slice(alias.indexOf(':') + 1)).filter((id) => id !== own)]; }
   /** The ids of the older files this device placed for `chat` (the journals), not counting the one it is bound to now. */
   leftoverSessionsOf(chat: string): string[] { const now = this.placedSessionOf(chat); const out: string[] = []; for (const [alias, c] of this.#aliasOf) { const id = alias.slice(alias.indexOf(':') + 1); if (c === chat && id !== now) out.push(id); } return out; }
   /**

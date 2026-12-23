@@ -7,6 +7,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMe
 import { useChatState, useChatDispatch } from '../state/chat-context';
 import { shouldRenderAssistantTurn, canKeepGoing, type AssistantTurn } from '../state/chat-types';
 import QueuedMessagesStrip from './QueuedMessagesStrip';
+import { useUnsentQueued } from '../state/unsent-here';
 import { workbenchQueuePreview, workbenchModelLoading } from '../workbench-mode';
 import ToolCard from './ToolCard';
 import type { PromptCardButton } from './PromptCard';
@@ -680,7 +681,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const QUEUED_STRIP_GAP = 'var(--chat-float-gap, 0.375rem)'; // the shared stack gap — see :root in globals.css
   // Measure the real strip with review-only rows too, keeping the composer clearance.
   const queuePreview = workbenchQueuePreview();
-  const hasQueuedMessages = state.queuedMessages.length > 0 || (!!queuePreview && queuePreview !== 'idle-after');
+  const unsentHere = useUnsentQueued(sessionId);
+  const queued = unsentHere.length ? [...unsentHere, ...state.queuedMessages] : state.queuedMessages;
+  const hasQueuedMessages = queued.length > 0 || (!!queuePreview && queuePreview !== 'idle-after');
   useEffect(() => {
     const root = chatRootRef.current;
     if (!root) return;
@@ -1027,7 +1030,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               (published on chatRootRef, see the WHY there). */}
           <QueuedMessagesStrip
             ref={queuedStripRef}
-            queuedMessages={state.queuedMessages}
+            queuedMessages={queued}
             // WHY none of the three for Antigravity: its rows live on this screen only and agy has no queue to cancel, edit or jump (a steer is already
             // with the agent), so the strip stays a visual that says "waiting" until the recorded line takes the row away.
             onCancel={onCancelQueued && provider !== 'antigravity' ? (queueId) => onCancelQueued(sessionId, queueId) : undefined}

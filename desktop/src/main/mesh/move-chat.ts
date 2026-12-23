@@ -6,6 +6,7 @@
 //   owner  --yours->  B       "it is yours": B starts it and answers whether it runs
 //
 // Before the write a failure leaves the chat where it was; after it the chat is B's, running or not. No clock of one device is compared with another's, and no timer lets a message through.
+import { WOULD_NOT_END } from './move-bridge';
 import { asMap, asText, onlyKeys, type CborValue } from './crypto/cbor';
 import { MeshCryptoError, guard } from './crypto/errors';
 import type { LinkFrame } from './link';
@@ -31,6 +32,7 @@ const NUMBER_MS = 120_000;
 const START_ANSWER_MS = 75_000;
 /** The longest a device keeps asking about a request the other says it is still working on. */
 const WORKING_LIMIT_MS = 180_000;
+const END_AGAIN_MS = 3_000;
 const WORKING_STEP_MS = 1_000;
 const NONE = '-';
 
@@ -96,6 +98,8 @@ export interface MoveTargetPort {
   /** Is a message waiting to be sent, or sent and not yet proven to have arrived? */
   messageWaiting(chat: string): boolean;
   providerOf(chat: string): string | null;
+  /** The provider this device last ran the chat on, for a chat not open here. */
+  savedProvider?(chat: string): Promise<string | null>;
   modeOf(chat: string): string | null;
   /** This device's own final copy of the chat, after everything in the chat's file was copied into the store. Throws 'behind' when the store cannot catch up; null: none to name. */
   finalOf(chat: string): Promise<FinalCopy | null>;
@@ -152,10 +156,28 @@ export class ChatMover {
   constructor(o: MoverOptions) { this.#o = o; }
   private now(): number { return (this.#o.now ?? Date.now)(); }
   private newId(): string { return (this.#o.newId ?? (() => randomBytes(12).toString('hex')))(); }
+  #stopped = false;
+  stop(): void { this.#stopped = true; }
   private delay(ms: number): Promise<void> { return new Promise((r) => { this.#o.setTimeout(r, ms); }); }
 
   /** Is `chat` being moved away from here right now? null = no, otherwise the name to say ("Moving this chat to Desktop"). */
-  sendHeld(chat: string): string | null { return this.#leaving.get(chat) ?? null; }
+  sendHeld(chat: string): string | null { return this.#leaving.get(chat) ?? (this.#unended.has(chat) ? '' : null); }
+
+  /** Chats whose program is still running after being forced: they take no message until it has ended. */
+  readonly #unended = new Set<string>();
+  private async keepEnding(chat: string): Promise<void> {
+    if (this.#unended.has(chat)) return;
+    this.#unended.add(chat);
+    const p = this.#o.port;
+    try {
+      for (;;) {
+        await this.delay(END_AGAIN_MS);
+        if (this.#stopped) return;
+        try { await p.endSession(chat); break; } catch { /* benign: still running: asked again */ }
+      }
+    } finally { this.#unended.delete(chat); }
+    try { if ((await p.hostNow(chat)) === this.#o.self && !p.runsHere(chat)) await p.reopen(chat); } catch { this.#o.log?.('move-reopen-failed'); /* benign: the chat is still this device's and opens from the list */ }
+  }
 
   // ---------------------------------------------------------------- the asker
   /** Move `chat` to `target` (hex), or with `check` only ask whether it could. Each call is a fresh request; one call's own retries share one id. */
@@ -246,7 +268,7 @@ export class ChatMover {
   }
   private async giveHeld(id: string, chat: string, to: string, check: boolean, wish: MoveWish, asker: string): Promise<AnswerBody> {
     const p = this.#o.port;
-    const w: MoveWish = { ...wish, prov: p.providerOf(chat) ?? wish.prov };
+    const w: MoveWish = { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
     const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => ({ id, ok: false, reason: why === 'offline' || why === 'no-answer' ? 'chat-unreachable' : why });
     let fin = check ? null : await p.finalOf(chat);
     if (!check && !fin) return no(id, 'chat-checking');
@@ -258,7 +280,11 @@ export class ChatMover {
     const open = p.runsHere(chat);
     let ended: { windowId: number | null; sessionId?: string } = { windowId: null };
     // WHY nothing is given when the program will not end: it could still write, and two programs would then run the chat
-    if (open) { try { ended = await p.endSession(chat); } catch { this.#o.log?.('move-end-failed'); return no(id, 'error'); } }
+    // WHY asked twice: the second ask forces it. If it still runs, nothing is given and nothing reopened; keepEnding goes on.
+    if (open) {
+      const stop = async (): Promise<boolean> => { try { ended = await p.endSession(chat); return true; } catch (e) { this.#o.log?.('move-end-failed'); if (e instanceof Error && e.message === WOULD_NOT_END) return false; throw e; } };
+      try { if (!(await stop()) && !(await stop())) { void this.keepEnding(chat); return no(id, 'error'); } } catch { return no(id, 'error'); }
+    }
     let kept: MoveRefusal | 'offline' | 'no-answer' | null = null;
     try {
       // the file is read to its end, now that nothing writes it

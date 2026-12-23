@@ -49,6 +49,7 @@ const bridge: MeshBridge = {
   staleAnswer: async (d, r) => { calls.push(['staleAnswer', d, r]); return ok; },
   notices: async () => noticesNow,
   ackNotices: async (keys) => { calls.push(['ackNotices', keys]); noticesNow = noticesNow.filter((n) => !n.keys.every((k) => keys.includes(k))); return ok; },
+  unsent: async () => [],
   chats: async () => [], openChat: async () => ({ ok: false, reason: 'not-available' }), continueHere: async () => ({ ok: false, failure: { reason: 'error' } }), moveFacts: async () => ({ ok: false, failure: { reason: 'error' } }), moveChat: async () => ({ ok: false, failure: { reason: 'error' } }),
   onNoticesChanged: (cb) => { pushNotice = cb; return () => { pushNotice = null; }; },
 };

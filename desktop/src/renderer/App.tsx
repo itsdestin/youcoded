@@ -1817,14 +1817,28 @@ function AppInner() {
       }
       // a resume that did not start leaves the watched tab (and its box) as it was: nothing stays kept
       const unkeep = () => { if (kept) { switchStashRef.current.delete(chat); clearRecoveryDraft(`composer:switch:${chat}`); } };
-      void handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, undefined, undefined, d.provider).then((started) => {
+      const start = () => handleResumeSession(d.claudeSessionId!, d.projectSlug!, d.projectPath!, d.model, undefined, undefined, d.provider);
+      // WHY waited for: a program that exits at once takes its new tab with it, and the watched tab is where that is said
+      const exitedAtOnce = async () => {
+        const ack = await window.claude.mesh?.continueHere?.({ chatId: chat, startedSession: d.claudeSessionId! }).catch(() => undefined /* benign: not known = treated as up */);
+        return !!ack && !ack.ok && !!ack.failure.here;
+      };
+      void start().then(async (first) => {
+        let started = first;
         // WHY the tab is kept when the resume answered with it: the conversation already runs there, and closing it would close the only view of the chat
         const same = resumedTabRef.current.get(d.claudeSessionId!) === d.replaceSessionId;
-        if (started && d.replaceSessionId && !same) void window.claude.session.destroy(d.replaceSessionId); else unkeep();
+        let exited = false;
+        if (started && d.replaceSessionId && !same) {
+          exited = await exitedAtOnce();
+          // once more by itself: what may pass does; the first program has ended, so there are never two
+          if (exited) { started = await start(); exited = !started || await exitedAtOnce(); }
+        }
+        if (started && d.replaceSessionId && !same && !exited) void window.claude.session.destroy(d.replaceSessionId); else unkeep();
+        if (exited) { setSessionId(d.replaceSessionId!); carriedWords = null; }
         if (same) carriedWords = null;
         // WHY noted: if the program exits at once, the new tab goes and the carried words would go with it (mesh/confirm-started.ts puts them back)
         if (started && carriedWords) noteCarried(d.claudeSessionId!, carriedWords);
-        d.onResult?.(started);
+        d.onResult?.(started && !exited);
       }, () => { unkeep(); d.onResult?.(false); });
     };
     window.addEventListener('youcoded:resume-here', onResumeHere);

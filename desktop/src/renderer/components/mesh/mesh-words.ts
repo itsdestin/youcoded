@@ -445,7 +445,7 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'signed-out': return { message: 'That device is not signed in for this chat.' };
     // the Cloud providers card's own words
     case 'claude-missing': return { message: 'Claude Code is not installed' };
-    case 'cannot-start': return { message: 'That device cannot start this kind of chat by itself yet.' };
+    case 'cannot-start': return { message: `${deviceName ?? 'That device'} couldn’t start this chat.` };
     case 'device-offline': return { message: 'That device is not connected right now. Try again when it is on.' };
     case 'no-answer': return { message: 'That device did not answer.' };
     case 'project-missing': return { message: 'That device does not have this chat\'s project.' };

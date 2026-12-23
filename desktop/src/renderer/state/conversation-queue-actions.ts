@@ -3,7 +3,11 @@ import type { InputBarHandle } from '../components/InputBar';
 import type { ToastAction } from '../components/ui/Toast';
 import { createQueuedEditActions } from './queued-edit-actions';
 import { queueEditStorage } from './queue-transfer-storage';
-import { RESTORE_UNSENT_EVENT } from './submit-outgoing';
+import { RESTORE_UNSENT_EVENT, sendToClaudeCode, sendToNative } from './submit-outgoing';
+import { forgetUnsent, unsentRow, UNSENT_PREFIX } from './unsent-here';
+import { getWatchState } from './watch-state';
+import { noteNotSent } from './watch-not-sent';
+import type { SessionProvider } from '../../shared/types';
 import { nativeQueuedDraft } from '../components/native-send';
 import { raiseNotice } from './raise-notice';
 import { QUEUE_ACTION_UNSURE } from '../utils/notice-words';
@@ -26,8 +30,17 @@ export function createConversationQueueActions(o: Options) {
  // the chat the queued message belongs to, not whichever chat is open.
  const failure = (sid: string, e: unknown) => { console.warn('[queue-action] not confirmed:', e); raiseNotice(sid,'warn','queue-action-unconfirmed',QUEUE_ACTION_UNSURE); };
  // Antigravity never reaches here: its waiting rows have no Cancel / Edit / Send now.
+ // A message kept here for a chat that runs elsewhere (state/unsent-here.ts): it is in no queue of the running device.
+ const sendKept = async (sid: string,id: string) => {
+  const row=unsentRow(sid,id); if(!row)return;
+  if(getWatchState(sid)?.state!=='live'){noteNotSent(sid,'host-offline');return;}
+  const send={sessionId:sid,provider:o.provider(sid) as SessionProvider|undefined,ptyText:row.text,originalText:row.text,content:row.content,paths:row.attachments,dispatch:o.dispatch};
+  if(o.provider(sid)==='native'){if((await sendToNative(send)).status==='failed')return;}else sendToClaudeCode(send);
+  await forgetUnsent(sid,id);
+ };
  return {
   cancel: async (sid: string,id: string) => {
+   if(id.startsWith(UNSENT_PREFIX)){await forgetUnsent(sid,id);return;}
    if(o.provider(sid)==='native'){const ok=await window.claude.native.queueRemove(sid,id);o.dispatch({type:'QUEUED_MESSAGE_REMOVED',sessionId:sid,queueId:id});if(!ok)failure(sid,'native queueRemove: already sending');return;}
    try{const kind=o.session(sid)?.queuedMessages.find(q=>q.queueId===id)?.status==='uncertain'?'dismiss':'remove';const r=await action(sid,{kind,itemId:id});if(r.status!=='done')throw Error('message'in r?r.message:'Queue removal was not confirmed.');
     // A dismissed unconfirmed message goes back into this screen's empty message box.
@@ -36,6 +49,12 @@ export function createConversationQueueActions(o: Options) {
      if(!detail.restored&&r.restore.text.trim()){void navigator.clipboard?.writeText(r.restore.text).catch(()=>{});o.toast('Your message box wasn\'t empty, so the dismissed message was copied to the clipboard.');}}}catch(e){failure(sid,e);}
   },
   edit: async (sid: string,id: string,text: string) => {
+   if(id.startsWith(UNSENT_PREFIX)){
+    const row=unsentRow(sid,id); if(!row)return;
+    const detail:{sessionId:string;text:string;paths:string[];restored?:boolean}={sessionId:sid,text:row.text,paths:[...row.attachments]};window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT,{detail}));
+    if(detail.restored)await forgetUnsent(sid,id);else o.toast('Finish or clear your current draft first.');
+    return;
+   }
    if(o.provider(sid)==='native'){
     if(o.composer()?.hasDraft()){o.toast('Finish or clear your current draft first.');return;}
     // The strip's text has file paths joined in front: split them so files return as chips.
@@ -51,6 +70,7 @@ export function createConversationQueueActions(o: Options) {
    else o.toast(outcome==='draft-busy'||outcome==='draft-changed'?'Your draft changed. It was not overwritten.':'The queued message could not be edited.');
   },
   sendNow: async (sid: string,id: string) => {
+   if(id.startsWith(UNSENT_PREFIX)){await sendKept(sid,id);return;}
    if(o.provider(sid)==='native'){const ok=await window.claude.native.queueSendNow(sid,id).catch(()=>null);if(ok!==true)failure(sid,'native queueSendNow not confirmed');return;}
    try{const r=await action(sid,{kind:'send-now',itemId:id});if(r.status!=='done')throw Error('message'in r?r.message:'Send now was not confirmed.');}catch(e){failure(sid,e);}
   },

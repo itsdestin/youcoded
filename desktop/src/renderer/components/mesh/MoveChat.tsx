@@ -166,6 +166,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     shown: () => alive.current,
     onMoveFailed: (failure) => {
       if (alive.current) setStep({ kind: 'failed', failure, again: 'move' });
+      else if (failure.reason === 'cannot-start') reportFailure({ what: `start this chat on ${target.name}`, cause: failure.detail, where: 'MoveChat.followMove', show: 'toast' });
       else { const w = failureWords(failure); reportFailure({ what: 'move the chat (it stays where it was)', cause: 'message' in w ? w.message : undefined, where: 'MoveChat.followMove', show: 'toast' }); }
     },
     onOpenFailed: (chatId, shownStill) => {
@@ -272,8 +273,8 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
           <OneJobText><p>{MOVE_WAITS_LINE}</p></OneJobText>
         ) : step.kind === 'failed' ? (
           <>
-            <FailureNotice failure={step.failure} onRetry={retry} onReport={() => setReport(true)} />
-            <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Move chat to another device' }} />
+            <FailureNotice failure={step.failure} deviceName={toHere ? undefined : target.name} onRetry={retry} onReport={() => setReport(true)} />
+            <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Move chat to another device', ...(step.failure.reason === 'cannot-start' && typeof step.failure.detail === 'string' ? { error: step.failure.detail } : {}) }} />
           </>
         ) : pickModel ? (
           <OneJobText>

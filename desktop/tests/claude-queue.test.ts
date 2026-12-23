@@ -479,3 +479,34 @@ describe('host-owned Claude queue', () => {
     await expect(q.restore()).rejects.toThrow(/alias/); expect(() => q.snapshot(id)).toThrow(/restored/);
   });
 });
+
+describe('messages kept for a chat that runs elsewhere', () => {
+  it('a closed conversation lists them with their words and files, and forgets the one dropped', async () => {
+    const f = await fixture();
+    await enqueue(f.q, f.id, payload('one')); await enqueue(f.q, f.id, payload('two'));
+    expect(f.q.keptFor(alias), 'a chat running here lists them in its own strip').toEqual([]);
+    await f.q.holdAll(f.id); await f.q.close(f.id, 'live-one');
+    const kept = f.q.keptFor(alias);
+    expect(kept.map((i) => [i.originalText, i.attachments])).toEqual([[payload().originalText, payload().attachments], [payload().originalText, payload().attachments]]);
+    await f.q.dropKept(alias, kept[0].queueItemId);
+    expect(f.q.keptFor(alias).map((i) => i.queueItemId)).toEqual([kept[1].queueItemId]);
+  });
+  it('a chat that returns under a new conversation id shows the same list', async () => {
+    const f = await fixture();
+    await enqueue(f.q, f.id, payload('one')); await f.q.holdAll(f.id); await f.q.close(f.id, 'live-one');
+    const fresh = { provider: 'claude' as const, conversationId: 'placed-again' };
+    await f.q.adopt(fresh, [alias]);
+    const id = await f.q.bind(fresh, 'live-two');
+    expect(f.q.snapshot(id).items.map((i) => [i.originalText, i.held])).toEqual([[payload().originalText, true]]);
+  });
+  it('kept under two earlier ids, both lists arrive, none twice', async () => {
+    const f = await fixture();
+    const other = { provider: 'claude' as const, conversationId: 'placed-once' };
+    await enqueue(f.q, f.id, payload('one')); await f.q.holdAll(f.id); await f.q.close(f.id, 'live-one');
+    const second = await f.q.bind(other, 'live-two'); await enqueue(f.q, second, payload('two')); await f.q.holdAll(second); await f.q.close(second, 'live-two');
+    const fresh = { provider: 'claude' as const, conversationId: 'placed-again' };
+    await f.q.adopt(fresh, [alias, other]); await f.q.adopt(fresh, [alias, other]);
+    const id = await f.q.bind(fresh, 'live-three');
+    expect(f.q.snapshot(id).items.map((i) => i.sendId).sort()).toEqual(['one', 'two']);
+  });
+});

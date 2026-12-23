@@ -12,6 +12,10 @@ describe('showing a moved chat again on the device that runs it now', () => {
     expect(await openWatchRetrying(async () => (++asks < 21 ? { ok: false as const, reason: 'copy-not-here-yet' } : { ok: true as const }), async () => undefined)).toBe(true);
     expect(asks).toBe(21);
   });
+  it('waits while the new device has not read the hand-over yet (it answers not-hosted)', async () => {
+    let asks = 0;
+    expect(await openWatchRetrying(async () => (++asks < 6 ? { ok: false as const, reason: 'not-hosted' } : { ok: true as const }), async () => undefined)).toBe(true);
+  });
   it('stops at once for a reason waiting cannot change', async () => {
     let asks = 0;
     expect(await openWatchRetrying(async () => { asks++; return { ok: false as const, reason: 'update-needed' }; }, async () => undefined)).toBe(false);

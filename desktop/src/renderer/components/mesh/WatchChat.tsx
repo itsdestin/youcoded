@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Button, Menu, MenuRadioItem, StatusStrip } from '../ui';
 import { useWatchState, type WatchState } from '../../state/watch-state';
-import { useChatStuck } from '../../state/chat-stuck';
+import { dropEngineStuck, setChatStuck, useChatStuck } from '../../state/chat-stuck';
 import { StuckStrip } from './StuckStrip';
 import { isGone, subscribeEnded } from '../../state/chat-draft';
 import { useNotSent, clearNotSent } from '../../state/watch-not-sent';
@@ -109,10 +109,31 @@ function useDelayed(on: boolean, ms: number): boolean {
 }
 
 
+/** A watched copy left in place because this device's program did not start: the Mesh's record of why drives the strip. */
+function useStartFailed(sessionId: string | null, version: string | undefined): void {
+  useEffect(() => {
+    const b = bridge();
+    if (!b?.chats || !sessionId || !version) return undefined;
+    let live = true;
+    const ask = (): void => { void b.chats().then((facts) => {
+      if (!live) return;
+      const f = facts.find((c) => c.startFailed?.version === version);
+      const s = f?.startFailed;
+      if (!f || !s) { dropEngineStuck(sessionId); return; }
+      const known = { chatId: f.chatId, from: s.from, engine: true as const };
+      setChatStuck(sessionId, s.signedOut ? { kind: 'signed-out', ...known } : { kind: 'failed', detail: s.detail, ...known });
+    }, () => undefined /* benign: asked again at the next change */); };
+    ask();
+    const off = b.onNoticesChanged?.(ask);
+    return () => { live = false; off?.(); };
+  }, [sessionId, version]);
+}
+
 /** The band above the message box for a watched chat. Draws nothing when everything is normal (live, or not a watched chat). */
 export function WatchStrip({ sessionId }: { sessionId: string | null }) {
   const watch = useWatchState(sessionId);
   const stuck = useChatStuck(sessionId);
+  useStartFailed(sessionId, watch?.version);
   // a chat that moved here and cannot run speaks first: it is this device's own chat now
   if (stuck && sessionId) return <StuckStrip sessionId={sessionId} stuck={stuck} />;
   // WHY split: a chat this device runs itself must cost nothing here, so the part that asks for the device list only exists for a watched chat.

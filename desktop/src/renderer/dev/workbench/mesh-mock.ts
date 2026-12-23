@@ -171,7 +171,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
   // `?stuck=` = a chat that moved here and cannot run yet (the strips above the message box; the engine does not send these yet)
   const stuck = new URLSearchParams(search).get('stuck');
   const from = { id: 'laptop', name: new URLSearchParams(search).get('phone') === '1' ? 'Desktop' : 'Laptop' };
-  setChatStuck('site-1', stuck === 'signin' ? { kind: 'signed-out', from } : stuck === 'downloading' ? { kind: 'downloading' } : stuck === 'failed' ? { kind: 'failed', from, detail: 'Claude Code exited with code 1.' } : null);
+  setChatStuck('site-1', stuck === 'signin' ? { kind: 'signed-out', chatId: 'claude-code:site-1', from } : stuck === 'downloading' ? { kind: 'downloading' } : stuck === 'failed' ? { kind: 'failed', chatId: 'claude-code:site-1', from, detail: 'Claude Code exited with code 1.' } : null);
   const flow = !!variant && variant.startsWith('flow');
   const shVariant = !!variant && variant.startsWith('sh-');
   let s = meshVariant(flow ? 'list' : variant);
@@ -189,6 +189,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
     projectFiles: async (req: { folder: string }) => ({ ok: true as const, root: req.folder, files: bigNow ? [bigNow] : [] }),
     // WHY a fixed picture for `get`: a screen that opens the file must still show the arrow
     getProjectFile: async () => { if (bigNow && big !== 'get') bigNow = bigRow('downloading', bigNow.done); return { ok: !!bigNow }; },
+    unsent: async () => [],
     stopProjectFile: async () => { if (bigNow) bigNow = bigRow('not-here', bigNow.done); return { ok: !!bigNow }; },
     addOpen: async () => {
       if (flow) {

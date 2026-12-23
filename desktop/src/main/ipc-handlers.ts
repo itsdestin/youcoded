@@ -57,7 +57,7 @@ import { lastChatMode, resolveResumeMode, sharesWithDevices, carriesMode } from 
 import { previewResumeSkip, resumeModeSources } from './resume-mode-sources';
 import { isClaudeMode, isNativeMode } from './mesh/carried-mode';
 import { claudeModels, nativeModels, antigravityModels } from './host-models';
-import { bindMoveHost } from './mesh/move-bridge';
+import { bindMoveHost, WOULD_NOT_END } from './mesh/move-bridge';
 import { bindSkillsDeps } from './ipc/skills';
 import { bindSyncSpacesDeps } from './ipc/sync-spaces';
 import { createPeerTitleCache, loadPeerTitles } from './peer-sessions';
@@ -1639,7 +1639,7 @@ export function registerIpcHandlers(
       handingOver.set(sid, chat ?? '');
       try {
         const info = sessionManager.getSession(sid);
-        if (info?.provider === 'claude' && info.status !== 'destroyed' && (await sessionManager.stopSessionForHandoff(sid)).status !== 'stopped') throw new Error('the session would not end');
+        if (info?.provider === 'claude' && info.status !== 'destroyed' && (await sessionManager.stopSessionForHandoff(sid)).status !== 'stopped') throw new Error(WOULD_NOT_END);
         return await destroySession(sid);
       } finally { setTimeout(() => handingOver.delete(sid), 5000).unref?.(); }
     },
@@ -1649,6 +1649,17 @@ export function registerIpcHandlers(
     createSession: (opts) => createSession(null, opts),
     cameUp: (conversationId) => firstStarts.outcome(conversationId),
     startWhy: (conversationId) => firstStarts.why(conversationId),
+    settling: (sessionId) => firstStarts.pending(sessionId),
+    unsent: async (rt, ids) => byKind(rt, {
+      'claude-code': async () => (await claudeQueues?.unsent(ids)) ?? [],
+      native: async () => (await Promise.all(ids.map(async (id) => (await runtime?.nativeHost.unsentOf(id)) ?? []))).flat().map((q) => ({ id: q.id, content: q.text, text: q.text, attachments: [...q.attachments], timestamp: q.at ?? 0 })),
+      antigravity: async () => [],
+    })(),
+    dropUnsent: async (rt, ids, id) => byKind(rt, {
+      'claude-code': async () => { await claudeQueues?.dropUnsent(ids, id); },
+      native: async () => { for (const s of ids) await runtime?.nativeHost.dropUnsent(s, id); },
+      antigravity: async () => {},
+    })(),
     // WHY under the app's own data folder, one folder per chat: a talk-only chat needs a real folder to run in that holds nothing of the person's (never $HOME). The name is a hash, never chat words.
     talkOnlyDir: talkOnlyScratchDir,
     // WHY a fresh read, never the 60 s memory (see signInForTakeover): the answer decides whether a chat may be taken over

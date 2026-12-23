@@ -14,6 +14,8 @@ import { isStoppedRefusal, chatIsIdle } from './claude-stopped-refusal';
 
 interface Options {
  userDataRoot(): string;
+ /** The other conversation ids this chat has run under on this device (it was placed under a fresh one). */
+ earlierIds?(conversationId: string): string[];
  bridge: ClaudeControlBridge;
  manager: Pick<SessionManager, 'getSession' | 'sendInput' | 'queueWorkerCommand'>;
  inputSafe(sessionId: string): boolean;
@@ -137,6 +139,8 @@ export class ClaudeQueueRuntime {
   const { queue, transport } = await this.get();
   const alias = { provider: 'claude' as const, conversationId };
   // A live mark no running chat of ours holds is left over (a chat that did not close cleanly, a restarted helper): let it go.
+  const earlier = this.options.earlierIds?.(conversationId) ?? [];
+  if (earlier.length) await queue.adopt(alias, earlier.map(c => ({ provider: 'claude' as const, conversationId: c })));
   await queue.releaseStaleLive(alias, incarnation => this.releasing.has(incarnation) || [...this.bindings.values()].some(o => o !== b && !!o.queueId && o.incarnation === incarnation));
   const queueId = await queue.bind(alias, b.incarnation);
   // The chat ended while it was being linked (forget() saw no link to close): close this one instead of leaving it live.
@@ -461,6 +465,16 @@ export class ClaudeQueueRuntime {
   });
  }
  /** Mark this session's waiting messages "not sent". Nothing to do without a queue. */
+ /** Kept messages of conversations that run nowhere on this device. */
+ async unsent(conversationIds: string[]): Promise<{ id: string; content: string; text: string; attachments: string[]; timestamp: number; uncertain?: true }[]> {
+  const { queue } = await this.get();
+  return conversationIds.flatMap(conversationId => queue.keptFor({ provider: 'claude', conversationId }))
+   .map(i => ({ id: i.queueItemId, content: i.displayContent, text: i.originalText, attachments: [...i.attachments], timestamp: i.timestamp, ...(i.status === 'waiting' ? {} : { uncertain: true as const }) }));
+ }
+ async dropUnsent(conversationIds: string[], itemId: string): Promise<void> {
+  const { queue } = await this.get();
+  for (const conversationId of conversationIds) await queue.dropKept({ provider: 'claude', conversationId }, itemId);
+ }
  async hold(id: string): Promise<void> {
   const b = this.bindings.get(id); if (!b?.queueId || !this.service) return;
   await (await this.service).queue.holdAll(b.queueId);

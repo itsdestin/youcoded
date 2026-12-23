@@ -6,7 +6,8 @@ const GONE_TRIES = 5;
 /** WHY these are waited for without using up the tries (two-computer try F: the new device's first fill came more than 5 s late on a loaded machine, "host-offline", and the old tab was left for good): the hand-over has just
  *  happened, so the other device exists and will answer; only the link is slow or down. The caller spaces these out and stops the loop when nobody wants the tab any more. */
 const UNREACHABLE = new Set(['host-offline', 'connecting', 'device-offline']);
-/** Asks `open` up to `tries` times. true when it opened. A reason that waiting cannot change ends it at once (false); `runs-here`, `no-such-chat`, `not-available` and `copy-not-here-yet` are waited for. */
+// `not-hosted` is waited for too: the hand-over is written here before the new device has read it (two real computers: the old window stayed a dead tab).
+/** Asks `open` up to `tries` times. true when it opened. A reason that waiting cannot change ends it at once (false); `runs-here`, `no-such-chat`, `not-available`, `copy-not-here-yet` and `not-hosted` are waited for. */
 export async function openWatchRetrying(open: () => Promise<{ ok: true; sessionId?: string } | { ok: false; reason: string } | undefined>, wait: (reason?: string) => Promise<void>, tries = OPEN_WATCH_TRIES, finished: () => boolean = () => false, /** told the new tab's id once it opened (so the window can carry the old tab's typed text there) */ opened?: (sessionId: string) => void, /** told each time a refused open is about to be asked again (reason, attempt number): the rig and a person reading the log can see retries happen */ retrying?: (reason: string, attempt: number) => void): Promise<boolean> {
   let goneTries = 0;
   for (let i = 0, asked = 0; i < tries;) {
@@ -19,7 +20,7 @@ export async function openWatchRetrying(open: () => Promise<{ ok: true; sessionI
     // session yet, so it answers "the host does not have this chat" for a moment. That is the same kind of late arrival as the copy above. It is bounded (GONE_TRIES) because a chat that really was closed there is gone for good.
     const unreachable = !!r && UNREACHABLE.has(r.reason);
     if (r && r.reason === 'gone') { if (++goneTries >= GONE_TRIES) return false; }
-    else if (r && !unreachable && r.reason !== 'runs-here' && r.reason !== 'no-such-chat' && r.reason !== 'not-available' && r.reason !== 'copy-not-here-yet') return false;
+    else if (r && !unreachable && r.reason !== 'runs-here' && r.reason !== 'no-such-chat' && r.reason !== 'not-available' && r.reason !== 'copy-not-here-yet' && r.reason !== 'not-hosted') return false;
     retrying?.(r?.reason ?? 'no-answer', ++asked);
     if (!unreachable) i++;
     await wait(r?.reason);

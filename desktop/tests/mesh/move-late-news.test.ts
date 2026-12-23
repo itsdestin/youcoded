@@ -59,10 +59,10 @@ async function world(names: string[] = ['A', 'B']) {
   /** The devices that have a live session of the chat. */
   const running = new Set<string>(['A']);
   /** Devices whose program will not start ('false' = says no, 'throw' = fails), and every session the app was told to end. */
-  const broken = new Map<string, 'false' | 'throw'>(); const ended: string[] = []; const refusing = new Set<string>();
+  const broken = new Map<string, 'false' | 'throw'>(); const ended: string[] = []; const refusing = new Set<string>(); const asked: unknown[] = [];
   const here = (): string => { const d = who.getStore(); if (!d) throw new Error('a call to the app with no device'); return d; };
   bindMoveHost({
-    hasSession: () => running.has(here()), replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, canStart: async () => (refusing.has(here()) ? 'project-missing' : null),
+    hasSession: () => running.has(here()), replyRunning: () => false, messageWaiting: () => false, providerOf: (c: string) => (c.startsWith('native:') && here() === 'A' ? 'pretend' : null), canStart: async (a: unknown) => { asked.push(a); return refusing.has(here()) ? 'project-missing' : null; },
     endSession: async () => { running.delete(here()); ended.push(here()); return { windowId: 1 }; },
     startSession: async () => { const how = broken.get(here()); if (how === 'throw') throw new Error('the program did not start'); if (how) return false; running.add(here()); return true; },
   });
@@ -105,7 +105,7 @@ async function world(names: string[] = ['A', 'B']) {
   };
   /** The main copy of the chat as `on` shows it. */
   const mainText = async (on: string): Promise<string> => { const r = (await all[on].svc.chats()).find((x) => x.chatId === CHAT)!; const v = r.versions.find((x) => x.version === r.mainVersion)!; return Buffer.concat(await all[on].svc.chatLines(v.version, 0, v.lines)).toString('utf8'); };
-  return { all, refusing, more, mainText, running, broken, ended, start, finish, move, hostsOn, deaf, continueHere };
+  return { asked, all, refusing, more, mainText, running, broken, ended, start, finish, move, hostsOn, deaf, continueHere };
 }
 
 describe('a device that has not heard the chat left the one it knows', () => {
@@ -124,14 +124,17 @@ describe('a device that has not heard the chat left the one it knows', () => {
 
 describe('the chat does not start on the device it moved to', () => {
   it.each(['false', 'throw'] as const)('the program %s: the move says it could not start with the cause, the chat stays there, nothing runs twice, and the same move works on a later try', async (how) => {
-    const { move, broken, running, hostsOn } = await world();
+    const { all, move, broken, running, hostsOn } = await world();
     broken.set('B', how);
     expect(await move('A', 'B')).toMatchObject({ ok: false, reason: 'cannot-start' });
     expect(await hostsOn('B')).toBe('B');
     expect([...running], 'nothing moves back by itself').toEqual([]);
+    const facts = async () => who.run('B', () => new MeshDevicesUi(all.B.svc).chatFacts());
+    expect((await facts())?.[0].startFailed, 'the screen on B can say why and where to send it back').toMatchObject({ detail: how === 'throw' ? 'the program did not start' : expect.any(String), from: { id: all.A.svc.status().deviceId } });
     broken.clear();
     expect(await move('B', 'B')).toMatchObject({ ok: true });
     expect([...running]).toEqual(['B']);
+    expect((await facts())?.[0].startFailed).toBeUndefined();
   }, 300_000);
 });
 
@@ -163,5 +166,23 @@ describe('an ordinary move is not slowed by the news checks', () => {
     process.stderr.write(`ORDINARY-MOVE virtual ms ${took.join(' ')}\n`);
     // the move asks for the chat's files before it starts: measured 5 to 8 s of this clock, which also pays for real disk work
     for (const ms of took) expect(ms).toBeLessThan(12_000);
+  }, 300_000);
+});
+
+describe('an assistant chat', () => {
+  it('is moved with the model its own file names and the provider it runs on here', async () => {
+    const { all, asked } = await world();
+    const dir = path.join(all.A.nativeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    const line = (o: object): string => `${JSON.stringify(o)}\n`;
+    fs.writeFileSync(path.join(dir, 'n1.jsonl'), line({ v: 1, sessionId: 'n1', cwd: os.tmpdir(), binding: { providerId: 'pretend', modelId: 'pretend-1' } })
+      + line({ type: 'user-message', sessionId: 'n1', data: { text: 'hi' } }) + line({ type: 'turn-complete', sessionId: 'n1', data: { model: 'pretend-2' } }));
+    await who.run('A', () => all.A.svc.chatFeedPoke());
+    await W.until(async () => (await all.B.svc.chats()).some((r) => r.chatId === 'native:n1' && r.lines === 3 && r.model === 'pretend-2'), 'B knows the model', 30_000);
+    await W.inSync(60_000);
+    const m = { done: false, result: null as unknown };
+    void who.run('A', () => all.A.svc.moveChatTo(all.B.svc.status().deviceId, 'native:n1')).then((r) => { m.result = r; m.done = true; });
+    await W.until(() => m.done, 'the move answers', 600_000, 250);
+    expect(m.result).toEqual({ ok: true });
+    expect(asked).toContainEqual(expect.objectContaining({ chat: 'native:n1', model: 'pretend-2', provider: 'pretend' }));
   }, 300_000);
 });

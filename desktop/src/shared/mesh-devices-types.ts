@@ -219,9 +219,15 @@ export interface MeshSecondVersion { version: string; deviceName?: string; updat
  * `bytesTotal` is null when it cannot be told yet; otherwise it is the held bytes scaled by the lines the other device says it has (the other device
  * reports lines, never bytes, so this one number is an estimate: the bar itself is exact by lines).
  */
+/** A message typed on this device for a chat that left it before the message went. */
+export interface MeshUnsentRow { id: string; /** what the row shows */ content: string; /** what would be sent */ text: string; attachments: string[]; timestamp: number; uncertain?: true }
+export interface MeshUnsentRequest { version: string; /** forget this one */ drop?: string }
+
 export interface MeshChatFact {
   /** The chat also has a second, outdated copy (continued differently on another device). `version` says which copy to read. NOT SENT by the engine yet. */
   secondVersions?: MeshSecondVersion[];
+  /** This device was to run the chat and its program did not start. `version` names the copy a watch tab of it shows; `from` can take it back. */
+  startFailed?: { version: string; detail: string; signedOut?: true; from?: { id: string; name: string } };
   /** `claude-code:<id>`, `native:<id>` or `antigravity:<id>`. */
   chatId: string;
   /** The id the app lists the chat under (the part after the colon). */
@@ -387,6 +393,7 @@ export interface MeshChannelTypes {
   'mesh:chats': { request: void; response: MeshChatFact[] };
   'mesh:open-chat': { request: { chatId: string }; response: MeshOpenChatResult };
   'mesh:continue-here': { request: MeshContinueRequest; response: MeshContinueResult };
+  'mesh:unsent': { request: MeshUnsentRequest; response: MeshUnsentRow[] };
   'mesh:move-facts': { request: MeshMoveRequest; response: MeshMoveFactsResult };
   'mesh:move-chat': { request: MeshMoveRequest; response: MeshMoveResult };
   'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };
@@ -446,6 +453,7 @@ export interface MeshBridge {
   openChat(chatId: string): Promise<MeshOpenChatResult>;
   /** "Continue here": make this device the chat's device and say which id to resume it under. The caller names the chat by `chatId` (the Resume list) or by the `version` it is watching (the chat view's strip). */
   continueHere(req: MeshContinueRequest): Promise<MeshContinueResult>;
+  unsent(req: MeshUnsentRequest): Promise<MeshUnsentRow[]>;
   /** What is true about moving a chat to another device that is on (the confirmation popup lists exactly these). */
   moveFacts(req: MeshMoveRequest): Promise<MeshMoveFactsResult>;
   /** Ask another device that is on to take the chat over. The caller then ends its own copy and opens the chat there. */
