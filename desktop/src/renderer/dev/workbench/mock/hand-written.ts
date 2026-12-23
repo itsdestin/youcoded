@@ -121,6 +121,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'integrations.list', 'integrations.status', 'integrations.install', 'integrations.connect', 'integrations.uninstall',
   // The workbench's own seeding (mock-only.ts lists it): no real bridge has it.
   'on.seedChat',
+  'usage.history', 'usage.accounts',
   // The status-bar scenarios need status:data and modes.get for the usage, cost and fast-mode chips.
   'on.statusData', 'modes.get', 'modes.set',
   // ?remote= / ?lease= switches.

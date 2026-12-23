@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { validateDownloadUrl, deriveDownloadFilename, createUpdateInstaller, cleanupStaleDownloads, findCachedDownload, makeLaunchInstaller, isAllowedUpdateHost } from '../src/main/update-installer';
+import { validateDownloadUrl, deriveDownloadFilename, createUpdateInstaller, cleanupStaleDownloads, findCachedDownload, makeLaunchInstaller, isAllowedUpdateHost, ROOT_INSTALL_SCRIPT } from '../src/main/update-installer';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -582,9 +582,11 @@ describe('launchInstaller', () => {
         appRelaunch: () => {},
         fallbackDownloadUrl: () => 'https://github.com/releases',
         exists: () => true, // pkexec present
+        findAdminProgram: async (paths: readonly string[]) => paths[0],
         ...over,
       });
     }
+    const SHA = 'a'.repeat(64);
 
     for (const pkg of PACKAGES) {
       it(`installs ${path.extname(pkg.file)} through pkexec, then relaunches`, async () => {
@@ -596,14 +598,46 @@ describe('launchInstaller', () => {
           spawn: (cmd: string, args: string[]) => { calls.push({ cmd, args }); return fakeChild({ exitCode: 0 }); },
           appRelaunch: () => { relaunched += 1; },
         });
-        const r = await launch({ jobId: 'j', filePath });
+        const r = await launch({ jobId: 'j', filePath, sha256: SHA });
         expect(r).toEqual({ success: true, quitPending: true });
         expect(calls).toHaveLength(1);
         expect(calls[0].cmd).toBe('/usr/bin/pkexec');
-        expect(calls[0].args).toEqual([...pkg.argv, filePath]);
+        // The administrator's side copies and re-checks the file, then runs the package manager by full path.
+        expect(calls[0].args).toEqual(['/usr/bin/sh', '-c', ROOT_INSTALL_SCRIPT, 'sh', '/var/tmp', filePath, SHA,
+          `/usr/bin/${pkg.argv[0]}`, ...pkg.argv.slice(1)]);
         expect(relaunched).toBe(1);
       });
+
+      it(`never runs a ${pkg.argv[0]} that is not the administrator's own`, async () => {
+        const filePath = path.join(tmpDir, pkg.file).split(path.sep).join('/');
+        fs.writeFileSync(filePath, 'x');
+        const spawned: string[] = [];
+        const asked: string[][] = [];
+        const launch = linuxLaunch({
+          findAdminProgram: async (paths: readonly string[]) => { asked.push([...paths]); return paths[0].endsWith('/sh') ? paths[0] : null; },
+          spawn: (cmd: string) => { spawned.push(cmd); return fakeChild({ exitCode: 0 }); },
+        });
+        const r = await launch({ jobId: 'j', filePath, sha256: SHA });
+        expect(r).toMatchObject({ success: true, fallback: 'manual', command: expect.stringMatching(pkg.manual) });
+        expect(spawned).toEqual([]);
+        expect(asked.flat().every((p) => p.startsWith('/'))).toBe(true);
+      });
     }
+
+    it('installs nothing when the file has no checked fingerprint', async () => {
+      const filePath = path.join(tmpDir, 'youcoded-1.3.0.pacman');
+      fs.writeFileSync(filePath, 'x');
+      const spawn = vi.fn();
+      expect(await linuxLaunch({ spawn })({ jobId: 'j', filePath })).toEqual({ success: false, error: 'verify-failed' });
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it('a file that changed after it was checked reads as a failed check, with no command to install it anyway', async () => {
+      const filePath = path.join(tmpDir, 'youcoded-1.3.0.pacman');
+      fs.writeFileSync(filePath, 'x');
+      const r = await linuxLaunch({ spawn: () => fakeChild({ exitCode: 65 }) })({ jobId: 'j', filePath, sha256: SHA });
+      expect(r).toEqual({ success: false, error: 'verify-failed' });
+    });
 
     it('never downloads to the AppImage self-replace path', async () => {
       // A pacman install must not take the AppImage branch.
@@ -611,7 +645,7 @@ describe('launchInstaller', () => {
       fs.writeFileSync(filePath, 'x');
       const opened: string[] = [];
       const launch = linuxLaunch({ shellOpenExternal: async (u: string) => { opened.push(u); } });
-      const r = await launch({ jobId: 'j', filePath });
+      const r = await launch({ jobId: 'j', filePath, sha256: SHA });
       expect(r).toMatchObject({ success: true, quitPending: true });
       expect(opened).toEqual([]);
     });
@@ -627,7 +661,7 @@ describe('launchInstaller', () => {
         exists: () => false,
         spawn: (cmd: string) => { spawned.push(cmd); return fakeChild({ exitCode: 0 }); },
       });
-      const r = await launch({ jobId: 'j', filePath });
+      const r = await launch({ jobId: 'j', filePath, sha256: SHA });
       expect(r).toEqual({
         success: true, quitPending: false, fallback: 'manual',
         command: `sudo pacman -U ${filePath}`, filePath,
@@ -644,7 +678,7 @@ describe('launchInstaller', () => {
         spawn: () => fakeChild({ exitCode: 126 }), // pkexec: dismissed / not authorised
         appRelaunch: () => { relaunched += 1; },
       });
-      const r = await launch({ jobId: 'j', filePath });
+      const r = await launch({ jobId: 'j', filePath, sha256: SHA });
       expect(r).toMatchObject({ success: false, error: 'install-cancelled' });
       expect((r as any).command).toMatch(/^sudo pacman -U /);
       expect(relaunched).toBe(0);
@@ -658,7 +692,7 @@ describe('launchInstaller', () => {
         spawn: () => fakeChild({ exitCode: 1 }),
         appRelaunch: () => { relaunched += 1; },
       });
-      const r = await launch({ jobId: 'j', filePath });
+      const r = await launch({ jobId: 'j', filePath, sha256: SHA });
       expect(r).toMatchObject({ success: false, error: 'install-failed' });
       expect((r as any).command).toMatch(/^sudo apt-get install -y /);
       expect(relaunched).toBe(0);
@@ -679,12 +713,13 @@ describe('launchInstaller', () => {
         const late = vi.fn();
         const spawn = vi.fn((_cmd: string, _args: string[], _opts: unknown) => child);
         const launch = linuxLaunch({ spawn, onInstallProgress: progress, appRelaunch: relaunch, onLateInstallResult: late });
-        return { child, progress, relaunch, late, spawn, launch, input: { jobId: 'job', filePath } };
+        return { child, progress, relaunch, late, spawn, launch, input: { jobId: 'job', filePath, sha256: SHA } };
       }
 
       it('announces authorizing before spawn, then only real output advances to installing', async () => {
         const c = controlledLaunch();
         const pending = c.launch(c.input);
+        await vi.advanceTimersByTimeAsync(0);
         expect(c.progress.mock.calls[0]?.[0]).toEqual({ jobId: 'job', phase: 'authorizing', output: '' });
         expect(c.progress.mock.invocationCallOrder[0]).toBeLessThan(c.spawn.mock.invocationCallOrder[0]);
         expect(c.spawn.mock.calls[0]?.[2]).toEqual({ stdio: ['ignore', 'pipe', 'pipe'] });
@@ -705,6 +740,7 @@ describe('launchInstaller', () => {
       it('coalesces bursts into a bounded sanitized tail and flushes final diagnostics', async () => {
         const c = controlledLaunch();
         const pending = c.launch(c.input);
+        await vi.advanceTimersByTimeAsync(0); // the launcher first looks up the administrator's programs
         c.child.stdout.emit('data', Buffer.from('\u001b['));
         c.child.stdout.emit('data', Buffer.from('31m' + 'x'.repeat(20000)));
         for (let i = 0; i < 1000; i++) c.child.stderr.emit('data', Buffer.from('é'));
@@ -727,6 +763,7 @@ describe('launchInstaller', () => {
       it('refuses simultaneous jobs and keeps timeout outcome unknown until late success', async () => {
         const c = controlledLaunch();
         const pending = c.launch(c.input);
+        await vi.advanceTimersByTimeAsync(0); // the launcher first looks up the administrator's programs
         expect(await c.launch({ ...c.input, jobId: 'different' })).toMatchObject({ success: false, error: 'busy' });
         await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
         expect(await pending).toMatchObject({ success: false, error: 'install-timeout' });
@@ -745,6 +782,7 @@ describe('launchInstaller', () => {
       it('drains output after exit and keeps ownership until close', async () => {
         const c = controlledLaunch();
         const pending = c.launch(c.input);
+        await vi.advanceTimersByTimeAsync(0); // the launcher first looks up the administrator's programs
         c.child.emit('exit', 1);
         expect(await c.launch(c.input)).toMatchObject({ error: 'busy' });
         c.child.stderr.emit('data', Buffer.from('last diagnostic'));
@@ -756,6 +794,7 @@ describe('launchInstaller', () => {
       it('preserves spawn diagnostics without claiming installation started', async () => {
         const c = controlledLaunch();
         const pending = c.launch(c.input);
+        await vi.advanceTimersByTimeAsync(0); // the launcher first looks up the administrator's programs
         c.child.emit('error', new Error('\u001b[31mCannot execute\u001b[0m'));
         expect(await pending).toMatchObject({ error: 'install-failed', output: 'Cannot execute' });
         expect(c.progress).toHaveBeenCalledTimes(1);
@@ -766,6 +805,7 @@ describe('launchInstaller', () => {
       it.each([{ status: 1, error: 'install-failed' }, { status: 126, error: 'install-cancelled' }])('publishes definitive late $error only after close and releases the guard', async ({ status, error }) => {
         const c = controlledLaunch();
         const pending = c.launch(c.input);
+        await vi.advanceTimersByTimeAsync(0); // the launcher first looks up the administrator's programs
         await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
         expect(await pending).toMatchObject({ error: 'install-timeout' });
         c.child.stderr.emit('data', Buffer.from('package refused'));
@@ -777,6 +817,7 @@ describe('launchInstaller', () => {
         expect(c.late).toHaveBeenCalledWith(expect.objectContaining({ error, output: 'package refused' }));
         expect(c.relaunch).not.toHaveBeenCalled();
         const retry = c.launch({ ...c.input, jobId: 'retry' });
+        await vi.advanceTimersByTimeAsync(0); // the launcher first looks up the administrator's programs
         expect(c.spawn).toHaveBeenCalledTimes(2);
         c.child.emit('close', 126);
         expect(await retry).toMatchObject({ error: 'install-cancelled' });
@@ -786,6 +827,7 @@ describe('launchInstaller', () => {
       it('reports pkexec inability as failure, not a dismissed dialog', async () => {
         const c = controlledLaunch();
         const pending = c.launch(c.input);
+        await vi.advanceTimersByTimeAsync(0); // the launcher first looks up the administrator's programs
         c.child.stderr.emit('data', Buffer.from('Authorization failed'));
         c.child.emit('exit', 127);
         c.child.emit('close', 127);
@@ -799,7 +841,7 @@ describe('launchInstaller', () => {
       const filePath = path.join(dir, 'youcoded-1.3.0.pacman');
       fs.writeFileSync(filePath, 'x');
       const launch = linuxLaunch({ exists: () => false });
-      const r = await launch({ jobId: 'j', filePath });
+      const r = await launch({ jobId: 'j', filePath, sha256: SHA });
       expect((r as any).command).toBe(`sudo pacman -U '${filePath}'`);
     });
   });

@@ -17,6 +17,8 @@ import { getCapabilities } from '../platform';
 import { startSignIn, cancelSignIn, markSignedIn, resetSignIn, forgetSignInTrouble, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
 import { recheckExpiredSignIns } from '../hooks/useExpiredSignIns';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
+import { useUsageAccounts } from './usage/usage-live';
+import { ChatGptExtras, UsageLine } from './usage/ChatGptExtras';
 
 // The provider cards of Settings → Assistant settings; assistant-settings/ gives each its own page.
 
@@ -308,6 +310,7 @@ export function ChatGptBlock() {
   const signIn = useSignInPhase('chatgpt');
   const signInPhase = signIn.phase;
   useEffect(() => { resetSignIn('chatgpt'); }, []); // a new expiry must not hide behind an old outcome
+  const extras = useUsageAccounts()?.chatgpt; // a model's own limit and extra credits (computer only)
   const [status, setStatus] = useState<ChatGptAccountStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -484,7 +487,12 @@ export function ChatGptBlock() {
         action={action}
       >
         {/* No bars on the official route; an empty component would leave a blank strip. */}
-        {status?.state === 'signed-in' && !official && <PlanWindows usage={status.usage} />}
+        {status?.state === 'signed-in' && !official && (
+          <div className="space-y-2">
+            <PlanWindows usage={status.usage} />
+            <ChatGptExtras extras={extras} />
+          </div>
+        )}
       </ProviderRow>
     </>
   );
@@ -631,6 +639,8 @@ export function OpenRouterBlock() {
     await refresh();
   };
 
+  // Only OpenRouter's own answer for the saved key is ever shown (main/usage-service.ts).
+  const balance = useUsageAccounts()?.openrouter;
   const connected = openrouter?.hasKey === true;
   const words = openRouterKeyWords(openrouter?.health);
   const unread = loadFailed && openrouter === undefined;
@@ -734,7 +744,10 @@ export function OpenRouterBlock() {
             </Button>
           )}
         >
-          {unread && <ErrorState variant="inline" message="Couldn't load your OpenRouter connection." onRetry={() => void refresh()} />}
+          {unread ? <ErrorState variant="inline" message="Couldn't load your OpenRouter connection." onRetry={() => void refresh()} />
+            : connected && !waiting && !words.broken && balance
+              ? <UsageLine label={balance.limitedBy === 'key' ? "Left on this key's limit" : 'Credit left'} value={`$${balance.balanceUsd.toFixed(2)}`} />
+              : null}
         </ProviderRow>
       </div>
 

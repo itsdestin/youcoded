@@ -460,8 +460,9 @@ async function navigate(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'Browser
     if (resp && resp.status() >= 400) { lead = `Navigation http_error: HTTP ${resp.status()}.`; failed = true; }
   } catch (e) {
     const m = firstLine(e);
-    failed = true;
-    if (/ERR_BLOCKED_BY_CLIENT/.test(m)) lead = 'Navigation blocked: the browser stopped this page from opening (see Notes).';
+    failed = !isDownload(e);
+    if (!failed) lead = 'Navigation: the address is a file, so it is downloading; the page did not change. A later result\'s Notes give its path.';
+    else if (/ERR_BLOCKED_BY_CLIENT/.test(m)) lead = 'Navigation blocked: the browser stopped this page from opening (see Notes).';
     else if (/Timeout/i.test(m)) lead = `Navigation loading: did not finish within this call's ${budget / 1000}-second navigation budget; this is what has arrived so far.`;
     else lead = `Navigation failed opening ${url}: ${m}`;
   }
@@ -796,8 +797,28 @@ export async function openForPerson(env: RunnerEnv, sessionId: string, typed: st
     await env.service.personOpen(sessionId, url);
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: err instanceof BrowserUnavailableError ? err.message : `Couldn't open that page: ${firstLine(err)}` };
+    // A link straight to a file: it is downloading (the panel shows it), and no page will load.
+    if (isDownload(err)) { env.service.personLoadFailed(sessionId); return { ok: true }; }
+    const error = personLoadError(err);
+    if (error === null) return { ok: true };
+    env.service.personLoadFailed(sessionId);
+    return { ok: false, error };
   }
+}
+
+/** Playwright rejects a navigation that turns out to be a file, although the download goes ahead. */
+function isDownload(err: unknown): boolean { return /Download is starting/.test(firstLine(err)); }
+
+/** What to tell the person about a page of theirs that didn't load; null when nothing went wrong: they pressed
+ *  Stop or went elsewhere, or it is slow and the tab is still spinning. */
+export function personLoadError(err: unknown): string | null {
+  if (err instanceof BrowserUnavailableError) return err.message;
+  const m = firstLine(err);
+  if (/ERR_ABORTED|interrupted by another navigation|Timeout \d+ms exceeded/i.test(m)) return null;
+  if (/ERR_NAME_NOT_RESOLVED/.test(m)) return 'That address wasn\'t found. Check the spelling.';
+  if (/ERR_INTERNET_DISCONNECTED/.test(m)) return 'This computer isn\'t connected to the internet.';
+  if (/ERR_CONNECTION_REFUSED/.test(m)) return 'The site refused the connection.';
+  return 'That page couldn\'t be opened.';
 }
 
 // ── entry point ──────────────────────────────────────────────────────────────
