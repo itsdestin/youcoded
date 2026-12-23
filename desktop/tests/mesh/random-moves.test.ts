@@ -58,6 +58,8 @@ const say = (line: string): void => { if (env.MESH_SIM_OUT) fs.appendFileSync(en
 describe('random moves between devices', () => {
   if (!env.MESH_SIM_SEED && !env.MESH_SIM_COUNT) {
     for (const [name, one] of KEPT) it(name, async () => { await run(one, env.TRACEK ? say : undefined); }, 120_000);
+    // WHY two are expected to fail: where the copies differ and only the OTHER computer has the chat open, the computer that made the set keeps it. The rule says the open one.
+    for (const both of ['same', 'less', 'more'] as const) for (const shut of [[], ['A'], ['B'], ['A', 'B']]) (both !== 'same' && shut.join() === 'A' ? it.fails : it)(`a chat two computers already had (B holds ${both === 'same' ? 'the same' : both}), closed on ${shut.join(' and ') || 'neither'}, pairs cleanly${shut.length === 1 ? ' and the one with it open keeps it' : ''}`, async () => { await run({ ...seq(2, [step('say')]), both, shut }); }, 120_000);
     for (const [name, one] of KNOWN) it(`still breaks: ${name}`, async () => { expect([...await run(one)], EXPECTED[name]).toContain(name); }, 120_000);
     // the checks themselves: a "Continue here" that is broken must not pass, with right clocks or wrong ones (and the same steps unbroken do)
     for (const skew of [undefined, [0, 2 * 86_400_000]]) it(`passes unbroken${skew ? ', with wrong clocks' : ''}`, async () => { await run(seq(2, [step('say'), move(-1, 1), step('say')], skew)); }, 120_000);

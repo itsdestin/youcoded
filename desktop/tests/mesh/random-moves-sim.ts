@@ -62,7 +62,7 @@ export type Step =
   | { k: 'wait'; d: number; settle: boolean };
 /** `skew`: how wrong each device's clock is, in ms (all 0: right clocks). */
 /** `both`: B already had the chat before pairing (the same lines, fewer or more). */
-export interface Sequence { seed: number; devices: number; steps: Step[]; skew?: number[]; both?: 'same' | 'less' | 'more' }
+export interface Sequence { seed: number; devices: number; steps: Step[]; skew?: number[]; both?: 'same' | 'less' | 'more'; /** with `both`: the devices whose copy is closed when they pair */ shut?: string[] }
 const SKEWS = [0, 0, 90_000, -90_000, 3 * 3_600_000, -3 * 3_600_000, 2 * 86_400_000, -2 * 86_400_000];
 
 // mulberry32: the same numbers from the same seed on every machine
@@ -518,6 +518,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (seq.both === 'more') written.splice(-2);
       fs.writeFileSync(app.A.file!, seq.both === 'less' ? Buffer.concat([one, two]) : one);
       fs.writeFileSync(app.B.file!, seq.both === 'more' ? Buffer.concat([one, two]) : one);
+      for (const d of seq.shut ?? []) app[d].open = false;
     }
     await as('A', () => dev.A.svc.createSet());
     const notMuted = (): void => { if (seq.both && held('A') && held('B')) throw new Broken('muted-at-pairing', 'neither device takes a message while the two copies are first compared'); };
@@ -528,6 +529,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     const start = seq.both === 'less' ? '«p1»«r1»«p2»«r2»' : '«p1»«r1»';
     await W.until(async () => { notMuted(); for (const d of names) if ((await mainOf(d)) !== start) return false; return true; }, 'everyone holds the chat', 90_000, 250);
     await settle();
+    // with one of the two copies open, that computer keeps the chat
+    if (seq.both && seq.shut?.length === 1) { const keeper = seq.shut[0] === 'A' ? 'B' : 'A'; for (const d of names) if ((await hostOf(d)) !== keeper) throw new Broken('wrong-keeper', `${keeper} had the chat open, and ${d} shows ${await hostOf(d)}`); }
     // the chat has one device now: the other's copy stays open, and asks before it takes a message
     for (const d of names) if (app[d].open && (await hostOf(d)) !== d) { if (!held(d)) throw new Broken('both-take-messages', `${d} and ${await hostOf(d)} both take messages for the chat after pairing`); extra.add(d); }
     for (const d of names) if (app[d].open && !extra.has(d) && held(d)) throw new Broken('muted-at-pairing', `${d} runs the chat but takes no message`);
