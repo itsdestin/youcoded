@@ -30,6 +30,7 @@ import { ExpiredApprovalActions } from './ExpiredApprovalActions';
 import { shellEndKind } from '../state/native-run-facts';
 import { siteKeyFor } from '../../shared/site-key';
 import type { ToolCardAsk } from './permissions/ToolCardAsk';
+import { McpFileChange, isConnectionsFileWrite } from './connections/McpFileChange';
 import { basename, mcpToolDisplay, friendlyToolDisplay, skillBareName, joinSkillNames } from './tool-card/tool-display';
 import { PermissionButtons } from './tool-card/PermissionButtons';
 import { AskUserQuestionCard } from './tool-card/AskUserQuestionCard';
@@ -273,6 +274,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
       {tool.status === 'awaiting-approval' && tool.requestId && tool.toolName === 'Task' && (
         <TaskConsentBlock tool={tool} sessionId={sessionId} />
       )}
+
+      {tool.status === 'awaiting-approval' && tool.requestId && isConnectionsFileWrite(tool) && <McpFileChange tool={tool} />}
 
       {/* Outside agents: what a Yes hands over, or lets happen, sits above the buttons. */}
       {tool.status === 'awaiting-approval' && tool.requestId && tool.toolName === 'AskAgent' && (

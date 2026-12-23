@@ -5,6 +5,7 @@ import { deviceNoun } from '../platform';
 import { plainMessage } from '../utils/ipc-error';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { useUnsavedText } from './assistant-settings/unsaved-text';
+import { parsePastedConnection, type PastedConnection } from './connections/pasted-connection';
 
 // Settings → Assistant settings → Connections: tool connections (MCP) the assistant can use.
 // Cards, add form and remove confirm follow the provider cards (ProvidersSection.tsx).
@@ -169,9 +170,10 @@ function Connections() {
         <Button variant="secondary" onClick={() => setForm({})} className="w-full">Add connection</Button>
       )}
       {data.unreadable > 0 && (
-        <p className="text-2xs text-fg-muted px-1">
-          {data.unreadable === 1 ? '1 entry' : `${data.unreadable} entries`} written by hand in the settings file couldn't be read. Nothing here changes {data.unreadable === 1 ? 'it' : 'them'}.
-        </p>
+        // A notice, not small print: it can be the only sign of why the list is empty.
+        <Callout tone="warning" compact>
+          {data.unreadable === 1 ? '1 entry' : `${data.unreadable} entries`} written by hand in the settings file couldn't be read. Nothing here changes {data.unreadable === 1 ? 'it' : 'them'}. Add {data.unreadable === 1 ? 'it' : 'them'} with Add connection.
+        </Callout>
       )}
     </section>
   );
@@ -335,11 +337,38 @@ function ConnectionForm({ initial, startProgram, programsAllowed, onCancel, onSa
   useUnsavedText(typed !== typedAtStart);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [filled, setFilled] = useState<string | null>(null);
+
+  // A website's snippet fills the fields; only for a new connection, whose kind is still open.
+  const fill = (found: PastedConnection) => {
+    if (found.program && !programsAllowed) { setError('Connections that run a program are added on your computer.'); return; }
+    if (found.label) setLabel(found.label);
+    setAsProgram(!!found.program);
+    if (found.program) {
+      setProgram(found.program);
+      setArgs((found.args ?? []).join('\n'));
+      setEnv((found.env ?? []).map((e) => ({ ...e, saved: false })));
+    } else {
+      setAddress(found.address ?? '');
+      setKey(found.key ?? '');
+    }
+    setError(null);
+    setFilled(`Filled in from what you pasted. Check it, then press Add.${found.more ? ` It listed ${found.more + 1}; this is the first, so add the others one at a time.` : ''}`);
+  };
+  const onPaste = (e: React.ClipboardEvent) => {
+    const found = initial ? null : parsePastedConnection(e.clipboardData.getData('text/plain'));
+    if (!found) return;
+    e.preventDefault();
+    fill(found);
+  };
 
   const setRow = (i: number, patch: { name?: string; value?: string }) =>
     setEnv((rows) => rows.map((r, n) => (n === i ? { ...r, ...patch } : r)));
 
   const submit = async () => {
+    // Typed or dropped rather than pasted: show what it becomes before anything is added.
+    const found = !initial && !asProgram ? parsePastedConnection(address) : null;
+    if (found) { setAddress(''); fill(found); return; }
     if (asProgram ? !program.trim() : !address.trim()) {
       setError(asProgram ? 'Enter the program to run.' : 'Enter the web address.');
       return;
@@ -366,7 +395,7 @@ function ConnectionForm({ initial, startProgram, programsAllowed, onCancel, onSa
         This runs a program on your computer with the same access you have. Add only one you trust. The service behind it sees what the assistant sends it.
       </Callout>
       <Field id="connection-program" label="Program">
-        <TextInput id="connection-program" value={program} onChange={(e) => setProgram(e.target.value)} onKeyDown={onEnter} placeholder="npx" className="w-full" />
+        <TextInput id="connection-program" onPaste={onPaste} value={program} onChange={(e) => setProgram(e.target.value)} onKeyDown={onEnter} placeholder="npx" className="w-full" />
       </Field>
       <Field id="connection-args" label="Arguments, one per line">
         <Textarea id="connection-args" value={args} onChange={(e) => setArgs(e.target.value)} rows={3} placeholder={'-y\n@example/weather-server'} className="w-full" />
@@ -395,13 +424,13 @@ function ConnectionForm({ initial, startProgram, programsAllowed, onCancel, onSa
         <CloseButton size="icon-sm" label={initial ? 'Stop editing' : 'Close Add connection'} onClick={onCancel} />
       </div>
       <Field id="connection-name" label="Name (optional)">
-        <TextInput id="connection-name" value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={onEnter} placeholder="e.g. Weather" className="w-full" />
+        <TextInput id="connection-name" onPaste={onPaste} value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={onEnter} placeholder="e.g. Weather" className="w-full" />
       </Field>
 
       {!asProgram && (
         <>
           <Field id="connection-address" label="Web address">
-            <TextInput id="connection-address" value={address} onChange={(e) => setAddress(e.target.value)} onKeyDown={onEnter} placeholder="https://example.com/mcp" className="w-full" />
+            <TextInput id="connection-address" onPaste={onPaste} value={address} onChange={(e) => setAddress(e.target.value)} onKeyDown={onEnter} placeholder={initial ? 'https://example.com/mcp' : 'Address, or paste what a website gave you'} className="w-full" />
           </Field>
           <Field id="connection-key" label="Key (optional)">
             <TextInput id="connection-key" type="password" value={key} onChange={(e) => setKey(e.target.value)} onKeyDown={onEnter}
@@ -426,6 +455,7 @@ function ConnectionForm({ initial, startProgram, programsAllowed, onCancel, onSa
         </FoldRow>
       ) : <p className="text-2xs text-fg-muted">Connections that run a program are added on your computer.</p>}
 
+      {filled && <p role="status" className="text-2xs text-fg-muted">{filled}</p>}
       {error && <FieldError as="p">{error}</FieldError>}
       <div className="flex justify-end gap-2 pt-1">
         <Button variant="secondary" size="sm" onClick={onCancel}>Cancel</Button>

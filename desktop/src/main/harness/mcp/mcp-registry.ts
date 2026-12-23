@@ -136,8 +136,10 @@ export class McpRegistry {
 
   /** Entries in the file that list() cannot read. They are never deleted by a save. */
   unreadable(): number {
-    const data = this.home.readJson(FILE) as McpFile | null;
-    return Array.isArray(data?.servers) ? data.servers.filter((s) => fromStored(s) === null).length : 0;
+    const data = this.home.readJson(FILE) as (McpFile & { mcpServers?: unknown }) | null;
+    const bad = Array.isArray(data?.servers) ? data.servers.filter((s) => fromStored(s) === null).length : 0;
+    // The form most websites print. Not read (its keys are in plain text, and this file is synced), but said.
+    return bad + (isPlainObject(data?.mcpServers) ? Object.keys(data.mcpServers).length : 0);
   }
 
   /** One server with its secrets decrypted, or null if no such id is registered. */
