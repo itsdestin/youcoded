@@ -166,6 +166,19 @@ describe('MarketplaceScreen', () => {
     } finally { resetHiddenMakersForTests(); }
   });
 
+  // "16 more" once counted coding items that stay behind "Show everything" and added only 10.
+  it('promises on Include coding exactly as many results as pressing it adds', async () => {
+    const coding = (i: number, listed: boolean) => ({ ...entries[0], id: `code-${i}`, displayName: `Code ${i}`, audience: 'developer',
+      description: listed ? 'A description long enough to clear the bar for browsing.' : 'short' });
+    (window as any).claude.skills.listMarketplace.mockResolvedValue([...entries.slice(0, 3), coding(0, true), coding(1, true), coding(2, false)]);
+    await renderScreen();
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: /^Plugins/ })); });
+    expect(screen.getByText('3 results')).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Include coding (2 more)' })); });
+    expect(screen.getByText('5 results')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Show everything (1 more)' })).toBeTruthy();
+  });
+
   // Built-in themes alone are not a catalog: "All 6 / Themes 6" above an empty page is a count of nothing.
   it('shows no counts above an offline page that has nothing to list', async () => {
     vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);

@@ -350,7 +350,8 @@ export default function MarketplaceScreen({
       if (q) {
         if (!matchesName(s.displayName, q) && !startsAWord(`${s.description} ${s.tagline || ""}`, q)) return false;
       } else if (filter.audience !== "all" && filter.job !== "Coding tools" && topics.coding !== (filter.audience === "coding")) {
-        if (filter.audience === "everyday") otherAudience += 1;
+        // Only what "Include coding" will list: the rest stays behind "Show everything".
+        if (filter.audience === "everyday" && (!narrowed || everything || showcased(s))) otherAudience += 1;
         return false;
       }
       if (narrowed && !showcased(s)) { hidden += 1; if (!everything) return false; }
