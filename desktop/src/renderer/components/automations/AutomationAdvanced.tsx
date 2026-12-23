@@ -11,7 +11,8 @@
 //     the pro and the con on their own lines.
 import React from 'react';
 import type { AutomationSummary } from '../../../shared/automation-types';
-import { CARD_LEVEL_2, FoldRow, Radio, RadioGroup, SettingRow, Textarea, TextInput } from '../ui';
+import { CARD_LEVEL_2, FoldRow, Radio, RadioGroup, SettingRow, Textarea } from '../ui';
+import { TimeInput } from './CheckedInput';
 import { ChoicePill } from './AutomationPermissions';
 
 type Option<T extends string> = { value: T; label: string; short: string; pro: string; con: string };
@@ -52,7 +53,7 @@ export function AdvancedSettings({ job, onChange, openFirst = false }: { job: Au
           { value: 'fallback', label: 'Run with other instructions', short: 'Runs with other instructions', pro: 'A late run can do something different, like a shorter summary.', con: 'One more thing to write.' },
           { value: 'skip', label: 'Skip it', short: 'Skips it', pro: 'Nothing runs late.', con: 'That run never happens.' },
         ]}>
-        {job.late === 'later' && <TextInput className="w-24" value={job.lateAt ?? '18:00'} onChange={(e) => onChange({ lateAt: e.target.value })} aria-label="Run at" />}
+        {job.late === 'later' && <TimeInput className="w-24" at={job.lateAt ?? '18:00'} onTime={(lateAt) => onChange({ lateAt })} label="Run at" />}
         {job.late === 'fallback' && <Textarea value={job.lateFallback ?? ''} placeholder="Only look at today, and save a summary instead of emailing me." onChange={(e) => onChange({ lateFallback: e.target.value })} aria-label="Other instructions" />}
       </OptionFold>
       {/* Plan deck Q-overlap: "this should depend on the specific job". */}
@@ -84,15 +85,16 @@ function OptionFold<T extends string>({ subject, about, value, onChange, options
           <div className="flex flex-col gap-1.5">
             {options.map((o) => (
               <React.Fragment key={o.value}>
-              <button type="button" onClick={() => onChange(o.value)}
-                className={`${CARD_LEVEL_2} flex items-start gap-2 text-left px-3 py-2 state-layer${value === o.value ? ' border-accent' : ''}`}>
+              {/* A div: the radio inside is the control (a button may not hold another); the box only widens its target. */}
+              <div onClick={() => onChange(o.value)}
+                className={`${CARD_LEVEL_2} flex items-start gap-2 text-left px-3 py-2 cursor-pointer state-layer${value === o.value ? ' border-accent' : ''}`}>
                 <Radio checked={value === o.value} onChange={() => onChange(o.value)} className="mt-0.5" aria-label={o.label} />
                 <span className="flex flex-col gap-0.5 min-w-0">
                   <span className="text-sm text-fg">{o.label}</span>
                   <span className="text-2xs text-fg-2 flex gap-1.5"><span aria-hidden="true" className="w-2 shrink-0 text-center">+</span><span>{o.pro}</span></span>
                   <span className="text-2xs text-fg-muted flex gap-1.5"><span aria-hidden="true" className="w-2 shrink-0 text-center">−</span><span>{o.con}</span></span>
                 </span>
-              </button>
+              </div>
               {/* WHY here (UX review U8): the chosen option's own field (a time, other instructions) sat under ALL the
                   options, far from the one it belongs to. */}
               {value === o.value && children}

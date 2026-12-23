@@ -1,6 +1,6 @@
 // The assistant proposing an automation from a chat: what becomes of its description, and who sees it.
 import { describe, it, expect } from 'vitest';
-import { draftFromProposal, PROPOSE_AUTOMATION_INPUT_SCHEMA, type ProposalContext } from '../src/shared/propose-automation';
+import { DEFAULT_AUTOMATION_MODEL, draftFromProposal, PROPOSE_AUTOMATION_INPUT_SCHEMA, type ProposalContext } from '../src/shared/propose-automation';
 import { pageNamed, watchProposals } from '../src/main/automations/propose';
 import { ProposeAutomationTool } from '../src/main/harness/tools/propose-automation';
 import { AUTOMATIONS_PAGE_SUMMARY, type PageSummary } from '../src/shared/pages-types';
@@ -111,5 +111,23 @@ describe('who sees a proposal', () => {
       ['Morning money check', 'gpt-x', 'personal:money', false], ['From Claude', 'gpt-x', 'personal:money', false],
     ]);
     expect(new Set(shown.map((d) => d.id)).size).toBe(2);
+  });
+});
+
+// A shortened path, command or address is a different permission from the one asked for.
+describe('an over-long permission', () => {
+  const propose = (permission: object) => draftFromProposal(
+    { name: 'n', instruction: 'i', start: { kind: 'schedule', every: 'day', at: '7:00' }, permissions: [permission] },
+    { id: 'a', model: DEFAULT_AUTOMATION_MODEL },
+  );
+  it('is refused, never cut', () => {
+    for (const p of [
+      { kind: 'folder', folder: `/home/a/${'x'.repeat(400)}` },
+      { kind: 'command', command: `echo ${'x'.repeat(600)}` },
+      { kind: 'site', site: `${'x'.repeat(200)}.com` },
+    ]) expect(propose(p)).toMatchObject({ ok: false });
+  });
+  it('still reads a site from a long address', () => {
+    expect(propose({ kind: 'site', site: `https://bestbuy.com/${'x'.repeat(300)}` })).toMatchObject({ ok: true, draft: { tools: [{ exact: 'bestbuy.com' }] } });
   });
 });

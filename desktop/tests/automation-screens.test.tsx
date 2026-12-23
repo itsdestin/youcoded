@@ -197,3 +197,56 @@ describe('Automation details', () => {
     expect(screen.getByText('bill-added')).toBeInTheDocument();
   });
 });
+
+// Faults found reading the branch: each of these failed before its fix.
+describe('Automation details, when things go wrong', () => {
+  const notices: string[] = [];
+  const hear = (e: Event) => { notices.push((e as CustomEvent<{ message: string }>).detail.message); };
+  beforeEach(() => { notices.length = 0; window.addEventListener('youcoded:notice', hear); });
+  afterEach(() => { window.removeEventListener('youcoded:notice', hear); });
+  const gone = async () => { throw new Error('computer not reachable'); };
+
+  it('keeps "No limit" on runs per day while the button’s words are edited', () => {
+    render(details(job({ start: { kind: 'button', label: 'Run' }, links: [], maxRunsPerDay: null })));
+    fireEvent.change(screen.getByLabelText('Button text'), { target: { value: 'Run it' } });
+    expect(saved.at(-1)?.maxRunsPerDay).toBeNull();
+  });
+
+  it('says so when a change cannot be saved', async () => {
+    (window as any).claude.automations.save = gone;
+    render(details(job()));
+    fireEvent.change(screen.getByLabelText('Instruction'), { target: { value: 'Write more.' } });
+    await waitFor(() => expect(notices).toEqual(['Couldn\'t save your change.']));
+  });
+
+  it('keeps a new automation open when Create fails', async () => {
+    (window as any).claude.automations.save = gone;
+    let closed = false;
+    render(details(job(), { isNew: true, onClose: () => { closed = true; } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(notices).toEqual(['Couldn\'t create the automation.']));
+    expect(closed).toBe(false);
+  });
+
+  it('offers Try again when the runs cannot be read, instead of loading for ever', async () => {
+    (window as any).claude.automations.runs = gone;
+    render(details(job(), { tab: 'runs' }));
+    await waitFor(() => expect(screen.getByText('Couldn\'t load the runs.')).toBeInTheDocument());
+    (window as any).claude.automations.runs = async () => runs;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(document.querySelectorAll('[data-automation-run]')).toHaveLength(2));
+  });
+
+  it('does not save a half-typed time for a missed run', () => {
+    render(details(job({ late: 'later', lateAt: '18:00' })));
+    fireEvent.click(screen.getByRole('button', { name: /Missed run/ }));
+    fireEvent.change(screen.getByLabelText('Run at'), { target: { value: '2' } });
+    expect(saved).toEqual([]);
+  });
+
+  it('puts no button inside another button in Advanced settings', () => {
+    render(details(job()));
+    fireEvent.click(screen.getByRole('button', { name: /Needs your OK/ }));
+    expect(document.querySelector('button button')).toBeNull();
+  });
+});

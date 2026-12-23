@@ -18,10 +18,10 @@ function Host({ start = null, initial = [] as AutomationTool[], seen }: { start?
 }
 
 describe('adding a permission by hand', () => {
-  it('lists kinds only: no Gmail and no notifications (step 5 and the notifications work bring those)', () => {
+  it('lists kinds only: no Gmail, no notifications, and no "Describe it…" (nothing can write one yet; it answered with a sample)', () => {
     render(<Host seen={{ tools: [] }} />);
     const items = screen.getAllByRole('menuitem').map((m) => m.textContent);
-    expect(items).toEqual(['Read its information', 'Change its information', 'See the files in a folder…', 'Change the files in a folder…', 'Run a command…', 'Visit a website…', 'Describe it…']);
+    expect(items).toEqual(['Read its information', 'Change its information', 'See the files in a folder…', 'Change the files in a folder…', 'Run a command…', 'Visit a website…']);
   });
 
   it('a folder is chosen in the computer\'s own folder window and added at once, set to Asks first', async () => {
