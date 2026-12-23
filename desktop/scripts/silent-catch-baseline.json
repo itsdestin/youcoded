@@ -1299,7 +1299,7 @@
     "MarketplaceCard": 1
   },
   "renderer/components/marketplace/MarketplaceDetailOverlay.tsx": {
-    "MarketplaceDetailOverlay": 4
+    "MarketplaceDetailOverlay": 3
   },
   "renderer/components/marketplace/MarketplaceScreen.tsx": {
     "MarketplaceScreen": 2
