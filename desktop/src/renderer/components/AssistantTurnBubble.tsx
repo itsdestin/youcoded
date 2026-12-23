@@ -159,7 +159,7 @@ export function CollapsedToolGroup({ tools, sessionId, slim = false }: { tools: 
         className={`w-full flex items-center gap-1.5 text-left transition-colors ${slim ? 'py-0.5 rounded-md hover:text-fg' : 'px-3 py-1.5 hover:bg-inset/50'}`}
       >
         {askingCount > 0 ? (
-          <QuestionIcon className="w-3.5 h-3.5 shrink-0 text-amber-700" />
+          <QuestionIcon className="w-3.5 h-3.5 shrink-0 text-warning-fg" />
         ) : runningCount > 0 ? (
           <BrailleSpinner size="sm" />
         ) : latestToolFailed ? (
