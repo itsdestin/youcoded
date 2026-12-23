@@ -280,7 +280,7 @@ export class MeshProject {
   private initOnce(): Promise<void> {
     return this.serial(async () => {
       const v = await installedGitVersion();
-      // WHY refuse: older gits have known ways for a crafted history to write outside the folder (design 5.7)
+      // WHY refuse: an older git lacks options the carrier depends on (git-run.ts)
       if (!v || !versionAtLeast(v, MIN_GIT_VERSION)) throw new Error(`Project files cannot be shared: this computer's git is ${v ? v.join('.') : 'unknown'}, and version ${MIN_GIT_VERSION.join('.')} or newer is needed.`);
       // WHY refused here and not only in the request guard: the older sync keeps its GitHub history in the same hidden place; adopting it would write one history from two systems
       const olderHistory = await hasOriginRemote(this.root);

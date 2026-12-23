@@ -14,8 +14,12 @@ import path from 'path';
 import { runProcess } from '../../proc-runner/proc-runner';
 import { SAFE_GIT_OVERRIDES } from '../../sync-spaces/git-transport';
 
-/** The first git version with the fixes for CVE-2024-32002 and its sisters (design 5.7, "Symlinks and gitlinks"). */
-export const MIN_GIT_VERSION: readonly [number, number, number] = [2, 45, 1];
+/**
+ * The oldest git that has every option used here (`GIT_CONFIG_GLOBAL`, `rev-list --no-commit-header`); Ubuntu 22.04 ships it.
+ * WHY not the version that fixed CVE-2024-32002: that attack needs submodules or links, which no incoming history may hold
+ * (inbound.ts, core.symlinks=false), and Linux systems fix it without raising the number, so a number check refused patched gits.
+ */
+export const MIN_GIT_VERSION: readonly [number, number, number] = [2, 34, 0];
 
 /** Keys that start a program or change how files are read, forced to a harmless value on EVERY carrier call.
  *  A test plants each one in the repository's config and asserts no program starts. */
