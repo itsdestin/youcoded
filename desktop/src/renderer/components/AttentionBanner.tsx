@@ -117,6 +117,11 @@ function elapsedLabel(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
+/** A used-up plan window on any route that has its own card here. */
+export function isPlanLimitMessage(message: string | null | undefined): boolean {
+  return isChatGptLimitMessage(message) || isChatGptAppLimitMessage(message) || isAgyLimitMessage(message);
+}
+
 export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, onRestartEngine, summarising, provider, ended }: Props) {
   // Rides the shared seconds clock while parked. `stalledSince` IS serialized
   // to the host (chat-types.ts) so a reconnecting phone can still see the card
@@ -195,7 +200,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   // cap may be YouCoded's share, which the user can raise there.
   const appLimit = state === 'error' && isChatGptAppLimitMessage(errorMessage);
   // Antigravity's used-up plan: same card, minus the plan links (we know of no upgrade page to send anyone to).
-  const planLimit = codexLimit || appLimit || (state === 'error' && isAgyLimitMessage(errorMessage));
+  const planLimit = state === 'error' && isPlanLimitMessage(errorMessage);
   const showSwitch = planLimit && !!onSwitchProviders;
   const showUpgrade = codexLimit && !!accountLinks;
   const showManageUsage = appLimit && !!accountLinks;
