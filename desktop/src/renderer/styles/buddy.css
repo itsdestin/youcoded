@@ -411,11 +411,18 @@ html[data-mode="buddy-chat"] .timeline-entry > .py-2 {
   padding-bottom: 4px !important;
 }
 /* Bubbles use nearly the full row. */
-html[data-mode="buddy-chat"] .assistant-bubble {
+html[data-mode="buddy-chat"] .assistant-bubble,
+html[data-mode="buddy-chat"] .assistant-bubble-wrap {
   max-width: 96% !important;
 }
-html[data-mode="buddy-chat"] .user-bubble {
+html[data-mode="buddy-chat"] .user-bubble,
+html[data-mode="buddy-chat"] .user-bubble-wrap {
   max-width: 88% !important;
+}
+/* Inside a wrapper the cap is the wrapper's: a percentage here breaks a short message mid-word. */
+html[data-mode="buddy-chat"] .assistant-bubble-wrap > .assistant-bubble,
+html[data-mode="buddy-chat"] .user-bubble-wrap > .user-bubble {
+  max-width: 100% !important;
 }
 /* Less side padding reads as touching the edge. */
 body[data-mode="buddy-chat"] .user-bubble,

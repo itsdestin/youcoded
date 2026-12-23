@@ -648,7 +648,7 @@ function ReadAloudShellOn({ bubbleKey, sessionId, className, children }: { bubbl
   const reading = useIsReading(bubbleKey);
   // The Reading chip sits beside the bubble so it takes the bubble's glass; the wrapper takes over the width cap.
   return (
-    <div className="relative flex min-w-0" style={{ maxWidth: '85%' /* style, not a class: the design lint ratchet counts arbitrary class values */ }}>
+    <div className="assistant-bubble-wrap relative flex min-w-0" style={{ maxWidth: '85%' /* style, not a class: the design lint ratchet counts arbitrary class values */ }}>
       <div className={className.replace('max-w-[85%]', 'max-w-full') + (reading ? ' ring-2 ring-accent' : '')} data-read-key={bubbleKey} data-read-session={sessionId}>
         {children}
       </div>

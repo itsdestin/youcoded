@@ -42,8 +42,14 @@
   padding-top: 4px !important;
   padding-bottom: 4px !important;
 }
-.page-chat-pane .assistant-bubble { max-width: 96% !important; }
-.page-chat-pane .user-bubble { max-width: 88% !important; }
+/* A wrapped bubble (the Reading chip) is capped by its wrapper: a percentage on the bubble itself is measured
+   against that shrink-to-fit box and breaks a short message mid-word. */
+.page-chat-pane .assistant-bubble,
+.page-chat-pane .assistant-bubble-wrap { max-width: 96% !important; }
+.page-chat-pane .user-bubble,
+.page-chat-pane .user-bubble-wrap { max-width: 88% !important; }
+.page-chat-pane .assistant-bubble-wrap > .assistant-bubble,
+.page-chat-pane .user-bubble-wrap > .user-bubble { max-width: 100% !important; }
 /* 13px text with 8px 13px bubbles, the buddy's sizes (Destin, round 2 C-phone: "much more compact text"). */
 .page-chat-pane .user-bubble,
 .page-chat-pane .assistant-bubble {
