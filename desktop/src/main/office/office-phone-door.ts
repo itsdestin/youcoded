@@ -106,10 +106,19 @@ const PHONE_SCRIPT = `(function(){
       case 'col-delete': a.asc_deleteCells(A.c_oAscDeleteOptions.DeleteColumns); break;
       case 'sheet': a.asc_showWorksheet(v|0); break;
       case 'focus': a.asc_enableKeyEvents(true); break; } }
+  /* The editor's own toolbar buttons take focus as they are pressed, which makes a phone's
+     keyboard start to close and the page jump: so each is done directly instead. */
+  function press(a,c){ var w=window.__ycEditorWindow(), cell=fmt.kind==='cell', h=w.document.getElementById('id-toolbar-btn-'+c), b=h&&(h.tagName==='BUTTON'?h:h.querySelector('button')||h), on=!!b&&!(' '+b.className+' ').match(' active '), al={'align-right':0,'align-left':1,'align-center':2}[c];
+    if(c==='undo') a.Undo(); else if(c==='redo') a.Redo();
+    else if(c==='bold') cell?a.asc_setCellBold(on):a.put_TextPrBold(on);
+    else if(c==='italic') cell?a.asc_setCellItalic(on):a.put_TextPrItalic(on);
+    else if(c==='underline') cell?a.asc_setCellUnderline(on):a.put_TextPrUnderline(on);
+    else if(c==='markers') a.put_ListType(0,on?1:-1); else if(c==='numbering') a.put_ListType(on?1:0,on?1:-1);
+    else if(al!==undefined) cell?a.asc_setCellAlign(al):a.put_PrAlign(al); }
   function rgb(h){ return [parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)]; }
   var HEX=/^#[0-9a-f]{6}$/i;
   window.addEventListener('message',function(e){ var d=e.data; if(e.source!==window.parent||!d||d.type!=='yc:phone-format') return; var a=wired, v=d.value; if(!a) return;
-    try { if(fmt.kind==='cell'){ cellOp(a,d.op,v); return; } switch(d.op){
+    try { if(d.op==='press'){ press(a,v); return; } if(fmt.kind==='cell'){ cellOp(a,d.op,v); return; } switch(d.op){
       case 'slide': turn(a,v|0); break;
       case 'slide-add': a.AddSlide(); break;
       case 'slide-copy': a.DublicateSlide(); break;

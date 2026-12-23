@@ -568,7 +568,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   useEffect(() => { if (!hidden && phase === 'open') ref.current?.focus(); }, [hidden, phase]);
 
   useImperativeHandle(handleRef, () => ({
-    command: (cmd) => post({ type: 'yc:office-cmd', cmd }),
+    command: (cmd) => post(phone ? { type: 'yc:phone-format', op: 'press', value: cmd } : { type: 'yc:office-cmd', cmd }),
     format: (op, value) => post({ type: 'yc:phone-format', op, value }),
     focus: () => { ref.current?.focus(); post({ type: 'yc:phone-format', op: 'focus' }); },
     // No Retry while kept after a restore: a save would undo the restore.
