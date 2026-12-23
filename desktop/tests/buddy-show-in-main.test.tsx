@@ -35,22 +35,17 @@ describe('buddy:open-main', () => {
     expect(send.mock.calls[1]).toEqual(['ui:action:received', { type: '_BUDDY_SHOW', show: 'terminal', keyBox: false, sessionId: 's2' }]);
   });
 
-  it('opens the terminal in the window that has the chat, not the main one', () => {
+  it('brings forward the window that owns the chat for a screen about that chat', () => {
     const main = mainWindow();
-    const second = vi.fn();
-    bindBuddy({
-      windowRegistry: { subscribe() {}, unsubscribe() {}, getOwner: () => 7 },
-      windowFor: (id: number) => (id === 7 ? ({ isDestroyed: () => false, isMinimized: () => false, show() {}, focus() {}, webContents: { send: second } }) as any : null),
-    });
-    channel.handler({ show: 'terminal' });
-    expect(second.mock.calls.map((c) => c[0])).toEqual(['session:focus-request', 'ui:action:received']);
+    const owner = vi.fn();
+    bindBuddy({ ownerWindow: (id: string) => (id === 's2' ? { isDestroyed: () => false, isMinimized: () => false, show() {}, focus() {}, webContents: { send: owner } } as any : null) });
+    channel.handler({ show: 'model' });
     expect(main).not.toHaveBeenCalled();
-    main.mockClear();
-    second.mockClear();
+    expect(owner.mock.calls[1]).toEqual(['ui:action:received', { type: '_BUDDY_SHOW', show: 'model', keyBox: false, sessionId: 's2' }]);
+    // The past-chats list is the main window's.
     channel.handler({ show: 'resume' });
-    expect(second).not.toHaveBeenCalled();
-    expect(main).toHaveBeenCalled();
-    bindBuddy({ windowRegistry: { subscribe() {}, unsubscribe() {}, getOwner: () => undefined } });
+    expect(main.mock.calls[1]).toEqual(['ui:action:received', { type: '_BUDDY_SHOW', show: 'resume', keyBox: false, sessionId: 's2' }]);
+    bindBuddy({ ownerWindow: () => null });
   });
 
   it('ignores a screen it does not know', () => {

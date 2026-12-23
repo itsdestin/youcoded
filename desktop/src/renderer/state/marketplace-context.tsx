@@ -507,8 +507,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     for (const entry of skillEntries) {
       const pkg = packages[entry.id];
       if (!pkg) continue; // not installed via marketplace
-      // Built-in plugins only move with an app update: no badge the button could not honour.
-      if (isBundledPlugin(entry.id)) continue;
+      // Built-in plugins only move with an app update, and a turned-off one is refused: no badge the button
+      // could not honour (skill-provider listUpdates leaves out the same ones).
+      if (isBundledPlugin(entry.id) || entry.blocked || pkg.turnedOff) continue;
       if (hasUpdate(entry, pkg)) result[entry.id] = true;
     }
     for (const theme of themeEntries) {

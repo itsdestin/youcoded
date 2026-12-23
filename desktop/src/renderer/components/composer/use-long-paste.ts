@@ -1,7 +1,7 @@
 // A paste over LONG_PASTE_CHARS is saved as a file and attached as a "Pasted text" card. Saving takes a moment
 // (longer from a phone), so the chat it was pasted into holds Send until the card is there. If it cannot be
 // saved, the words go into the box as an ordinary paste would have: a paste is never lost.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { LONG_PASTE_CHARS } from '../../../shared/pasted-text';
 import { rememberPastedText } from '../../state/pasted-text-store';
 
@@ -11,6 +11,8 @@ export const PASTE_TEXT_EVENT = 'youcoded:composer-paste-text';
 interface Args {
   sessionId: string;
   enabled: boolean;
+  /** This message box: a menu paste asked on another box is not this one's. */
+  box: RefObject<HTMLElement | null>;
   /** Attach the saved file to this chat's draft, on screen or not. */
   attach: (sessionId: string, path: string) => void;
   /** It could not be saved: put the words in this chat's box. */
@@ -42,6 +44,7 @@ export function useLongPaste(args: Args) {
 
   useEffect(() => {
     const listener = (e: Event) => {
+      if (e.target instanceof Node && !latest.current.box.current?.contains(e.target)) return;
       // preventDefault tells the menu the words were taken (context-menu/build-menu.ts).
       if (take((e as CustomEvent<{ text?: string }>).detail?.text ?? '')) e.preventDefault();
     };

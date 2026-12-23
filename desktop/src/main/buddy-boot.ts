@@ -95,9 +95,11 @@ export async function startBuddy(o: BuddyBootOptions): Promise<BuddyWindowManage
   // hide, not dismiss: a restart does not bring the helper back, so "Hidden until restart" would be false.
   setBuddyHelperLostHandler(() => buddy.hide());
   // The consent gate is enforced where the buddy is shown (ipc/buddy.ts), not in the settings screen.
-  bindBuddy({
-    buddyManager: buddy, windowRegistry: o.registry, getMainWindow: o.survivingMainWindow,
-    windowFor: (id) => { const wc = webContents.fromId(id); return wc ? BrowserWindow.fromWebContents(wc) : null; },
-  });
+  const ownerWindow = (sessionId: string): BrowserWindow | null => {
+    const wid = o.registry.getOwner(sessionId);
+    const contents = wid == null ? undefined : webContents.fromId(wid);
+    return contents ? BrowserWindow.fromWebContents(contents) : null;
+  };
+  bindBuddy({ buddyManager: buddy, windowRegistry: o.registry, getMainWindow: o.survivingMainWindow, ownerWindow });
   return buddy;
 }

@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AppIcon, ThemeMascot } from './Icons';
+import type { SessionProvider } from '../../shared/types';
 import { Button } from './ui';
 import { FoldRow } from './ui/FoldRow';
 import { BugReportPopup } from './development/BugReportPopup';
@@ -54,11 +55,24 @@ export function EndedReport({ open, onClose, talked, said }: { open: boolean; on
 }
 
 /** The same cover for a chat that crashed or could not start. `talked`: there is a conversation to reopen. */
-export function EndedGate({ talked, said, onClose, onAgain }: { talked: boolean; said?: string; onClose: () => void; onAgain: () => void }) {
+export function EndedGate({ talked, provider, said, onClose, onAgain }: { talked: boolean; provider?: SessionProvider; said?: string; onClose: () => void; onAgain: () => void }) {
+  // A chat that never started may simply have had no internet. Said only when the app's own connection
+  // check confirms it (docs/error-message-standards.md), in the No internet card's words. Only for the chats
+  // that need it: a local model or a plain terminal works offline, so its failure is something else.
+  const needsInternet = !provider || provider === 'claude' || provider === 'antigravity';
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    if (talked || !needsInternet) return;
+    let alive = true;
+    Promise.resolve(window.claude?.network?.check?.())
+      .then((r: { online?: boolean } | undefined) => { if (alive) setOffline(r?.online === false); })
+      .catch(() => { /* benign: a failed check proves nothing, so the general words stay */ });
+    return () => { alive = false; };
+  }, [talked, needsInternet]);
   const [reporting, setReporting] = useState(false);
   return (
     <Gate
-      title="Session ended unexpectedly."
+      title={offline ? 'No internet connection.' : 'Session ended unexpectedly.'}
       // The cover hides the terminal, so the program's own reason is carried onto it.
       below={said && (
         <FoldRow className="mt-4 w-full max-w-sm" title="Details">

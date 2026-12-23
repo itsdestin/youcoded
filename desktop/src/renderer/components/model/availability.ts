@@ -115,7 +115,7 @@ function normalize(raw: unknown): ClaudeAccountStatus {
  * everywhere: greying models because a status call has not answered would invent a problem. Only a definite
  * `signed-out` / `not-installed` greys anything.
  */
-export function useClaudeStatus(): { status: ClaudeAccountStatus | null; refresh: () => void } {
+export function useClaudeStatus(reloadKey?: unknown): { status: ClaudeAccountStatus | null; refresh: () => void } {
   const [status, setStatus] = useState<ClaudeAccountStatus | null>(null);
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
@@ -128,7 +128,7 @@ export function useClaudeStatus(): { status: ClaudeAccountStatus | null; refresh
       .then((raw: unknown) => { if (alive) setStatus(normalize(raw)); })
       .catch(() => { if (alive) setStatus({ state: 'unknown' }); });
     return () => { alive = false; };
-  }, [nonce]);
+  }, [nonce, reloadKey]);
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
   return { status, refresh };
 }
