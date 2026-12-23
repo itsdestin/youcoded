@@ -1,5 +1,7 @@
 // Views and edits one artifact; shared by SessionDrawer and ProjectView so the edit and
 // conflict-detection logic exists once.
+import { BigViewer } from '../mesh/BigFile';
+import { useProjectFile, useGetOnOpen } from '../mesh/project-files';
 import { announceFailed } from '../../utils/announce';
 import { plainMessage } from '../../utils/ipc-error';
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, forwardRef, useImperativeHandle, Suspense } from 'react';
@@ -212,6 +214,16 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   const readState: ArtifactContentState = contentState
     ?? (content === null ? { phase: 'missing' } : { phase: 'ready' });
   const absolutePath = contentInfo?.resolvedPath ?? absoluteArtifactPath(projectRoot, artifact);
+  // A large file of a synced project that is not here yet. With an older version here, that one opens as usual.
+  const meshFile = useProjectFile(projectRoot, artifact.kind === 'internal' ? artifact.path : artifact.absolutePath);
+  const notHere = meshFile && !meshFile.hasOld ? meshFile : undefined;
+  useGetOnOpen(notHere, `${projectRoot}\0${artifact.path}`);
+  // Once it has arrived, read it.
+  const wasNotHere = useRef<string | null>(null);
+  useEffect(() => {
+    if (!notHere && wasNotHere.current === artifact.path) onRetryRead?.();
+    wasNotHere.current = notHere ? artifact.path : null;
+  }, [notHere, artifact.path, onRetryRead]);
 
   // Mirror of main's write policy, only to hide the Edit button; main enforces it on
   // artifacts:save (after resolving symlinks, so a miss here is still rejected).
@@ -738,6 +750,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     && typeof contentInfo.sizeBytes === 'number'
     && isTextContentViewer(ViewerComponent);
 
+  if (notHere) return <BigViewer file={notHere} />;
   // Read states are rendered here once for every viewer. A live editor stays on screen.
   if (!editing && readState.phase === 'loading') {
     // Local reads take milliseconds, so this is usually one frame.

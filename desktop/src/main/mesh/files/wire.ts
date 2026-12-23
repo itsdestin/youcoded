@@ -11,7 +11,12 @@ export const KIND_CHUNK = 'files.bundle-chunk';
 export const KIND_WANT = 'files.want';
 /** LIVE (never durable): "of that bundle I hold these pieces" (and `done` once it was whole, checked and taken in). The sender's pace and its resume: it sends only the pieces this says are missing. */
 export const KIND_HAVE = 'files.bundle-have';
-export const FILES_KINDS: ReadonlySet<string> = new Set([KIND_TIP, KIND_CHUNK, KIND_WANT, KIND_HAVE]);
+/** A large file (files/large.ts) is pulled piece by piece: "piece N of the file with this fingerprint", answered with the bytes, or `gone` when this device no longer has that exact file. */
+export const KIND_LARGE_GET = 'files.large-get';
+export const KIND_LARGE_PIECE = 'files.large-piece';
+export const FILES_KINDS: ReadonlySet<string> = new Set([KIND_TIP, KIND_CHUNK, KIND_WANT, KIND_HAVE, KIND_LARGE_GET, KIND_LARGE_PIECE]);
+/** WHY 768 KiB: a sealed frame stays under the relay's 1 MiB, and the relay counts messages, not bytes. */
+export const LARGE_PIECE_BYTES = 768 * 1024;
 
 /** One piece's payload. WHY 240 KiB: every sealed frame is padded up to a power of two (crypto/frames.ts), and a 256 KiB piece plus its few hundred bytes of wrapping padded to 512 KiB, doubling what went over
  *  the wire. 240 KiB plus wrapping stays inside the 256 KiB bucket (about 262 KB sealed), far under the relay's 1 MiB message limit (worker MAX_FRAME_BYTES). The third live run's 512 KiB pieces padded to 1 MiB each. */
@@ -86,4 +91,17 @@ export function parseHaveBody(body: unknown, maxBundleBytes = DEFAULT_MAX_BUNDLE
     const have = asBytes(m.have, 'have'); if (have.length > Math.ceil(Math.ceil(maxBundleBytes / CHUNK_BYTES) / 8)) throw new RangeError('have size');
     return { project: projectId(m.project), bundle: asBytes(m.bundle, 'bundle id', 16), have, done: m.done };
   });
+}
+
+export interface LargeGetBody { project: string; sha: string; index: number }
+export function parseLargeGetBody(body: unknown): LargeGetBody {
+  return guard(() => { const m = asMap(body, 'large get'); onlyKeys(m, ['project', 'sha', 'index'], 'large get'); const sha = asText(m.sha, 'sha', 64); if (!/^[0-9a-f]{64}$/.test(sha)) throw new RangeError('sha'); return { project: asText(m.project, 'project', 64), sha, index: asUint(m.index, 'index', 1 << 26) }; }) as LargeGetBody;
+}
+export interface LargePieceBody { project: string; sha: string; index: number; /** absent: this device does not have that file, or with `later` has it and cannot send it just now */ bytes?: Buffer; later?: boolean }
+export function parseLargePieceBody(body: unknown): LargePieceBody {
+  return guard(() => {
+    const m = asMap(body, 'large piece'); onlyKeys(m, ['project', 'sha', 'index', 'bytes', 'later'], 'large piece'); const get = parseLargeGetBody({ project: m.project, sha: m.sha, index: m.index });
+    const bytes = m.bytes === undefined ? undefined : asBytes(m.bytes, 'bytes'); if (bytes && bytes.length > LARGE_PIECE_BYTES) throw new RangeError('piece size');
+    return { ...get, ...(bytes ? { bytes } : {}), ...(m.later === true ? { later: true } : {}) };
+  }) as LargePieceBody;
 }

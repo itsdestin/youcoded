@@ -132,6 +132,7 @@ import { initGitWatchers } from './git/git-watcher';
 import { broadcastGitChanged } from './ipc/git';
 // Artifact and Project View reads, shared with the phone door.
 // Conversation Store intake (activity, cwd, title, flags), keyed by the CLAUDE session id.
+import { startNote } from './mesh/files/missing-words';
 import { noteTranscriptEvent, noteSessionStarted, noteSessionEnded,
   noteModelUsed, getConversationStore, flushSessionToSpace,
   buildLocalProjectResolver,
@@ -499,6 +500,15 @@ export function registerIpcHandlers(
         const attached = await activeMeshUi()?.attachedNote(meshKindOf(opts.provider), opts.resumeSessionId);
         if (attached) opts = { ...opts, contextNote: [opts.contextNote, attached.note].filter(Boolean).join('\n\n'), ...(attached.dir ? { readDirs: [attached.dir] } : {}) };
       } catch (cause) { log('WARN', 'IPC', 'could not list the files attached on another device', { error: String(cause) }); }
+      checkWindow();
+    }
+    // large files of this project that are not here (main/mesh/files): said once at start, only when there are some
+    if (opts.provider === 'claude' && !opts.talkOnly && opts.cwd) {
+      // a note that cannot be made never fails a start
+      try {
+        const missing = await activeMeshUi()?.missingAt(opts.cwd);
+        if (missing?.rows.length) opts = { ...opts, contextNote: [opts.contextNote, startNote(missing.rows)].filter(Boolean).join('\n\n') };
+      } catch (cause) { log('WARN', 'IPC', 'could not list the project files that are not on this device', { error: String(cause) }); }
       checkWindow();
     }
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start

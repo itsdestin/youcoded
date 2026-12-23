@@ -99,6 +99,13 @@ export function createSyncMocks(ctx: MockContext) {
     (syncSpaces as { status: () => Promise<unknown> }).status = async () => {
       const st = await base();
       const events = st.recentEvents.filter((e: { type: string }) => e.type !== 'error');
+      // `off`: the sync switch in Settings; `nocause`: a project that fails with no reason given
+      if (syncSwitch === 'off') return { ...st, enabled: false, recentEvents: events };
+      if (syncSwitch === 'nocause') return { ...st, recentEvents: [...events, { type: 'error', spaceId: 'project:youcoded', at: SYNC_NOW - 30_000 }] };
+      // one project's other states, on the project shown first
+      if (syncSwitch === 'notsynced') return { ...st, spaces: st.spaces.filter((x: { id: string }) => x.id !== 'project:youcoded'), recentEvents: events };
+      if (syncSwitch === 'stopped') return { ...st, spaces: st.spaces.map((x: { id: string; state: string }) => (x.id === 'project:youcoded' ? { ...x, state: 'stopped' } : x)), recentEvents: events };
+      if (syncSwitch === 'failed') return { ...st, recentEvents: [...events, { type: 'error', spaceId: 'project:youcoded', at: SYNC_NOW - 30_000, message: 'GitHub rejected the push: remote contains work you do not have locally.' }] };
       if (syncSwitch === 'auth-error') return { ...st, recentEvents: [...events, { type: 'error', spaceId: 'personal', at: SYNC_NOW - 30_000, errorCode: 'github-auth', message: 'GitHub sign-in expired — reconnect your GitHub account in the Sync settings' }] };
       if (syncSwitch === 'oversize') return { ...st, recentEvents: events, oversize: [{ spaceId: 'personal', files: ['Conversations/claude/transcripts/youcoded-dev/84ee31a9.jsonl', 'Conversations/claude/transcripts/youcoded-dev/b4c2255f.jsonl'] }], oversizeLimitMb: 50 };
       return { ...st, recentEvents: events };

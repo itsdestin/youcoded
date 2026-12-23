@@ -5,6 +5,8 @@
 //    without being deliverables), visually distinct from a tool group.
 //  - A sideways filmstrip with fades; collapsible, closed by default.
 //  - Tiles open through useOpenFilepath, so untracked files still open.
+import { bigLine, BigThumb, BigCorner } from './mesh/BigFile';
+import { useProjectFile } from './mesh/project-files';
 import { announceFailed } from '../utils/announce';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCompactSurface } from '../state/compact-surface-context';
@@ -153,6 +155,8 @@ function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 'bg-wel
   const failed = status === 'failed';
   const sending = status === 'running' || status === 'awaiting-approval';
 
+  const meshFile = useProjectFile(cwd, abs);
+  const away = meshFile && !meshFile.hasOld ? meshFile : undefined;
   return (
     <Tooltip text={failed ? (error ? `${path} — ${error}` : path) : `Open ${name}`}>
     <button
@@ -165,13 +169,14 @@ function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 'bg-wel
       className={`group flex flex-col w-full min-w-0 text-left rounded-lg ${tileBg} border border-edge hover:border-fg-muted overflow-hidden transition-colors ${failed ? 'opacity-70' : ''}`}
     >
       <div className={`relative w-full ${narrow ? 'h-16' : 'h-28'} border-b border-edge`}>
-        <ArtifactThumbnail
+        {away ? <div className="w-full h-full flex flex-col"><BigThumb file={away} small={narrow} /></div> : <ArtifactThumbnail
           artifact={record}
           projectPath={projectPath}
           bgClass="bg-canvas"
           className="w-full h-full"
           skipRead={watched}
-        />
+        />}
+        {meshFile?.hasOld && <BigCorner file={meshFile} />}
         {sending && (
           // Not confirmed yet: don't look finished.
           <div className="absolute inset-0 flex items-center justify-center bg-canvas/70 text-2xs font-medium text-fg-muted animate-pulse">
@@ -188,15 +193,15 @@ function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 'bg-wel
       <div className="flex items-center gap-2 px-2.5 py-2 min-w-0">
         <span className="flex-1 min-w-0">
           <span className="block text-sm-tight font-semibold text-fg truncate">{name}</span>
-          {dir && <span className="block text-2xs font-mono text-fg-muted truncate">{dir}/</span>}
+          {away && bigLine(away) ? <span className="block text-2xs text-fg-muted truncate">{bigLine(away)}</span> : dir && <span className="block text-2xs font-mono text-fg-muted truncate">{dir}/</span>}
         </span>
-        <span className={`shrink-0 inline-flex items-center gap-1 text-2xs font-semibold text-fg-2 border border-edge group-hover:border-fg-muted rounded-md transition-colors ${compact ? 'p-1 self-start' : 'px-2 py-1'}`} aria-label="Open">
+        {!away && <span className={`shrink-0 inline-flex items-center gap-1 text-2xs font-semibold text-fg-2 border border-edge group-hover:border-fg-muted rounded-md transition-colors ${compact ? 'p-1 self-start' : 'px-2 py-1'}`} aria-label="Open">
           {!compact && 'Open'}
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M7 7h10v10" />
             <path d="M7 17 17 7" />
           </svg>
-        </span>
+        </span>}
       </div>
     </button>
     </Tooltip>

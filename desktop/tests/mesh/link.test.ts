@@ -68,6 +68,21 @@ describe('link: delivery', () => {
     for (let i = 1; i + 4 <= last; i++) expect(new Set(lanes.slice(i, i + 4)).size, `from ${i}: ${lanes.slice(i, i + 4).join()}`).toBe(3);
     expect(lanes.indexOf('live')).toBeLessThanOrEqual(2);
   });
+  it('during a full first copy a typed line, a move, an approval and Stop get through at once', async () => {
+    const { devs } = await world(['A', 'B']);
+    for (let i = 0; i < 150; i++) devs.A.link.budget.spend(i < 50);                              // copying has used every message and every hold this device allows itself
+    const copying = Array.from({ length: 30 }, (_, i) => devs.A.link.sendDurable({ group: 'g', kind: 'note', body: noteBody(`copy ${i}`), lane: i % 2 ? 'names' : 'history' }));
+    for (const c of copying) c.catch(() => undefined);
+    await settle();
+    expect(devs.B.got).toEqual([]);
+    // the move's request and answer, an approval and Stop are live messages
+    for (const what of ['move asked', 'approval', 'stop']) expect(devs.A.link.sendLive({ group: 'g', kind: 'note', body: noteBody(what) })).toBe(true);
+    // ... and the entry that says who has the chat now, and a typed line, are stored ones that must not wait for the copy
+    void devs.A.link.sendDurable({ group: 'g', kind: 'note', body: noteBody('typed line'), lane: 'live' });
+    await settle();
+    expect([...devs.B.got].sort()).toEqual(['approval', 'move asked', 'stop', 'typed line']);   // and nothing of the copy
+    await devs.A.link.stop();
+  });
   it('a newer announcement takes the place of an unsent one, so they do not pile up', async () => {
     const { devs } = await world(['A', 'B']);
     const first = send(devs.A, 'one'); // on its way already: kept

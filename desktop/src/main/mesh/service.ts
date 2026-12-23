@@ -30,6 +30,7 @@
 // (meeting-client.ts). The older openPairing() / joinStart() / hostPairingMessage() / joinMessage() surface stays as the DIRECT
 // test carrier (unit tests and the rig's hostile-pipe case move the bytes themselves).
 // ROSTER CHANGES AT THE RELAY are signed statements (putAtRelay), not plain add/remove messages.
+import { StoreError } from './store/errors';
 import { holdsSame } from './side-files/place';
 import path from 'path';
 import { toHex, utf8 } from './crypto/bytes';
@@ -69,6 +70,7 @@ import { moveHost, type UnsentMessage } from './move-bridge';
 import { activeMeshUi } from './active';
 import { stillPaired, WatchOpens } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
+import { offHolder } from './files/off-holder';
 import { INTERNAL_PROJECT_IDS, PERSONAL_FILES_ID, PERSONAL_PAGES_ID } from './files/internal-projects';
 import { pickCarried } from './carried-mode';
 import { cleanedSetting } from './control/settings';
@@ -100,6 +102,9 @@ import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-dur
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_HEADS, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
+import { LARGE_FILE_BYTES } from './files/large';
+import type { LargeRow } from './files/large-fetch';
+import { within } from './files/missing-words';
 import { MeshFilesTransport } from './files/transport';
 import { MeshProject } from './files/project';
 import { githubProjectId, olderGitHubHistory, repositoryName } from './files/github-history';
@@ -548,7 +553,7 @@ export class MeshService {
         await l.sendDurable({ group: GROUP_ROSTER, kind: KIND_ROSTER, body: rosterBody(entries), wide: false, optional: false });
       },
       caughtUp: async () => (await this.#link?.caughtUp(GROUP_ROSTER)) === true,
-      quiesce: async () => { this.#switching = true; this.#stopped = true; await this.shutdownLive(); },
+      quiesce: async () => { this.holdReaders(); this.#switching = true; this.#stopped = true; await this.shutdownLive(); },
       restartLive: () => this.restartLive(),
       later: (fn, ms) => { const t = setTimeout(() => { if (!this.#halted && (!this.#stopped || this.#switching)) fn(); }, ms); t.unref?.(); },
       crash: o.joinCrash,
@@ -608,6 +613,7 @@ export class MeshService {
     // WHY: once stopped for good, a retry that a set switch scheduled before must not run (a stopped service is a dead process: it writes nothing more)
     this.#halted = true;
     await this.shutdownLive();
+    this.releaseReaders();
   }
   /** Everything stop() does after setting the flag; also the first half of a set switch (restartLive). */
   private async shutdownLive(): Promise<void> {
@@ -629,6 +635,7 @@ export class MeshService {
     // WHY waited for (review): a switch of set or a new relay address starts a new link on the same folder at once; Link.stop returns when the saves already running have landed
     await this.#link?.stop().catch((cause) => reportFailure({ what: 'finish saving the link state when the mesh stops', cause, where: 'mesh.service' }));
     this.#unNet?.(); this.#unNet = null;
+    this.#files?.large.stop();
     await this.#direct?.stop().catch((cause) => reportFailure({ what: 'close the same-wifi connections when the mesh stops', cause, where: 'mesh.service' }));
     this.#relay?.stop();
     this.closeHostMeeting();
@@ -652,7 +659,16 @@ export class MeshService {
    * A set switch finished on disk (join-sets.ts): forget every part of the old set and go live on the new one. The folders of the chat store, the replicator and the chat
    * feed are NOT touched: they hold the user's chats and are the same on both sides of the switch.
    */
-  private async restartLive(): Promise<void> {
+  /** Set while the store is put away to be opened again; readers wait for it. */
+  #restarting: Promise<void> | null = null;
+  #reopened: (() => void) | null = null;
+  private holdReaders(): void { this.#restarting ??= new Promise<void>((done) => { this.#reopened = done; }); }
+  private releaseReaders(): void { this.#reopened?.(); this.#reopened = null; this.#restarting = null; }
+  private restartLive(): Promise<void> {
+    this.holdReaders();
+    return this.restartNow().finally(() => this.releaseReaders());
+  }
+  private async restartNow(): Promise<void> {
     this.#stopped = true;
     await this.shutdownLive();
     // WHY checked after every wait (review): a stop() that arrives while this restart is running must stay a stop; setting `#stopped = false` below would bring a stopped service back to life
@@ -803,7 +819,7 @@ export class MeshService {
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
       this.#relay.on('ready', () => { this.#watchOpens?.wake(); this.nudgeProjectWatchers(); this.#files?.helloAll(); this.#rep?.hello(); this.announceControl(true); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
-      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); this.#watchOpens?.wake(); this.#side?.changed(); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
+      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); this.#watchOpens?.wake(); this.#side?.changed(); this.#files?.large.retry(p.device); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
     this.#core = new DeviceCore({ identity: this.id, setId, roster: this.roster, book: this.#book, takeoverMs: this.o.genTakeoverMs ?? 15_000 });
@@ -1876,12 +1892,45 @@ export class MeshService {
     finally { if (!check) { if (moved) this.#clock.setTimeout(() => { this.#initiated.delete(chat); }, 60_000); else this.#initiated.delete(chat); } }
   }
   /** Is this project folder of this device shared with the other devices (project files)? Only a folder that was registered is. */
+  /** Large files of the synced project at `folder` that are not on this device. Null: that folder is not a synced project. */
+  async largeFiles(folder: string): Promise<ReturnType<MeshFilesTransport['large']['rows']> | null> {
+    const at = this.#files?.projectAt(folder);
+    if (!at) return null;
+    await this.#files!.large.refresh(at.o.projectId);
+    const rows = this.#files!.large.rows(at.o.projectId);
+    return Promise.all(rows.map(async (r) => {
+      const from = r.state === 'cant-now' ? await this.#offHolder(at, r.path) : null;
+      return from ? { ...r, from } : r;
+    }));
+  }
+  async #offHolder(at: { addedBy(rel: string): Promise<string | null> }, rel: string): Promise<string | null> {
+    const on = (this.#pathCarrier ?? this.#base)?.peersOn?.();
+    if (!on) return null;
+    const others = this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId)).map((d) => ({ id: toHex(d.deviceId), name: d.name }));
+    return offHolder(others, on, () => at.addedBy(rel), (id) => this.seen.get(id) ?? this.seen.firstSeen(id));
+  }
+  /** The synced project that holds `file`, with its files that are not here and, for a file inside it, that file's path in the project. */
+  async missingAt(file: string): Promise<{ folder: string; rel: string | null; rows: LargeRow[] } | null> {
+    const at = this.#files?.projectHolding(file);
+    if (!at) return null;
+    const r = await this.largeFiles(at.o.space.root);
+    return { folder: at.o.space.root, rel: within(at.o.space.root, file), rows: r ?? [] };
+  }
+  async largeFile(what: 'get' | 'stop', folder: string, rel: string): Promise<boolean> {
+    const at = this.#files?.projectAt(folder);
+    if (!at) return false;
+    const id = at.o.projectId;
+    if (what === 'get') return this.#files!.large.get(id, rel);
+    return this.#files!.large.stopOne(id, rel);
+  }
   projectShared(folder: string | null): boolean { return !!folder && this.#sharedFolders.has(folder); }
   // ---------------------------------------------------------------- project files over the mesh (design 5.7): engine only, no screen, no setting
   private startFilesNow(link: Link): void {
     const selfHex = toHex(this.id.deviceId);
     this.#files = new MeshFilesTransport({
       deviceName: this.o.deviceName, selfId: selfHex, link, now: () => this.now(), trash: this.o.trashItem, counterDir: path.join(this.dir, 'files', 'seen'),
+      // phones fetch a large file only when it is asked for (owner decision); so nothing downloads by itself on mobile data
+      autoLarge: this.o.platform !== 'android', largeFileBytes: LARGE_FILE_BYTES,
       // the roster minus this device and removed ones (activeDevices already leaves removed devices out)
       peers: () => this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
       // WHY the relay's list of who is connected: a project's files go only to a device that is on right now (live), never into the relay's storage; a carrier that cannot say counts as on
@@ -1895,7 +1944,7 @@ export class MeshService {
     const ids = new ProjectIds(path.join(this.dir, 'files', 'project-ids.json')); this.#projectIds = ids;
     const isMember = (h: string): boolean => this.isMember(h);
     this.#fetchHolder = new FetchHolder({
-      link, isMember, online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; }, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'),
+      link, isMember, online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; }, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
       port: {
         projectOfChat: async (chat) => {
           const row = (await this.chats()).find((r) => r.chatId === chat);
@@ -1943,7 +1992,7 @@ export class MeshService {
     this.#fetchClient = new FetchClient({ link, log: this.o.log, isOnline: async (h) => (await this.devicesOnline()).includes(h) });
     // WHY no fetcher without a home folder: a copy cannot be placed "the same place relative to home" without one; every call then answers `off`
     if (home) this.#fetcher = new ProjectFetcher({
-      client: this.#fetchClient, ids, home, selfHex, folderIsHere: (x) => (this.o.projectIsHere ? this.o.projectIsHere(x) : projectFolderIsHere(x)), journal: path.join(this.dir, 'files', 'fetch-jobs.json'),
+      client: this.#fetchClient, ids, home, selfHex, autoLarge: this.o.platform !== 'android', folderIsHere: (x) => (this.o.projectIsHere ? this.o.projectIsHere(x) : projectFolderIsHere(x)), journal: path.join(this.dir, 'files', 'fetch-jobs.json'),
       // WHY the chat is added here: the engine's events name only the job, but the strip belongs to a chat (also after a restart, when the window never started the job)
       emit: (e) => {
         const chat = this.#fetcher?.chatOf(e.job) ?? this.#fetchLast.get(e.job)?.chat ?? null;
@@ -2765,7 +2814,19 @@ export class MeshService {
   /** Chat-list rows (design 6.5) for every chat this device holds, from the store and the replicator. Read only. */
   /** True while the chat store and replicator run (a device that just left its set, or has none, has no store running: its chat list is empty here, never an error). */
   chatsReady(): boolean { return !!this.#rep && !!this.#repStore; }
-  async chats(only?: string): Promise<ChatRow[]> { if (!this.chatsReady()) return []; const hc = this.#hostChange; const ctl = this.#ctl; return this.withoutHelperCopies((await listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }, only)).filter((r) => !this.#foldedStrays.has(r.chatId) || this.#chatFile.has(r.chatId))); }
+  async chats(only?: string): Promise<ChatRow[]> {
+    for (let tried = 0; ; tried++) {
+      const store = this.#repStore;
+      try { return await this.chatsNow(only); }
+      catch (e) {
+        // WHY asked again: a change of group puts the store away under a read that is running. Only then is the restart waited for (code inside a restart that reads the list must not wait for itself).
+        if (tried >= 3 || !(e instanceof StoreError && e.code === 'closed') || (!this.#restarting && this.#repStore === store)) throw e;
+        // (bounded: a switch whose saving keeps failing must not leave the list waiting for ever)
+        await Promise.race([this.#restarting, new Promise<void>((done) => { setTimeout(done, 20_000).unref?.(); })]);
+      }
+    }
+  }
+  private async chatsNow(only?: string): Promise<ChatRow[]> { if (!this.chatsReady()) return []; const hc = this.#hostChange; const ctl = this.#ctl; return this.withoutHelperCopies((await listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }, only)).filter((r) => !this.#foldedStrays.has(r.chatId) || this.#chatFile.has(r.chatId))); }
   /** WHY: earlier versions copied each helper of a YouCoded chat as a chat of its own. They are left out of the list by what their first line says (the same answer on every device that holds it); nothing is deleted. */
   readonly #helperCopies = new Map<string, boolean>();
   private async withoutHelperCopies(rows: ChatRow[]): Promise<ChatRow[]> {

@@ -16,6 +16,12 @@ export function useAppPlaces() {
     window.addEventListener('youcoded:open-model-providers', open);
     return () => window.removeEventListener('youcoded:open-model-providers', open);
   }, []);
+  // A project's "Sync is turned off" box asks the same way.
+  useEffect(() => {
+    const open = () => { setSyncAutoOpen(true); setSettingsOpen(true); };
+    window.addEventListener('youcoded:open-sync', open);
+    return () => window.removeEventListener('youcoded:open-sync', open);
+  }, []);
   useEffect(() => {
     // Both flags: App owns the drawer, AssistantSettingsRow the page inside.
     const open = () => { setSpecialistsAutoOpen(true); setSettingsOpen(true); };

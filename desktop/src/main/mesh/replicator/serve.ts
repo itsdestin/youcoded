@@ -111,7 +111,7 @@ export async function onWant(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue
   // WHY an answer waits instead of being refused or sent outside the budget (review 9, finding 2): answers were sent whether or not the relay's limit had room, so a dozen hostile askers at once pushed this device past it
   // and the relay closed its connection; and an ask refused for want of an answer token was simply forgotten (an announcement asked for once is never asked for again, so one chat stayed unknown for good). An ask that finds
   // no room in the connection's message budget, or no answer left in the asker's own share, is kept (one per asker, version and kind, the newest) and answered when it would fit: delayed, never dropped.
-  if (!fromQueue) {
+  if (!fromQueue && !ctx.link.directTo?.(peer.hex)) {
     const wait = ctx.budget.hasMessageRoom() ? answerWait(ctx, peer) : ctx.budget.retryInMs();
     if (wait > 0) {
       const dk = `${peer.hex}/${wire.toString('hex')}/${w.intro ? 'i' : 'w'}`; const had = ctx.delayedAnswers.has(dk);
@@ -253,7 +253,7 @@ function armSession(ctx: RepCtx, key: string): void {
 
 /** How long (ms) this asking device must wait before one more batch of `bytes` may be sent to it; 0 = now. Its share is the window's allowance divided by the devices asking in the last window. */
 function serveWait(ctx: RepCtx, peerHex: string, bytes: number): number {
-  const peer = ctx.peers.get(peerHex); if (!peer) return 0;
+  const peer = ctx.peers.get(peerHex); if (!peer || ctx.link.directTo?.(peerHex)) return 0;
   const now = ctx.clock.now();
   for (const [k, t] of ctx.askers) if (now - t >= SERVE_WINDOW_MS) ctx.askers.delete(k);
   while (peer.served.length && now - peer.served[0].t >= SERVE_WINDOW_MS) peer.served.shift();

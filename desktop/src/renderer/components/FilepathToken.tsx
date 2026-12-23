@@ -1,4 +1,6 @@
 import { useArtifactSelectorOptional } from '../state/ArtifactContext';
+import { BigChipEnd } from './mesh/BigFile';
+import { useProjectFile } from './mesh/project-files';
 import { originalFileName } from '../../shared/upload-name';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
 import { Tooltip } from './ui';
@@ -57,6 +59,8 @@ export function FilepathToken({ path, sessionId, variant = 'pill', label, attach
   // Basename inline; the full path is in the tooltip.
   const name = originalFileName(path.replace(/[\\/]+$/, '')) || path;
   const menuPath = resolveForMenu(path, sessionCwd);
+  const cwd = sessionCwd;
+  const meshFile = useProjectFile(cwd, path);
 
   // Shared with DeliverablesCard.
   const openFile = useOpenFilepath(sessionId);
@@ -92,9 +96,10 @@ export function FilepathToken({ path, sessionId, variant = 'pill', label, attach
       data-copy-path={menuPath || undefined}
     >
       <FileGlyph ext={ext} />
-      <span className="font-mono text-[0.85em] text-fg group-hover:underline underline-offset-2 decoration-fg-muted">
+      <span className={`${meshFile ? 'whitespace-nowrap ' : ''}font-mono text-[0.85em] text-fg group-hover:underline underline-offset-2 decoration-fg-muted`}>
         {name}
       </span>
+      {meshFile && <BigChipEnd file={meshFile} />}
     </button>
     </Tooltip>
   );

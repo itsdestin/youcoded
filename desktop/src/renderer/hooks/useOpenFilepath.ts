@@ -12,6 +12,7 @@ import { findBestMatch, buildArtifactifyArgs } from '../components/filepath-matc
 import { describeReadError } from '../components/artifact-views/read-error-copy';
 import { isWatchedChat } from '../state/watch-state';
 import { getCapabilities } from '../platform';
+import { hasProjectFiles, inFolder, lookUpProjectFile } from '../components/mesh/project-files';
 import { originalFileName } from '../../shared/upload-name';
 import { plainMessage } from '../utils/ipc-error';
 import { attachedFile, showAttachedFile, type AttachedFile } from '../state/attached-file-store';
@@ -284,6 +285,16 @@ export async function openFilepath(
           : again.kind === 'failed' && again.detail ? `Couldn’t open ${name}: ${again.detail}` : `Couldn’t open ${name}.`);
       }
     };
+
+    // A large file of this project that is not on this device yet: its screen offers the download.
+    const away = hasProjectFiles() ? await lookUpProjectFile(folder, path) : undefined;
+    if (!isCurrent()) return;
+    if (away && !away.file.hasOld) {
+      // Beside the chat's folder, but in the same project: named by where it is.
+      const rel = inFolder(folder, away.absolute);
+      show({ id: rel ?? away.absolute, path: rel ?? away.absolute, kind: rel ? 'internal' : 'external', absolutePath: rel ? null : away.absolute, lastModified: '', status: 'active', versions: [], comments: [], tags: [], discovered: true } as ArtifactRecord);
+      return;
+    }
 
     try {
       // 2. Ask the host about THIS path, rather than downloading the whole project list (large over

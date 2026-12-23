@@ -62,6 +62,10 @@ export const meshChannels: MainChannelDef[] = [
   // "Run it there" (watching deck 2, T-3..T-5). remoteAllowed:false like the rest: the tap is on this device.
   defineChannel({ name: IPC.MESH_MOVE_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveFacts(moveReq(req)), OFF) }),
   defineChannel({ name: IPC.MESH_MOVE_CHAT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveChat(moveReq(req)), OFF) }),
+  // Large files not on this device (main/mesh/files/large-fetch.ts). Window-only like the rest.
+  defineChannel({ name: IPC.MESH_PROJECT_FILES, kind: 'handle', remoteAllowed: false, handler: ({ folder }) => live((ui) => ui.projectFiles(String(folder ?? '')), OFF) }),
+  defineChannel({ name: IPC.MESH_PROJECT_FILE_GET, kind: 'handle', remoteAllowed: false, handler: ({ folder, path: file }) => live((ui) => ui.projectFile('get', String(folder ?? ''), String(file ?? '')), { ok: false }) }),
+  defineChannel({ name: IPC.MESH_PROJECT_FILE_STOP, kind: 'handle', remoteAllowed: false, handler: ({ folder, path: file }) => live((ui) => ui.projectFile('stop', String(folder ?? ''), String(file ?? '')), { ok: false }) }),
   // "Restore deleted files": window-only like the rest. With the Mesh off: an empty list / a named "off".
   defineChannel({ name: IPC.MESH_TRASH_LIST, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.trashList(), { ok: true as const, projects: [] }) }),
   defineChannel({ name: IPC.MESH_TRASH_RESTORE, kind: 'handle', remoteAllowed: false, handler: ({ ids }) => live((ui) => ui.trashRestore(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []), OFF) }),

@@ -729,6 +729,14 @@ export class Replicator {
       throw e;
     }
   }
+  /** Announcements from a peer that are still being taken in. WHY waited for before its heads are read: what it holds of a version not yet known here is ignored, and the next such list is minutes away. */
+  readonly #introducing = new WeakMap<PeerInfo, Promise<void>>();
+  private takeIntros(peer: PeerInfo, intros: IntroBody[]): Promise<void> {
+    const before = this.#introducing.get(peer) ?? Promise.resolve();
+    const run = before.then(async () => { for (const i of intros) await this.onIntro(peer, i); });
+    this.#introducing.set(peer, run.catch(() => undefined /* benign: the frame's own handler is told */));
+    return run;
+  }
   private async onFrameInner(f: LinkFrame): Promise<void> {
     if (!REPLICATOR_KINDS.has(f.header.kind) || this.#stopped) return;
     const peer = this.peerOf(f.header.from);
@@ -739,11 +747,11 @@ export class Replicator {
       // name as a possible hand-served app channel. These are mesh message kinds, not app channels; the chain keeps that guard exception-free.
       const kind = f.header.kind;
       if (kind === KIND_SUM) { const sb = parseSumBody(f.body); await this.onSum(peer, sb.digest, sb.ask); }
-      else if (kind === KIND_HEADS) await this.onHeads(peer, parseHeadsBody(f.body));
+      else if (kind === KIND_HEADS) { await this.#introducing.get(peer); await this.onHeads(peer, parseHeadsBody(f.body)); }
       else if (kind === KIND_WANT) await onWant(this.#ctx, peer, parseWantBody(f.body));
       else if (kind === KIND_ACK) await onAck(this.#ctx, peer, parseAckBody(f.body));
       else if (kind === KIND_NAK) await this.onNak(peer, parseNakBody(f.body));
-      else if (kind === KIND_INTRO) for (const i of parseIntrosBody(f.body)) await this.onIntro(peer, i);
+      else if (kind === KIND_INTRO) await this.takeIntros(peer, parseIntrosBody(f.body));
     } catch (e) {
       if (e instanceof FrameReject || (e as { name?: string }).name === 'MeshCryptoError') throw e; // named by the link
       this.#ctx.bump('handler-error');
@@ -825,7 +833,8 @@ export class Replicator {
     this.#ctx.bump('intro-push-started');
     const step = (): void => {
       if (this.#stopped || this.#ctx.peers.get(peer.hex) !== peer) return;
-      while (todo.length > 0 && this.#ctx.introRate.take() && this.#ctx.budget.hasMessageRoom()) {
+      const direct = this.#o.link.directTo?.(peer.hex) === true;
+      while (todo.length > 0 && (direct || (this.#ctx.introRate.take() && this.#ctx.budget.hasMessageRoom()))) {
         const page = todo.splice(0, MAX_INTROS_PER_FRAME).flatMap((w) => this.#directory.intro(w) ?? []);
         if (page.length > 0) { this.#ctx.sendLive(KIND_INTRO, introsBodyOf(page), peer.id); for (let n = 0; n < page.length; n++) this.#ctx.bump('intro-pushed'); }
       }
@@ -881,12 +890,12 @@ export class Replicator {
         const run = this.#ctx.runOf(wire); const claimed = Math.max(0, ...[...this.#ctx.peers.values()].map((p) => p.heads.get(k)?.lines ?? 0));
         if (!run.pull || run.lastHead.lines >= claimed || now - run.pull.at >= stall) this.#asking.delete(k);
       }
-      while (this.#asking.size < PULL_WINDOW && this.#backlog.size > 0) {
+      while (this.#asking.size < PULL_WINDOW && this.#backlog.size > 0 && this.#ctx.askRate.retryInMs === 0 && this.#ctx.budget.hasMessageRoom()) {
         let best: [string, Buffer] | null = null; let bestAt = -Infinity;
         for (const e of this.#backlog) { const at = this.recency(e[1]); if (!best || at > bestAt) { best = e; bestAt = at; } }
         const [k, wire] = best as [string, Buffer];
         this.#backlog.delete(k); this.#asking.set(k, wire);
-        void this.reconsider(wire).catch((e: unknown) => { if (!this.#stopped) this.#fail({ what: 'look at a chat copy whose turn came', cause: e, where: 'mesh.replicator' }); });
+        void this.reconsider(wire).catch((e: unknown) => { if (!this.#stopped) this.#fail({ what: 'look at a chat copy again', cause: e, where: 'mesh.replicator' }); });
       }
       if (this.#backlog.size > 0) this.pump();
     }, PUMP_MS);
@@ -910,10 +919,17 @@ export class Replicator {
       if (lastHave !== undefined && lastAt !== undefined && opts.haveLines <= lastHave && nowE - lastAt < WANT_GAP_MS) { this.#ctx.bump('want-held-back'); this.armWantRetry(wire, run, WANT_GAP_MS - (nowE - lastAt)); return; }
     }
     const key = wire.toString('hex');
-    if (opts.haveLines === undefined && !opts.urgent && !this.#asking.has(key) && this.#asking.size >= PULL_WINDOW) { run.wantAt.delete(peer.hex); this.#backlog.set(key, wire); this.pump(); return; }
     // WHY paced here (review 7, finding 7): a device learning of hundreds of chats at once asked for all of them in one instant; the peer answers only WANTS_IN_PER_SECOND (burst 250) and the rest waited for the
-    // stall timer, seconds each. Asks now leave at most ASKS_PER_SECOND a second over all peers, and only while the connection's shared send budget has room (review 8), the rest a moment later, so none is dropped.
-    if (!(this.#ctx.budget.hasMessageRoom() && (opts.urgent || this.#ctx.askRate.take()))) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs())); return; }
+    // stall timer, seconds each. A chat that must wait (the places are taken, the ask rate is used up, or the connection has no room) waits in the backlog, so none is dropped or looked at again and again.
+    const whole = opts.haveLines === undefined && !opts.urgent;
+    if (!this.#o.link.directTo?.(peer.hex)) {
+      const full = whole && !this.#asking.has(key) && this.#asking.size >= PULL_WINDOW;
+      if (full || !(this.#ctx.budget.hasMessageRoom() && (opts.urgent || this.#ctx.askRate.take()))) {
+        if (opts.haveLines !== undefined) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs())); return; }
+        if (!full && !this.#backlog.has(key)) this.#ctx.bump('want-paced');
+        run.wantAt.delete(peer.hex); this.#asking.delete(key); this.#backlog.set(key, wire); this.pump(); return;
+      }
+    }
     const head = await this.#o.store.head(v.local);
     let have = opts.haveLines ?? (repairFrom(head) ?? head.lines);
     let hash: string | null = null;

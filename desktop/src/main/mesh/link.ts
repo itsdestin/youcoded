@@ -20,7 +20,7 @@
 //   files.bundle-chunk      project-file bundles, now LIVE pieces (never stored at the relay): paced and resumed by the receiver's files.bundle-have; a quiet transfer is offered again after 20 s or at the receiver's next hello; a
 //                           restart re-sends from scratch
 //   note                    test mode stand-in; nothing heals it (never sent in a real run)
-//   LIVE ONLY (no outbox, repeated by their senders, nothing to heal): fetch.* (files/fetch.ts), rep.sum rep.heads rep.intro rep.want rep.ack rep.nak, ctl.sum ctl.have, files.tip files.want files.bundle-chunk files.bundle-have, reg-ask reg-answer
+//   LIVE ONLY (no outbox, repeated by their senders, nothing to heal): fetch.* (files/fetch.ts), rep.sum rep.heads rep.intro rep.want rep.ack rep.nak, ctl.sum ctl.have, files.tip files.want files.bundle-chunk files.bundle-have files.large-get files.large-piece, reg-ask reg-answer
 //
 // RECEIVING. A carrier "ring" (live doorbell) or a (re)connect makes the link fetch each followed group after its
 // cursor. Every frame goes through FrameReceiver.open, which authenticates, decrypts and verifies the signature.
@@ -448,6 +448,13 @@ export class Link {
         for (let k = 0; !head && k < TURNS.length; k++) { const lane = TURNS[(this.#turn + k) % TURNS.length]; head = this.#outbox.find((o) => o.lane === lane && free(o)); taken = k + 1; }
         if (!head) break;
         this.#turn = (this.#turn + taken) % TURNS.length;
+        // WHY paced (review 8, finding 1): the relay closes a connection over 300 messages in 10 s and refuses holds past 100; a hold waits for room under this device's share. Asked BEFORE sealing: a sealed
+        // frame goes first on every later pass, so a copy's frame sealed and then refused room would hold up a line just typed.
+        const metered = this.#o.carrier.metered?.() !== false;
+        if (metered && !this.budget.tryHold(head.lane === 'live')) {
+          if (head.lane !== 'live' && this.budget.hasUrgentRoom() && this.#outbox.some((o) => o.lane === 'live' && free(o))) { this.#turn = 0; continue; }
+          this.later(() => { void this.flush(); }, this.budget.retryInMs(true)); return;
+        }
         const done = (): void => { const i = this.#outbox.indexOf(head); if (i >= 0) this.#outbox.splice(i, 1); };
         try {
           if (!head.sealed) {
@@ -456,9 +463,6 @@ export class Link {
             const wire = this.#sender.seal({ secret, gen, group: head.group, kind: head.kind, body: head.body, to: head.to ?? null });
             head.sealed = { wire, counter: this.#sender.framesSealed - 1 };
           }
-          // WHY paced (review 8, finding 1): the relay closes a connection over 300 messages in 10 s and refuses holds past 100; a hold waits for room under this device's share
-          const metered = this.#o.carrier.metered?.() !== false;
-          if (metered && !this.budget.tryHold()) { this.later(() => { void this.flush(); }, this.budget.retryInMs(true)); return; }
           const r = await this.#o.carrier.hold(head.group, this.sessionHex, (head.holdN ??= ++this.#holdCounter), head.sealed.wire, head.line === true);
           if (r === 'stored') { if (metered) this.budget.spend(); this.#o.carrier.ring(head.group); }
           this.#retryTries = 0;
@@ -926,6 +930,8 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
   'rep.nak': { durable: false, heal: 'live, repeated by its sender' },
   'ctl.sum': { durable: false, heal: 'live, repeated by its sender' },
   'ctl.have': { durable: false, heal: 'live, repeated by its sender' },
+  'files.large-get': { durable: false, heal: 'live; the fetching device asks again after a pause (files/large-fetch.ts)' },
+  'files.large-piece': { durable: false, heal: 'live; a piece that does not come is asked for again' },
   'files.tip': { durable: false, heal: 'live, repeated by its sender' },
   'files.want': { durable: false, heal: 'live, repeated by its sender' },
   'reg-ask': { durable: false, heal: 'live, repeated by its sender' },
