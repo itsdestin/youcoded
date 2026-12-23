@@ -123,10 +123,10 @@ export function PageNotesSetting({ pageId }: { pageId: string }) {
           description={on ? 'Allowed. The assistant reads them in this page’s chat.' : 'Not used. The assistant does not read them.'}
           control={<div className="flex items-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => setReading(true)}>Read</Button>
-            {on || !isRemoteMode()
-              ? <Toggle checked={on} onChange={(v) => { void control.answer(v); }} aria-label="Use the page’s notes" />
-              : <FinishOnComputer size="sm" />}
+            {(on || !isRemoteMode()) && <Toggle checked={on} onChange={(v) => { void control.answer(v); }} aria-label="Use the page’s notes" />}
           </div>} />
+        {/* Under the row, not in it: beside Read it squeezed the words into a narrow column on a phone. */}
+        {!on && isRemoteMode() && <div className="mt-2 flex flex-col"><FinishOnComputer size="sm" /></div>}
       </div>
       <NotesDialog control={control} open={reading} onClose={() => setReading(false)} />
     </section>

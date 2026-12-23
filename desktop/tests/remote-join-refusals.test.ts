@@ -7,6 +7,7 @@ const install = vi.fn(async () => ({ slug: 'x', installed: true, connected: fals
 
 import { bindIntegrations, integrationsChannels } from '../src/main/ipc/integrations';
 import { projectChannels } from '../src/main/ipc/project';
+import { refuseProtectedWrite } from '../src/main/ipc/file-gates';
 
 const phone = { door: 'remote', clientId: 'c' } as never;
 
@@ -49,5 +50,40 @@ describe('the every-project instructions file from a paired screen', () => {
     fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'mine');
     // Passes this check and goes on to the folder gate.
     expect(await guard()).not.toMatchObject({ error: 'not-a-context-file' });
+  });
+});
+
+// A paired screen may write files in a project, but two files carry a yes that is given on the computer.
+describe('files a paired screen may not write', () => {
+  const env = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  let home: string;
+  beforeEach(() => {
+    home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'yc-join-')));
+    fs.mkdirSync(path.join(home, '.claude'));
+    fs.mkdirSync(path.join(home, 'Pages', 'theirs', '.share'), { recursive: true });
+    process.env.HOME = home; process.env.USERPROFILE = home;
+  });
+  afterEach(() => {
+    process.env.HOME = env.HOME; process.env.USERPROFILE = env.USERPROFILE;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const refused = (ctx: never, p: string) => refuseProtectedWrite(ctx, p);
+  const computer = { door: 'desktop' } as never;
+
+  it('refuses a page’s share record, however the folder is spelled or linked', async () => {
+    const record = path.join(home, 'Pages', 'theirs', '.share', 'record.json');
+    expect(await refused(phone, record)).toBe(true);
+    expect(await refused(phone, path.join(home, 'Pages', 'theirs', '.SHARE', 'record.json'))).toBe(true);
+    fs.symlinkSync(path.dirname(record), path.join(home, 'alias'), 'junction');
+    expect(await refused(phone, path.join(home, 'alias', 'record.json'))).toBe(true);
+    expect(await refused(computer, record)).toBe(false);
+  });
+
+  it('refuses bringing the every-project file into being through another way to the folder', async () => {
+    fs.symlinkSync(path.join(home, '.claude'), path.join(home, 'alias'), 'junction');
+    expect(await refused(phone, path.join(home, 'alias', 'CLAUDE.md'))).toBe(true);
+    expect(await refused(phone, path.join(home, '.claude', 'claude.md'))).toBe(true);
+    expect(await refused(phone, path.join(home, 'Pages', 'CLAUDE.md'))).toBe(false);
+    expect(await refused(computer, path.join(home, '.claude', 'CLAUDE.md'))).toBe(false);
   });
 });

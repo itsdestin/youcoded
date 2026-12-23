@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // A paired phone or browser cannot make assistants (device table: own-assistants), so no button there may offer to.
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

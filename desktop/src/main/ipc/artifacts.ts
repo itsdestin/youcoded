@@ -32,7 +32,7 @@ import { getFileVersions } from '../artifacts/file-versions';
 import { getConversationStore, resolveSessionName } from '../conversations/service';
 import { isRealSessionName } from '../../shared/session-title';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
-import { isVisitor, refuseUnknownRoot, refuseUnknownProject, refuseUnseenRecording } from './file-gates';
+import { isVisitor, refuseProtectedWrite, refuseUnknownRoot, refuseUnknownProject, refuseUnseenRecording } from './file-gates';
 import { originalFileName } from '../../shared/upload-name';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { getMediaSupport } from '../media/service';
@@ -378,7 +378,8 @@ export const artifactsChannels: MainChannelDef[] = [
         // Renaming a folder would take the private files in it out from under the names that protect them.
         const st = from ? await fs.promises.stat(from).catch(() => null) : null; // benign: renameArtifact answers for a missing file
         if (st && !st.isFile()) return { ok: false as const, error: 'not-a-file' };
-        if (from && await isPhoneDeniedFile(from, path.join(path.dirname(from), String(newName).trim() + path.extname(a!.path)))) {
+        const to = from && path.join(path.dirname(from), String(newName).trim() + path.extname(a!.path));
+        if (from && (await isPhoneDeniedFile(from, to) || await refuseProtectedWrite(ctx, from, to))) {
           return { ok: false as const, error: KEPT_ON_COMPUTER };
         }
       }
@@ -431,7 +432,7 @@ export const artifactsChannels: MainChannelDef[] = [
       });
       if (!auth.ok) return auth;
       const realPath = auth.realPath;
-      if (isVisitor(ctx) && await isPhoneDeniedFile(fullPath, realPath)) return { ok: false as const, error: KEPT_ON_COMPUTER };
+      if (isVisitor(ctx) && (await isPhoneDeniedFile(fullPath, realPath) || await refuseProtectedWrite(ctx, fullPath, realPath))) return { ok: false as const, error: KEPT_ON_COMPUTER };
 
       // A rename would replace a read-only file, and the person locked it on purpose (Restore checks the same).
       // A file that is not there yet is fine: saving recreates it.
@@ -515,7 +516,8 @@ export const artifactsChannels: MainChannelDef[] = [
     name: IPC.ARTIFACTS_IMPORT_FILE, kind: 'handle', remoteOnError: readFailure,
     // Into a project the computer shows; neither end, nor the file it would write, may be on the private list.
     remoteGuard: async (p, ctx) => (await refuseUnknownRoot(p?.projectRoot, ctx))
-      ?? (await isPhoneDeniedFile(p?.sourcePath, p?.destDir, writtenFile(p)) ? { ok: false as const, error: KEPT_ON_COMPUTER } : undefined),
+      ?? (await isPhoneDeniedFile(p?.sourcePath, p?.destDir, writtenFile(p)) || await refuseProtectedWrite(ctx, writtenFile(p))
+        ? { ok: false as const, error: KEPT_ON_COMPUTER } : undefined),
     handler: async ({ projectRoot, sourcePath, destDir, opts }) => {
       const result = await importFile({
         projectRoot, sourcePath, destDir,
