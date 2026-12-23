@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Callout, CARD_LEVEL_1, Dialog, ErrorState, SectionLabel, SettingRow, Toggle } from '../../ui';
 import type { PageNotes } from '../../../../shared/page-share-types';
+import { isRemoteMode } from '../../../platform';
 import { pageShareBridge, pageShareChanged, usePageShareSignal } from './use-page-share';
 
 interface NotesControl {
@@ -46,6 +47,9 @@ export function usePageNotes(pageId: string | null, refreshKey?: unknown): Notes
   return { notes, error, busy, answer, retry };
 }
 
+/** Stands where an Allow would be on a paired phone or browser: the computer refuses it there (ipc/page-sharing.ts). */
+const FinishOnComputer = ({ size }: { size?: 'sm' }) => <Button size={size} disabled data-finish-on-computer>Finish on your computer</Button>;
+
 /** What "Read" opens: the notes as written (plain text, so nothing in them is hidden by formatting), and the two answers. */
 function NotesDialog({ control, open, onClose }: { control: NotesControl; open: boolean; onClose: () => void }) {
   const press = (allow: boolean) => { onClose(); void control.answer(allow); };
@@ -54,7 +58,7 @@ function NotesDialog({ control, open, onClose }: { control: NotesControl; open: 
       title="Notes for the assistant" subtitle="Written by the page’s author"
       footer={<div className="flex items-center justify-end gap-2">
         <Button variant="secondary" disabled={control.busy} onClick={() => press(false)}>Don’t use</Button>
-        <Button disabled={control.busy} onClick={() => press(true)}>Allow</Button>
+        {isRemoteMode() ? <FinishOnComputer /> : <Button disabled={control.busy} onClick={() => press(true)}>Allow</Button>}
       </div>}>
       <div className={`${CARD_LEVEL_1} p-3 text-sm text-fg-2 leading-relaxed whitespace-pre-wrap break-words select-text`}>{control.notes?.text}</div>
     </Dialog>
@@ -91,9 +95,9 @@ export function PageNotesStrip({ control, sessionId, onNewChat }: { control: Not
         actions={notes.state === 'waiting' ? <>
           <Button variant="secondary" size="sm" onClick={() => setReading(true)}>Read</Button>
           <Button variant="secondary" size="sm" disabled={control.busy} onClick={() => { void control.answer(false); }}>Don’t use</Button>
-          <Button size="sm" disabled={control.busy} onClick={() => { void control.answer(true); }}>Allow</Button>
+          {isRemoteMode() ? <FinishOnComputer size="sm" /> : <Button size="sm" disabled={control.busy} onClick={() => { void control.answer(true); }}>Allow</Button>}
         </> : notes.state === 'declined' ? <>
-          <Button variant="secondary" size="sm" disabled={control.busy} onClick={() => { void control.answer(true); }}>Use them</Button>
+          {isRemoteMode() ? <FinishOnComputer size="sm" /> : <Button variant="secondary" size="sm" disabled={control.busy} onClick={() => { void control.answer(true); }}>Use them</Button>}
           {stale && newChat}
         </> : newChat}>
         {words}
@@ -119,8 +123,10 @@ export function PageNotesSetting({ pageId }: { pageId: string }) {
           description={on ? 'Allowed. The assistant reads them in this page’s chat.' : 'Not used. The assistant does not read them.'}
           control={<div className="flex items-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => setReading(true)}>Read</Button>
-            <Toggle checked={on} onChange={(v) => { void control.answer(v); }} aria-label="Use the page’s notes" />
+            {(on || !isRemoteMode()) && <Toggle checked={on} onChange={(v) => { void control.answer(v); }} aria-label="Use the page’s notes" />}
           </div>} />
+        {/* Under the row, not in it: beside Read it squeezed the words into a narrow column on a phone. */}
+        {!on && isRemoteMode() && <div className="mt-2 flex flex-col"><FinishOnComputer size="sm" /></div>}
       </div>
       <NotesDialog control={control} open={reading} onClose={() => setReading(false)} />
     </section>

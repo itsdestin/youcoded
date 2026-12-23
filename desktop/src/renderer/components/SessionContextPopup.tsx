@@ -3,6 +3,7 @@ import { Dialog, SettingRow, SegmentedTabs, Callout, Button, SectionLabel, FoldR
 import { EveryProjectFile, FileRow, SkippedImports, folderOf, ruleWhen } from './SessionContextFiles';
 import { ContextEditorOverlay } from './project-view/ContextEditorOverlay';
 import { getCapabilities, isRemoteMode } from '../platform';
+import { featureWorks } from '../feature-gate';
 import { UnifiedDiff } from './diff/UnifiedDiff';
 import MarkdownContent from './MarkdownContent';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
@@ -672,7 +673,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                 </div>
               )}
               {/* Only YouCoded's own instructions can be swapped for yours. */}
-              {!otherEngine && window.claude?.native?.supported === true && (
+              {!otherEngine && window.claude?.native?.supported === true && featureWorks('own-assistants') && (
                 <div className="mt-1.5">
                   <SettingRow
                     variant="item"

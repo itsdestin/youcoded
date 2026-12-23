@@ -73,7 +73,7 @@ import { ImportFileDialog } from './ImportFileDialog';
 import { originalFileName } from '../../../shared/upload-name';
 import { readStoredShowHidden, storeShowHidden } from './hidden-files';
 import { featureWorks } from '../../feature-gate';
-import { getCapabilities } from '../../platform';
+import { getCapabilities, isRemoteMode } from '../../platform';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { Tooltip } from '../ui';
 
@@ -906,7 +906,8 @@ export function ProjectView(props: ProjectViewProps) {
                 onEditFile={setEditingContext}
                 onOpenInfo={setInfoScope}
                 onAddInstructions={getCapabilities().projectWrites ? () => setEditingContext(newProjectInstructions(activeProject.path)) : undefined}
-                onAddGlobalInstructions={getCapabilities().projectWrites ? (p) => setEditingContext(newEveryProjectInstructions(p)) : undefined}
+                // Creating it is refused to a paired screen (ipc/project.ts), as in the chat's context popup.
+                onAddGlobalInstructions={getCapabilities().projectWrites && !isRemoteMode() ? (p) => setEditingContext(newEveryProjectInstructions(p)) : undefined}
               />
             )}
             {/* Memory → its page; project/global → Overview. */}

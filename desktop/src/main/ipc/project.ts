@@ -6,7 +6,7 @@ import { IPC } from '../../shared/backend-contract';
 import { listConversations, repoInfo, listContextFiles, readContext } from '../project-read-service';
 import { writeContextFile } from '../project-context';
 import { defineChannel, type MainChannelDef } from './channel-def';
-import { isVisitor, refuseUnknownRoot } from './file-gates';
+import { isVisitor, refuseProtectedWrite, refuseUnknownRoot } from './file-gates';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 
 /** The answer a phone has always been given when a read throws. */
@@ -53,6 +53,8 @@ export const projectChannels: MainChannelDef[] = [
     remoteGuard: async (p, ctx) => {
       if (typeof p?.absolutePath !== 'string' || typeof p?.content !== 'string') return { ok: false, error: 'bad-request' };
       if (await isPhoneDeniedFile(p.absolutePath)) return { ok: false, error: KEPT_ON_COMPUTER };
+      // Editing the every-project file is remote access; bringing it into being is done on the computer.
+      if (await refuseProtectedWrite(ctx, p.absolutePath)) return { ok: false, error: 'not-a-context-file' };
       return (await refuseUnknownRoot(p.projectPath, ctx)) ?? undefined;
     },
     handler: ({ projectPath, absolutePath, content }) => writeContextFile(projectPath, absolutePath, content),

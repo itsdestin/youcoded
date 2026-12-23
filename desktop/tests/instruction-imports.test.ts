@@ -180,6 +180,16 @@ describe('fitting a small model', () => {
     }
   });
 
+  it('does not shorten the importing file when its imports fill the rest exactly', async () => {
+    const names = Array.from({ length: 30 }, (_, i) => `part${i}.md`);
+    write(work, 'CLAUDE.md', `KEEP ME ${names.map((n) => `@${n}`).join(' ')}`);
+    for (const n of names) write(work, n, 'part');
+    for (let tokens = 300; tokens <= 340; tokens += 1) {
+      const files = await prepareProjectInstructions(work, tokens);
+      expect(files[0].truncated, `${tokens} tokens`).toBe(false);
+    }
+  });
+
   it('many imports never push the importing file out', async () => {
     const names = Array.from({ length: 30 }, (_, i) => `part${i}.md`);
     write(work, 'CLAUDE.md', `KEEP ME ${names.map((n) => `@${n}`).join(' ')}`);

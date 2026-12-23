@@ -30,8 +30,10 @@ export function connectionChange(current: { id: string; label: string }[], conte
   }
   const added = next.filter((n) => !current.some((c) => c.id === n.id));
   const removed = current.filter((c) => !next.some((n) => n.id === c.id));
+  if (!added.length && !removed.length) return 'Keeps the same connections; their settings may change.';
+  // The current settings are not known here (secrets are masked), so a kept one is never said to be untouched.
   return [added.length ? `Adds ${list(added)}.` : '', removed.length ? `Removes ${list(removed)}.` : '',
-    !added.length && !removed.length ? 'Keeps the same connections; their settings may change.' : ''].filter(Boolean).join(' ');
+    current.length > removed.length ? 'The settings of the others may change.' : ''].filter(Boolean).join(' ');
 }
 
 export function McpFileChange({ tool }: { tool: Pick<ToolCallState, 'toolName' | 'input'> }) {

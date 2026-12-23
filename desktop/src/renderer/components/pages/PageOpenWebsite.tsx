@@ -39,8 +39,11 @@ function readable(part: string): string {
 /** A mail address as the email it will become. Every part of it is listed, so nothing leaves unseen.
  *  Not URLSearchParams: in a mail address "+" is a plus sign, not a space. */
 export function mailParts(url: URL): Array<{ label: string; value: string }> {
-  const parts = [{ label: 'To', value: readable(url.pathname) }];
-  for (const pair of url.search.slice(1).split('&').filter(Boolean)) {
+  // Split from the whole address, not url.search: that stops at a "#", and the mail program is handed what follows it.
+  const rest = url.href.slice(url.protocol.length);
+  const q = rest.indexOf('?');
+  const parts = [{ label: 'To', value: readable(q < 0 ? rest : rest.slice(0, q)) }];
+  for (const pair of (q < 0 ? '' : rest.slice(q + 1)).split('&').filter(Boolean)) {
     const at = pair.indexOf('=');
     const name = readable(at < 0 ? pair : pair.slice(0, at));
     const value = at < 0 ? '' : readable(pair.slice(at + 1));

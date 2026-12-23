@@ -87,7 +87,7 @@ export class IntegrationInstaller {
     return manifest[slug] ?? { slug, installed: false, connected: false };
   }
 
-  async install(slug: string): Promise<IntegrationInstallResult> {
+  async install(slug: string, opts: { fetchGit?: boolean } = {}): Promise<IntegrationInstallResult> {
     const catalog = await this.listCatalog();
     const entry = (catalog.integrations || []).find((e) => e.slug === slug);
     if (!entry) return this.recordFailure(slug, `Integration not found: ${slug}`);
@@ -107,14 +107,14 @@ export class IntegrationInstaller {
     }
 
     if (entry.setup.type === "plugin") {
-      return this.installPluginBacked(entry);
+      return this.installPluginBacked(entry, opts.fetchGit !== false);
     }
 
     // An error, not a success that does nothing.
     return this.recordFailure(slug, `This integration's setup method isn't supported in this version.`);
   }
 
-  private async installPluginBacked(entry: IntegrationEntry): Promise<IntegrationInstallResult> {
+  private async installPluginBacked(entry: IntegrationEntry, fetchGit: boolean): Promise<IntegrationInstallResult> {
     const pluginId = entry.setup.pluginId;
     if (!pluginId) return this.recordFailure(entry.slug, "setup.pluginId missing");
     if (!this.deps.getPluginEntryById) {
@@ -126,8 +126,8 @@ export class IntegrationInstaller {
 
     // Hand off to the real plugin installer. It wires up all four Claude Code
     // registries so /reload-plugins picks the plugin up.
-    // Pressed by the person, so Git is fetched if it is all that is missing (git-on-demand.ts).
-    const result = await withGitInstalled(() => installPlugin({
+    // Pressed by the person at this computer, so Git is fetched if it is all that is missing (git-on-demand.ts).
+    const run = () => installPlugin({
       id: plugin.id,
       sourceType: plugin.sourceType || "local",
       sourceRef: plugin.sourceRef || plugin.id,
@@ -136,7 +136,8 @@ export class IntegrationInstaller {
       description: plugin.description,
       author: plugin.author,
       version: plugin.version,
-    }), () => { /* the built-ins are fetched again at the next launch */ });
+    });
+    const result = fetchGit ? await withGitInstalled(run, () => { /* the built-ins are fetched again at the next launch */ }) : await run();
 
     if (result.status === "failed") {
       return this.recordFailure(entry.slug, result.error || "Plugin install failed");

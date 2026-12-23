@@ -115,6 +115,9 @@ const NOTES_CHAT = { pageChat: 'open', seed: 'bubbles-page-money-cc' };
 const NOTES: readonly ScreenEntry[] = [
   ...(['waiting', 'changed', 'declined'] as const).map((st) => ({ ...pg(`${MONEY}#notes-${st}`, 'view', 'sharing', 'page-chat'), params: { ...NOTES_CHAT, shareNotes: st }, newIn: 'after' as const })),
   { ...pg(`${FOCUS}#notes-waiting-phone`, 'view', 'sharing', 'page-chat', 'narrow'), params: { ...NOTES_CHAT, shareNotes: 'waiting' }, viewport: PHONE, newIn: 'after' as const },
+  // A paired phone: it may read and decline, and the computer is where Allow is.
+  { ...pg(`${FOCUS}#notes-waiting-paired`, 'view', 'sharing', 'page-chat', 'narrow'), params: { ...NOTES_CHAT, shareNotes: 'waiting', connection: 'remote' }, viewport: PHONE, newIn: 'after' as const },
+  { ...pg('pages/library/settings#notes-paired', 'dialog', 'sharing', 'narrow'), params: { pagesSettings: 'page-money', shareNotes: 'declined', connection: 'remote' }, viewport: PHONE, newIn: 'after' as const },
   { ...pg('pages/library/settings#notes', 'dialog', 'sharing'), params: { pagesSettings: 'page-money', shareNotes: 'allowed' }, newIn: 'after' as const },
   { ...pg('pages/library/settings#notes-phone', 'dialog', 'sharing', 'narrow'), params: { pagesSettings: 'page-money', shareNotes: 'declined' }, viewport: PHONE, newIn: 'after' as const },
 ];
