@@ -8,6 +8,7 @@ import type { VoiceEvent, VoiceReadiness } from '../../shared/voice-types';
 import { isWorkbenchDocument } from '../workbench-mode';
 import { meterLevel, open as openCapture, probe as probeMic, type CaptureHandle } from '../voice-capture';
 import { deviceNoun } from '../platform';
+import { quietForMic } from '../components/read-aloud/instance';
 
 export type VoicePhase = 'idle' | 'listening' | 'finishing';
 
@@ -263,6 +264,7 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
     if (!bridge || phaseRef.current !== 'idle' || startingRef.current) return;
     startingRef.current = true;
     abortStartRef.current = false;
+    quietForMic();
     latestStartInWindow += 1;
     const myStart = latestStartInWindow;
     /** Undo the host's half of THIS start — unless a newer one owns it now. */

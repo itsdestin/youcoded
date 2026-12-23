@@ -4,6 +4,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useRecorder, MAX_RECORDING_SECONDS } from '../src/renderer/recording/useRecorder';
 import { wavSeconds } from '../src/renderer/recording/wav';
+import { soundPlaying } from '../src/renderer/components/media/sound-playing';
+import { readAloud } from '../src/renderer/components/read-aloud/instance';
 
 const slice = (v = 3000) => new Int16Array(1600).fill(v).buffer as ArrayBuffer;
 let emit: (chunk: ArrayBuffer, rms: number) => void; let closed: number; let finished: number;
@@ -60,6 +62,15 @@ describe('useRecorder', () => {
     await act(async () => { result.current.discard(); });
     expect(result.current.unsaved).toBeNull();
     expect(onAttach).not.toHaveBeenCalled();
+  });
+  it('opening the microphone stops a playing sound and pauses Read aloud', async () => {
+    const stop = vi.fn(); soundPlaying.current = { stop };
+    readAloud().showFrozen('k', 's1');
+    const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: deps() }));
+    await act(async () => { await result.current.start(); });
+    expect(stop).toHaveBeenCalled();
+    expect(readAloud().get().playing).toBe(false);
+    soundPlaying.current = null; await readAloud().stop();
   });
   it('records slices, then on Stop saves one WAV and hands back the file with its written copy', async () => {
     const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'written-copy', onAttach, onProblem, deps: deps() }));

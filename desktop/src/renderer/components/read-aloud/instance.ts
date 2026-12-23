@@ -4,6 +4,7 @@ import { createReadAloudStore, type ReadAloudStore } from './store';
 import { createWebPlayer } from './player';
 import { createDeviceVoice, type DeviceVoice } from './device-voice';
 import { readAloudPrefs } from './prefs';
+import { soundPlaying } from '../media/sound-playing';
 
 let store: ReadAloudStore | null = null;
 let device: DeviceVoice | null = null;
@@ -19,6 +20,12 @@ const bridge: TtsBridge = {
   // Guards: a page without the bridge (a test, a stripped build) must not fail because a chat drew a message.
   onEvent: (cb) => window.claude?.tts?.onEvent?.(cb) ?? (() => {}),
 };
+/** The microphone is opening: the app stops talking. Makes no store if nothing was ever read. */
+export function quietForMic(): void {
+  soundPlaying.current?.stop();
+  const s = store?.get();
+  if (s?.phase === 'reading' && s.playing) store!.toggle();
+}
 export function readAloud(): ReadAloudStore {
   return (store ??= createReadAloudStore({ bridge, player: createWebPlayer(), device: deviceVoiceEngine(), prefs: readAloudPrefs }));
 }

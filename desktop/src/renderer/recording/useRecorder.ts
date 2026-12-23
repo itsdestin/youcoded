@@ -7,6 +7,7 @@ import { meterLevel } from '../voice-capture';
 import type { CaptureHandle } from '../voice-capture';
 import { captureFailureReadiness } from '../hooks/useVoiceInput';
 import { openRecordingMic, type OpenMic } from './mic';
+import { quietForMic } from '../components/read-aloud/instance';
 import { slicesToWav, wavSeconds } from './wav';
 import { transcribeSlices, type Written } from './transcribe';
 import { rememberRecording } from './recent';
@@ -75,6 +76,7 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
   const start = useCallback(async () => {
     if (!available || live.current.blocked || phaseRef.current !== 'idle' || startingRef.current) return;
     startingRef.current = true;
+    quietForMic();
     const mine = epoch.current;
     pinned.current = live.current.sessionId;
     pinnedDelivery.current = live.current.delivery;
