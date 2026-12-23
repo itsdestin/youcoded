@@ -44,6 +44,8 @@ export interface LoadOptions {
   providerError?: string | null;
   /** Photo-only practice state: the same native session with captured ancestors. */
   includeContextChain?: boolean;
+  /** `?contextImports=1`: rules files that `@`-import others (nativeVariant below). */
+  includeImports?: boolean;
   /** `?yours=` (withYours below). */
   yours?: string | null;
 }
@@ -467,9 +469,21 @@ export function loadFixture(
   }
 }
 
-/** The YouCoded-engine chat's context under the switches: `?contextChain=1` (several rules files), and
- *  `?yours=none|unreadable|short` (the every-project file missing, unreadable or shortened). */
-function nativeVariant(context: any, opts: { includeContextChain?: boolean; yours?: string | null }) {
+/** The YouCoded-engine chat's context under the switches: `?contextChain=1` (several rules files),
+ *  `?contextImports=1` (files that import others) and `?yours=none|unreadable|short` (the every-project file missing, unreadable or shortened). */
+function nativeVariant(context: any, opts: { includeContextChain?: boolean; includeImports?: boolean; yours?: string | null }) {
+  if (opts.includeImports) {
+    const own = context.userInstructions.path;
+    return { ...context,
+      globalInstructionFiles: [
+        { path: own, truncated: false },
+        { path: '/home/destin/system/global.md', truncated: false, importedBy: own, skippedImports: [{ path: '/home/destin/system/old-notes.md', reason: 'missing' }] },
+      ],
+      projectInstructionFiles: [
+        { path: '/workspace/repo/CLAUDE.md', truncated: false, skippedImports: [{ path: '/home/destin/Documents/taxes.md', reason: 'outside' }, { path: '/workspace/repo/.env', reason: 'private' }] },
+        { path: '/workspace/repo/docs/style.md', truncated: false, importedBy: '/workspace/repo/CLAUDE.md' },
+      ] };
+  }
   if (opts.includeContextChain) {
     return { ...context, projectInstructionFiles: [
       { path: '/workspace/AGENTS.md', truncated: true, note: 'Outlined to fit' },
