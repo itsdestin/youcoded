@@ -7,7 +7,7 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
   // The copy button on a finished reply: under the pointer on a computer, always there (faint) on a phone.
   { ...chat('chat#reply-copy', 'view'), session: 'wb-1', open: [{ do: 'hover', target: { role: 'button', label: 'Copy reply' } }] },
-  { ...chat('chat#reply-copy-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 } },
+  { ...chat('chat#reply-copy-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, sameAs: { name: 'chat#window-decided', why: 'the faint copy button is part of the ordinary phone view' } },
   // The message box's "@" file list and the card a very long paste becomes.
   chat('chat/at-files', 'view'),
   { ...chat('chat/at-files/typed', 'view'), mark: 'chat/at-files' },

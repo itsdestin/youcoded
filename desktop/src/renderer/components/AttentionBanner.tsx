@@ -220,7 +220,8 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
       </div>
     )}>
       {showSpinner && <BrailleSpinner size="base" />}
-      <span className={textClasses}>{line}</span>
+      {/* beside the spinner the sentence shrinks; without this it drops under it on a narrow screen */}
+      <span className={showSpinner ? `${textClasses} flex-1 min-w-40` : textClasses}>{line}</span>
       {showRetry && !planLimit && (
         <button
           type="button"
@@ -244,7 +245,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
         // "retry" are the hopeful answers and this is the one that gives up —
         // but it is a real button, because against a dead provider Retry as
         // the only option costs a full conversation re-send per press.
-        <Button size="sm" variant="secondary" onClick={onStop} className="shrink-0">
+        <Button size="sm" variant="secondary" onClick={onStop} className={showStalledRetry ? 'shrink-0' : 'ml-auto shrink-0'}>
           Stop
         </Button>
       )}
@@ -262,7 +263,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
       )}
       {showSwitch && (
         // Opens the model picker so the choice is the user's. Stays the primary action, right of Upgrade plan.
-        <Button size="sm" onClick={onSwitchProviders} className="shrink-0">
+        <Button size="sm" onClick={onSwitchProviders} className={showUpgrade || showManageUsage ? 'shrink-0' : 'ml-auto shrink-0'}>
           Switch providers
         </Button>
       )}
