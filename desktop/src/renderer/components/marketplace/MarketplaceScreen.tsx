@@ -156,7 +156,6 @@ export default function MarketplaceScreen({
   // The post-install command is shown to copy, and "Open new setup session" puts it in a new chat's message box unsent:
   // typing it into a starting terminal raced the CLI's boot and left blank sessions.
   const [setupHint, setSetupHint] = useState<{ slug: string; displayName: string; command: string } | null>(null);
-  const [hintDismissed, setHintDismissed] = useState(false);
 
   // Opens once, then tells the parent to clear its state.
   useEffect(() => {
@@ -215,7 +214,6 @@ export default function MarketplaceScreen({
   });
 
   const showSetupHint = (item: IntegrationCardItem, command: string) => {
-    setHintDismissed(false);
     setSetupHint({ slug: item.slug, displayName: item.displayName, command });
   };
 
@@ -251,12 +249,16 @@ export default function MarketplaceScreen({
     return true;
   };
 
-  // ESC and Android back exit. An open detail overlay registers later, so it closes first.
-  useEscClose(true, onExit);
-  // A search or picked filter is one layer above the screen: the first press clears it. The kind the screen
-  // was opened on is where clearing returns, so it is never a press of its own.
-  const restFilter = { ...emptyFilter(), type: filter.type === initialTypeChip ? initialTypeChip ?? null : null };
-  useEscClose(isActive(filter) && JSON.stringify(filter) !== JSON.stringify(restFilter), () => setFilter(restFilter));
+  // ESC and Android back exit. An open detail overlay registers later, so it closes first. A search or
+  // picked filter is cleared by the first press, back to the kind the screen was opened on. One entry for
+  // both: a second one joining when a filter is picked would sit above the phone's open filter sheet.
+  useEscClose(true, () => {
+    const restFilter = { ...emptyFilter(), type: filter.type === initialTypeChip ? initialTypeChip ?? null : null };
+    // Pages only reads the search; a filter left over from another kind is not on screen there.
+    if (onPages) { if (filter.query) setFilter({ ...filter, query: '' }); else onExit(); return; }
+    if (isActive(filter) && JSON.stringify(filter) !== JSON.stringify(restFilter)) setFilter(restFilter);
+    else onExit();
+  });
 
   const mode: "discovery" | "search" = isActive(filter) ? "search" : "discovery";
   // Installed entries may be bare plugin ids or namespaced skills ("plugin:skill" with
@@ -727,16 +729,10 @@ export default function MarketplaceScreen({
         // Same platform check as the card, so button, tooltip and pill agree.
         const blocked = !!(currentPlatform && integrationDetail.platforms && integrationDetail.platforms.length > 0 && !integrationDetail.platforms.includes(currentPlatform as any));
         const blockedName = blocked && integrationDetail.platforms ? platformDisplayName(integrationDetail.platforms[0]) : null;
-        // Read from the entry, not only from the last Install or Connect: the command must survive closing the page.
-        const { slug, displayName, state, setup, status } = integrationDetail;
-        const pending = !blocked && status === 'available' && state.installed && !state.connected ? setup.postInstallCommand : undefined;
-        const hint = hintDismissed ? null
-          : setupHint?.slug === slug ? setupHint
-          : pending ? { slug, displayName, command: pending } : null;
         return (
           <IntegrationDetailOverlay
             item={integrationDetail}
-            onClose={() => { setSetupHint(null); setHintDismissed(false); setIntegrationDetail(null); }}
+            onClose={() => { setSetupHint(null); setIntegrationDetail(null); }}
             onInstall={async () => {
               await installIntegration(integrationDetail);
               // Stay open: the setup-hint banner shows here.
@@ -751,10 +747,10 @@ export default function MarketplaceScreen({
             iconUrl={integrationDetail.iconUrl ? `${INTEGRATION_ICON_BASE}/${integrationDetail.iconUrl}` : undefined}
             platformBlocked={blocked}
             platformBlockedName={blockedName}
-            setupHint={hint}
-            onDismissSetupHint={() => setHintDismissed(true)}
+            setupHint={setupHint?.slug === integrationDetail.slug ? setupHint : null}
+            onDismissSetupHint={() => setSetupHint(null)}
             onOpenSetupSession={() => {
-              if (hint) openSetupChat(displayName, hint.command);
+              if (setupHint) openSetupChat(integrationDetail.displayName, setupHint.command);
             }}
           />
         );

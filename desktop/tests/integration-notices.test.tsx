@@ -28,13 +28,13 @@ const unsupported = Object.assign(new Error('remote-unsupported: integrations:co
 // settle: for negative assertions, let any late toast arrive first.
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 
-const gmail = (state: Record<string, unknown>, setup: Record<string, unknown> = {}) => ({
+const gmail = (state: Record<string, unknown>) => ({
   slug: 'gmail', displayName: 'Gmail', tagline: 'Your mail', description: 'Mail', status: 'available', iconUrl: '', platforms: [],
-  setup, state,
+  setup: {}, state,
 });
 
-function claude(over: { connect?: any; install?: any; create?: any; state?: Record<string, unknown>; setup?: Record<string, unknown> } = {}) {
-  const list = vi.fn().mockResolvedValue([gmail(over.state ?? { installed: true, connected: false }, over.setup)]);
+function claude(over: { connect?: any; install?: any; create?: any; state?: Record<string, unknown> } = {}) {
+  const list = vi.fn().mockResolvedValue([gmail(over.state ?? { installed: true, connected: false })]);
   (window as any).claude = {
     skills: {
       listMarketplace: vi.fn().mockResolvedValue([]), list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]),
@@ -133,20 +133,11 @@ describe('finishing an integration\'s setup', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
     await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(setup));
   });
-  // The command must outlive the new-chat box: the page offers it whenever setup is still unfinished.
-  it('offers the command again each time the page of an unfinished integration is opened', async () => {
-    claude({ state: { installed: true, connected: false }, setup: { postInstallCommand: '/setup-gmail' } });
+  // The new-chat box can be closed without using it.
+  it('Connect leaves the command on the page as well as in the new chat', async () => {
+    claude({ connect: vi.fn().mockResolvedValue({ postInstallCommand: '/setup-gmail' }) });
     await openGmail();
-    fireEvent.click(await screen.findByRole('button', { name: 'Open new setup session' }));
-    expect(ask).toHaveBeenCalledWith(setup);
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    expect(screen.queryByRole('button', { name: 'Open new setup session' })).toBeNull();
-  });
-  it('a Dismissed command comes back with Connect', async () => {
-    claude({ setup: { postInstallCommand: '/setup-gmail' }, connect: vi.fn().mockResolvedValue({ postInstallCommand: '/setup-gmail' }) });
-    await openGmail();
-    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
     expect(await screen.findByRole('button', { name: 'Open new setup session' })).toBeInTheDocument();
   });
 });

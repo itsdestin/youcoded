@@ -3,7 +3,7 @@
 // redraws no visible card.
 import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, cleanup, act, fireEvent } from '@testing-library/react';
+import { render, cleanup, act, fireEvent, screen, within } from '@testing-library/react';
 
 // Render-count probe: InstallFavoriteCorner is an unmemoized child of the memoized MarketplaceCard, so
 // its render count says whether the card re-rendered.
@@ -271,6 +271,22 @@ describe('Escape on the marketplace', () => {
     fireEvent.change(search(), { target: { value: 'x' } });
     await escape();
     expect(search().value).toBe('');
+    expect(onExit).not.toHaveBeenCalled();
+    await escape();
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
+  // The filter sheet opens before any filter is picked, so the screen's layer must not jump above it.
+  it('closes the phone filter sheet before clearing what was picked in it', async () => {
+    declareViewport(true);
+    const onExit = vi.fn();
+    await mount(onExit);
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Themes/ }));
+    await escape();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onExit).not.toHaveBeenCalled();
+    await escape();
     expect(onExit).not.toHaveBeenCalled();
     await escape();
     expect(onExit).toHaveBeenCalledTimes(1);
