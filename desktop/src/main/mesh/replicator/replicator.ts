@@ -1015,7 +1015,7 @@ export class Replicator {
   }
   /** Children waiting for this version as their parent: one adoption in flight per child (F6). */
   private async adoptWaitingChildren(wire: Buffer): Promise<void> {
-    for (const w of this.#directory.list()) {
+    for (const w of this.#directory.childrenOf?.(wire) ?? this.#directory.list()) {
       const d = this.#directory.describe(w);
       if (d?.parent?.equals(wire) && !this.#adopting.has(w.toString('hex')) && !(await this.#ctx.ids.current(w).then((c) => c.registered, () => true))) { this.#adopting.add(w.toString('hex')); void this.adopt(w).catch((e: unknown) => { if (!this.#stopped) this.#fail({ what: 'start copying a new chat version', cause: e, where: 'mesh.replicator' }); /* (WHY: a copy started as the device stops must not be an unhandled rejection) */ }).finally(() => this.#adopting.delete(w.toString('hex'))); }
     }

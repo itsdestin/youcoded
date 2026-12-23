@@ -37,6 +37,8 @@ export interface VersionDirectory {
   /** Does this device want a copy? (The control log decides; the interim directory wants every version it has been told about.) */
   wanted(wire: Buffer): boolean;
   list(): Buffer[];
+  /** The versions announced as forked from this one, when the directory keeps that (else the caller looks through `list`). */
+  childrenOf?(wire: Buffer): Buffer[];
   onChange(cb: (wire: Buffer) => void): void;
   /** Set when a DIFFERENT announcement for a known version was received (review 1, F4): the reason, kept for good (durable in the interim directory), or null. */
   conflict?(wire: Buffer): string | null;
@@ -63,6 +65,15 @@ export interface DirectoryOptions {
 export class InterimDirectory implements VersionDirectory {
   /** The announcements that are ON DISK (and so may be acted on: describe, wanted, list, intro). */
   readonly #byWire = new Map<string, IntroBody>();
+  /** Parent -> announced children. WHY kept: it is asked at every look at a version, and reading the whole list each time stopped a device with 1,500 chats. */
+  readonly #children = new Map<string, Set<string>>();
+  private put(key: string, b: IntroBody): void {
+    this.#byWire.set(key, b);
+    if (!b.parent) return;
+    const p = b.parent.toString('hex'); const set = this.#children.get(p);
+    if (set) set.add(key); else this.#children.set(p, new Set([key]));
+  }
+  childrenOf(wire: Buffer): Buffer[] { return [...(this.#children.get(wire.toString('hex')) ?? [])].map((h) => Buffer.from(h, 'hex')); }
   /** The first-wins decision, made synchronously: an announcement claimed here but possibly still being written. `saved` settles when it is durable (or rejects when the write failed).
    *  WHY two maps: the claim must be instant (two announcements in one turn cannot both win), but nothing may be stored for, answered about or acknowledged for a version whose record a power cut
    *  could still take away (the sender that got the acknowledgement would never offer those lines again). */
@@ -103,7 +114,7 @@ export class InterimDirectory implements VersionDirectory {
           if (this.check(body, true) === 'ok') { if (!kept) kept = body; } else { bad++; reportFailure({ what: 'trust a saved version announcement (it fails its checks and is ignored)', where: 'mesh.replicator.directory' }); }
         } catch (cause) { bad++; reportFailure({ what: 'read a saved version announcement (it is ignored)', cause, where: 'mesh.replicator.directory' }); }
       }
-      if (kept) { this.#byWire.set(name, kept); this.#claimed.set(name, { b: kept, saved: Promise.resolve() }); this.count(kept); if (bad > 0) await this.saveIntro(kept).catch((cause: unknown) => reportFailure({ what: 'rewrite a damaged copy of a version announcement', cause, where: 'mesh.replicator.directory' })); }
+      if (kept) { this.put(name, kept); this.#claimed.set(name, { b: kept, saved: Promise.resolve() }); this.count(kept); if (bad > 0) await this.saveIntro(kept).catch((cause: unknown) => reportFailure({ what: 'rewrite a damaged copy of a version announcement', cause, where: 'mesh.replicator.directory' })); }
     }
     for (const name of await this.fs.readdir(nodePath.join(this.dir, 'conflict'))) {
       if (!/^[0-9a-f]{2,128}$/.test(name)) continue;
@@ -168,7 +179,7 @@ export class InterimDirectory implements VersionDirectory {
       this.#claimed.delete(key); if (!b.writer.equals(this.crypto.self)) { const k = b.writer.toString('hex'); this.#announced.set(k, Math.max(0, (this.#announced.get(k) ?? 1) - 1)); }
       throw cause;
     }
-    this.#byWire.set(key, b);
+    this.put(key, b);
     for (const cb of this.#cbs) cb(b.version);
     return 'new';
   }
