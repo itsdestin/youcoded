@@ -750,7 +750,12 @@ export class BrowserService extends EventEmitter {
     const ctx = await this.ensureContext();
     // WHY: browser startup can outlive a tool's deadline; do not then create a tab.
     beforeCreate?.();
-    const page = await ctx.newPage();
+    // WHY once more: just after a tab's process dies, Chrome can hand the next tab a process that died with it
+    // (seen on Windows), and "Open it again" then did nothing.
+    const page = await ctx.newPage().catch((err) => {
+      if (!/Target crashed/.test(String(err))) throw err;
+      return ctx.newPage();
+    });
     this.adopt(sessionId, page);
     if (this.connected && this.opts.guardPage) await this.opts.guardPage(sessionId, page);
     beforeCreate?.();
