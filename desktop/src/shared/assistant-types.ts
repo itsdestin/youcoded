@@ -9,7 +9,8 @@ export type ToolGroupId = 'read' | 'change' | 'commands' | 'web' | 'browser' | '
 export const TOOL_GROUPS: ReadonlyArray<{ id: ToolGroupId; label: string; hint: string; tools: readonly string[] }> = [
   { id: 'read', label: 'Read files', hint: 'Open and search files', tools: ['Read', 'Glob', 'Grep', 'ReadFileComments'] },
   { id: 'change', label: 'Change files', hint: 'Create and edit files and comments', tools: ['Write', 'Edit', 'AddComment', 'ReplyToComment', 'ResolveComment', 'ReopenComment', 'MoveComment', 'MakeDocument'] },
-  { id: 'commands', label: 'Run commands', hint: 'Commands can also read and change files, and go online', tools: ['Bash', 'BashOutput', 'KillShell'] },
+  // An outside agent (AskAgent) can do anything a command can, so the same switch holds it back.
+  { id: 'commands', label: 'Run commands', hint: 'Commands and other agents can also read and change files, and go online', tools: ['Bash', 'BashOutput', 'KillShell', 'AskAgent'] },
   { id: 'web', label: 'Web', hint: 'Search and read web pages', tools: ['WebSearch', 'WebFetch'] },
   { id: 'browser', label: 'Browser', hint: 'Click and type on websites', tools: ['BrowserNavigate', 'BrowserHistory', 'BrowserZoom', 'BrowserSnapshot', 'BrowserAct', 'BrowserScreenshot', 'BrowserTabs', 'BrowserWait', 'BrowserAskUser'] },
   { id: 'media', label: 'Pictures and sound', hint: 'Make pictures, sound and video', tools: ['make_picture', 'make_sound', 'make_video'] },
