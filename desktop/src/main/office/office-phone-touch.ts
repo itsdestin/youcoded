@@ -47,12 +47,29 @@ export const PHONE_TOUCH_SCRIPT = `(function(){
       'Select all':'<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
       More:'<path d="M5 12h.01M12 12h.01M19 12h.01"/>'};
     function tok(n,or){ return (look&&look.tokens&&look.tokens[n])||or; }
-    /* The picked words or cells and the editor's own drag markers, top to bottom on screen. */
-    function strip(y){ try{ var g=m.delegate, b=g.GetSelectionRectsBounds(), s=b.Start, e=b.End;
-        var p=g.ConvertCoordsToCursor(s.X,s.Y,s.Page), q=g.ConvertCoordsToCursor(e.X+e.W,e.Y+e.H,e.Page);
-        if(isFinite(p.Y)&&isFinite(q.Y)) return {top:p.Y-24,bottom:q.Y+34}; }catch(x){}
-      return {top:y-24,bottom:y+34}; }
+    /* The picked words or cells on screen: where they start and end. */
+    function ends(x,y){ try{ var g=m.delegate, b=g.GetSelectionRectsBounds(), s=b.Start, e=b.End;
+        /* Words in a slide's box or a shape are measured from that box. */
+        var tr=g.GetSelectionTransform&&g.GetSelectionTransform();
+        var pt=function(px,py,page){ return tr?g.ConvertCoordsToCursor(tr.TransformPointX(px,py),tr.TransformPointY(px,py),page):g.ConvertCoordsToCursor(px,py,page); };
+        var s1=pt(s.X,s.Y,s.Page), s2=pt(s.X,s.Y+s.H,s.Page), e1=pt(e.X+e.W,e.Y,e.Page), e2=pt(e.X+e.W,e.Y+e.H,e.Page);
+        if(isFinite(s1.X+s1.Y+s2.Y+e1.X+e1.Y+e2.Y)) return {s:{x:s1.X,top:s1.Y,bottom:s2.Y},e:{x:e1.X,top:e1.Y,bottom:e2.Y}}; }catch(q){}
+      return {s:{x:x,top:y,bottom:y},e:{x:x,top:y,bottom:y}}; }
+    function over(a,b){ return Math.max(0,Math.min(a.r,b.r)-Math.max(a.l,b.l))*Math.max(0,Math.min(a.b,b.b)-Math.max(a.t,b.t)); }
+    /* Same placing as the app's place-menu.ts: never on a drag marker, off the words when there is room. */
+    function place(x,y,width,height,v){
+      var p=ends(x,y), one=cell||p.e.top<p.s.bottom, minL=v.left+8, minT=v.top+8, maxL=v.right-8-width, maxT=Math.max(minT,v.bottom-8-height);
+      var words={l:one?p.s.x:v.left,r:one?p.e.x:v.right,t:p.s.top-26,b:p.e.bottom+30};
+      var marks=[{l:p.s.x-24,r:p.s.x+24,t:p.s.top-26,b:p.s.bottom},{l:p.e.x-24,r:p.e.x+24,t:p.e.top,b:p.e.bottom+30}];
+      var left=x>maxL?Math.max(minL,x-width):x, best={left:left,top:minT}, least=Infinity;
+      [words.b,words.t-height,(minT+maxT)/2,maxT,minT].forEach(function(t){ if(t<minT||t>maxT) return;
+        [left,maxL,minL].forEach(function(l){ var box={l:l,r:l+width,t:t,b:t+height}, h=over(box,words)+(over(box,marks[0])+over(box,marks[1]))*1000;
+          if(h<least){ least=h; best={left:l,top:t}; } }); });
+      return best; }
+    /* The clicks this script makes read as a mouse, which switches the editor's drag markers off until a touch paints again. */
+    function marks(){ if(cell) return; try{ m.desktopTouchState=true; a.WordControl.OnUpdateOverlay(); }catch(q){} }
     function show(x,y){ hide();
+      marks();
       var selected=cell||!!text(), at={identifier:0,target:last&&last.target,pageX:x,pageY:y,clientX:x,clientY:y};
       var items=[];
       if(selected) items.push(['Cut',function(){ clip().Button_Cut(); }],['Copy',function(){ clip().Button_Copy(); }]);
@@ -76,12 +93,8 @@ export const PHONE_TOUCH_SCRIPT = `(function(){
         bar.appendChild(b); });
       d.body.appendChild(bar);
       var el=bar;
-      /* Same placing as the app's place-menu.ts. */
-      seen(function(v){ var r=el.getBoundingClientRect(), c=strip(y), minT=v.top+8, maxB=v.bottom-8;
-        var left=x; if(left+r.width>v.right-8) left=Math.max(v.left+8,x-r.width);
-        var under=maxB-c.bottom, over=c.top-minT;
-        var top=under>=r.height?c.bottom:over>=r.height?c.top-r.height:under>=over?Math.max(minT,maxB-r.height):minT;
-        el.style.left=left+'px'; el.style.top=top+'px'; el.style.visibility=''; }); }
+      seen(function(v){ var r=el.getBoundingClientRect(), at=place(x,y,r.width,r.height,v);
+        el.style.left=at.left+'px'; el.style.top=at.top+'px'; el.style.visibility=''; }); }
     function stop(){ if(timer){clearTimeout(timer);timer=null;} }
     d.addEventListener('touchstart',function(e){ if(bar&&bar.contains(e.target)) return; stop(); hide(); held=false; picking=false; start=null;
       if(e.touches.length!==1||!CANVAS.test(e.target.id)) return;
@@ -92,8 +105,7 @@ export const PHONE_TOUCH_SCRIPT = `(function(){
         if(m.Mode===w.AscCommon.MobileTouchMode.Select) return;
         held=true;
         /* One click picks a cell (two would start typing in it); two pick the word, unless words are already picked. */
-        /* The redraw gives a selection made here the handles a double tap would. */
-        try{ if(cell) mouse(start,1); else if(!had){ mouse(start,2); a.WordControl.OnUpdateOverlay(); } }catch(x){ console.warn('[yc-phone] hold failed: '+x); }
+        try{ if(cell) mouse(start,1); else if(!had){ mouse(start,2); } }catch(x){ console.warn('[yc-phone] hold failed: '+x); }
         later=setTimeout(function(){ later=null; show(start.clientX,start.clientY); },80); },HOLD);
     },{capture:true,passive:true});
     d.addEventListener('touchmove',function(e){ if(!start) return; var t=e.touches[0]; if(!t) return;
@@ -102,7 +114,7 @@ export const PHONE_TOUCH_SCRIPT = `(function(){
       if(Math.abs(t.clientX-start.clientX)>SLOP||Math.abs(t.clientY-start.clientY)>SLOP) stop(); },{capture:true,passive:true});
     d.addEventListener('touchcancel',function(){ stop(); start=null; },{capture:true,passive:true});
     /* A double tap or a dragged handle leaves words or cells picked: offer the bar for those too. */
-    d.addEventListener('touchend',function(){ stop(); if(!start||held) return; var from=start; start=null;
+    d.addEventListener('touchend',function(){ stop(); if(held) setTimeout(marks,60); if(!start||held) return; var from=start; start=null;
       later=setTimeout(function(){ later=null; if(!text()&&!(cell&&picking)) return; show(last.clientX||from.clientX,last.clientY||from.clientY); },350); },{capture:true,passive:true});
     /* The keyboard rising over a fresh selection would hide it and leave the bar where the words used to be. */
     var again=null;

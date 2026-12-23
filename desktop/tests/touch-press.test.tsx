@@ -141,9 +141,25 @@ describe('where a menu goes', () => {
     expect(at.top + size.height).toBeLessThanOrEqual(472);
   });
 
-  it('keeps off the selected words: under them if it fits, else above', () => {
-    expect(placeMenu({ x: 20, y: 120 }, size, area, { top: 100, bottom: 160 }).top).toBe(160);
-    expect(placeMenu({ x: 20, y: 400 }, size, area, { top: 380, bottom: 440 }).top).toBe(230);
+  const around = (l: number, t: number, r: number, b: number) => ({
+    words: { left: l, top: t, right: r, bottom: b },
+    markers: [{ left: l - 30, top: t, right: l + 14, bottom: b }, { left: r - 14, top: t, right: r + 30, bottom: b }],
+  });
+
+  it('keeps off the selected words: under them if it fits, else over, else beside', () => {
+    expect(placeMenu({ x: 20, y: 120 }, size, area, around(20, 100, 120, 160)).top).toBe(160);
+    expect(placeMenu({ x: 20, y: 400 }, size, area, around(20, 380, 120, 440)).top).toBe(230);
+    const tight = { ...area, height: 330 };
+    expect(placeMenu({ x: 20, y: 160 }, size, tight, around(20, 120, 130, 210)).left).toBe(182);
+  });
+
+  it('never covers a drag marker, even when the words fill the screen', () => {
+    const markers = [{ left: 10, top: 10, right: 54, bottom: 70 }, { left: 300, top: 410, right: 344, bottom: 470 }];
+    const at = placeMenu({ x: 100, y: 240 }, size, area, { words: { left: 0, top: 10, right: 390, bottom: 470 }, markers });
+    for (const m of markers) {
+      const apart = at.left >= m.right || at.left + size.width <= m.left || at.top >= m.bottom || at.top + size.height <= m.top;
+      expect(apart).toBe(true);
+    }
   });
 });
 

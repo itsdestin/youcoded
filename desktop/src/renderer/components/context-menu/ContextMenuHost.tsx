@@ -3,13 +3,14 @@ import { buildContextMenu, type MenuEntry } from './build-menu';
 import { ContextMenu } from './ContextMenu';
 import { TouchSelectionHandles } from './TouchSelectionHandles';
 import { useTouchSelection } from './use-touch-selection';
+import type { KeepClear } from './place-menu';
 import { holdKind, lastPressWasTouch } from '../../touch-press';
 import { useScreenOpen } from '../../shoot-mode';
 
 // The app-wide right-click host, mounted once: asks build-menu what applies to the target and
 // suppresses the default menu only when there is something to offer.
 
-type MenuState = { x: number; y: number; entries: MenuEntry[]; screen?: string; anchor?: Node; clear?: { top: number; bottom: number } };
+type MenuState = { x: number; y: number; entries: MenuEntry[]; screen?: string; anchor?: Node; clear?: KeepClear };
 
 export function ContextMenuHost() {
   const [menu, setMenu] = useState<MenuState | null>(null);

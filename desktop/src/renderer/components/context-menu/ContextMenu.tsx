@@ -5,7 +5,7 @@ import { useEscClose } from '../../hooks/use-esc-close';
 import { MenuIcon } from './menu-icons';
 import type { MenuEntry } from './build-menu';
 import { ScreenMark } from '../../shoot-mode';
-import { placeMenu, visibleArea } from './place-menu';
+import { placeMenu, visibleArea, type KeepClear } from './place-menu';
 import { lastPressWasTouch } from '../../touch-press';
 
 // The themed right-click menu: a .layer-surface popover (L4) portaled to <body>. The host owns
@@ -37,8 +37,8 @@ export function ContextMenu({
   /** Once `anchor` has left the page, close on ANY scroll. Opt-in (the selection menu): a
    *  streaming reply may redraw what was right-clicked, and chat scroll must not close that. */
   closeIfAnchorGone?: boolean;
-  /** A finger's selection and its drag markers: the menu opens beside this strip, never over it. */
-  clear?: { top: number; bottom: number };
+  /** A finger's selection and its drag markers, for the menu to stay off. */
+  clear?: KeepClear;
   /** Photo-only build: names the mark when `shoot` opened this menu. */
   screen?: string;
 }) {

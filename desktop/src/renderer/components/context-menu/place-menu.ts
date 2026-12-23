@@ -10,20 +10,36 @@ export function visibleArea(): VisibleArea {
     : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
 }
 
-/** `clear` is a strip the menu must not cover: selected words and their drag markers. */
-export function placeMenu(at: { x: number; y: number }, size: { width: number; height: number }, area: VisibleArea, clear?: { top: number; bottom: number }): { left: number; top: number } {
+export interface Box { left: number; top: number; right: number; bottom: number }
+/** What a menu for a finger's selection must stay off: each drag marker always, the words when it can. */
+export interface KeepClear { words: Box; markers: Box[] }
+
+const overlap = (a: Box, b: Box) =>
+  Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+
+export function placeMenu(at: { x: number; y: number }, size: { width: number; height: number }, area: VisibleArea, clear?: KeepClear): { left: number; top: number } {
   const minLeft = area.left + PAD;
   const minTop = area.top + PAD;
+  const maxLeft = area.left + area.width - PAD - size.width;
   const maxBottom = area.top + area.height - PAD;
   let left = at.x;
-  if (left + size.width > area.left + area.width - PAD) left = Math.max(minLeft, at.x - size.width);
+  if (left > maxLeft) left = Math.max(minLeft, at.x - size.width);
   if (clear) {
-    const below = maxBottom - clear.bottom;
-    const above = clear.top - minTop;
-    if (below >= size.height) return { left, top: clear.bottom };
-    if (above >= size.height) return { left, top: clear.top - size.height };
-    // Words filling the screen: the roomier end, so at least one marker stays free.
-    return { left, top: below >= above ? Math.max(minTop, maxBottom - size.height) : minTop };
+    const maxTop = Math.max(minTop, maxBottom - size.height);
+    const { words } = clear;
+    // Best first: under the words, over them, beside them, then wherever hides least.
+    const tops = [words.bottom, words.top - size.height, (minTop + maxTop) / 2, maxTop, minTop];
+    let best = { left, top: minTop };
+    let least = Infinity;
+    for (const t of tops) {
+      if (t < minTop || t > maxTop) continue;
+      for (const l of [left, maxLeft, minLeft]) {
+        const box = { left: l, top: t, right: l + size.width, bottom: t + size.height };
+        const hidden = overlap(box, words) + clear.markers.reduce((n, m) => n + overlap(box, m), 0) * 1000;
+        if (hidden < least) { least = hidden; best = { left: l, top: t }; }
+      }
+    }
+    return best;
   }
   let top = at.y;
   if (top + size.height > maxBottom) top = Math.max(minTop, at.y - size.height);

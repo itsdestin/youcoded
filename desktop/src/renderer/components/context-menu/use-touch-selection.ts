@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildContextMenu, type MenuEntry } from './build-menu';
 import { caretAt, edgeSpot, surfaceOf, wordRange } from './touch-selection';
-import { visibleArea } from './place-menu';
+import { visibleArea, type KeepClear } from './place-menu';
 
-type OpenMenu = { x: number; y: number; entries: MenuEntry[]; clear?: { top: number; bottom: number } };
+type OpenMenu = { x: number; y: number; entries: MenuEntry[]; clear?: KeepClear };
 
-// Below the last line: the drag marker, and room for the thumb on it.
+// A drag marker hangs under its line and leans outward; this leaves room for the thumb on it.
 const MARKER_ROOM = 34;
+const MARKER_IN = 14;
 const GAP = 8;
 const SCROLL_SETTLE_MS = 200;
 // A resting finger wobbles this much.
@@ -57,7 +58,17 @@ export function useTouchSelection(setMenu: (menu: OpenMenu | null) => void) {
       } };
     });
     if (!entries) return;
-    setMenu({ x: lastX.current, y: end.bottom, entries, clear: { top: start.top - GAP, bottom: end.bottom + MARKER_ROOM } });
+    const oneLine = end.top < start.bottom;
+    setMenu({ x: lastX.current, y: end.bottom, entries, clear: {
+      words: {
+        left: oneLine ? start.x : area.left, right: oneLine ? end.x : area.left + area.width,
+        top: start.top - GAP, bottom: end.bottom + MARKER_ROOM,
+      },
+      markers: [
+        { left: start.x - MARKER_ROOM, right: start.x + MARKER_IN, top: start.top, bottom: start.bottom + MARKER_ROOM },
+        { left: end.x - MARKER_IN, right: end.x + MARKER_ROOM, top: end.top, bottom: end.bottom + MARKER_ROOM },
+      ],
+    } });
   }, [clear, setMenu]);
 
   const hold = useCallback((target: HTMLElement, x: number, y: number): boolean => {
