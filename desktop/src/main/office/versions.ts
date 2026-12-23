@@ -84,14 +84,14 @@ function locked<T>(dir: string, run: () => Promise<T>): Promise<T> {
 const copyName = (e: { id: string; reason: string; ext: string }) => `${e.id}.${e.reason}.${e.ext}`;
 const copyPath = (dir: string, e: { id: string; reason: string; ext: string }) => path.join(dir, copyName(e));
 // Older <id>.<ext> copies are left unread.
-const COPY_RE = /^(.+)\.(opened|autosave|before-restore)\.(docx|xlsx|pptx)$/;
+const COPY_RE = /^(.+)\.(opened|autosave|before-restore|assistant)\.(docx|xlsx|pptx)$/;
 const publicShape = (e: Entry): OfficeVersion => ({ id: e.id, at: e.at, reason: e.reason, bytes: e.bytes });
 const byNewest = (a: Entry, b: Entry) => Date.parse(b.at) - Date.parse(a.at);
 
 function isEntry(x: unknown): x is Entry {
   const e = x as Entry;
   return !!e && typeof e.id === 'string' && ID_RE.test(e.id) && typeof e.at === 'string' && typeof e.bytes === 'number'
-    && typeof e.ext === 'string' && EXT_RE.test(e.ext) && (e.reason === 'opened' || e.reason === 'autosave' || e.reason === 'before-restore');
+    && typeof e.ext === 'string' && EXT_RE.test(e.ext) && (e.reason === 'opened' || e.reason === 'autosave' || e.reason === 'before-restore' || e.reason === 'assistant');
 }
 
 /** A damaged index is rebuilt from the copies, never treated as empty. */
