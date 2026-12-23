@@ -70,6 +70,28 @@ describe('classifyFailure sorts provider errors by their documented shape', () =
   });
 });
 
+describe("Google's 429 says which quota ran out and how long to wait only in error.details", () => {
+  const google429 = (violation: Record<string, unknown>, retryDelay = '34s') => {
+    const error = { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'You exceeded your current quota.', details: [
+      { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [violation] },
+      { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay },
+    ] };
+    // The SDK's parsed `data` keeps none of the details.
+    return api(429, { error }, { data: { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: error.message } } });
+  };
+
+  it.each([
+    ['a daily quota', { quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '20' }],
+    ['a model the free tier allows none of', { quotaId: 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier', quotaValue: '0' }],
+  ])('%s is used up, not sending too fast', (_name, violation) => {
+    expect(classifyFailure(google429(violation))).toEqual({ kind: 'account', code: 'quota-exhausted' });
+  });
+
+  it('a per-minute limit waits as long as Google asks', () => {
+    expect(classifyFailure(google429({ quotaId: 'GenerateRequestsPerMinutePerProjectPerModel', quotaValue: '10' }))).toEqual({ kind: 'temporary', code: 'rate-limited', retryAfterSec: 34 });
+  });
+});
+
 describe('retry-after and the wait before each retry', () => {
   it('reads delta-seconds and HTTP-date forms, case-insensitively; ignores junk and absurd values', () => {
     expect(retryAfterSeconds({ responseHeaders: { 'Retry-After': '7' } })).toBe(7);
