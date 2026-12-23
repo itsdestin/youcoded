@@ -11,6 +11,7 @@ import { promisify } from 'util';
 import { resolveCommand } from './prerequisite-installer';
 import { detectGh, type FetchLike, type ExecFn } from './github-auth';
 import { canRunPrograms } from './headless/host-bridge';
+import { GITHUB_SIGN_IN_EXPIRED } from '../shared/github-messages';
 
 const execFileAsync = promisify(execFile);
 
@@ -33,7 +34,7 @@ export function repoPublicError(repoName: string): Error {
   return e;
 }
 function authExpiredError(): Error {
-  const e: any = new Error('GitHub sign-in expired — reconnect your GitHub account in the Sync settings');
+  const e: any = new Error(GITHUB_SIGN_IN_EXPIRED);
   e.syncErrorCode = GITHUB_AUTH_ERROR_CODE;
   return e;
 }
