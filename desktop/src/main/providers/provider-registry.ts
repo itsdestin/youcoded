@@ -585,7 +585,15 @@ export class ProviderRegistry {
       if (res.ok) return { ok: true, message: 'Connected.', ...(usedKey || typed ? { verdict: remember('verified') } : {}) };
       // benign: a body that is not JSON is not Google's bad-key shape; the status message below covers it
       const badGoogleKey = p.type === 'google' && res.status === 400 && isGoogleBadKey(await res.json().catch(() => null));
-      if (res.status === 401 || res.status === 403 || badGoogleKey) {
+      // Not 403: a right key without a permission, an API switched off or a blocked region answers that too.
+      if (res.status === 403) {
+        // benign: with no readable body the status is all there is to say
+        const body: any = await res.json().catch(() => null);
+        const said = body?.error?.message ?? body?.message;
+        return { ok: false, message: typeof said === 'string' && said.trim()
+          ? `${p.label} refused the check. It said: “${said.trim()}”` : `${p.label} refused the check (HTTP 403).` };
+      }
+      if (res.status === 401 || badGoogleKey) {
         return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey || typed ? { verdict: remember('rejected') } : {}) };
       }
       if (res.status === 429 || res.status >= 500) {

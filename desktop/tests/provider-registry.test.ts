@@ -906,6 +906,16 @@ describe('saved key checks for direct keys and custom endpoints', () => {
     await send();
     expect(await verdict()).toBe('verified');
   });
+  it('a 403 says the provider refused the check, and does not call the key rejected', async () => {
+    const id = await reg.upsert({ type: 'openai', label: 'OpenAI', enabled: true });
+    await reg.setKey(id, 'sk-good');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { message: 'Country, region, or territory not supported' } }), { status: 403 })));
+    const r = await reg.testConnection(id);
+    expect(r).toEqual({ ok: false, message: 'OpenAI refused the check. It said: “Country, region, or territory not supported”' });
+    answer(403);
+    expect((await reg.testConnection(id)).message).toBe('OpenAI refused the check (HTTP 403).');
+    expect((await reg.list()).find((p) => p.id === id)!.health).toBeUndefined();
+  });
   it('a keyless custom endpoint records nothing', async () => {
     const id = await reg.upsert({ type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', enabled: true });
     answer(401);
