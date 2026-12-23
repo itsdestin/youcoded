@@ -785,7 +785,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     }
     const row = (s: PastSession) => ({ kind: 'row' as const, session: s, showPath: true });
     if (found?.inside.length) {
-      const header = { kind: 'header' as const, key: 'header:inside', label: 'Found in your messages', first: found.details.length === 0 };
+      const header = { kind: 'header' as const, key: 'header:inside', label: 'Found in messages', first: found.details.length === 0 };
       return [...found.details.map(row), header, ...found.inside.map(row)];
     }
     return flatSorted.map(row);
