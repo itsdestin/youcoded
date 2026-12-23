@@ -323,7 +323,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
     return text;
   }, [sessionId]);
   const paste = useCallback(() => {
-    void navigator.clipboard?.readText().then((text) => { if (text) send({ type: 'text', text: text.slice(0, 10_000) }); }).catch(() => {});
+    void navigator.clipboard?.readText().then((text) => { if (text) send({ type: 'text', text }); }).catch(() => {});
   }, [send]);
 
   // Closing the list only hides it: the browser forgets it on the person's next click or a new page.
@@ -478,12 +478,12 @@ const LivePicture = memo(function LivePicture({ sessionId, title, picker, onPane
         onCompositionEnd={(e) => {
           const text = e.currentTarget.value || e.data;
           e.currentTarget.value = '';
-          if (text) send({ type: 'text', text: text.slice(0, 10_000) });
+          if (text) send({ type: 'text', text });
         }}
         // Text that arrives without keys (the system's emoji picker, dictation). Typed keys never get here.
         onInput={(e) => {
           if ((e.nativeEvent as InputEvent).isComposing || !e.currentTarget.value) return;
-          send({ type: 'text', text: e.currentTarget.value.slice(0, 10_000) });
+          send({ type: 'text', text: e.currentTarget.value });
           e.currentTarget.value = '';
         }}
       />

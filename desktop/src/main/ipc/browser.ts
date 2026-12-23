@@ -90,7 +90,8 @@ function inputEvent(v: any): BrowserInputEvent {
       if (typeof v.key !== 'string' || !KEY_NAME.test(v.key)) throw new TypeError('Unknown key');
       return { type: 'key', key: v.key };
     case 'text':
-      if (typeof v.text !== 'string' || !v.text || v.text.length > 10_000) throw new TypeError('text must be a short string');
+      // A bound against nonsense only: a pasted essay or code block must arrive whole.
+      if (typeof v.text !== 'string' || !v.text || v.text.length > 2_000_000) throw new TypeError('text must be a string of at most 2,000,000 characters');
       return { type: 'text', text: v.text };
     default: throw new TypeError('Unknown input');
   }

@@ -733,3 +733,17 @@ describe('a drop-down pressed on the page', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 });
+
+describe('pasting a long text into the page', () => {
+  it('sends all of it', async () => {
+    const b = installBrowserBridge();
+    const text = 'word '.repeat(3000);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { readText: vi.fn(async () => text) }, platform: 'Linux' });
+    try {
+      setBrowserState(browserState());
+      render(<BrowserPanel sessionId="s1" />);
+      fireEvent.keyDown(screen.getByRole('application'), { key: 'v', ctrlKey: true });
+      await waitFor(() => expect(b.bridge.input).toHaveBeenCalledWith('s1', { type: 'text', text }));
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
