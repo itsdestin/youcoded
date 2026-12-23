@@ -553,8 +553,8 @@ export class FirstRunManager extends EventEmitter {
     const detail = `Not enough disk space: ${disk.availableMB} MB free, and setup needs at least 500 MB.`;
     if (row) {
       // A failed row is what gives the sign-in step its card and Try again.
-      // WHY quiet for Git: a setup stopped for space is counted once, as 'disk', not as a failed Git install.
-      this.updatePrereq(row, { status: 'failed', error: detail }, row === 'git');
+      // Quiet: the word to report is 'disk' (below), not the row's name.
+      this.updatePrereq(row, { status: 'failed', error: detail }, { report: false });
       if (row !== 'git') this.updatePrereq('auth', { status: 'waiting' });
     }
     this.updateState({ lastError: detail, stopReason: 'disk', ...(row && row !== 'git' ? { authMode: 'none' as const } : {}) });
@@ -968,14 +968,14 @@ export class FirstRunManager extends EventEmitter {
   private updatePrereq(
     name: string,
     updates: Partial<{ status: string; version?: string; error?: string }>,
-    quiet = false,
+    { report = true }: { report?: boolean } = {},
   ): void {
     const prereq = this.state.prerequisites.find((p) => p.name === name);
     if (!prereq) return;
 
     Object.assign(prereq, updates);
     // Only the step's name is sent, never the error text.
-    if (updates.status === 'failed' && !quiet) this.noteSetupFailure(name.toLowerCase().replace(/[^a-z]/g, ''));
+    if (report && updates.status === 'failed') this.noteSetupFailure(name.toLowerCase().replace(/[^a-z]/g, ''));
 
     // Capped at 90. Skipped rows don't count, or the bar stops near half full on a finished setup.
     const total = this.state.prerequisites.filter((p) => p.status !== 'skipped').length || 1;
