@@ -181,8 +181,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         matchesStarted: 0,
         record: null,
         chatMessages: [],
-        challengeCode: null,
-        challengeGame: null,
+        // challengeCode/challengeGame stay: they belong to a challenge still waiting for an answer,
+        // and Accept needs them (CLEAR_CHALLENGE drops all three together).
         rematchRequested: false,
         opponentWantsRematch: false,
         opponentDisconnected: false,

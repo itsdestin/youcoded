@@ -26,6 +26,7 @@ interface Props {
   /** "Add a friend" from an empty lobby: back to the Games list, where adding
    *  friends lives now (backlog row 11). */
   onAddFriend?: () => void;
+  challengeNotice?: React.ReactNode;
 }
 
 // Classify the lobby error so the hint matches the cause. Tone: no jargon or error codes in the hint, no
@@ -102,7 +103,7 @@ function ErrorScreen({ connection }: { connection: GameConnection }) {
 
 // The lobby: what you came to a game for (an incoming challenge; each friend with live state, your record at THIS
 // game, Challenge). Everything social lives in the friends panel on the Games list (FriendsPanel.tsx).
-function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFriend }: Props) {
+function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFriend, challengeNotice }: Props) {
   const state = useGameState();
   const dispatch = useGameDispatch();
   const f = useFriends();
@@ -123,52 +124,8 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
 
   return (
     <div className="flex flex-col gap-4 p-3">
-      {/* Incoming challenge — challengeFrom is account identity: .id is the
-          stable key passed to respondToChallenge, .name the visible tag. Room
-          codes still exist INTERNALLY as the capability token for game rooms
-          — accepting joins by the received code below. */}
-      {state.challengeFrom && (
-        // WHY a Callout (quick-fix batch): the guide's one notice box. Buttons
-        // stay under the words, each half-width — the pane can be narrow.
-        <Callout>
-          <p className="text-sm text-fg mb-2">
-            {/* WHY text-fg, not text-link (guide principle 2; decisions "Status colours out of
-                words"): the name is not a link, and colour never goes in words. */}
-            <span className="font-medium text-fg">{state.challengeFrom.name}</span>
-            {state.challengeFrom.handle && (
-              <span className="text-fg-muted text-xs ml-1">@{state.challengeFrom.handle}</span>
-            )}
-            <span> wants to play!</span>
-          </p>
-          {/* WHY Decline first, Accept last (decisions "Button arrangement by width": side by
-              side, the filled button on the right, the outlined one directly left of it; the
-              friend request rows' "Accept (filled) on the right of Decline", decisions "Games:
-              friend rows and list"). Accept was the filled button on the left. */}
-          <div className="flex gap-2" data-parts-agree="challenge buttons">
-            <Button
-              variant="secondary"
-              size="md"
-              onClick={() => { connection.respondToChallenge(state.challengeFrom!.id, false); dispatch({ type: 'CLEAR_CHALLENGE' }); }}
-              className="flex-1"
-            >
-              Decline
-            </Button>
-            <Button
-              variant="primary"
-              size="md"
-              onClick={() => {
-                connection.respondToChallenge(state.challengeFrom!.id, true);
-                // Join the game you were actually challenged to (§3.1 item 3).
-                connection.joinGame(state.challengeCode!, state.challengeGame ?? gameId);
-                dispatch({ type: 'CLEAR_CHALLENGE' });
-              }}
-              className="flex-1"
-            >
-              Accept
-            </Button>
-          </div>
-        </Callout>
-      )}
+      {/* An incoming challenge, drawn by the shell (ChallengeNotice). */}
+      {challengeNotice}
 
       {/* Challenge declined — the same notice box, Dismiss inside it. */}
       {state.challengeDeclinedBy && (
@@ -329,7 +286,7 @@ function SignInScreen() {
   );
 }
 
-export default function GameLobby({ connection, incognito, onToggleIncognito, gameId, onAddFriend }: Props) {
+export default function GameLobby({ connection, incognito, onToggleIncognito, gameId, onAddFriend, challengeNotice }: Props) {
   const state = useGameState();
   const { signedIn } = useAccount();
 
@@ -365,5 +322,5 @@ export default function GameLobby({ connection, incognito, onToggleIncognito, ga
       </div>
     );
   }
-  return <LobbyScreen connection={connection} incognito={incognito} onToggleIncognito={onToggleIncognito} gameId={gameId} onAddFriend={onAddFriend} />;
+  return <LobbyScreen connection={connection} incognito={incognito} onToggleIncognito={onToggleIncognito} gameId={gameId} onAddFriend={onAddFriend} challengeNotice={challengeNotice} />;
 }
