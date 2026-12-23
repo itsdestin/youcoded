@@ -5,7 +5,7 @@ import { useVoiceInput } from '../../hooks/useVoiceInput';
 /** Dictation into the draft, and the hold-Space walkie-talkie that drives it. The draft stays the one source of truth. */
 export function useComposerVoice({ setText, textRef, inputRef, recordingRef }: {
   setText: (update: React.SetStateAction<string>) => void;
-  textRef: React.RefObject<string>;
+  textRef: React.MutableRefObject<string>;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   /** True while a recording holds the microphone. A ref: the recorder is set up after this hook. */
   recordingRef?: React.RefObject<boolean>;
@@ -86,6 +86,17 @@ export function useComposerVoice({ setText, textRef, inputRef, recordingRef }: {
   const voiceCancelRef = useRef(voice.cancel);
   voiceCancelRef.current = voice.cancel;
 
+  /** Before anything else writes to the box: dictation replaces everything after where it began, so end it first,
+   *  keeping the words shown (grey ones too), as typing does. */
+  const endDictation = useCallback(() => {
+    if (voicePhaseRef.current === 'idle') return;
+    void voiceCancelRef.current();
+    const shown = inputRef.current?.value ?? textRef.current;
+    setVoiceTail('');
+    setText(shown);
+    textRef.current = shown; // the caller appends to it in this same tick
+  }, [setText, inputRef, textRef]);
+
   // Let go of the walkie-talkie, whatever the reason.
   //
   // WHY this is not simply "on key-up": the hold has TWO stages, and both can
@@ -153,6 +164,6 @@ export function useComposerVoice({ setText, textRef, inputRef, recordingRef }: {
 
   return {
     voice, voiceTail, setVoiceTail, voiceBaseRef, startVoice, voiceListening, voiceListeningRef, voiceStopRef, voicePhaseRef, voiceCancelRef,
-    releaseSpaceHold, holdingSpace, onSpaceKeyDown, onOtherKeyDown, onSpaceKeyUp,
+    releaseSpaceHold, holdingSpace, onSpaceKeyDown, onOtherKeyDown, onSpaceKeyUp, endDictation,
   };
 }

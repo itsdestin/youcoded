@@ -38,6 +38,8 @@ export function useChipChoice(
   inputRef: React.RefObject<HTMLTextAreaElement | null>,
   sessionId: string,
   text: string,
+  /** Run before reading or writing the box: a chip must not be wiped by the next dictated words. */
+  beforeFill?: () => void,
 ) {
   const [pending, setPending] = useState<{ chip: QuickChip; touch: boolean } | null>(null);
   useEffect(() => { setPending(null); }, [sessionId]); // a question about one chat's box must not follow to another
@@ -53,8 +55,9 @@ export function useChipChoice(
   // Chips never overwrite typed words or send by themselves. Touch is read from the click's
   // pointerType, so no window-wide listeners (performance rule 2).
   const onChip = useCallback((chip: QuickChip, t?: string) => {
+    beforeFill?.();
     if (textRef.current.trim()) setPending({ chip, touch: t === 'touch' || t === 'pen' }); else fill(chip.prompt);
-  }, [textRef, fill]);
+  }, [textRef, fill, beforeFill]);
   const answer = useCallback((how: 'replace' | 'add' | 'close') => {
     const chip = pending?.chip;
     setPending(null);

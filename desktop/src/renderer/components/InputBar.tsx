@@ -212,7 +212,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const recordingRef = useRef(false);
   const {
     voice, voiceTail, setVoiceTail, voiceBaseRef, startVoice, voiceListening, voiceListeningRef, voiceStopRef, voicePhaseRef, voiceCancelRef,
-    releaseSpaceHold, holdingSpace, onSpaceKeyDown, onOtherKeyDown, onSpaceKeyUp,
+    releaseSpaceHold, holdingSpace, onSpaceKeyDown, onOtherKeyDown, onSpaceKeyUp, endDictation,
   } = useComposerVoice({ setText, textRef, inputRef, recordingRef });
   // Where the listening feedback lives (see VoiceStyle).
   const voiceStyle = useContext(VoiceStyleContext);
@@ -593,6 +593,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // External "insert a reference token into the composer" entry point ('youcoded:compose-insert', e.g. "Ask
   // about this"). Appended at the END of the draft, never prepended.
   const insertRefs = useCallback((refs: ComposeRef[]) => {
+    endDictation();
     // Display-sized tokens, not full markers — see compose-ref.ts "Draft tokens".
     const markers = refs.map(makeDraftToken).join(' ');
     setText((prev) => {
@@ -677,6 +678,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const listener = (e: Event) => {
       const detail = (e as CustomEvent<{ lead?: string; refs?: ComposeRef[] }>).detail;
       if (!detail?.refs?.length) return;
+      endDictation();
       // With a draft or attached files waiting, the comments chip is added and nothing is sent (sending would
       // send the unfinished text too). Never replace the box's text. An empty box keeps the one-click send.
       if ((inputRef.current?.value ?? '').trim() || attachmentsRef.current.length > 0) {
@@ -1018,7 +1020,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     else send();
   };
 
-  const chipChoice = useChipChoice(textRef, setText, inputRef, sessionId, text);
+  const chipChoice = useChipChoice(textRef, setText, inputRef, sessionId, text, endDictation);
 
   const handleAttachClick = useCallback(async () => {
     try {

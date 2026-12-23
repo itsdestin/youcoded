@@ -9,6 +9,7 @@ import InputBar from '../src/renderer/components/InputBar';
 import { flushRecoveryDrafts } from '../src/renderer/state/draft-recovery';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 import * as recorder from '../src/renderer/recording/useRecorder';
+import * as voiceHook from '../src/renderer/hooks/useVoiceInput';
 
 let recordingPhase: 'idle' | 'recording' | 'saving' = 'idle';
 
@@ -29,7 +30,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.resto
 
 const bar = (props: Partial<React.ComponentProps<typeof InputBar>> = {}) =>
   <ChatProvider><SkillProvider><InputBar sessionId="keys" provider="native" {...props} /></SkillProvider></ChatProvider>;
-const box = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+const box = () => document.querySelector('textarea.input-bar-textarea') as HTMLTextAreaElement;
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
 const unfocus = () => act(() => { box().blur(); });
 const press = (init: KeyboardEventInit) => { fireEvent.keyDown(document.body, init); return document.activeElement === box(); };
@@ -112,5 +113,38 @@ describe('sending while a recording is being made', () => {
     fireEvent.submit(box().closest('form')!);
     expect((window as any).claude.session.sendInput).not.toHaveBeenCalled();
     expect(box().value).toBe('ls');
+  });
+});
+
+describe('adding to the box while dictating', () => {
+  let heard: Parameters<typeof voiceHook.useVoiceInput>[0];
+  const cancel = vi.fn(async () => {});
+  beforeEach(() => {
+    cancel.mockClear();
+    vi.spyOn(voiceHook, 'useVoiceInput').mockImplementation((o) => {
+      heard = o;
+      return { supported: true, readiness: { state: 'ready' }, phase: 'listening', level: 0, seconds: 1, micSilent: false, cancel, stop: vi.fn(), start: vi.fn() } as any;
+    });
+  });
+  const dictate = () => act(() => { heard.onPartial!('book the', 'hall'); });
+
+  it('"Ask about this" ends dictation and keeps the words shown', () => {
+    render(bar());
+    dictate();
+    act(() => { window.dispatchEvent(new CustomEvent('youcoded:compose-insert', { detail: { ref: { kind: 'text', text: 'a quoted line', label: 'quote' } } })); });
+    expect(cancel).toHaveBeenCalled();
+    expect(box().value.startsWith('book the hall ')).toBe(true);
+    expect(box().value.length).toBeGreaterThan('book the hall '.length);
+  });
+
+  it('a quick chip does the same', async () => {
+    (window as any).claude.skills.getChips = vi.fn().mockResolvedValue([{ label: 'Inbox', prompt: 'Check my inbox' }]);
+    render(bar());
+    const chip = await screen.findByRole('button', { name: 'Inbox' });
+    dictate();
+    fireEvent.click(chip);
+    fireEvent.click(screen.getByRole('button', { name: 'Add to end' }));
+    expect(cancel).toHaveBeenCalled();
+    expect(box().value).toBe('book the hall Check my inbox');
   });
 });
