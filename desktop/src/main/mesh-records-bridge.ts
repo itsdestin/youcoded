@@ -20,7 +20,10 @@ import { cleanedSetting, projectKey, recordIdOf, scopeOfKey, tagKey, type Settin
 import { PAGES_DIR } from './pages/pages-store';
 import { applyChatModes, chatModesOf, EFFORT_VALUES, type ChatModes } from './chat-modes';
 import type { ConversationStore } from './conversations/conversation-store';
-import { meshKindOf, providerOfKind, isMeshChatKind } from '../shared/mesh-chat-kind';
+import type { NamingStore } from './conversations/naming-store';
+import type { NamingRecord } from './conversations/naming-core';
+import { hasRealTitle } from '../shared/session-title';
+import { meshKindOf, providerOfKind, isMeshChatKind, type MeshChatKind } from '../shared/mesh-chat-kind';
 
 /** The part of the running Mesh this file uses (MeshDevicesUi satisfies it; a test passes a double). */
 export interface RecordsMesh {
@@ -33,6 +36,11 @@ export interface RecordsMesh {
   /** Told when the logs start anew (MeshService.onLogStart). Absent in a test double. */
   onLogStart?(cb: () => void): () => void;
   knowsChat(chatId: string): Promise<boolean>;
+  /** The chat's one name (MeshService.nameOfChat) and the way to change it. Absent in a test double. */
+  nameOfChat?(chat: string): Promise<{ title: string; renamed: boolean; at: number } | null>;
+  renameChat?(chat: string, title: string): Promise<void>;
+  /** The chat a conversation id of this device belongs to (MeshService.chatKeyFor): a moved chat runs under an id that is not its own. */
+  chatKeyFor?(kind: MeshChatKind, conversationId: string): string;
   /** The flags the log holds for a chat (`tag:<id>` among them). */
   flagsOf(chat: string): Promise<Record<string, boolean>>;
   flagChat(chatId: string, name: string, on: boolean, at?: number): Promise<void>;
@@ -56,7 +64,11 @@ export interface RecordsBridgeDeps {
   /** Where a chat's own effort / Fast mode are kept on this device (default: chat-modes.ts). A test runs two devices in one process, so each gets its own. */
   chatModes?: { of(id: string): Promise<ChatModes>; apply(id: string, patch: ChatModes): Promise<boolean> };
   /** Told after a file changed because of another device, so the screens that show it ask again. */
-  refreshed?: (what: 'tags' | 'projects' | 'notes' | 'flags', detail?: { sessionId: string; note?: string; flag?: string; value?: boolean }) => void;
+  refreshed?: (what: 'tags' | 'projects' | 'notes' | 'flags' | 'names', detail?: { sessionId: string; note?: string; flag?: string; value?: boolean; title?: string }) => void;
+  /** Where this device keeps the names a person gave chats. Absent = names are left as they are. */
+  naming?: Pick<NamingStore, 'get'> & { mutate(provider: string, id: string, fn: (cur: NamingRecord) => NamingRecord): Promise<unknown> };
+  /** The chat has this name: open tabs of it show it. `renamed`: a person typed it; `adopted`: a record here that had no name just took it. */
+  shown?: (chat: string, title: string, how: { renamed: boolean; adopted: boolean }) => void;
 }
 
 const RECORD_PROVIDERS = ['claude', 'native', 'antigravity'] as const;
@@ -71,6 +83,9 @@ const asText = (v: SettingValue | undefined): string | undefined => (typeof v ==
 export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { stop(): void; ready: Promise<void> } {
   const now = d.now ?? Date.now;
   let stopped = false;
+  /** chat -> the typed name the screens were last told. */
+  const toldName = new Map<string, string>();
+  const chatKey = (kind: MeshChatKind, id: string): string => mesh.chatKeyFor?.(kind, id) ?? `${kind}:${id}`;
   // One thing at a time: an apply and a local write of the same record must not interleave.
   let queue: Promise<unknown> = Promise.resolve();
   const enqueue = (what: string, fn: () => Promise<void>): Promise<void> => {
@@ -91,7 +106,7 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
       const root = d.personalRoot(); const name = recordIdOf(key); if (!root || !name) return;
       const s = await mesh.settingsOf(key);
       if (await applyRemoteProject(root, name, repoNameForSpace({ id: `project:${name}`, kind: 'project', root: '' }), { displayName: asText(s.displayName), description: asText(s.description), stopped: asBool(s.stopped), removed: asBool(s.removed) }, now())) d.refreshed?.('projects');
-    } else if (scope === 'chat') { await applyNote(key); await applyChatModesOf(key); await syncFlags(key); }
+    } else if (scope === 'chat') { await applyChat(key); }
   }
   // A time from a file can be anything (a wrong clock, a hand-made value): held to what the log accepts; one that is not a date counts as no time.
   const timeOf = (iso: string | undefined): number => { const t = Date.parse(iso ?? ''); return Number.isFinite(t) ? clampAt(t, Date.now()) : 0; };
@@ -101,13 +116,7 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   const ourFlag = (name: string): boolean => name === 'priority' || name === 'complete' || name.startsWith('tag:');
   async function syncFlags(chat: string): Promise<void> {
     const p = chatParts(chat); const store = d.store(); if (!p || !store) return;
-    const placed = mesh.placedSessionOf?.(chat) ?? null;
-    const fileHere = mesh.holdsChatFile?.(chat) ?? false;
-    const here: Array<{ id: string; flags: Record<string, { value: boolean; updatedAt: string }> }> = [];
-    for (const id of new Set([p.id, ...(placed ? [placed] : [])])) {
-      const rec = await store.get(p.provider, id);
-      if (rec || (fileHere && id === (placed ?? p.id))) here.push({ id, flags: rec?.flags ?? {} });
-    }
+    const here = (await recordsOf(chat)).map((r) => ({ id: r.id, flags: r.rec?.flags ?? {} }));
     const log = await mesh.flagsOf(chat); const times = await mesh.flagTimesOf?.(chat) ?? {};
     const known = await mesh.knowsChat(chat);
     const names = new Set([...Object.keys(log), ...here.flatMap((h) => Object.keys(h.flags))].filter(ourFlag));
@@ -145,24 +154,75 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
     if (own.effort !== undefined && have.effort === undefined) await mesh.setSetting(chat, 'effort', own.effort);
     if (own.fast !== undefined && have.fast === undefined) await mesh.setSetting(chat, 'fast', own.fast);
   }
-  // WHY only a chat this device already has a record for: setNote on an id with no record would make one (a blank "phantom" the app prunes and the other devices would see, conversations/service.ts C1). The note is applied the next time the chat changes
-  // (its first claim, a reply), which is when its record appears.
+  // EVERY record this device keeps for one chat. A move can run the chat under a new conversation id here (a file placed beside an older one), so it has a record under its own id and one under the id it runs as;
+  // name, note, pin and tags are the chat's, so each is written to both. A record that does not exist is made only where the chat's file is, or it would be a blank "phantom" (conversations/service.ts C1).
+  async function recordsOf(chat: string): Promise<Array<{ id: string; rec: Awaited<ReturnType<ConversationStore['get']>> | null }>> {
+    const p = chatParts(chat); const store = d.store(); if (!p || !store) return [];
+    const placed = mesh.placedSessionOf?.(chat) ?? null;
+    const fileHere = mesh.holdsChatFile?.(chat) ?? false;
+    const out: Array<{ id: string; rec: Awaited<ReturnType<ConversationStore['get']>> | null }> = [];
+    for (const id of new Set([p.id, ...(placed ? [placed] : [])])) {
+      const rec = await store.get(p.provider, id);
+      if (rec || (fileHere && id === (placed ?? p.id))) out.push({ id, rec: rec ?? null });
+    }
+    return out;
+  }
   async function applyNote(chat: string): Promise<void> {
     const p = chatParts(chat); const store = d.store(); if (!p || !store) return;
-    const rec = await store.get(p.provider, p.id); if (!rec) return;
-    const note = (await mesh.settingsOf(chat)).note; const at = (await mesh.settingTimesOf(chat)).note ?? 0;
+    const here = await recordsOf(chat); if (here.length === 0) return;
+    let note = (await mesh.settingsOf(chat)).note; let at = (await mesh.settingTimesOf(chat)).note ?? 0;
     // WHY also the cleaned form (2026-12-19): the Mesh may hold the person's note in its stored form (line breaks normalised); that is the same note, so the file is left alone
-    if (rec.note === note || (note !== undefined && cleanedSetting('note', rec.note) === note)) return;
+    const same = (mine: string | undefined): boolean => mine === note || (note !== undefined && mine !== undefined && cleanedSetting('note', mine) === note);
     // WHY newest wins here too (see syncFlags). An empty note here never wins: a record that never had one looks the same as one that was cleared.
-    if (rec.note && (typeof note !== 'string' || timeOf(rec.noteUpdatedAt) > at)) {
-      if (await mesh.knowsChat(chat)) await mesh.setSetting(chat, 'note', rec.note, timeOf(rec.noteUpdatedAt), true);
-      return;
+    const mine = here.map((h) => h.rec).filter((r) => !!r?.note).sort((x, y) => timeOf(y!.noteUpdatedAt) - timeOf(x!.noteUpdatedAt))[0];
+    if (mine && !same(mine.note) && (typeof note !== 'string' || timeOf(mine.noteUpdatedAt) > at)) {
+      if (!(await mesh.knowsChat(chat))) return;
+      note = mine.note; at = timeOf(mine.noteUpdatedAt);
+      await mesh.setSetting(chat, 'note', mine.note, at, true);
     }
     if (typeof note !== 'string') return;
-    await store.setNote(p.provider, p.id, note, at ? new Date(at).toISOString() : undefined);
-    // WHY the chat and its new note ride along: the screens that already show this chat (the Resume list and its details box) update that one row from the event, and only a plain "something changed" told nothing to them (a note that arrived from another device stayed unseen for minutes)
-    d.refreshed?.('notes', { sessionId: p.id, note });
+    for (const h of here) {
+      if (same(h.rec?.note) || (!h.rec && !note)) continue;
+      await store.setNote(p.provider, h.id, note, at ? new Date(at).toISOString() : undefined);
+      // WHY the chat and its new note ride along: the screens that already show this chat (the Resume list and its details box) update that one row from the event, and only a plain "something changed" told nothing to them (a note that arrived from another device stayed unseen for minutes)
+      d.refreshed?.('notes', { sessionId: h.id, note });
+    }
   }
+  // The name. A person's rename is written over every record's name (newest wins, as above). A generated name only fills a record that has none: without it, a chat moved here was named after the first words typed
+  // AFTER the move, and that name then replaced the chat's name on every device.
+  async function applyName(chat: string): Promise<void> {
+    const p = chatParts(chat); const store = d.store(); const naming = d.naming; if (!p) return;
+    let name = await mesh.nameOfChat?.(chat); if (!name) return;
+    const here = store && naming ? await recordsOf(chat) : [];
+    const owned = await Promise.all(here.map(async (h) => ({ ...h, own: await naming!.get(p.provider, h.id) })));
+    const newest = owned.map((h) => h.own).filter((o) => !!o?.manual).sort((x, y) => timeOf(y!.manualAt) - timeOf(x!.manualAt))[0];
+    // a name typed here that the other devices never heard of (typed while the Mesh was off) goes to them
+    if (name.renamed && newest?.manual && newest.manual !== name.title && timeOf(newest.manualAt) > name.at && mesh.renameChat) {
+      await mesh.renameChat(chat, newest.manual); name = { title: newest.manual, renamed: true, at: timeOf(newest.manualAt) };
+    }
+    const { title, renamed, at } = name;
+    let adopted = false;
+    for (const h of owned) {
+      if (renamed) {
+        if (h.own?.manual === title) continue;
+        const stamp = new Date(at || now()).toISOString();
+        await naming!.mutate(p.provider, h.id, (cur) => ({ ...cur, manual: title, manualAt: stamp }));
+      } else {
+        if (h.own?.manual || hasRealTitle(h.rec?.title, undefined)) continue;
+        await naming!.mutate(p.provider, h.id, (cur) => ({ ...cur, auto: title, autoAt: new Date(now()).toISOString() }));
+        adopted = true;
+      }
+      await store!.setTitle(p.provider, h.id, title);
+    }
+    // WHY for the chat's ids and not only for records written: an open chat list also has rows for chats this device keeps no record of. Once per new name, so ordinary news of a chat refreshes nothing.
+    if (renamed && toldName.get(chat) !== title) {
+      toldName.set(chat, title);
+      const placed = mesh.placedSessionOf?.(chat);
+      for (const id of new Set([p.id, ...(placed ? [placed] : [])])) d.refreshed?.('names', { sessionId: id, title });
+    }
+    d.shown?.(chat, title, { renamed, adopted });
+  }
+  async function applyChat(chat: string): Promise<void> { await applyName(chat); await applyNote(chat); await applyChatModesOf(chat); await syncFlags(chat); }
 
   // ---- files -> Mesh: a local edit ----
   const toMesh = (c: RecordChange): Promise<void> => enqueue('tell the other devices about a tag or project change (it stays on this one)', async () => {
@@ -201,7 +261,7 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
     const store = d.store();
     if (store) for (const provider of RECORD_PROVIDERS) for (const rec of await store.list(provider)) {
       if (!rec.note) continue;
-      const key = `${meshKindOf(provider)}:${rec.id}`;
+      const key = chatKey(meshKindOf(provider), rec.id);
       if (!(await mesh.knowsChat(key))) continue;
       const at = Date.parse(rec.noteUpdatedAt);
       await putField(key, await mesh.settingsOf(key), await mesh.settingTimesOf(key), { field: 'note', value: rec.note, at: Number.isNaN(at) ? 0 : at }, false);
@@ -211,16 +271,16 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   async function importChatFlags(): Promise<void> {
     const store = d.store(); if (!store) return;
     for (const provider of RECORD_PROVIDERS) for (const rec of await store.list(provider)) {
-      if (Object.keys(rec.flags ?? {}).some(ourFlag)) await syncFlags(`${meshKindOf(provider)}:${rec.id}`);
+      if (Object.keys(rec.flags ?? {}).some(ourFlag)) await syncFlags(chatKey(meshKindOf(provider), rec.id));
     }
   }
   async function importChatModes(): Promise<void> {
     const store = d.store(); if (!store) return;
-    for (const rec of await store.list('claude')) await shareChatModes(`claude-code:${rec.id}`, rec.id);
+    for (const rec of await store.list('claude')) await shareChatModes(chatKey('claude-code', rec.id), rec.id);
   }
   async function applyAll(): Promise<void> {
     for (const r of await mesh.recordSettings()) await applyKey(r.key);
-    for (const c of await mesh.chatSettings()) { await applyNote(c.key); await applyChatModesOf(c.key); await syncFlags(c.key); }
+    for (const c of await mesh.chatSettings()) await applyChat(c.key);
   }
 
   const offLocal = (d.localChanges ?? onLocalRecordChange)((c) => { void toMesh(c); });

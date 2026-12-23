@@ -251,14 +251,15 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     const ui = new MeshDevicesUi(svc, { changed: () => tell?.() });
     setActiveMeshUi(ui);
     const { pushToWindows } = await import('./active');
+    const { meshWatcher } = await import('./watch/app-bridge');
     // WHY here: tags, projects and notes are kept in step between devices by the Mesh now (the old Personal-folder sync is stopped or push-only after the switch-over). The bridge writes what arrives into the app's own files and sends local edits;
     // it also copies what this device already holds into the Mesh once (and again, harmlessly, at every start). See mesh-records-bridge.ts.
     try {
       const { startRecordsBridge } = await import('../mesh-records-bridge');
       const [sp, cv, { IPC: ipcNames }] = await Promise.all([import('../sync-spaces/service'), import('../conversations/service'), import('../../shared/backend-contract')]);
-      stopRecords = startRecordsBridge(ui, { personalRoot: () => sp.getManagedRoots()?.personalRoot ?? null, store: () => cv.getConversationStore(), refreshed: (what, detail) => {
+      stopRecords = startRecordsBridge(ui, { personalRoot: () => sp.getManagedRoots()?.personalRoot ?? null, store: () => cv.getConversationStore(), naming: { get: cv.getNamingRecord, mutate: cv.mutateNamingRecord }, shown: (chat, title, how) => meshWatcher()?.renameTabsOf?.(chat, title, how), refreshed: (what, detail) => {
         // WHY per chat for notes and flags: the screens already showing that chat update its one row from the event
-        if (detail) void import('../chatsearch-index/outbox-drain').then((o) => o.announceMetaChange(detail.sessionId, detail.note !== undefined ? { note: detail.note } : { flag: detail.flag!, value: detail.value! }));
+        if (detail) void import('../chatsearch-index/outbox-drain').then((o) => o.announceMetaChange(detail.sessionId, detail.title !== undefined ? { title: detail.title } : detail.note !== undefined ? { note: detail.note } : { flag: detail.flag!, value: detail.value! }));
         if (what === 'tags') { pushToWindows(ipcNames.TAGS_CHANGED, {}); cv.emitConversationMetaChanged(); }
         else if (what === 'projects') sp.notifyProjectsChanged(); else cv.emitConversationMetaChanged();
       } }).stop;

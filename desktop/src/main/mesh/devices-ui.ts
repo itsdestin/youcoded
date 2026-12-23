@@ -764,6 +764,7 @@ export class MeshDevicesUi {
   onRecordChange(cb: (key: string) => void): () => void { return this.#svc.onRecordChange(cb); }
   onLogStart(cb: () => void): () => void { return this.#svc.onLogStart(cb); }
   syncPersonalPages(folder: string): Promise<boolean> { return this.#svc.syncPersonalPages(folder); }
+  nameOfChat(chatId: string): ReturnType<MeshService['nameOfChat']> { return this.#svc.nameOfChat(chatId); }
   /** Does the Mesh know this chat (so a rename or flag of it should travel)? */
   knowsChat(chatId: string): Promise<boolean> { return this.#svc.knowsChat(chatId); }
   /** The app's own automatic title for a chat that runs here (never beats a person's rename). */

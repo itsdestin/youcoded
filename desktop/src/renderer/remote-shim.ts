@@ -976,7 +976,7 @@ function routePush(type: string, payload: any): void {
       break;
     case 'session:meta-changed':
       // set-note has no flag, so forward the raw payload, as preload does.
-      dispatchEvent('session:meta-changed', payload.sessionId, { flag: payload.flag, value: payload.value, note: payload.note });
+      dispatchEvent('session:meta-changed', payload.sessionId, { flag: payload.flag, value: payload.value, note: payload.note, title: payload.title });
       break;
     case 'tags:changed':
       dispatchEvent('tags:changed', undefined, payload || {});
