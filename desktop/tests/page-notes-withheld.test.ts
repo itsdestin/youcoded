@@ -8,7 +8,7 @@ import { buildPageAssistantNote } from '../src/main/pages/page-assistant-note';
 import { PageVersions } from '../src/main/pages/page-versions';
 import { buildPackage, parsePackage } from '../src/main/pages/sharing/package-format';
 import { baseDirFor } from '../src/main/pages/sharing/page-install';
-import { readRecord, writeRecord, notesFingerprint, type ShareRecord } from '../src/main/pages/sharing/share-record';
+import { readRecord, writeRecord, notesFingerprint, type ShareRecord, notesMayReachAssistant } from '../src/main/pages/sharing/share-record';
 import { installVersion, type ApplyDeps } from '../src/main/pages/sharing/page-update-apply';
 import { startKeepChanges, type ChatDeps } from '../src/main/pages/sharing/page-update-chat';
 
@@ -62,7 +62,9 @@ describe('an update that brings changed notes', () => {
     expect(a.ok).toBe(true);
     const after = await readRecord(dir);
     expect(after?.notes).toBe('withheld');
-    expect(after?.notesHash).toBeUndefined();
+    // The old fingerprint stays so the question can say "changed"; 'withheld' lets neither set of notes through.
+    expect(after?.notesHash).toBe(fp);
+    for (const text of ['old notes', 'new notes']) expect(await notesMayReachAssistant(dir, Buffer.from(text))).toBe(false);
     // the same notes again: an earlier answer for exactly those notes stands
     await writeRecord(dir, rec({ contentId: V1.contentId, notes: 'allowed', notesHash: fp }));
     await installVersion(deps(), { pageId: 'personal:p', pageDir: dir, record: (await readRecord(dir))!, validated: parsePackage(V3.bytes), bytes: V3.bytes });
