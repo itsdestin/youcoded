@@ -10,6 +10,8 @@ import { splitEngineOutput } from '../../shared/engine-output';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { formatGb, formatMbWhole } from '../../shared/format-bytes';
 import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 
 interface EngineStatusView {
   installed: boolean;
@@ -166,8 +168,9 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
   };
 
   const copyCommand = async (cmd: string) => {
-    try { await navigator.clipboard.writeText(cmd); setCopied(true); setTimeout(() => setCopied(false), 1500); }
-    catch { /* clipboard blocked: the command is on screen to select */ }
+    if (!(await copyText(cmd))) { announceFailed('copy'); return; }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   };
 
   if (!status) {

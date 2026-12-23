@@ -1159,7 +1159,7 @@
     "ChatView": 1
   },
   "renderer/components/ConnectGithubModal.tsx": {
-    "ConnectGithubModal": 3
+    "ConnectGithubModal": 1
   },
   "renderer/components/ConnectToDesktop.tsx": {
     "ConnectToDesktopButton": 2
@@ -1169,9 +1169,6 @@
   },
   "renderer/components/DeliverablesCard.tsx": {
     "SentLinkTile": 1
-  },
-  "renderer/components/EngineCard.tsx": {
-    "copyCommand": 1
   },
   "renderer/components/FolderSwitcher.tsx": {
     "FolderSwitcher": 1
@@ -1246,9 +1243,6 @@
   "renderer/components/ToolCard.tsx": {
     "<top-level>": 1
   },
-  "renderer/components/UpdatePanel.tsx": {
-    "UpdatePanel": 1
-  },
   "renderer/components/artifact-views/ActiveArtifactView.tsx": {
     "<top-level>": 3
   },
@@ -1269,10 +1263,9 @@
   },
   "renderer/components/browser/BrowserPanel.tsx": {
     "stop": 1,
-    "<top-level>": 2,
-    "run": 1,
+    "<top-level>": 1,
     "load": 1,
-    "BrowserPanel": 3
+    "BrowserPanel": 2
   },
   "renderer/components/buddy/BuddyMascot.tsx": {
     "BuddyMascot": 2,
@@ -1321,9 +1314,6 @@
   "renderer/components/marketplace/FeedbackSection.tsx": {
     "FeedbackSection": 1
   },
-  "renderer/components/marketplace/IntegrationDetailOverlay.tsx": {
-    "copy": 1
-  },
   "renderer/components/marketplace/MarketplaceCard.tsx": {
     "install": 2,
     "MarketplaceCard": 1
@@ -1347,9 +1337,6 @@
     "<top-level>": 3,
     "canSaveCopy": 1,
     "answerRecoverOffer": 1
-  },
-  "renderer/components/office/OfficeFileList.tsx": {
-    "copyPath": 1
   },
   "renderer/components/office/office-store.ts": {
     "reloadAfterOfficeSave": 1,
@@ -1400,14 +1387,11 @@
     "saveProgramSize": 1
   },
   "renderer/components/terminal-key-handler.ts": {
-    "createTerminalKeyHandler": 2
+    "createTerminalKeyHandler": 1
   },
   "renderer/components/terminal-webgl.ts": {
     "releaseWebgl": 1,
     "loseWebglContext": 1
-  },
-  "renderer/components/tool-views/ToolBody.tsx": {
-    "handle": 1
   },
   "renderer/components/use-phone-about.ts": {
     "usePhoneAbout": 1
@@ -1531,7 +1515,6 @@
     "doRefresh": 1
   },
   "renderer/state/conversation-queue-actions.ts": {
-    "cancel": 1,
     "sendNow": 1
   },
   "renderer/state/desktop-place.ts": {
