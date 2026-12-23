@@ -126,7 +126,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const W = serviceWorld(names, { countFs: false });
   const dev: Record<string, SDev> = {}; const app: Record<string, App> = {};
   const removed = new Set<string>(); const written: Mark[] = []; const unclosed = new Set<string>(); const exempt = new Set<string>(); const inMain = new Set<string>();
-  let cut = false; let n = 0;
+  let cut = false; let everCut = false; let n = 0;
+  /** Lines written before this were judged while a device was cut off; only later ones must be in the main chat again. */
+  let judgedFrom = 0;
   const lost = new Set<string>();
   const seenBy: Record<string, Set<string>> = {};   // mark -> the devices whose screens showed it (what only one device ever had goes with it)
   const lateMarks = new Set<string>();
@@ -184,7 +186,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   /** A line the program writes on its way out: a last finished reply. */
   const lastWords = (d: string, file: string): void => { const num = ++n; const r = note(d, 'r', num); lateMarks.add(r); note(d, 'p', num); lateMarks.add(`«p${num}»`);
     const sid = path.basename(file, '.jsonl'); fs.appendFileSync(file, Buffer.concat([cc.user(`«p${num}» please`, { sessionId: sid, cwd: os.tmpdir() }), nl({ type: 'assistant', uuid: randomUUID(), sessionId: sid, message: { id: `m-r${num}`, role: 'assistant', model: 'synthetic-model-1', stop_reason: 'end_turn', content: [{ type: 'text', text: r }] } }), cc.turnDuration()])); };
-  const end = (): void => { const a = here(); if (a) Object.assign(a, { open: false, replying: false }); };
+  /** The window's copy on `d` is closed: it is no longer the one left open from pairing. */
+  const shut = (d: string): void => { Object.assign(app[d], { open: false, replying: false }); extra.delete(d); };
+  const end = (): void => { const d = who.getStore(); if (d && app[d]) shut(d); };
   bindMoveHost({
     hasSession: (chat) => chat === CHAT && !!here()?.open, replyRunning: () => !!here()?.replying, messageWaiting: () => !!here()?.waiting, providerOf: () => null,
     canStart: async () => (here()?.fault === 'refuse' ? 'project-missing' : null),
@@ -292,10 +296,10 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       const shown = `${d} main=${[...main].join('')} others=${copies.filter((c) => !c.main).map((c) => c.marks.join('')).join('|')}`;
       for (const m of written) if (!exempt.has(m.id) && !all.has(m.id)) breaksNow(lateMarks.has(m.id) ? 'late-write-lost' : m.id[1] === 'p' ? 'message-lost' : 'reply-lost', `${m.id} (written on ${m.on}) is on no screen of ${shown}`);
       // (a reply with no "turn took" line after it cannot be told from one still being written: once a device is cut off it may move to the second version, never out of sight)
-      for (const m of inMain) if (!main.has(m) && !(cut && unclosed.has(m))) breaksNow('left-main', `${m} was in the main chat and is no longer: ${shown}`);
-      if (!cut) for (const m of written) if (!main.has(m.id) && !afterExit.has(m.id)) breaksNow(lateMarks.has(m.id) ? 'closing-lines-left-behind' : 'not-in-main', `${m.id}, nothing was ever cut off, yet: ${shown}`);
+      for (const m of inMain) if (!main.has(m) && !((cut || everCut) && unclosed.has(m))) breaksNow('left-main', `${m} was in the main chat and is no longer: ${shown}`);
+      if (!cut) for (const m of written.slice(judgedFrom)) if (!main.has(m.id) && !afterExit.has(m.id)) breaksNow(lateMarks.has(m.id) ? 'closing-lines-left-behind' : 'not-in-main', `${m.id}, nothing was ever cut off, yet: ${shown}`);
       // (a program started before the chat went elsewhere and came back does not know the turns written there)
-      if (app[d].open && host === d && app[d].file && !held(d)) { const has = new Set(marksOf(fs.readFileSync(app[d].file!, 'utf8'))); const miss = [...main].filter((m) => !has.has(m)); if (miss.length) breaksNow('runs-an-old-copy', `${d} runs the chat from a file without ${miss.join('')}: ${shown}`); }
+      if (app[d].open && host === d && app[d].file && !(extra.has(d) && held(d))) { const has = new Set(marksOf(fs.readFileSync(app[d].file!, 'utf8'))); const miss = [...main].filter((m) => !has.has(m)); if (miss.length) breaksNow('runs-an-old-copy', `${d} runs the chat from a file without ${miss.join('')}: ${shown}`); }
       // (a session that WILL not end cannot be helped: what is promised then is that nothing is taken and it takes no new messages)
       if (app[d].open && host && host !== d && app[d].fault === 'old-stuck' && !held(d)) breaksNow('stuck-session-takes-messages', `${d} cannot end its old session and still lets messages into it`);
       if (app[d].open && host && host !== d && app[d].fault !== 'old-stuck' && !(extra.has(d) && held(d))) breaksNow('runs-what-it-does-not-own', `${d} runs the chat, its list says ${host} owns it`);
@@ -306,6 +310,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     // once everyone has heard everything, every device lists the same versions
     if (live().every(online) && new Set(lists).size > 1) breaksNow('lists-differ', `the versions differ between devices: ${lists.join('  |  ')}`);
     for (const m of marksOf(mains[0] ?? '')) inMain.add(m);
+    // WHY a cut is forgiven only until everyone is back and agrees: from here on the promises are whole again (what went to a second version meanwhile stays one)
+    if (cut && live().every(online) && !lagged.size && !dead.size && new Set(mains).size === 1) { cut = false; everCut = true; judgedFrom = written.length; for (const m of [...inMain]) if (!mains[0].includes(m)) inMain.delete(m); }
     const open = live().filter((d) => app[d].open && app[d].fault !== 'old-stuck' && !(extra.has(d) && held(d)));
     if (open.length > 1) breaksNow('two-running', `${open.join(' and ')} both run the chat`);
   };
@@ -335,7 +341,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       await W.stop(d).catch(() => undefined /* benign: a killed service */); dead.delete(d);
       // (the lock files a killed app leaves are stale: its process is gone; here the process is this one, so they are removed by hand)
       for (const f of fs.readdirSync(W.dirs[d], { recursive: true, encoding: 'utf8' })) if (path.basename(f) === 'LOCK') fs.rmSync(path.join(W.dirs[d], f), { force: true });
-      Object.assign(app[d], { open: false, replying: false }); runs[d] = (runs[d] ?? 0) + 1; await boot(d); wasOff = true;
+      shut(d); runs[d] = (runs[d] ?? 0) + 1; await boot(d); wasOff = true;
     }
   };
   /** A removed device goes on with its own chat as if it had no Mesh: at once, after a restart, and (`leave`) after leaving. */
@@ -405,7 +411,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         const r = note(x, 'r', num);
         return append(x, [...open, answer(x, r, 'end_turn'), cc.turnDuration()]);
       }
-      case 'close': if (app[d].open) { Object.assign(app[d], { open: false, replying: false }); await as(d, () => dev[d].svc.chatFeedPoke()); } return;
+      case 'close': if (app[d].open) { shut(d); await as(d, () => dev[d].svc.chatFeedPoke()); } return;
       case 'open': {
         if (app[d].open || (await hostOf(d)) !== d) return;
         // TIED TO TODAY (placedSessionOf: the file the mesh says it follows).
@@ -465,7 +471,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       case 'online': { const off = online(d) ? live().find((x) => !online(x)) : d; if (off) dev[off].carrier.setOnline(true); return; }
       case 'restart': {
         const was = online(d);
-        await W.stop(d); Object.assign(app[d], { open: false, replying: false });
+        await W.stop(d); shut(d);
         runs[d] = (runs[d] ?? 0) + 1; await boot(d); if (!was) dev[d].carrier.setOnline(false);
         return;
       }
@@ -515,7 +521,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       seed('A'); seed('B');
       // (B's extra turn when it holds MORE is not one of the chat's promised lines: today it stays a second version beside A's shorter copy)
       const one = turn(1); const two = seq.both === 'same' ? Buffer.alloc(0) : turn(2); n = 2;
-      if (seq.both === 'more') written.splice(-2);
+      // B holds more AND is the only one with it open: its longer copy is the chat
+      const bOpen = seq.shut?.join() === 'A';
+      if (seq.both === 'more' && !bOpen) written.splice(-2);
       fs.writeFileSync(app.A.file!, seq.both === 'less' ? Buffer.concat([one, two]) : one);
       fs.writeFileSync(app.B.file!, seq.both === 'more' ? Buffer.concat([one, two]) : one);
       for (const d of seq.shut ?? []) app[d].open = false;
@@ -526,11 +534,11 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     await W.until(() => { notMuted(); return names.every((d) => dev[d].svc.status().rosterCount >= names.length + 1); }, 'all know all', 90_000, 250);
     if (!seq.both) { seed('A'); fs.writeFileSync(app.A.file!, Buffer.alloc(0)); n = 1; await append('A', [turn(1)]); }
     else for (const d of ['A', 'B']) await as(d, () => dev[d].svc.chatFeedPoke());
-    const start = seq.both === 'less' ? '«p1»«r1»«p2»«r2»' : '«p1»«r1»';
+    const start = seq.both === 'less' || (seq.both === 'more' && seq.shut?.join() === 'A') ? '«p1»«r1»«p2»«r2»' : '«p1»«r1»';
     await W.until(async () => { notMuted(); for (const d of names) if ((await mainOf(d)) !== start) return false; return true; }, 'everyone holds the chat', 90_000, 250);
     await settle();
-    // with one of the two copies open, that computer keeps the chat
-    if (seq.both && seq.shut?.length === 1) { const keeper = seq.shut[0] === 'A' ? 'B' : 'A'; for (const d of names) if ((await hostOf(d)) !== keeper) throw new Broken('wrong-keeper', `${keeper} had the chat open, and ${d} shows ${await hostOf(d)}`); }
+    // with one of the two copies open, that computer keeps the chat, unless its copy lacks messages the closed one holds (then the closed, longer copy is the chat)
+    if (seq.both && seq.shut?.length === 1) { const keeper = seq.shut[0] === 'A' && seq.both !== 'less' ? 'B' : 'A'; for (const d of names) if ((await hostOf(d)) !== keeper) throw new Broken('wrong-keeper', `${keeper} should keep the chat, and ${d} shows ${await hostOf(d)}`); }
     // the chat has one device now: the other's copy stays open, and asks before it takes a message
     for (const d of names) if (app[d].open && (await hostOf(d)) !== d) { if (!held(d)) throw new Broken('both-take-messages', `${d} and ${await hostOf(d)} both take messages for the chat after pairing`); extra.add(d); }
     for (const d of names) if (app[d].open && !extra.has(d) && held(d)) throw new Broken('muted-at-pairing', `${d} runs the chat but takes no message`);

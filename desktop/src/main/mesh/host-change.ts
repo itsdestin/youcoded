@@ -309,7 +309,15 @@ export class HostChange {
     const hc = hostClaim?.body?.kind === 'claim' ? hostClaim.body.combine : undefined;
     const my = await combineHeadFor(chat, this.source(mine));
     if (!hc || !my || my.rule !== hc.rule) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }
-    if (my.lines > hc.lines) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }          // longer: a continuation, not an import of the same copy
+    if (my.lines > hc.lines) {
+      // Longer than the host's copy: a continuation, not the same chat, EXCEPT where it holds every line of the host's, is open here and the host's was open on no computer:
+      // the computer with the chat open keeps it, and nothing of the other copy is lost.
+      const has = this.#d.openHere?.(chat) === true && (hostClaim?.body as ClaimBody).ranHere === null ? (await scanCombine(chat, this.source(mine), [hc.lines]))?.at.get(hc.lines) : null;
+      if (has !== hc.hash) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }
+      await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, ranHere: true, combine: my });
+      this.#claimMemo.set(chat, memoKey);
+      return 'claimed';
+    }
     // WHY the host's HELD copy is always read, equal length included (review N3, P2): the host's claimed hash is only what the host SAYS; this device claims "same chat" only
     // from lines it holds itself, so a host that signed another device's hash can never make this device claim a copy it does not contain.
     // WHY only the HOST's copy: the entry's line can also be held by this device's own copy, and judging that would claim "same chat" from nothing
