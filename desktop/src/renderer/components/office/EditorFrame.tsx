@@ -434,6 +434,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         replacedRef.current = false;
         // Edits kept from last time for a file that changed since: offered on the strip.
         noteRecoverOffer(file.path, r.recoverOffer === true);
+        if (r.readOnly) markNote(file.path, 'This file is read-only. Changes can be saved as a copy.', { stay: true });
         setOpened({ token: r.token, origin: r.origin });
       };
       // Give back this share. An Office tab keeps the file: bring it forward.

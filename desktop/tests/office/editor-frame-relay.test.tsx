@@ -1145,3 +1145,14 @@ describe('Recover unsaved changes over an editor that was typed in', () => {
     expect(saveStateFor(FILE.path).note).toBe("Office couldn't recover the unsaved changes.");
   });
 });
+
+describe('a read-only document', () => {
+  it('says so before anything is typed, and the note stays', async () => {
+    fakeBridge({ open: vi.fn(async () => ({ ok: true as const, token: 't1', origin: ORIGIN, readOnly: true as const })) });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await mountFrame();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(saveStateFor(FILE.path).note).toBe('This file is read-only. Changes can be saved as a copy.');
+    expect(saveStateFor(FILE.path).noteFailed).toBeFalsy();
+  });
+});

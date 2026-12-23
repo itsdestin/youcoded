@@ -124,6 +124,15 @@ describe('office IPC channels', () => {
     expect(sessions.get(token)?.senderId).toBe(1);
   });
 
+  // Windows and root ignore the mode bits this uses.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('says when a document it opens is read-only', async () => {
+    const file = await aDocx();
+    await fsp.chmod(file, 0o444);
+    await expect(call('office:open', win1, file)).resolves.toMatchObject({ ok: true, readOnly: true });
+    await fsp.chmod(file, 0o644);
+    expect(await call('office:open', win1, file)).not.toHaveProperty('readOnly');
+  });
+
   it('refuses an editor request from a window that did not open the document', async () => {
     const { token } = (await call('office:open', win1, await aDocx())) as { token: string };
     await expect(call('office:invoke', win2, token, 'get_current_path', {})).rejects.toThrow('refused');
