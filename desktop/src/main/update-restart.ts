@@ -47,6 +47,9 @@ export function createRestartNow(deps: Pick<RestartDeps, 'allSessionIds' | 'ask'
 
 export function createRestartToUpdate(deps: RestartDeps): (from?: number) => Promise<RestartResult> {
   let running: Promise<RestartResult> | null = null;
+  // A Linux package is in place as soon as its installer succeeds. If unsaved files then hold the quit, the next
+  // press only has to restart: installing again answers "already running".
+  let packageInstalled = false;
 
   async function finishInteractive(result: UpdateLaunchResult, untrack: () => string[]): Promise<RestartResult> {
     if (!result.success) throw new UpdateInstallError(result.error, result.output);
@@ -63,8 +66,8 @@ export function createRestartToUpdate(deps: RestartDeps): (from?: number) => Pro
     if (deps.shuttingDown()) return { restarting: false };
     const svc = deps.service();
     // Checks come BEFORE any question: a pulled release must not cost a prompt.
-    const plan = await svc.planRestart();
-    if (plan.kind === 'none') return { restarting: false };
+    const plan = packageInstalled ? null : await svc.planRestart();
+    if (plan?.kind === 'none') return { restarting: false };
 
     const count = deps.allSessionIds().length;
     let reopen = true;
@@ -78,9 +81,12 @@ export function createRestartToUpdate(deps: RestartDeps): (from?: number) => Pro
     // Read AFTER the answer: chats may have moved or started.
     const untrack = () => (reopen ? [] : deps.allSessionIds());
 
+    if (!plan) { deps.quitForUpdate(untrack(), false); return { restarting: true }; }
     if (plan.kind === 'interactive' || plan.kind === 'linux-package') {
       // The password or system prompt happens here.
-      return finishInteractive(await svc.launchInteractive(), untrack);
+      const done = await finishInteractive(await svc.launchInteractive(), untrack);
+      if (plan.kind === 'linux-package' && done.restarting) packageInstalled = true;
+      return done;
     }
     if (plan.macPassword) {
       const started = await svc.startMacRootHelper();
