@@ -73,7 +73,8 @@ describe('super-hosts', () => {
       const all = ['A', 'B', 'B2'];
       await merged(all, await W.setIdOf('A'));
       await until(() => all.every((n) => W.get(n).superHostId() === W.deviceId('A')) && !W.get(holder).holdsRole(), 'only A is the super-host', 60_000);
-      await sleep(2000); // nothing may take it back
+      // settle: nothing may take it back
+      await sleep(2000);
       expect(all.map((n) => W.get(n).superHostId())).toEqual([W.deviceId('A'), W.deviceId('A'), W.deviceId('A')]);
       expect(said[holder].at(-1)).toBe(false);
       expect(W.get(holder).status().superHostStoodDown).toBe(W.deviceId('A'));
@@ -123,8 +124,7 @@ describe('the note arrives before the relay has been told', () => {
       await until(async () => (await W.setIdOf('B')) === (await W.setIdOf('A')), 'B is in A\'s group', 60_000);
       await W.boot('B2');
       await until(async () => (await W.setIdOf('B2')) === (await W.setIdOf('A')), 'B2 followed', 60_000);
-      await sleep(2000);
-      expect(gate.held()).toBeGreaterThan(0);
+      await until(() => gate.held() > 0, 'the held frames arrived at the gate', 60_000);
       expect(W.get('B2').status().leftInOldSet).toBeNull();
       gate.release();
       await merged(['A', 'B', 'B2'], await W.setIdOf('A'));
