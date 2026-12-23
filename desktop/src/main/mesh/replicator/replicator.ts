@@ -825,7 +825,8 @@ export class Replicator {
     this.#ctx.bump('intro-push-started');
     const step = (): void => {
       if (this.#stopped || this.#ctx.peers.get(peer.hex) !== peer) return;
-      while (todo.length > 0 && this.#ctx.introRate.take() && this.#ctx.budget.hasMessageRoom()) {
+      const direct = this.#o.link.directTo?.(peer.hex) === true;
+      while (todo.length > 0 && (direct || (this.#ctx.introRate.take() && this.#ctx.budget.hasMessageRoom()))) {
         const page = todo.splice(0, MAX_INTROS_PER_FRAME).flatMap((w) => this.#directory.intro(w) ?? []);
         if (page.length > 0) { this.#ctx.sendLive(KIND_INTRO, introsBodyOf(page), peer.id); for (let n = 0; n < page.length; n++) this.#ctx.bump('intro-pushed'); }
       }
@@ -913,7 +914,7 @@ export class Replicator {
     if (opts.haveLines === undefined && !opts.urgent && !this.#asking.has(key) && this.#asking.size >= PULL_WINDOW) { run.wantAt.delete(peer.hex); this.#backlog.set(key, wire); this.pump(); return; }
     // WHY paced here (review 7, finding 7): a device learning of hundreds of chats at once asked for all of them in one instant; the peer answers only WANTS_IN_PER_SECOND (burst 250) and the rest waited for the
     // stall timer, seconds each. Asks now leave at most ASKS_PER_SECOND a second over all peers, and only while the connection's shared send budget has room (review 8), the rest a moment later, so none is dropped.
-    if (!(this.#ctx.budget.hasMessageRoom() && (opts.urgent || this.#ctx.askRate.take()))) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs())); return; }
+    if (!this.#o.link.directTo?.(peer.hex) && !(this.#ctx.budget.hasMessageRoom() && (opts.urgent || this.#ctx.askRate.take()))) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs())); return; }
     const head = await this.#o.store.head(v.local);
     let have = opts.haveLines ?? (repairFrom(head) ?? head.lines);
     let hash: string | null = null;
