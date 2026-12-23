@@ -29,18 +29,20 @@ export function VersionsDialog({ file, shown, onClose, onRestored }: {
   const [restoring, setRestoring] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ message: string; version: OfficeVersion } | null>(null);
   const [asked, setAsked] = useState(0);
+  // Keyed on the path: a file panel hands over a new object on every redraw.
+  const path = file?.path;
   useEffect(() => {
     setVersions(null);
     setListFailed(false);
     setFailed(null);
-    if (!file) return;
+    if (!path) return;
     let current = true;
-    officeBridge()?.versions(file.path).then(
+    officeBridge()?.versions(path).then(
       (list) => { if (current) setVersions(list); },
       () => { if (current) setListFailed(true); },
     );
     return () => { current = false; };
-  }, [file, asked]);
+  }, [path, asked]);
   // Save first, so unwritten typing lands in the "Kept before a restore" copy. If it cannot be
   // saved, nothing is restored.
   const restore = async (v: OfficeVersion) => {

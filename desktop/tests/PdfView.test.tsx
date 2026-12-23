@@ -85,7 +85,8 @@ describe('PdfView visibility', () => {
 });
 
 describe('PdfView page number in a narrow pane', () => {
-  it.each([[270, true], [600, false]])('%ipx wide: counter below the zoom control %s', async (width, below) => {
+  // 336 is a 390px phone, where the two fit side by side.
+  it.each([[270, true], [336, false], [600, false]])('%ipx wide: counter below the zoom control %s', async (width, below) => {
     PAGES = 8;
     delete (globalThis as any).IntersectionObserver;
     vi.stubGlobal('ResizeObserver', class {

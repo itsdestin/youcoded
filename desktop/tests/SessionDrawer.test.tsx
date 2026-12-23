@@ -252,11 +252,13 @@ describe('SessionDrawer with a file open', () => {
       ...(office ? { office: { status: vi.fn().mockResolvedValue({ available: true }), versions: vi.fn().mockResolvedValue([]) } } : {}),
     };
     const st = { ...initialArtifactState, sessionArtifacts: { sess: [{ ...artifact, path }] }, drawerOpenBySession: { sess: true }, activeArtifactBySession: { sess: artifact.id } };
-    return render(
-      <ArtifactContext.Provider value={{ state: st, dispatch: vi.fn() }}>
-        <SessionDrawer sessionId="sess" projectRoot="/home/u/proj" cwd="/home/u/proj" projectId="proj-1" projectName="proj" />
-      </ArtifactContext.Provider>,
+    const tree = (name: string) => (
+      <ArtifactContext.Provider value={{ state: { ...st }, dispatch: vi.fn() }}>
+        <SessionDrawer sessionId="sess" projectRoot="/home/u/proj" cwd="/home/u/proj" projectId="proj-1" projectName={name} />
+      </ArtifactContext.Provider>
     );
+    const view = render(tree('proj'));
+    return { ...view, redraw: () => view.rerender(tree('proj2')) };
   };
 
   it('keeps the list open while the file scrolls itself, and closes it on the person\'s wheel or swipe', () => {
@@ -275,9 +277,13 @@ describe('SessionDrawer with a file open', () => {
   });
 
   it('offers a Word file its Office versions', async () => {
-    open('Essay.docx', true);
+    const { redraw } = open('Essay.docx', true);
     fireEvent.click(await screen.findByRole('button', { name: 'Earlier versions' }));
     await screen.findByText('No earlier versions yet.');
+    // The panel redraws while a reply streams; the open list must not reload each time.
+    redraw();
+    expect(screen.getByText('No earlier versions yet.')).toBeTruthy();
+    expect((window as any).claude.office.versions).toHaveBeenCalledTimes(1);
     expect((window as any).claude.office.versions).toHaveBeenCalledWith('/home/u/proj/Essay.docx');
   });
 });

@@ -172,7 +172,7 @@ export function OfficeView({ projectRoot = null, visible = true, onAsked }: {
                   onCloseWithoutSaving={() => closeDoc(front.file.path)}
                 />
               : (saveState.phase !== 'saved' || saveState.copiedTo || drawn.get(front.file.path))
-                && <span className="text-2xs text-fg-muted max-w-xs truncate">{saveLabel(saveState, front.file.folder)}</span>}
+                && <span className={`text-2xs text-fg-muted${saveState.copiedTo ? '' : ' max-w-xs truncate'}`}>{saveLabel(saveState, front.file.folder)}</span>}
             <Button variant="ghost" size="sm" onClick={() => showVersions(front.file)} disabled={copying}>
               <HistoryGlyph />
               Versions

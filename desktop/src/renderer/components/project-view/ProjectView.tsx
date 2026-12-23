@@ -189,6 +189,8 @@ export function ProjectView(props: ProjectViewProps) {
   const [indexFailed, setIndexFailed] = useState(false);
   const [indexTry, setIndexTry] = useState(0);
   const [activeProject, setActiveProject] = useState<CentralIndexProject | null>(null);
+  // A picture dragged from the view itself also says it carries "Files", and is not an import.
+  const ownDrag = useRef(false);
   // A ref, so the load effect does not re-run (and re-home) when the focused cwd changes mid-browse.
   const activeCwdRef = useRef(props.activeSessionCwd);
   activeCwdRef.current = props.activeSessionCwd;
@@ -660,14 +662,16 @@ export function ProjectView(props: ProjectViewProps) {
   };
 
   // Files dragged onto the Files view go through the same Move / Copy question as "+ Add file".
-  const takesDrops = tab === 'files' && !!activeProject && getCapabilities().projectWrites && featureWorks('add-project-files');
+  // A browser page has no file paths to import from.
+  const takesDrops = tab === 'files' && !!activeProject && getCapabilities().projectWrites && featureWorks('add-project-files')
+    && !!window.claude.dialog?.pathForFile;
   const dragFiles = (e: React.DragEvent) => {
-    if (!takesDrops || !e.dataTransfer.types.includes('Files')) return;
+    if (!takesDrops || ownDrag.current || !e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
   };
   const dropFiles = (e: React.DragEvent) => {
-    if (!takesDrops || !e.dataTransfer.types.includes('Files')) return;
+    if (!takesDrops || ownDrag.current || !e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
     const pathForFile = window.claude.dialog.pathForFile;
     const dropped = Array.from(e.dataTransfer.files);
@@ -907,7 +911,10 @@ export function ProjectView(props: ProjectViewProps) {
           {/* Tab body, same max width. */}
           {/* On narrow it takes its natural height and the page scrolls. */}
           <div className="flex-1 overflow-hidden min-h-0 w-full max-w-[1100px] mx-auto max-sm:flex-none max-sm:overflow-visible"
-            data-file-drop onDragOver={dragFiles} onDrop={dropFiles}>
+            data-file-drop onDragOver={dragFiles} onDrop={dropFiles}
+            onDragStart={() => { ownDrag.current = true; }} onDragEnd={() => { ownDrag.current = false; }}
+            // The dragged element can vanish before its dragend.
+            onPointerDownCapture={() => { ownDrag.current = false; }}>
             {/* Each tab is marked once loaded. */}
             {activeProject && tab === 'files' && <ScreenMark name="projects/files" />}
             {activeProject && tab === 'conversations' && conversations && <ScreenMark name="projects/conversations" />}

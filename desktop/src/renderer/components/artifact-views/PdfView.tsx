@@ -43,7 +43,7 @@ export function PdfView({ absolutePath, artifactId, findBarOpen }: ArtifactViewP
 function PdfPages({ bytes, absolutePath, artifactId, findBarOpen }: { bytes: Uint8Array; absolutePath: string; artifactId?: string; findBarOpen?: boolean }) {
   const rootRef = useRef<HTMLDivElement>(null);
   // Too narrow for the page counter and zoom control side by side (the file list open beside the chat).
-  const narrow = useNarrowByRef(rootRef, 340);
+  const narrow = useNarrowByRef(rootRef, 290);
   // The page at the top of the view, and a page still waiting to be jumped to.
   const [current, setCurrent] = useState(1);
   const goalRef = useRef<number | null>(null);
