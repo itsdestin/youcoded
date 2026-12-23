@@ -54,6 +54,7 @@ export class SearchService {
       }
     }
     // Offline, neither the backends' errors nor key advice helps.
+    // benign: an unanswerable check counts as online, keeping the backends' own errors.
     if (!(await this.checkInternet().catch(() => true))) throw new SearchUnavailableError("Couldn't search the web. You're offline.");
     // The model may relay these VERBATIM, so no "tell the user:" phrasing.
     const hint = anyKey || keyReadFailed
