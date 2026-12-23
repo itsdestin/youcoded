@@ -13,9 +13,43 @@ import { killRunningConverters } from './x2t';
 let sessions: ReturnType<typeof createSessions> | undefined;
 let tempBase: string | undefined;
 
+const BASE_PREFIX = 'youcoded-office-';
+/** Names the process a temp base belongs to, so a later launch can tell a left-over folder from a live one. */
+const OWNER = 'owner.pid';
+
+function stillRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    // benign: EPERM means it runs as someone else; only "no such process" says it is gone.
+    return (e as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
+// A crash or a kill leaves unpacked document contents behind. Only folders whose marked owner is gone go: another
+// running instance (dev beside live) keeps its own, and an unmarked folder is never guessed at.
+async function sweepLeftOverBases(): Promise<void> {
+  const tmp = os.tmpdir();
+  for (const d of await fsp.readdir(tmp, { withFileTypes: true })) {
+    if (!d.isDirectory() || !d.name.startsWith(BASE_PREFIX)) continue;
+    const dir = path.join(tmp, d.name);
+    // benign: no marker or not readable means it is not ours to remove.
+    const pid = Number(await fsp.readFile(path.join(dir, OWNER), 'utf8').catch(() => ''));
+    if (!Number.isInteger(pid) || pid <= 0 || stillRunning(pid)) continue;
+    await fsp.rm(dir, { recursive: true, force: true }).catch((error: unknown) => {
+      log('WARN', 'OfficeSessions', 'could not remove a left-over temp folder', { error: String((error as NodeJS.ErrnoException).code) });
+    });
+  }
+}
+
 /** Call in whenReady before registerOfficeProtocol. Throws; startup uses initOfficeSessionsSafely(). */
 export async function initOfficeSessions(): Promise<ReturnType<typeof createSessions>> {
-  tempBase = await fsp.mkdtemp(path.join(os.tmpdir(), 'youcoded-office-'));
+  tempBase = await fsp.mkdtemp(path.join(os.tmpdir(), BASE_PREFIX));
+  // benign: without the marker this folder is just never swept by a later launch.
+  await fsp.writeFile(path.join(tempBase, OWNER), String(process.pid)).catch(() => {});
+  // Not awaited: startup does not wait on the temp folder. benign: an unreadable one is retried next launch.
+  void sweepLeftOverBases().catch(() => {});
   sessions = createSessions(tempBase, { drain: (s) => drainSession(s) });
   return sessions;
 }
@@ -37,7 +71,7 @@ export function getOfficeSessions(): ReturnType<typeof createSessions> | null {
   return sessions ?? null;
 }
 
-// Best effort, not awaited: quit must not wait on a wedged filesystem.
+// Best effort.
 export async function cleanupOfficeSessions(): Promise<void> {
   if (!tempBase) return;
   const base = tempBase;
@@ -61,5 +95,7 @@ export async function quitOfficeSessions(capMs = 5_000): Promise<void> {
   // Capped: a wedged disk must not hold quit.
   await Promise.race([settleAllRecovery(), new Promise<void>((r) => (timer = setTimeout(r, 1_000)))]).catch(() => {});
   clearTimeout(timer);
-  void cleanupOfficeSessions();
+  // Waited for, or the app exits first and document contents stay in the temp folder. Capped for a wedged disk.
+  await Promise.race([cleanupOfficeSessions(), new Promise<void>((r) => (timer = setTimeout(r, 1_000)))]);
+  clearTimeout(timer);
 }

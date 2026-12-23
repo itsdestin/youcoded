@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
@@ -154,6 +155,36 @@ describe('office session registry lifecycle', () => {
     kill();
     expect(await saved).toBeInstanceOf(Error);
     expect(await fsp.readFile(file, 'utf8')).toBe('original');
+  });
+
+  // An instance that crashed or was killed leaves the open documents' contents in its temp folder.
+  it('removes folders left by instances that are gone, and only those', async () => {
+    const make = async (pid?: number) => {
+      const base = await fsp.mkdtemp(path.join(tmpdir(), 'youcoded-office-'));
+      createdBases.push(base);
+      await fsp.mkdir(path.join(base, 'doc-x'));
+      if (pid !== undefined) await fsp.writeFile(path.join(base, 'owner.pid'), String(pid));
+      return base;
+    };
+    const gone = await make(spawnSync(process.execPath, ['-e', '']).pid);
+    const running = await make(process.pid);
+    // No marker: an older build, or one still starting. Never guessed at.
+    const unmarked = await make();
+    const sessions = await mod.initOfficeSessions();
+    createdBases.push(path.dirname((await sessions.open('/docs/a.docx', 1)).temp));
+    await vi.waitFor(() => expect(stat(gone)).rejects.toThrow());
+    await expect(stat(running)).resolves.toBeTruthy();
+    await expect(stat(unmarked)).resolves.toBeTruthy();
+  });
+
+  it('has removed the temp folder by the time quit is done', async () => {
+    const sessions = await mod.initOfficeSessions();
+    const base = path.dirname((await sessions.open('/docs/a.docx', 1)).temp);
+    createdBases.push(base);
+    const real = fsp.rm.bind(fsp);
+    vi.spyOn(fsp, 'rm').mockImplementation(async (p, o) => { await new Promise((r) => setTimeout(r, 50)); await real(p, o); });
+    await mod.quitOfficeSessions();
+    await expect(stat(base)).rejects.toThrow();
   });
 
   it('does nothing (not throw) if cleanup runs before any init', async () => {

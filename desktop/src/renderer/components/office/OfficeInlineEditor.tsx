@@ -134,6 +134,10 @@ export function OfficeInlineEditor({ absolutePath, artifactId, onCancelEdit }: A
           onCommandState={setState}
           screen={artifactId ? `chat/files/edit/${artifactId}` : undefined}
           onSwitchTo={(p, folder) => { setCopyPath(p); markCopied(p, folder); }}
+          onGiveWay={(toOffice) => {
+            if (toOffice) dispatch({ type: 'PAGE_OPENED', pageId: OFFICE_PAGE_ID });
+            cancelRef.current?.();
+          }}
         />
       </div>
     </div>
