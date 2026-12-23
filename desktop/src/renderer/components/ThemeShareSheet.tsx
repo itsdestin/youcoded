@@ -3,6 +3,8 @@ import { useTheme } from '../state/theme-context';
 import type { PublishState } from '../../shared/theme-marketplace-types';
 import { Button, CARD_LEVEL_1, Dialog, FieldError, LoadingState } from './ui';
 import { Tooltip } from './ui';
+import ConnectGithubModal from './ConnectGithubModal';
+import { plainMessage } from '../utils/ipc-error';
 
 interface ThemeShareSheetProps {
   themeSlug: string;
@@ -18,6 +20,19 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [publishState, setPublishState] = useState<PublishState | null>(null);
+  // Null until asked (or where it cannot be): Publish is offered and says what went wrong itself.
+  const [githubAuthed, setGithubAuthed] = useState<boolean | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  // Bumped after connecting, so both reads run again.
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve(window.claude?.github?.status?.())
+      .then((s) => { if (!cancelled && s) setGithubAuthed(!!s.authed); })
+      .catch((e) => console.warn('[ThemeShareSheet] GitHub status read failed:', e));
+    return () => { cancelled = true; };
+  }, [attempt]);
 
   useEffect(() => {
     const claude = window.claude;
@@ -49,7 +64,7 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
         if (!cancelled) setPublishState({ kind: 'unknown', reason: 'IPC failed' });
       });
     return () => { cancelled = true; };
-  }, [themeSlug]);
+  }, [themeSlug, attempt]);
 
   // The shared popup registers Escape; a second closer here would double it.
 
@@ -65,7 +80,7 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
         setPublishError('Publish completed but no PR info returned. Check GitHub.');
       }
     } catch (err: any) {
-      setPublishError(err?.message || 'Failed to publish');
+      setPublishError(plainMessage(err, 'Failed to publish'));
     } finally {
       setPublishing(false);
     }
@@ -122,16 +137,14 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
           {previewPath && ' A preview image will be included in the submission.'}
         </p>
 
-        <p className="text-3xs text-fg-muted">
-          Requires the <span className="font-mono">gh</span> CLI to be installed and authenticated.
-        </p>
-
         <div className="pt-1">
           {renderPublishButton({
             state: publishState,
             publishing,
             previewLoading,
             onPublish: handlePublish,
+            githubAuthed,
+            onConnect: () => setConnecting(true),
           })}
           {publishError && (
             <FieldError as="p" className="text-center mt-2">{publishError}</FieldError>
@@ -139,6 +152,7 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
         </div>
         </div>
       </Dialog>
+      {connecting && <ConnectGithubModal onClose={() => setConnecting(false)} onConnected={() => setAttempt((n) => n + 1)} />}
     </>
   );
 }
@@ -148,8 +162,10 @@ function renderPublishButton(args: {
   publishing: boolean;
   previewLoading: boolean;
   onPublish: () => void;
+  githubAuthed: boolean | null;
+  onConnect: () => void;
 }): React.ReactNode {
-  const { state, publishing, previewLoading, onPublish } = args;
+  const { state, publishing, previewLoading, onPublish, githubAuthed, onConnect } = args;
 
   // No spinner: it would flicker on the usual fast path.
   if (!state) {
@@ -194,6 +210,11 @@ function renderPublishButton(args: {
     );
   }
 
+  // Publishing needs GitHub: the way to connect it stands where Publish would.
+  if (githubAuthed === false) {
+    return <Button onClick={onConnect} className="w-full py-2.5">Connect GitHub</Button>;
+  }
+
   if (state.kind === 'published-drift') {
     return (
       <>
@@ -218,12 +239,11 @@ function renderPublishButton(args: {
           onClick={onPublish}
           disabled={publishing || previewLoading}
           className="w-full py-2.5"
-          title={`Couldn't verify publish status — proceed at your own risk (${state.reason})`}
         >
           {publishing ? 'Publishing…' : previewLoading ? 'Generating preview…' : '⚠ Publish to Marketplace'}
         </Button>
         <p className="text-3xs text-fg-muted text-center mt-1.5">
-          Could not verify status: {state.reason}
+          Couldn't check whether this is already published.
         </p>
       </>
     );

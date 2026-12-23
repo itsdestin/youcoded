@@ -810,6 +810,7 @@ export const IPC = {
   ARTIFACTS_WATCH_PROJECT: 'artifacts:watch-project',
   CHATSEARCH_READ: 'chatsearch:read',
   CHATSEARCH_RESOLVE: 'chatsearch:resolve',
+  CHATSEARCH_SEARCH: 'chatsearch:search',
   DOC_COMMENTS_ADD: 'docComments:add',
   DOC_COMMENTS_CHANGED: 'docComments:changed',
   DOC_COMMENTS_DELETE: 'docComments:delete',
@@ -1422,7 +1423,7 @@ interface ClaudeApi {
     clear: (sessionId: string) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
     // /skill-name: loads a skill's instructions as a turn, which works on every model (small windows get no Skill tool).
     // `reason`: not-a-skill | unreadable | turn-in-flight | not-live | queue-full | error.
-    invokeSkill: (sessionId: string, skill: string, args?: string) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
+    invokeSkill: (sessionId: string, skill: string, args?: string) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string; file?: string }>;
     setBinding: (sessionId: string, binding: { providerId: string; modelId: string }) => Promise<boolean>;
     // Switches only if the chat fits the model; else 'needs-summary' (nothing changed) until summarize=true.
     switchModel: (sessionId: string, binding: { providerId: string; modelId: string; /** Antigravity only: set the thinking level (modelId ''). */ effort?: string; /** Antigravity only: set its mode (modelId ''). */ mode?: string }, summarize?: boolean) => Promise<import('./types').NativeSwitchResult>;
