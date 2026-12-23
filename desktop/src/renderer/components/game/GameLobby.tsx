@@ -107,12 +107,12 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
   const state = useGameState();
   const dispatch = useGameDispatch();
   const f = useFriends();
-  /** Head-to-head records for THIS game, keyed by opponent (§6.2). Empty until
-   *  the fetch lands, and empty forever if it fails — a row simply shows no
-   *  number, which is the honest state. */
-  const [records, setRecords] = useState<Map<string, HeadToHead>>(new Map());
+  /** Head-to-head records for THIS game, keyed by opponent (§6.2). Null until a read succeeds, and
+   *  null forever if it fails: a row then shows no line, never "Not played yet" to someone who has. */
+  const [records, setRecords] = useState<Map<string, HeadToHead> | null>(null);
   useEffect(() => {
     let live = true;
+    setRecords(null);
     const arcade = (window.claude as { arcade?: { records?: (g?: string) => Promise<ApiResult<HeadToHead[]>> } }).arcade;
     // Narrowed to this game: winning at Connect 4 says nothing about who is
     // better at chess, so one number per (person, game) and never a total.
@@ -157,14 +157,14 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
           // Settings-style boxed rows: name with status pill (no @handle), your record beneath, Challenge right.
           <div className="flex flex-col gap-2">
             {f.merged.map((row) => {
-              const rec = records.get(row.id);
+              const rec = records?.get(row.id);
               return (
                 <SettingRow
                   key={row.id}
                   variant="nav"
                   // Presence is real while incognito (hidden connection), but a challenge would reveal you.
                   title={<NameWithPill name={row.name} pill={state.connected ? <PresencePill row={row} /> : undefined} />}
-                  description={rec ? recordSentence(rec, row.name) : 'Not played yet'}
+                  description={records ? (rec ? recordSentence(rec, row.name) : 'Not played yet') : undefined}
                   control={row.online && !incognito ? <ChallengeButton onClick={() => connection.challengePlayer(row.id, gameId)} /> : undefined}
                 />
               );
