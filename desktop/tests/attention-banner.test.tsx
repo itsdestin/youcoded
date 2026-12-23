@@ -46,6 +46,25 @@ describe('AttentionBanner — provider-config Open settings jump', () => {
     expect(onOpenProviderSettings.mock.calls[0]?.[0]).toBe(page);
   });
 
+  // A phone has no Local models page, so the card names the computer and offers no button to it.
+  it.each([
+    ['not-set-up', 'account', 'Test is disabled in Assistant settings → Local models.', 'Test is disabled in Local models on your computer.'],
+    ['engine-outdated', 'model-load', 'x', 'The local engine is out of date. Update it in Local models on your computer.'],
+    ['out-of-memory', 'model-load', 'x', "There isn't enough memory to load this model. A shorter context length in its settings (Local models on your computer) often helps."],
+  ])('on a phone, sends %s to the computer', (errorCode, errorKind, message, line) => {
+    (window as any).__PLATFORM__ = 'android';
+    try {
+      const { container } = render(
+        <AttentionBanner state="error" errorMessage={message} errorCode={errorCode} errorKind={errorKind} onOpenProviderSettings={vi.fn()} />
+      );
+      expect(container.textContent).toContain(line);
+      expect(container.textContent).not.toContain('Assistant settings');
+      expect(openSettingsButton(container)).toBeNull();
+    } finally {
+      delete (window as any).__PLATFORM__;
+    }
+  });
+
   it('does NOT show the button for a generic runtime error', () => {
     const { container } = render(
       <AttentionBanner state="error" errorMessage={RUNTIME_ERROR} onOpenProviderSettings={vi.fn()} />
