@@ -31,7 +31,7 @@ describe('the context window is shown as its nameplate', () => {
   });
 
   it('does not call an unknown window small', () => {
-    show({ contextWindowTokens: null, assembledBy: 'youcoded', skills: [], tools: ['Read'], skillListWithheld: true,
+    show({ contextWindowTokens: null, assembledBy: 'youcoded', skills: [], tools: ['Read'],
       projectInstructions: { path: '/w/CLAUDE.md', truncated: true } });
     expect(screen.getByText('How much it can hold at once')).toBeInTheDocument();
   });
