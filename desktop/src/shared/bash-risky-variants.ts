@@ -21,8 +21,13 @@ function plain(token: string): string {
 }
 
 /** Split on whitespace keeping quoted runs together (kept separate so this module reads no other one). */
+/** A command cut at spaces outside quotes; quotes are left on. A rough cut, not shell-words.ts. */
+export function rawWords(command: string): string[] {
+  return command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? [];
+}
+
 function words(command: string): string[] {
-  return (command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map(plain);
+  return rawWords(command).map(plain);
 }
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
