@@ -1010,11 +1010,15 @@ async function runClaudeInstall(): Promise<{ success: boolean; error?: string }>
     refreshPath();
     const check = await detectClaude();
     if (!check.installed) {
-      // The binary is not at the native path either; a restart picks up whatever PATH it wrote.
+      // detectClaude already tried the installer's full path, so this is never a PATH problem: the file is missing,
+      // or it is there and fails to run (blocked, or built for another processor).
+      log('ERROR', 'prereq', 'Claude Code installed but did not run', { error: check.error });
+      const there = await fs.promises.access(claudeInstallPath()).then(() => true, () => false);
       return {
         success: false,
-        error:
-          'Claude Code installed but is not on this app\'s PATH yet. Quit and reopen YouCoded — the new PATH entry will be picked up on next launch.',
+        error: there
+          ? `Claude Code was installed but would not start: ${check.error}`
+          : 'The installer finished, but Claude Code is not there. Click Try again.',
       };
     }
 
