@@ -13,6 +13,8 @@ const PATHS = {
   folder: 'M3.5 6.5h6l2 2h9v10h-17z',
   palette: 'M12 3.5a8.5 8.5 0 100 17c1.4 0 1.8-1 1.4-2-.5-1.3.3-2.5 1.8-2.5h2.3a3 3 0 003-3c0-5.2-3.8-9.5-8.5-9.5zM8 11v.1M11 7.8v.1M15 8.6v.1',
   person: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20c.8-3.6 3.8-5.5 7.5-5.5s6.7 1.9 7.5 5.5',
+  back: 'M14.5 6l-6 6 6 6',
+  next: 'M9.5 6l6 6-6 6',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   cross: 'M7 7l10 10M17 7L7 17',
 };
@@ -33,8 +35,12 @@ export const Bubble = ({ children, width = 470, behind = 0 }: { children: ReactN
     </div>
   </div>
 );
-export const Head = ({ icon, title, aside }: { icon: Glyph; title: ReactNode; aside?: ReactNode }) => (
-  <div className="flex items-center gap-2 px-1.5 pt-0.5 pb-2.5"><Icon name={icon} className="w-[17px] h-[17px] text-accent" /><p className="min-w-0 flex-1 text-sm font-semibold text-fg">{title}</p>{aside && <span className="text-xs text-fg-dim tabular-nums">{aside}</span>}</div>
+/** A long title asks for its own width, so on a phone the buttons wrap below it instead of squeezing it. */
+export const Head = ({ icon, title, aside, actions }: { icon: Glyph; title: string; aside?: ReactNode; actions?: ReactNode }) => (
+  <div className={`flex flex-wrap items-center gap-2 pl-1.5 pb-2.5 ${actions ? '' : 'pr-1.5 pt-0.5'}`}>
+    <div className="flex items-start gap-2 min-w-0 flex-1" style={{ flexBasis: title.length > 40 ? 250 : 0 }}><Icon name={icon} className="w-[17px] h-[17px] mt-[1.5px] text-accent" /><p className="min-w-0 flex-1 text-sm font-semibold text-fg">{title}</p></div>
+    {(aside || actions) && <div className="ml-auto flex items-center gap-2">{aside && <span className="text-xs text-fg-dim tabular-nums whitespace-nowrap">{aside}</span>}{actions}</div>}
+  </div>
 );
 
 const Code = ({ text, lang }: { text: string; lang: string }) => <code className="hljs" style={{ background: 'none', padding: 0 }} dangerouslySetInnerHTML={{ __html: hljs.highlight(text, { language: lang }).value }} />;
@@ -62,12 +68,12 @@ const lean = (t: Tone) => `color-mix(in oklab, ${HUE[t]} 92%, var(--accent))`;
 export const toneStyle = (t: Tone, solid: boolean): CSSProperties => solid
   ? { background: lean(t), color: '#fff', borderColor: 'transparent' }
   : { background: `color-mix(in srgb, ${HUE[t]} 26%, var(--canvas))`, borderColor: `color-mix(in srgb, ${HUE[t]} 60%, transparent)`, color: 'var(--fg)' };
-const BTN = 'h-8 px-3.5 rounded-control border text-[13px] font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap';
-export const StatusButton = ({ tone, solid, menu, wide, children }: { tone: Tone; solid: boolean; menu?: boolean; wide?: boolean; children: ReactNode }) => (
-  <button type="button" className={`${BTN} ${wide ? 'min-w-[64px]' : ''}`} style={toneStyle(tone, solid)}>{children}{menu && <ChevronIcon className="w-3 h-3" />}</button>
+const BTN = 'h-8 px-3.5 shrink-0 rounded-control border text-[13px] font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap';
+export const StatusButton = ({ tone, solid, menu, wide, grow, children }: { tone: Tone; solid: boolean; menu?: boolean; wide?: boolean; grow?: boolean; children: ReactNode }) => (
+  <button type="button" className={`${BTN} ${wide ? 'min-w-[64px]' : ''} ${grow ? 'flex-1' : ''}`} style={toneStyle(tone, solid)}>{children}{menu && <ChevronIcon className="w-3 h-3" />}</button>
 );
-export const Main = ({ children }: { children: ReactNode }) => <button type="button" className={`${BTN} border-transparent bg-accent text-on-accent`}>{children}</button>;
-export const Quiet = ({ children }: { children: ReactNode }) => <button type="button" className={`${BTN} border-edge-strong text-fg-2`}>{children}</button>;
+export const Main = ({ grow, children }: { grow?: boolean; children: ReactNode }) => <button type="button" className={`${BTN} ${grow ? 'flex-1' : ''} border-transparent bg-accent text-on-accent`}>{children}</button>;
+export const Quiet = ({ grow, children }: { grow?: boolean; children: ReactNode }) => <button type="button" className={`${BTN} ${grow ? 'flex-1' : ''} border-edge-strong text-fg-2`}>{children}</button>;
 export const Field = ({ children }: { children: ReactNode }) => <span className="h-8 flex-1 min-w-0 rounded-control bg-canvas px-3 text-[13px] text-fg-muted flex items-center whitespace-nowrap overflow-hidden">{children}</span>;
 export const Foot = ({ children }: { children: ReactNode }) => <div className="flex items-center gap-2 pt-2.5">{children}</div>;
 export const Gap = () => <span className="flex-1" />;
