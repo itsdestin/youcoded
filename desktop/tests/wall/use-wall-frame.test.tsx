@@ -51,6 +51,14 @@ describe('on the computer', () => {
     unmount();
     expect(close).toHaveBeenCalledWith('t2');
   });
+  it('never frames a closed address again when the document changes and changes back before an answer', async () => {
+    const { result, rerender } = renderHook(({ d }) => useWallFrame('page', d), { initialProps: { d: '<p>a</p>' } });
+    await waitFor(() => expect(result.current.mode).toBe('ready'));
+    open.mockImplementationOnce(() => new Promise(() => {}));
+    rerender({ d: '<p>b</p>' });
+    rerender({ d: '<p>a</p>' });
+    expect(result.current).toEqual({ mode: 'opening' });
+  });
   it('gives the address back when there is no document any more (closed, waiting for an approval)', async () => {
     const { result, rerender } = renderHook(({ d }: { d: string | null }) => useWallFrame('page', d), { initialProps: { d: '<p>a</p>' as string | null } });
     await waitFor(() => expect(result.current.mode).toBe('ready'));

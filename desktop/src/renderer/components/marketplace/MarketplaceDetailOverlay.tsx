@@ -340,7 +340,8 @@ function SkillDetail({
           (as a package or a remote service); add it from the source page.
         </Callout>
       )}
-      {!installed && installable && !busy && installError && <InstallFailed name={entry.displayName} message={installError} onRetry={onInstall} />}
+      {/* A bundle installed in part counts as installed, and adding to it can fail too. */}
+      {(partial || (!installed && installable)) && !busy && installError && <InstallFailed name={entry.displayName} message={installError} onRetry={partial && installed && onInstallRest ? onInstallRest : onInstall} />}
       {installed && bundled && <p className="text-xs text-fg-muted">{BUNDLED_REASON}</p>}
     </DetailIdentity>
   );
