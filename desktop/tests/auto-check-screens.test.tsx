@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { SubagentTimeline } from '../src/renderer/components/tool-views/SubagentTimeline';
 import ToolCard from '../src/renderer/components/ToolCard';
 import PermissionsSection from '../src/renderer/components/PermissionsSection';
 import { ToolAskCard } from '../src/renderer/components/ToolAskCard';
@@ -187,4 +188,10 @@ describe('words read in either position of the switch', () => {
   it('says the check does not cover everything', () => {
     for (const words of [/browser clicks/i, /web searches/i, /file edits/i, /miss things/i]) expect(warning).toMatch(words);
   });
+});
+
+it('a helper’s blocked step says why without being opened', () => {
+  const why = 'It sends your files to a website you did not name.';
+  render(<ChatProvider><SubagentTimeline segments={[{ type: 'tool', id: 't1', toolUseId: 't1', toolName: 'Bash', input: { command: 'rm x' }, status: 'failed', error: checkStoppedResult(why) } as never]} /></ChatProvider>);
+  expect(screen.getByText(`Blocked. ${why}`)).toBeTruthy();
 });

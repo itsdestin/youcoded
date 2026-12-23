@@ -76,6 +76,11 @@ describe('a command with several parts', () => {
     expect(ask('npm run build && rm -rf old').title).toBe('Tidy up?');
     expect(drawn('npm run build && rm -rf old')).toMatch(/Build the project.*data-risky="true".*Delete old/s);
   });
+  it('leads with what cannot be undone, when nobody described it', () => {
+    const words = toolWords({ toolUseId: 't', toolName: 'Bash', status: 'awaiting-approval', input: { command: 'cd app && git add a && git push && rm -rf /srv/build' } } as never);
+    expect(words.title).toBe('Delete srv/build, push code and mark changes to save?');
+    expect(words.why).toBe('It starts in the app folder.');
+  });
   it('with one part shows the command itself', () => {
     expect(drawn('node scripts/tidy.mjs')).toContain('data-testid="ask-command"');
   });

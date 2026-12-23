@@ -12,8 +12,15 @@ export interface CommandSteps {
   steps: CommandStep[];
   /** The one folder all of it runs in. */
   folder?: string;
+  /** Something in it names a place outside that folder. */
+  reachesOut?: boolean;
 }
 
+/** More parts than this is a script, not a list. */
+const MOST_STEPS = 60;
+/** The whole path: where something is moved to is the point of moving it. */
+const whole = (p: string) => (/^[.~/]*$/.test(p) ? place(p) : short(p.replace(/\/+$/, '')));
+const OUTSIDE = /(?:^|[\s"'=>:])(?:~|\/(?!dev\/null)|\.\.(?:[/\s]|$)|\$\{?HOME|[A-Za-z]:[\\/])/;
 const lower = (s: string) => s.replace(/^./, (c) => c.toLowerCase());
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const SCRIPT = /^[\w./~-]+\.(?:py|m?js|cjs|m?ts|sh|rb|pl|php)$/;
@@ -32,7 +39,9 @@ function simple([program, ...args]: string[], counted: boolean): string | null {
     }
     case 'du': return names.length === 1 && only(/^-[shac]+$/) ? `Check how big ${place(names[0])} is` : null;
     case 'ls': return counted && names.length <= 1 && only(/^-\w+$/) ? `Count the files in ${names.length ? place(names[0]) : 'this folder'}` : null;
-    case 'cp': case 'mv': return names.length === 2 && only(/^-[rRafnpv]+$/) ? `${program === 'cp' ? 'Copy' : 'Move'} ${place(names[0])} to ${place(names[1])}` : null;
+    case 'cp': case 'mv':
+      if (names.length !== 2 || !only(/^-[rRafnpv]+$/)) return null;
+      return names[0] === '/dev/null' ? `Empty ${whole(names[1])}` : `${program === 'cp' ? 'Copy' : 'Move'} ${whole(names[0])} to ${whole(names[1])}`;
     case 'cd': return names.length === 1 && args.length === 1 ? `Go to ${place(names[0])}` : null;
     case 'sleep': return args.length === 1 && /^\d+$/.test(args[0]) ? `Wait ${plural(Number(args[0]), 'second')}` : null;
     case 'echo': case 'printf': return 'Show a message';
@@ -98,11 +107,14 @@ export function commandSteps(command: string): CommandSteps | null {
   const to = moves.length === 1 && moves[0] === units[0] && units[0].length === 1 ? words(units[0][0]) : null;
   const folder = to?.length === 2 && !/^-|^[.~/]*$/.test(to[1]) && !vague(to[1]) ? place(to[1]) : undefined;
   const steps = (folder ? units.slice(1) : units).map((u) => ({ words: sayUnit(u), command: u.join('; ') }));
-  return steps.length > 1 ? { steps, folder } : null;
+  if (steps.length < 2 || steps.length > MOST_STEPS) return null;
+  return { steps, folder, reachesOut: steps.some((s) => OUTSIDE.test(s.command)) };
 }
 
-/** The question a list of steps asks, led by the part that matters most. */
-export function stepsTitle(lead: CommandStep, steps: readonly CommandStep[]): string {
-  const others = steps.filter((s) => s !== lead);
-  return `${lead.words} and ${others.length === 1 ? lower(others[0].words) : `do ${others.length} other things`}`;
+/** The question a list of steps asks: up to two parts that matter most, then how many more there are. */
+export function stepsTitle(leads: readonly CommandStep[], steps: readonly CommandStep[]): string {
+  const named = leads.slice(0, 2);
+  const others = steps.filter((s) => !named.includes(s));
+  const parts = [...named.map((s) => s.words), ...(others.length === 1 ? [others[0].words] : others.length ? [`do ${others.length} other things`] : [])].map((w, i) => (i ? lower(w) : w));
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }

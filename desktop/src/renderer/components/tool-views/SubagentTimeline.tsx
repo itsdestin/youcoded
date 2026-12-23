@@ -8,7 +8,7 @@ import { isAgyAsk } from './AgyAskDetails';
 import { SpecialistAskBlock } from '../specialists/SpecialistAskBlock';
 import { AgentStepDetails } from './LinkedAgentViews';
 import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, NoteIcon, StoppedIcon } from '../Icons';
-import { notRunKind } from '../../../shared/tool-result-words';
+import { checkStopReason, notRunKind } from '../../../shared/tool-result-words';
 import BrailleSpinner from '../BrailleSpinner';
 import { useExpandAllToggle, getInitialExpanded } from '../../hooks/useExpandAllToggle';
 import { segmentToToolState, needsUserAnswer } from '../../utils/specialist-cards';
@@ -205,6 +205,7 @@ const SubagentToolRow = memo(function SubagentToolRow({
   // needsUserAnswer, not a bare requestId check: a nested password ask is 'awaiting-approval' too, with no
   // requestId of its own on this row.
   const awaiting = needsUserAnswer(segment);
+  const blockedWhy = checkStopReason(segment.error);
   const isStep = segment.toolName === 'AgentStep';
   // Buttons never stand beside a shortened line: the whole request is open above them.
   const asksHere = awaiting && !suppressAsk && !isStep;
@@ -230,6 +231,7 @@ const SubagentToolRow = memo(function SubagentToolRow({
         )}
         <ChevronIcon className="w-3 h-3 shrink-0 text-fg-muted ml-auto" expanded={open} />
       </button>
+      {blockedWhy && <div className="pb-2 pl-8 pr-2.5 text-xs leading-snug text-fg-2 break-words">Blocked. {blockedWhy}</div>}
       {/* An outside agent's ask: the whole command or change sits above its buttons. */}
       {asksHere && <ToolBody tool={tool} sessionId={sessionId} />}
       {awaiting && isStep && <AgentStepDetails tool={tool} />}

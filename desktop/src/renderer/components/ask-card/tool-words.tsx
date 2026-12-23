@@ -69,14 +69,17 @@ export function agyExtras(tool: ToolCallState): { why: string; rest?: ReactNode 
   return { why: why.join(' '), rest: Object.keys(left).length ? <div className="pt-2" data-testid="also-sent">{facts(left)}</div> : undefined };
 }
 
+/** What cannot be taken back is named first. */
+const cost = (clause: string) => (/removes files|erases/.test(clause) ? 0 : /discards/.test(clause) ? 1 : 2);
+
 /** A command with several parts, as a list of what it does; `title` is for one nobody described. Null when the list would hide which part is risky. */
-function explained(command: string): { title: string; folder?: string; thing: ReactNode } | null {
+function explained(command: string): { title: string; where?: string; thing: ReactNode } | null {
   const read = commandSteps(command);
   if (!read) return null;
-  const steps = read.steps.map((s) => ({ ...s, risky: dangerClause(s.command) !== null }));
-  const lead = steps.find((s) => s.risky);
-  if (!lead && dangerClause(command) !== null) return null;
-  return { title: lead ? stepsTitle(lead, steps) : commandGist(command), folder: read.folder, thing: <AskSteps steps={steps} command={command} /> };
+  const steps = read.steps.map((s) => ({ ...s, danger: dangerClause(s.command) }));
+  const leads = steps.filter((s) => s.danger !== null).sort((a, b) => cost(a.danger!) - cost(b.danger!));
+  if (!leads.length && dangerClause(command) !== null) return null;
+  return { title: leads.length ? stepsTitle(leads, steps) : commandGist(command), where: read.folder && `It ${read.reachesOut ? 'starts' : 'all happens'} in the ${read.folder} folder.`, thing: <AskSteps steps={steps} command={command} /> };
 }
 
 export function toolWords(tool: ToolCallState, cwd?: string): AskWords {
@@ -100,7 +103,7 @@ function coreWords(tool: ToolCallState, cwd?: string): AskWords {
     const { command: _c, description: _d, run_in_background: background, persistent_env: keepsEnv, dangerouslyDisableSandbox: unboxed, timeout: _t, ...more } = input;
     const list = toolName === 'Bash' && !known ? explained(command) : null;
     // Said only when on: off is how every command runs.
-    const why = [list?.folder && `It all happens in the ${list.folder} folder.`, background === true && 'It keeps running in the background.', keepsEnv === true && 'Settings it makes stay for later commands.', unboxed === true && 'It runs outside the sandbox.'].filter(Boolean).join(' ');
+    const why = [list?.where, background === true && 'It keeps running in the background.', keepsEnv === true && 'Settings it makes stay for later commands.', unboxed === true && 'It runs outside the sandbox.'].filter(Boolean).join(' ');
     return {
       icon: 'terminal', title: question(known ?? (description.trim() || list?.title || (toolName === 'Bash' ? commandGist(command) : 'Run this command'))),
       why: why || undefined,

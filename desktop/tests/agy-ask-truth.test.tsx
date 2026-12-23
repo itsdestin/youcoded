@@ -172,9 +172,8 @@ describe('a command', () => {
   it('is shown once and whole, however long, with what else was sent', async () => {
     const command = Array.from({ length: 400 }, (_, i) => `echo line-${i}`).join('\n');
     const text = await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: command, Cwd: '/other', toolSummary: 'List files' } });
-    fireEvent.click(screen.getByRole('button', { name: /Show the command/ }));
     expect(written()).toBe(command);
-    expect(document.body.textContent!.split('echo line-399')).toHaveLength(2);
+    expect(text.split('echo line-399')).toHaveLength(2);
     expect(text).toContain('Cwd/other');
     cleanup();
     await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: `echo ${'x'.repeat(5000)}; rm a` } });

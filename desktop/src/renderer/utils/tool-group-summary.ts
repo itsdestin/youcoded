@@ -45,8 +45,8 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     active: () => 'running the tests',
   },
   'work:build': {
-    done: (n) => (n === 1 ? 'built the project' : n === 2 ? 'built the project twice' : `built the project ${n} times`),
-    active: () => 'building the project',
+    done: (n) => (n === 1 ? 'ran the build' : n === 2 ? 'ran the build twice' : `ran the build ${n} times`),
+    active: () => 'running the build',
   },
   'work:install': { done: () => 'installed packages', active: () => 'installing packages' },
   'work:push': { done: () => 'pushed the code', active: () => 'pushing the code' },

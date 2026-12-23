@@ -41,7 +41,7 @@ function cutLines(command: string): string[] | null {
     if (quote) { if (c === quote) quote = ''; line += c; continue; }
     if (c === "'" || c === '"' || c === '`') { quote = c; line += c; continue; }
     // A comment runs to the end of its line, whatever it holds.
-    if (c === '#' && (i === 0 || /\s/.test(command[i - 1]))) {
+    if (c === '#' && (i === 0 || /[\s;&|(]/.test(command[i - 1]))) {
       const end = command.indexOf('\n', i);
       line += command.slice(i, end < 0 ? undefined : end);
       if (end < 0) break;
