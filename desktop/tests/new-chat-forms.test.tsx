@@ -235,3 +235,30 @@ describe('the buddy and Pages form asks first, like the other forms', () => {
     await waitFor(() => expect(sessionCreate).toHaveBeenCalledOnce());
   });
 });
+
+// Claude Code with no sign-in is greyed in the menu, so no form opens on it.
+describe('a new chat without a Claude sign-in', () => {
+  const signedOut = () => { (window as any).claude.claudeCode = { status: async () => ({ state: 'signed-out' }) }; };
+  const buddy = async (saved: Saved) => {
+    const sessionCreate = bridge(saved);
+    signedOut();
+    acknowledge();
+    render(<BuddyNewSessionForm onCreated={vi.fn()} onCancel={vi.fn()} />);
+    await waitFor(() => expect(screen.getByText(/^p$/)).toBeTruthy());
+    return sessionCreate;
+  };
+
+  it('opens on the app’s own engine when nobody chose Claude Code', async () => {
+    const sessionCreate = await buddy({});
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toContain('GPT-5'));
+    await pressCreate();
+    await waitFor(() => expect(sessionCreate).toHaveBeenCalledOnce());
+    expect((sessionCreate.mock.calls as any[])[0][0]).toMatchObject({ provider: 'native', binding: NATIVE });
+  });
+
+  it('puts nothing in the place of a saved Claude default, and cannot create it', async () => {
+    await buddy({ startModel: { runtime: 'claude', alias: 'opus' } });
+    await waitFor(() => expect((create() as HTMLButtonElement).disabled).toBe(true));
+    expect(screen.getByRole('button', { name: 'Model' }).textContent).not.toMatch(/Opus|GPT-5/);
+  });
+});

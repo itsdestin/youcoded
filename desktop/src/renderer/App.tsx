@@ -2567,7 +2567,8 @@ function AppInner() {
         load={screensReady || artifactState.projectViewOpen}
         // Project view homes to the focused conversation's folder on every open.
         activeSessionCwd={currentSession?.cwd}
-        onNewConversation={(cwd) => { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); createSession(cwd, false); }}
+        // The same form as every other new chat, on this project: never a model nobody chose.
+        onNewConversation={(cwd) => setPageCreate({ title: 'Start a conversation', subtitle: 'Pick which model to talk to.', initialInput: '', cwd })}
         // Project View closes first, as it always has, so whatever the resume
         // shows (the chat, a take-over prompt) is not under it.
         onResumeConversation={(...args) => { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); return handleResumeSession(...args); }}
