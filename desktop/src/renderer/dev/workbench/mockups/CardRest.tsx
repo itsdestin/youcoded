@@ -1,13 +1,13 @@
 // Second set of proposed chat cards, built from the app's own pieces: Pill, Callout, Chip, BrailleSpinner, tapered-rule.
 import { useEffect, useRef, type ReactNode } from 'react';
 import BrailleSpinner from '../../../components/BrailleSpinner';
-import { CheckIcon, StoppedIcon } from '../../../components/Icons';
+import { EyeIcon, CheckIcon, StoppedIcon } from '../../../components/Icons';
 import MarkdownContent from '../../../components/MarkdownContent';
 import { Callout } from '../../../components/ui/Callout';
 import { Chip } from '../../../components/ui/Chip';
 import { Pill } from '../../../components/ui/Pill';
 import { SegmentedTabs } from '../../../components/ui/SegmentedTabs';
-import { Bubble, Chevron, Code, Command, Field, Foot, Head, Icon, StatusButton, WELL, type Glyph } from './card-parts';
+import { Change, Bubble, Chevron, Code, Command, Field, Foot, Head, Icon, StatusButton, WELL, type Glyph } from './card-parts';
 
 const Rule = () => <div className="tapered-rule" style={{ margin: '0 10px' }} />;
 const No = () => <StatusButton tone="no" solid={false} grow>No</StatusButton>;
@@ -154,7 +154,41 @@ const MoneyFacts = () => <Bubble><Head icon="palette" title="Make this picture?"
 const MoneyLabel = () => <Bubble><Head icon="palette" title="Make this picture?" actions={<Pill tone="warning" className="mr-1">About $0.03</Pill>} /><Wish /><div className="flex flex-wrap items-center justify-between gap-x-3 px-1.5 pt-2 text-xs text-fg-dim [&>span]:whitespace-nowrap"><Maker /><span>Charged to Google, $5.00 chat limit</span></div><Foot><ForChat /><No /><Yes /></Foot></Bubble>;
 const MoneyButton = () => <Bubble><Head icon="palette" title="Make this picture?" /><Wish /><div className="flex flex-wrap items-center justify-between gap-x-3 px-1.5 pt-2 text-xs text-fg-dim [&>span]:whitespace-nowrap"><Maker /><span>Charged to Google, $5.00 chat limit</span></div><Foot><ForChat /><No /><StatusButton tone="yes" solid={false} grow>Yes, about $0.03</StatusButton></Foot></Bubble>;
 
+/* ---- The approved step box, with output as one more line ---- */
+const PlainStep = ({ out }: { out?: boolean }) => <><Rule /><div className="px-2.5 py-2 font-mono text-[11.5px] leading-[1.7]"><Parts /><OutLine open={out} />{out && <div className="pl-[22px]"><div className="text-fg-dim">{OUT.map((l) => <div key={l}>{l}</div>)}</div><div className="-ml-[32px] pl-[32px] -mr-2.5 pr-2.5 bg-destructive/15 whitespace-pre-wrap text-fg">{ERR}</div></div>}</div></>;
+const PlainBoxes = ({ rows, out }: { rows: Row[]; out?: boolean }) => <Shell><div className="px-1.5 pb-1.5 space-y-1">{rows.map((r) => <div key={ROWS.indexOf(r)} className={`${PANEL} overflow-hidden`}><div className="px-2.5"><Step r={r} pills open={r === ROWS[6]} /></div>{r === ROWS[6] && <PlainStep out={out} />}</div>)}</div></Shell>;
+
+/* ---- Warning marks drawn like the app's status icons: a 1.5 outline around a 2.0 mark ---- */
+type Mark = 'triangle' | 'circle' | 'shield';
+const OUTLINE: Record<Mark, ReactNode> = {
+  triangle: <path d="M10.27 4.5L3 17.1A2 2 0 004.73 20h14.54A2 2 0 0021 17.1L13.73 4.5a2 2 0 00-3.46 0z" />,
+  circle: <circle cx="12" cy="12" r="9" />,
+  shield: <path d="M12 3.2l7.5 2.7v5.4c0 4.4-3.1 7.9-7.5 9.5-4.4-1.6-7.5-5.1-7.5-9.5V5.9z" />,
+};
+const MARK_Y: Record<Mark, number> = { triangle: 9.2, circle: 7.6, shield: 7.6 };
+const WarnMark = ({ mark }: { mark: Mark }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinejoin="round" className="w-[17px] h-[17px] shrink-0 text-fg" aria-hidden="true">{OUTLINE[mark]}<path d={`M12 ${MARK_Y[mark]}v4.6`} strokeWidth={2} strokeLinecap="round" /><circle cx="12" cy={MARK_Y[mark] + 7.8} r="1.1" fill="currentColor" stroke="none" /></svg>;
+const Danger = ({ mark = 'triangle', title, note, children }: { mark?: Mark; title: string; note: string; children: ReactNode }) => (
+  <Bubble><div className="bg-destructive/15 border border-destructive/40" style={{ margin: -10, padding: 9, borderRadius: 'calc(var(--radius-control) + 10px)', borderBottomLeftRadius: 6 }}>
+    <div className="px-1.5 pt-0.5 pb-2.5"><div className="flex items-start gap-2"><span className="h-5 flex items-center"><WarnMark mark={mark} /></span><p className="text-sm leading-5 font-semibold text-fg">{title}</p></div><p className="pt-1 text-xs leading-snug text-fg-2">{note}</p></div>
+    {children}</div></Bubble>
+);
+const Marked = ({ mark }: { mark: Mark }) => <Beside card={(t, n, c, _a, w) => <Danger key={t} mark={mark} title={t} note={n}><Command text={c} /><Answer always={w} /></Danger>} />;
+
+/* ---- The special cards that had no new design ---- */
+const Say = ({ children }: { children: ReactNode }) => <div className={`${PANEL} px-3 py-2 text-[13px] leading-relaxed text-fg`}>{children}</div>;
+const Small = ({ children }: { children: ReactNode }) => <span className="block pt-0.5 text-xs leading-snug text-fg-dim">{children}</span>;
+const LastConfirm = () => <Danger title="Always allow pushing to master?" note="This can change published code, and you won’t be asked again in this project."><Command text="git push origin master" /><p className="px-1.5 pt-2 text-xs leading-snug text-fg-2">Doesn’t cover deleting or force-pushing the branch, or this command chained onto another one.</p><Foot><StatusButton tone="yes" solid={false} grow>Just this once</StatusButton><StatusButton tone="always" solid={false} grow>Always allow</StatusButton></Foot></Danger>;
+const LastOutside = () => <Danger title="Stopped before editing outside this project" note="Full auto still stops here. This file is outside the session’s working folder."><Change file="todo.md" where="~/notes" lines={[['-', 4, 'Buy flour'], ['+', 4, 'Buy flour and yeast']]} /><Foot><StatusButton tone="always" solid={false} grow>Allow for this session</StatusButton><No /><Yes /></Foot></Danger>;
+const LastPassword = () => <Danger title="Enter your computer password" note="To run this with full control of your computer:"><Command text="sudo systemctl restart example" /><Foot><span className="h-8 flex-1 min-w-0 rounded-control bg-canvas px-3 text-[13px] text-fg-muted flex items-center justify-between">Password<EyeIcon className="w-4 h-4" /></span><StatusButton tone="yes" solid={false}>Confirm</StatusButton></Foot></Danger>;
+const LastLoop = () => <Bubble><Head icon="question" title="Keep going?" /><Say>The assistant is repeating the same step.</Say><Foot><No /><Yes /></Foot></Bubble>;
+const LastSite = () => <Bubble><Head icon="search" title="Visit python.org?" /><Say>www.python.org/downloads/release<Small>Yes covers this website for the rest of this chat. Always allow covers it in this project.</Small></Say><Foot><StatusButton tone="always" solid={false} grow>Always allow</StatusButton><No /><Yes /></Foot></Bubble>;
+const LastComments = () => <Bubble><Head icon="file" title="Read your comments on roundup.md?" /><Say>This file is outside this chat’s project.<Small>Allow for this chat covers comments on any outside file until the chat ends.</Small></Say><Foot><ForChat /><No /><Yes /></Foot></Bubble>;
+const LastLimit = () => <Bubble><Head icon="palette" title="Spending limit reached" /><div className={`${PANEL} py-1`}><MoneyRow k="Spent">This chat has reached its $5 limit for pictures, videos and sound</MoneyRow><Rule /><MoneyRow k="Raise to"><span className="inline-flex items-center gap-1.5">$10 <Chevron /></span></MoneyRow></div><Foot><StatusButton tone="no" solid={false} grow>Stop</StatusButton><StatusButton tone="yes" solid={false} grow>Raise limit and continue</StatusButton></Foot></Bubble>;
+
 export const REST_VIEWS: Record<string, () => ReactNode> = {
+  'steps-outplain': () => <PlainBoxes rows={ROWS} />, 'steps-outplainopen': () => <PlainBoxes rows={ROWS.slice(4, 8)} out />,
+  'more-icontriangle': () => <Marked mark="triangle" />, 'more-iconcircle': () => <Marked mark="circle" />, 'more-iconshield': () => <Marked mark="shield" />,
+  'more-lastconfirm': LastConfirm, 'more-lastoutside': LastOutside, 'more-lastpassword': LastPassword, 'more-lastloop': LastLoop, 'more-lastsite': LastSite, 'more-lastcomments': LastComments, 'more-lastlimit': LastLimit,
   'steps-outrow': LineOut, 'steps-outrowopen': LineOutOpen, 'more-riskhead': RiskHead, 'more-risktop': RiskTop, 'more-risklabel': RiskLabel, 'more-riskwhole': RiskWhole,
   'more-moneyfacts': MoneyFacts, 'more-moneylabel': MoneyLabel, 'more-moneybutton': MoneyButton,
   'steps-lineboxes': LinesBoxes, 'steps-linefade': LinesFade, 'steps-linetiles': LinesTiles, 'steps-linetwo': LinesTwo,
