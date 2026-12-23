@@ -109,6 +109,20 @@ export const MESH: readonly ScreenEntry[] = [
   ...dlg('repair', params('repair')),
   { name: 'settings/devices-repair', tags: ['settings', 'dialog', 'mesh'], ...params('repair') },
   { name: 'settings/devices-repair#phone', tags: ['settings', 'dialog', 'mesh', 'narrow'], viewport: PHONE, mark: 'settings/devices-repair', ...params('repair') },
+  // away longer than the relay keeps things (mesh deck round 4)
+  { name: 'settings/devices-away', tags: ['settings', 'dialog', 'mesh'], ...params('away') },
+  { name: 'settings/devices-away#phone', tags: ['settings', 'dialog', 'mesh', 'narrow'], viewport: PHONE, mark: 'settings/devices-away', params: { mesh: 'away', phone: '1' } },
+  // the window on a device that followed a join
+  { name: 'settings/devices-paired', tags: ['settings', 'dialog', 'mesh'], ...params('notice-followed') },
+  { name: 'settings/devices-paired#phone', tags: ['settings', 'dialog', 'mesh', 'narrow'], viewport: PHONE, mark: 'settings/devices-paired', params: { mesh: 'notice-followed', phone: '1' } },
+  // the pairing window on the joining device while it is not told the other device's name
+  ...dlg('join-unnamed', params('join-unnamed')),
+  // a chat that moved here and cannot run yet: the strip above the message box
+  ...['signin', 'downloading', 'failed'].flatMap((x): ScreenEntry[] => {
+    const name = `chat#mesh-stuck-${x}`;
+    const base: ScreenEntry = { name, tags: ['chat', 'view', 'mesh'], scenario: 'site', session: 'site-1', params: { mesh: 'list', stuck: x }, waitMs: 1200 };
+    return [base, { ...base, name: `${name}-phone`, tags: ['chat', 'view', 'mesh', 'narrow'], viewport: PHONE, params: { mesh: 'list', stuck: x, phone: '1' } }];
+  }),
   // design-2 S-4 / S-5: the same-wifi switch row, and the small window before the computer's own network question (Windows and Mac)
   ...dlg('direct', params('direct')),
   ...dlg('direct-off', params('direct-off')),
@@ -132,7 +146,7 @@ export const MESH: readonly ScreenEntry[] = [
   ...dlg('join-number', params('join-number')),
   ...dlg('join-connecting', params('join-connecting')),
   // B-5: what each side holds, on both devices
-  ...dlg('ask-counts', { ...params('asking-combine'), open: ['Add this device'] }),
+  ...dlg('ask-counts', { ...params('asking-combine'), open: ['Pair'] }),
   ...dlg('join-counts', params('join-combine')),
   // the new device's own yes, and the adding device while it waits for that yes (the number stays up)
   ...dlg('join-confirm', params('join-confirm')),

@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { Button, Dialog, OneJobCard, OneJobText, Tooltip } from '../ui';
 import SessionPreviewPane from '../SessionPreviewPane';
+import { useScreenOpen } from '../../shoot-mode';
 import type { ChatsearchProvider } from '../../../shared/chatsearch-refs';
 import type { MeshChatFact } from '../../../shared/mesh-devices-types';
 import { versionWords as V } from './mesh-words';
@@ -13,6 +14,9 @@ const day = (ms: number) => new Date(ms).toLocaleDateString('en-US', { month: 's
 export function SecondVersion({ second, provider, id, title, name }: { second: NonNullable<MeshChatFact['secondVersion']>; provider: ChatsearchProvider; id: string; title: string; name: string }) {
   const [step, setStep] = useState<null | 'ask' | 'read'>(null);
   const close = () => setStep(null);
+  // photo-only build: `shoot` opens the popup and the view by name (the one card that has a second version registers them)
+  useScreenOpen('chat/resume/second-version', () => setStep('ask'));
+  useScreenOpen('chat/resume/second-version-read', () => setStep('read'));
   return (
     // WHY clicks stop here: the popups are React children of the card, and a click inside them would otherwise also reach the card underneath
     <span className="contents" onClick={(e) => e.stopPropagation()}>
@@ -24,12 +28,12 @@ export function SecondVersion({ second, provider, id, title, name }: { second: N
         </button>
       </Tooltip>
       {step === 'ask' && (
-        <Dialog open onClose={close} size="prompt" title={V.title} screen="resume/second-version">
+        <Dialog open onClose={close} size="prompt" title={V.title} screen="chat/resume/second-version">
           <OneJobCard actions={<Button onClick={() => setStep('read')}>{V.read}</Button>}><OneJobText><p>{V.popup}</p></OneJobText></OneJobCard>
         </Dialog>
       )}
       {step === 'read' && (
-        <Dialog open onClose={close} title={V.title} subtitle={V.subtitle(second.deviceName, second.updatedMs === undefined ? undefined : day(second.updatedMs))} screen="resume/second-version-read">
+        <Dialog open onClose={close} title={V.title} subtitle={V.subtitle(second.deviceName, second.updatedMs === undefined ? undefined : day(second.updatedMs))} screen="chat/resume/second-version-read">
           <div className="relative h-[55vh] flex flex-col"><SessionPreviewPane provider={provider} id={id} title={title} version={second.version} /></div>
         </Dialog>
       )}

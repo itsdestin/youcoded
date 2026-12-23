@@ -13,6 +13,7 @@ import { showNeedsYou, closeNeedsYou } from '../../state/floating-notices';
 import type { MeshNotice } from '../../../shared/mesh-devices-types';
 import { W, clockWords, pairedWords } from './mesh-words';
 import { RepairAsk } from './RepairAsk';
+import { useScreenOpen } from '../../shoot-mode';
 import { DirectAsk } from './DirectAsk';
 
 /** A device that followed a join (nobody touched it) says so in a window with the names (mesh deck round 3, Q-14). */
@@ -29,6 +30,8 @@ function PairedWindow({ names, onDone }: { names: string[]; onDone: () => void }
 
 export default function DeviceNotices() {
   const [paired, setPaired] = useState<MeshNotice | null>(null);
+  // photo-only build: the window opens by itself from the notice, so the opener has nothing to do
+  useScreenOpen('settings/devices-paired', () => undefined);
   // WHY acknowledged when the window is closed, not when it opens: an app closed with it still up shows it again
   const pairedDone = useRef<() => void>(() => undefined);
   pairedDone.current = () => {

@@ -3167,17 +3167,18 @@ export class MeshService {
       if (shown.has(key) || out.some((o) => o.key === key)) continue;
       out.push({ key, kind: e.kind === 'add' ? 'added' : 'removed', device, name: v.devices.get(device)?.name ?? device.slice(0, 8), by: f.signer, byName: v.devices.get(f.signer)?.name ?? f.signer.slice(0, 8) });
     }
-    // WHY one notice instead of several "added" ones for a device that FOLLOWED a join (nobody touched it): DECISIONS round 3 Q-14, a window with the names
+    return this.asFollowed(out, shown, v);
+  }
+  /** WHY one notice instead of several "added" ones for a device that FOLLOWED a join (nobody touched it): DECISIONS round 3 Q-14, a window with the names. */
+  private async asFollowed(out: DeviceNotice[], shown: ReadonlySet<string>, v: { devices: ReadonlyMap<string, { name: string }> }): Promise<DeviceNotice[]> {
+    const self = toHex(this.id.deviceId);
     const followed = await this.#join.joined();
     const flag = followed ? `followed:${followed.toSet}` : '';
-    if (followed && !shown.has(flag)) {
-      const others = this.roster.activeDevices().filter((d) => toHex(d.deviceId) !== self).map((d) => d.name);
-      if (others.length > 0) {
-        const added = out.filter((o) => o.kind === 'added').map((o) => o.key);
-        return [...out.filter((o) => o.kind !== 'added'), { key: flag, kind: 'followed', device: self, name: '', names: others, alsoAck: added, by: followed.by, byName: v.devices.get(followed.by)?.name ?? '' }];
-      }
-    }
-    return out;
+    if (!followed || shown.has(flag)) return out;
+    const names = this.roster.activeDevices().filter((d) => toHex(d.deviceId) !== self).map((d) => d.name);
+    if (names.length === 0) return out;
+    const alsoAck = out.filter((o) => o.kind === 'added').map((o) => o.key);
+    return [...out.filter((o) => o.kind !== 'added'), { key: flag, kind: 'followed', device: self, name: '', names, alsoAck, by: followed.by, byName: v.devices.get(followed.by)?.name ?? '' }];
   }
   /**
    * A removed device is handed, by the relay's refusal, the signed add and remove statements up to its own removal (removal-chain.ts). It is NEVER taken on the relay's word: the chain must check out with

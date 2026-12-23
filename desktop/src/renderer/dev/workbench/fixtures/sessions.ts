@@ -170,6 +170,8 @@ export function siteSessions(): SessionInfo[] {
       provider: 'native',
       harnessId: 'coder',
       model: 'qwen3-coder-30b-a3b-instruct',
+      // WHY: the mesh "chat moved here and cannot run" screens (`?stuck=`) are about Claude, so their idle chat is a Claude one
+      ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('stuck') ? { provider: 'claude' as const, harnessId: undefined, model: 'claude-sonnet-4-6' } : {}),
     },
   ];
 }
