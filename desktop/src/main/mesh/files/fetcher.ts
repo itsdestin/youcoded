@@ -379,7 +379,7 @@ export class ProjectFetcher {
     const f = { ...f0 }; const dest = f.destination; const parent = path.dirname(dest);
     const temp = path.join(parent, `.${path.basename(dest)}.yc-copying-${job}`);
     const startedAt = o.startedAt ?? this.now();
-    let madeParent: string | null = o.madeParent ?? null; let published = false; let lastBegin: string | null = null; let past = false;
+    let madeParent: string | null = o.madeParent ?? null; let published = false; let lastBegin: string | null = null;
     const emit = (e: FetchEvent): void => { try { this.#o.emit(e); } catch (cause) { reportFailure({ what: 'tell the window how copying a project is going', cause, where: 'mesh.fetch' }); } };
     // WHY one gate for the two final events: exactly one of them is ever told, even when a later step throws
     const tell = (e: FetchEvent): void => { if (o.told) { if (o.told.v) return; o.told.v = true; } emit(e); };
@@ -494,7 +494,6 @@ export class ProjectFetcher {
       }
       // 4c. check and unpack through the carrier's own checks
       await this.writeJournal((j) => j.map((x) => (x.job === job ? { ...x, stage: 'checking' as const, tip: began!.head.tip! } : x)));   // WHY journalled first: a kill from here on must not re-run the import over a half-unpacked folder
-      past = true;                                                // from here the folder holds an unpacked project: a quit now cleans up instead of continuing
       this.progress(job, 'checking', total, total, emit);
       if (ctl.signal.aborted) { result = { reason: 'cancelled' }; throw new Stop(); }
       const adopted = await project.adoptWholeBundle(f.holder, file, began!.head.tip!);
@@ -536,8 +535,8 @@ export class ProjectFetcher {
     }
     // WHY one line, numbers only (no path, no name, no content): where the time of a copy went. `otherMs` = everything that is neither the holder preparing nor the pieces arriving (waiting for the holder, checking, unpacking, placing).
     if (tm.began) this.#o.log?.('fetch-timing', { outcome: published ? 'done' : 'not-finished', prepareMs: tm.beginMs, piecesMs: tm.downloadMs, otherMs: Math.max(0, Date.now() - runStart - tm.beginMs - tm.downloadMs), bytes: tm.bytes, kBps: tm.downloadMs > 0 ? Math.round(tm.bytes / 1.024 / tm.downloadMs) : 0 });
-    // WHY a suspend (this device is stopping) keeps everything: the copy continues at the next launch; only a person's Stop or a real failure removes it
-    if (!published && !past && ctl.signal.aborted && ctl.signal.reason === 'suspend') return;
+    // WHY a suspend (this device is stopping) keeps everything, at any step: the copy continues at the next launch (an unpack is done again from the kept download); only a person's Stop or a real failure removes it
+    if (!published && ctl.signal.aborted && ctl.signal.reason === 'suspend') return;
     if (published) {
       // WHY a failed journal write does not stop the "done": the files are here; the entry is only cleared again at the next start (a published entry is never removed or re-run)
       try { await this.writeJournal((j) => j.filter((x) => x.job !== job)); }
