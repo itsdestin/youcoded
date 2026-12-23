@@ -54,7 +54,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   const { voice, voiceVocabulary, ttsMock } = voiceMocks;
   const { account, social, arcade } = socialMocks;
   const { chatgpt, antigravity, openrouter, claudeCode, network, search } = accountsMocks;
-  const { artifacts, project, folders, fs, git, chatsearch } = filesMocks;
+  const { artifacts, project, folders, fs, git, chatsearch, chatImport } = filesMocks;
   const { syncSpaces, sync, remote } = syncMocks;
   const { session, permissions, detach, tags, windowNs } = sessionsMocks;
   const { native, on, specialists, assistants, linkedAgents, summarySubs, modes } = liveMocks;
@@ -94,7 +94,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       ? createSharedMock(new URLSearchParams(location.search).get('shared') === 'text')
       : { takeShared: async () => null },
     session, providers, permissions, models, engine, defaults, native, detach, tags, on, theme, firstRun, alerts: createAlertsMock(),
-    artifacts, syncSpaces, sync, project, account, social, appearance, specialists, assistants, linkedAgents, shell,
+    artifacts, chatImport, syncSpaces, sync, project, account, social, appearance, specialists, assistants, linkedAgents, shell,
     // Only the buddy chat view: it draws every dot from main's merged summary; the main window computes its
     // own.
     ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'buddy-chat' ? { attention: { presence: () => {}, getSummary: async () => {

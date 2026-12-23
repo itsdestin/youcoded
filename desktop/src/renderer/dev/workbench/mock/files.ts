@@ -584,5 +584,18 @@ export function createFileMocks(ctx: MockContext) {
       return { ok: true as const, text: text.slice(0, cap), truncated: text.length > cap };
     },
   };
-  return { chatsearch, artifacts, project, folders, fs, git };
+  // `?chatImport=wrong|found|importing`: the states of "Import chats from ChatGPT or Claude".
+  const importSwitch = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('chatImport') : null;
+  const importCounts = { source: 'chatgpt' as const, found: 420, already: 8, unreadable: 3, empty: 0 };
+  const chatImport = {
+    pick: async () => '/home/you/Downloads/chatgpt-export.zip',
+    run: (_path: string, dryRun: boolean) => {
+      if (importSwitch === 'wrong') return Promise.resolve({ ok: false as const, error: 'not-export' as const });
+      if (!dryRun && importSwitch === 'importing') return new Promise<never>(() => {});
+      return Promise.resolve({ ok: true as const, cancelled: false as const, counts: importCounts, imported: dryRun ? 0 : 412, folder: '/home/you/YouCoded/Imported chats' });
+    },
+    progress: async () => ({ percent: 41, chats: 170 }),
+    cancel: async () => {},
+  };
+  return { chatsearch, artifacts, project, folders, fs, git, chatImport };
 }

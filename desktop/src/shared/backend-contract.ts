@@ -37,6 +37,7 @@ import type { BrowserBridge, BrowserChannelTypes } from './browser-types';
 import type { MediaBridge, MediaChannelTypes } from './media-types';
 import type { TtsBridge, TtsChannelTypes } from './tts-types';
 import type { OfficeChannelTypes } from './office-channel-types';
+import type { ChatImportBridge, ChatImportChannelTypes } from './chat-import-types';
 export type { MarketplaceThumbs } from './marketplace-channel-types';
 import type {
   NativeSendResult, SessionContext, SessionContextText,
@@ -716,6 +717,11 @@ export const IPC = {
   OFFICE_DISMISS: 'office:dismiss',
   OFFICE_COMMENTS_ANSWER: 'office:comments-answer',
   OFFICE_COMMENTS_CHANGED: 'office:comments-changed',
+  // Past chats from a ChatGPT or Claude export (main/ipc/chat-import.ts). Desktop window only.
+  CHAT_IMPORT_PICK: 'chat-import:pick',
+  CHAT_IMPORT_RUN: 'chat-import:run',
+  CHAT_IMPORT_PROGRESS: 'chat-import:progress',
+  CHAT_IMPORT_CANCEL: 'chat-import:cancel',
   // Pushes from main (no request): a restore replaced the open file; close-time journal request; a refused quit's
   // list; a comment request for the editor.
   OFFICE_CHANGED: 'office:changed',
@@ -917,7 +923,7 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
  *  so a handler, the desktop bridge and the phone shim cannot disagree about a channel's shape.
  *  `request` is the ONE object the caller sends (void = no payload). A family adds its rows here
  *  when it moves into the table. */
-export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, LinkedAgentsChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes, McpChannelTypes {
+export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, LinkedAgentsChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes, McpChannelTypes, ChatImportChannelTypes {
   'tags:list': { request: void; response: TagListResult };
   'tags:create': { request: { label: string; color: string }; response: TagMutationResult };
   'tags:update': { request: { id: string; patch: TagPatch }; response: TagMutationResult };
@@ -1536,6 +1542,7 @@ interface ClaudeApi {
   // usual buttons. The remote client and the phone carry it, but their hosts refuse every call (desktop only).
   // Shape: shared/office-types.ts.
   office?: OfficeBridge;
+  chatImport: ChatImportBridge;
   // Model manager: catalog, HF search, downloads, endpoint detectors, engine backend switch.
   models: {
     curated: () => Promise<any[]>;
