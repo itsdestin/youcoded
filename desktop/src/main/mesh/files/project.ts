@@ -406,7 +406,7 @@ export class MeshProject {
   /** The older sync's last state here is proof those files were on this disk: one deleted since then must stay deleted. Recorded before `main` moves, so a stop half way does it again. */
   private async seenByOlderSync(commit: string): Promise<void> {
     await ensureDir(this.meshDir);
-    for (const p of (await this.entriesOf(commit)).keys()) await this.here.add(p, false);
+    for (const p of (await this.entriesOf(commit)).keys()) await this.here.add(p);
     await this.here.save();
   }
 
@@ -471,7 +471,7 @@ export class MeshProject {
     const braked = await this.massDeleteBrake(before);
     if (braked) return { oversize: [], braked };
     this.heldNow = 0; this.heldPaths = new Set();
-    this.here.reload();
+    await this.here.reload();
     await this.writeHeld();
     await this.retryTrash();
     const r = await this.inner.push(this.o.space, `sync from ${this.o.deviceName}`);
