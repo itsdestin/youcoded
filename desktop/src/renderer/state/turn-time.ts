@@ -3,7 +3,7 @@ import type { AssistantTurn, ChatAction, ChatState } from './chat-types';
 /** Actions that mean "the reply in progress just changed". Their time becomes the reply's shown time. */
 const TURN_ACTIVITY_TYPES: ReadonlySet<ChatAction['type']> = new Set<ChatAction['type']>([
   'TRANSCRIPT_ASSISTANT_TEXT', 'TRANSCRIPT_ASSISTANT_REASONING', 'TRANSCRIPT_TOOL_USE',
-  'TRANSCRIPT_TOOL_RESULT', 'TRANSCRIPT_TURN_COMPLETE', 'TRANSCRIPT_INTERRUPT',
+  'TRANSCRIPT_TOOL_RESULT', 'TRANSCRIPT_TURN_COMPLETE', 'TRANSCRIPT_INTERRUPT', 'NATIVE_TOOL_PREPARING',
 ]);
 
 /**

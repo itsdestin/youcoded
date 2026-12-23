@@ -75,8 +75,8 @@ export function indexMarkdown(rows: IndexRow[]): string {
   for (const row of sorted) {
     const m = row.date.slice(0, 7) || 'No date';
     if (m !== month) { month = m; out.push('', `## ${m}`, ''); }
-    // Plain text, not links: the app's file viewer does not follow a link to another file.
-    out.push(`- ${asWords(row.title)} (\`${row.file}\`)`);
+    // Plain text, not links or code: the app's file viewer does not follow a link to another file.
+    out.push(`- ${asWords(row.title)} (${asWords(row.file)})`);
   }
   return `${out.join('\n')}\n`;
 }

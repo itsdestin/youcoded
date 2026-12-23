@@ -37,6 +37,7 @@ import { SkillProvider } from '../src/renderer/state/skill-context';
 import { installFiringIntersectionObserver } from './helpers/firing-intersection-observer';
 import { REVEAL_CHUNK } from '../src/renderer/hooks/use-chunked-reveal';
 import { NARROW_VIEWPORT_QUERY } from '../src/renderer/hooks/use-narrow-viewport';
+import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import type { SkillEntry } from '../src/shared/types';
 import { hideMaker, resetHiddenMakersForTests } from '../src/renderer/state/hidden-makers';
 // WHY ArtifactProvider: the screen's band (ScreenBand, decisions "Full-screen titles") holds the
@@ -164,6 +165,13 @@ describe('MarketplaceScreen', () => {
       await act(async () => { fireEvent.click(getByRole('button', { name: 'Show items from T again' })); });
       expect(cards(container)).toBeGreaterThan(0);
     } finally { resetHiddenMakersForTests(); }
+  });
+
+  it('points a search for the Codex program to Other agents', async () => {
+    (window as any).claude.capabilities = DESKTOP_WINDOW_CAPABILITIES;
+    const { getByRole, getByText } = await renderScreen();
+    await act(async () => { fireEvent.change(getByRole('textbox'), { target: { value: 'Codex' } }); });
+    expect(getByText('Looking for the Codex program? Your assistant can hand it tasks.')).toBeTruthy();
   });
 
   // Built-in themes alone are not a catalog: "All 6 / Themes 6" above an empty page is a count of nothing.

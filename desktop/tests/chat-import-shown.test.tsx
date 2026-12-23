@@ -22,6 +22,13 @@ describe('an imported chat in the file viewer', () => {
       .not.toContain('imported-chat');
   });
 
+  // WHY: a path drawn as code looks like a link and does nothing when clicked.
+  it('writes each file path in the index as plain text', () => {
+    const view = shown(indexMarkdown([{ source: 'claude', file: 'Claude/2024-05-02 my_bread_*.md', title: 'Bread', date: '2024-05-02' }]));
+    expect(view.querySelector('code, a')).toBeNull();
+    expect(view.textContent).toContain('Bread (Claude/2024-05-02 my_bread_*.md)');
+  });
+
   it('counts one chat as one, and an unnamed chat is named by its words, not its code marks', () => {
     const md = chatMarkdown(chat('', '```js\nprint(1)\n```'));
     expect(shown(md).querySelector('h1')?.textContent).toBe('print(1)');

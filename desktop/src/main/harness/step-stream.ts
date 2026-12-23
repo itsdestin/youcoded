@@ -6,6 +6,7 @@ import { toReport, type PrefillProgress } from '../providers/prefill-progress';
 import { reasoningMetadataIsSigned } from './truncation-recovery';
 import { APPROX_CHARS_PER_TOKEN, messagesTokens } from './message-size';
 import type { ParallelToolCallMetadata, ToolCall } from './harness-session';
+import type { CallIds } from './unique-call-ids';
 
 // One accessor for the chunk field.
 function deltaText(part: any): string { return part.text ?? part.delta ?? ''; }
@@ -74,6 +75,8 @@ export interface StreamRequest {
   systemText: string;
   abortSignal: AbortSignal;
   isFirstAttempt: boolean;
+  /** Gives each call an id no earlier call in this chat has. */
+  callIds: CallIds;
   /** The route signs its thinking. */
   signed: boolean;
   reportPartial: (text: string) => void;
@@ -384,13 +387,14 @@ export class StepStreams {
             const prepId = typeof part.id === 'string' ? part.id : '';
             const prepName = typeof part.toolName === 'string' ? part.toolName : '';
             if (!prepId || !prepName) break;
-            preparing.set(prepId, { toolName: prepName, chars: 0, lastEmitAt: Date.now() });
-            showPreparing({ toolCallId: prepId, toolName: prepName, chars: 0 });
+            const shownId = req.callIds.preparing(prepId);
+            preparing.set(shownId, { toolName: prepName, chars: 0, lastEmitAt: Date.now() });
+            showPreparing({ toolCallId: shownId, toolName: prepName, chars: 0 });
             break;
           }
           case 'tool-input-delta': {
             // Fragments are only counted. Not emittedAny: a stall mid-arguments must stay retryable.
-            const deltaId = typeof part.id === 'string' ? part.id : '';
+            const deltaId = typeof part.id === 'string' ? req.callIds.preparing(part.id) : '';
             const entry = preparing.get(deltaId);
             if (!entry) break;
             entry.chars += typeof part.delta === 'string' ? part.delta.length : 0;
@@ -407,7 +411,7 @@ export class StepStreams {
             const rawParallel = (part.providerMetadata ?? part.providerOptions)?.openai?.parallelToolCall;
             const parallelToolCall = validParallelToolCall(rawParallel);
             toolCalls.push({
-              toolCallId: part.toolCallId, toolName: part.toolName, input: part.input,
+              toolCallId: req.callIds.claim(part.toolCallId), toolName: part.toolName, input: part.input,
               ...(parallelToolCall ? { parallelToolCall } : {}),
             });
             break;

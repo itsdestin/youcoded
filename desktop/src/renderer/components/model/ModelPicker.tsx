@@ -40,8 +40,7 @@ import { useDownloadingModels } from './useDownloadingModels';
 import { ChooseHowPowered, openModelSettings } from './ChooseHowPowered';
 
 import { getCapabilities } from '../../platform';
-import { KNOWN_LINKED_AGENTS } from '../../../shared/linked-agents';
-import { showOtherAgents } from '../linked-agents-nav';
+import LinkedAgentSearchRow from '../LinkedAgentSearchRow';
 import { lastInputWasPointer } from '../../utils/input-modality';
 
 export type ModelChoice =
@@ -190,16 +189,6 @@ function rememberRecent(...keys: string[]): string[] {
   const next = [...new Set([...keys, ...loadRecent()])].slice(0, RECENT_KEPT);
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* benign: storage blocked, so the list only forgets */ }
   return next;
-}
-
-/** The outside agent a search names, when it names one: a model search shows only models, so someone looking for
- *  the Codex or OpenCode PROGRAM would take a model for it. A short fragment ("code", "gemini") is not a name. */
-function agentSearched(q: string): string | null {
-  const hit = KNOWN_LINKED_AGENTS.find(({ name }) => {
-    const n = name.toLowerCase();
-    return q === n || (q.length >= 5 && n.startsWith(q) && n !== 'gemini cli');
-  });
-  return hit?.name ?? null;
 }
 
 function StarGlyph({ filled }: { filled: boolean }) {
@@ -989,12 +978,7 @@ export default function ModelPicker({
                     </div>
                   ))}
                   {/* Only where a chat's model is chosen, on the computer that runs those programs. */}
-                  {onManageModels && includeNative && getCapabilities().openInOs && agentSearched(q) && (
-                    <div className="px-4 py-2 flex items-center gap-2 text-xs text-fg-dim">
-                      <span className="flex-1 min-w-0">Looking for the {agentSearched(q)} program? Your assistant can hand it tasks.</span>
-                      <Button variant="secondary" size="sm" onClick={() => { setOpen(false); showOtherAgents(); }}>Set up</Button>
-                    </div>
-                  )}
+                  {onManageModels && includeNative && <LinkedAgentSearchRow query={q} className="px-4" onLeave={() => setOpen(false)} />}
                   {visibleRows.map(row)}
                   {/* Rendered only while rows remain, so the observer is torn down once the list is whole. */}
                   {hasMore && <div ref={sentinelRef} aria-hidden className="h-px" />}

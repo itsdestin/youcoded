@@ -643,6 +643,8 @@ export type ChatAction =
       // The step is being retried; withdraw this card. No-op if the id already
       // became a real tool.
       cleared?: boolean;
+      /** This card can be a reply's first content, so the reply is timed from it. */
+      timestamp?: number;
     }
   | {
       // Reasoning delta, merged by partId.
