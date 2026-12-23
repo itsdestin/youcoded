@@ -18,7 +18,7 @@ export const peerActionChannels = [
   defineChannel({
     name: IPC.MODE_CYCLE, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session',
     handler: async ({ sessionId }, ctx) => {
-      { const moving = meshMoveHold(sessionId); if (moving) return { status: 'refused' as const, reason: 'moving', message: movingWords(moving) }; }
+      { const moving = meshMoveHold(sessionId); if (moving !== null) return { status: 'refused' as const, reason: 'moving', message: movingWords(moving) }; }
       const ops = await sessionOpsWhenReady(ctx);
       const info = ops.sessionManager.getSession(sessionId);
       // WHY a positive test: "not the assistant, not a shell" let an Antigravity chat take Claude Code's keystrokes
@@ -42,7 +42,7 @@ export const peerActionChannels = [
   defineChannel({
     name: IPC.MODE_SET, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session',
     handler: async ({ sessionId, setting, value }, ctx) => {
-      { const moving = meshMoveHold(sessionId); if (moving) return { status: 'refused' as const, reason: 'moving', message: movingWords(moving) }; }
+      { const moving = meshMoveHold(sessionId); if (moving !== null) return { status: 'refused' as const, reason: 'moving', message: movingWords(moving) }; }
       const ops = await sessionOpsWhenReady(ctx);
       const info = ops.sessionManager.getSession(sessionId);
       if (!info || !isClaudeCode(info.provider)) return { status: 'refused' as const, reason: 'not-a-claude-chat', message: 'That chat has no such setting.' };

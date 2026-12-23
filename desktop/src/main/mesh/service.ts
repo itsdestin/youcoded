@@ -444,6 +444,8 @@ export class MeshService {
   readonly #chatFile = new ChatFiles();
   #unregAliases: (() => void) | null = null;
   /** Chats this device has just stopped hosting whose own session has not been ended yet: their placed file still stands for the chat until the hand-over has ended it. */
+  /** Chats this device's log says another device runs, or that need "Continue here" first: a session of one open here takes no message, however it was started. */
+  readonly #shut = new Set<string>();
   readonly #endOwed = new Set<string>();   // chats this device stopped hosting whose session it has not yet been told to end (noteHostRow)
   readonly #leaving = new Set<string>();
   /** Does the control log say the chat runs on THIS device (or is it being handed away right now)? */
@@ -639,7 +641,7 @@ export class MeshService {
     this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#sharedProjects.clear(); this.#mover = null; this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
     this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
-    this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear(); this.#endOwed.clear();
+    this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear(); this.#endOwed.clear(); this.#shut.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
     this.roster.flagged.clear();
     this.keys.forget();
@@ -1140,6 +1142,7 @@ export class MeshService {
     const dec = await hc.decision(chat);
     const mv = dec.versions[dec.main];
     this.noteHostRow(chat, mv && typeof mv.host === 'string' && mv.host !== 'pending' ? mv.host : null, mv?.hostEntry ?? null);
+    if (needsContinue(mv) || (typeof mv?.host === 'string' && mv.host !== toHex(this.id.deviceId))) this.#shut.add(chat); else this.#shut.delete(chat);
     await hc.duties(chat);
     await this.placeIfHost(chat);
     // The person closed this chat on some device: a signed `closed:<open>` flag from a paired device (nothing else can write one) names WHICH OPEN of the chat was closed. WHY the open is named: a device ends only the open
@@ -1286,7 +1289,6 @@ export class MeshService {
     if (!this.roster.activeDevices().some((d) => toHex(d.deviceId) === to)) { await this.#handOver?.forgetHanded(chat); return false; }
     return (await this.devicesOnline()).includes(to);
   }
-  /** THE start gate's question (mesh move rebuild, step 2): the device this chat is on when that is not this one; null = a start here is fine (also: Mesh off, unknown chat, nobody's). */
   /** Messages typed here that were never sent because the chat moved away, and "Discard" for one of them. No screen yet. */
   unsentMessages(chat: string): Promise<UnsentMessage[]> { return this.#handOver?.unsent(chat) ?? Promise.resolve([]); }
   discardUnsent(chat: string, id: string): Promise<void> { return this.#handOver?.discardUnsent(chat, id) ?? Promise.resolve(); }
@@ -1295,6 +1297,7 @@ export class MeshService {
     const d = await this.hostChange.decision(chat);
     return !!needsContinue(d.versions[d.main]);
   }
+  /** THE start gate's question (mesh move rebuild, step 2): the device this chat is on when that is not this one; null = a start here is fine (also: Mesh off, unknown chat, nobody's). */
   async runsElsewhere(chat: string): Promise<string | null> {
     if (!this.#hostChange) return null;
     if (await this.#newsPending(chat)) return this.#handOver!.handedTo(chat);
@@ -1714,8 +1717,8 @@ export class MeshService {
     return p;
   }
   releaseContinue(chat: string, held: MoveHold | null): void { this.#mover?.letGo(chat, held); }
-  /** Is `chat` being moved away from here right now? The app's send paths ask, and answer the person loudly with the text kept. */
-  sendHeld(chat: string): string | null { return this.#mover?.sendHeld(chat) ?? null; }
+  /** May a session of `chat` open here take a message? null = yes; a device's name = no, it is being moved there; '' = no. Every send path asks, and answers loudly with the text kept. */
+  sendHeld(chat: string): string | null { return this.#mover?.sendHeld(chat) ?? (this.#shut.has(chat) ? '' : null); }
   /** Ask `deviceHex` to take `chat` over (or, with `check`, only whether it could). */
   async moveChatTo(deviceHex: string, chat: string, check = false, model?: string): Promise<MoveOutcome> {
     if (!this.#mover) return { ok: false, reason: 'error', notes: [] };

@@ -120,9 +120,6 @@ export class ControlLog {
   takeover(chat: string, a: { parent: string[]; segment: number; atLines: number; atHash: string; reason: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean }): Promise<SignedEntry> {
     return this.make(chat, { kind: 'takeover', to: this.#o.identity.deviceId, ...a });
   }
-  released(chat: string, a: { takeover: string; role: 'self' | 'parent'; owner: Buffer; tailLines: number; tailHash: string; lastReplyEndInTail: number | null; segment?: number }): Promise<SignedEntry> {
-    return this.make(chat, { kind: 'released', ...a });
-  }
   relation(chat: string, a: { a: string; b: string; prefix: boolean; basis?: 'combine' }): Promise<SignedEntry> { return this.make(chat, { kind: 'relation', ...a }); }
   bound(chat: string, runtimeSessionId: string): Promise<SignedEntry> { return this.make(chat, { kind: 'bound', runtimeSessionId }); }
   /** Set one named value (settings.ts). `at` is the time the value was really set, when that is older than now (an imported record keeps its own time, so a re-import or a second device's import says the same thing); never lower than the hybrid clock allows. */

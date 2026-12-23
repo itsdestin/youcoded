@@ -80,6 +80,12 @@ export function sequence(seed: number, focus?: string[], steps = 16): Sequence {
     else if (k === 'kill') out.push({ k, d, after: n(30), settle });
     else out.push({ k, d, settle } as Step);
   }
+  // WHY put in on purpose: "Continue here" pressed again and again, then by a device that is offline, is where a chat was taken back by itself; chance alone rarely builds it
+  if (!focus && r() < 0.3) {
+    const a = n(devices); const b = (a + 1 + n(devices - 1)) % devices;
+    const k = (kind: 'say' | 'continue' | 'offline' | 'online', d: number): Step => ({ k: kind, d, settle: true });
+    out.splice(n(out.length + 1), 0, k('continue', b), k('say', b), k('continue', a), k('say', a), { ...k('offline', b), settle: false }, k('continue', b), k('say', b), k('online', b));
+  }
   // half the sequences have wrong clocks
   const skew = r() < 0.5 ? Array.from({ length: devices }, () => SKEWS[n(SKEWS.length)]) : undefined;
   return { seed, devices, steps: out, skew };
@@ -393,6 +399,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         // (the screens offer it only for a chat on another device, or on none)
         if ((await hostOf(d)) === d) return step({ k: 'open', d: s.d, settle: s.settle });
         const wasOpen = app[d].open; const owner = await hostOf(d); const saw = new Set(marksOf(await mainOf(d)));
+        // what each writer's own screen held as the chat before the press: a connected presser must have been looking at it too
+        const had = new Set<string>();
+        for (const x of live().filter((y) => online(y))) for (const m of marksOf(await mainOf(x))) if (written.find((w) => w.id === m)?.on === x) had.add(m);
         const r = await drive(d, `Continue here on ${d}`, async () => {
           const res = await new MeshDevicesUi(dev[d].svc).continueHere({ chatId: CHAT });
           // the window then resumes the chat where the answer says
@@ -404,7 +413,12 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         // two "Continue here"s by devices that did not know of each other: either may win
         if (ok) claim = !claim || claim.aware.has(d) ? { on: d, aware: new Set([d]) } : null;
         // a press may change the main chat only to what its person was looking at: anything it did not show may go to a second version, the rest must stay
-        if (ok) for (const m of inMain) if (!saw.has(m)) inMain.delete(m);
+        // ...and a line may be missing from that only if the presser was disconnected from whoever wrote it
+        if (ok) for (const m of inMain) if (!saw.has(m)) {
+          const from = written.find((w) => w.id === m)!.on;
+          if (had.has(m) && !lagged.size && online(d)) breaksNow('press-lost-a-line', `${d} continued without ${m}, which ${from}, connected to it, showed in the chat`);
+          inMain.delete(m);
+        }
         told = dead.size || (r instanceof Error) ? null : { what: `Continue here on ${d}`, on: d, ok, wasOpen, owner, run: runOf(d) };
         return;
       }

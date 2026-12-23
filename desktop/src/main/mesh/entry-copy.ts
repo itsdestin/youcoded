@@ -24,7 +24,7 @@ type Store = Pick<ChatStore, 'head' | 'hashAt' | 'read'>;
 export const byLength = (a: { lines: number; id: string }, b: { lines: number; id: string }): number => b.lines - a.lines || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /** Remembered per store, so a big chat is not read again on every list: an answer stands while the part of `w` that was compared is unchanged. */
-interface Memo { scans: Map<string, { hash: string; counted: number; value: string }>; pairs: Map<string, { x: string; rawLines: number; at: string; ok: boolean }> }
+interface Memo { scans: Map<string, { hash: string; counted: number; value: string }>; pairs: Map<string, { x: string; rawLines: number; at: string; ok: boolean; short: boolean }> }
 const memos = new WeakMap<object, Memo>();
 const seen = new WeakMap<object, Map<string, { at: string; lines: number }>>();
 const values = new WeakMap<object, Map<string, string>>();
@@ -91,12 +91,14 @@ export async function containedIn(store: Store, chatId: string, x: StoredCopy, w
   if (sc.counted === 0) return false;   // bookkeeping only, and not the same bytes: nothing shows the other copy has it
   const pk = `${xKey}|${w.local.toString('hex')}`;
   const have = m.pairs.get(pk);
-  if (have && have.x === x.hash && (await valueAt(store, w, have.rawLines)) === have.at) return have.ok;
+  // WHY a "no" for too few lines stands only while `w` has not changed at all: it may be a copy still arriving
+  if (have && have.x === x.hash && (have.short ? w.hash === have.at : (await valueAt(store, w, have.rawLines)) === have.at)) return have.ok;
   const got = await scanPrefix(chatId, sourceOf(store, w.local), sc.counted);
   if (!got) return false;
   const ok = got.value === sc.value;
-  const at = await store.hashAt(w.local, 0, got.rawLines);
-  if (at !== null) m.pairs.set(pk, { x: x.hash, rawLines: got.rawLines, at, ok });
+  const short = got.value === null;
+  const at = short ? w.hash : await store.hashAt(w.local, 0, got.rawLines);
+  if (at !== null) m.pairs.set(pk, { x: x.hash, rawLines: got.rawLines, at, ok, short });
   return ok;
 }
 
@@ -123,9 +125,33 @@ export async function copyFor(store: Store, chatId: string, entryId: string, ent
   }
   found ??= holders[0];
   // WHY a later rewrite of the device's chat file wins although it may not have the entry's line: the feed reads a rewritten file into a new copy and writes there
-  // from then on (two-computer run 11: the takeover's own copy was the shorter, older one and the chat resumed without the newest turns)
+  // from then on (two-computer run 11: the takeover's own copy was the shorter, older one and the chat resumed without the newest turns).
+  // WHY only one KNOWN to be later: a long rewrite from before the line was written would otherwise stand in for it
   const rewrite = copies.filter((c) => c.writer === host && c.generation > 0).sort((a, b) => b.generation - a.generation)[0];
-  return rewrite && (!found || rewrite.lines > found.lines) ? rewrite : found;
+  if (!rewrite || !found || rewrite.lines <= found.lines) return found;
+  // the device's own file is read into one rewrite after another, so a higher number is later
+  if (found.writer === host && found.token === null && rewrite.generation > found.generation) return rewrite;
+  // otherwise: it was made from a file that already had the line, so it has the line's last row
+  return point.lines === 0 || (await hasRow(store, rewrite, found, point.lines - 1)) ? rewrite : found;
+}
+
+const rows = new WeakMap<object, Map<string, boolean>>();
+/** Is row `at` of copy `from` anywhere in `copy`? Searched from the end, where it usually is. */
+async function hasRow(store: Store, copy: StoredCopy, from: StoredCopy, at: number): Promise<boolean> {
+  const m = rows.get(store) ?? (rows.set(store, new Map()), rows.get(store) as Map<string, boolean>);
+  const key = `${copy.local.toString('hex')}|${copy.hash}|${from.local.toString('hex')}|${from.hash}|${at}`;
+  const have = m.get(key);
+  if (have !== undefined) return have;
+  const want = await store.read(from.local, 0, at, at + 1);
+  if (want === 'evicted' || !want[0]) return false;
+  let found = false;
+  for (let end = copy.lines; end > 0 && !found; end -= 512) {
+    const batch = await store.read(copy.local, 0, Math.max(0, end - 512), end);
+    if (batch === 'evicted') return false;
+    found = batch.some((l) => l.equals(want[0]));
+  }
+  m.set(key, found);
+  return found;
 }
 
 /** For a chat whose device was removed: the longest copy that holds all of `from`. WHY: the removed device can hand over nothing more, so a copy that carries its lines on (the same device paired again) IS the chat. */

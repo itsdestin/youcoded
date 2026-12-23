@@ -161,7 +161,7 @@ export const nativeChannels: MainChannelDef[] = [
       const watching = remoteChats();
       if (watching?.owns(sessionId)) return watching.nativeSend(sessionId, String(text ?? ''), files, typeof sendId === 'string' && sendId ? sendId : `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
       // A chat being moved to another device takes no NEW message (mesh/move-chat.ts hold): the words stay in the box, and the sentence names the device. WHY before anything else local: it is the same hold Claude Code chats get, for every way a message arrives (a window, a phone, a paired device).
-      const moving = meshMoveHold(sessionId); if (moving) return { status: 'failed' as const, reason: 'moving' as const, to: moving };
+      const moving = meshMoveHold(sessionId); if (moving !== null) return moving ? { status: 'failed' as const, reason: 'moving' as const, to: moving } : { status: 'failed' as const, reason: 'changed' as const };
       if (!ctx.runtime) return NOT_LIVE_SEND;
       const runtime = ctx.runtime;
       if (runtime.agy.has(sessionId)) return sendToAgy(runtime, sessionId, text, files, sendId);
@@ -194,16 +194,16 @@ export const nativeChannels: MainChannelDef[] = [
     },
   }),
   defineChannel({ name: IPC.NATIVE_QUEUE_REMOVE, kind: 'handle', peerAllowed: true, scope: 'session', handler: ({ sessionId, queueId }, ctx) => watchedOr(sessionId, 'queue-remove', { queueId }) ?? (ctx.runtime ? ctx.runtime.nativeHost.removeQueued(sessionId, queueId) : false) }),
-  defineChannel({ name: IPC.NATIVE_QUEUE_SEND_NOW, kind: 'handle', peerAllowed: true, scope: 'session', handler: ({ sessionId, queueId }, ctx) => watchedOr(sessionId, 'queue-send-now', { queueId }) ?? (meshMoveHold(sessionId) ? false : ctx.runtime ? ctx.runtime.nativeHost.sendQueuedNow(sessionId, queueId) : false) }),
+  defineChannel({ name: IPC.NATIVE_QUEUE_SEND_NOW, kind: 'handle', peerAllowed: true, scope: 'session', handler: ({ sessionId, queueId }, ctx) => watchedOr(sessionId, 'queue-send-now', { queueId }) ?? (meshMoveHold(sessionId) !== null ? false : ctx.runtime ? ctx.runtime.nativeHost.sendQueuedNow(sessionId, queueId) : false) }),
   // Fire-and-forget: the host never throws for an unknown id.
   defineChannel({ name: IPC.NATIVE_INTERRUPT, kind: 'on', peerAllowed: true, scope: 'session', handler: ({ sessionId }, ctx) => {
     if (watchedOr(sessionId, 'stop', {})) return;
     if (ctx.runtime?.agy.has(sessionId)) { ctx.runtime.agy.stop(sessionId); return; }
     ctx.runtime?.nativeHost.interrupt(sessionId);
   } }),
-  defineChannel({ name: IPC.NATIVE_RETRY, kind: 'on', peerAllowed: true, scope: 'session', handler: ({ sessionId }, ctx) => { if (watchedOr(sessionId, 'retry', {}) || meshMoveHold(sessionId)) return; ctx.runtime?.nativeHost.retryStalledStep(sessionId); } }),
+  defineChannel({ name: IPC.NATIVE_RETRY, kind: 'on', peerAllowed: true, scope: 'session', handler: ({ sessionId }, ctx) => { if (watchedOr(sessionId, 'retry', {}) || meshMoveHold(sessionId) !== null) return; ctx.runtime?.nativeHost.retryStalledStep(sessionId); } }),
   // Try again / Keep going on an ended turn; the host refuses it unless the session is idle.
-  defineChannel({ name: IPC.NATIVE_CONTINUE_TURN, kind: 'on', peerAllowed: true, scope: 'session', handler: ({ sessionId }, ctx) => { if (watchedOr(sessionId, 'continue', {}) || meshMoveHold(sessionId)) return; ctx.runtime?.nativeHost.continueTurn(sessionId); } }),
+  defineChannel({ name: IPC.NATIVE_CONTINUE_TURN, kind: 'on', peerAllowed: true, scope: 'session', handler: ({ sessionId }, ctx) => { if (watchedOr(sessionId, 'continue', {}) || meshMoveHold(sessionId) !== null) return; ctx.runtime?.nativeHost.continueTurn(sessionId); } }),
   defineChannel({ name: IPC.NATIVE_STARTUP_ACTION, kind: 'handle', handler: ({ sessionId, attemptId, action }, ctx) => {
     const host = ctx.runtime?.nativeHost;
     const ok = host?.startupAction(sessionId, attemptId, action) ?? false;
@@ -215,7 +215,7 @@ export const nativeChannels: MainChannelDef[] = [
     handler: async ({ sessionId, focus }, ctx) => {
       // Destin, watching deck W-13, 2026-12-07: full parity. On a chat another device runs, the running device compacts it.
       const w = watchedCall(sessionId, 'native:compact', focus === undefined ? {} : { focus }, (r) => ({ ok: false as const, reason: 'error', detail: watchFailureText(r) })); if (w) return w as any;
-      { const moving = meshMoveHold(sessionId); if (moving) return { ok: false as const, reason: 'error', detail: movingWords(moving) } as any; }
+      { const moving = meshMoveHold(sessionId); if (moving !== null) return { ok: false as const, reason: 'error', detail: movingWords(moving) } as any; }
       if (ctx.runtime?.agy.has(sessionId)) return ctx.runtime.agy.compact(sessionId, focus);
       try { return ctx.runtime ? await ctx.runtime.nativeHost.compact(sessionId, focus) : { ok: false as const, reason: 'not-live' }; }
       catch (err: any) { return { ok: false as const, reason: 'error', detail: err?.message ?? String(err) }; }
@@ -226,7 +226,7 @@ export const nativeChannels: MainChannelDef[] = [
     name: IPC.NATIVE_CLEAR, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: ({ sessionId }, ctx) => {
       const w = watchedCall(sessionId, 'native:clear', {}, (r) => ({ ok: false as const, reason: 'error', detail: watchFailureText(r) })); if (w) return w as any;
-      { const moving = meshMoveHold(sessionId); if (moving) return { ok: false as const, reason: 'error', detail: movingWords(moving) } as any; }
+      { const moving = meshMoveHold(sessionId); if (moving !== null) return { ok: false as const, reason: 'error', detail: movingWords(moving) } as any; }
       if (ctx.runtime?.agy.has(sessionId)) return ctx.runtime.agy.clear(sessionId);
       try { return ctx.runtime!.nativeHost.clear(sessionId); }
       catch (err: any) { return { ok: false as const, reason: 'error', detail: err?.message ?? String(err) }; }
@@ -236,7 +236,7 @@ export const nativeChannels: MainChannelDef[] = [
     name: IPC.NATIVE_INVOKE_SKILL, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async ({ sessionId, skill, args }, ctx) => {
       const w = watchedCall(sessionId, 'native:invoke-skill', { skill, ...(args === undefined ? {} : { args }) }, (r) => ({ ok: false as const, reason: 'error', detail: watchFailureText(r) })); if (w) return w as any;
-      { const moving = meshMoveHold(sessionId); if (moving) return { ok: false as const, reason: 'error', detail: movingWords(moving) } as any; }
+      { const moving = meshMoveHold(sessionId); if (moving !== null) return { ok: false as const, reason: 'error', detail: movingWords(moving) } as any; }
       try { return await ctx.runtime!.nativeHost.invokeSkill(sessionId, skill, args); }
       catch (err: any) { return { ok: false as const, reason: 'error', detail: err?.message ?? String(err) }; }
     },
@@ -288,7 +288,7 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.NATIVE_SET_BINDING, kind: 'handle',
     handler: async ({ sessionId, binding }, ctx) => {
-      if (meshMoveHold(sessionId)) return false;   // WHY: the chat is moving with the model it has; a change now would be lost or split the two devices
+      if (meshMoveHold(sessionId) !== null) return false;   // WHY: the chat is moving with the model it has; a change now would be lost or split the two devices
       const ok = ctx.runtime ? await ctx.runtime.nativeHost.setBinding(sessionId, binding) : false;
       if (ok) await recordModelUsed(ctx, sessionId);
       return ok;
@@ -299,7 +299,7 @@ export const nativeChannels: MainChannelDef[] = [
     name: IPC.NATIVE_SET_PERMISSION_MODE, kind: 'handle', peerAllowed: true, scope: 'session',
     // Destin, watching deck W-13: full parity. The mode of a chat another device runs is changed by that device (its own list of modes); a refusal THROWS, which the chip reads as "leave the mode as it was".
     // WHY the throw while moving: the mode goes with the chat; the chip reads a throw as "leave it as it was"
-    handler: ({ sessionId, mode }, ctx) => { const moving = meshMoveHold(sessionId); if (moving) throw new Error(movingWords(moving)); return (watchedCall(sessionId, 'native:set-permission-mode', { mode }, (r) => { throw new Error(watchFailureText(r)); }) as any) ?? (ctx.runtime ? ctx.runtime.nativeHost.setPermissionMode(sessionId, mode) : null) as any; },
+    handler: ({ sessionId, mode }, ctx) => { const moving = meshMoveHold(sessionId); if (moving !== null) throw new Error(movingWords(moving)); return (watchedCall(sessionId, 'native:set-permission-mode', { mode }, (r) => { throw new Error(watchFailureText(r)); }) as any) ?? (ctx.runtime ? ctx.runtime.nativeHost.setPermissionMode(sessionId, mode) : null) as any; },
   }),
   // Read-only, never throws; 'ask' is the host's own default for an unknown or non-live id.
   defineChannel({ name: IPC.NATIVE_GET_PERMISSION_MODE, kind: 'handle', peerAllowed: true, scope: 'session', handler: ({ sessionId }, ctx) => (watchedCall(sessionId, 'native:get-permission-mode', {}, (r) => { throw new Error(watchFailureText(r)); }) as any) ?? (ctx.runtime ? ctx.runtime.nativeHost.getPermissionMode(sessionId) : 'ask') }),

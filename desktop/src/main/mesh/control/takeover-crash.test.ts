@@ -1,5 +1,5 @@
 // A kill between every disk step of a takeover (design 10, Phase 5 "a kill between every step of a takeover"; 5.4 "Becoming host: a crash at any step is safe").
-// The steps that touch disk are: the new host writes its `takeover`, and the old host writes its `released`. Each is killed at EVERY disk operation
+// The step that touches disk is: the new host writes its `takeover`. It is killed at EVERY disk operation
 // (whole, and torn), the stores are reopened, the three devices exchange everything they hold, and every device must give the SAME decide answer, with
 // exactly one host and nothing lost. Redoing the interrupted step then settles it.
 import { describe, it, expect, afterEach } from 'vitest';
@@ -40,13 +40,11 @@ async function answers(logs: ControlLog[]): Promise<Decision[]> { return Promise
 const canon = (d: Decision): string => JSON.stringify(d);
 
 describe('kill between every step of a takeover', () => {
-  for (const which of ['takeover written by the new host', 'release written by the old host'] as const) {
-    it(`killed at every disk step of the ${which}: every device resolves it the same way, one host, nothing lost`, async () => {
+    it('killed at every disk step of the takeover written by the new host: every device resolves it the same way, one host, nothing lost', async () => {
       // the world before the interrupted step: A hosts (claim + summary), every device holds both
       // `failAt` is an absolute disk-operation number on the faulted device's store; the world is built with the same store, so the probe run tells us how many
       // operations the world takes (`before`) and the step takes (`total`); the real runs die at before + k.
-      const faultOn = which === 'takeover written by the new host' ? 'B' : 'A';
-      const faultIdx = faultOn === 'B' ? 1 : 0;
+      const faultIdx = 1;
       const setup = async (failAt: number, tear: boolean): Promise<{ roots: string[]; fs: FaultFs; crashed: boolean; claimId: string; before: number }> => {
         const roots: string[] = [];
         for (let i = 0; i < 3; i++) { const t = await tmpRoot('mesh-takeover-crash-'); cleanups.push(t.cleanup); roots.push(path.join(t.dir, 'control')); }
@@ -58,12 +56,7 @@ describe('kill between every step of a takeover', () => {
         const cid = hex(claim.id); const before = fs.ops;
         let crashed = false;
         try {
-          const t = await logs[1].takeover(CHAT, { parent: [cid], segment: 0, atLines: 4, atHash: 'ab'.repeat(32), reason: 'host-offline' });
-          if (which !== 'takeover written by the new host') {
-            // the takeover is complete everywhere; the old host now writes its release (killed here)
-            await exchange(logs, stores);
-            await logs[0].released(CHAT, { takeover: hex(t.id), role: 'parent', owner: A.deviceId, tailLines: 3, tailHash: 'cd'.repeat(32), lastReplyEndInTail: 5 });
-          }
+          await logs[1].takeover(CHAT, { parent: [cid], segment: 0, atLines: 4, atHash: 'ab'.repeat(32), reason: 'host-offline' });
         } catch (e) { if (!(e instanceof InjectedCrash)) throw e; crashed = true; }
         return { roots, fs, crashed, claimId: cid, before };
       };
@@ -87,18 +80,9 @@ describe('kill between every step of a takeover', () => {
         expect([hex(A.deviceId), hex(B.deviceId)]).toContain(d.versions[d.main].host);        // exactly one host, one of the two
         expect(Object.values(d.versions)).toHaveLength(1);               // never a second live version from a kill
         // redo the interrupted step (what the service does on restart): it settles to the full answer
-        if (which === 'takeover written by the new host') {
-          if (d.versions[d.main].host === hex(A.deviceId)) await logs[1].takeover(CHAT, { parent: [r.claimId], segment: 0, atLines: 4, atHash: 'ab'.repeat(32), reason: 'host-offline' });
-          await exchange(logs, stores);
-          expect((await logs[2].decision(CHAT, rview)).versions[CHAT].host).toBe(hex(B.deviceId));
-        } else {
-          const written = async (): Promise<boolean> => (await logs[0].entries(CHAT)).some((e) => e.body?.kind === 'released');
-          if (!(await written())) await logs[0].released(CHAT, { takeover: (await logs[0].decision(CHAT, rview)).versions[CHAT].hostEntry as string, role: 'parent', owner: A.deviceId, tailLines: 3, tailHash: 'cd'.repeat(32), lastReplyEndInTail: 5 });
-          await exchange(logs, stores);
-          expect(new Set((await Promise.all(logs.map((l) => l.decision(CHAT, rview)))).map(canon)).size).toBe(1);
-          expect(await written()).toBe(true);
-        }
+        if (d.versions[d.main].host === hex(A.deviceId)) await logs[1].takeover(CHAT, { parent: [r.claimId], segment: 0, atLines: 4, atHash: 'ab'.repeat(32), reason: 'host-offline' });
+        await exchange(logs, stores);
+        expect((await logs[2].decision(CHAT, rview)).versions[CHAT].host).toBe(hex(B.deviceId));
       }
     }, 600_000);
-  }
 });

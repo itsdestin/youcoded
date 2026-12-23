@@ -149,9 +149,10 @@ export class HandOver {
         for (const id of (await app.deliveredMessages?.(kept).catch(() => [] /* benign: it stays listed */)) ?? []) await this.discardUnsent(chat, id);
         // a window that cannot reach the other device now still has the chat (its copy is simply closed); the person opens it from the list. The note is deleted either way: the session HAS ended.
         // The window that made the move opens the other device's copy itself.
+        // WHY not awaited (random moves test): opening can be retried for minutes, and while this hand-over was still "running" the news that the chat had since
+        // come back here and left again was ignored (`learned`), leaving a session running a chat another device owns.
         if (this.#d.initiated(chat)) this.#d.log?.('handover-watch-left-to-window', { chat: shortChat(chat) });
-        else if (await this.#d.openWatch(chat, windowId, endedId)) this.#d.log?.('handover-watch-opened', { chat: shortChat(chat), to: to.slice(0, 8) });
-        else this.#d.log?.(this.#d.openPending?.(chat) ? 'handover-open-waiting' : 'handover-open-failed');
+        else void this.#openCopy(chat, to, windowId, endedId);
       }
       await fs.promises.rm(file(this.#d, chat), { force: true });
       await this.#d.moved?.(chat);
@@ -161,6 +162,13 @@ export class HandOver {
       // WHY the hold is let go only once the session is gone (or there never was one): until then a message could still reach it
       if (ended) this.#d.release(chat);
     }
+  }
+
+  async #openCopy(chat: string, to: string, windowId: number | null, endedId: string | undefined): Promise<void> {
+    try {
+      if (await this.#d.openWatch(chat, windowId, endedId)) this.#d.log?.('handover-watch-opened', { chat: shortChat(chat), to: to.slice(0, 8) });
+      else this.#d.log?.(this.#d.openPending?.(chat) ? 'handover-open-waiting' : 'handover-open-failed');
+    } catch { this.#d.log?.('handover-open-failed'); /* benign: the session has ended and the person opens the chat from the list */ }
   }
 
   /** Try to end a session that would not end, again and again (slower each time, never slower than 10 s) while the app runs. WHY not only at the next start: the chat would keep running on two devices until then. */

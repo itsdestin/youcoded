@@ -57,7 +57,7 @@ export const modesChannels: MainChannelDef[] = [
         // WHY the tab id is taken out first: it names the chat the change was made in; the device file keeps only the values (the "last choice" a new chat starts from).
         const { sessionId, ...values } = (payload ?? {}) as { sessionId?: unknown } & ChatModes;
         // WHY refused while the chat is moving (rebuild step 3): effort and Fast mode go with it; null is this channel's existing "not saved"
-        if (typeof sessionId === 'string' && (values.effort !== undefined || values.fast !== undefined) && meshMoveHold(sessionId)) return null;
+        if (typeof sessionId === 'string' && (values.effort !== undefined || values.fast !== undefined) && meshMoveHold(sessionId) !== null) return null;
         const merged = { ...DEFAULT_MODES, ...await readStoreFileAsync(modesPath()), ...values };
         await atomicWrite(modesPath(), JSON.stringify(merged));
         // and the chat's own copy (and, through the Mesh bridge, the other devices'). A chat this window only watches is never written here: its device owns the value.

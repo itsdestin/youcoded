@@ -2,6 +2,7 @@
 // transcript:read-meta), one table entry each, served to the computer's windows and to a phone.
 //
 // Bodies that need registerIpcHandlers' private state stay there and arrive through bindSessionOps.
+import { CHAT_COULDNT_TAKE_MESSAGE } from '../../renderer/utils/notice-words';
 import { noteFolderUsed } from '../folders-service';
 import fs from 'fs';
 import os from 'os';
@@ -291,7 +292,7 @@ export function recordClaudeControlResult(records: Pick<SessionRecords, 'noteSen
   else if (mayClearRefusal && (result.status === 'rejected' || result.status === 'unavailable')) records.noteSendRefused(sessionId, request.sendId);
 }
 
-/** While a chat of this device is being moved away: the name to say ("Moving this chat to Desktop"), else null. WHY here: every way a message reaches the chat (a window, a phone, a paired device) goes through these handlers. */
+/** May this session take a message (MeshService.sendHeld)? null = yes; a name ("Moving this chat to Desktop") or '' = no. So ask `!== null`. WHY here: every way a message reaches the chat (a window, a phone, a paired device) goes through these handlers. */
 export function meshMoveHold(sessionId: string): string | null {
   const chat = meshHost()?.chatIdForSession(sessionId);
   return chat ? (activeMeshUi()?.sendHeld(chat) ?? null) : null;
@@ -306,8 +307,8 @@ export function isWatchedOrigin(originSessionId: unknown): boolean {
   return typeof originSessionId === 'string' && originSessionId.length > 0 && !!remoteChats()?.owns(originSessionId);
 }
 
-/** The one sentence every refused entry says while a chat is being moved away (text, where there is some, stays where the person typed it). */
-export const movingWords = (to: string): string => `Moving this chat to ${to}. Try again in a moment.`;
+/** The one sentence every refused entry says (text, where there is some, stays where the person typed it). WHY no device named for '': the chat is not on its way anywhere. */
+export const movingWords = (to: string): string => (to ? `Moving this chat to ${to}. Try again in a moment.` : CHAT_COULDNT_TAKE_MESSAGE);
 
 const sessionEntries: MainChannelDef[] = [
   // ── Lifecycle ────────────────────────────────────────────────────────────────
@@ -384,7 +385,7 @@ const sessionEntries: MainChannelDef[] = [
       if (request.kind === 'stop') return { status: 'unavailable' };
       // A chat that is being moved to another device takes no NEW message from the moment the move asks (mesh/move-chat.ts hold): answered loudly, the text stays in the box.
       // (M7: every kind, so /compact, /clear and a model change are held too; Stop was answered above and is never held)
-      { const held = meshMoveHold(sessionId); if (held) return { status: 'rejected', message: movingWords(held) }; }
+      { const held = meshMoveHold(sessionId); if (held !== null) return { status: 'rejected', message: movingWords(held) }; }
       const o = ops(); const records = ctx.runtime?.records;
       const newSize = request.kind === 'command' && request.command === 'autocompact' ? Number(request.args) : null;
       // WHY refused here and not queued: Claude Code would hold the command until the reply ends, with nothing on screen saying so.
@@ -423,7 +424,7 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_INPUT, kind: 'on',
     handler: ({ sessionId, text, sendId }, ctx) => {
       // M7: typing straight into the terminal of a chat that is being moved away is held too (it would feed the session that is about to end). A lone Escape or Ctrl-C (a stop) still goes through; there is nowhere to show a message, so the keys are simply not sent for these few seconds.
-      if (typeof text === 'string' && /[^\x00-\x1f]|\r|\n/.test(text) && meshMoveHold(sessionId)) return;
+      if (typeof text === 'string' && /[^\x00-\x1f]|\r|\n/.test(text) && meshMoveHold(sessionId) !== null) return;
       const o = ops();
       // Only a write that reached the terminal is a fact worth announcing (a refused one changed nothing).
       if (o.sessionManager.sendInput(sessionId, text)) {

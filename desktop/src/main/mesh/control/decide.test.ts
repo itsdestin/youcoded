@@ -42,7 +42,6 @@ class Log {
 }
 const claim = (who: DeviceIdentity, lines = 4, ran = true): NewEntry => ({ kind: 'claim', host: who.deviceId, ranHere: ran ? who.deviceId : null, head: { segment: 0, lines, hash: H('c' + lines) } });
 const takeover = (who: DeviceIdentity, parent: ParsedEntry[], atLines: number, reason: 'chip' | 'host-offline' | 'host-removed' | 'no-connection' = 'host-offline', knowing = false): NewEntry => ({ kind: 'takeover', parent: parent.map((p) => p.idHex), to: who.deviceId, segment: 0, atLines, atHash: H('t' + atLines), reason, knowing });
-const released = (who: DeviceIdentity, t: ParsedEntry, role: 'self' | 'parent', owner: DeviceIdentity, tailLines: number, lastEnd: number | null): NewEntry => ({ kind: 'released', takeover: t.idHex, role, owner: owner.deviceId, tailLines, tailHash: H('r' + tailLines), lastReplyEndInTail: lastEnd });
 const relation = (a: ParsedEntry, b: ParsedEntry, prefix: boolean): NewEntry => ({ kind: 'relation', a: a.idHex, b: b.idHex, prefix });
 const shuffled = <T,>(a: T[], seed: number): T[] => { const b = [...a]; let s = seed; for (let i = b.length - 1; i > 0; i--) { s = (s * 1103515245 + 12345) & 0x7fffffff; const j = s % (i + 1); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 const run = (l: Log, r = roster([A, B, C])): Decision => decide(CHAT, l.all, r.view);
@@ -51,7 +50,7 @@ const mainOf = (d: Decision) => d.versions[d.main];
 describe('entry kinds', () => {
   it('every Phase 5 kind round-trips through the strict reader', () => {
     const l = new Log(); const c = l.mk(A, claim(A)); const t = l.mk(B, takeover(B, [c], 2));
-    const made: NewEntry[] = [released(A, t, 'parent', A, 2, 1), relation(c, t, true), { kind: 'version', from: c.idHex, atLines: 2, deliberate: true, splitBy: [t.idHex] }, { kind: 'bound', runtimeSessionId: 'abc' }, { kind: 'talk-only', on: true }, { kind: 'deleted' }, { kind: 'restored', deleted: c.idHex }, { kind: 'format', minAppVersion: 3 }];
+    const made: NewEntry[] = [relation(c, t, true), { kind: 'version', from: c.idHex, atLines: 2, deliberate: true, splitBy: [t.idHex] }, { kind: 'bound', runtimeSessionId: 'abc' }, { kind: 'talk-only', on: true }, { kind: 'deleted' }, { kind: 'restored', deleted: c.idHex }, { kind: 'format', minAppVersion: 3 }];
     for (const n of made) { const e = l.mk(A, n); expect(e.body?.kind).toBe(n.kind); }
     expect(l.all.every((p) => p.body !== null)).toBe(true);
   });
@@ -166,7 +165,7 @@ describe('order, duplication, the roster', () => {
   const build = (): Log => {
     const l = new Log(); const c = l.mk(A, claim(A));
     const t1 = l.mk(B, takeover(B, [c], 4), [c]); const t2 = l.mk(C, takeover(C, [c], 6), [c]);
-    l.mk(C, relation(t1, t2, true), [t1, t2]); l.mk(A, released(A, t1, 'parent', A, 3, 5), [c]); l.mk(B, { kind: 'renamed', title: 'x' }); l.mk(C, { kind: 'renamed', title: 'y' }, [c]);
+    l.mk(C, relation(t1, t2, true), [t1, t2]); l.mk(B, { kind: 'renamed', title: 'x' }); l.mk(C, { kind: 'renamed', title: 'y' }, [c]);
     l.mk(A, { kind: 'format', minAppVersion: 2 }); l.mk(B, { kind: 'format', minAppVersion: 5 }); l.mk(C, { kind: 'bound', runtimeSessionId: 'r1' });
     return l;
   };
@@ -342,6 +341,17 @@ describe('the order rule: a person\'s "Continue here" wins over a line that has 
   it('the winner keeps winning after it moves on, and the answer does not depend on the order entries arrive in', () => {
     const { l, here } = split(); l.mk(B, takeover(B, [here], 6, 'chip'), [here]);
     const d = run(l); expect(mainOf(d).host).toBe(id(B));
+    for (let seed = 1; seed < 20; seed++) expect(decide(CHAT, shuffled(l.all, seed), roster([A, B, C]).view)).toEqual(d);
+  });
+  it('nothing the app writes by itself outranks it: a later claim of a longer copy, a move on top of one, or both compared', () => {
+    const l = new Log(); const c = l.mk(A, claim(A));
+    const press = l.mk(B, takeover(B, [c], 4), [c]);
+    const later = l.mk(A, claim(A, 500), 'all');
+    let d = run(l); expect(mainOf(d)).toMatchObject({ host: id(B), hostEntry: press.idHex, pending: false });
+    l.mk(A, relation(press, later, true), [press, later]);
+    d = run(l); expect(mainOf(d).host).toBe(id(B));
+    l.mk(C, takeover(C, [later], 600, 'chip'), [later]);
+    d = run(l); expect(mainOf(d).host).toBe(id(B));
     for (let seed = 1; seed < 20; seed++) expect(decide(CHAT, shuffled(l.all, seed), roster([A, B, C]).view)).toEqual(d);
   });
 });

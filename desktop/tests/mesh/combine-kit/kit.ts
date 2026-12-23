@@ -47,7 +47,6 @@ export class SimDev {
       claim: async (chat: string, a: { head: { segment: number; lines: number; hash: string }; ranHere?: boolean; combine?: { rule: number; lines: number; hash: string } }) =>
         me.write(chat, { kind: 'claim', host: me.id.deviceId, ranHere: a.ranHere ? me.id.deviceId : null, head: a.head, ...(a.combine ? { combine: a.combine } : {}) }),
       relation: async (chat: string, a: { a: string; b: string; prefix: boolean; basis?: 'combine' }) => me.write(chat, { kind: 'relation', ...a }),
-      released: async (chat: string, a: Record<string, unknown>) => me.write(chat, { kind: 'released', ...a } as NewEntry),
       takeover: async (chat: string, a: Record<string, unknown>) => me.write(chat, { kind: 'takeover', to: me.id.deviceId, ...a } as NewEntry),
       deleted: async (chat: string, v?: string | null) => me.write(chat, { kind: 'deleted', version: v }),
       restored: async (chat: string, d: string) => me.write(chat, { kind: 'restored', deleted: d }),

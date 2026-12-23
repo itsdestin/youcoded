@@ -14,6 +14,7 @@
 //     not a proven prefix of the chat is kept as it is and named. Only a file that is a strict prefix of the chat's history (an older copy: every line of it is in the new file) is replaced.
 //   * The chat carries on from the takeover point, the last finished reply: the old host's unfinished tail is not copied (it is the old host's tail, handled by the control log's rules).
 //   * Safe to run again after a kill at any step (`becomeHost` is idempotent): the host entry in the control log is the intent; the child version exists or does not; the file is placed whole or not at all.
+import type { StoredCopy } from './entry-copy';
 import * as nodePath from 'node:path';
 import type { Replicator } from './replicator';
 import type { ChatStore } from './store';
@@ -32,7 +33,7 @@ export interface BecomeHostDeps {
   /** The door the transcript is written through (a fault-injecting one in a crash test). */
   fs: Fs;
   self: Buffer;
-  hostChange: { decision(chat: string): Promise<Decision & DecisionTools> };
+  hostChange: { decision(chat: string): Promise<Decision & DecisionTools>; named(chat: string, entryId: string): Promise<(StoredCopy & { wire: Buffer }) | undefined> };
   ctl: { entries(chat: string): Promise<ParsedEntry[]> };
   rep: Pick<Replicator, 'versions' | 'describe' | 'localId' | 'createVersion'>;
   store: Pick<ChatStore, 'head' | 'hashAt' | 'read' | 'summary' | 'replyEnds'>;
@@ -97,7 +98,6 @@ export type BecomeHostResult =
   /** This device already has the chat's file (it continued the chat itself, or holds work that is not a copy of the chat): nothing is touched, the chat feed hosts that file as it always did. */
   | { outcome: 'kept-own-file'; file: string; why: 'reaches-takeover-point' | 'differs' }
   | { outcome: 'not-host-by-takeover' }
-  | { outcome: 'nothing-to-place'; why: 'no-lines-at-takeover-point' }
   /** Not possible yet; named. Looked at again by the service. */
   | { outcome: 'waiting'; why: string };
 
@@ -113,19 +113,10 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   const { atLines, atHash } = T.body as TakeoverBody;
   const token = `${self}:${T.idHex}`;
 
-  // the copies of this chat this device holds, and which of them carry the takeover point
-  const copies: Array<{ wire: Buffer; local: Buffer; writer: string; parent: Buffer | null; token: string | null; lines: number }> = [];
-  for (const wire of d.rep.versions()) {
-    const desc = d.rep.describe(wire);
-    if (!desc || desc.chatId !== chat) continue;
-    let local: Buffer; try { local = await d.rep.localId(wire); } catch { continue; /* benign: announced but not set up here yet: it holds nothing to read */ }
-    copies.push({ wire, local, writer: toHex(desc.writer), parent: desc.parent, token: desc.token, lines: (await d.store.head(local)).lines });
-  }
-  const hasPoint = async (c: { local: Buffer; lines: number }): Promise<boolean> => c.lines >= atLines && (atLines === 0 ? true : (await d.store.hashAt(c.local, 0, atLines)) === atHash);
-  const matching: typeof copies = []; for (const c of copies) if (await hasPoint(c)) matching.push(c);
-  const own = matching.find((c) => c.writer === self);
-  const theirs = matching.find((c) => c.writer !== self);
-  if (atLines === 0 && !own) return { outcome: 'nothing-to-place', why: 'no-lines-at-takeover-point' };
+  // the stored copy that is the line the takeover names (entry-copy.ts), when it is here: this device's own, or the previous host's
+  const line = await d.hostChange.named(chat, T.idHex);
+  const own = line?.writer === self ? line : undefined;
+  const theirs = own ? undefined : line;
 
   // a placement BESIDE an older file that an earlier pass began or finished for THIS takeover is carried on first (its journal says which fresh id and where): the older file is never looked at again
   const prior = d.aliasDir ? parseAlias(await d.fs.readFile(aliasPath(d, chat, T.idHex))) : null;
@@ -136,7 +127,7 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   if (prior) mode = 'beside';
   else if (existing) {
     const probe = await scanChain(existing, chat, { stopAtLine: atLines });
-    if (probe.lines >= atLines && (atLines === 0 || probe.atStop === atHash)) {
+    if (probe.lines >= atLines && probe.atStop === atHash) {
       // WHY not touched: this device already carries the chat past the takeover point (or equal to it): its file is the host's working file
       if (own && own.lines === probe.lines && own.token === token) return { outcome: 'already-placed', file: existing, version: toHex(own.wire) };
       return { outcome: 'kept-own-file', file: existing, why: 'reaches-takeover-point' };
@@ -178,8 +169,8 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
     }
     let local: Buffer; try { local = await d.rep.localId(child); } catch (e) { return { outcome: 'waiting', why: `the new version is not ready yet (${e instanceof Error ? e.message : 'unknown'})` }; }
     const h = await d.store.head(local);
-    if (h.lines < atLines || (atLines > 0 && (await d.store.hashAt(local, 0, atLines)) !== atHash)) return { outcome: 'waiting', why: 'the new version does not hold the takeover point yet' };
-    src = { wire: child, local, writer: self, parent: theirs.wire, token, lines: h.lines };
+    if (h.lines < atLines || (await d.store.hashAt(local, 0, atLines)) !== atHash) return { outcome: 'waiting', why: 'the new version does not hold the takeover point yet' };
+    src = { wire: child, local, id: toHex(child), writer: self, token, generation: 0, lines: h.lines, hash: h.hash };
   }
   const total = src.lines; const local = src.local;
   const feed = async (write: (b: Buffer) => Promise<void>): Promise<void> => {
@@ -197,7 +188,7 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
     // session id inside would be a different byte history (shown as a second version on every device). The file NAME is the fresh session id.
     if (!(await d.fs.exists(j.dest))) await placeTranscript(d.fs, j.dest, feed);
     if (j.stage !== 'placed') await writeFileAtomic(d.fs, aliasPath(d, chat, T.idHex), Buffer.from(JSON.stringify({ ...j, stage: 'placed' })));
-    return { outcome: 'placed', file: j.dest, lines: total, version: toHex(src.wire), child: createdChild || src.parent !== null, beside: besideOf(chat, j) };
+    return { outcome: 'placed', file: j.dest, lines: total, version: toHex(src.wire), child: createdChild || !!d.rep.describe(src.wire)?.parent, beside: besideOf(chat, j) };
   }
 
   // where the file goes: the old file's place when there is one, else the project folder the runtime would use
@@ -218,5 +209,5 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
     return now.lines === proved.lines && now.hash === proved.hash && now.torn === proved.torn ? null : 'the older file changed while it was being replaced';
   } : undefined;
   try { await placeTranscript(d.fs, dest, feed, guard); } catch (e) { if (e instanceof PlacementRefused) return { outcome: 'waiting', why: e.why }; throw e; }
-  return { outcome: 'placed', file: dest, lines: total, version: toHex(src.wire), child: createdChild || src.parent !== null };
+  return { outcome: 'placed', file: dest, lines: total, version: toHex(src.wire), child: createdChild || !!d.rep.describe(src.wire)?.parent };
 }

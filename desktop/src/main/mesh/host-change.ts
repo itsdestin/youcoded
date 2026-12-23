@@ -69,7 +69,7 @@ export class HostChange {
     return out;
   }
   /** The copy a host entry names (entry-copy.ts). */
-  private async named(chat: string, entryId: string): Promise<Copy | undefined> {
+  async named(chat: string, entryId: string): Promise<Copy | undefined> {
     const byId = new Map((await this.#d.ctl.entries(chat)).map((e) => [e.idHex, e]));
     return (await copyFor(this.#d.store, chat, entryId, byId, await this.copies(chat))) as Copy | undefined;
   }
@@ -221,7 +221,6 @@ export class HostChange {
       await this.relations(chat);
       await this.ruleNineClaim(chat);
       await this.claimOwnCopy(chat);
-      await this.refreshOwnClaim(chat);
     };
     const p = this.#queue.then(run, run);
     this.#queue = p.catch((e) => { this.#d.log?.('host-duty-failed', { reason: e instanceof Error ? e.message.slice(0, 60) : 'error' }); });
@@ -329,32 +328,5 @@ export class HostChange {
     await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, combine: my });
     this.#claimMemo.set(chat, memoKey);
     return 'claimed';
-  }
-
-  /**
-   * Keep this device's newest claim true. When the copy this device holds no longer matches its last claim (it is SHORTER after a restore from a backup, or was rewritten),
-   * say what it holds now, so other devices' hints about it do not stay stale (review N2). A copy that only GREW still matches (its claim is a prefix of it): nothing is written.
-   * Safe to call as often as you like: one claim per distinct copy. The chat list never depends on this (it checks content), it only makes the hints current.
-   */
-  async refreshOwnClaim(chat: string): Promise<'written' | 'skipped'> {
-    // WHY not while this device runs a line it TOOK OVER: that takeover entry already names the line, and a new claim would replace it as the chat's host entry
-    // (the file is then no longer placed or followed as a takeover's: the chat moving back lost its status and its live watch)
-    const d = await this.decision(chat);
-    const hostEntry = d.control.host === this.#self ? d.versions[d.main]?.hostEntry : null;
-    if (hostEntry && (await this.#d.ctl.entries(chat)).some((e) => e.idHex === hostEntry && e.body?.kind === 'takeover')) return 'skipped';
-    const mine = await this.ownCopy(chat);
-    if (!mine) return 'skipped';
-    const entries = await this.#d.ctl.entries(chat);
-    const own = entries.filter((e) => e.body?.kind === 'claim' && toHex(e.entry.device) === this.#self).map((e) => e.body as ClaimBody);
-    if (own.length === 0) return 'skipped';                       // nothing claimed yet: rule 9 / claimOwnCopy decide whether to claim at all
-    const h = await this.linesOf(mine);
-    if (h.lines === 0 || own.some((c) => c.head.hash === h.hash)) return 'skipped';
-    // the newest own claim still describes a prefix of the copy: it only grew
-    const last = own.reduce((m, c) => (c.head.lines >= m.head.lines ? c : m));
-    const at = await this.#d.store.hashAt(mine.local, 0, last.head.lines);
-    if (at !== null && at === last.head.hash) return 'skipped';
-    const combine = await combineHeadFor(chat, this.source(mine));
-    await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, ...(combine ? { combine } : {}) });
-    return 'written';
   }
 }

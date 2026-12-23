@@ -233,9 +233,11 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     }
   };
 
-  // THE ORDER RULE (move rebuild step 5): for lines that split from the same entry (they share a root), the one holding a person's "Continue here" that the other
-  // lacks wins, at any length. A move (`chip`) never counts. "Holds a set of Continue-heres that strictly contains the other's" and nothing looser: a strict
-  // superset cannot go round in a circle, so every device reaches the same winner. The rule only picks which line is the chat; it drops nothing.
+  // THE ORDER RULE. A line holding a person's "Continue here" that the other lacks is the chat, at any length, in two cases:
+  //  * the two split from the same entry (they share a root) and it holds a strict superset of the other's presses;
+  //  * the other holds NO press at all, wherever it starts: what the app writes by itself (a claim, a move's or hand-over's entry on top of one) never
+  //    outranks a person. WHY not limited to a shared root: a claim names no parent, so every new one starts a root of its own.
+  // A move (`chip`) is not a press. Strict supersets cannot go round in a circle, so every device reaches the same winner. Nothing is dropped.
   const contMemo = new Map<string, Set<string>>();
   const continuesOf = (e: ParsedEntry): Set<string> => {
     let out = contMemo.get(e.idHex);
@@ -247,7 +249,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
   };
   const strictlyMore = (x: Set<string>, y: Set<string>): boolean => x.size > y.size && [...y].every((i) => x.has(i));
   const sharesRoot = (x: ParsedEntry, y: ParsedEntry): boolean => { const r = new Set(lineOf(x).roots); return lineOf(y).roots.some((i) => r.has(i)); };
-  const beats = (x: ParsedEntry, y: ParsedEntry): boolean => x !== y && strictlyMore(continuesOf(x), continuesOf(y)) && sharesRoot(x, y);
+  const beats = (x: ParsedEntry, y: ParsedEntry): boolean => x !== y && strictlyMore(continuesOf(x), continuesOf(y)) && (continuesOf(y).size === 0 || sharesRoot(x, y));
 
   type Resolved = { none: true } | { pending: true; M: ParsedEntry[]; lastKnown: string | null } | { clusters: Cluster[]; M: ParsedEntry[]; compare: string[]; passedOver: Set<Cluster> };
   const resolveHs = (Hs: ParsedEntry[]): Resolved => {
@@ -306,7 +308,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     assignKeys(clusters);
     // The order rule over whole clusters (a cluster has every Continue-here of the lines it took in); a cluster that another beats is never the chat.
     const contOf = (cl: Cluster): Set<string> => new Set(cl.entries.flatMap((e) => [...continuesOf(e)]));
-    const passedOver = new Set(clusters.filter((x) => clusters.some((y) => strictlyMore(contOf(y), contOf(x)) && y.roots.some((r) => x.roots.includes(r)))));
+    const passedOver = new Set(clusters.filter((x) => clusters.some((y) => strictlyMore(contOf(y), contOf(x)) && (contOf(x).size === 0 || y.roots.some((r) => x.roots.includes(r))))));
     clusters.sort((a, b) => Number(passedOver.has(a)) - Number(passedOver.has(b)) || cmp(a.minRoot, b.minRoot) || cmp(a.minBranch, b.minBranch) || cmp(a.host.idHex, b.host.idHex));
     return { clusters, M, compare: [...compare].sort(), passedOver };
   };

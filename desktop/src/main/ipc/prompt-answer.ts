@@ -31,7 +31,7 @@ export const promptAnswerChannels = [
       // A chat this window only WATCHES: the pick goes to the device running it (never typed into a terminal that does not exist here).
       const watching = remoteChats();
       if (watching?.owns(sessionId)) return watching.promptAnswer(sessionId, request as PromptAnswerRequest);
-      { const moving = meshMoveHold(sessionId); if (moving) return { status: 'refused', reason: 'unreachable', message: movingWords(moving) }; }
+      { const moving = meshMoveHold(sessionId); if (moving !== null) return { status: 'refused', reason: 'unreachable', message: movingWords(moving) }; }
       const ops = await sessionOpsWhenReady(ctx);
       const records = ctx.runtime?.records; const screens = ops.screens;
       if (!records || !screens) return { status: 'refused', reason: 'unreachable', message: 'This device cannot answer that right now.' };
