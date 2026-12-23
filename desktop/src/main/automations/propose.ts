@@ -18,6 +18,8 @@ export interface ProposalWatcherDeps {
   projects?: () => Promise<{ name: string; path: string }[]>;
   /** The model the chat runs on, or null when it is not known (the draft then starts on Claude Sonnet). */
   modelFor: (sessionId: string) => ProposalContext['model'] | null;
+  /** Whether an automation with this id is already saved. */
+  exists?: (id: string) => Promise<boolean>;
   /** Show the draft to the person. */
   show: (draft: AutomationSummary, sessionId: string) => void;
 }
@@ -42,7 +44,8 @@ export function projectSavedInto(projects: readonly { name: string; path: string
   const home = os.homedir();
   for (const p of Array.isArray(permissions) ? permissions as { kind?: unknown; change?: unknown; folder?: unknown }[] : []) {
     if (p?.kind !== 'folder' || p.change !== true || typeof p.folder !== 'string') continue;
-    const dir = path.resolve(p.folder.trim().replace(/^~(?=$|[\\/])/, home));
+    const dir = p.folder.trim().replace(/^~(?=$|[\\/])/, home);
+    if (!path.isAbsolute(dir)) continue;
     const hit = projects.filter((x) => path.resolve(x.path) !== path.resolve(home) && inside(x.path, dir)).sort((a, b) => b.path.length - a.path.length)[0];
     if (hit) return { kind: 'project', id: hit.path, name: hit.name };
   }
@@ -66,7 +69,9 @@ export function watchProposals(deps: ProposalWatcherDeps): (event: TranscriptEve
       const r = draftFromProposal(d.toolInput, { id: proposalDraftId(d.toolUseId!, d.toolInput), model: deps.modelFor(event.sessionId) ?? DEFAULT_AUTOMATION_MODEL, ...(page ? { page } : {}), ...(project ? { project } : {}) });
       // An unusable proposal shows nothing: the assistant was already told what the tool needs by its
       // description, and a half-filled popup would ask the person to approve something nobody wrote.
-      if (r.ok) deps.show(r.draft, event.sessionId);
+      // WHY not one already saved: a reopened chat reports its old steps again, and Turn on would put the
+      // first draft back over whatever the person has changed since.
+      if (r.ok && !await deps.exists?.(r.draft.id).catch(() => false)) deps.show(r.draft, event.sessionId); // benign: an unreadable list only means the popup shows
     })();
   };
 }

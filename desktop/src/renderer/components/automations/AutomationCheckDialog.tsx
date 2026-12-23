@@ -19,7 +19,7 @@ import { useScreenOpen } from '../../shoot-mode';
 import { automationsBridge, publishAutomations } from './use-automations';
 import { scheduleWords, startWords } from './automation-words';
 import { announce, announceFailed } from '../../utils/announce';
-import { hostDrafts, rememberDraft } from './chat-drafts';
+import { hostDrafts, rememberDraft, storedDraft } from './chat-drafts';
 import { JobGlyph } from './AutomationDetails';
 import { NO_CONNECTED_SERVICES } from './AutomationPermissions';
 import { LimitInput } from './CheckedInput';
@@ -52,7 +52,12 @@ export const AutomationCheckDialog = React.memo(function AutomationCheckDialog({
   // The assistant proposed one in a chat (main/automations/propose.ts): show it. Nothing is saved until Turn on.
   // Every change is kept, so closing loses nothing: the chat's button brings it back.
   const change = (d: AutomationSummary) => { rememberDraft(d); setDraft(d); };
-  useEffect(() => automationsBridge()?.onProposed?.((proposed) => { rememberDraft(proposed); setDraft(proposed); }), []);
+  useEffect(() => automationsBridge()?.onProposed?.((proposed) => {
+    // The same step reported again keeps what was changed in the popup.
+    const held = storedDraft(proposed.id);
+    if (!held) rememberDraft(proposed);
+    setDraft(held ?? proposed);
+  }), []);
   useEffect(() => hostDrafts((ask) => { if (ask.kind === 'check') setDraft(ask.draft); else onOpenJob?.(ask.jobId); }), [onOpenJob]);
   const close = () => setDraft(null);
   const turnOn = async () => {

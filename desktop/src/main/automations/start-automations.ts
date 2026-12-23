@@ -13,7 +13,7 @@ import { getPagesService } from '../pages/pages-service';
 import { PAGES_MCP_SERVER_ID, PAGES_ROOTS_ENV, writePagesMcpServer } from '../claude-code-pages-mcp';
 import { createConnection } from '../harness/mcp/mcp-client';
 import { watchProposals } from './propose';
-import { listProjects } from '../artifacts/central-index';
+import { listProjectsIndex } from '../artifacts/projects-index';
 import { claudeEngine } from './claude-engine';
 import { initAutomationsService, type AutomationsService } from './automations-service';
 import { nativeEngine, type NativeEngineDeps } from './native-engine';
@@ -64,12 +64,14 @@ export function startAutomations(deps: {
   // no such listener to offer).
   noteProposal = watchProposals({
     pages: async () => (await getPagesService()?.listAndWatch()) ?? [],
-    projects: async () => (await listProjects(path.join(os.homedir(), '.claude'))).map((p) => ({ name: path.basename(p.path), path: p.path })),
+    // The builder's own list, so a link carries the name the person gave the project.
+    projects: async () => (await listProjectsIndex()).projects,
     modelFor: (sessionId) => {
       const b = deps.nativeBinding(sessionId);
       // A ChatGPT sign-in is a plan, not a bill (decided per model, never per engine: design-review finding 4).
       return b ? { name: b.modelId, runsOn: { runtime: 'native', providerId: b.providerId, modelId: b.modelId }, subscription: /chatgpt/i.test(b.providerId) } : null;
     },
+    exists: async (id) => !!(await service.store.get(id)),
     show: (draft) => deps.showProposal(draft),
   });
   void service.startSchedule().catch((err) => log('WARN', 'Automations', 'the schedule did not start', { error: String(err) }));

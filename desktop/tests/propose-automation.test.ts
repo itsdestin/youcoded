@@ -116,6 +116,21 @@ describe('who sees a proposal', () => {
   });
 });
 
+describe('a step reported again', () => {
+  const ev: TranscriptEvent = { type: 'tool-use', sessionId: 's1', uuid: 'u', timestamp: 1,
+    data: { toolUseId: 't', toolName: 'ProposeAutomation', toolInput: { name: 'Digest', instruction: 'Write it.', start: { kind: 'schedule', every: 'day', at: '7:00' } } } } as unknown as TranscriptEvent;
+
+  it('shows no popup once its automation is saved, which Turn on would overwrite', async () => {
+    const shown: AutomationSummary[] = [];
+    const asked: string[] = [];
+    watchProposals({ pages: async () => [], modelFor: () => null, show: (d) => { shown.push(d); } })(ev);
+    await expect.poll(() => shown.length).toBe(1);
+    watchProposals({ pages: async () => [], modelFor: () => null, exists: async (id) => { asked.push(id); return true; }, show: (d) => { shown.push(d); } })(ev);
+    await expect.poll(() => asked).toEqual([shown[0].id]);
+    expect(shown.length).toBe(1);
+  });
+});
+
 describe('the project a proposal saves into', () => {
   const ev = (toolUseId: string, permissions: unknown[]): TranscriptEvent => ({ type: 'tool-use', sessionId: 's1', uuid: toolUseId, timestamp: 1,
     data: { toolUseId, toolName: 'ProposeAutomation', toolInput: { name: 'Digest', instruction: 'Write it.', start: { kind: 'schedule', every: 'day', at: '7:00' }, permissions } } } as unknown as TranscriptEvent);

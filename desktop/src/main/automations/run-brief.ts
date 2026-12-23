@@ -72,20 +72,21 @@ export function firstMessage(instruction: string, eventData?: string): string {
 }
 
 /** A reply as the person reads it: without the closing lines, which are written for the app. A reply that was
- *  only those lines keeps its one sentence. */
+ *  only those lines keeps its one sentence. "Tell them" marks the ending: without it, a line starting
+ *  "Summary:" may be the reply's own. */
 export function hideEnding(reply: string): string {
   const lines = reply.trimEnd().split('\n');
-  let summary = '';
-  let cut = false;
+  let summary: string | undefined;
+  let told = false;
   while (lines.length) {
     const line = lines[lines.length - 1].trim();
-    const said = /^Summary:\s*(.+)$/i.exec(line)?.[1];
+    const said = summary === undefined ? /^Summary:\s*(.+)$/i.exec(line)?.[1] : undefined;
     if (said) summary = said;
-    else if (line && !/^Tell them:\s*(yes|no)\b/i.test(line)) break;
-    cut ||= !!line;
+    else if (!told && /^Tell them:\s*(yes|no)\b/i.test(line)) told = true;
+    else if (line) break;
     lines.pop();
   }
-  return cut ? lines.join('\n').trimEnd() || summary : reply;
+  return told ? lines.join('\n').trimEnd() || (summary ?? '') : reply;
 }
 
 /** Read the two closing lines back out of the run's last reply. */

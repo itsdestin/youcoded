@@ -73,6 +73,16 @@ describe('a drafted automation and its chat', () => {
     expect(jobs).toEqual([]);
   });
 
+  it('keeps those changes when the same proposal is reported again', () => {
+    render(<Chat />);
+    act(() => propose({ ...draft(), subscription: false, limit: 5 }));
+    const limit = screen.getByLabelText('Monthly limit in dollars');
+    fireEvent.change(limit, { target: { value: '9' } });
+    fireEvent.blur(limit);
+    act(() => propose({ ...draft(), subscription: false, limit: 5 }));
+    expect(screen.getByLabelText('Monthly limit in dollars')).toHaveValue('9');
+  });
+
   it('confirms Turn on with the name and schedule, and offers to open it', async () => {
     const opened: string[] = [];
     render(<Chat onOpenJob={(id) => opened.push(id)} />);

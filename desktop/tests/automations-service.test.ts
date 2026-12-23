@@ -186,9 +186,9 @@ describe('a run’s saved conversation', () => {
 
   it('leaves the lines written for the app off the run’s replies', async () => {
     const say = (text: string, partId: string, n: number) => ev('assistant-text', { text, partId }, n);
-    put('r6.jsonl', [ev('user-message', { text: 'do it' }, 1), say('I wrote the file.\n\nSumm', 'a', 2), say('ary: Wrote it.\nTell them: no', 'a', 3), say('Summary: Nothing else.\nTell them: yes', 'b', 4)]);
+    put('r6.jsonl', [ev('user-message', { text: 'do it' }, 1), say('I wrote the file.\n\nSumm', 'a', 2), say('ary: Wrote it.\nTell them: no', 'a', 3), say('Summary: Nothing else.\nTell them: yes', 'b', 4), say('Checked.\nSummary: of the figures, two are wrong', 'c', 5), say('Summary: up 4%\nSummary: Told you.\nTell them: no', 'd', 6)]);
     const page = await svc.transcript('one', 'r6');
-    expect(page.ok && page.events.flatMap((e) => (e.type === 'assistant-text' ? [e.data.text] : []))).toEqual(['I wrote the file.', 'Nothing else.']);
+    expect(page.ok && page.events.flatMap((e) => (e.type === 'assistant-text' ? [e.data.text] : []))).toEqual(['I wrote the file.', 'Nothing else.', 'Checked.\nSummary: of the figures, two are wrong', 'Summary: up 4%']);
   });
 
   it('reads the copy kept from Claude Code', async () => {

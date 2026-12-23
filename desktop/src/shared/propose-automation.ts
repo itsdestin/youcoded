@@ -127,11 +127,11 @@ function toolOf(raw: unknown, n: number): AutomationTool | string {
 }
 
 /** The draft's id, worked out from the chat's own record of the step, so the chat's button, the popup and the
- *  saved automation all name the same thing, after a restart too. Some models repeat step ids, hence the words. */
+ *  saved automation all name the same thing, after a restart too. Some models repeat step ids, hence the
+ *  whole proposal: a revised one gets its own. */
 export function proposalDraftId(toolUseId: string, input: unknown): string {
-  const i = (input ?? {}) as { name?: unknown; instruction?: unknown };
   let a = 0x811c9dc5, b = 0x01000193;
-  for (const c of `${toolUseId}\n${String(i.name)}\n${String(i.instruction)}`) {
+  for (const c of `${toolUseId}\n${JSON.stringify(input)}`) {
     a = Math.imul(a ^ c.charCodeAt(0), 16777619);
     b = Math.imul(b ^ c.charCodeAt(0), 2246822519);
   }
