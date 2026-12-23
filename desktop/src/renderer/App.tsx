@@ -1011,7 +1011,8 @@ function AppInner() {
   }, [takeFirstList]);
 
   useWindowOwnershipFeed({ registry, firstPages, setSessionId, setMyWindowId, setWindowDirectory, setLeaderWindowId,
-    onChatLeft: (sid, draftMoved) => { forgetPendingSwitch(sid); inputBarRef.current?.releaseDraft(sid, draftMoved); } });
+    onChatLeft: (sid, draftMoved) => { forgetPendingSwitch(sid); inputBarRef.current?.releaseDraft(sid, draftMoved); },
+    onWordsArrived: (sid, words, paths) => returnWords(sid, { words, paths }) });
 
   // Flush and reload session state when connection mode changes (local ↔ remote).
   // On Android, switching to remote means the WebSocket now talks to the desktop server —
