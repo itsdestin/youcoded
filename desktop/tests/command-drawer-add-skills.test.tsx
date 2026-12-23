@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Skills drawer browse mode: "Add skills" is the last card of the last visible section, and an <EmptyState>
-// with a "Browse the Marketplace" button covers the nothing case. Also the chip row's shape.
+// with "Make your own" and "Browse the Marketplace" buttons covers the nothing case. Also the chip row's shape.
 import { createDrawerFilterStore } from '../src/renderer/state/drawer-filter-store';
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
@@ -108,6 +108,17 @@ describe('CommandDrawer — Add skills joins the grid', () => {
     // Same behaviour Add skills had: close the drawer, open the marketplace.
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onOpenMarketplace).toHaveBeenCalledTimes(1);
+  });
+
+  it('also offers "Make your own" when nothing is installed', () => {
+    ctx.drawerSkills = [];
+    ctx.favorites = [];
+    const asked = vi.fn();
+    window.addEventListener('youcoded:ask-in-new-session', (e) => asked((e as CustomEvent).detail), { once: true });
+    const { onClose } = renderDrawer();
+    fireEvent.click(screen.getByRole('button', { name: 'Make your own' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(asked.mock.calls[0][0]).toMatchObject({ title: 'Make your own' });
   });
 
   it('says "No favorites yet." when favorites-only is on and nothing is starred', () => {

@@ -64,6 +64,31 @@ describe('ChatAnnouncer', () => {
   });
 });
 
+describe('ChatAnnouncer key hints', () => {
+  const show = (ask: unknown) => render(<ChatAnnouncer sessionId="s" visible ask={ask as ToolCallState} thinking={false} turnId={null} turns={turns} />);
+  const question = { ...write, toolName: 'AskUserQuestion', input: { questions: [{ question: 'Which one?', options: [{ label: 'A' }] }] } };
+
+  it('names the keys that answer a question card, and none once it cannot be answered', () => {
+    show(question);
+    expect(spoken()[1]).toBe('The assistant is asking: Which one?. Use up and down arrows to choose, Enter to select, Control Enter to send');
+    cleanup();
+    show({ ...question, expired: true });
+    expect(spoken()[1]).not.toContain('arrows');
+  });
+
+  it('does not name the arrows for a helper hire that offers only No', async () => {
+    const tiers = vi.fn(async () => ({ budget: null, frontier: null }));
+    (window as any).claude = { specialists: { getDelegatedModels: tiers, list: async () => ({ definitions: [] }) } };
+    const hire = { ...write, toolName: 'Task', input: { agent: 'explore', model: 'budget' }, automaticModels: { budget: false, frontier: false } };
+    show(hire);
+    await act(async () => { await Promise.resolve(); });
+    expect(tiers).toHaveBeenCalled();
+    expect(spoken()[1]).toMatch(/^Approval needed:/);
+    expect(spoken()[1]).not.toContain('arrows');
+    delete (window as any).claude;
+  });
+});
+
 describe('ApprovalGroup', () => {
   function Card({ open }: { open: boolean }) {
     return <>

@@ -20,6 +20,7 @@ import { pillSurfaceClass } from './header/control-states';
 import { useEscClose, useEscCovered } from '../hooks/use-esc-close';
 import { useDialogFocus } from './ui/use-dialog-focus';
 import { isTypingTarget } from '../utils/is-typing-target';
+import { lastInputWasPointer } from '../utils/input-modality';
 import { ContextMenu } from './context-menu/ContextMenu';
 import SessionRenameDialog from './SessionRenameDialog';
 import { useRenamedSessions } from './assistant-settings/use-renamed-sessions';
@@ -686,7 +687,9 @@ export default function SessionStrip({
           <SessionMenuFooter
             form={form} showNewForm={showNewForm} closeForm={() => setShowNewForm(false)} openNewForm={openNewForm} closeMenu={closeMenuList}
             phone={phone} viewer={viewer} detachAvailable={detachAvailable} launchInNewWindow={launchInNewWindow}
-            setLaunchInNewWindow={setLaunchInNewWindow} onCreate={handleCreate} onOpenResumeBrowser={onOpenResumeBrowser}
+            setLaunchInNewWindow={setLaunchInNewWindow} onCreate={handleCreate}
+            // The row pressed leaves with the menu, so Resume would have nowhere to hand focus back to.
+            onOpenResumeBrowser={() => { if (!lastInputWasPointer()) triggerBtnRef.current?.focus(); onOpenResumeBrowser(); }}
           />
           </div>
           {phone && drawerFooter}

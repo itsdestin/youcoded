@@ -79,8 +79,12 @@ export interface StreamRequest {
   reportPartial: (text: string) => void;
   registerRetraction: (retract: () => void) => void;
   onOutput: () => void;
-  /** A retried attempt's text stays up until onOutput says something replaces it; `drop` then erases it. */
-  displace: (drop: () => void) => void;
+  /** A retried attempt's words stay up until this one writes some; true while they are waiting. */
+  holdsWords: () => boolean;
+  /** This attempt replaces the failed one: erases it, if it is still up. */
+  replace: () => void;
+  /** `drop` erases a retried attempt, whose words were `text`. */
+  displace: (drop: () => void, text: string) => void;
   onInterrupted: () => void;
   onSpend: (spend: () => { inputTokens: number; outputTokens: number } | null) => void;
   recordEvent: (uuid: string, kind: 'text' | 'reasoning') => void;
@@ -243,6 +247,16 @@ export class StepStreams {
     // A manual Retry removes these.
     const emittedPartIds = new Set<string>();
     const textPartIds = new Set<string>();
+    // Behind a failed attempt's words nothing shows until this one has words or calls: the screen can only drop
+    // parts from the end, so anything shown after the old words would pin or take them.
+    let holding = req.holdsWords();
+    const held: Array<() => void> = [];
+    const show = (emit: () => void) => { if (holding) held.push(emit); else emit(); };
+    const release = () => {
+      holding = false;
+      req.replace();
+      for (const emit of held.splice(0)) emit();
+    };
     // Only a retry erases an attempt, on every surface.
     const retractAttempt = () => {
       for (const [prepId, entry] of preparing) {
@@ -255,7 +269,7 @@ export class StepStreams {
         req.displace(() => {
           req.reportPartial('');
           this.deps.emit('assistant-thinking', { dropPart: { partIds: [...emittedPartIds] } });
-        });
+        }, assistantText);
       }
       req.abandonAttempt();
     };
@@ -323,10 +337,17 @@ export class StepStreams {
             emittedAny = true;
             req.onOutput();
             assistantText += t; outputChars += t.length;
-            req.reportPartial(assistantText);
-            emittedPartIds.add(part.id ?? 'text-0');
-            textPartIds.add(part.id ?? 'text-0');
-            req.recordEvent(this.deps.emit('assistant-text', { text: t, partId: part.id ?? 'text-0' }), 'text');
+            const id = part.id ?? 'text-0';
+            const soFar = assistantText;
+            if (!holding) req.replace();
+            show(() => {
+              req.reportPartial(soFar);
+              emittedPartIds.add(id);
+              textPartIds.add(id);
+              req.recordEvent(this.deps.emit('assistant-text', { text: t, partId: id }), 'text');
+            });
+            // Blank space is not an answer.
+            if (holding && assistantText.trim()) release();
             break;
           }
           case 'reasoning-delta': {
@@ -337,10 +358,15 @@ export class StepStreams {
             emittedAny = true;
             req.onOutput();
             outputChars += t.length;
+            const id = part.id ?? 'reasoning-0';
+            if (holding) this.deps.emit('assistant-thinking', {});   // still alive
+            else req.replace();
             // Reasoning path; without text it is only a heartbeat.
-            emittedPartIds.add(part.id ?? 'reasoning-0');
-            // Heartbeats are never persisted.
-            req.recordEvent(this.deps.emit('assistant-thinking', { text: t, partId: part.id ?? 'reasoning-0' }), 'reasoning');
+            show(() => {
+              emittedPartIds.add(id);
+              // Heartbeats are never persisted.
+              req.recordEvent(this.deps.emit('assistant-thinking', { text: t, partId: id }), 'reasoning');
+            });
             break;
           }
           case 'tool-input-start': {
@@ -405,6 +431,9 @@ export class StepStreams {
       // `done` breaks before the clear above, so clear a parked card here on every exit.
       if (parked) this.deps.emit('assistant-thinking', {});
     }
+
+    // A call is an answer too, once the reply that made it has arrived whole.
+    if (!interrupted && toolCalls.length > 0) release();
 
     return {
       assistantText, reasoningText, reasoningSigned, outputChars, toolCalls, interrupted, firstChunkAt,

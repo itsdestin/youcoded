@@ -11,6 +11,7 @@ Object.defineProperty(window, 'localStorage', { configurable: true, value: {
 } });
 
 import { useNewSessionForm, NewSessionFields } from '../src/renderer/components/NewSessionForm';
+import ModelPicker from '../src/renderer/components/model/ModelPicker';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import { LOCAL_MODELS_CHANGED_EVENT } from '../src/shared/model-manager-types';
 import { EscCloseProvider, useEscClose } from '../src/renderer/hooks/use-esc-close';
@@ -80,5 +81,43 @@ describe('new-chat form, models', () => {
     view.rerender(app(false));
     expect(await screen.findByText(/Claude Code isn.t installed/)).toBeInTheDocument();
     expect(screen.queryByText('Choose how answers are powered')).toBeNull();
+  });
+
+  // Another device changes the lists without telling this page; coming back to the window re-reads them.
+  it('drops a model deleted on another device when the window regains focus', async () => {
+    let rows: unknown[] = [row];
+    bridge(async () => [LOCAL], async () => rows);
+    store.set('youcoded-runtime-default', 'native');
+    store.set('youcoded-last-binding', JSON.stringify({ providerId: 'local', modelId: row.id }));
+    const { result } = renderHook(() => useNewSessionForm({ active: true }));
+    await waitFor(() => expect(result.current.createBlocked).toBe(false));
+    rows = [];
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(result.current.modelChoice).toBeNull());
+  });
+
+  it('stops asking how to power answers when the window regains focus with something set up', async () => {
+    let providers: unknown[] = [];
+    bridge(async () => providers, async () => (providers.length ? [row] : []), 'not-installed');
+    function Form() {
+      const form = useNewSessionForm({ active: true });
+      return <NewSessionFields form={form} />;
+    }
+    render(<Form />);
+    expect(await screen.findByText('Choose how answers are powered')).toBeInTheDocument();
+    providers = [LOCAL];
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(await screen.findByText(/Claude Code isn.t installed/)).toBeInTheDocument();
+  });
+
+  it('an open model list re-reads when the window regains focus', async () => {
+    let rows: unknown[] = [row];
+    bridge(async () => [LOCAL], async () => rows);
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    fireEvent.click(screen.getByRole('button'));
+    expect(await screen.findByText('Tiny')).toBeInTheDocument();
+    rows = [];
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(screen.queryByText('Tiny')).toBeNull());
   });
 });

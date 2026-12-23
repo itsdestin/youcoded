@@ -68,7 +68,7 @@ export type NativeSendResult =
   | { status: 'queued'; queueId: string }
   // initializing refuses admission and keeps the draft; not-live means the conversation ended. 'starting' comes from
   // older hosts.
-  | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' }
+  | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' | 'stopped' }
   // Antigravity is running and turned the message down; nothing is known about why, so nothing is claimed.
   | { status: 'failed'; reason: 'refused' }
   // A card in an Antigravity chat waits for an answer; it takes no message until then. Known, so the notice says it.

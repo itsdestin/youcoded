@@ -391,7 +391,7 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Break symptom:** Permission prompts don't appear; approvals never propagate back to CC; tool calls hang in `awaiting-approval`.
 
 ### "Always allow": the rules go back inside the hook decision
-- **Files:** `desktop/src/shared/cc-permission-updates.ts`, `desktop/src/main/hook-relay.ts`, `desktop/src/renderer/components/tool-card/PermissionButtons.tsx`
+- **Files:** `desktop/src/shared/cc-permission-updates.ts`, `desktop/src/main/hook-relay.ts`, `desktop/src/renderer/components/tool-card/{PermissionAsk.tsx,always-choices.ts}` (says each rule in words), `desktop/src/main/ask-risk.ts` (red card: reads `Bash`, `PowerShell`, `Edit`, `Write`, `Read` inputs by name)
 - **Depends on** (captured 2.1.357): a `PermissionRequest` payload's `permission_suggestions` is a list of updates (`addRules`, `addDirectories`, `setMode`, …), and Claude Code applies them only from `hookSpecificOutput.decision.updatedPermissions`. `touch` offers `addDirectories` + `setMode acceptEdits` and no rule.
 - **Break symptom:** "Always allow" is pressed and the same request asks again, or the button is missing on every card.
 

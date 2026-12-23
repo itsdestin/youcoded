@@ -42,7 +42,7 @@ const mouse = (el: Element = document.body) => fireEvent.pointerDown(el);
 
 describe('the All sessions menu', () => {
   const sess = (id: string) => ({ id, name: id, cwd: '/p', status: 'active', permissionMode: 'normal' }) as any;
-  function mount() {
+  function mount(onResume: () => void = vi.fn()) {
     const root = document.createElement('div');
     root.id = 'root';
     document.body.appendChild(root);
@@ -50,7 +50,7 @@ describe('the All sessions menu', () => {
       <EscCloseProvider>
         <ArtifactProvider value={{ state: {} as any, dispatch: vi.fn() } as any}>
           <SessionStrip sessions={[sess('a'), sess('b')]} activeSessionId="a" onSelectSession={vi.fn()} onCreateSession={vi.fn()}
-            onCloseSession={vi.fn()} onOpenResumeBrowser={vi.fn()} onReorderSessions={vi.fn()} myWindowId={1} />
+            onCloseSession={vi.fn()} onOpenResumeBrowser={onResume} onReorderSessions={vi.fn()} myWindowId={1} />
         </ArtifactProvider>
       </EscCloseProvider>,
       { container: root },
@@ -76,6 +76,15 @@ describe('the All sessions menu', () => {
     const trigger = mount();
     trigger.focus(); mouse(trigger); fireEvent.click(trigger);
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it('has focus back on its own button before Resume opens, so Resume can return there', () => {
+    const at: Array<Element | null> = [];
+    const trigger = mount(() => at.push(document.activeElement));
+    trigger.focus(); keyboard(); fireEvent.click(trigger);
+    const resume = screen.getByRole('button', { name: /Resume/ });
+    resume.focus(); keyboard(); fireEvent.click(resume);
+    expect(at).toEqual([trigger]);
   });
 
   it('keeps the keyboard in the New session form that replaces the button pressed', () => {
@@ -136,6 +145,17 @@ describe('the message box after a chat is started or closed', () => {
     hook.rerender({ chats: 1 });
     await frame();
     expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes the keyboard to the empty screen when the only chat is closed', async () => {
+    const screenEl = document.body.appendChild(document.createElement('div'));
+    screenEl.setAttribute('data-empty-screen', '');
+    const button = screenEl.appendChild(document.createElement('button'));
+    const hook = renderHook(({ id, chats }) => useFocusComposerAfterSwitch(id, 'chat', vi.fn(), true, chats), { initialProps: { id: 'a' as string | null, chats: 1 } });
+    keyboard(); markKeyboardStartOrClose('a');
+    hook.rerender({ id: null, chats: 0 });
+    await frame();
+    expect(document.activeElement).toBe(button);
   });
 
   it('does nothing for a mouse or finger', async () => {
