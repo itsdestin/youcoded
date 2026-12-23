@@ -28,18 +28,21 @@ export interface DiffWorkerLike {
 const spawnDiffWorker = (job: DiffJob): DiffWorkerLike => new Worker(path.join(__dirname, 'diff-worker.js'), { workerData: job });
 
 /** The changed lines of an edit. Off the main thread when large: comparing 5,000 rewritten lines takes seconds
- *  and froze the whole app. A comparison that does not finish is reported as a large change. */
-export function diffHunks(oldText: string, newText: string, filePath: string, spawn = spawnDiffWorker): Promise<StructuredPatchHunk[]> {
+ *  and froze the whole app. A comparison that does not finish, or is stopped, is reported as a large change. */
+export function diffHunks(oldText: string, newText: string, filePath: string, spawn = spawnDiffWorker, signal?: AbortSignal): Promise<StructuredPatchHunk[]> {
   const quick = toHunksWithin(oldText, newText, filePath, INLINE);
   if (quick) return Promise.resolve(quick);
+  if (signal?.aborted) return Promise.resolve([LARGE_CHANGE]);
   return new Promise((resolve) => {
     let worker: DiffWorkerLike | undefined;
     let timer: NodeJS.Timeout | undefined;
     let settled = false;
+    const stopped = () => finish([LARGE_CHANGE]);
     const finish = (hunks: StructuredPatchHunk[], failure?: string) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', stopped);
       if (failure) log('WARN', 'Diff', 'comparison did not finish; shown as a large change', { failure });
       void worker?.terminate();
       resolve(hunks);
@@ -51,6 +54,7 @@ export function diffHunks(oldText: string, newText: string, filePath: string, sp
       return;
     }
     timer = setTimeout(() => finish([LARGE_CHANGE], 'timed out'), WORKER_TIMEOUT_MS);
+    signal?.addEventListener('abort', stopped, { once: true });
     worker.once('message', (hunks) => finish(hunks));
     worker.once('error', (e) => finish([LARGE_CHANGE], String(e)));
     worker.once('exit', () => finish([LARGE_CHANGE], 'stopped without an answer'));
@@ -273,7 +277,7 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
       await keepBefore(ctx, abs, originalBuf, final);
       await fs.promises.writeFile(abs, final);
       ctx.readRegistry.set(canonical, fingerprintOf(final)); // our own write stays "read"
-      return { text: `Edited ${args.file_path}. ${NORMALISED_MATCH_NOTE}`, structuredPatch: await diffHunks(lfBody, edited, args.file_path) };
+      return { text: `Edited ${args.file_path}. ${NORMALISED_MATCH_NOTE}`, structuredPatch: await diffHunks(lfBody, edited, args.file_path, undefined, ctx.signal) };
     }
     if (count > 1 && !args.replace_all) {
       return {
@@ -294,7 +298,7 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
     ctx.readRegistry.set(canonical, fingerprintOf(final)); // our own write stays "read"
     // WHY compared after the write: it can take seconds, and nothing may change the file between the check and the write.
     // The LF pair, so hunks show only the real change, not a whole-file \r\n churn.
-    return { text: `Edited ${args.file_path}.`, structuredPatch: await diffHunks(lfBody, edited, args.file_path) };
+    return { text: `Edited ${args.file_path}.`, structuredPatch: await diffHunks(lfBody, edited, args.file_path, undefined, ctx.signal) };
 }
 
 function nothingChanged(filePath: string): ToolResultPayload {
