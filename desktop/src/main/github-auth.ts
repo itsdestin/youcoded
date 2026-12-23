@@ -113,7 +113,7 @@ export interface DeviceFlow {
   interval: number;
 }
 
-/** Throws `Error('network')` on any transport or shape failure. */
+/** Throws `Error('network')` when GitHub can't be reached, `Error('refused')` when it answered without a code. */
 export async function startDeviceFlow(
   fetchFn: FetchLike = defaultFetch,
 ): Promise<DeviceFlow> {
@@ -135,9 +135,9 @@ export async function startDeviceFlow(
   try {
     data = await res.json();
   } catch {
-    throw new Error('network');
+    throw new Error('refused');
   }
-  if (!data || !data.device_code) throw new Error('network');
+  if (!data || !data.device_code) throw new Error('refused');
 
   return {
     deviceCode: data.device_code,
@@ -156,7 +156,7 @@ export interface PollOptions {
   signal?: AbortSignal;
 }
 
-/** Poll until the user approves. Rejects with Error 'expired', 'denied', 'network' or 'cancelled'. */
+/** Poll until the user approves. Rejects with Error 'expired', 'denied', 'network', 'refused' or 'cancelled'. */
 export async function pollForToken(
   deviceCode: string,
   opts: PollOptions,
@@ -204,7 +204,7 @@ export async function pollForToken(
     try {
       data = await res.json();
     } catch {
-      throw new Error('network');
+      throw new Error('refused');
     }
 
     if (data && data.access_token) return { token: data.access_token };
@@ -224,7 +224,7 @@ export async function pollForToken(
       case 'access_denied':
         throw new Error('denied');
       default:
-        throw new Error('network');
+        throw new Error('refused');
     }
   }
 }
