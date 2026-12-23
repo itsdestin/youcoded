@@ -82,3 +82,9 @@ describe('a message that will not send by itself', () => {
     expect(screen.getAllByRole('button', { name: 'Resume queue and send now' })).toHaveLength(1);
   });
 });
+
+it('a pause that can end by itself stays "Paused"', () => {
+  render(<QueuedMessagesStrip queuedMessages={[{ queueId: 'a', content: 'behind', timestamp: 0, paused: true, resumes: true }]} />);
+  expect(screen.getByText('Paused')).toBeTruthy();
+  expect(screen.queryByText('Not sent')).toBeNull();
+});

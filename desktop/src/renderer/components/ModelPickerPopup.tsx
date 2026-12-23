@@ -146,7 +146,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   const [nativeBinding, setNativeBinding] = useState<{ providerId: string; modelId: string } | null>(null);
   // A chat another device runs: the models listed are that device's. Null until it has answered.
   const watch = useWatchState(sessionId ?? '');
-  const onHost = isNative && !!watch;
+  const onHost = (isNative || isAgy) && !!watch;
   const [hostLists, setHostLists] = useState<{ providers: any[]; catalog: any[] } | null>(null);
   // WHY closed, not shown: with that device off nothing here can be switched (the chip is dimmed; /model lands here too).
   const hostOff = !!watch && watch.state === 'host-offline';

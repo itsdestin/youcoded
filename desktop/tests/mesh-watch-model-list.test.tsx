@@ -10,8 +10,9 @@ import { applyWatchState, resetWatchStates } from '../src/renderer/state/watch-s
 afterEach(() => { cleanup(); resetWatchStates(); delete (window as any).claude; });
 
 const watch = (state: string) => applyWatchState({ sessionId: 'w1', hostDevice: 'h', version: 'v', state });
-function mount() {
+function mount(provider: 'native' | 'antigravity' = 'native') {
   const theirs = { native: [{ providerId: 'p', modelId: 'm1', label: 'Their Model' }], providerLabels: { p: 'Their Provider' }, providerTypes: { p: 'openrouter' }, binding: null };
+  if (provider === 'antigravity') theirs.native[0].providerId = 'antigravity';
   (window as any).claude = {
     capabilities: DESKTOP_WINDOW_CAPABILITIES,
     modes: { get: vi.fn().mockResolvedValue({}), set: vi.fn() },
@@ -21,7 +22,7 @@ function mount() {
     mesh: { watchCall: vi.fn().mockResolvedValue({ ok: true, result: theirs }) },
   };
   const onClose = vi.fn();
-  render(<ModelPickerPopup open onClose={onClose} sessionId="w1" currentModel={null} onSelectModel={vi.fn()} sendPtyCommand={vi.fn(() => true)} provider="native" />);
+  render(<ModelPickerPopup open onClose={onClose} sessionId="w1" currentModel={null} onSelectModel={vi.fn()} sendPtyCommand={vi.fn(() => true)} provider={provider} />);
   return { onClose };
 }
 
@@ -29,6 +30,12 @@ describe('the model list of a chat another device runs', () => {
   it('lists that device\'s models, none of this device\'s', async () => {
     watch('live');
     mount();
+    expect(await screen.findByText('Their Model')).toBeInTheDocument();
+    expect(screen.queryByText('My Model')).toBeNull();
+  });
+  it('does the same for an Antigravity chat', async () => {
+    watch('live');
+    mount('antigravity');
     expect(await screen.findByText('Their Model')).toBeInTheDocument();
     expect(screen.queryByText('My Model')).toBeNull();
   });

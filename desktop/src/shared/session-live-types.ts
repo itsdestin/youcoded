@@ -9,7 +9,7 @@ import type { MediaAskFact, MediaJobFact } from './media-types';
 // Types only: nothing here runs. In shared/ because the renderer reads them and renderer code does not import from main/.
 
 /** One message waiting behind the running turn (native sessions): what the docked strip draws. */
-export interface QueuedItem { queueId: string; content: string; timestamp: number; sendEpoch?: string; sendId?: string; attachments?: string[]; status?: 'waiting' | 'delivering' | 'uncertain'; editing?: boolean; paused?: boolean; /** A Stop caught this before Claude Code got it: held, and its sender takes the words back. */ takenBack?: true; /** One plain sentence about THIS message (why it waits or was not sent). */ notice?: string }
+export interface QueuedItem { queueId: string; content: string; timestamp: number; sendEpoch?: string; sendId?: string; attachments?: string[]; status?: 'waiting' | 'delivering' | 'uncertain'; editing?: boolean; paused?: boolean; /** Paused, but it can still send without the person (see pauseEndsByItself). */ resumes?: true; /** A Stop caught this before Claude Code got it: held, and its sender takes the words back. */ takenBack?: true; /** One plain sentence about THIS message (why it waits or was not sent). */ notice?: string }
 
 export interface PromptCardButton { label: string; input: string; submitInput?: string; pick?: { signature: string; index: number } }
 

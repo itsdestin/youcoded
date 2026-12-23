@@ -30,6 +30,9 @@ function attemptMatches(a: QueueAttempt, b: QueueAttempt): boolean {
 }
 
 /** May this item be sent next? A held one (a Stop caught it) never is, until Send now is pressed on it. */
+/** True while a waiting row's pause can lift without the person sending it: an unconfirmed delivery holds the queue, or a Clear is under way. */
+export const pauseEndsByItself = (r: QueueJournal, i: QueueItem): boolean => !i.held && r.paused && !i.pauseBypass
+  && ((!!r.clear && r.clear.phase !== 'rebound') || (!!r.pauseCause && r.items.some(x => x.attempt?.attemptId === r.pauseCause)));
 export const dispatchable = (r: QueueJournal, i: QueueItem): boolean => i.status === 'waiting' && !i.held && (!r.paused || !!i.pauseBypass);
 
 /** Pure host journal state machine. It grants durable tokens, never calls a model, worker or UI. */

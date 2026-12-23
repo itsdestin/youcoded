@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { ClaudeQueue } from '../src/main/claude-queue';
+import { ClaudeQueue, pauseEndsByItself } from '../src/main/claude-queue';
 import type { QueueJournal, QueueStorage } from '../src/shared/conversation-queue-types';
 
 const alias = { provider: 'claude' as const, conversationId: 'conversation-one' };
@@ -530,5 +530,27 @@ describe('messages typed on another computer for a chat that now runs here', () 
     expect(q.snapshot(id).items).toEqual([]);
     await q.takeIn(alias, [row]);
     expect(q.snapshot(id).items.map((i) => i.queueItemId)).toEqual([row.id]);
+  });
+});
+
+describe('a paused waiting message that can still go by itself', () => {
+  const lifts = (q: ClaudeQueue, id: string) => { const r = q.snapshot(id); return pauseEndsByItself(r, r.items.find(i => i.sendId === 'behind')!); };
+  const behindUnconfirmed = async () => {
+    const f = await fixture(); await enqueue(f.q, f.id, payload('first'));
+    const a = (await claim(f.q, f.id))!.attempt; await enqueue(f.q, f.id, payload('behind'));
+    await f.q.uncertain(f.id, a); return f;
+  };
+  it('is one held up behind an unconfirmed delivery', async () => {
+    const { q, id } = await behindUnconfirmed(); expect(lifts(q, id)).toBe(true);
+  });
+  it('is one held while a Clear is under way, and not one left by it', async () => {
+    const { q, id } = await fixture(); await enqueue(q, id, payload('behind'));
+    const c = await q.freezeForClear(id, 'live-one'); expect(lifts(q, id)).toBe(true);
+    await q.beginClear(id, c.clearId); await q.rebindAfterClear(id, c.clearId, { ...alias, conversationId: 'next' }, 'live-two');
+    expect(lifts(q, id)).toBe(false);
+  });
+  it('is not one left after a restart', async () => {
+    const { store, id } = await behindUnconfirmed();
+    const fresh = new ClaudeQueue({ storage: store }); await fresh.restore(); expect(lifts(fresh, id)).toBe(false);
   });
 });
