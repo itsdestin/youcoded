@@ -1,5 +1,6 @@
 import { openExternalUrl } from './DeliverablesCard';
 import { Button, StatusStrip, ErrorState } from './ui';
+import type { ReportContext } from './development/BugReportPopup';
 
 export interface TailscaleInfo {
   installed: boolean;
@@ -111,11 +112,13 @@ export function renderSetupProgress(
   setupError: string,
   setupCheck: SetupCheck | null,
   onRunSetup: () => void,
-  onReportIssue: () => void,
+  onReportIssue: (context?: ReportContext) => void,
   onCancelSetup: () => void,
   onConfirmSetup: () => void,
   extra: { tailscale?: TailscaleInfo | null; details?: string } = {},
 ) {
+  // Wrapped, never passed straight to a button: it would get the click event as its context.
+  const report = (diagnose: boolean) => () => onReportIssue({ surface: 'Remote access', error: extra.details, diagnose });
   if (setupStatus === 'confirm') {
     if (extra.tailscale && !extra.tailscale.installed && extra.tailscale.canInstall === false) {
       return <TailscaleByHand onCancel={onCancelSetup} onCheckAgain={onConfirmSetup} />;
@@ -123,6 +126,8 @@ export function renderSetupProgress(
     return (
       <div className="space-y-2">
         <p className="text-3xs text-fg-2 text-center">This will download and install Tailscale (~50MB) for secure remote access.</p>
+        {/* Said before the install: the account and the phone app were otherwise found out halfway through. */}
+        <p className="text-3xs text-fg-2 text-center">You&apos;ll sign in with Google or GitHub, and your phone needs the free Tailscale app on the same account.</p>
         <div className="flex gap-2">
           <Button variant="secondary" onClick={onCancelSetup} className="flex-1">Cancel</Button>
           <Button onClick={onConfirmSetup} className="flex-1">Install</Button>
@@ -153,9 +158,9 @@ export function renderSetupProgress(
       <ErrorState
         mode="general"
         title="Remote access isn't listening yet."
-        explainer="We don't know why yet. Diagnose sends the log to Claude to find out."
-        onReportBug={onReportIssue}
-        onDiagnose={onReportIssue}
+        explainer="We don't know why yet. Diagnose has your assistant read the log to find out."
+        onReportBug={report(false)}
+        onDiagnose={report(true)}
       />
     );
   }
@@ -166,10 +171,10 @@ export function renderSetupProgress(
       <ErrorState
         mode="general"
         title="Unable to set up remote access."
-        explainer="We don't know why yet. Diagnose sends the log to Claude to find out."
+        explainer="We don't know why yet. Diagnose has your assistant read the log to find out."
         details={extra.details}
-        onReportBug={onReportIssue}
-        onDiagnose={onReportIssue}
+        onReportBug={report(false)}
+        onDiagnose={report(true)}
       />
     );
   }

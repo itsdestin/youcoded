@@ -6,6 +6,7 @@ import ModelPicker, { type ModelChoice } from '../src/renderer/components/model/
 import { installFiringIntersectionObserver } from './helpers/firing-intersection-observer';
 import { REVEAL_CHUNK } from '../src/renderer/hooks/use-chunked-reveal';
 import { DESKTOP_WINDOW_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
 // A failed provider load must not say "You have not set up any model providers": a swallowed error
 // leaves no rows, and a native-only picker would offer "Add provider" to someone who has them.
@@ -1086,6 +1087,44 @@ describe('ModelPicker — placed in the visible area when a keyboard shortens it
       await waitFor(() => expect(panel().style.top).toBe(''));
       expect(panel().style.bottom).toBe('504px'); // 800 - 300 + 4
     } finally { spy.mockRestore(); }
+  });
+});
+
+describe('ModelPicker — the model you were just using, and programs by name', () => {
+  const providers = [{ id: 'mine', type: 'openai-compatible', label: 'Mine', ready: true }];
+  const catalog = [{ id: 'small', providerId: 'mine', label: 'Small One' }, { id: 'big', providerId: 'mine', label: 'Big One' }];
+  beforeEach(() => {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: queueBrowserStorage() });
+    (window as any).claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue(providers), catalog: vi.fn().mockResolvedValue(catalog) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+  });
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  const open = async () => fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+  const value = (modelId: string): ModelChoice => ({ runtime: 'native', providerId: 'mine', modelId });
+  const search = (text: string) => fireEvent.change(screen.getByLabelText('Search all models'), { target: { value: text } });
+
+  it('keeps the model switched away from in the list, with no search', async () => {
+    const view = render(<ModelPicker value={value('small')} onSelect={() => {}} includeClaude={false} />);
+    await open();
+    expect(screen.queryByRole('button', { name: /Big One/ })).toBeNull();
+    search('one');
+    fireEvent.click(await screen.findByRole('button', { name: /^Big One/ }));
+    view.rerender(<ModelPicker value={value('big')} onSelect={() => {}} includeClaude={false} />);
+    await open();
+    expect(await screen.findByRole('button', { name: /^Small One/ })).toBeInTheDocument();
+  });
+
+  it('a search naming an outside agent says it can be handed tasks', async () => {
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} onManageModels={() => {}} />);
+    await open();
+    search('codex');
+    expect(await screen.findByText('Looking for the Codex program? Your assistant can hand it tasks.')).toBeInTheDocument();
+    search('code'); // part of many model names, not a program's
+    expect(screen.queryByText(/program\? Your assistant/)).toBeNull();
   });
 });
 
