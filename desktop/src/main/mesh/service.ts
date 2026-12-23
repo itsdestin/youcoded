@@ -99,6 +99,7 @@ import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-dur
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_HEADS, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
+import { LARGE_FILE_BYTES } from './files/large';
 import { MeshFilesTransport } from './files/transport';
 import { MeshProject } from './files/project';
 import { githubProjectId, olderGitHubHistory, repositoryName } from './files/github-history';
@@ -1826,7 +1827,7 @@ export class MeshService {
     this.#files = new MeshFilesTransport({
       deviceName: this.o.deviceName, selfId: selfHex, link, now: () => this.now(), trash: this.o.trashItem,
       // phones fetch a large file only when it is asked for (owner decision); so nothing downloads by itself on mobile data
-      autoLarge: this.o.platform !== 'android',
+      autoLarge: this.o.platform !== 'android', largeFileBytes: LARGE_FILE_BYTES,
       // the roster minus this device and removed ones (activeDevices already leaves removed devices out)
       peers: () => this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
       // WHY the relay's list of who is connected: a project's files go only to a device that is on right now (live), never into the relay's storage; a carrier that cannot say counts as on
@@ -1840,7 +1841,7 @@ export class MeshService {
     const ids = new ProjectIds(path.join(this.dir, 'files', 'project-ids.json')); this.#projectIds = ids;
     const isMember = (h: string): boolean => this.isMember(h);
     this.#fetchHolder = new FetchHolder({
-      link, isMember, online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; }, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'),
+      link, isMember, online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; }, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
       port: {
         projectOfChat: async (chat) => {
           const row = (await this.chats()).find((r) => r.chatId === chat);

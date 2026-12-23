@@ -198,7 +198,7 @@ const SHA = /^[0-9a-f]{40}$/;
 
 interface SendPlan { sent: number; /** resolves to the number of updates that could not be cut (a send to a connected device is paced by that device's answers and needs no waiting) */ finish(): Promise<number> }
 /** What `offer` reports about a project (names and numbers; never contents). `dropped` = in the history but never written to another device's folder (secrets, hidden duplicates); `oversize` = left out for size. */
-export interface ProjectOffer { head: string | null; count: number; files: number; bytes: number; historyBytes: number; dropped: string[]; oversize: string[]; issues: Issue[] }
+export interface ProjectOffer { head: string | null; count: number; files: number; bytes: number; /** of the large files, which follow the copy (not in `bytes`) */ later?: number; historyBytes: number; dropped: string[]; oversize: string[]; issues: Issue[] }
 export interface PumpResult { committed?: string; /** how many files were held back as still being written (nothing was merged this round) */ held?: number; /** how many files a very large deletion would remove: held back until the folder has been quiet for a minute */ braked?: number; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
 
 /** syncDir for a folder of the person's own: some disks (a phone's shared storage, a network share) cannot flush a folder at all, and that must not stop sync. */
@@ -247,6 +247,7 @@ export class MeshProject {
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
     this.here = new HereRecord(this.root, path.join(this.meshDir, 'here.json'));
     this.large = new LargeStage({ seenFile: path.join(this.meshDir, 'large-seen.json'), save: async (file, bytes) => { await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir)); await writeFileDurable(file, bytes, 0o600, true); }, crash: o.crash, root: this.root, git: this.sgit, notes: this.hist.notes, limit: o.largeFileBytes ?? Number.MAX_SAFE_INTEGER,
+      madeByProgram: (rels) => generatedAmong(this.root, rels, async (dir) => (await this.sgit.run(['ls-files', '-z', '--', dir])).out !== ''),
       keptOut: async (rel) => (await this.secretsStaged([rel])).length > 0 || cannotTravel(rel) || this.neverHere(rel) || this.cannotTouch(rel) });
     this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: oldGitFlush, travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
       // WHY "*.key" is let back in here: whether one is a presentation or a secret is told by looking at it (keynote.ts), which git cannot
@@ -1860,8 +1861,10 @@ export class MeshProject {
       const hidden = hiddenCopies(new Map(entries.map((e) => [e.path, e.oid] as const)));
       const dropped = new Set([...scan.dropped, ...hidden]);
       const travelling = entries.filter((e) => !dropped.has(e.path));
+      const notes = await this.large.notesOf(head);
       return {
-        head, count: await this.hist.count(head), files: travelling.length, bytes: travelling.reduce((n, e) => n + (e.size ?? 0), 0),
+        head, count: await this.hist.count(head), files: travelling.length, bytes: travelling.reduce((n, e) => n + (notes.has(e.path) ? 0 : e.size ?? 0), 0),
+        later: travelling.reduce((n, e) => n + (notes.get(e.path)?.note.size ?? 0), 0),
         historyBytes: await this.inner.gitDirSizeBytes(this.o.space), dropped: [...dropped], oversize: snap.oversize, issues: scan.issues.slice(0, 20),
       };
     });
@@ -1885,7 +1888,11 @@ export class MeshProject {
 
   /** Files that differ from what the history says. WHY: "copied" must mean the files on disk ARE what the history says (git compares each file's bytes with the stored version). */
   private async dirtyFiles(): Promise<string[]> {
-    return (await this.sgit.run(['status', '--porcelain', '-z', '--untracked-files=no'], { workTree: this.root })).out.split('\0').filter(Boolean).map((l) => l.slice(3));
+    const all = (await this.sgit.run(['status', '--porcelain', '-z', '--untracked-files=no'], { workTree: this.root })).out.split('\0').filter(Boolean).map((l) => l.slice(3));
+    // a large file still on its way differs from its note on purpose
+    const out: string[] = [];
+    for (const p of all) if (this.state.held?.[p]?.why !== 'arriving' || await this.lstatOrNull(path.join(this.root, p))) out.push(p);
+    return out;
   }
   /** Where this folder's history ends and which files differ from it (a copy that was placed just before the app stopped is checked with this). */
   verifyHere(): Promise<{ head: string | null; dirty: string[] }> {

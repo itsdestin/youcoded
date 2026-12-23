@@ -34,6 +34,8 @@ export async function fingerprint(file: string): Promise<Seen | null> {
   return sameStat(seen, await fs.promises.lstat(file)) ? seen : null;
 }
 
+/** Files over this travel outside history, as notes. */
+export const LARGE_FILE_BYTES = 10 * 1024 * 1024;
 /** A large file being copied beside its name (another disk); never synced, so one left by a stop is harmless. */
 export const LARGE_TEMP = '.yc-large-';
 export async function syncFile(file: string): Promise<void> {
@@ -80,6 +82,8 @@ export interface LargeHost {
   keptOut(rel: string): Promise<boolean>;
   /** Where fingerprints are kept between starts, so a video is not read again at every start. */
   seenFile: string;
+  /** Folders a program made, among these new files: what is in them is not recorded at all. */
+  madeByProgram(rels: string[]): Promise<string[]>;
   save(file: string, bytes: Buffer): Promise<void>;
   /** Test hook, as everywhere in the carrier. */
   crash?: (point: string) => void;
@@ -161,8 +165,9 @@ export class LargeStage {
       else if (await this.fingerprintOf(rel, st) !== n.note.sha) await this.record(rel, n.mode, st.size, st);
     }
     const changed = (await this.h.git.run(['ls-files', '--others', '--modified', '--exclude-standard', '-z'], { workTree: this.h.root })).out.split('\0');
+    const made = await this.h.madeByProgram(changed.filter(Boolean));
     for (const rel of new Set(changed)) {
-      if (!rel || rel.endsWith('/') || waiting.has(rel) || notes.has(rel)) continue;
+      if (!rel || rel.endsWith('/') || waiting.has(rel) || notes.has(rel) || made.some((d) => rel.startsWith(`${d}/`))) continue;
       const st = await this.lstat(rel);
       if (!st?.isFile() || st.size <= this.h.limit || await this.h.keptOut(rel)) continue;
       if (unsettled.has(rel)) this.notYet.add(rel); else await this.record(rel, (st.mode & 0o111) ? '100755' : '100644', st.size, st);
