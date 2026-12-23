@@ -8,6 +8,7 @@ import { OPENROUTER_CREDITS_URL, type OpenRouterSignInStatus, type ProviderHealt
 import { chatGptPlanLabel, type ChatGptAccountStatus } from '../../shared/chatgpt-types';
 import { claudePlanLabel } from '../../shared/claude-account-types';
 import { useClaudeStatus } from './model/availability';
+import { useClaudeInstall } from '../hooks/useClaudeInstall';
 import { AnchorTip, Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, Dialog, ErrorState, FieldError, InputGroup, OneJobCard, OneJobHint, OneJobLabel, OneJobText, TextInput } from './ui';
 import { plainMessage } from '../utils/ipc-error';
 import BrailleSpinner from './BrailleSpinner';
@@ -126,7 +127,6 @@ type ProviderNotice = { tone: 'warning' | 'danger'; text: React.ReactNode; detai
 
 // ── 1. Claude Code ───────────────────────────────────────────────────────────
 
-const INSTALL_FAILED = "Claude Code couldn't be installed.";
 
 export function ClaudeCodeBlock({
   onOpenClaudePreferences,
@@ -150,22 +150,7 @@ export function ClaudeCodeBlock({
   const signedIn = status?.state === 'signed-in';
   const expired = status?.state === 'signed-in' && status.expired === true;
   // Claude Code installs only when chosen, so a missing install is fixed here.
-  const [installing, setInstalling] = useState(false);
-  // The installer's own words (a shell command and its output) go under Details, never the headline.
-  const [installError, setInstallError] = useState<{ message: string; details?: string } | null>(null);
-  const installClaudeCode = async () => {
-    setInstalling(true);
-    setInstallError(null);
-    try {
-      const result = await window.claude?.claudeCode?.install?.();
-      if (result && result.success === false) {
-        // Offline is already a plain sentence of its own.
-        setInstallError(result.offline && result.error ? { message: result.error } : { message: INSTALL_FAILED, details: result.error });
-      }
-    } catch (e) {
-      setInstallError({ message: INSTALL_FAILED, details: plainMessage(e) });
-    } finally { setInstalling(false); refresh(); }
-  };
+  const { installing, error: installError, install: installClaudeCode } = useClaudeInstall(refresh);
 
   // Same shape as the ChatGPT card: word status line (no glyphs), detail line, one action.
   let line: React.ReactNode = 'Checking…';

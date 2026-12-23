@@ -132,6 +132,7 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSession
               assistantPageAutoOpen={assistantPageAutoOpen}
               onAssistantPageAutoOpenHandled={onAssistantPageAutoOpenHandled}
               onShowMeAround={onShowMeAround}
+              onChatStarted={onClose}
             />
           </div>
           </div>

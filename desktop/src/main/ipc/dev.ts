@@ -5,6 +5,7 @@ import os from 'os';
 import { IPC } from '../../shared/backend-contract';
 import { readLogTail, gatherDiagnostics, summarizeIssue, submitIssue, openDevSessionIn, setupManagedWorkspace, workspaceSetupStatus, clearWorkspaceSetupStatus } from '../dev-tools';
 import { readFoldersForUpdate, writeFolders, type SavedFolder } from '../saved-folders';
+import { nodeRefusal } from '../prerequisite-installer';
 import { log } from '../logger';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -48,8 +49,12 @@ export const devChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.DEV_SETUP_CLEAR, kind: 'handle', desktopOnly: true, handler: () => { clearWorkspaceSetupStatus(); } }),
   defineChannel({
     name: IPC.DEV_OPEN_SESSION_IN, kind: 'handle', desktopOnly: true,
-    handler: (args, ctx) => {
+    handler: async (args, ctx) => {
       if (!ctx.desktop) throw new Error('The session manager is not available.');
+      // A Claude Code conversation like any other: without these it opens dead (the same checks session:create makes).
+      const refusal = await nodeRefusal('for this kind of session');
+      if (refusal) throw new Error(refusal);
+      await ctx.desktop.sessionManager.ensureClaudeCode();
       return openDevSessionIn(args, { defaultsPrefPath: defaultsPath(), sessionManager: ctx.desktop.sessionManager, homedir: os.homedir });
     },
   }),
