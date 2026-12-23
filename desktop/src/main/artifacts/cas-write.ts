@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import { basename, dirname, join } from 'path';
 
@@ -71,11 +72,28 @@ async function acquireLock(lock: string, maxWaitMs: number = LOCK_MAX_WAIT_MS): 
 // a live write is never swept.
 const STALE_TMP_MS = 60 * 60 * 1000;
 
+// A temporary file is named after its target, cut short when the two would pass the file system's 255-byte limit.
+const TMP_STEM_MAX_BYTES = 200;
+function tmpStem(targetBase: string): string {
+  if (Buffer.byteLength(targetBase) <= TMP_STEM_MAX_BYTES) return targetBase;
+  let head = '';
+  for (const char of targetBase) {
+    if (Buffer.byteLength(head + char) > TMP_STEM_MAX_BYTES - 9) break;
+    head += char;
+  }
+  return `${head}~${createHash('sha1').update(targetBase).digest('hex').slice(0, 8)}`;
+}
+
+/** pid+time name: two processes must not share a tmp file. */
+export function tmpPathFor(target: string): string {
+  return join(dirname(target), `${tmpStem(basename(target))}.${process.pid}.${Date.now()}.tmp`);
+}
+
 /** Never fails the write it precedes. Exported for other writers using the same tmp shape. */
 export async function sweepStaleTmp(dir: string, targetBase: string): Promise<void> {
   try {
     // Only this target's tmp files, never another's or the .lock dirs.
-    const prefix = `${targetBase}.`;
+    const prefix = `${tmpStem(targetBase)}.`;
     const now = Date.now();
     for (const name of await fs.readdir(dir)) {
       if (!name.startsWith(prefix) || !name.endsWith('.tmp')) continue;
@@ -113,8 +131,7 @@ export async function renameReplacing(
 
 async function atomicWrite(target: string, content: string): Promise<void> {
   await sweepStaleTmp(dirname(target), basename(target));
-  // pid+time name: two processes must not share a tmp file.
-  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = tmpPathFor(target);
   try {
     await fs.writeFile(tmp, content, 'utf8');
     const fh = await fs.open(tmp, 'r+');
