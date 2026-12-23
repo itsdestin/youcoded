@@ -86,7 +86,7 @@ const MODES: readonly { id: NativePermissionMode; label: string; line: string }[
 ];
 
 /** Full auto's line while the automatic check is on. Never "safe": the check misses things. */
-const CHECKED_LINE = 'Works on its own, so you can leave it running. Risky actions are checked first, and some are stopped. It still asks before these, and neither can catch everything:';
+const CHECKED_LINE = 'Works on its own, so you can leave it running. Commands and connected-service actions that change things are checked first, and some are stopped. It still asks before these, and neither can catch everything:';
 
 /** The Full auto check switch: null until read, so nothing promises a check that may be off. */
 function useAutoCheck() {
@@ -102,7 +102,7 @@ function useAutoCheck() {
       if (typeof value !== 'boolean') throw new Error('no answer');
       setOn(value);
     } catch {
-      setProblem({ text: "Whether risky actions are checked couldn't be loaded.", retry: () => void load() });
+      setProblem({ text: "Whether the extra check is on couldn't be loaded.", retry: () => void load() });
     }
   }, []);
   const save = useCallback(async (next: boolean) => {
@@ -318,14 +318,14 @@ export default function PermissionsSection() {
           <div className="mt-2 space-y-2">
             <SettingRow
               variant="item"
-              title="Check risky actions first"
-              description="In Full auto, a second look before commands and other risky steps. Adds a few seconds and a little cost, and can miss things."
+              title="Extra check in Full auto"
+              description="Off unless you turn it on. Looks at commands and connected-service actions before they run. Not at browser clicks, web searches, ordinary file edits in the project or short web addresses. Adds a few seconds and some cost, and can miss things."
               control={
                 <Toggle
                   checked={autoCheck.on === true}
                   disabled={autoCheck.on === null || autoCheck.busy}
                   onChange={(next) => void autoCheck.save(next)}
-                  aria-label="Check risky actions first"
+                  aria-label="Extra check in Full auto"
                 />
               }
             />
@@ -345,7 +345,7 @@ export default function PermissionsSection() {
               Things you chose &ldquo;Always allow&rdquo; for. Your assistant stops asking before each of
               these. {autoCheck.on
                 ? <>In Full auto, the automatic check skips them too. An &ldquo;Always allow&rdquo; on one of the four above removes that stop as well.</>
-                : <>Full auto never asks anyway, except for the four above &mdash; and an &ldquo;Always allow&rdquo; on one of those removes even that check.</>}
+                : autoCheck.problem ? null : <>Full auto never asks anyway, except for the four above &mdash; and an &ldquo;Always allow&rdquo; on one of those removes even that check.</>}
             </p>
 
             {narrowedCount > 0 && !narrowedSeen && (

@@ -461,7 +461,7 @@ export class NativeSessionHost extends EventEmitter {
     reasoningFactsLookup: (binding: ModelBinding) => Promise<ReasoningFacts | null> = async () => null,
     // The spending pause in USD, or null. Read by each root chat at the start of every reply, never saved per chat.
     private readSpendPause: () => number | null = () => null,
-    // The Full auto automatic check's off switch, read on every call. Off unless the app wires it in.
+    // The Full auto automatic check's switch, read on every call.
     private readAutoCheck: () => boolean = () => false,
   ) {
     super();

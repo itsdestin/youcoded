@@ -125,12 +125,12 @@ describe('createRuntime with a temp folder and a fake platform', () => {
     expect(typeof runtime.cleanup).toBe('function');
   });
 
-  it('hands the native host the Full auto check switch, on until switched off', async () => {
+  it('hands the native host the Full auto check switch, off until switched on', async () => {
     const read = () => (runtime.nativeHost as any).readAutoCheck();
-    expect(read()).toBe(true);
-    await runtime.stepGuardSettings.updateAutoCheck(false);
-    try { expect(read()).toBe(false); }
-    finally { await runtime.stepGuardSettings.updateAutoCheck(true); }
+    expect(read()).toBe(false);
+    await runtime.stepGuardSettings.updateAutoCheck(true);
+    try { expect(read()).toBe(true); }
+    finally { await runtime.stepGuardSettings.updateAutoCheck(false); }
   });
 
   it('routes native skill discovery through the off-thread service', async () => {

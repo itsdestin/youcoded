@@ -15,6 +15,18 @@ describe('StepGuardSettings', () => {
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
+  it('keeps the Full auto check off on a fresh install and on an existing one until it is switched on', async () => {
+    const settings = new StepGuardSettings(home);
+    expect(settings.readAutoCheck()).toBe(false);
+    await home.writeJson('config.json', { v: 1, native: { stepGuard: 125 } });
+    expect(settings.readAutoCheck()).toBe(false);
+    await expect(settings.updateAutoCheck(true)).resolves.toBe(true);
+    expect(new StepGuardSettings(new NativeHome(root)).readAutoCheck()).toBe(true);
+    await expect(settings.updateAutoCheck(false)).resolves.toBe(false);
+    expect(settings.readAutoCheck()).toBe(false);
+    expect(home.readJson('config.json')).toMatchObject({ native: { stepGuard: 125 } });
+  });
+
   it('accepts only positive safe integers', () => {
     expect(normalizeStepGuard(1)).toBe(1);
     expect(normalizeStepGuard(Number.MAX_SAFE_INTEGER)).toBe(Number.MAX_SAFE_INTEGER);

@@ -1460,7 +1460,7 @@ interface ClaudeApi {
     setStepGuard: (value: number | null) => Promise<number | null>;
     getSpendPause: () => Promise<number | null>;
     setSpendPause: (value: number | null) => Promise<number | null>;
-    /** Full auto's second look before risky actions. On unless switched off. */
+    /** Full auto's extra check before commands and some other steps. Off unless switched on. */
     getAutoCheck: () => Promise<boolean | null>;
     setAutoCheck: (value: boolean) => Promise<boolean | null>;
     sessionsList: () => Promise<any[]>;

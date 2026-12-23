@@ -9,6 +9,7 @@ import PermissionsSection from '../src/renderer/components/PermissionsSection';
 import { CommandAsk } from '../src/renderer/components/tool-card/CommandAsk';
 import { WARNING_COPY } from '../src/renderer/components/first-time-warnings';
 import { ChatProvider } from '../src/renderer/state/chat-context';
+import { PERMISSIONS_EXPLAINER_SECTIONS } from '../src/renderer/components/permissions/permissions-explainer';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
 import type { ToolCallState } from '../src/shared/types';
@@ -97,13 +98,13 @@ describe('the reason travels from the ask to the card', () => {
 });
 
 describe('the switch on the Permissions screen', () => {
-  const toggle = () => screen.findByRole('switch', { name: 'Check risky actions first' });
+  const toggle = () => screen.findByRole('switch', { name: 'Extra check in Full auto' });
 
   it('shows what is saved and says so under Full auto', async () => {
     render(<PermissionsSection />);
     const sw = await toggle();
     await waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('true'));
-    expect(document.body.textContent).toContain('Risky actions are checked first');
+    expect(document.body.textContent).toContain('are checked first');
   });
 
   it('turns off, and the Full auto words stop promising a check', async () => {
@@ -113,7 +114,7 @@ describe('the switch on the Permissions screen', () => {
     fireEvent.click(sw);
     await waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('false'));
     expect(setAutoCheck).toHaveBeenCalledWith(false);
-    expect(document.body.textContent).not.toContain('Risky actions are checked first');
+    expect(document.body.textContent).not.toContain('are checked first');
     expect(document.body.textContent).toContain('Works without checking with you');
   });
 
@@ -133,9 +134,11 @@ describe('the switch on the Permissions screen', () => {
     getAutoCheck.mockRejectedValueOnce(new Error('no'));
     render(<PermissionsSection />);
     expect(await screen.findByText(/couldn't be loaded/)).toBeTruthy();
-    expect(document.body.textContent).not.toContain('Risky actions are checked first');
+    // Unread is not "off": nothing may claim either position.
+    expect(document.body.textContent).not.toContain('Full auto never asks anyway');
+    expect(document.body.textContent).not.toContain('are checked first');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(document.body.textContent).toContain('Risky actions are checked first'));
+    await waitFor(() => expect(document.body.textContent).toContain('are checked first'));
   });
 
   it('is absent where the built-in assistant is not available', async () => {
@@ -144,12 +147,30 @@ describe('the switch on the Permissions screen', () => {
     await screen.findByText('Full auto');
     expect(screen.queryByRole('switch')).toBeNull();
   });
+
+  it('says what is not checked, whether the check is on or off', async () => {
+    getAutoCheck.mockResolvedValue(false);
+    render(<PermissionsSection />);
+    await toggle();
+    const text = document.body.textContent ?? '';
+    for (const words of [/off unless you turn it on/i, /browser clicks/i, /web searches/i, /file edits/i, /web addresses/i, /miss things/i]) {
+      expect(text).toMatch(words);
+    }
+  });
 });
 
-describe('the first-time Full auto warning', () => {
-  it('mentions the automatic check and that it can miss things', () => {
-    const body = WARNING_COPY['full-auto'].body.join(' ');
-    expect(body).toMatch(/automatic check/i);
-    expect(body).toMatch(/miss/i);
+describe('words read in either position of the switch', () => {
+  const warning = WARNING_COPY['full-auto'].body.join(' ');
+  const explainer = PERMISSIONS_EXPLAINER_SECTIONS.flatMap((s) => s.bullets ?? []).map((b: any) => b.text ?? '').join(' ');
+
+  it('presents the check as something to turn on, never as already running', () => {
+    for (const text of [warning, explainer]) {
+      expect(text).toMatch(/extra check[^.]*off unless you turn it on/i);
+      expect(text).not.toMatch(/unless you turn it off|risky actions/i);
+    }
+  });
+
+  it('says the check does not cover everything', () => {
+    for (const words of [/browser clicks/i, /web searches/i, /file edits/i, /miss things/i]) expect(warning).toMatch(words);
   });
 });

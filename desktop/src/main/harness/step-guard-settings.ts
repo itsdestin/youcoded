@@ -19,13 +19,13 @@ export class StepGuardSettings {
     return normalizeSpendPause(this.readNative('spendPause'));
   }
 
-  /** The Full auto automatic check. On unless switched off; off is Full auto exactly as before it. */
+  /** The Full auto automatic check. Off unless the person switches it on; off makes no model call. */
   readAutoCheck(): boolean {
-    return this.readNative('autoCheck') !== false;
+    return this.readNative('autoCheck') === true;
   }
 
   async updateAutoCheck(on: boolean): Promise<boolean> {
-    await this.writeNative('autoCheck', on ? null : false);
+    await this.writeNative('autoCheck', on ? true : null);
     return on;
   }
 
@@ -52,7 +52,7 @@ export class StepGuardSettings {
     return this.writeNative('spendPause', normalizeSpendPause(value));
   }
 
-  private async writeNative<T extends number | false>(key: string, next: T | null): Promise<T | null> {
+  private async writeNative<T extends number | true>(key: string, next: T | null): Promise<T | null> {
     await this.home.mutateJson(CONFIG_FILE, (current) => {
       const config = current && typeof current === 'object'
         ? { ...(current as Record<string, unknown>) }
