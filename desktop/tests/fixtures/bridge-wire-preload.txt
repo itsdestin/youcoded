@@ -381,9 +381,18 @@ folders.rename#2 | invoke folders:rename {"folderPath":{"sessionId":"s","id":"i"
 folders.setDescription#0 | invoke folders:set-description {"folderPath":"<undefined>","description":"<undefined>"} | = | = | =
 folders.setDescription#1 | invoke folders:set-description {"folderPath":"s0","description":"s1"} | = | = | =
 folders.setDescription#2 | invoke folders:set-description {"folderPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"description":{"raw":true}} | = | = | =
+fs.list#0 | invoke fs:list {"dir":"<undefined>","foldersOnly":"<undefined>"} | = | = | =
+fs.list#1 | invoke fs:list {"dir":"s0","foldersOnly":"s1"} | = | = | =
+fs.list#2 | invoke fs:list {"dir":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"foldersOnly":{"raw":true}} | = | = | =
+fs.places#0 | invoke fs:places {"foldersOnly":"<undefined>"} | = | = | =
+fs.places#1 | invoke fs:places {"foldersOnly":"s0"} | = | = | =
+fs.places#2 | invoke fs:places {"foldersOnly":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 fs.readHead#0 | invoke fs:read-head {"filePath":"<undefined>","maxBytes":"<undefined>"} | = | = | =
 fs.readHead#1 | invoke fs:read-head {"filePath":"s0","maxBytes":"s1"} | = | = | =
 fs.readHead#2 | invoke fs:read-head {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"maxBytes":{"raw":true}} | = | = | =
+fs.search#0 | invoke fs:search {"query":"<undefined>","dir":"<undefined>","foldersOnly":"<undefined>"} | = | = | =
+fs.search#1 | invoke fs:search {"query":"s0","dir":"s1","foldersOnly":"s2"} | = | = | =
+fs.search#2 | invoke fs:search {"query":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"dir":{"raw":true},"foldersOnly":3} | = | = | =
 getFavorites | invoke favorites:get  | = | = | =
 getIncognito | invoke game:getIncognito  | = | = | =
 getPlatform | invoke platform:get  | = | = | =

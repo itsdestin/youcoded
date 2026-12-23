@@ -72,11 +72,10 @@ function fileUrl(path: string): string {
 
 async function pictureFromComputer(path: string): Promise<string | undefined> {
   const res = await window.claude.artifacts.readBinary(path, { raw: true }).catch(() => null); // benign: the card shows the file-type picture instead
-  if (!res?.ok) return undefined;
-  const bytes = 'bytes' in res && res.bytes ? res.bytes : 'base64' in res && res.base64 ? Uint8Array.from(atob(res.base64), (c) => c.charCodeAt(0)) : null;
-  if (!bytes) return undefined;
+  // An older computer sends text instead of bytes; its card keeps the file-type picture.
+  if (!res?.ok || !('bytes' in res) || !res.bytes) return undefined;
   const ext = fileExtension(path).toLowerCase();
-  rememberAttachmentPreview(path, new Blob([bytes as BlobPart], { type: ext === 'svg' ? 'image/svg+xml' : `image/${ext}` }));
+  rememberAttachmentPreview(path, new Blob([res.bytes as BlobPart], { type: ext === 'svg' ? 'image/svg+xml' : `image/${ext}` }));
   return attachmentPreviewFor(path);
 }
 
