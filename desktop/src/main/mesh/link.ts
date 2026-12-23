@@ -203,6 +203,8 @@ const WAITABLE = new Set(['unknown-signer', 'unknown-generation']);
 const QUIET = new Set(['replay', 'not-addressed-to-me']);
 const STATE_VERSION = 1;
 
+
+const RING_GAP_MS = 500;
 export class Link {
   readonly #o: LinkOptions;
   readonly budget: SendBudget;
@@ -258,7 +260,7 @@ export class Link {
   async start(groups: string[]): Promise<void> {
     await this.loadState();
     for (const g of groups) if (!this.#cursors.has(g)) this.#cursors.set(g, 0);
-    this.#o.carrier.onRing((g) => { if (this.#cursors.has(g)) void this.sync(g); });
+    this.#o.carrier.onRing((g) => { if (this.#cursors.has(g)) this.rung(g); });
     this.#o.carrier.onPass((g, _from, wire) => { void this.handleLive(g, wire); });
     this.#o.carrier.setAcceptor?.((g, wire, writer) => this.receiveOffered(g, wire, writer));
     // WHY the soft position is forgotten on every (re)connect: a lying relay must not leave a position behind that an honest one then inherits.
@@ -578,6 +580,15 @@ export class Link {
     })().finally(() => { this.#syncing.delete(group); return this.#again.has(group) && !this.#stopped ? this.sync(group) : undefined; });
     this.#syncing.set(group, p);
     return p;
+  }
+  /** While the allowance is mostly used, rings for a group are answered at most once each RING_GAP_MS. WHY: each costs two relay messages, and one ring per stored frame spent half this device's allowance during a first copy. */
+  readonly #cooling = new Map<string, boolean>();
+  private rung(group: string): void {
+    if (this.#cooling.has(group)) { this.#cooling.set(group, true); return; }
+    if (this.budget.used().messages < this.budget.maxMessages * 2 / 3) { void this.sync(group); return; }
+    this.#cooling.set(group, false);
+    this.later(() => { const again = this.#cooling.get(group); this.#cooling.delete(group); if (again && !this.#stopped) this.rung(group); }, RING_GAP_MS);
+    void this.sync(group);
   }
   private now(): number {
     return (this.#o.now ?? Date.now)();
