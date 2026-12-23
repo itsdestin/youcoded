@@ -48,6 +48,15 @@ export function clearSetupDownload(dir: string): void {
 import type { SetupDownloadStatus } from '../shared/first-run-types';
 export type { SetupDownloadStatus };
 
+/** "Done" is repeated for a few seconds: several bands poll, and the first read forgets the record. */
+export function createReadyNotice(forMs = 10_000) {
+  let last: { status: SetupDownloadStatus; at: number } | null = null;
+  return {
+    note(status: SetupDownloadStatus, now: number): void { last = { status, at: now }; },
+    read(now: number): SetupDownloadStatus | null { return last && now - last.at < forMs ? last.status : null; },
+  };
+}
+
 const pct = (received: number, total: number | null | undefined) =>
   total && total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
 
@@ -129,7 +138,7 @@ export function computeSetupDownloadStatus(input: {
     const minutesLeft = elapsed >= 5000 && rate > 0 && totalBytes > receivedBytes
       ? Math.max(1, Math.ceil((totalBytes - receivedBytes) / rate / 60000))
       : null;
-    return { ...base, state: 'downloading', percent: pct(receivedBytes, totalBytes), minutesLeft, downloadId: live.latest.downloadId };
+    return { ...base, state: 'downloading', percent: pct(receivedBytes, totalBytes), minutesLeft, downloadId: live.latest.downloadId, modelId: live.latest.modelId ?? row?.id };
   }
 
   if (row?.status === 'unfinished' || live) {

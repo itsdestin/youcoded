@@ -9,7 +9,7 @@ import { invalidateProviderTypeCache } from '../hooks/use-provider-type';
 
 import { LocalModelBrowser } from './LocalModelBrowser';
 
-export default function LocalModelsSection({ onProvidersChanged }: { onProvidersChanged?: () => void }) {
+export default function LocalModelsSection({ onProvidersChanged, onCheckAgain }: { onProvidersChanged?: () => void; onCheckAgain?: () => void }) {
   const supported = window.claude?.native?.supported === true;
   if (!supported) return null;
 
@@ -22,7 +22,7 @@ export default function LocalModelsSection({ onProvidersChanged }: { onProviders
 
         <LocalModelBrowser />
 
-        <OtherLocalApps onAdded={onProvidersChanged} />
+        <OtherLocalApps onAdded={onProvidersChanged} onCheckAgain={onCheckAgain} />
       </div>
     </section>
   );
@@ -33,7 +33,7 @@ const APP_NAME: Record<DetectedEndpoint['kind'], string> = {
   lmstudio: 'LM Studio',
 };
 
-function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
+function OtherLocalApps({ onAdded, onCheckAgain }: { onAdded?: () => void; onCheckAgain?: () => void }) {
   const [hits, setHits] = useState<DetectedEndpoint[] | null>(null);
   const [detecting, setDetecting] = useState(false);
   // A search that failed is not the same as one that found nothing.
@@ -88,7 +88,7 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
         <Button
           variant="secondary"
           size="sm"
-          onClick={() => void detect()}
+          onClick={() => { onCheckAgain?.(); void detect(); }}
           disabled={detecting}
           className="shrink-0"
         >

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import GuideBubble, { type GuideBubbleButton } from './GuideBubble';
 import GuideRing, { findGuideAnchor } from './GuideRing';
 import { useGuideAdvance } from './guide-events';
-import { useTourHeld } from './guide-hold';
+import { useTourHeld, useGuideAtTop } from './guide-hold';
 import { GUIDE_STOPS, type GuideAction, type GuideScreen, type GuideStop } from './guide-stops';
 import { ScreenMark } from '../../shoot-mode';
 import { takeTourStart } from './guide-state';
@@ -25,6 +25,7 @@ export default function GuideTour({ stops = GUIDE_STOPS, onOpenScreen, onExit, o
   const stop = stops[index];
   const narrow = useNarrowViewport();
   const held = useTourHeld();
+  const dockTop = useGuideAtTop();
   const last = index === stops.length - 1;
 
   // `escKey` re-registers Escape in the same update that opens the screen (see TourEscape).
@@ -82,7 +83,7 @@ export default function GuideTour({ stops = GUIDE_STOPS, onOpenScreen, onExit, o
     <>
       <TourEscape key={escKey} onSkip={onExit} />
       {stop.anchor && <GuideRing anchor={stop.anchor} />}
-      <GuideBubble eyebrow={`${index + 1} of ${stops.length}`} buttons={buttons} pose={stop.pose} label="Tour" atTop={narrow && stop.screen === 'welcome-form'} onClose={() => onExit(false, true)}>
+      <GuideBubble eyebrow={`${index + 1} of ${stops.length}`} buttons={buttons} pose={stop.pose} label="Tour" atTop={(narrow && stop.screen === 'welcome-form') || (dockTop && (stop.screen === 'welcome' || stop.screen === 'welcome-form'))} onClose={() => onExit(false, true)}>
         {(download === 'downloading' || download === 'finishing') && stop.textWhileDownloading ? stop.textWhileDownloading
           : download === 'stopped' && stop.textWhenDownloadStopped ? stop.textWhenDownloadStopped
           : !anchorPresent && stop.textWhenMissing ? stop.textWhenMissing : stop.text}

@@ -73,7 +73,7 @@ function stateWord(p: ProviderStatus): string {
 }
 
 // 'cloud' = API-key providers and remote custom endpoints; 'local' = endpoints on this computer.
-export default function ProvidersSection({ embedded, reloadKey }: { embedded: 'cloud' | 'local'; reloadKey?: number }) {
+export default function ProvidersSection({ embedded, reloadKey, recheck }: { embedded: 'cloud' | 'local'; reloadKey?: number; /** Counts presses of Check again. */ recheck?: number }) {
   const supported = window.claude?.native?.supported === true;
 
   const [rows, setRows] = useState<ProviderStatus[] | null>(null);
@@ -128,7 +128,7 @@ export default function ProvidersSection({ embedded, reloadKey }: { embedded: 'c
           )}
 
           {visibleRows.map((p) => (
-            <ProviderRow key={p.id} provider={p} onChanged={refresh}
+            <ProviderRow key={p.id} provider={p} onChanged={refresh} recheck={recheck}
               // Only a failed check carries over; a passing one repeats "Connected".
               initialNote={justAdded?.id === p.id && justAdded.result?.tone === 'bad' ? justAdded.result : null} />
           ))}
@@ -199,7 +199,8 @@ function ProviderCard({ title, status, actions, children, screen }: {
   );
 }
 
-function ProviderRow({ provider, onChanged, initialNote }: {
+function ProviderRow({ provider, onChanged, initialNote, recheck = 0 }: {
+  recheck?: number;
   provider: ProviderStatus;
   onChanged: () => Promise<void>;
   initialNote?: { tone: 'ok' | 'bad'; text: string } | null;
@@ -214,17 +215,19 @@ function ProviderRow({ provider, onChanged, initialNote }: {
   // A server with no key reads "ready" whether or not it is running, and nothing else records it: ask once.
   const unproven = provider.enabled && provider.type === 'openai-compatible' && !provider.hasKey;
   const [checking, setChecking] = useState(unproven);
+  // Check again asks a keyed app too: it may have been closed since.
+  const askAgain = recheck > 0 && provider.enabled && provider.type === 'openai-compatible';
   useEffect(() => {
-    if (!unproven) return;
+    if (!unproven && !askAgain) return;
     let live = true;
     setChecking(true);
     void safeProviders.test(provider.id).then((res) => {
       if (!live) return;
-      if (!res.ok) setNote({ tone: 'bad', text: res.message });
+      setNote(res.ok ? null : { tone: 'bad', text: res.message });
       setChecking(false);
     });
     return () => { live = false; };
-  }, [unproven, provider.id, provider.baseUrl]);
+  }, [unproven, askAgain, recheck, provider.id, provider.baseUrl]);
 
   const isLocal = provider.type === 'local-engine';
 
@@ -281,7 +284,7 @@ function ProviderRow({ provider, onChanged, initialNote }: {
   const shown = note ?? savedRefusal;
   const failed = shown?.tone === 'bad';
   // A failed check outranks the saved state.
-  const pending = unproven && checking;
+  const pending = checking && (unproven || askAgain);
   const models = provider.ready && !failed && !pending ? modelsWord(provider) : null;
   const status = failed && provider.enabled ? 'Not connected' : pending ? 'Checking…' : stateWord(provider);
   const title = provider.baseUrl && provider.type === 'openai-compatible'
