@@ -19,7 +19,7 @@ const phone: Caller = { owner: 'client:abc', remote: true };
 
 let root: string; let pagesDir: string; let userData: string;
 let gists: Map<string, { files: Record<string, string>; rev: number }>; let calls: string[]; let prs: string[];
-let opts: { authDead?: boolean; noToken?: boolean; offline?: boolean; merged?: boolean; liveContentId?: string };
+let opts: { authDead?: boolean; noToken?: boolean; offline?: boolean; merged?: boolean; liveContentId?: string; keepGists?: boolean; during?: () => Promise<void> };
 let dialogs: { opened: number; saved: number; savePath: string | null; openPath: string | null };
 let clock = 0; let pushed: unknown[][]; let svc: PageSharingService; let pageDirs: Map<string, string>;
 
@@ -40,7 +40,9 @@ function fakeClient() {
       }
       if (method === 'GET' && /\/pulls\/9$/.test(p)) return { status: 200, json: { merged: !!opts.merged, state: opts.merged ? 'closed' : 'open' } };
       const m = /^\/gists\/([0-9a-f]+)$/.exec(p); const g = m ? gists.get(m[1]) : undefined;
+      if (method === 'PATCH') await opts.during?.();
       if (method === 'PATCH') { if (!g) return { status: 404, json: {} }; for (const [k, f] of Object.entries<any>(body.files)) { if (f === null) delete g.files[k]; else g.files[k] = f.content; } g.rev++; return { status: 200, json: {} }; }
+      if (method === 'DELETE' && opts.keepGists) return { status: 500, json: {} };
       if (method === 'DELETE') { if (!g) return { status: 404, json: {} }; gists.delete(m![1]); return { status: 204, json: null }; }
       if (method === 'GET' && g) {
         const files: Record<string, any> = {};
@@ -340,6 +342,42 @@ describe('publish: everyone, in the marketplace', () => {
     await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'everyone', includeEntries: false });
     expect(gists.size).toBe(1); // submitted, not live: the old link still works
     expect((await readRecord(dir))?.share?.link).toBeTruthy();
+  });
+});
+
+describe('publish: sharing again while the marketplace has not taken it yet', () => {
+  const everyone = async () => svc.publish(win1, { prepId: (await prepare()).prepId, who: 'everyone', includeEntries: false }) as Promise<any>;
+  it('once the pull request is merged it reads as live and the old private link ends', async () => {
+    const dir = await makePage('budget');
+    await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'private', includeEntries: false });
+    const bytes: any = await svc.packageBytes(win1, (await prepare()).prepId);
+    await everyone();
+    opts.merged = true; opts.liveContentId = parsePackage(Buffer.from(bytes.base64, 'base64')).contentId;
+    expect(await everyone()).toMatchObject({ ok: true, status: 'live', listingUrl: expect.stringContaining('/pages/budget-') });
+    expect(prs).toHaveLength(1);
+    expect(gists.size).toBe(0);
+    expect((await readRecord(dir))?.share).toMatchObject({ mode: 'public', listing: { url: expect.stringContaining('/pages/budget-') } });
+    expect((await readRecord(dir))?.share?.link).toBeUndefined();
+  });
+  it('a private link whose gist could not be removed stays in the record', async () => {
+    const dir = await makePage('budget');
+    await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'private', includeEntries: false });
+    const bytes: any = await svc.packageBytes(win1, (await prepare()).prepId);
+    opts.merged = true; opts.liveContentId = parsePackage(Buffer.from(bytes.base64, 'base64')).contentId;
+    opts.keepGists = true;
+    expect(await everyone()).toMatchObject({ ok: true, status: 'live' });
+    expect((await readRecord(dir))?.share?.link).toBeTruthy();
+  });
+});
+
+describe('publish: the record may change while GitHub is answering', () => {
+  it('keeps what was written in the meantime', async () => {
+    const dir = await makePage('budget');
+    await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'private', includeEntries: false });
+    await fs.writeFile(path.join(dir, 'page.html'), '<h1>Budget v2</h1>');
+    opts.during = async () => { const r = (await readRecord(dir))!; await writeRecord(dir, { ...r, notes: 'declined' }); };
+    await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'private', includeEntries: false });
+    expect(await readRecord(dir)).toMatchObject({ notes: 'declined', share: { version: 2 } });
   });
 });
 
