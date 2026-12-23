@@ -239,7 +239,7 @@ export class ClaudeQueueRuntime {
    // Which transcript line each recent send became, so every screen can show what the person typed instead of the
    // text the queue gave Claude Code, and confirm the sender's instant bubble by identity rather than by wording.
    // WHY (run 19: the last gap of the lost late message): an item handed to Claude is hidden from `queue` above until its transcript line arrives, so the move could see an empty queue in that gap; these two numbers count every item still unconfirmed.
-   pending: { waiting: r.items.filter(i => i.status === 'waiting').length, delivered: r.items.filter(i => i.status !== 'waiting').length },
+   pending: { waiting: r.items.filter(i => i.status === 'waiting' && !held(i)).length, delivered: r.items.filter(i => i.status !== 'waiting').length },
    bound: r.tombstones.filter(t => t.reason === 'confirmed' && t.transcriptUuid).slice(-BOUND_SENDS).map(t => ({ sendId: t.sendId, uuid: t.transcriptUuid! })), sending });
   const pending = this.republishTimers.get(id); if (pending) { clearTimeout(pending); this.republishTimers.delete(id); }
   if (nextReveal !== Infinity) {
