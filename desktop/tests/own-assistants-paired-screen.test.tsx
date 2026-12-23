@@ -5,7 +5,7 @@ import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 vi.mock('../src/renderer/hooks/useOpenFilepath', () => ({ useOpenFilepath: () => vi.fn() }));
-vi.mock('../src/renderer/components/PermissionsSection', () => ({ default: () => null }));
+vi.mock('../src/renderer/components/PermissionsSection', () => ({ default: () => null, ALWAYS_ASKS: [] }));
 vi.mock('../src/renderer/components/assistant-settings/SkipPermissionsSection', () => ({ default: () => null }));
 vi.mock('../src/renderer/components/assistant-settings/SessionMessagesSection', () => ({ default: () => null }));
 
