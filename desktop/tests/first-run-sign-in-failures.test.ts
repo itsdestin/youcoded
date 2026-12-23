@@ -245,3 +245,15 @@ it('a reopened setup says so, and keeps saying so after a relaunch', async () =>
   await flushFirstRunWrites();
   expect(new FirstRunManager().getState().reopened).toBe(true);
 });
+
+// The setup card's Download on a model already on disk answers with one 'done' and no 'downloading'.
+describe('a setup download that was already on disk', () => {
+  it('finishes setup', async () => {
+    const fr = await atSignIn();
+    await fr.handleSetupDownloadProgress(
+      { downloadId: 'd', repo: 'o/M-GGUF', quant: 'Q4_K_M', state: 'done', receivedBytes: 5, totalBytes: 5, currentPart: 1, parts: 1 },
+      { models: { curatedList: async () => [] }, engine: { installed: () => true, install: async () => {} } } as any,
+    );
+    expect(fr.getState().authMode).toBe('local');
+  });
+});

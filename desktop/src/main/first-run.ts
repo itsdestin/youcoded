@@ -691,7 +691,8 @@ export class FirstRunManager extends EventEmitter {
    *  reads the record written here). Only on the sign-in step, and only the first download. */
   async handleSetupDownloadProgress(p: DownloadProgress, deps: FirstRunNativeDeps): Promise<void> {
     // Bytes, not the start event: a download the server refuses must leave setup where it is.
-    if (this.setupDownloadClaimed || this.state.currentStep !== 'AUTHENTICATE' || p.state !== 'downloading' || p.receivedBytes <= 0) return;
+    // 'done' too: a model already on disk is never 'downloading'.
+    if (this.setupDownloadClaimed || this.state.currentStep !== 'AUTHENTICATE' || (p.state !== 'downloading' && p.state !== 'done') || p.receivedBytes <= 0) return;
     this.setupDownloadClaimed = true;
     this.noteSetupChoice('download');
     let label = p.repo.split('/').pop() ?? p.repo;

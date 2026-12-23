@@ -67,6 +67,37 @@ describe('a download the server refuses before any data', () => {
   });
 });
 
+describe('a model already on this computer', () => {
+  const row = { id: 'M-Q4_K_M', sizeBytes: 5e9, quant: 'Q4_K_M', quantDescription: null, parts: 1, status: 'complete', partsPresent: 1, totalSizeBytes: null, repo: 'o/M-GGUF' };
+  const option = (files: string[], variant?: string) => ({ quant: 'Q4_K_M', ...(variant ? { variant } : {}), description: '', files, totalSizeBytes: 5e9, sha256ByFile: {}, fit: { fit: 'fits', label: 'ok' } });
+  const open = (props: { setup?: boolean } = {}) => {
+    claude([row], {
+      curated: vi.fn().mockResolvedValue([{ id: 'm', label: 'Model M', hfRepo: 'o/M-GGUF', quantDefault: 'Q4_K_M', notes: '' }]),
+      quants: vi.fn().mockResolvedValue([option(['M-Q4_K_M.gguf']), option(['M-long-Q4_K_M.gguf'], 'long')]),
+    });
+    render(<LocalModelBrowser {...props} />);
+  };
+
+  it('says Installed on its card and version instead of offering Download', async () => {
+    open();
+    await waitFor(() => expect(screen.getByText('Model M')).toBeTruthy());
+    fireEvent.click(screen.getByText('Model M'));
+    // Card and its own version say Installed; the other version of the same quality is still offered.
+    await waitFor(() => expect(screen.getAllByText('Installed', { selector: 'span' }).length).toBeGreaterThanOrEqual(2));
+    expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(1);
+  });
+
+  // In first-run setup, pressing Download on a file that is already there is what finishes setup.
+  it('keeps Download during setup', async () => {
+    claude([row], {
+      curated: vi.fn().mockResolvedValue([{ id: 'm', label: 'Model M', hfRepo: 'o/M-GGUF', quantDefault: 'Q4_K_M', notes: '' }]),
+      quants: vi.fn().mockResolvedValue([option(['M-Q4_K_M.gguf'])]),
+    });
+    render(<LocalModelBrowser setup />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy());
+  });
+});
+
 describe('search and listing dead ends', () => {
   it('a failed search claims no cause and can be tried again', async () => {
     const search = vi.fn().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue([{ repo: 'o/Empty-GGUF', downloads: 3 }]);

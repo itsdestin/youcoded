@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DownloadFolderNotice, onModelFoldersChanged } from './ModelFoldersCard';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, InputGroup, ErrorState, SectionLabel } from './ui';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, InputGroup, ErrorState, SectionLabel, Pill } from './ui';
 import type { CuratedModel, DownloadProgress, InstalledLocalModel, HFSearchHit } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
 import { matchesQuery } from '../../shared/text-match';
@@ -17,8 +17,18 @@ const isRecommendedQuant = (quant: string) => RECOMMENDED_QUANTS.has(quant.toUpp
 
 const key = (repo: string, quant: string) => `${repo}::${quant}`;
 
-/** The Models card with its own data; first-run's "Choose a different model" renders it too. */
-export function LocalModelBrowser() {
+/** Is this version already on the computer? The model's id is its first file's name; main skips a file that is
+ *  there, so a Download button for it would visibly do nothing. */
+function onThisComputer(rows: InstalledLocalModel[] | null | undefined, repo: string, q: QuantWithFit): boolean {
+  const id = q.files[0]?.split('/').pop()?.replace(/\.gguf$/i, '');
+  return !!rows?.some((m) => m.status === 'complete' && m.repo === repo && m.id === id);
+}
+
+const InstalledMark = () => <Pill tone="ok" className="self-center">Installed</Pill>;
+
+/** The Models card with its own data; first-run's "Choose a different model" renders it too.
+ *  `setup` keeps Download on a model already here: pressing it is what finishes setup. */
+export function LocalModelBrowser({ setup = false }: { setup?: boolean }) {
   const supported = window.claude?.native?.supported === true;
 
   const [downloads, setDownloads] = useState<Record<string, DownloadProgress>>({});
@@ -73,6 +83,7 @@ export function LocalModelBrowser() {
 
   return (
     <ModelBrowser
+      setup={setup}
       curated={curated}
       installed={installed}
       downloads={downloads}
@@ -87,8 +98,9 @@ export function LocalModelBrowser() {
 
 
 function ModelBrowser({
-  curated, installed, downloads, quantOptsByKeyRef, onRefreshInstalled, loadError, onRetryLoad,
+  setup, curated, installed, downloads, quantOptsByKeyRef, onRefreshInstalled, loadError, onRetryLoad,
 }: {
+  setup: boolean;
   curated: CuratedModel[] | null;
   installed: InstalledLocalModel[] | null;
   downloads: Record<string, DownloadProgress>;
@@ -200,6 +212,7 @@ function ModelBrowser({
                   preferredQuant={m.quantDefault}
                   autoResolve            /* curated: resolve size/fit up front */
                   downloads={downloads}
+                  installed={setup ? null : installed}
                   quantOptsByKeyRef={quantOptsByKeyRef}
                   expanded={expandedRepo === m.hfRepo}
                   onToggle={() => toggle(m.hfRepo)}
@@ -224,6 +237,7 @@ function ModelBrowser({
                   sub={`${h.downloads.toLocaleString()} downloads`}
                   autoResolve={false}    /* HF: resolve only when expanded (caps fan-out) */
                   downloads={downloads}
+                  installed={setup ? null : installed}
                   quantOptsByKeyRef={quantOptsByKeyRef}
                   expanded={expandedRepo === h.repo}
                   onToggle={() => toggle(h.repo)}
@@ -241,8 +255,9 @@ function ModelBrowser({
 
 // One model repo, collapsed or expanded. Exported so a test can pin its structure.
 export function RepoCard({
-  repo, label, sub, preferredQuant, autoResolve, downloads, quantOptsByKeyRef, expanded, onToggle,
+  repo, label, sub, preferredQuant, autoResolve, downloads, installed, quantOptsByKeyRef, expanded, onToggle,
 }: {
+  installed?: InstalledLocalModel[] | null;
   repo: string;
   label: string;
   sub?: string;
@@ -332,11 +347,11 @@ export function RepoCard({
           </svg>
         </div>
         {/* Hidden while its failure shows: that notice carries Try again. */}
-        {chosen && !dl && !dlError && (
+        {chosen && !dl && !dlError && (onThisComputer(installed, repo, chosen) ? <InstalledMark /> : (
           <Button size="sm" onClick={() => void startDefault()} className="shrink-0">
             Download
           </Button>
-        )}
+        ))}
       </div>
       {gemmaGate.dialog}
       {dl && <DownloadProgressRow dl={dl} />}
@@ -358,7 +373,7 @@ export function RepoCard({
           {quants !== null && loadState !== 'loading' && (
             <div className="space-y-1.5">
               {visible.map((qq) => (
-                <QuantDownloadRow key={quantOptionKey(qq)} repo={repo} q={qq} downloads={downloads} />
+                <QuantDownloadRow key={quantOptionKey(qq)} repo={repo} q={qq} downloads={downloads} installed={installed} />
               ))}
               {!showAll && hiddenCount > 0 && (
                 <Button variant="secondary" size="sm" onClick={() => setShowAll(true)}>
@@ -373,7 +388,7 @@ export function RepoCard({
   );
 }
 
-function QuantDownloadRow({ repo, q, downloads }: { repo: string; q: QuantWithFit; downloads: Record<string, DownloadProgress> }) {
+function QuantDownloadRow({ repo, q, downloads, installed }: { repo: string; q: QuantWithFit; downloads: Record<string, DownloadProgress>; installed?: InstalledLocalModel[] | null }) {
   const dl = activeDownload(downloads, repo, q);
   // Same as the repo card: download() throws must reach the user.
   const [dlError, setDlError] = useState<string | null>(null);
@@ -397,11 +412,11 @@ function QuantDownloadRow({ repo, q, downloads }: { repo: string; q: QuantWithFi
           <p className="text-3xs text-fg-muted">{q.description}</p>
           <SizeAndFit q={q} />
         </div>
-        {!dl && !dlError && (
+        {!dl && !dlError && (onThisComputer(installed, repo, q) ? <InstalledMark /> : (
           <Button size="sm" onClick={() => void startDownload()} className="shrink-0">
             Download
           </Button>
-        )}
+        ))}
       </div>
       {gemmaGate.dialog}
       {dl && <DownloadProgressRow dl={dl} />}
