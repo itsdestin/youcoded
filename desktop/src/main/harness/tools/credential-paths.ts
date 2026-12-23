@@ -170,7 +170,7 @@ export function isPrivatePath(canonical: string, home: string): boolean {
 /** The app's own data folder (any `youcoded-<profile>` too): sign-ins, cookies and page storage under names no list can keep up with. */
 const APP_DATA_FOLDER = /^(?:\.config|library\/application support|appdata\/(?:roaming|local))\/youcoded[^/]*(?:\/|$)/;
 /** What a chat shows from inside it. */
-const APP_DATA_SHOWN = /^(?:\.config|library\/application support|appdata\/(?:roaming|local))\/youcoded[^/]*\/(?:no folder|image-cache|queue-files)(?:\/|$)/;
+const APP_DATA_SHOWN = /^(?:\.config|library\/application support|appdata\/(?:roaming|local))\/youcoded[^/]*\/(?:no folder|image-cache|queue-files|mesh\/side\/files\/[0-9a-f]{40}\/att)(?:\/|$)/;
 /** Where programs keep their own data; a browser's sign-in files count under any of them, listed browser or not. */
 const PROGRAM_DATA = /^(?:\.config|\.var\/app|snap|\.mozilla|library\/application support|appdata)\//;
 /** Password and private-message apps, by their folder there (`Signal`, `com.slack.Slack`); a project of the same name is unaffected. */

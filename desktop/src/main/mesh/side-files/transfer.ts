@@ -14,6 +14,7 @@ export type BundleFailure = 'offline' | 'no-answer' | 'cancelled' | 'cut' | 'ver
 export interface BundleAsk {
   client: FetchClient; /** this device's own folder for downloads */ dir: string; from: string; chat: string; want?: SideWant[];
   signal?: AbortSignal; onProgress?: (done: number, total: number) => void; freeBytes?: (near: string) => Promise<number>;
+  /** what must stay free; default DISK_MARGIN */ floor?: number;
 }
 /** The caller deletes `file` when it has unpacked it. */
 export async function fetchBundle(a: BundleAsk): Promise<{ ok: true; file: string } | { ok: false; reason: BundleFailure }> {
@@ -26,7 +27,7 @@ export async function fetchBundle(a: BundleAsk): Promise<{ ok: true; file: strin
   const sha = head.head.sha!.toString('hex'); const total = head.head.total!;
   const free = await (a.freeBytes ?? freeBytesNear)(a.dir).catch(() => Number.POSITIVE_INFINITY /* benign: free space cannot be read: a full disk still shows as a write error */);
   // twice the bundle: it sits here while its files are written
-  if (free < total * 2 + DISK_MARGIN) { a.client.release(a.from, head.id); return { ok: false, reason: 'no-room' }; }
+  if (free < total * 2 + (a.floor ?? DISK_MARGIN)) { a.client.release(a.from, head.id); return { ok: false, reason: 'no-room' }; }
   type State = { sha: string; chunk: number; have: number[] };
   let kept: State | null = await fsp.readFile(state, 'utf8').then((s) => JSON.parse(s) as State, () => null /* benign: nothing kept */).catch(() => null /* benign: unreadable: started again */);
   if (kept && (kept.sha !== sha || !(await fsp.stat(file).then(() => true, () => false /* benign: gone */)))) kept = null;

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SideFiles, type SideChat, type SideFilesOptions } from '../../src/main/mesh/side-files/sync';
-import { CC_CHAT, CC_ID, PROJECT, claudeChat, home, put, type Home } from './side-kit';
+import { CC_CHAT, CC_ID, PROJECT, claudeChat, home, put, type Home, stateOf } from './side-kit';
 import { A_HEX, B_HEX, lane } from './side-lane';
 import { tmp } from './helpers';
 
@@ -83,6 +83,6 @@ describe('writing beside a chat', () => {
     expect(await second).toMatchObject({ ok: true });
     expect(most).toBe(1);
     expect(fs.readFileSync(task(b), 'utf8')).toContain('done');
-    expect((await B.status(CC_CHAT)).state).toBe('here');
+    expect((await stateOf(B, CC_CHAT)).state).toBe('here');
   }, 60_000);
 });

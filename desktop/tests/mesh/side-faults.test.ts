@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SideFiles, type SideChat, type SideFilesOptions } from '../../src/main/mesh/side-files/sync';
 import { FetchClient } from '../../src/main/mesh/files/fetch';
-import { CC_CHAT, CC_ID, PROJECT, claudeChat, home, put, type Home } from './side-kit';
+import { CC_CHAT, CC_ID, PROJECT, claudeChat, home, put, type Home, stateOf } from './side-kit';
 import { A_HEX, B_HEX, lane } from './side-lane';
 import { tmp } from './helpers';
 
@@ -45,11 +45,11 @@ describe('faults found in review', () => {
     w.device(A_HEX, a); const B = w.device(B_HEX, b);
     w.chats[0].host = B_HEX; w.chats[0].before = [A_HEX]; w.l.off.add(A_HEX);
     await B.s.placeHere(CC_CHAT); await B.s.sweep();
-    expect(await B.s.status(CC_CHAT)).toMatchObject({ state: 'missing', from: A_HEX });
+    expect(await stateOf(B.s, CC_CHAT)).toMatchObject({ state: 'missing', from: A_HEX });
     w.l.off.delete(A_HEX);
     await B.s.sweep();
     expect(fs.readFileSync(res(b), 'utf8')).toBe('long result');
-    expect((await B.s.status(CC_CHAT)).state).toBe('here');
+    expect((await stateOf(B.s, CC_CHAT)).state).toBe('here');
   }, 60_000);
 
   it('with the old host off, another device that has them is asked', async () => {
@@ -62,7 +62,7 @@ describe('faults found in review', () => {
     await B.s.sweep();
     expect(fs.readFileSync(res(b), 'utf8')).toBe('long result');
     // still asked for from the old host when it is back: the other may have been behind
-    expect(await B.s.status(CC_CHAT)).toMatchObject({ state: 'missing', from: A_HEX });
+    expect(await stateOf(B.s, CC_CHAT)).toMatchObject({ state: 'missing', from: A_HEX });
   }, 60_000);
 
   it('a chat placed under a new session id gets every file under that id', async () => {
@@ -104,7 +104,7 @@ describe('faults found in review', () => {
     const w = world(); const a = home(); claudeChat(a);
     const A = w.device(A_HEX, a, { freeBytes: async () => 1024, copiesOnly: true });
     await A.s.sweep();
-    expect(await A.s.status(CC_CHAT)).toMatchObject({ diskLow: true });
+    expect(await stateOf(A.s, CC_CHAT)).toMatchObject({ diskLow: true });
     expect((fs.readdirSync(A.dir, { recursive: true }) as string[]).filter((n) => n.startsWith('files') && fs.statSync(path.join(A.dir, n)).isFile())).toEqual([]);
   }, 30_000);
 
@@ -116,16 +116,16 @@ describe('faults found in review', () => {
     w.chats.push({ chat: `claude-code:${ID2}`, host: A_HEX, stamp: '1', lastUsedMs: Date.now() - 1000 });
     const A = w.device(A_HEX, a); const B = w.device(B_HEX, b);
     await A.s.sweep();
-    expect((await A.s.status(CC_CHAT)).state).toBe('missing');
+    expect((await stateOf(A.s, CC_CHAT)).state).toBe('missing');
     expect(await B.s.fetchSideFiles(CC_CHAT, A_HEX)).toMatchObject({ ok: false, reason: 'incomplete' });
     expect(fs.readFileSync(res(b), 'utf8')).toBe('long result');
-    expect((await B.s.status(CC_CHAT)).state).toBe('missing');
+    expect((await stateOf(B.s, CC_CHAT)).state).toBe('missing');
     await B.s.sweep(); await B.s.opened(`claude-code:${ID2}`);
     expect(fs.readFileSync(path.join(b.projects, PROJECT, ID2, 'tool-results', 'two.txt'), 'utf8')).toBe('two');
     fs.chmodSync(bad, 0o644);
     await A.s.sweep(); await B.s.sweep(); await B.s.opened(CC_CHAT);
-    expect((await A.s.status(CC_CHAT)).state).toBe('here');
-    expect((await B.s.status(CC_CHAT)).state).toBe('here');
+    expect((await stateOf(A.s, CC_CHAT)).state).toBe('here');
+    expect((await stateOf(B.s, CC_CHAT)).state).toBe('here');
     expect(fs.existsSync(path.join(b.claude, 'tasks', CC_ID, '1.json'))).toBe(true);
   }, 90_000);
 
@@ -144,11 +144,22 @@ describe('faults found in review', () => {
     w.chats[0] = { chat: CC_CHAT, host: B_HEX, stamp: '2', lastUsedMs: Date.now(), before: [A_HEX, C_HEX] };
     w.l.off.add(C_HEX);
     await B.s.placeHere(CC_CHAT); await B.s.sweep();
-    expect(await B.s.status(CC_CHAT)).toMatchObject({ state: 'missing', from: C_HEX });   // A answering pays off only A
+    expect(await stateOf(B.s, CC_CHAT)).toMatchObject({ state: 'missing', from: C_HEX });   // A answering pays off only A
     w.l.off.delete(C_HEX);
     await B.s.sweep(); await B.s.placeHere(CC_CHAT);
     expect(fs.readFileSync(path.join(b.projects, PROJECT, CC_ID, 'tool-results', 'made-on-C.txt'), 'utf8')).toBe('newest work');
-    expect((await B.s.status(CC_CHAT)).state).toBe('here');
+    expect((await stateOf(B.s, CC_CHAT)).state).toBe('here');
+  }, 60_000);
+
+  it('a device removed from the set leaves nothing counted as missing', async () => {
+    const w = world(); const a = home(); claudeChat(a); const b = home(); const gone = new Set<string>();
+    w.device(A_HEX, a); const B = w.device(B_HEX, b, { isMember: (d: string) => !gone.has(d) });
+    fs.chmodSync(res(a), 0);
+    expect(await B.s.fetchSideFiles(CC_CHAT, A_HEX)).toMatchObject({ ok: false, reason: 'incomplete' });
+    expect((await stateOf(B.s, CC_CHAT)).state).toBe('missing');
+    gone.add(A_HEX);
+    expect((await stateOf(B.s, CC_CHAT)).state).toBe('here');
+    fs.chmodSync(res(a), 0o600);
   }, 60_000);
 
   it('a device removed from the set is no longer owed, and the chat is not said to be missing for ever', async () => {
@@ -157,9 +168,9 @@ describe('faults found in review', () => {
     w.chats[0] = { chat: CC_CHAT, host: B_HEX, stamp: '2', lastUsedMs: Date.now(), before: [A_HEX, C_HEX] };
     w.l.off.add(C_HEX);
     await B.s.placeHere(CC_CHAT); await B.s.sweep();
-    expect((await B.s.status(CC_CHAT)).state).toBe('missing');
+    expect((await stateOf(B.s, CC_CHAT)).state).toBe('missing');
     gone.add(C_HEX);
-    expect((await B.s.status(CC_CHAT)).state).toBe('here');
+    expect((await stateOf(B.s, CC_CHAT)).state).toBe('here');
   }, 60_000);
 
   it('to-do lists follow the chat to a new session id even where that id already has a to-do folder', async () => {
@@ -179,7 +190,7 @@ describe('faults found in review', () => {
     fs.rmSync(path.join(a.projects, PROJECT, CC_ID), { recursive: true });
     await A.s.placeHere(CC_CHAT);
     expect(fs.readFileSync(res(a), 'utf8')).toBe('long result');
-    expect(await A.s.status(CC_CHAT)).toMatchObject({ diskLow: false });
+    expect(await stateOf(A.s, CC_CHAT)).toMatchObject({ diskLow: false });
   }, 60_000);
 
   it('one file under two names: changed in place, replaced, or appended to by either side, nothing is lost', async () => {

@@ -489,12 +489,13 @@ export function registerIpcHandlers(
       } catch (cause) { modeUnread = true; log('ERROR', 'IPC', 'could not apply the permission mode the chat had; it starts the way this device starts any chat', { error: String(cause) }); /* benign: the safe direction */ }
       checkWindow();
     }
+    opts = { ...opts, readDirs: undefined };   // only this function names them: never what a screen sent
     // WHY after the permission mode is decided: that step reads `contextNote` as "this is a moved or chat-only start", which this note does not make it
     if (opts.resumeSessionId && sharesWithDevices(opts.provider)) {
       // a reminder that cannot be made never fails a start
       try {
         const attached = await activeMeshUi()?.attachedNote(meshKindOf(opts.provider), opts.resumeSessionId);
-        if (attached) opts = { ...opts, contextNote: [opts.contextNote, attached].filter(Boolean).join('\n\n') };
+        if (attached) opts = { ...opts, contextNote: [opts.contextNote, attached.note].filter(Boolean).join('\n\n'), ...(attached.dir ? { readDirs: [attached.dir] } : {}) };
       } catch (cause) { log('WARN', 'IPC', 'could not list the files attached on another device', { error: String(cause) }); }
       checkWindow();
     }
@@ -1198,7 +1199,10 @@ export function registerIpcHandlers(
 
   // Native transcript events ride the SAME channel as CC's — the reducer
   // consumes an identical event shape regardless of runtime.
-  setTravelledCopy(async (p) => (await activeMeshUi()?.attachmentCopy?.(p)) ?? null);
+  setTravelledCopy(async (p, sessionId) => {
+    const ui = activeMeshUi(); if (!ui?.attachmentCopy) return null;
+    return (await ui.attachmentCopy(p, { chats: [ui.chatKeyFor('native', sessionId)], lookAtPath: false }))?.copy ?? null;
+  });
   nativeHost.on('transcript-event', (event: TranscriptEvent) => {
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
     // WHY both lists: the chat names the file as attached, and the model's history is rebuilt from the shrunk copy when there is one

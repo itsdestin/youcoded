@@ -114,8 +114,8 @@ artifacts.rename#0 | artifacts:rename {} wait 30000 | = | = | reject unsupported
 artifacts.rename#1 | artifacts:rename {"projectRoot":"s0","artifactId":"s1","newName":"s2"} wait 30000 | = | = | reject unsupported
 artifacts.rename#2 | artifacts:rename {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true},"newName":3} wait 30000 | = | = | reject unsupported
 artifacts.resolvePath#0 | artifacts:resolve-path {} wait 30000 | = | = | reject unsupported
-artifacts.resolvePath#1 | artifacts:resolve-path {"projectRoot":"s0","path":"s1","sessionId":"s2"} wait 30000 | = | = | reject unsupported
-artifacts.resolvePath#2 | artifacts:resolve-path {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true},"sessionId":3} wait 30000 | = | = | reject unsupported
+artifacts.resolvePath#1 | artifacts:resolve-path {"projectRoot":"s0","path":"s1","sessionId":"s2","at":"s3"} wait 30000 | = | = | reject unsupported
+artifacts.resolvePath#2 | artifacts:resolve-path {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true},"sessionId":3,"at":true} wait 30000 | = | = | reject unsupported
 artifacts.save#0 | artifacts:save {} wait 30000 | = | = | reject unsupported
 artifacts.save#1 | artifacts:save {"projectRoot":"s0","projectId":"s1","projectName":"s2","artifactId":"s3"} wait 30000 | = | = | reject unsupported
 artifacts.save#2 | artifacts:save {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"projectId":{"raw":true},"projectName":3,"artifactId":true} wait 30000 | = | = | reject unsupported
@@ -1017,7 +1017,7 @@ settings.set#2 | settings:set {"field":{"sessionId":"s","id":"i","toEnd":true,"r
 settings.takeRepairNotice | settings:repair-notice "<undefined>" wait 30000 | = | = | null
 shell.openChangelog |  | reject window.open is not a function | reject window.open is not a function | reject window.open is not a function
 shell.openExternal |  | reject window.open is not a function | reject window.open is not a function | reject window.open is not a function
-shell.openPath |  | "" | "" | ""
+shell.openPath |  | "this screen can’t open it in another app" | "this screen can’t open it in another app" | "this screen can’t open it in another app"
 shell.pictureAction |  | {"ok":false,"reason":"not-on-this-device"} | {"ok":false,"reason":"not-on-this-device"} | {"ok":false,"reason":"not-on-this-device"}
 shell.showItemInFolder |  | "<undefined>" | "<undefined>" | "<undefined>"
 skills.getChips | skills:get-chips "<undefined>" wait 30000 | = | = | reject unsupported

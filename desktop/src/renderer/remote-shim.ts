@@ -1932,7 +1932,8 @@ export function installShim(): void {
       showItemInFolder: async () => {},
       // A phone cannot read the computer's clipboard or pick a save place.
       pictureAction: async () => ({ ok: false, reason: 'not-on-this-device' }),
-      openPath: async () => '',
+      // no screen over a socket can open a file in another app (capabilities.openInOs): say so, never report success
+      openPath: async () => 'this screen can’t open it in another app',
     },
     update: {
       ...shared.update,

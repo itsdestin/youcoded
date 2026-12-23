@@ -55,3 +55,10 @@ export function nativeChat(h: Home): void {
   put(h.sessions, `${PROJECT}/specialist-reports/child-1.report.md`, 'report');
   put(h.sessions, `${PROJECT}/stranger.jsonl`, header('stranger', cwd));
 }
+
+/** Whether this device still lacks some of a chat's side files, from what it noted. */
+export async function stateOf(s: { noted(chat: string): Promise<{ owes?: string[]; missing: { files: number }; unread?: number; from: string | null; diskLow?: boolean } | null> }, chat: string): Promise<{ state: 'here' | 'missing'; from: string | null; diskLow: boolean }> {
+  const n = await s.noted(chat);
+  const lacks = !!n && (!!n.owes?.length || n.missing.files > 0 || !!n.unread);
+  return { state: lacks ? 'missing' : 'here', from: lacks ? n.owes?.[0] ?? n.from : null, diskLow: !!n?.diskLow };
+}
