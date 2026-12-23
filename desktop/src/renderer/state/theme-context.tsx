@@ -592,6 +592,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     if (!claude?.theme?.onReload) return;
     const cleanup = claude.theme.onReload((slug: string) => {
       claude.theme.readFile(slug).then((raw: string) => {
+        // A phone answers a theme that is gone with a value rather than a rejection.
+        if (typeof raw !== 'string') throw new Error('theme not readable');
         try {
           const theme = validateTheme(JSON.parse(raw));
           const source = (theme as any).source === 'community' ? 'community' as const : 'user' as const;

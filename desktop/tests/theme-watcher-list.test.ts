@@ -24,3 +24,22 @@ it('lists good themes even when one entry is a dangling symlink', async () => {
   expect(fs.readFileSync(path.join(themes, 'flat.json'), 'utf8')).toBe('{}');
   fs.rmSync(home.dir, { recursive: true, force: true });
 });
+
+it('tells phones about a theme only once its folder is gone', async () => {
+  home.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'theme-gone-'));
+  const themes = path.join(home.dir, '.claude', 'wecoded-themes');
+  fs.mkdirSync(path.join(themes, 'here'), { recursive: true });
+  fs.writeFileSync(path.join(themes, 'here', 'manifest.json'), '{}');
+  vi.resetModules();
+  const changed: Array<(slug: string) => void> = [];
+  vi.doMock('../src/main/theme-watcher', async (orig) => ({ ...(await orig() as object), startThemeWatcher: (cb: (slug: string) => void) => { changed.push(cb); return () => {}; } }));
+  const { watchThemes } = await import('../src/main/ipc/appearance');
+  const removed = vi.fn();
+  watchThemes(removed);
+  changed[0]('here');
+  changed[0]('gone');
+  await vi.waitFor(() => expect(removed).toHaveBeenCalledWith('gone'));
+  expect(removed).toHaveBeenCalledTimes(1);
+  vi.doUnmock('../src/main/theme-watcher');
+  fs.rmSync(home.dir, { recursive: true, force: true });
+});

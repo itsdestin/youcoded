@@ -108,3 +108,15 @@ it('a hot reload gives the theme\'s pictures a new address, which a later full r
   await act(async () => { await view.result.current.reloadUserThemes(); });
   expect(url()).toBe('theme-asset://pic/assets/wall.png?v=1');
 });
+
+// A phone's readFile answers a theme that is gone with null or {ok:false}; it does not reject like the desktop's.
+it('a removed theme leaves a phone\'s list too', async () => {
+  installed = ['mine', 'other'];
+  storage.set('youcoded-theme', 'mine');
+  const desktopRead = (window as any).claude.theme.readFile;
+  (window as any).claude.theme.readFile = async (slug: string) => (installed.includes(slug) ? desktopRead(slug) : { ok: false, error: 'Theme not found' });
+  const view = await mount();
+  installed = ['mine'];
+  await pushReload('other');
+  expect(view.result.current.allThemes.some((t) => t.slug === 'other')).toBe(false);
+});

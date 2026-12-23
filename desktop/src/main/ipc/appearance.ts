@@ -49,8 +49,12 @@ function offerStars(slugs: string[]): Promise<void> {
 }
 
 /** The theme folder watcher. A theme built while the app runs arrives here, not through theme:list. */
-export function watchThemes(): () => void {
-  return startThemeWatcher((slug) => void offerStars([slug]));
+export function watchThemes(onRemoved?: (slug: string) => void): () => void {
+  return startThemeWatcher((slug) => {
+    // benign: no manifest is what "removed" means here
+    void fs.promises.access(userThemeManifest(slug)).catch(() => onRemoved?.(slug));
+    void offerStars([slug]);
+  });
 }
 
 const appearancePrefPath = () => path.join(os.homedir(), '.claude', 'youcoded-appearance.json');
