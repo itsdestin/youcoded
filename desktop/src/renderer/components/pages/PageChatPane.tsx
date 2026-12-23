@@ -14,6 +14,10 @@ import { CompactSurfaceContext, type CompactSurface } from '../../state/compact-
 import type { PageAssistantChat, PageSummary, PageVersion } from '../../../shared/pages-types';
 import { workbenchPageVersionsOpen } from '../../workbench-mode';
 import { useEscClose } from '../../hooks/use-esc-close';
+import { useSideChat } from '../../hooks/use-side-chat';
+import { showRoutineToast } from '../../state/floating-notices';
+import { openTerminalView } from '../../utils/open-terminal-view';
+import type { SessionInfo } from '../../../shared/types';
 import type { PageAssistantStatus } from './use-page-assistant';
 import { pagesBridge } from './pages-bridge';
 
@@ -28,6 +32,8 @@ interface PageChatPaneProps {
   page: PageSummary;
   /** The chat shown; null while it is starting or could not start. */
   sessionId: string | null;
+  /** What that chat runs on and where. Absent = not known yet, and nothing is sent until it is. */
+  chat?: Partial<Pick<SessionInfo, 'provider' | 'cwd' | 'model' | 'providerType'>>;
   /** The conversation's own name, as the session list shows it (Destin, layout deck: "a real session name"). */
   sessionName: string;
   status: PageAssistantStatus;
@@ -57,7 +63,7 @@ interface PageChatPaneProps {
 
 type Popover = 'chats' | 'versions' | null;
 
-export function PageChatPane({ page, sessionId, sessionName, status, error, chats, onListChats, onOpenChat, onNewChat, onRetry, onHide, beforePutBack, afterPutBack, permission, tray, notice, className = '', style }: PageChatPaneProps) {
+export function PageChatPane({ page, sessionId, chat, sessionName, status, error, chats, onListChats, onOpenChat, onNewChat, onRetry, onHide, beforePutBack, afterPutBack, permission, tray, notice, className = '', style }: PageChatPaneProps) {
   const paneRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [popover, setPopover] = useState<Popover>(() => (workbenchPageVersionsOpen() ? 'versions' : null));
@@ -79,6 +85,8 @@ export function PageChatPane({ page, sessionId, sessionName, status, error, chat
     update();
     return () => observer.disconnect();
   }, [sessionId]);
+
+  const { inputBarRef, getSessionState, onSendBlocked, queueActions } = useSideChat(sessionId, chat?.provider, openTerminalView);
 
   const starting = status === 'starting' || (status === 'idle' && !sessionId);
 
@@ -127,10 +135,12 @@ export function PageChatPane({ page, sessionId, sessionName, status, error, chat
         )}
         {sessionId && status === 'ready' ? (
           <>
-            <ChatView sessionId={sessionId} visible sessionActive compact />
+            <ChatView sessionId={sessionId} visible sessionActive compact cwd={chat?.cwd} provider={chat?.provider} model={chat?.model}
+              providerType={chat?.providerType} onCancelQueued={queueActions.cancel} onEditQueued={queueActions.edit} onSendQueuedNow={queueActions.sendNow} />
             <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float page-chat-bottom">
               <div className="flex flex-col gap-1.5 pb-1.5 empty:hidden">{notice}</div>
-              <InputBar sessionId={sessionId} compact />
+              <InputBar ref={inputBarRef} sessionId={sessionId} compact folder={chat?.cwd} provider={chat?.provider} sendBlocked={!chat}
+                onToast={showRoutineToast} getSessionState={getSessionState} onSendBlocked={onSendBlocked} />
             </div>
             {/* WHY: sharing design B draws its cards in the chat, above the message box; null in the real app. */}
             {tray && <div className="absolute inset-x-2 z-30 flex flex-col justify-end empty:hidden" style={{ bottom: 'calc(var(--bottom-chrome-height, 80px) + 8px)', top: HEADER_PX + 8 }}>{tray}</div>}
