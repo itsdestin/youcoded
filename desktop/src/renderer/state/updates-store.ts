@@ -33,7 +33,8 @@ function start(): void {
   if (started) return;
   started = true;
   void refreshUpdates(true);
-  setInterval(() => { void refreshUpdates(); }, HOUR);
+  // Not while hidden: coming back to the window asks anyway.
+  setInterval(() => { if (!document.hidden) void refreshUpdates(); }, HOUR);
   window.addEventListener('focus', () => { void refreshUpdates(); });
 }
 

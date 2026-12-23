@@ -41,6 +41,9 @@ let logFn: (m: string) => void = console.log;
 let hubSocket: ReturnType<typeof createSyncHubSocket> | null = null;
 let hubStatus: 'off' | 'connecting' | 'connected' | 'disconnected' = 'off';
 
+// Space between the reconnect catch-up syncs (see engine.syncStaggered): short, because the person may be waiting on them.
+const CATCH_UP_GAP_MS = 1000;
+
 // Durable per-MACHINE id; the hub keys sync recency on it. Null with no built app.
 let machineId: string | null = null;
 
@@ -357,7 +360,7 @@ async function startEngine(log: (m: string) => void): Promise<void> {
         console.log('[lease] hub connected');
         broadcast({ type: 'hub-status', spaceId: 'hub', status: 'connected' });
         // Pull anything missed while offline.
-        if (engine && roots) void activeSpaces().then((list) => { if (engine) for (const s of list) void engine.syncSpace(s); }).catch(() => {});
+        if (engine && roots) void activeSpaces().then((list) => { engine?.syncStaggered(list, CATCH_UP_GAP_MS); }).catch(() => {});
         void runDiscovery(); // retry any project a prior materialize missed; apply stop tombstones
       } else if (ev.type === 'disconnected') {
         hubStatus = 'disconnected';

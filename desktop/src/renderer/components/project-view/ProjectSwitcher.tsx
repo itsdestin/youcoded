@@ -21,6 +21,8 @@ interface ProjectSwitcherProps {
   onDeleteProject?: (project: CentralIndexProject) => void;
   // null → syncSpaces unavailable (Android, older remote host): no sync pills.
   syncStatus?: SyncStatusData | null;
+  // Counts are still being read: show none rather than a tracked-file number that then jumps.
+  counting?: boolean;
 }
 
 // Shared glyphs — see ./icons.tsx.
@@ -38,6 +40,7 @@ export function ProjectSwitcher({
   onAddProject,
   onDeleteProject,
   syncStatus,
+  counting,
 }: ProjectSwitcherProps) {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -202,7 +205,7 @@ export function ProjectSwitcher({
                   {/* Counts and pill share a centre line (checked by `shoot --check`). */}
                   <span className="shrink-0 flex items-center gap-2" data-centres-agree="project-row-status">
                     {/* Counts: hidden below 640px and for a missing folder. */}
-                    {!p.missing && (
+                    {!p.missing && !counting && (
                       <span data-counts="" className="hidden sm:inline text-2xs leading-none text-fg-muted shrink-0 whitespace-nowrap">
                         <b className="font-semibold text-fg-2">{filesLabel}</b> file{files === 1 ? '' : 's'}
                         {typeof chats === 'number' && (

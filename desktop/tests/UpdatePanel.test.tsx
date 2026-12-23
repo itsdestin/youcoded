@@ -584,6 +584,19 @@ describe('UpdatePanel — what it promises and how a failed Restart is worded', 
     expect(screen.queryByText(INSTALLS)).not.toBeInTheDocument();
   });
 
+  it('a Restart that cannot check the release says that, with no bug report, and Try again restarts', async () => {
+    const restartToUpdate = vi.fn().mockRejectedValue(new Error("Error invoking remote method 'update:restart-to-update': Error: unconfirmed: could not confirm this release is still current"));
+    mountApi({ supported: true, enabled: true }, { restartToUpdate });
+    render(<UpdatePanel open onClose={() => {}} updateStatus={READY} />);
+    fireEvent.click(await screen.findByRole('button', { name: /restart to update/i }));
+    // No cause asserted: the release's file can also answer with an error while the internet is fine.
+    expect(await screen.findByText("Couldn't check the update, so it wasn't installed. If you're offline, reconnect and try again.")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Report bug' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open in browser instead' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(restartToUpdate).toHaveBeenCalledTimes(2));
+  });
+
   it('a Restart that fails for no installer reason is not called an installer failure; it shows the general error with the real text', async () => {
     mountApi({ supported: true, enabled: true }, { restartToUpdate: vi.fn().mockRejectedValue(new Error("Error invoking remote method 'update:restart-to-update': Error: network-failed: could not confirm this release is still current")) });
     render(<UpdatePanel open onClose={() => {}} updateStatus={READY} />);

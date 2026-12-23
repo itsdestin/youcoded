@@ -30,7 +30,7 @@ import { holdHistoryUntilPage } from './state/session-fill';
 import { countTyping, movedOn, placeNow, wasStartedHere, type ScreenPlace } from './state/screen-place';
 import { sendWaitingOffScreen } from './state/waiting-send';
 import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow, usePhoneMenuOpen } from './components/header/phone-screen-menu';
-import { registerPhoneNav } from './components/header/phone-tabs';
+import { goPhone, registerPhoneNav } from './components/header/phone-tabs';
 import { usePhoneLayout } from './hooks/use-phone-layout';
 import { PhonePlaceFoot, usePhonePlaceSwipe } from './components/header/phone-place-nav';
 import WallpaperBackdrop from './components/WallpaperBackdrop';
@@ -47,6 +47,7 @@ import PendingHandoffView from './components/PendingHandoffView';
 import { PendingHandoff, type PendingTab } from './state/pending-handoff';
 import HeaderBar, { BareHeaderBar } from './components/HeaderBar';
 import InputBar, { type InputBarHandle } from './components/InputBar';
+import { LocalModelDownloadStrip } from './components/LocalModelDownloadStrip';
 import { addToStoredDraft, moveStoredDraft } from './components/composer-draft-recovery';
 import StatusBar from './components/StatusBar';
 import { type ModelAlias } from './components/StatusBar';
@@ -54,6 +55,7 @@ import { modelChipFor } from './components/model-chip';
 import { isClaudeCode, hasModelPickerPopup } from '../shared/session-capabilities';
 import { useChatViewHandlers } from './hooks/use-chatview-handlers';
 import { useOpenSessionFromHost } from './hooks/use-open-session-from-host';
+import { useSharedIntoApp } from './hooks/use-shared-into-app';
 import { useAppScreens } from './shoot-app-screens';
 import { ScreenMark, useScreenOpen } from './shoot-mode';
 import StartupNotices from './components/StartupNotices';
@@ -111,7 +113,7 @@ import { WelcomeAppIcon, ThemeMascot } from './components/Icons';
 import CommandDrawer from './components/CommandDrawer';
 import { TerminalScrollButtons } from './components/TerminalToolbar';
 import { InitializingCover } from './components/InitializingCover';
-import { composerDisabled, usePendingPromptActive, startedIds, announcedAsStarted } from './state/startup-dialog-store';
+import { composerDisabled, composerDisabledReason, usePendingPromptActive, startedIds, announcedAsStarted } from './state/startup-dialog-store';
 import MovedGate from './components/MovedGate';
 import { readBuddyStyle } from './components/BuddyStyleRow';
 import QuitSessionsPrompt from './components/QuitSessionsPrompt';
@@ -460,7 +462,7 @@ function AppInner() {
   const [isFirstRun, setIsFirstRun] = useState<boolean | null>(null); // null = loading
   // Finishing setup is the only thing that owes a tour (guide-state.ts). The runtime and model are read again: the new-chat
   // form mounted during setup still holds the default from before setup chose one.
-  const handleFirstRunComplete = useCallback(() => { armGuideForFreshInstall(); setWelcomeRuntime(defaultRuntime()); setWelcomeBinding(loadLastBinding()); setIsFirstRun(false); }, []);
+  const handleFirstRunComplete = useCallback((reopened?: boolean) => { if (!reopened) armGuideForFreshInstall(); setWelcomeRuntime(defaultRuntime()); setWelcomeBinding(loadLastBinding()); setIsFirstRun(false); }, []);
   const [tourOpen, setTourOpen] = useState(false);
   useEffect(() => { if (isFirstRun === false && isGuidePending()) setTourOpen(true); }, [isFirstRun]);
 
@@ -493,6 +495,9 @@ function AppInner() {
   // when this window regains focus — so a default saved in ANOTHER window shows here too
   // (see useSessionDefaults for why).
   const sessionDefaults = useSessionDefaults(settingsOpen);
+  // Live, not only at open: a phone's first-chat screen is this form and can open before the settings are read.
+  const { setSkipUnlocked: setWelcomeSkipUnlocked } = welcomeForm;
+  useEffect(() => { setWelcomeSkipUnlocked(sessionDefaults.skipPermissions === true); }, [sessionDefaults.skipPermissions, setWelcomeSkipUnlocked]);
 
   // The detector's startup safety net asks "still starting?" — the init gate's answer.
   const isStarting = useCallback((sid: string) => !registry.get().started.has(sid), [registry]);
@@ -1107,7 +1112,8 @@ function AppInner() {
       // reading one also asks for newer limits.
       const offlineOk = isAgy ? isAgyUsageCard(entry.name) : runsWithoutConnection(entry.name, () => getUsageSnapshot(sessionId) !== null);
       if (!hint && !offlineOk && listPressRefused()) return;
-      inputBarRef.current?.clear();
+      // WHY only a "/" search: there the box holds just the search. From the compass it holds the person's own message.
+      if (drawerSearchMode) inputBarRef.current?.clearSlashSearch();
 
       // Antigravity: the agent's own command, run by sending `/name args` as the prompt text (agy reads it). A command that takes arguments puts
       // `/name ` in the message box for the person to finish; one without runs now. Never interpreted by YouCoded.
@@ -1132,7 +1138,7 @@ function AppInner() {
         timestamp: Date.now(),
       });
     },
-    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, slashCallbacks, listPressRefused],
+    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, slashCallbacks, listPressRefused, drawerSearchMode],
   );
 
   const handleSelectSkill = useCallback(
@@ -1141,7 +1147,7 @@ function AppInner() {
       setDrawerOpen(false);
       setDrawerFilter(undefined);
       if (!runsWithoutConnection(skill.prompt, () => getUsageSnapshot(sessionId) !== null) && listPressRefused()) return;
-      inputBarRef.current?.clear();
+      if (drawerSearchMode) inputBarRef.current?.clearSlashSearch();
 
       // A skill whose prompt is a slash command goes through the dispatcher. Not gated on `handled`: a prompt naming another
       // skill carries its intent on the unhandled branch.
@@ -1165,7 +1171,7 @@ function AppInner() {
         timestamp: Date.now(),
       });
     },
-    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, slashCallbacks, listPressRefused],
+    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, slashCallbacks, listPressRefused, drawerSearchMode],
   );
 
   /** Adopt the create ANSWER ahead of queued announcements, respecting recovery/transfer selection. */
@@ -1367,7 +1373,8 @@ function AppInner() {
     // Use the explicitly chosen model; fall back to the current session's model.
     // realModelAlias guards against sending the literal 'unknown' sentinel to CC.
     // WHY no fallback for Antigravity: the open tab's model is a Claude alias or a native id; agy's model is its own id, and none means agy's default.
-    const m = provider === 'antigravity' ? sessionModel : sessionModel || realModelAlias(currentModel);
+    // Nor for a terminal: its `model` is the program it starts with.
+    const m = provider === 'antigravity' || provider === 'shell' ? sessionModel : sessionModel || realModelAlias(currentModel);
     // The projects tip's moment: the fifth session ever started (tips.ts).
     if (bumpCounter('sessions-started') === 5) triggerTip('projects');
     // A session started while the tour's form stop is up moves the tour on.
@@ -1384,7 +1391,7 @@ function AppInner() {
         cwd,
         // WHY the three named arms (was: native, else Claude): an Antigravity create must never take the Claude path. An absent provider is the
         // form's own default, which is Claude Code.
-        runtime: provider === 'native' ? 'native' : provider === 'antigravity' ? 'antigravity' : 'claude',
+        runtime: provider === 'native' ? 'native' : provider === 'antigravity' || provider === 'shell' ? provider : 'claude',
         model: m,
         skipPermissions: dangerous,
         binding,
@@ -1851,6 +1858,29 @@ function AppInner() {
     // edge — no manual touched reset needed here.
     setWelcomeFormOpen(true);
   }, [sessionDefaults, phoneFirstSession]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Android's Share menu: the item waits for the list and the connection, then goes in the open chat's message box.
+  // Whatever screen is up, leave it: the person has to see where the item went, or why it is waiting.
+  const leaveForShare = () => { goPhone('chat'); setResumeRequested(false); dispatchArtifact({ type: 'PAGES_VIEW_CLOSED' }); };
+  const sharedWaiting = useSharedIntoApp({
+    ready: isFirstRun === false && sessionListLoaded && !remoteCatchingUp && !phoneOpeningLastChat,
+    // WHY not a shell or taken-over chat: neither has a usable message box. currentSession: none is drawn before the chat is listed.
+    target: sessionId && currentSession && !isShellSession && !movedGate ? sessionId : null,
+    deliver: (sid, text, paths) => {
+      leaveForShare();
+      if (currentViewMode !== 'chat') handleToggleView('chat');
+      // WHY the fallback: an upload to a computer takes a while, and the box may have left the screen meanwhile.
+      if (inputBarRef.current) inputBarRef.current.addShared(sid, text, paths);
+      else addToStoredDraft(sid, { text, attachments: paths });
+    },
+    onNoChat: (line) => {
+      leaveForShare();
+      // A command-line or taken-over chat stays on screen, so the new-chat screen and its line are not there to say it.
+      if (sessionId && currentSession) announce(line, { durationMs: 6000 });
+      else if (!welcomeFormOpen) openWelcomeForm();
+    },
+  });
+  const sharedNote = sharedWaiting && <p className="welcome-hero text-sm text-fg-muted text-center select-none">{sharedWaiting}</p>;
+
   // Welcome back is asked once per launch, with no open chats, not while a phone catches up, and only in the leader window
   // (a remote screen never asks; a non-leader waits).
   const [welcomeBackIds, setWelcomeBackIds] = useState<string[] | null>(null);
@@ -2042,7 +2072,7 @@ function AppInner() {
   const sidePaneOpen = browserPaneOpen || gameState.panelOpen;
   const activeSidePane = browserPaneOpen && sessionId ? (
     <ErrorBoundary name="Browser">
-      <BrowserPanel sessionId={sessionId} />
+      <BrowserPanel sessionId={sessionId} canAsk={!isShellSession} />
     </ErrorBoundary>
   ) : activeGamePane;
 
@@ -2073,6 +2103,7 @@ function AppInner() {
           stacking contexts trap z-index. */}
       <div
         className="flex-1 flex flex-col overflow-hidden relative"
+        data-chat-drop // a file dropped anywhere here goes to the message box (InputBar)
         // WHY not on a phone: each phone page has a solid base, so the chat stays drawn behind and a swipe-away reveals it.
         hidden={!phoneLayout && (activeView === 'marketplace' || activeView === 'library')}
         // Under a screen with a transparent floating-chrome sheet, this column would show through, so globals.css hides it
@@ -2249,11 +2280,11 @@ function AppInner() {
                 {/* A shell chat draws none of the bottom chrome (message box, Stop, model chip and picker). The wrapper stays mounted because
                     useChromeMeasurements measures it. */}
                 {!isShellSession && (<>
-                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
+                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} covered={activeView === 'marketplace' || activeView === 'library' || artifactState.projectViewOpen || artifactState.pageViewOpen} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} onDrawerKey={drawerFilterStore.key} disabled={composerDisabled({ moved: !!movedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} disabledReason={composerDisabledReason({ moved: !!movedGate, started: sessionInitialized, promptWaiting: pendingPromptActive })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
                   // Name the blocker so "Send anyway" is an informed choice: it presses Esc into Claude Code first,
                   // which on a live permission or plan menu DECLINES it.
                   if (sessionId) showBlockedSend(sessionId, block, retry);
-                }} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as SessionProvider | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
+                }} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} folder={pastTab && sessionId === pastTab.tabId ? pastTab.chat.projectPath : currentSession?.cwd} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as SessionProvider | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
                 <StatusBar
                   statusData={statusBarData}
                   onOpenSync={handleOpenSync}
@@ -2369,8 +2400,10 @@ function AppInner() {
                 {phoneFirstSession && !startingSession && startFailed !== null && startFailedNotice}
                 <div className={phoneFirstSession ? (startingSession ? 'hidden' : 'contents') : 'layer-surface w-full p-3 flex flex-col gap-2'} data-guide-anchor={phoneFirstSession ? undefined : 'new-session-form'}>
                   <ScreenMark name="welcome/new-session" />
+                  {sharedNote}
                   <NewSessionFields
                     form={welcomeForm}
+                    includeTerminal
                     onManageProjects={() => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' })}
                     onManageModels={() => { setProvidersAutoOpen(true); setSettingsOpen(true); }}
                   />
@@ -2422,6 +2455,7 @@ function AppInner() {
               ) : (
                 /* Collapsed state: two side-by-side buttons */
                 <>
+                  {sharedNote}
                   {/* `panel-glass` and `text-base` are deliberate overrides: wallpaper themes re-tier the glass, and the text is larger than any
                       Button size. */}
                   <Button
@@ -2453,6 +2487,8 @@ function AppInner() {
                 </>
               )}
             </div>
+            {/* WHY here too: setup finishes on "Use a local model" before there is any chat, so without this nothing says why Start is grey. */}
+            {!remoteCatchingUp && !phoneFirstSession && <div className="w-full max-w-md empty:hidden"><LocalModelDownloadStrip sessionId={null} /></div>}
           </div>
           </>
         )}

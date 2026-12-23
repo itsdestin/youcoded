@@ -2,6 +2,7 @@ import { useEffect, useRef, useCallback, type MutableRefObject, type SetStateAct
 import { cycleTarget, useNativePermissionCycle, usePageChatPermission, type PermissionLatest } from './usePermissionCycles';
 import { type ModelAlias } from '../components/StatusBar';
 import { isTypingTarget } from '../utils/is-typing-target';
+import { usePopupOpen } from './use-esc-close';
 import { isClaudeCode } from '../../shared/session-capabilities';
 import { useChatStore } from '../state/chat-context';
 import { sendBlock } from '../state/pty-input-gate';
@@ -38,6 +39,9 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
     next.forEach((mode, id) => { if (before.get(id) !== mode) registry.dispatch({ type: 'nativeMode', id, mode }); });
   }, [registry]);
   const cycleNativePermission = useNativePermissionCycle({ latest, setNativePermissionModes, gateFullAuto, cycleNativeNow });
+
+  // With a popup open the key is the popup's (Shift+Tab moves focus back), not the hidden chat's.
+  const popupOpen = usePopupOpen();
 
   // Shift+Tab in chat view (terminal view sends it to the PTY itself).
   const cyclePermissionRef = useRef<(() => void) | null>(null);
@@ -81,8 +85,9 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      // Shift+Tab in a text editor is outdent.
-      if (isTypingTarget(e.target as Element)) return;
+      // Shift+Tab in a text editor is outdent; in a popup it moves back a control, and must not change the mode behind it.
+      // The read-aloud card floats beside the chat for as long as its download runs, so only focus inside it counts.
+      if (isTypingTarget(e.target as Element) || popupOpen({ coveringOnly: true }) || (e.target as Element).closest?.('[role="dialog"]')) return;
       if (e.shiftKey && e.key === 'Tab') {
         e.preventDefault();
         cyclePermissionRef.current?.();
@@ -90,7 +95,7 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
-  }, []);
+  }, [popupOpen]);
 
   const sessionsRef = useRef<any[]>([]);
   sessionsRef.current = registry.get().sessions;

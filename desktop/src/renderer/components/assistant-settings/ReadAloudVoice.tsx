@@ -79,6 +79,11 @@ export default function ReadAloudVoice() {
       .catch(() => { if (mounted.current) setDevice({ available: false, reason: 'This device has no voice the app can use.', voices: [] }); });
   };
   useEffect(load, []);
+  // A download this card did not start (or started before it was closed) still moves its bar.
+  useEffect(() => window.claude.tts?.onEvent?.((e) => {
+    if (e.type !== 'readiness') return;
+    setStatus((s) => (!s ? s : e.lang === 'en' ? { ...s, basic: e.state } : { ...s, basicLangs: { ...s.basicLangs, [e.lang]: e.state } as TtsStatus['basicLangs'] }));
+  }), []);
 
   // Still asking counts as unusable, so nothing saves against an unarrived list.
   const deviceUsable = !!device?.available;

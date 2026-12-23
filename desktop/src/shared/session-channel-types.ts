@@ -52,10 +52,13 @@ export interface SessionChannelTypes {
   'session-naming:set': { request: { value: unknown }; response: SessionWriteResult };
   'session-naming:title': { request: { sessionId: string; fallback: string }; response: { title: string; manual: boolean } };
   'session:peer-titles': { request: void; response: Record<string, string> };
+  'session:limit-resume': { request: { sessionId: string; action: import('./session-live-types').LimitResumeAction }; response: { ok: boolean } };
   'session:workflow-stop': { request: { sessionId: string; name?: string }; response: import('./workflow-stop-driver').WorkflowStopResult };
   'session-naming:rename': { request: { sessionId: string; title: string }; response: { ok: true; name: string } | { ok: false; error: string } };
   // Welcome back: the conversations open at the last shutdown (the computer's own screen).
   // Each row also says whether that session ran with Skip permissions on.
+  /** The installed programs a new terminal can start with. The computer's own windows only. */
+  'session:terminal-programs': { request: void; response: Array<{ id: string; name: string }> };
   'session:reopen-list': { request: void; response: ReopenEntry[] };
   'session:forget-reopen': { request: { ids: string[] }; response: { ok: boolean } };
 }
