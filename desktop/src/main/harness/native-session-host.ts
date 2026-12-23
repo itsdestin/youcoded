@@ -49,6 +49,7 @@ import { HOSTED_MAX_CONCURRENT_SPECIALISTS, SPECIALIST_SPAWN_BUDGET_PER_SESSION 
 import { DelegationLedger, type DelegationRecord } from './specialists/delegation-ledger';
 import { LinkedAgents } from '../acp/linked-agents';
 import { LinkedRuns } from '../acp/linked-run';
+import { LinkedOrphans, LINKED_GROUPS_DIR } from '../acp/linked-orphans';
 import { DelegatedModels, delegatedModelsView, type DelegatedTier } from './specialists/delegated-models';
 import type { NativeHome } from '../native-home';
 import { PermissionModeStore, PlanReturnMemory, parseSavedMode, type SavedPermissionMode } from './permission-mode-store';
@@ -283,6 +284,7 @@ export class NativeSessionHost extends EventEmitter {
   /** Outside agents (main/acp). Undefined without a NativeHome: nothing can be switched on. */
   readonly linkedAgents?: LinkedAgents;
   private readonly linkedRuns: LinkedRuns;
+  private readonly linkedOrphans?: LinkedOrphans;
 
   /** A local engine's ceiling comes from its real slot count. No live parent falls back to the conservative hosted
    *  number. */
@@ -474,7 +476,9 @@ export class NativeSessionHost extends EventEmitter {
     this.assistants = nativeHome ? new AssistantStore(nativeHome) : undefined;
     this.delegatedModels = nativeHome ? new DelegatedModels(nativeHome) : undefined;
     this.linkedAgents = nativeHome ? new LinkedAgents(nativeHome) : undefined;
+    this.linkedOrphans = nativeHome ? new LinkedOrphans(path.join(nativeHome.root, LINKED_GROUPS_DIR)) : undefined;
     this.linkedRuns = new LinkedRuns({
+      groups: this.linkedOrphans,
       ask: (req) => this.broker.ask(req),
       cancelAsks: (raisedBy) => this.broker.cancelSession(raisedBy),
       emit: (event) => this.emit('transcript-event', event),
@@ -886,6 +890,9 @@ export class NativeSessionHost extends EventEmitter {
       })(),
     };
   }
+
+  /** At launch: ends outside agents a crashed run of the app left behind. */
+  sweepLinkedOrphans(): Promise<number[]> { return this.linkedOrphans?.sweepStale() ?? Promise.resolve([]); }
 
   /** Ends the turn before its agent: ending only the agent hands the turn a result, and it asks the model again
    *  while the chat is closing. */

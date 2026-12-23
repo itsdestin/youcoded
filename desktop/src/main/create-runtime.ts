@@ -585,7 +585,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
 
   // Crash backstop for `agy` tool children, delayed so it never delays the first screen; signals only
   // groups whose leader is gone.
-  setTimeout(() => { void agy.sweepOrphans(); }, 5000).unref();
+  setTimeout(() => { void agy.sweepOrphans(); void nativeHost.sweepLinkedOrphans(); }, 5000).unref();
 
   // Desktop only (card #231: "dont bother with android"), so a phone's backend counts and reads nothing.
   const usage = hostOs() ? null : new UsageService({
