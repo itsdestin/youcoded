@@ -112,16 +112,20 @@ const QueuedMessagesStrip = React.forwardRef<HTMLDivElement, Props>(function Que
       className="queued-messages-strip absolute left-3 right-3 z-10 flex flex-col gap-1.5"
       aria-label="Queued messages"
     >
-      {queuedMessages.map((q) => (
+      {queuedMessages.map((q) => {
+        const hasNote = !!q.notice || q.status === 'uncertain';
+        return (
         <div
           key={q.queueId}
-          className="layer-surface flex items-center gap-2 rounded-xl px-3 py-2 shadow-lg"
+          // WHY wrap only with a note: in a narrow chat (beside a page) the sentence was squeezed one word
+          // wide; its buttons go under it instead.
+          className={`layer-surface flex items-center gap-2 rounded-xl px-3 py-2 shadow-lg${hasNote ? ' flex-wrap' : ''}`}
         >
           {/* Sentence case; 3xs is the readable floor. */}
           <div className="text-3xs text-fg-muted select-none shrink-0">
             {q.editing ? 'Editing' : q.status === 'uncertain' ? 'Unconfirmed' : q.status === 'delivering' ? 'Sending' : q.paused ? 'Paused' : 'Queued'}
           </div>
-          <div className="flex-1 min-w-0">
+          <div className={`flex-1 ${hasNote ? 'min-w-48' : 'min-w-0'}`}>
             {/* File chips sit inline after the words; a long message truncates so
                 they stay visible. On a phone the row may wrap (words keep 6rem). */}
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-1.5 gap-y-1" data-testid="queued-row-text">
@@ -139,14 +143,14 @@ const QueuedMessagesStrip = React.forwardRef<HTMLDivElement, Props>(function Que
               )}
             </div>
             {/* Say what is known and what Dismiss does, on this row only. */}
-            {(q.notice || q.status === 'uncertain') && (
+            {hasNote && (
               <div className="text-3xs text-fg-muted">
                 {q.status === 'uncertain' ? UNCONFIRMED_NOTE : q.notice}
               </div>
             )}
           </div>
           {q.status !== 'delivering' && (onEdit || onCancel || onSendNow) && (
-            <div className="flex items-center gap-0.5 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0 ml-auto">
               {/* The quick chips' edit button. */}
               {onEdit && q.status !== 'uncertain' && <EditPencilButton plain label="Edit queued message" onClick={() => onEdit(q.queueId, q.content)} />}
               {onCancel && q.status !== 'uncertain' && (
@@ -167,7 +171,8 @@ const QueuedMessagesStrip = React.forwardRef<HTMLDivElement, Props>(function Que
             </div>
           )}
         </div>
-      ))}
+        );
+      })}
     </div>
     </>
   );
