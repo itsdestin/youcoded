@@ -119,9 +119,9 @@ describe('claude engine', () => {
     const b = fakeClaude();
     const hb = engineWith(b)(runOf(job()));
     await started(b);
-    b.stderr("error: unknown option '--restricted'\n");
+    b.stderr("error: unknown option '--imaginary'\n");
     b.close(1);
-    await expect(hb.done).rejects.toThrow("unknown option '--restricted'");
+    await expect(hb.done).rejects.toThrow("unknown option '--imaginary'");
 
     const c = fakeClaude();
     const hc = engineWith(c)(runOf(job()));
@@ -259,5 +259,17 @@ describe('claude engine on Windows', () => {
     expect(windowsArgs(['--add-dir', 'C:\\a & b'])).toEqual(['"--add-dir"', '"C:\\a & b"']);
     expect(() => windowsArgs(['x" & echo "'])).toThrow();
     expect(windowsArgs(['C:\\'])).toEqual(['"C:\\\\"']);
+  });
+});
+
+describe('an older Claude Code', () => {
+  it('fails with a plain sentence about updating, and is never retried without --restricted', async () => {
+    const f = fakeClaude();
+    const handle = engineWith(f)(runOf(job()));
+    await started(f);
+    f.stderr("error: unknown option '--restricted'\n");
+    f.close(1);
+    await expect(handle.done).rejects.toThrow('Claude Code needs updating before it can run automations.');
+    expect(f.seen.args).toContain('--restricted');
   });
 });
