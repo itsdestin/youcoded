@@ -11,19 +11,23 @@
 //     own container"): each permission and each run is its own box.
 //   - No explanations of how it works on the screens (A-runs): that is the (i) on the page title.
 // Settings save as you change them (guide "Popups"); a new automation is kept apart until Create.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { AutomationDevice, AutomationLink, AutomationRun, AutomationStart, AutomationSummary } from '../../../shared/automation-types';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Chip, LoadingState, Menu, MenuItem, MenuNote, Pill, SectionLabel, SegmentedTabs, Select, SettingRow, Textarea, TextInput, Toggle, Tooltip, TypeableSelect } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
 import { ChipRow } from '../marketplace/FactChips';
 import { PageGlyph } from '../pages/page-icons';
+import { usePages } from '../pages/use-pages';
+import { LimitInput, TimeInput } from './CheckedInput';
 import { automationsBridge, publishAutomations } from './use-automations';
 import { OUTCOME, dollarWords, scheduleWords, tokenWords } from './automation-words';
 import { PermissionsField, type AddStep } from './AutomationPermissions';
 import { AdvancedSettings } from './AutomationAdvanced';
 
 export type DetailsTab = 'settings' | 'runs';
+
+const SERVICE_EVENTS = ['An email arrives in Gmail', 'A file appears in a folder', 'A page’s information changes', 'A bug report arrives'];
 
 /** The most runs in one day: a few usual numbers, or type your own (the Step guard's control). */
 const RUN_CAPS = [{ value: '', label: 'No limit' }, ...[5, 10, 20, 50, 100].map((n) => ({ value: String(n), label: `${n} runs` }))];
@@ -51,15 +55,22 @@ function choiceOf(model: string): ModelChoice | null {
   return alias ? { runtime: 'claude', alias } : null;
 }
 
-// What a job can be linked to (design stage: the workbench's pages and one project).
-const LINKABLE: { group: string; items: AutomationLink[] }[] = [
-  { group: 'Pages', items: [
-    { kind: 'page', id: 'page-money', name: 'Money', icon: 'money' },
-    { kind: 'page', id: 'page-recipes', name: 'Recipe notes', icon: 'notes' },
-    { kind: 'page', id: 'page-weekly-briefing', name: 'Weekly briefing', icon: 'notes' },
-  ] },
-  { group: 'Projects', items: [{ kind: 'project', id: 'proj-youcoded', name: 'youcoded-dev' }] },
-];
+/** What a job can be linked to: the person's own pages and projects. */
+function useLinkable(): { group: string; items: AutomationLink[] }[] {
+  const { pages } = usePages();
+  const [projects, setProjects] = useState<AutomationLink[]>([]);
+  useEffect(() => {
+    let live = true;
+    const list = (window as unknown as { claude?: { artifacts?: { listProjectsIndex?: () => Promise<{ ok?: boolean; projects?: { name: string; path: string }[] }> } } }).claude?.artifacts?.listProjectsIndex;
+    void list?.().then((r) => { if (live && r?.ok && r.projects) setProjects(r.projects.map((p) => ({ kind: 'project' as const, id: p.path, name: p.name }))); })
+      .catch(() => {}); // benign: the menu then offers pages only
+    return () => { live = false; };
+  }, []);
+  return [
+    { group: 'Pages', items: pages.filter((p) => p.home.kind !== 'builtin').map((p) => ({ kind: 'page' as const, id: p.id, name: p.name, icon: p.icon })) },
+    { group: 'Projects', items: projects },
+  ];
+}
 
 export function AutomationDetails({ job, isNew, tab, atEnd = false, openFirst = false, addStep = null, deleting = false, onTab, onClose, addMenuOpen, onAddMenu }: {
   job: AutomationSummary | null; isNew: boolean; tab: DetailsTab; atEnd?: boolean; openFirst?: boolean; onTab: (t: DetailsTab) => void; onClose: () => void;
@@ -68,13 +79,21 @@ export function AutomationDetails({ job, isNew, tab, atEnd = false, openFirst = 
   addStep?: AddStep; deleting?: boolean;
 }) {
   const [draft, setDraft] = useState<AutomationSummary | null>(job);
-  useEffect(() => { setDraft(job); }, [job]);
+  // WHY not while a save is in flight: the list that arrives then is from before the latest keystroke, and
+  // copying it in took letters back out from under the person typing.
+  const saving = useRef(0);
+  useEffect(() => { if (saving.current === 0 || job?.id !== draft?.id) setDraft(job); }, [job]); // eslint-disable-line react-hooks/exhaustive-deps -- draft is the thing being protected
   const change = (patch: Partial<AutomationSummary>) => {
     if (!draft) return;
     const next = { ...draft, ...patch };
     setDraft(next);
-    if (!isNew) { const b = automationsBridge(); if (b) void b.save(next).then(publishAutomations); }
+    if (isNew) return;
+    const b = automationsBridge();
+    if (!b) return;
+    saving.current++;
+    void b.save(next).then((jobs) => { saving.current--; publishAutomations(jobs); }, () => { saving.current--; });
   };
+  const runs = useRuns(isNew ? null : job);
   const create = async () => {
     const b = automationsBridge();
     if (b && draft) publishAutomations(await b.save({ ...draft, name: draft.name.trim() || 'New automation' }));
@@ -87,16 +106,16 @@ export function AutomationDetails({ job, isNew, tab, atEnd = false, openFirst = 
   };
   return (
     <Dialog screen="automations/details" open={job !== null} onClose={onClose} size="wide" title={isNew ? 'New automation' : 'Automation details'}
-      footer={isNew ? <Button variant="primary" className="w-full py-2.5" onClick={() => void create()}>Create</Button> : undefined}>
+      footer={isNew ? <Button variant="primary" className="w-full py-2.5" disabled={!draft?.instruction.trim()} onClick={() => void create()}>Create</Button> : undefined}>
       {draft && (
         <div className="flex flex-col gap-4" data-automation-details={draft.id}>
           <TopCard job={draft} isNew={isNew} onChange={change} />
           {!isNew && (
             // The Library's tab strip (round 2 B-details: "i still dont love … the settings/runs toggle").
             <SegmentedTabs variant="pill" value={tab} onChange={(t) => onTab(t as DetailsTab)}
-              tabs={[{ id: 'settings', label: 'Settings' }, { id: 'runs', label: <>Runs <span className="text-fg-muted text-2xs">{draft.lastRun ? 6 : 0}</span></> }]} />
+              tabs={[{ id: 'settings', label: 'Settings' }, { id: 'runs', label: <>Runs {runs && <span className="text-fg-muted text-2xs">{runs.length}</span>}</> }]} />
           )}
-          {tab === 'runs' && !isNew ? <Runs job={draft} /> : (
+          {tab === 'runs' && !isNew ? <Runs runs={runs} /> : (
             <div className="grid gap-4 grid-cols-1 md:grid-cols-2 items-start">
               <div className="flex flex-col gap-4">
                 <Group label="Instruction">
@@ -173,6 +192,7 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
     const b = automationsBridge();
     if (b) publishAutomations(await b.runNow(job.id));
   };
+  const blocked = whyNotNow(job);
   return (
     <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-3`}>
       <div className="flex items-start gap-3">
@@ -212,16 +232,27 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
           "Finish on your computer" button (page-connections.tsx) — the one control where Run now would be says why it
           can't. One rule for every start: the popup's Run now counts toward the limit like a page's button does, and
           the number to raise is in Runs per day, in this same popup. */}
-      {!isNew && (job.maxRunsPerDay != null && (job.runsToday ?? 0) >= job.maxRunsPerDay ? (
+      {!isNew && (blocked ? (
         <Button variant="secondary" disabled className="w-full h-auto" data-run-limit-reached>
           <span className="flex flex-col items-center gap-0.5 py-1 whitespace-normal text-center">
-            <span>Daily limit reached</span>
-            <span className="text-2xs opacity-80">{job.runsToday} of {job.maxRunsPerDay} runs today. It can run again tomorrow.</span>
+            <span>{blocked[0]}</span>
+            <span className="text-2xs opacity-80">{blocked[1]}</span>
           </span>
         </Button>
       ) : <Button variant="secondary" className="w-full" onClick={() => void runNow()}>Run now</Button>)}
     </div>
   );
+}
+
+/** Why Run now would do nothing right now, as the greyed button's two lines; null = it can run.
+ *  The same three rules the runner applies (automation-runner.ts start): a press that does nothing at all
+ *  looked like a broken button. */
+function whyNotNow(job: AutomationSummary): [string, string] | null {
+  if (job.maxRunsPerDay != null && (job.runsToday ?? 0) >= job.maxRunsPerDay) return ['Daily limit reached', `${job.runsToday} of ${job.maxRunsPerDay} runs today. It can run again tomorrow.`];
+  if (!job.subscription && job.limit != null && job.usage.dollars >= job.limit) return ['Monthly limit reached', `${dollarWords(job.usage.dollars)} of ${dollarWords(job.limit)} used.`];
+  const going = job.waiting ? true : job.lastRun?.outcome === 'running';
+  if (going && job.overlap === 'skip-new') return [job.waiting ? 'Run now' : 'Running', 'Its last run is still going.'];
+  return null;
 }
 
 function Group({ label, children }: { label: string; children: React.ReactNode }) {
@@ -269,13 +300,16 @@ function StartField({ start, onChange }: { start: AutomationStart; onChange: (s:
           <Select className="w-32" value={start.day ?? 'Monday'} onChange={(day) => onChange({ ...start, day })}
             options={['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((d) => ({ value: d, label: d }))} />
         )}
-        {start.every !== 'hour' && <TextInput className="w-24" value={start.at ?? ''} onChange={(e) => onChange({ ...start, at: e.target.value })} aria-label="Time" />}
+        {start.every !== 'hour' && <TimeInput className="w-24" at={start.at ?? ''} onTime={(at) => onChange({ ...start, at })} label="Time" />}
       </div>
     )}
-    {start.kind === 'event' && (
+    {start.kind === 'event' && (<>
+      {/* A page's own event (its name is the page's choice) stays in the list, or the box read empty. */}
       <Select value={start.event} onChange={(event) => onChange({ kind: 'event', event })}
-        options={['An email arrives in Gmail', 'A file appears in a folder', 'A page’s information changes', 'A bug report arrives'].map((v) => ({ value: v, label: v }))} />
-    )}
+        options={[...new Set([...SERVICE_EVENTS, start.event])].map((v) => ({ value: v, label: v }))} />
+      {/* WHY said: these wait for the service connections (step 5); nothing raises them, and silence read as broken. */}
+      {SERVICE_EVENTS.includes(start.event) && <Callout tone="warning" compact>Not available yet: it only runs when you press Run now.</Callout>}
+    </>)}
     {start.kind === 'button' && (
       <Field label="Button text"><TextInput value={start.label} onChange={(e) => onChange({ kind: 'button', label: e.target.value })} aria-label="Button text" /></Field>
     )}
@@ -285,7 +319,7 @@ function StartField({ start, onChange }: { start: AutomationStart; onChange: (s:
 /** One box per link (one container per thing), each with Remove; Add a link lists pages and projects. */
 function LinksField({ links, onChange }: { links: AutomationLink[]; onChange: (l: AutomationLink[]) => void }) {
   const [open, setOpen] = useState(false);
-  const free = LINKABLE.map((g) => ({ ...g, items: g.items.filter((i) => !links.some((l) => l.id === i.id)) })).filter((g) => g.items.length > 0);
+  const free = useLinkable().map((g) => ({ ...g, items: g.items.filter((i) => !links.some((l) => l.id === i.id)) })).filter((g) => g.items.length > 0);
   return (<>
     {links.length === 0 && <div className="text-xs text-fg-muted">Not linked</div>}
     {links.map((l) => (
@@ -343,18 +377,27 @@ function SpendField({ job, onLimit }: { job: AutomationSummary; onLimit: (n: num
   return (
     <SettingRow variant="item" title="Monthly limit" description={`${dollarWords(job.usage.dollars)} used`}
       control={<div className="flex items-center gap-1"><span className="text-xs text-fg-2">$</span>
-        <TextInput className="w-16" inputMode="decimal" value={String(limit)} onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onLimit(n); }} aria-label="Monthly limit in dollars" /></div>} />
+        <LimitInput className="w-16" limit={limit} onLimit={onLimit} /></div>} />
   );
 }
 
-function Runs({ job }: { job: AutomationSummary }) {
-  const [runs, setRuns] = useState<AutomationRun[] | null>(null);
+/** The open automation's runs, read again whenever its latest run changes (the popup stays open while runs
+ *  start, wait and end). null = not read yet, or nothing to read for. */
+function useRuns(job: AutomationSummary | null): AutomationRun[] | null {
+  const [read, setRead] = useState<{ id: string; runs: AutomationRun[] } | null>(null);
+  const id = job?.id;
+  const stamp = job && [job.lastRun?.id, job.lastRun?.outcome, job.lastRun?.tokens, job.waiting?.toolId, job.waiting?.action].join('|');
   useEffect(() => {
+    if (id === undefined) return;
     let live = true;
     const b = automationsBridge();
-    void (b ? b.runs(job.id) : Promise.resolve([])).then((r) => { if (live) setRuns(r); });
+    void (b ? b.runs(id) : Promise.resolve([])).then((runs) => { if (live) setRead({ id, runs }); });
     return () => { live = false; };
-  }, [job.id]);
+  }, [id, stamp]);
+  return read && read.id === id ? read.runs : null;
+}
+
+function Runs({ runs }: { runs: AutomationRun[] | null }) {
   if (runs === null) return <LoadingState what="runs" variant="inline" />;
   if (runs.length === 0) return <div className="text-xs text-fg-muted">No runs yet.</div>;
   return (

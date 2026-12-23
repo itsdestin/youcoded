@@ -1,0 +1,138 @@
+// @vitest-environment jsdom
+// The check popup and Automation details, as a person uses them: what is shown before Turn on, and what the
+// details popup does with runs, links, typed times and limits.
+import '@testing-library/jest-dom/vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react';
+import { afterEach } from 'vitest';
+import { AutomationCheckDialog } from '../src/renderer/components/automations/AutomationCheckDialog';
+import { AutomationDetails } from '../src/renderer/components/automations/AutomationDetails';
+import type { AutomationRun, AutomationSummary } from '../src/shared/automation-types';
+
+const job = (over: Partial<AutomationSummary> = {}): AutomationSummary => ({
+  id: 'one', name: 'Morning note', instruction: 'Write it.', links: [], start: { kind: 'schedule', every: 'day', at: '7:00' },
+  model: 'Scripted', subscription: false, runsOn: { runtime: 'native', providerId: 'p', modelId: 'm' },
+  tools: [
+    { id: 't1', kind: 'command', label: 'Write the morning file', source: 'Your computer', exact: 'echo hi > ~/morning.txt', mode: 'ask' },
+    { id: 't2', kind: 'folder', label: 'See the files in a folder', source: 'Your computer', exact: '~/Downloads', mode: 'allow' },
+  ],
+  whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new', unlisted: { sites: 'never', commands: 'never' },
+  devices: [], notify: { needs: true, news: true, fails: true }, limit: 5, enabled: true, usage: { dollars: 0, tokens: 0 }, ...over,
+});
+
+const run = (id: string): AutomationRun => ({ id, when: 'Today at 7:00', outcome: 'done', summary: 'ok', tokens: 10, seconds: 1 });
+
+let saved: AutomationSummary[];
+let propose: (j: AutomationSummary) => void;
+let runs: AutomationRun[];
+beforeEach(() => {
+  saved = []; runs = [run('a'), run('b')];
+  (window as any).claude = {
+    automations: {
+      list: async () => [], onChanged: () => () => {}, onProposed: (cb: typeof propose) => { propose = cb; return () => {}; },
+      save: async (j: AutomationSummary) => { saved.push(j); return [j]; },
+      runs: async () => runs,
+    },
+    pages: { list: async () => [{ id: 'personal:budget', name: 'Budget', description: '', icon: 'money', home: { kind: 'personal' }, pinned: false, updatedAt: '', htmlStamp: 1 }], onChanged: () => () => {} },
+    artifacts: { listProjectsIndex: async () => ({ ok: true, projects: [{ name: 'garden', path: '/p/garden' }] }) },
+    providers: { list: async () => [], catalog: async () => [] },
+  };
+});
+afterEach(() => { cleanup(); delete (window as any).claude; });
+
+const details = (j: AutomationSummary, over: Partial<Parameters<typeof AutomationDetails>[0]> = {}) => (
+  <AutomationDetails job={j} isNew={false} tab="settings" onTab={() => {}} onClose={() => {}} addMenuOpen={false} onAddMenu={() => {}} {...over} />
+);
+
+describe('Check this automation', () => {
+  it('shows the command and the folder being allowed, not just their names', async () => {
+    render(<AutomationCheckDialog />);
+    act(() => propose(job()));
+    expect(screen.getByText('echo hi > ~/morning.txt')).toBeInTheDocument();
+    expect(screen.getByText('~/Downloads')).toBeInTheDocument();
+  });
+
+  it('offers no money limit for a model on a subscription', () => {
+    render(<AutomationCheckDialog />);
+    act(() => propose(job({ subscription: true })));
+    expect(screen.queryByLabelText('Monthly limit in dollars')).toBeNull();
+  });
+});
+
+describe('Automation details', () => {
+  it('counts the runs there really are', async () => {
+    render(details(job({ lastRun: run('b') })));
+    await waitFor(() => expect(screen.getByRole('tab', { name: /^Runs/ }).textContent).toBe('Runs 2'));
+  });
+
+  it('shows a run that happens while the popup is open', async () => {
+    const view = render(details(job({ lastRun: run('b') }), { tab: 'runs' }));
+    await waitFor(() => expect(document.querySelectorAll('[data-automation-run]')).toHaveLength(2));
+    runs = [run('c'), ...runs];
+    view.rerender(details(job({ lastRun: run('c') }), { tab: 'runs' }));
+    await waitFor(() => expect(document.querySelectorAll('[data-automation-run]')).toHaveLength(3));
+  });
+
+  it('links to my own pages and projects', async () => {
+    render(details(job()));
+    fireEvent.click(screen.getByRole('button', { name: 'Link to a page or project' }));
+    expect(await screen.findByRole('menuitem', { name: 'Budget' })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: 'garden' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Recipe notes' })).toBeNull();
+  });
+
+  it('saves a time only once it is a time', () => {
+    render(details(job()));
+    const field = screen.getByLabelText('Time');
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.change(field, { target: { value: '8' } });
+    expect(saved).toHaveLength(0);
+    expect(field).toHaveValue('8');
+    fireEvent.change(field, { target: { value: '8:30' } });
+    expect(saved.at(-1)?.start).toMatchObject({ at: '8:30' });
+    fireEvent.change(field, { target: { value: '25:00' } });
+    fireEvent.blur(field);
+    expect(field).toHaveValue('8:30');
+  });
+
+  it('clearing the monthly limit does not set it to $0, and cents can be typed', () => {
+    render(details(job()));
+    const field = screen.getByLabelText('Monthly limit in dollars');
+    fireEvent.change(field, { target: { value: '' } });
+    expect(saved).toHaveLength(0);
+    fireEvent.change(field, { target: { value: '2.' } });
+    expect(field).toHaveValue('2.');
+    fireEvent.change(field, { target: { value: '2.5' } });
+    expect(saved.at(-1)?.limit).toBe(2.5);
+  });
+
+  it('keeps what is being typed when an older copy arrives mid-save', () => {
+    let finish: () => void = () => {};
+    (window as any).claude.automations.save = () => new Promise((r) => { finish = () => r([]); });
+    const view = render(details(job()));
+    fireEvent.change(screen.getByLabelText('Instruction'), { target: { value: 'Write it. And' } });
+    view.rerender(details(job()));
+    expect(screen.getByLabelText('Instruction')).toHaveValue('Write it. And');
+    finish();
+  });
+
+  it('greys Run now with the reason at the monthly limit, and while its last run is still going', () => {
+    const view = render(details(job({ usage: { dollars: 5, tokens: 1 } })));
+    expect(screen.getByRole('button', { name: /Monthly limit reached/ })).toBeDisabled();
+    view.rerender(details(job({ lastRun: { ...run('a'), outcome: 'running' } })));
+    expect(screen.getByRole('button', { name: /Running/ })).toBeDisabled();
+  });
+
+  it('cannot create one with nothing to do', () => {
+    render(details(job({ instruction: ' ' }), { isNew: true }));
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
+  });
+
+  it('says when an event cannot start it yet, and keeps a page’s own event', () => {
+    const view = render(details(job({ start: { kind: 'event', event: 'An email arrives in Gmail' } })));
+    expect(screen.getByText(/Not available yet/)).toBeInTheDocument();
+    view.rerender(details(job({ start: { kind: 'event', event: 'bill-added' } })));
+    expect(screen.queryByText(/Not available yet/)).toBeNull();
+    expect(screen.getByText('bill-added')).toBeInTheDocument();
+  });
+});

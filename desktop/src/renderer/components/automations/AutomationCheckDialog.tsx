@@ -13,12 +13,13 @@
 // was. Its buttons act on the whole popup, so they sit on the pinned footer line.
 import React, { useEffect, useState } from 'react';
 import type { AutomationSummary } from '../../../shared/automation-types';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, SectionLabel, SegmentedTabs, TextInput } from '../ui';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, SectionLabel, SegmentedTabs } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import { useScreenOpen } from '../../shoot-mode';
 import { automationsBridge, publishAutomations } from './use-automations';
 import { startWords } from './automation-words';
 import { JobGlyph } from './AutomationDetails';
+import { LimitInput } from './CheckedInput';
 
 /** The draft the assistant hands over in the workbench: the morning money check, before it is on. */
 function sampleDraft(): AutomationSummary {
@@ -93,7 +94,8 @@ function CheckBody({ draft, onChange }: { draft: AutomationSummary; onChange: (d
               <div key={t.id} className="flex flex-col gap-1.5 px-3 py-2">
                 <div className="min-w-0">
                   <div className="text-sm text-fg truncate">{t.label}</div>
-                  <div className="text-2xs text-fg-muted truncate">{t.source}</div>
+                  {/* WHY the command, folder or site itself, wrapped and never cut: it is what is being allowed. */}
+                  <div className={`text-2xs text-fg-muted break-all${t.kind === 'command' ? ' font-mono' : ''}`}>{t.exact ?? t.source}</div>
                 </div>
                 <SegmentedTabs variant="nested" value={t.mode}
                   onChange={(m) => onChange({ ...draft, tools: draft.tools.map((x) => (x.id === t.id ? { ...x, mode: m as 'allow' | 'ask' } : x)) })}
@@ -104,17 +106,17 @@ function CheckBody({ draft, onChange }: { draft: AutomationSummary; onChange: (d
         </div>
       </section>
 
-      <section className="flex flex-col gap-2">
+      {/* A model on a subscription has no money limit, so there is nothing to set. */}
+      {!draft.subscription && <section className="flex flex-col gap-2">
         <SectionLabel>Spending limit</SectionLabel>
         <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-2`}>
           <div className="flex items-center gap-2">
             <span className="text-sm text-fg-2">$</span>
-            <TextInput className="w-24" inputMode="decimal" value={String(draft.limit ?? 5)}
-              onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onChange({ ...draft, limit: n }); }} aria-label="Monthly limit in dollars" />
+            <LimitInput className="w-24" limit={draft.limit ?? 5} onLimit={(limit) => onChange({ ...draft, limit })} />
             <span className="text-xs text-fg-muted">a month</span>
           </div>
         </div>
-      </section>
+      </section>}
     </div>
   );
 }
