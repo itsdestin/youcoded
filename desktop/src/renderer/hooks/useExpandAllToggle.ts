@@ -13,6 +13,11 @@ const COLLAPSE_ALL_EVENT = 'ui:collapse-tool-cards';
 const cardChoices = new Map<string, boolean>(); // forgotten on Ctrl+O, which sets every card anew
 const ownChoices = new Map<string, boolean>(); // for things Ctrl+O does not touch
 
+/** Tests reuse tool ids; without this one test's click opens the next test's card (tests/setup-dom.ts). */
+export function __resetRememberedOpenForTests(): void {
+  cardChoices.clear(); ownChoices.clear();
+}
+
 // A useState initializer; before any press the caller's default wins.
 export function getInitialExpanded(defaultOpen: boolean = false): boolean {
   if (currentMode === 'expanded') return true;

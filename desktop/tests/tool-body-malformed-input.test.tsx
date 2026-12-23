@@ -9,6 +9,7 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { ToolCallState } from '../src/shared/types';
+import { __resetRememberedOpenForTests } from '../src/renderer/hooks/useExpandAllToggle';
 
 // This suite mounts many cards; auto-cleanup isn't configured globally, so
 // clean up explicitly or queries match prior tests' leftover DOM.
@@ -26,6 +27,7 @@ const tool = (toolName: string, input: Record<string, unknown>, extra: Partial<T
 // Expand the card the way a user does — click the header button (the chevron
 // testid sits inside it). Returns the rendered container for text assertions.
 function renderExpanded(t: ToolCallState): HTMLElement {
+  __resetRememberedOpenForTests(); // a different card under the same id starts closed
   const { container } = render(<ChatProvider><ToolCard tool={t} sessionId="s1" /></ChatProvider>);
   fireEvent.click(screen.getByTestId('tool-card-chevron').closest('button')!);
   expect(screen.getByTestId('tool-card-body')).toBeTruthy();
