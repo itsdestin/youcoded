@@ -112,7 +112,7 @@ describe('messages still waiting when the chat moves away are kept as "not sent"
     await h.learned(CHAT, 'bb'.repeat(16));
     await h.resume();
     expect(await h.unsent(CHAT)).toEqual(waiting);
-    h.stop?.();
+    h.close();
   });
 });
 

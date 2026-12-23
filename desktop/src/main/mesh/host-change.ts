@@ -336,6 +336,11 @@ export class HostChange {
    * Safe to call as often as you like: one claim per distinct copy. The chat list never depends on this (it checks content), it only makes the hints current.
    */
   async refreshOwnClaim(chat: string): Promise<'written' | 'skipped'> {
+    // WHY not while this device runs a line it TOOK OVER: that takeover entry already names the line, and a new claim would replace it as the chat's host entry
+    // (the file is then no longer placed or followed as a takeover's: the chat moving back lost its status and its live watch)
+    const d = await this.decision(chat);
+    const hostEntry = d.control.host === this.#self ? d.versions[d.main]?.hostEntry : null;
+    if (hostEntry && (await this.#d.ctl.entries(chat)).some((e) => e.idHex === hostEntry && e.body?.kind === 'takeover')) return 'skipped';
     const mine = await this.ownCopy(chat);
     if (!mine) return 'skipped';
     const entries = await this.#d.ctl.entries(chat);
