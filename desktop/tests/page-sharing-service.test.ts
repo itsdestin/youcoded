@@ -19,7 +19,7 @@ const phone: Caller = { owner: 'client:abc', remote: true };
 
 let root: string; let pagesDir: string; let userData: string;
 let gists: Map<string, { files: Record<string, string>; rev: number }>; let calls: string[]; let prs: string[];
-let opts: { authDead?: boolean; noToken?: boolean; offline?: boolean; merged?: boolean; liveContentId?: string; keepGists?: boolean; during?: () => Promise<void> };
+let opts: { authDead?: boolean; noToken?: boolean; offline?: boolean; merged?: boolean; liveContentId?: string; keepGists?: boolean; during?: () => Promise<void>; saving?: () => Promise<void> };
 let dialogs: { opened: number; saved: number; savePath: string | null; openPath: string | null };
 let clock = 0; let pushed: unknown[][]; let svc: PageSharingService; let pageDirs: Map<string, string>;
 
@@ -85,7 +85,7 @@ function make(over: Partial<SharingDeps> = {}) {
     sharer: () => ({ homeDir: '/home/sam', osUser: 'sam', githubLogin: 'sam' }),
     dialogs: {
       showOpen: async () => { dialogs.opened++; return dialogs.openPath ? [dialogs.openPath] : null; },
-      showSave: async () => { dialogs.saved++; return dialogs.savePath; },
+      showSave: async () => { dialogs.saved++; await opts.saving?.(); return dialogs.savePath; },
     },
     automationModel: () => ({ name: 'S', runsOn: { runtime: 'claude', modelId: 'sonnet' }, subscription: true }),
     broadcastUpdates: (l) => pushed.push(l),
@@ -378,6 +378,24 @@ describe('publish: the record may change while GitHub is answering', () => {
     opts.during = async () => { const r = (await readRecord(dir))!; await writeRecord(dir, { ...r, notes: 'declined' }); };
     await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'private', includeEntries: false });
     expect(await readRecord(dir)).toMatchObject({ notes: 'declined', share: { version: 2 } });
+  });
+});
+
+describe('publish: two devices at once, and a Save window left open', () => {
+  it('sharing the same page from two devices makes one link', async () => {
+    await makePage('budget');
+    const a = (await prepare()).prepId; const b = (await prepare(phone)).prepId;
+    const [x, y] = await Promise.all([svc.publish(win1, { prepId: a, who: 'private', includeEntries: false }), svc.publish(phone, { prepId: b, who: 'private', includeEntries: false })]) as any[];
+    expect(calls.filter((c) => c === 'POST /gists')).toHaveLength(1);
+    expect(y.url).toBe(x.url);
+  });
+  it('a file saved after the page was shared elsewhere keeps the share', async () => {
+    const dir = await makePage('budget');
+    const prepId = (await prepare()).prepId;
+    dialogs.savePath = path.join(root, 'budget.page');
+    opts.saving = async () => { await svc.publish(phone, { prepId: (await prepare(phone)).prepId, who: 'private', includeEntries: false }); };
+    await svc.saveFile(win1, prepId);
+    expect((await readRecord(dir))?.share?.link).toBeTruthy();
   });
 });
 
