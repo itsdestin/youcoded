@@ -1481,7 +1481,7 @@ function AppInner() {
       }
       return;
     }
-    if (epoch !== sessionEpochRef.current) return stayedHere();
+    if (epoch !== sessionEpochRef.current) { stayedHere(); return; }
     if (info?.id) adoptCreatedSession(info);
     else stayedHere();
     setStartingSession(false);
