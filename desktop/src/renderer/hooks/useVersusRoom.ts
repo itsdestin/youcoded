@@ -53,12 +53,19 @@ export function useVersusRoom<S>(
   const gameRef = useRef<S | null>(null);
   const rematchRequestedRef = useRef(false);
   const opponentRef = useRef<string | null>(null);
+  /** Moves applied in this game, both sides. */
+  const movesRef = useRef(0);
+  // The room keeps no history, so a move written to a silently dead connection is simply gone. Our
+  // latest one is kept and sent again after a reconnect.
+  const lastMineRef = useRef<{ n: number; wire: Record<string, unknown> } | null>(null);
 
   const reset = useCallback(() => {
     seatRef.current = null;
     gameRef.current = null;
     rematchRequestedRef.current = false;
     opponentRef.current = null;
+    movesRef.current = 0;
+    lastMineRef.current = null;
   }, []);
 
   useEffect(() => {
@@ -82,6 +89,8 @@ export function useVersusRoom<S>(
   const startGame = useCallback((seat: Seat, opponent: string) => {
     const game = rules.start();
     gameRef.current = game;
+    movesRef.current = 0;
+    lastMineRef.current = null;
     dispatch({ type: 'GAME_START', seat, opponent, play: rules.openingPlay(game), turnSeat: 0 });
   }, [rules, dispatch]);
 
@@ -97,6 +106,7 @@ export function useVersusRoom<S>(
     const result = rules.apply(gameRef.current, move);
     if (!result) return false;
     gameRef.current = result.next;
+    movesRef.current += 1;
     beforeDispatch?.(result.wire);
     dispatch({
       type: 'GAME_STATE',
@@ -114,6 +124,9 @@ export function useVersusRoom<S>(
       party: rules.party,
       room: code,
       username,
+      // Our own side of a drop: the board says so and takes no moves until the socket is back.
+      onOpen: () => dispatch({ type: 'ROOM_CONNECTION', down: false }),
+      onClose: () => dispatch({ type: 'ROOM_CONNECTION', down: true }),
       // WHY: the server ended the room (idle, time limit, another device...) or no pass could be had. Without
       // this the screen sat on Joining/Waiting, or let the player keep moving on a board nobody receives.
       // The dead connection is dropped and our presence goes back to idle; the screen shows the reason.
@@ -129,6 +142,12 @@ export function useVersusRoom<S>(
             // only on broadcasts to the OTHER player, so opponentRef is the reliable test.
             if (opponentRef.current === data.username) {
               dispatch({ type: 'OPPONENT_RECONNECTED', username: data.username });
+              // Ours is still the latest move, so theirs may never have arrived. A type of its own: an
+              // older app ignores it, where a second `move` could count twice (a Connect 4 column).
+              const mine = lastMineRef.current;
+              if (mine && mine.n === movesRef.current) {
+                clientRef.current?.send({ type: 'resend', username, n: mine.n, ...mine.wire });
+              }
               break;
             }
             opponentRef.current = data.username;
@@ -142,6 +161,11 @@ export function useVersusRoom<S>(
             break;
           }
 
+          case 'leave': {
+            dispatch({ type: 'OPPONENT_LEFT' });
+            break;
+          }
+
           case 'room-full': {
             // Close the client to prevent a partysocket auto-reconnect loop.
             clientRef.current?.close();
@@ -150,10 +174,13 @@ export function useVersusRoom<S>(
             break;
           }
 
-          case 'move': {
+          case 'move':
+          case 'resend': {
             // A move on OUR turn is refused: a modified opponent could otherwise play our colour for us.
             const current = gameRef.current;
             if (current === null || rules.turnSeat(current) === (seatRef.current ?? 0)) break;
+            // A repeat counts only when it is exactly the move we are missing.
+            if (data.type === 'resend' && data.n !== movesRef.current + 1) break;
             commit(rules.readMessage(data));
             break;
           }
@@ -194,7 +221,10 @@ export function useVersusRoom<S>(
   const makeMove = useCallback((move: unknown) => {
     const client = clientRef.current;
     if (!client || !playerName) return;
-    commit(move, (wire) => client.send({ type: 'move', username: playerName, ...wire }));
+    commit(move, (wire) => {
+      lastMineRef.current = { n: movesRef.current, wire };
+      client.send({ type: 'move', username: playerName, ...wire });
+    });
   }, [playerName, commit]);
 
   const sendChat = useCallback((text: string) => {

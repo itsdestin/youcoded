@@ -360,3 +360,30 @@ describe('Friends panel — incognito', () => {
     expect(u.queryByText(/who's online is hidden/)).toBeNull();
   });
 });
+
+describe('Lobby — record line', () => {
+  // A failed or unfinished read must not tell someone their match history is empty.
+  it('shows no record line until the records have been read', async () => {
+    (window as any).claude.social = makeSocial({ listFriends: vi.fn().mockResolvedValue(ok([friend()])) });
+    (window as any).claude.arcade = { records: vi.fn().mockResolvedValue({ ok: false, status: 503, message: 'down' }) };
+    const u = render(<GameLobby connection={makeConnection()} gameId="connect-four" />);
+    await u.findByText('Alice');
+    expect(u.queryByText('Not played yet')).toBeNull();
+  });
+
+  it('says "Not played yet" once the read came back empty', async () => {
+    (window as any).claude.social = makeSocial({ listFriends: vi.fn().mockResolvedValue(ok([friend()])) });
+    (window as any).claude.arcade = { records: vi.fn().mockResolvedValue(ok([])) };
+    const u = render(<GameLobby connection={makeConnection()} gameId="connect-four" />);
+    expect(await u.findByText('Not played yet')).toBeTruthy();
+  });
+
+  it('a connection error offers Try again and no Dismiss (which left a bare spinner)', () => {
+    h.state.partyError = 'Lost the connection (code 1006) — trying again…';
+    h.state.connected = false;
+    const u = render(<GameLobby connection={makeConnection()} gameId="connect-four" />);
+    expect(u.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(u.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+    h.state.partyError = null;
+  });
+});

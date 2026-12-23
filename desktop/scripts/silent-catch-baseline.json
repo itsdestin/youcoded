@@ -533,8 +533,7 @@
     "handler": 1
   },
   "main/ipc/appearance.ts": {
-    "settleThemeDefault": 1,
-    "handler": 1
+    "settleThemeDefault": 1
   },
   "main/ipc/artifacts.ts": {
     "handler": 3
@@ -1278,9 +1277,6 @@
   },
   "renderer/components/first-time-warnings.ts": {
     "markAcknowledged": 1
-  },
-  "renderer/components/game/ArcadeShell.tsx": {
-    "endRun": 1
   },
   "renderer/components/game/local-best.ts": {
     "recordRun": 1
