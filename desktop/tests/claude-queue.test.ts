@@ -46,6 +46,27 @@ describe('a chat that may take no message (moved to another device, or waiting f
   });
 });
 
+describe('waiting messages when the chat is closed and started again (as "Continue here" does)', () => {
+  const again = async (q: ClaudeQueue, id: string) => { await q.releaseStaleLive(alias, () => false); expect(await q.bind(alias, 'live-two')).toBe(id); };
+  it('a held one is still there, still held, and Send now sends it', async () => {
+    const { q, id } = await fixture({ muted: () => true });
+    const w = await enqueue(q, id, payload('waiting'));
+    await claim(q, id);
+    await again(q, id);
+    expect(q.snapshot(id).items).toMatchObject([{ status: 'waiting', held: true }]);
+    await q.prioritize(id, w.item.queueItemId, 'live-two');
+    expect(q.snapshot(id).items[0].held).toBeUndefined();
+  });
+  it('one picked but perhaps not typed is kept as unconfirmed and never goes out by itself', async () => {
+    const { q, id } = await fixture();
+    await enqueue(q, id, payload('picked'));
+    expect(await claim(q, id)).not.toBeNull();
+    await again(q, id);
+    expect(q.snapshot(id).items).toMatchObject([{ status: 'uncertain' }]);
+    expect(await claim(q, id, 'two', 'live-two')).toBeNull();
+  });
+});
+
 describe('a message a Stop caught stays held until the person sends that very one', () => {
   const stopped = async () => {
     const f = await fixture(); const first = await enqueue(f.q, f.id, payload('stopped'));
