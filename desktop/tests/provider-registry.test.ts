@@ -63,6 +63,13 @@ describe('ProviderRegistry', () => {
     expect(await via()).toBe('browser'); // an edit must not forget it
   });
 
+  it('a turned-off service names the settings tab it is listed under', async () => {
+    for (const [baseUrl, tab] of [['http://localhost:8080/v1', 'Local models'], ['https://x.example.com/v1', 'Cloud providers']]) {
+      const id = await reg.upsert({ type: 'openai-compatible', label: 'Test Cloud', baseUrl, enabled: false });
+      await expect(reg.languageModel({ providerId: id, modelId: 'm' })).rejects.toThrow(`Test Cloud is disabled in Assistant settings → ${tab}.`);
+    }
+  });
+
   it('endpointKey answers the saved key, and undefined for a provider without one or an unknown id', async () => {
     const id = await reg.upsert({ type: 'openai-compatible', label: 'Mine', baseUrl: 'https://x.example.com/v1', enabled: true });
     expect(await reg.endpointKey(id)).toBeUndefined();

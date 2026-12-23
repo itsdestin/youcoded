@@ -11,7 +11,7 @@ import { localTimingsExtractor, compatibleCacheExtractor } from '../harness/pric
 import { reasoningFieldFor, renameReasoningContentField } from '../harness/reasoning-history';
 import { withPrefillProgress, type PrefillProgress } from './prefill-progress';
 import type { LanguageModel } from 'ai';
-import { checksKey, isDirectProvider, type DirectProviderType, type ProviderConfig, type ProviderStatus, type ModelBinding } from '../../shared/provider-types';
+import { checksKey, isDirectProvider, type DirectProviderType, type ProviderConfig, type ProviderStatus, type ModelBinding, isLocalEndpoint } from '../../shared/provider-types';
 import type { LocalEngineHook } from '../engine/engine-manager';
 import { slotField } from '../engine/slot-pins';
 import { NativeHome } from '../native-home';
@@ -325,7 +325,9 @@ export class ProviderRegistry {
     // With the kill switch on, the virtual row is absent; say so rather than "not configured".
     if (!p && VIRTUAL_IDS.has(binding.providerId)) throw notSetUp(CHATGPT_TURNED_OFF_MESSAGE);
     if (!p) throw notSetUp("This chat's provider is no longer set up.");
-    if (!p.enabled) throw notSetUp(`${p.label} is disabled in Assistant settings → Cloud providers.`);
+    // Same split as ProvidersSection: the card's button opens the tab this names.
+    const tab = p.type === 'local-engine' || (p.type === 'openai-compatible' && isLocalEndpoint(p.baseUrl)) ? 'Local models' : 'Cloud providers';
+    if (!p.enabled) throw notSetUp(`${p.label} is disabled in Assistant settings → ${tab}.`);
 
     switch (p.type) {
       case 'local-engine': {

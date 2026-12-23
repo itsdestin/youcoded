@@ -47,7 +47,7 @@ export interface SettingsBodyProps {
   onSyncAutoOpenHandled?: () => void;
   providersAutoOpen?: boolean;
   onProvidersAutoOpenHandled?: () => void;
-  assistantPageAutoOpen?: 'specialists' | 'assistants' | null;
+  assistantPageAutoOpen?: 'specialists' | 'assistants' | 'local' | null;
   onAssistantPageAutoOpenHandled?: () => void;
   onShowMeAround?: () => void;
 }

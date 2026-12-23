@@ -108,7 +108,7 @@ interface Props {
   /** Opens Settings → Model Providers. Threaded to the AttentionBanner so a
    *  provider-config error bubble (missing/disabled key) can jump the user
    *  straight to the fix. App owns Settings open-state, so it passes this down. */
-  onOpenProviderSettings?: () => void;
+  onOpenProviderSettings?: (page?: unknown) => void;
   /** Plan-limit card's Switch providers button: opens the model picker. Shown only for a plan-limit error. */
   onSwitchProviders?: () => void;
   /** Try again for a reopened chat whose messages could not be read. */

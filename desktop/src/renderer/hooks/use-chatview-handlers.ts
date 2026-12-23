@@ -6,23 +6,24 @@ import type { createConversationQueueActions } from '../state/conversation-queue
 
 interface Setters {
   setProvidersAutoOpen: (open: boolean) => void;
+  setAssistantPageAutoOpen: (page: 'local') => void;
   setSettingsOpen: (open: boolean) => void;
   setModelPickerOpen: (open: boolean) => void;
   queueActions: ReturnType<typeof createConversationQueueActions>;
   firstPages: { retry: (id: string) => unknown };
 }
 
-export function useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, firstPages }: Setters) {
+export function useChatViewHandlers({ setProvidersAutoOpen, setAssistantPageAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, firstPages }: Setters) {
   // State setters and queueActions are stable, so this object is built once per App mount.
   return useMemo(() => ({
     accountLinks: true,
     // Provider-config error bubble: Settings, straight to Model Providers.
-    onOpenProviderSettings: () => { setProvidersAutoOpen(true); setSettingsOpen(true); },
+    onOpenProviderSettings: (page?: unknown) => { if (page === 'local') setAssistantPageAutoOpen('local'); else setProvidersAutoOpen(true); setSettingsOpen(true); },
     // Plan-limit card: the same picker the status-bar chip opens.
     onSwitchProviders: () => setModelPickerOpen(true),
     onRetryHistory: (id: string) => { void firstPages.retry(id); },
     onCancelQueued: queueActions.cancel,
     onEditQueued: queueActions.edit,
     onSendQueuedNow: queueActions.sendNow,
-  }), [setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, firstPages]);
+  }), [setProvidersAutoOpen, setAssistantPageAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, firstPages]);
 }
