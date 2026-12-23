@@ -969,6 +969,16 @@ export class NativeSessionHost extends EventEmitter {
   }
   private assertStartup(ticket: SessionStartTicket<SessionToolsStartup>): void { this.starts.assertCurrent(ticket); }
 
+  /** Every session's events pass here, helpers included, with who pays for them (usage view). */
+  private noteUsage(session: HarnessSession, event: TranscriptEvent): void {
+    // Only events that carry a figure: this runs for every streamed piece of a reply.
+    if (!(event.data as { usage?: unknown } | undefined)?.usage) return;
+    this.emit('usage-spent', event, {
+      modelId: session.binding.modelId,
+      providerType: session.profileSnapshot?.providerType, runsHere: session.profileSnapshot?.runsHere,
+    });
+  }
+
   /** Forwards a new session's events to the screen at once and appends each behind. */
   private wire(sessionId: string, cwd: string, session: HarnessSession, toolStartup: SessionToolsStartup, projectInstructionFiles: readonly ProjectInstructionFile[] = []): LiveEntry {
     const entry: LiveEntry = { session, cwd, appendChain: Promise.resolve(), compactionGeneration: this.history.restoredGeneration(session) ?? 0, queue: [], inFlight: false, toolStartup, projectInstructionFiles };
@@ -990,6 +1000,7 @@ export class NativeSessionHost extends EventEmitter {
         const meta = event.data.injectedMeta;
         if (meta && 'childId' in meta) (entry.injectedReports ??= new Set()).add(reportKey(meta.childId, meta.parentToolCallId, meta.runNumber));
       }
+      this.noteUsage(session, event);
       // Not gated on disk.
       this.emit('transcript-event', withLiveCompactionOperation(event, entry.compactionOperation));
       this.history.persist(sessionId, cwd, entry, event, 'append failed');
@@ -1412,6 +1423,7 @@ export class NativeSessionHost extends EventEmitter {
     if (!siblings) { siblings = new Set(); this.childrenOf.set(parentId, siblings); }
     siblings.add(childId);
     session.on('transcript-event', (event: TranscriptEvent) => {
+      this.noteUsage(session, event); // a helper's spend reaches no other listener
       // The helper's file gets every event, unstamped.
       if (!this.history.persist(childId, workDir, entry, event, 'child append failed')) return;
       // A stamped copy under the parent's id, for its helper card only. The original is untouched.

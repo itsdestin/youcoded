@@ -177,6 +177,7 @@ import HandlePrompt from './components/HandlePrompt';
 import { MarketplaceStatsProvider } from './state/marketplace-stats-context';
 import { ThemeBg } from './components/ThemeBg';
 import { RootErrorBoundary } from './components/RootErrorBoundary';
+import { WindowStrip } from './components/WindowStrip';
 import ThemeEffects from './components/ThemeEffects';
 import { ZoomOverlay } from './components/ZoomOverlay';
 import RemoteUnsupportedNotice from './components/RemoteUnsupportedNotice';
@@ -2113,7 +2114,7 @@ function AppInner() {
     // Change 24: bg-canvas, not a stock near-black. This paints before the app
     // chrome mounts, so on Light/Crème the old bg-gray-950 was a black flash.
     // WHY a loading line (webkit-code W2): this was an empty box, so a slow phone showed a blank screen for several seconds.
-    return <div className="flex-1 flex items-center justify-center bg-canvas"><LoadingState what="YouCoded" /></div>;
+    return <div className="relative flex-1 flex items-center justify-center bg-canvas"><WindowStrip /><LoadingState what="YouCoded" /></div>;
   }
 
   // First-run mode — show setup UI instead of normal app

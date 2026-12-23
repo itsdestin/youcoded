@@ -773,7 +773,7 @@
     "stop": 2
   },
   "main/pages/pages-store.ts": {
-    "list": 3,
+    "list": 1,
     "inForce": 1,
     "codeMovedSince": 1,
     "setPinned": 1,
@@ -1085,7 +1085,6 @@
   "main/update-installer.ts": {
     "cleanupActive": 2,
     "startDownload": 1,
-    "cancelDownload": 1,
     "cleanupStaleDownloads": 1,
     "findCachedDownload": 1,
     "spawnDetached": 2

@@ -1415,6 +1415,8 @@ update.setAutoInstall#2 | invoke update:set-auto-install {"enabled":{"sessionId"
 update.setBetaChannel#0 | invoke update:set-beta-channel {"enabled":"<undefined>"} | = | = | =
 update.setBetaChannel#1 | invoke update:set-beta-channel {"enabled":"s0"} | = | = | =
 update.setBetaChannel#2 | invoke update:set-beta-channel {"enabled":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+usage.accounts | invoke usage:accounts  | = | = | =
+usage.history | invoke usage:history  | = | = | =
 voice.cancel | invoke voice:cancel  | = | = | =
 voice.download | invoke voice:download  | = | = | =
 voice.micAccess | invoke voice:mic-access  | = | = | =

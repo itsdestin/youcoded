@@ -1,7 +1,8 @@
 // A page's unsaved data, kept outside PageHost so closing the page cannot drop it. Debounced,
 // one write in flight per page, retried; unsavable data stays until copied or discarded.
 import { useSyncExternalStore } from 'react';
-import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, type PagesBridge } from '../../../shared/pages-types';
+import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG } from '../../../shared/pages-types';
+import { pagesBridge as bridge } from './pages-bridge';
 
 const DEBOUNCE_MS = 500;
 const MAX_WAIT_MS = 30_000;
@@ -34,10 +35,6 @@ let problems: SaveProblem[] = [];
 function publish(): void {
   problems = [...entries.values()].flatMap((e) => (e.problem ? [e.problem] : []));
   listeners.forEach((l) => l());
-}
-
-function bridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
 }
 
 function cancel(e: Entry): void {

@@ -19,7 +19,7 @@ import { usePageAssistant } from './use-page-assistant';
 import { Button, Callout, LoadingState, ErrorState, SectionLabel, Tooltip } from '../ui';
 import { ON_INSET_CONTROL } from '../header/control-states';
 import { ScreenBand } from '../ScreenBand';
-import type { PageDocument, PageFetchRequest, PageFetchResult, PageFileEncoding, PageFilesRequest, PageFilesResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PagesBridge, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
+import type { PageDocument, PageFetchRequest, PageFetchResult, PageFileEncoding, PageFilesRequest, PageFilesResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
 import { MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, MAX_PINNED_PAGES, OFFICE_PAGE_ID, PAGE_CHATS_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
 import { OfficeView } from '../office/OfficeView';
 import { AutomationsView, openAutomationsAt, type AutomationsPhoto } from '../automations/AutomationsView';
@@ -65,10 +65,7 @@ import {
   PAGE_OPEN_MESSAGE, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
 } from './page-theme';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
-
-function pagesBridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
+import { pagesBridge } from './pages-bridge';
 
 /** A page's script wrote these: forward only a flat object of strings. */
 function isSocketPlan(v: unknown): v is NonNullable<PageFetchRequest['socket']> {
@@ -562,7 +559,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     const bridge = pagesBridge();
     if (!bridge) return;
     let cancelled = false;
-    bridge.get(pageId).then((r) => {
+    // WHY dataOnly: this runs on every list change, and a large page was read and sent again each time.
+    bridge.get(pageId, { dataOnly: true }).then((r) => {
       if (cancelled || !r.ok || unsavedPageData(pageId)) return;
       let json = '';
       try { json = JSON.stringify(r.page.data ?? null); } catch { return; }
@@ -1010,7 +1008,7 @@ function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; curren
     >
       <PageGlyph icon={page.icon} customIcon={page.customIcon} className="w-4 h-4 shrink-0" />
       <span className="flex-1 min-w-0 truncate">{page.name}</span>
-      {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-500" role="img" aria-label="Waiting for you" data-rail-waiting />}
+      {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-700" role="img" aria-label="Waiting for you" data-rail-waiting />}
       {/* WHY: an update for this page is seen without opening it (stays after "Later"). */}
       <RailUpdateDot pageId={page.id} />
       <Tooltip text={cannotPin ? `Up to ${MAX_PINNED_PAGES} pinned pages` : page.pinned ? 'Unpin from the top bar' : 'Pin to the top bar'} placement="bottom">

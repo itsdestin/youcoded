@@ -28,7 +28,7 @@ import { RemoteServer } from './remote-server';
 import { TranscriptWatcher } from './transcript-watcher';
 import { createStatusFeed } from './status-feed';
 import { createWindowDelivery } from './window-delivery';
-import { createKeepAwake } from './keep-awake';
+import { createKeepAwake, resumeKeepAwake } from './keep-awake';
 import { createClaudeTopicWatch } from './claude-topic-watch';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
 // The first-party harness: providers and keys, the model catalog, and the live sessions it owns and persists.
@@ -712,8 +712,7 @@ export function registerIpcHandlers(
 
   bindRemoteAdmin({ config: remoteConfig, server: remoteServer, applyKeepAwake });
   if (remoteConfig) {
-    // Apply saved keep-awake on startup
-    if (remoteConfig.keepAwakeHours > 0) applyKeepAwake(remoteConfig.keepAwakeHours);
+    resumeKeepAwake(remoteConfig, applyKeepAwake);
     // remote:rehydrate is connection housekeeping: the phone's answer is in remote-server.ts, and a window is the copy.
     ipcMain.handle(IPC.REMOTE_REHYDRATE, async () => ({ ok: false, code: 'not-remote' }));
 
@@ -1097,6 +1096,7 @@ export function registerIpcHandlers(
       // WHY the conversation record is fed from this one line, like native's: it is what makes the chat a Conversation Store row (Resume list,
       // search metadata, sync). The desktop id IS the record id (identity-mapped, like native), so no id lookup is needed.
       noteTranscriptEvent(sessionId, event, 'antigravity');
+      void runtime.usage?.noteSpent(event, { modelId: 'Antigravity', providerType: 'antigravity' });
       // Welcome back: a chat with a message in it comes back after "Resume on Next Launch". Its own id is the conversation id (identity-mapped).
       if (event.type === 'user-message') trackWelcomeBack(sessionId, sessionId, 'antigravity');
       // The "Conversation cleared" line comes from the computer's record on every screen, exactly as for the built-in assistant above.
