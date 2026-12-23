@@ -39,6 +39,21 @@ describe('Assistant settings — Android provider pages', () => {
     fireEvent.click(screen.getByRole('button', { name: /Assistant settings/ }));
     expect(await screen.findByRole('button', { name: /Cloud providers/ })).toBeInTheDocument();
   });
+
+  // "Add an API key" in this window's own model lists asks by the same autoOpen flag while it is already open.
+  it('takes a deep link while already open, instead of holding it until it is closed', async () => {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    vi.stubGlobal('localStorage', queueBrowserStorage());
+    stub({ native: { supported: true } });
+    const handled = vi.fn();
+    const props = { defaults: DEFAULTS, onDefaultsChange: () => {}, onAutoOpenHandled: handled };
+    const { rerender } = render(<AssistantSettingsRow {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: /Assistant settings/ }));
+    await screen.findByRole('button', { name: /Cloud providers/ });
+    rerender(<AssistantSettingsRow {...props} autoOpen autoOpenPage="general" />);
+    expect(handled).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: /Cloud providers/ })).toBeNull();
+  });
 });
 
 describe('Assistant settings — the attention dot', () => {

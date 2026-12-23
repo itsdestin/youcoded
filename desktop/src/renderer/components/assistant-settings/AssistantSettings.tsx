@@ -121,15 +121,18 @@ export default function AssistantSettingsRow({
     [nativeSupported, hasBrowser],
   );
 
+  // Also while open: this window's own model lists ask by the same flag ("Add an API key"), and a flag left
+  // pending would reopen the window after it is closed.
   useEffect(() => {
-    if (autoOpen && !open) {
+    if (autoOpen) {
       const target = autoOpenPage && pages.some((p) => p.id === autoOpenPage) ? autoOpenPage : 'general';
       setPage(target);
       setNarrowPage(target);
+      setShowInfo(false);
       setOpen(true);
       onAutoOpenHandled?.();
     }
-  }, [autoOpen, autoOpenPage, open, pages, onAutoOpenHandled]);
+  }, [autoOpen, autoOpenPage, pages, onAutoOpenHandled]);
 
   useEffect(() => { if (!open) { setShowInfo(false); setNarrowPage(null); } }, [open]);
 
