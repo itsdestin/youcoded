@@ -21,10 +21,10 @@ const SESSION = '3b1f0c52-6a7d-4e2c-9d11-5f0a8e7c2b64'; const CHAT = `claude-cod
 const WATCH = { debounceMs: 100, maxWaitMs: 400 };
 /** Wait on a condition while the world's relay and clock run, in real time slices: edits travel by the folder watch, never by a hand-driven round. */
 const live = (cond: () => boolean | Promise<boolean>, what: string): Promise<void> => vi.waitFor(async () => { await W.until(cond, what, 3_000, 500); }, { timeout: 90_000, interval: 300 });
-async function setup() {
+async function setup(extra: Record<string, unknown> = {}) {
   W = serviceWorld(['A', 'B'], { files: true });
   // WHY the seam on B: the two devices share one disk, so "the folder is not here" is told by B's own seam
-  const A = await W.boot('A', { homeFolder: homeA, projectWatch: WATCH }); const B = await W.boot('B', { homeFolder: os.homedir(), projectWatch: WATCH, projectIsHere: async (p) => !p.startsWith(folderA) && p !== homeA && p !== os.homedir() && fs.existsSync(p) });
+  const A = await W.boot('A', { homeFolder: homeA, projectWatch: WATCH }); const B = await W.boot('B', { ...extra, homeFolder: os.homedir(), projectWatch: WATCH, projectIsHere: async (p) => !p.startsWith(folderA) && p !== homeA && p !== os.homedir() && fs.existsSync(p) });
   await A.svc.createSet(); await W.pair('A', 'B');
   await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
   const aFile = path.join(A.claudeDir, ccProjectSlug(folderA), `${SESSION}.jsonl`); fs.mkdirSync(path.dirname(aFile), { recursive: true });
@@ -112,6 +112,24 @@ describe('copy a chat\'s project through two real services', () => {
       expect(both(root)).toEqual(['from A\n', 'from B\n']);
     }
     expect(B.svc.projectShared(dest)).toBe(true); expect(await B.svc.localProjectFolder(folderA)).toBe(dest);
+  });
+
+  it('"same project" on a folder that was synced through GitHub goes through (old two-way sync is off whenever project files run)', async () => {
+    folderA = path.join(path.dirname(folderA), `old-proj-${crypto.randomBytes(4).toString('hex')}`);
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'onlyA.txt'), 'a\n');
+    const { B } = await setup({ oldSyncTwoWay: () => false });
+    const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
+    const first = await settle(B.svc.fetchProjectFacts(CHAT), 'where it would go'); if (!first.ok) throw new Error(first.failure.reason);
+    const dest = first.facts.destination; const hidden = path.join(dest, '.youcoded', 'sync.git');
+    fs.mkdirSync(hidden, { recursive: true }); fs.writeFileSync(path.join(dest, 'onlyB.txt'), 'b\n');
+    const git = (...a: string[]): void => { execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t', `--git-dir=${hidden}`, `--work-tree=${dest}`, ...a]); };
+    git('init', '-q', '--initial-branch=main'); git('add', 'onlyB.txt'); git('commit', '-qm', 'from GitHub'); git('remote', 'add', 'origin', 'https://github.com/someone/youcoded-project-x.git');
+    expect((await settle(B.svc.fetchProject(CHAT, 'combine'), 'the answer')).ok).toBe(true);
+    await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the combining ends', 120_000);
+    expect(events.find((e) => e.type === 'failed')).toBeUndefined();
+    for (const root of [dest, folderA]) await live(() => fs.existsSync(path.join(root, 'onlyA.txt')) && fs.existsSync(path.join(root, 'onlyB.txt')), 'both devices have both files');
+    // the GitHub history is set aside, never thrown away
+    expect(fs.readdirSync(path.join(dest, '.youcoded')).some((n) => n.startsWith('sync.old-'))).toBe(true);
   });
 
   it('is unavailable (holder-offline) while the only device that has the project is off', async () => {

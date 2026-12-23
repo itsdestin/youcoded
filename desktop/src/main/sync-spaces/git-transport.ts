@@ -188,6 +188,10 @@ export class GitTransport implements SyncTransport {
   private readonly commitBytes?: number;
   /** Mesh only: more `-c` settings for every call (an old git's way of flushing to disk, mesh/files/git-run.ts). */
   private readonly moreConfig: () => string[];
+  /** Mesh project files only. Given the files this save would record as deleted, those that must KEEP their entry (files/here.ts). */
+  private readonly keepEntries?: (deleted: string[]) => Promise<string[]>;
+  /** Mesh project files only: told the files a save is about to commit, BEFORE it commits any of them. */
+  private readonly seen?: (rels: string[]) => Promise<void>;
   /** More lines for the private ignore list, beside DEFAULT_IGNORES (the Mesh leaves the app's own folders out of the Personal share). */
   private readonly extraIgnores: string[];
   /** Mesh project files only: links and nested repositories are kept out of the history, so they never stop everything else (the other devices refuse an update that holds one). `repositories`: the folders already
@@ -201,7 +205,7 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; secretsAmong?: (rels: string[]) => string[] | Promise<string[]>; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: LeaveOut; takeBackFromMesh?: boolean; commitBytes?: number; moreConfig?: () => string[] }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; secretsAmong?: (rels: string[]) => string[] | Promise<string[]>; holdBack?: () => string[] | Promise<string[]>; keepEntries?: (deleted: string[]) => Promise<string[]>; seen?: (rels: string[]) => Promise<void>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: LeaveOut; takeBackFromMesh?: boolean; commitBytes?: number; moreConfig?: () => string[] }) {
     this.leaveOut = opts.leaveOut;
     this.takeBack = opts.takeBackFromMesh === true;
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
@@ -209,6 +213,8 @@ export class GitTransport implements SyncTransport {
     // TEST-ONLY escape hatch: lets a test plant hooks / fault-injection config in the sync repo.
     // Production never sets it; it switches off BOTH the trust check and the safe overrides.
     this.holdBack = opts.holdBack;
+    this.keepEntries = opts.keepEntries;
+    this.seen = opts.seen;
     this.oversizeLeavesSync = opts.oversizeLeavesSync === true;
     this.commitBytes = opts.commitBytes;
     this.moreConfig = opts.moreConfig ?? (() => []);
@@ -444,6 +450,8 @@ export class GitTransport implements SyncTransport {
     this.assertLocalOk(space, 'diff', staged);
     let commit: string | undefined;
     if (staged.stdout.trim().length > 0) {
+      // WHY before the first commit: a stop between two commits must not leave a saved file with no proof it was here, or a person's later deletion of it would be undone
+      if (this.seen) await this.seen((await this.git(space, ['diff', '--cached', '--name-only', '--diff-filter=d', '--no-renames', '-z'])).stdout.split('\0').filter(Boolean));
       if (this.commitBytes) await this.commitInSteps(space, message, this.commitBytes);
       const c = await this.git(space, ['commit', '-m', message]);
       // A benign failure here must be on the allowlist: a corrupt repo must not read as
@@ -937,7 +945,27 @@ export class GitTransport implements SyncTransport {
       const reset = await this.git(space, ['reset', '-q', '--', ...hold.slice(i, i + 200)]);
       this.assertLocalOk(space, 'reset', reset);
     }
+    await this.restoreNotDeleted(space);
     return add;
+  }
+
+  /** WHY last: whatever staged it, a deletion reaches the commit only if `keepEntries` lets it. The entry goes back exactly as the last commit had it. */
+  private async restoreNotDeleted(space: SyncSpace): Promise<void> {
+    if (!this.keepEntries || (await this.git(space, ['rev-parse', '-q', '--verify', 'HEAD'])).code !== 0) return;
+    const gone = await this.git(space, ['diff', '--cached', '--name-only', '--diff-filter=D', '--no-renames', '-z', 'HEAD']);
+    this.assertLocalOk(space, 'diff', gone);
+    const list = gone.stdout.split('\0').filter(Boolean);
+    if (!list.length) return;
+    const keep = new Set(await this.keepEntries(list));
+    if (!keep.size) return;
+    const tree = await this.git(space, ['ls-tree', '-r', '-z', 'HEAD']);
+    this.assertLocalOk(space, 'ls-tree', tree);
+    for (const rec of tree.stdout.split('\0')) {
+      const tab = rec.indexOf('\t'); const rel = rec.slice(tab + 1);
+      if (tab < 0 || !keep.has(rel)) continue;
+      const [mode, , oid] = rec.slice(0, tab).split(' ');
+      this.assertLocalOk(space, 'update-index', await this.git(space, ['update-index', '--add', '--replace', '--cacheinfo', `${mode},${oid},${rel}`]));
+    }
   }
 
   /** What `add -A` could not take because it cannot be read; null when it failed for any other reason (a full disk, say), which still stops the round. */
