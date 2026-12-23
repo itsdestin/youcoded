@@ -23,12 +23,12 @@ export function placeMenu(
   const maxRight = area.left + area.width - PAD;
   const maxBottom = area.top + area.height - PAD;
   let left = at.x;
-  if (left + size.width > maxRight) left = at.x - size.width;
-  left = Math.max(minLeft, Math.min(left, maxRight - size.width));
+  if (left + size.width > maxRight) left = Math.max(minLeft, at.x - size.width);
   if (at.selectionTop === undefined) {
     let top = at.y;
-    if (top + size.height > maxBottom) top = at.y - size.height;
-    return { left, top: Math.max(minTop, Math.min(top, maxBottom - size.height)) };
+    if (top + size.height > maxBottom) top = Math.max(minTop, at.y - size.height);
+    // A hold low down, with the keyboard up: flipping alone can still leave it behind the keys.
+    return { left, top: Math.min(top, Math.max(minTop, maxBottom - size.height)) };
   }
   // `y` is the selection's bottom here.
   let top = at.y + HANDLE_GAP;
