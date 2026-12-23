@@ -88,6 +88,29 @@ describe('listing', () => {
     expect(started).toHaveBeenCalledTimes(1);
   });
 
+  it('opening a page during its repair gets the repaired page, not the half-swapped one', async () => {
+    await writePage(personal, 'mid', { html: '<p>half</p>' });
+    let finish!: () => void;
+    const repaired = new Promise<void>((resolve) => { finish = resolve; });
+    let repairing = false;
+    const slow: PagesStore = new PagesStore({
+      personalRoot: () => personal, listProjects: async () => [], deviceId: () => 'dev-1', localFallbackDir: () => path.join(root, 'local'),
+      recoverSwap: async (id, dir) => {
+        repairing = true;
+        expect(await slow.pageDir(id)).toBe(dir); // the repair finds its own page without waiting on itself
+        await repaired;
+        await fs.writeFile(path.join(dir, 'page.html'), '<p>repaired</p>');
+      },
+    });
+    const listing = slow.list();
+    await vi.waitFor(() => expect(repairing).toBe(true));
+    const opening = slow.get('personal:mid');
+    setTimeout(finish, 100);
+    const opened = await opening;
+    expect(opened.ok && opened.page.html).toBe('<p>repaired</p>');
+    await listing;
+  });
+
   it('carries only validated custom icon geometry through summaries and documents', async () => {
     const customIcon = { version: 1, paths: ['M2 2 L10 10 Z'], color: 'red', title: 'authored' };
     await writePage(personal, 'custom', { icon: 'timer', customIcon });

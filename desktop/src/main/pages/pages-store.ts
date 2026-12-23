@@ -101,6 +101,9 @@ export class PagesStore {
   /** Each page folder's check for an interrupted update, run once per run of the app. The promise is kept so a
    *  second reader arriving mid-repair waits for it rather than reading a half-swapped page. */
   private recovered = new Map<string, Promise<unknown>>();
+  /** Pages under repair, by id. WHY: the repair asks for the page's own folder (to put a restore point back);
+   *  listing to find it would wait for this very repair, and the library would never load. */
+  private readonly repairing = new Map<string, Located>();
   constructor(private readonly deps: PagesStoreDeps) {}
 
   /** The last list() may have missed a real page (half-written, unreadable). Do not delete records for
@@ -179,7 +182,10 @@ export class PagesStore {
     if (this.deps.recoverSwap) {
       let repair = this.recovered.get(dir);
       if (!repair) {
-        repair = this.deps.recoverSwap(id, dir).catch(() => {}); // benign: a failed recovery leaves its marker; the next start tries again
+        this.repairing.set(id, loc);
+        repair = this.deps.recoverSwap(id, dir)
+          .catch(() => {}) // benign: a failed recovery leaves its marker; the next start tries again
+          .finally(() => this.repairing.delete(id));
         this.recovered.set(dir, repair);
       }
       await repair;
@@ -391,12 +397,13 @@ export class PagesStore {
   async get(id: string): Promise<{ ok: true; page: PageDocument } | { ok: false; failure: PageLoadFailure }> {
     const loc = await this.locate(id);
     if (!loc) return { ok: false, failure: { kind: 'missing', message: 'This page is no longer in your library.' } };
+    // WHY only this page: listing the whole library here made every open cost grow with the number of pages.
+    // WHY before the page is read: this is also where a cut-short update is repaired.
+    const row = await this.summarise(loc, await this.summaryContext());
     await this.foldHtmlCopies(loc.dir);
     let html: string;
     try { html = await fs.readFile(path.join(loc.dir, 'page.html'), 'utf8'); }
     catch { return { ok: false, failure: { kind: 'unreadable', message: 'The page file could not be read.' } }; }
-    // WHY only this page: listing the whole library here made every open cost grow with the number of pages.
-    const row = await this.summarise(loc, await this.summaryContext());
     if (row.kind !== 'page') return { ok: false, failure: { kind: 'missing', message: 'This page is no longer in your library.' } };
     const summary = row.summary;
     let data: unknown;
@@ -415,6 +422,8 @@ export class PagesStore {
   }
 
   private async locate(id: string): Promise<Located | null> {
+    const repairing = this.repairing.get(id);
+    if (repairing) return repairing;
     if (!this.byId.has(id)) await this.list();
     return this.byId.get(id) ?? null;
   }
