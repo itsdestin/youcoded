@@ -7,6 +7,21 @@ import { keychainLaunchOptions, NoSecureStorageError } from '../src/main/provide
 
 const metadata = { packaged: true, appPath: '/app/app.asar', name: 'YouCoded Dev (test)', backend: 'kwallet6', scratch: '/tmp/private-keychain', env: { ELECTRON_RUN_AS_NODE: '1', DISPLAY: ':0', YOUCODED_PROFILE: 'dev' } };
 
+/** The parts of the app the startup file loads; the lock check and the compile cache are not the app. */
+function bootstrapLoads(root: string, helper: boolean, firstCopy: boolean): string[] {
+  const source = fs.readFileSync(path.join(root, 'src/main/bootstrap.ts'), 'utf8');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  const loaded: string[] = [];
+  vm.runInNewContext(compiled, {
+    process: { env: helper ? { YOUCODED_KEYCHAIN_HELPER: '1' } : {} },
+    require: (name: string) => {
+      loaded.push(name);
+      return name === './single-instance' ? { claimInstance: () => firstCopy, quitSecondCopy: () => undefined } : {};
+    },
+  });
+  return loaded.filter((n) => n !== 'module' && n !== './compile-cache-dir' && n !== './single-instance');
+}
+
 describe('keychain helper launch isolation', () => {
   it('pins identity and backend without forwarding node mode', () => {
     const launch = keychainLaunchOptions(metadata);
@@ -34,13 +49,11 @@ describe('keychain helper launch isolation', () => {
     const root = path.resolve(__dirname, '..');
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     expect(pkg.main).toBe('dist/main/bootstrap.js');
-    const source = fs.readFileSync(path.join(root, 'src/main/bootstrap.ts'), 'utf8');
-    const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-    const loaded: string[] = [];
-    vm.runInNewContext(compiled, {
-      process: { env: helper ? { YOUCODED_KEYCHAIN_HELPER: '1' } : {} },
-      require: (name: string) => { loaded.push(name); return {}; },
-    });
-    expect(loaded.filter((n) => n !== 'module' && n !== './compile-cache-dir')).toEqual([helper ? './providers/keychain-helper' : './main']);
+    expect(bootstrapLoads(root, helper, true)).toEqual([helper ? './providers/keychain-helper' : './main']);
+  });
+
+  // WHY: a second copy that loads main.ts would build servers and save over the running app's files before quitting.
+  it('a second copy of the app loads none of it', () => {
+    expect(bootstrapLoads(path.resolve(__dirname, '..'), false, false)).toEqual([]);
   });
 });

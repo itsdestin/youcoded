@@ -1368,3 +1368,16 @@ describe('provider launch paths', () => {
     finally { manager.destroyAll(); }
   });
 });
+
+describe('a new chat in a folder that is gone', () => {
+  it('is refused with the folder named, instead of quietly starting in the home folder', () => {
+    const manager = new SessionManager();
+    mockWorker.send.mockClear();
+    const gone = path.join(tmpDir, 'moved-away');
+    expect(() => manager.createSession({ cwd: gone, name: 'x', skipPermissions: true })).toThrow(`That folder is no longer there: ${gone}`);
+    expect(mockWorker.send).not.toHaveBeenCalled();
+    // A resume still falls back: the built-in assistant finds the real folder afterwards.
+    try { expect(manager.createSession({ cwd: gone, name: 'r', skipPermissions: false, resumeSessionId: 'old' }).cwd).toBe(os.homedir()); }
+    finally { manager.destroyAll(); }
+  });
+});

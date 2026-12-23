@@ -13,7 +13,7 @@ describe('createSessionNamingOps', () => {
   const onRenamed = vi.fn();
   const ops = createSessionNamingOps({
     runtime: { sessionNamer: { invalidate }, queueTitle: (_k: string, run: () => unknown) => run() } as any,
-    sessionIdMap: new Map([['desk', 'claude-id']]),
+    storeIdOf: (id: string) => ({ desk: 'claude-id', lost: null } as Record<string, string | null>)[id] ?? null,
     onRenamed,
   });
 
@@ -22,6 +22,12 @@ describe('createSessionNamingOps', () => {
     expect(setName).toHaveBeenCalledWith('claude', 'claude-id', 'Biology');
     expect(onRenamed).toHaveBeenCalledWith('desk', 'Biology');
     expect(invalidate.mock.calls).toEqual([['desk'], ['claude-id']]);
+  });
+
+  it('saves nothing for a chat that ended before it was saved', async () => {
+    setName.mockClear();
+    expect(await ops.rename('lost', 'Biology')).toMatchObject({ ok: false });
+    expect(setName).not.toHaveBeenCalled();
   });
 
   it('refuses a model that could never run', async () => {
