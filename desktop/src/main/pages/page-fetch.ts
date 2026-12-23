@@ -58,6 +58,8 @@ export interface PageFetchContext {
    *  or blocked request never decrypts anything. */
   credential: (c: PageConnection) => Promise<PageCredential | null>;
   signal: AbortSignal;
+  /** Told whether the service took the sign-in that was attached (401 = it did not). */
+  keyAnswered?: (c: PageConnection, refused: boolean) => void;
   /** Which page is asking; only the one-clip-at-a-time rule needs it. */
   pageId?: string;
   /** Test injection; both are handed straight to guardedFetch. */
@@ -243,6 +245,8 @@ async function performApprovedFetch(request: PageFetchRequest, ctx: PageFetchCon
       lookup: ctx.lookup,
     });
 
+    if (credential && (res.status === 401 || res.status < 300)) ctx.keyAnswered?.(connection, res.status === 401);
+
     // Step 6.
     const out: Record<string, string> = {};
     for (const name of RESPONSE_HEADER_ALLOWLIST) {
@@ -304,7 +308,8 @@ async function performApprovedFetch(request: PageFetchRequest, ctx: PageFetchCon
     if ((error as { name?: string })?.name === 'AbortError' || (error as { name?: string })?.name === 'TimeoutError') {
       return { ok: false, reason: 'network', message: `${url.hostname} did not answer within 30 seconds.` };
     }
-    return { ok: false, reason: 'network', message: `The app could not reach ${url.hostname}. ${message}` };
+    // Not the raw error: "fetch failed" tells a person nothing, and no cause is claimed.
+    return { ok: false, reason: 'network', message: `The app could not reach ${url.hostname}. Try again.` };
   }
 }
 

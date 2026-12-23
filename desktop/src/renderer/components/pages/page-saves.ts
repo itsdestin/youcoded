@@ -3,6 +3,8 @@
 import { useSyncExternalStore } from 'react';
 import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG } from '../../../shared/pages-types';
 import { pagesBridge as bridge } from './pages-bridge';
+import { holdUnsavedEditor } from '../../state/unsaved-editors';
+import { copyText } from '../context-menu/clipboard';
 
 const DEBOUNCE_MS = 500;
 const MAX_WAIT_MS = 30_000;
@@ -32,8 +34,32 @@ const written = new Map<string, string>();
 let superseded = 0;
 let problems: SaveProblem[] = [];
 
+/** Data only this window holds joins the quit/close list, or closing the app would drop it without a word. */
+const held = new Map<string, () => void>();
+
+export function copyUnsavedPageData(pageId: string): void {
+  void copyText(JSON.stringify(unsavedPageData(pageId)?.data ?? null));
+}
+
+function holdProblems(): void {
+  for (const { pageId, name } of problems) {
+    if (held.has(pageId)) continue;
+    held.set(pageId, holdUnsavedEditor({
+      name,
+      copyData: () => copyUnsavedPageData(pageId),
+      discard: () => { held.delete(pageId); return discardPageSave(pageId).then(() => {}); },
+    }));
+  }
+  for (const [pageId, release] of held) {
+    if (problems.some((p) => p.pageId === pageId)) continue;
+    held.delete(pageId);
+    release();
+  }
+}
+
 function publish(): void {
   problems = [...entries.values()].flatMap((e) => (e.problem ? [e.problem] : []));
+  holdProblems();
   listeners.forEach((l) => l());
 }
 
@@ -127,11 +153,13 @@ export function retryPageSave(pageId: string): void {
   send(pageId);
 }
 
-export function discardPageSave(pageId: string): void {
+/** Settles once a write already on its way has answered, so a re-read after it sees what is really saved. */
+export function discardPageSave(pageId: string): Promise<unknown> {
   const e = entries.get(pageId);
   if (e) cancel(e);
   entries.delete(pageId);
   publish();
+  return e?.writing ?? Promise.resolve();
 }
 
 export function unsavedPageData(pageId: string): { data: unknown } | null {

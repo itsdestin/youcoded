@@ -388,6 +388,10 @@ export type PageConnectionStatus = PageConnection & {
   approved: boolean;
   /** `key` and `device`: a key for this service is already saved. Keys are kept per service AND address. */
   savedKey?: boolean;
+  /** The saved key was turned away by the service or device this run of the app: it is not offered as the choice. */
+  keyRefused?: true;
+  /** `program`, not yet allowed: it was allowed before, and the file has changed since. */
+  changed?: true;
   /** `files` at `folder` level: the folder the person chose on the card, as they
    *  see it (`~/Pictures/Family`). Absent until chosen. */
   folder?: string;
