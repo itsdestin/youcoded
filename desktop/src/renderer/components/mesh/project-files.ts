@@ -7,17 +7,16 @@ const bridge = (): MeshBridge | undefined => (window as any).claude?.mesh;
 
 type Files = ReadonlyMap<string, MeshProjectFile>;
 const NONE: Files = new Map();
-interface Folder { files: Files; seen: string; listeners: Set<() => void>; timer: ReturnType<typeof setTimeout> | null; off?: () => void }
+interface Folder { files: Files; seen: string; listeners: Set<() => void>; timer: ReturnType<typeof setTimeout> | null; asking?: boolean; off?: () => void }
 const folders = new Map<string, Folder>();
-
-/** How soon to ask again: a moving download is drawn each second; a folder with nothing waiting is rarely asked. */
-const again = (files: Files): number => ([...files.values()].some((f) => f.state === 'downloading') ? 1000 : files.size ? 5000 : 30_000);
 
 async function ask(folder: string): Promise<void> {
   const entry = folders.get(folder);
   if (!entry) return;
   if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+  entry.asking = true;
   const res = await bridge()?.projectFiles?.({ folder }).catch(() => null /* benign: asked again below; the last answer stays */);
+  entry.asking = false;
   if (folders.get(folder) !== entry) return;
   if (res) {
     const rows = res.ok ? res.files : [];
@@ -29,7 +28,8 @@ async function ask(folder: string): Promise<void> {
     }
   }
   if (entry.timer) clearTimeout(entry.timer);
-  entry.timer = setTimeout(() => void ask(folder), again(entry.files));
+  // Asked again only while a download moves; otherwise when a screen opens or the Mesh's notices change.
+  entry.timer = [...entry.files.values()].some((f) => f.state === 'downloading') ? setTimeout(() => void ask(folder), 1000) : null;
 }
 
 function subscribe(folder: string, listener: () => void): () => void {
@@ -38,8 +38,8 @@ function subscribe(folder: string, listener: () => void): () => void {
     entry = { files: NONE, seen: '[]', listeners: new Set(), timer: null };
     folders.set(folder, entry);
     entry.off = bridge()?.onNoticesChanged?.(() => void ask(folder));
-    void ask(folder);
   }
+  if (!entry.asking) void ask(folder);
   const mine = entry;
   mine.listeners.add(listener);
   return () => {
@@ -90,7 +90,8 @@ export async function stopProjectFile(folder: string, path: string): Promise<voi
   await ask(folder);
 }
 
-/** A file nobody has asked for yet starts downloading when it is opened, once: stopping it then sticks. */
+/** The opened file. One nobody has asked for starts downloading, once: stopping it then sticks. One that
+ *  cannot come yet is asked about while it is looked at, so it can open by itself. */
 export function useGetOnOpen(folder: string, file: MeshProjectFile | undefined, openKey: string): void {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a new object per opened file
   const asked = useMemo(() => ({ done: false }), [openKey]);
@@ -99,4 +100,10 @@ export function useGetOnOpen(folder: string, file: MeshProjectFile | undefined, 
     asked.done = true;
     if (file.state === 'not-here' && !file.hasOld) void getProjectFile(folder, file.path);
   }, [folder, file, asked]);
+  const waiting = file?.state === 'cant-now' || file?.state === 'no-room';
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => void ask(folder), 5000);
+    return () => clearInterval(timer);
+  }, [folder, waiting]);
 }
