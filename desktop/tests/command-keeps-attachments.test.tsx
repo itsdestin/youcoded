@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-// /compact, /clear and /copy take no files: the command runs, its words leave the box, and the files stay attached.
+// The app's own commands take no files: the command runs, its words leave the box, and the files stay attached.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { SkillProvider } from '../src/renderer/state/skill-context';
 import InputBar from '../src/renderer/components/InputBar';
+import { claimFirstMessage, holdFirstMessage, resetHeldMessages } from '../src/renderer/state/past-chat-reader';
 import { flushRecoveryDrafts } from '../src/renderer/state/draft-recovery';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
@@ -23,7 +24,7 @@ beforeEach(() => {
     skills: { list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]), getChips: vi.fn().mockResolvedValue([]), getCuratedDefaults: vi.fn().mockResolvedValue([]) },
   };
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); resetHeldMessages(); vi.unstubAllGlobals(); });
 
 const box = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
 
@@ -41,5 +42,35 @@ describe('a command that takes no files', () => {
     expect(box().value).toBe('');
     expect(screen.getByText('notes.md')).toBeInTheDocument();
     expect(onToast).toHaveBeenCalledWith(`Attachments were left out of ${command}. They're still attached.`);
+  });
+
+  it('/model, which opens a picker, leaves the file too', async () => {
+    const onOpenModelPicker = vi.fn();
+    render(
+      <ChatProvider><SkillProvider>
+        <InputBar sessionId="keep-model" provider="native" onOpenModelPicker={onOpenModelPicker} />
+      </SkillProvider></ChatProvider>,
+    );
+    await act(async () => { fireEvent.drop(box(), { dataTransfer: { types: ['Files'], files: [new File(['x'], 'notes.md')] } }); });
+    fireEvent.change(box(), { target: { value: '/model' } });
+    await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
+    expect(onOpenModelPicker).toHaveBeenCalled();
+    expect(box().value).toBe('');
+    expect(screen.getByText('notes.md')).toBeInTheDocument();
+  });
+
+  // A past chat reopened from the phone sends its held message from outside the box.
+  it('a held /clear with a file puts the file back in the box', async () => {
+    holdFirstMessage('conv-keep', { words: '/clear', paths: ['/home/u/held.md'], sendId: 'send-1' });
+    claimFirstMessage('conv-keep', 'keep-held');
+    await act(async () => {
+      render(
+        <ChatProvider><SkillProvider>
+          <InputBar sessionId="keep-held" provider="native" onToast={vi.fn()} />
+        </SkillProvider></ChatProvider>,
+      );
+    });
+    expect(native.clear).toHaveBeenCalled();
+    expect(screen.getByText('held.md')).toBeInTheDocument();
   });
 });

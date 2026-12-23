@@ -851,7 +851,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   // Returns true when the message was consumed (input can clear), false when
   // the send was refused and the draft should stay in the input bar.
-  // 'keep-files': a command ran that takes no attachments, so only the words clear.
+  // 'keep-files': one of the app's own commands ran. None takes attachments, so only the words clear.
   const sendMessage = useCallback(
     (message: string, files: Attachment[] = [], force = false): boolean | 'keep-files' => {
       // A past chat on the phone: nothing is running, so no gate or slash command applies. The bubble goes up
@@ -943,7 +943,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // Claude Code still forwards it to the PTY untouched — while carrying an
       // invoke-skill intent for native sessions (M3 item 1).
       const route = routeSlashResult(provider, dispatchResult);
-      const ran = dispatchResult.handled && dispatchResult.keepsFiles ? 'keep-files' as const : true;
+      const ran = dispatchResult.handled && files.length > 0 ? 'keep-files' as const : true;
       if (route.via === 'native') {
         const compactionOperationId = getSessionState?.(sessionId)?.compactionPending?.id; // WHY: capture before awaiting IPC.
         // A skill takes words only, so attached files go in them as paths, as an ordinary message carries them.
@@ -1046,6 +1046,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     heldSendIdRef.current = undefined;
     // WHY: Compact, Clear and the usage card are carried out, not sent, and draw no message in an open Antigravity chat; the past chat had drawn one.
     if (ok && noSend && provider === 'antigravity') dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
+    if (ok === 'keep-files') setAttachments((cur) => chipsFor([...new Set([...held.paths, ...cur.map((a) => a.path)])]));
     if (!ok) {
       dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
       // Ahead of what was typed since, files included. WHY the refs: this can run in the same commit that switched chats, when the textarea
