@@ -21,7 +21,8 @@ const key = (repo: string, quant: string) => `${repo}::${quant}`;
  *  there, so a Download button for it would visibly do nothing. */
 function onThisComputer(rows: InstalledLocalModel[] | null | undefined, repo: string, q: QuantWithFit): boolean {
   const id = q.files[0]?.split('/').pop()?.replace(/\.gguf$/i, '');
-  return !!rows?.some((m) => m.status === 'complete' && m.repo === repo && m.id === id);
+  // An unplugged drive's remembered row is not on the computer.
+  return !!rows?.some((m) => m.status === 'complete' && m.folder?.connected !== false && m.repo === repo && m.id === id);
 }
 
 const InstalledMark = () => <Pill tone="ok" className="self-center">Installed</Pill>;

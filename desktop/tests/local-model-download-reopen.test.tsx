@@ -102,6 +102,16 @@ describe('a model already on this computer', () => {
     expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(1);
   });
 
+  it('keeps Download when the only copy is on an unplugged drive', async () => {
+    claude([{ ...row, folder: { path: '/mnt/d', name: 'SanDisk', connected: false } }], {
+      curated: vi.fn().mockResolvedValue([{ id: 'm', label: 'Model M', hfRepo: 'o/M-GGUF', quantDefault: 'Q4_K_M', notes: '' }]),
+      quants: vi.fn().mockResolvedValue([option(['M-Q4_K_M.gguf'])]),
+    });
+    render(<LocalModelBrowser />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy());
+    expect(screen.queryByText('Installed', { selector: 'span' })).toBeNull();
+  });
+
   // In first-run setup, pressing Download on a file that is already there is what finishes setup.
   it('keeps Download during setup', async () => {
     claude([row], {
