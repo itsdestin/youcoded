@@ -132,3 +132,18 @@ it('a phone\'s "Try again" on an unconfirmed mode change never answers a card th
   expect(sendInput).toHaveBeenCalledTimes(1);
   expect(showBlockedSend).toHaveBeenCalledTimes(1);
 });
+
+it('leaves the key to a focused button, which is how a keyboard goes back one', () => {
+  (window as any).claude = { session: { sendInput: vi.fn() } };
+  const cycleClaudeNow = vi.fn(() => true);
+  const registry = claudeChat();
+  renderHook(() => usePermissionCycling({ sessionId: 's', registry, showBlockedSend: vi.fn(), cycleNativeNow: vi.fn(), cycleClaudeNow }),
+    { wrapper: ({ children }) => <EscCloseProvider><ChatProvider>{children}</ChatProvider></EscCloseProvider> });
+  const press = (on: EventTarget) => { const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }); act(() => { on.dispatchEvent(e); }); return e; };
+  const button = document.body.appendChild(document.createElement('button'));
+  expect(press(button).defaultPrevented).toBe(false);
+  expect(cycleClaudeNow).not.toHaveBeenCalled();
+  expect(press(document.body).defaultPrevented).toBe(true);
+  expect(cycleClaudeNow).toHaveBeenCalledTimes(1);
+  button.remove();
+});

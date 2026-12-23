@@ -32,6 +32,8 @@ import { siteKeyFor } from '../../shared/site-key';
 import type { ToolCardAsk } from './permissions/ToolCardAsk';
 import { basename, mcpToolDisplay, friendlyToolDisplay, skillBareName, joinSkillNames } from './tool-card/tool-display';
 import { PermissionButtons } from './tool-card/PermissionButtons';
+import { ApprovalGroup } from './tool-card/ApprovalGroup';
+import { waitingAskText } from './tool-card/waiting-ask-text';
 import { AskUserQuestionCard } from './tool-card/AskUserQuestionCard';
 
 /** D2: the folder a project-scoped grant is actually pinned to. The subject is
@@ -293,7 +295,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
       {tool.status === 'running' && tool.answerPending && <PendingAnswerNote />}
 
       {/* Permission / AskUserQuestion / ExitPlanMode UI */}
-      {tool.status === 'awaiting-approval' && (tool.requestId || tool.expired) && (() => {
+      {tool.status === 'awaiting-approval' && (tool.requestId || tool.expired) && (<ApprovalGroup label={waitingAskText(tool)} sessionId={sessionId}>{(() => {
         // AskUserQuestion needs its own UI with option selection instead of Yes/No
         const isAskUser = tool.toolName === 'AskUserQuestion' && isValidQuestions(tool.input);
         // ExitPlanMode is Claude Code's own plan menu; PlanApprovalCard renders the rows it is actually showing.
@@ -429,7 +431,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             answerUnconfirmed={tool.answerUnconfirmed}
           />
         );
-      })()}
+      })()}</ApprovalGroup>)}
 
       {/* The admin password card: this command's sudo is waiting for the computer password. The card reads
           'awaiting-approval', like a permission ask, so it can't be mistaken for a running command. */}
