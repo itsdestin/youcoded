@@ -1864,7 +1864,8 @@ function AppInner() {
     if (epoch !== sessionEpochRef.current) return { launched: [], needModel: [] };
     recoveryBatchRef.current = true;
     // Another screen may have answered this offer while it stood here.
-    const openAlready = new Set((await window.claude.session.list().catch(() => [])).map((s: { resumeSessionId?: string }) => s.resumeSessionId));
+    const openNow = await window.claude.session.list().catch(() => []); // benign: with no answer, every chat is reopened as asked
+    const openAlready = new Set(openNow.map((s: { resumeSessionId?: string }) => s.resumeSessionId));
     const results = await Promise.all(rows.map(async (r) => {
       if (openAlready.has(r.sessionId)) return 'launched';
       let binding: ModelBinding | undefined;

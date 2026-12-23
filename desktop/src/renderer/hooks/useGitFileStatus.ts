@@ -44,7 +44,7 @@ export function useGitFileStatus(
       timer = setTimeout(() => { timer = null; refresh(); }, REFRESH_DEBOUNCE_MS);
     };
     refresh();   // the first answer is immediate; only the re-reads are debounced
-    const watch = () => api.watch?.(projectRoot)?.catch?.(() => {});
+    const watch = () => api.watch?.(projectRoot)?.catch?.(() => {}); // benign: the footer still refreshes when files change
     watch();
     // The computer forgets a phone's watch when its connection drops.
     const onReconnect = () => { watch(); refresh(); };

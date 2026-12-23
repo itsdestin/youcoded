@@ -27,8 +27,8 @@ export function normalizeTypedPath(canonical: string): string {
  *  a copy started with a stand-in HOME can still reach it. */
 async function homes(): Promise<string[]> {
   const set = [os.homedir()];
-  try { set.push(os.userInfo().homedir); } catch { /* no account record (some containers): HOME is all there is */ }
-  const real = await Promise.all(set.map((h) => fs.promises.realpath(h).catch(() => h)));
+  try { set.push(os.userInfo().homedir); } catch { /* benign: no account record (some containers), so HOME is all there is */ }
+  const real = await Promise.all(set.map((h) => fs.promises.realpath(h).catch(() => h))); // benign: the folder's plain name is still checked
   return [...new Set([...set, ...real].filter(Boolean).map((h) => canonicalize(h, null)))];
 }
 

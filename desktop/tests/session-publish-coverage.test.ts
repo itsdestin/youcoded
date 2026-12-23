@@ -61,6 +61,7 @@ const ALLOWED: Array<{ file: string; type: string; scope: 'global' | 'split'; wh
   { file: 'ipc-handlers.ts', type: 'IPC.ARTIFACTS_CHANGED', scope: 'global', why: 'files, not a session' },
   { file: 'ipc-handlers.ts', type: 'IPC.PAGES_CHANGED', scope: 'global', why: 'pages, not a session' },
   { file: 'ipc-handlers.ts', type: 'channel', scope: 'global', why: 'the channel table\'s own "every screen" push (tags and similar)' },
+  { file: 'ipc/git.ts', type: 'channel', scope: 'global', why: 'a project\'s Git changes, not a session' },
   { file: 'ipc/ui.ts', type: "'ui:action'", scope: 'global', why: 'a screen-level action' },
   { file: 'doc-comments/ipc-handlers.ts', type: 'IPC.DOC_COMMENTS_CHANGED', scope: 'global', why: 'document comments, not a session' },
   { file: 'ipc/appearance.ts', type: 'IPC.APPEARANCE_SYNC', scope: 'global', why: 'the theme' },

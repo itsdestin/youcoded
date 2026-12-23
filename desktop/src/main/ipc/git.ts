@@ -50,7 +50,10 @@ const refusePrivateFile = async (p: { projectRoot?: unknown; relPath?: unknown; 
   const named = [p.relPath, p.prevPath].filter((v) => v !== undefined);
   if (named.some((v) => typeof v !== 'string' || v.length === 0)) return { ok: false, error: 'bad-request' };
   const files = named.map((v) => path.resolve(root, v as string));
-  for (const file of files) if ((await fs.promises.stat(file).catch(() => null))?.isDirectory()) return { ok: false, error: 'bad-request' };
+  for (const file of files) {
+    const st = await fs.promises.stat(file).catch(() => null); // benign: a deleted file still has Git changes to show
+    if (st?.isDirectory()) return { ok: false, error: 'bad-request' };
+  }
   return (await isPhoneDeniedFile(...files)) ? { ok: false, error: KEPT_ON_COMPUTER } : undefined;
 };
 
