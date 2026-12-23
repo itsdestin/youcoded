@@ -351,8 +351,11 @@ describe('FirstRunManager — setup problems are reported by a fixed word only',
     expect(sent()).toEqual(['setup_failed_antigravitystart', 'setup_failed_antigravitytimeout', 'setup_failed_antigravityerror']);
   });
   it('too little free space → disk', async () => {
-    const { checkDiskSpace } = await import('../src/main/prerequisite-installer');
+    const { checkDiskSpace, detectNode, detectGit, detectClaude, detectAuth } = await import('../src/main/prerequisite-installer');
     vi.mocked(checkDiskSpace).mockReturnValueOnce({ sufficient: false, availableMB: 120 } as any);
+    // Space is only asked about when something is about to be downloaded: here, Git.
+    for (const detect of [detectNode, detectClaude, detectAuth]) vi.mocked(detect).mockResolvedValueOnce({ installed: true });
+    vi.mocked(detectGit).mockResolvedValue({ installed: false });
     await new FirstRunManager().run();
     expect(sent()).toEqual(['setup_failed_disk']);
   });

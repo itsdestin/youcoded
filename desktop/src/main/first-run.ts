@@ -238,17 +238,6 @@ export class FirstRunManager extends EventEmitter {
     // A stale lastError would leave a live "Try again" button while this run is installing.
     if (this.state.lastError) this.updateState({ lastError: undefined });
     try {
-      const disk = checkDiskSpace();
-      if (!disk.sufficient) {
-        this.updateState({
-          lastError: `Insufficient disk space: ${disk.availableMB} MB available (need >= 500 MB)`,
-          stopReason: 'disk',
-        });
-        this.noteSetupFailure('disk');
-        this.running = false;
-        return;
-      }
-
       // Resuming at an interactive step: detect again and reset auth mode, so the login buttons show.
       // LAUNCH_WIZARD is not re-detected: every prerequisite already passed.
       const step = this.state.currentStep;
@@ -383,6 +372,8 @@ export class FirstRunManager extends EventEmitter {
         continue;
       }
 
+      if (this.noRoomToDownload()) return;
+
       this.updatePrereq(name, { status: 'installing' });
       this.updateState({
         statusMessage: `Installing ${label}...`,
@@ -443,6 +434,7 @@ export class FirstRunManager extends EventEmitter {
     // Skipped with a box (iPhone): Node lives in the box, and probing the phone only flashes the card.
     const node = claudeBox() ? { installed: true } : await detectNode();
     if (!node.installed) {
+      if (this.noRoomToDownload('node')) return { url: null };
       this.updatePrereq('claude', { status: 'installing' });
       this.updatePrereq('node', { status: 'installing' });
       this.updateState({ statusMessage: 'Installing Node.js...' });
@@ -467,6 +459,7 @@ export class FirstRunManager extends EventEmitter {
     // The Node step above may have set this row to installing for the card.
     if (present.installed) this.updatePrereq('claude', { status: 'installed', version: present.version });
     if (!present.installed) {
+      if (this.noRoomToDownload('claude')) return { url: null };
       this.updatePrereq('claude', { status: 'installing' });
       this.updateState({ statusMessage: 'Installing Claude Code...' });
       // iPhone only: the box reports its download stage and share, throttled to once a second.
@@ -546,6 +539,22 @@ export class FirstRunManager extends EventEmitter {
     return { url };
   }
 
+
+  /** True, with the disk card shown, when there is too little room for a download about to start. Asked only
+   *  then: an API key or a browser sign-in needs almost no space. `row` = the download a sign-in was about to start. */
+  private noRoomToDownload(row?: 'node' | 'claude'): boolean {
+    const disk = checkDiskSpace();
+    if (disk.sufficient) return false;
+    const detail = `Insufficient disk space: ${disk.availableMB} MB available (need >= 500 MB)`;
+    if (row) {
+      // A failed row is what gives the sign-in step its card and Try again.
+      this.updatePrereq(row, { status: 'failed', error: detail });
+      this.updatePrereq('auth', { status: 'waiting' });
+    }
+    this.updateState({ lastError: detail, stopReason: 'disk', ...(row ? { authMode: 'none' as const } : {}) });
+    this.noteSetupFailure('disk');
+    return true;
+  }
 
   /** The plain reason behind a failed install, when there is one. */
   private async stopReasonFor(error: string | undefined): Promise<'offline' | 'disk' | undefined> {
