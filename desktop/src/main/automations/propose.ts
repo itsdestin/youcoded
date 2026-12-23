@@ -39,7 +39,7 @@ export function pageNamed(pages: readonly PageSummary[], key: unknown): Automati
 
 /** The project holding a folder the automation may change files in, the closest one when several do. Never
  *  the home folder: everything is inside it, so the link would say nothing. */
-export function projectSavedInto(projects: readonly { name: string; path: string }[], permissions: unknown): AutomationLink | undefined {
+function projectSavedInto(projects: readonly { name: string; path: string }[], permissions: unknown): AutomationLink | undefined {
   const inside = (root: string, dir: string) => { const rel = path.relative(root, dir); return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel); };
   const home = os.homedir();
   for (const p of Array.isArray(permissions) ? permissions as { kind?: unknown; change?: unknown; folder?: unknown }[] : []) {
