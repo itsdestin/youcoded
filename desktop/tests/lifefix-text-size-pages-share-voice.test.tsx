@@ -95,9 +95,14 @@ describe('the share summary', () => {
 
 describe('the Pages side list on a short window (large text)', () => {
   const page = { id: 'p:cards', name: 'Cards', description: '', icon: 'page', home: { kind: 'personal' as const }, pinned: false, updatedAt: '', htmlStamp: 1, connections: [], openSites: [] };
-  const show = (short: boolean) => {
+  const show = (short: () => boolean, listeners = new Set<(e: { matches: boolean }) => void>()) => {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-    vi.stubGlobal('matchMedia', (q: string) => ({ matches: short && q.includes('max-height'), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+    vi.stubGlobal('matchMedia', (q: string) => {
+      const rail = q.includes('max-height');
+      return { get matches() { return rail && short(); }, media: q,
+        addEventListener: (_: string, l: (e: { matches: boolean }) => void) => { if (rail) listeners.add(l); },
+        removeEventListener: (_: string, l: (e: { matches: boolean }) => void) => { listeners.delete(l); } };
+    });
     snapshot.current.pages = [page];
     claude({ capabilities: {}, pages: { get: vi.fn(async () => ({ ok: true, page: { ...page, html: '<p>x</p>', data: null } })), list: vi.fn(async () => []) } });
     render(
@@ -108,11 +113,21 @@ describe('the Pages side list on a short window (large text)', () => {
     return ['Add a page', 'Manage pages'].map((name) => screen.getByRole('button', { name }).closest('.overflow-y-auto'));
   };
   it('lets the two buttons scroll with the list', async () => {
-    const [add, manage] = show(true);
+    const [add, manage] = show(() => true);
     expect(add).not.toBeNull();
     expect(manage).toBe(add);
   });
+  it('keeps an open "Add a page" popup when the window becomes short', async () => {
+    let short = false;
+    const listeners = new Set<(e: { matches: boolean }) => void>();
+    show(() => short, listeners);
+    fireEvent.click(screen.getByRole('button', { name: 'Add a page' }));
+    expect(screen.getByText('Import a shared page')).toBeInTheDocument();
+    short = true;
+    act(() => { listeners.forEach((l) => l({ matches: true })); });
+    expect(screen.getByText('Import a shared page')).toBeInTheDocument();
+  });
   it('keeps them pinned at normal height', async () => {
-    expect(show(false)).toEqual([null, null]);
+    expect(show(() => false)).toEqual([null, null]);
   });
 });

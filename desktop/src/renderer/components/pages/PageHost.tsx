@@ -942,7 +942,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               ))}
             </div>
           ) : (<>
-          <div className="scroll-mask flex-1 overflow-y-auto p-2">
+          {/* Short window: the outer box scrolls list and buttons together. Only classes change, so an open
+              "Add a page" popup survives a resize or a text-size change. */}
+          <div className={shortRail ? 'scroll-mask flex-1 overflow-y-auto' : 'flex-1 min-h-0 flex flex-col'}>
+          <div className={shortRail ? 'p-2' : 'scroll-mask flex-1 overflow-y-auto p-2'}>
             {builtin.length > 0 && (
               <RailGroup label="Built in">
                 {builtin.map((p) => (
@@ -967,9 +970,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
                 ))}
               </RailGroup>
             ))}
-            {shortRail && railButtons}
           </div>
-          {!shortRail && railButtons}
+          {railButtons}
+          </div>
           </>)}
         </aside>
         )}
