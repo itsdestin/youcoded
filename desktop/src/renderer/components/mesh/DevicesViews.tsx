@@ -48,9 +48,8 @@ const clockTime = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { hou
 
 function rowStatus(d: MeshDeviceRow, now: number): string {
   // WHY first, even for this device: the holder fetching back what it let go says so on its own card
-  if (d.superHost && d.catchingUp) return `${W.catchingUp} · ${kindLabel(d.platform)}`;
   if (d.isThis) return `${W.thisDevice} · ${kindLabel(d.platform)}`;
-  // WHY the super-host's own wording first: the approved warn/quiet pictures replace "Last on ..." with "Not reachable since <time>"; a catching-up holder says so instead of its path.
+  // WHY the super-host's own wording first: the approved warn/quiet pictures replace "Last on ..." with "Not reachable since <time>".
   if (d.superHost && d.unreachableMs != null) return `${W.notReachableSince(clockTime(now - d.unreachableMs))} · ${kindLabel(d.platform)}`;
   const status = d.pending ? W.notFinished : d.online ? (d.path === 'direct' ? W.direct : d.path === 'relay' ? W.viaRelay : W.online) : d.lastSeenMs !== null ? W.lastOn(agoText(d.lastSeenMs, now)) : W.offline;
   return `${status} · ${kindLabel(d.platform)}`;

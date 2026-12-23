@@ -39,8 +39,6 @@ export interface MeshDeviceRow {
   unreachableMs?: number | null;
   /** This device can hold the role (a computer: yes; a phone: no). Read on This device's row only. */
   canBeSuperHost?: boolean;
-  /** The super-host has just taken the role and is still copying everything; the card says so until it has all of it. */
-  catchingUp?: boolean;
   /** How this device is reached right now: `direct` = a live same-wifi link, `relay` = connected through the relay, `offline` = neither. Absent for this device. No `keeper` value: whether a frame went through the always-on device is decided per frame, so there is no per-device state to show. */
   path?: 'direct' | 'relay' | 'offline';
 }

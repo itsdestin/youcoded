@@ -618,7 +618,6 @@ export class MeshService {
   #filesOffReason: string | null = null;
   /** Super-host phase 2: does THIS device act as the super-host right now? Starts from the `keeper` option (the saved setting) and changes at run time with makeSuperHost / stopSuperHost / a newer statement naming someone else. */
   #keeperOn = false;
-  /** True while this device is fetching back the chats it let go, after taking the role (the card says "Catching up"). */
   filesOffReason(): string | null { return this.#filesOffReason; }
   async start(): Promise<void> {
     // WHY here and undone in stop(): the git runner is shared by the whole process, so only a device that said "no programs" turns it off, and only while this service lives

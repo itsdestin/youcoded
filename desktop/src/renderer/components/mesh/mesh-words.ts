@@ -75,7 +75,7 @@ export const W = {
   viaRelay: 'Connected via YouCoded mesh relay',
   offline: 'Offline',
   lastOn: (ago: string) => `Last on ${ago}`,
-  // Super-host (approved pictures cog-menu, confirm, warn, tag). DRAFT, wording pass later: rename window, first-time lines, catching-up line.
+  // Super-host (approved pictures cog-menu, confirm, warn, tag). DRAFT, wording pass later: rename window, first-time lines.
   superHostTag: 'Super-host',
   cogLabel: 'This device settings',
   cogRename: 'Rename',
@@ -91,7 +91,6 @@ export const W = {
   makeFirst: ['This device reads everything in your set.', 'Messages sent while you are away from home pass through our server and are not kept.', 'This device keeps a full copy.'],
   notReachableSince: (when: string) => `Not reachable since ${when}`,
   holdingBox: 'Our server is holding your chats until the super-host is back. Check that it is on and online.',
-  catchingUp: 'Catching up',
   notFinished: 'Not finished joining',
   addedBy: (name: string) => `Added by ${name}`,
   addDevice: 'Add a device',
