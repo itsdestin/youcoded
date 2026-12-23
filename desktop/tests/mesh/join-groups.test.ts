@@ -142,8 +142,10 @@ describe('the chat list while a device changes group', () => {
     for (let i = 1; i <= 8; i++) await makeChat(W, i % 2 ? 'A' : 'B', i);
     await sleep(1500);
     const errors: string[] = []; let reading = true;
-    const read = async (n: string): Promise<void> => { while (reading) { await W.get(n).chats().catch((e: unknown) => { errors.push(`${n} ${String(e)}`); }); await sleep(1); } };
-    const readers = [read('A'), read('B'), read('A'), read('B')];
+    const looks = (n: string): Array<() => Promise<unknown>> => [() => W.get(n).chats(), () => W.get(n).cloudCaching(), () => W.get(n).joinedBy(), () => W.get(n).flagsOf('no-such-chat'), () => W.get(n).chatSettings()];
+    // one reader for each thing the window reads, so that each is often in the middle of a read when the store is put away
+    const read = async (n: string, i: number): Promise<void> => { while (reading) { await looks(n)[i]().catch((e: unknown) => { errors.push(`${n} ${String(e)}`); }); await new Promise<void>((next) => setImmediate(next)); } };
+    const readers = ['A', 'B'].flatMap((n) => [0, 1, 2, 3, 4].map((i) => read(n, i)));
     await W.pair('B', 'A');
     await merged(['A', 'B'], await W.setIdOf('B'));
     reading = false; await Promise.all(readers);
