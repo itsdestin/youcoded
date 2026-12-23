@@ -34,6 +34,8 @@ export interface EditorFrameHandle {
   saveCopy(): Promise<OfficeSaveCopyResult>;
   /** "Close without saving" was confirmed: forget the unsaved changes so a close lets go. */
   discard(): Promise<void>;
+  /** "Close and keep changes for later": true once the recovery copy holds them and a close lets go. */
+  keepForLater(): Promise<boolean>;
     /** The strip's answer to edits kept for a file that changed since. */
   answerRecoverOffer(recover: boolean): Promise<void>;
 }
@@ -635,6 +637,18 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       }
     },
     discard: () => discardRef.current(),
+    keepForLater: async () => {
+      const b = officeBridge();
+      const t = openedRef.current?.token;
+      if (!b || !t) return false;
+      await journalRef.current(); // the newest typing into the recovery copy
+      const found = await b.invoke(t, 'recovery_candidates', {}).catch((cause: unknown) => { reportFailure({ what: 'check the recovery copy', cause, where: 'EditorFrame.keepForLater', show: 'log-only' }); return null; });
+      if (!Array.isArray(found) || found.length === 0) return false;
+      replacedRef.current = true; // nothing more from this editor
+      discardPending();
+      markUnchanged(file.path);
+      return true;
+    },
     answerRecoverOffer: async (recover) => {
       const b = officeBridge();
       const t = openedRef.current?.token;

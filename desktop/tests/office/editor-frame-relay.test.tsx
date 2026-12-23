@@ -1117,7 +1117,7 @@ describe('Recover unsaved changes over an editor that was typed in', () => {
     r.fromEditor({ yc: 'rpc', id: 1, cmd: 'set_document_modified', args: { modified: true } });
     act(() => { void r.handle.current!.answerRecoverOffer(true); });
     await settle();
-    const asked = () => bridge.invoke.mock.calls.map((c) => (c as unknown[])[1]).filter((c) => c === 'save_file' || c === 'recovery_accept_held');
+    const asked = () => (vi.mocked(bridge.invoke).mock.calls as unknown[][]).map((c) => c[1]).filter((c) => c === 'save_file' || c === 'recovery_accept_held');
     // The typing is saved before the kept changes replace it: nothing is recovered yet.
     expect(r.saves()).toBe(1);
     expect(asked()).toEqual([]);
