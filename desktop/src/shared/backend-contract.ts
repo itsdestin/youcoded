@@ -401,6 +401,7 @@ export const IPC = {
   BROWSER_INPUT: 'browser:input',
   BROWSER_VIEW_SIZE: 'browser:view-size',
   BROWSER_SELECTION: 'browser:selection',
+  BROWSER_CAPTURE: 'browser:capture',
   BROWSER_STATE_CHANGED: 'browser:state-changed',
   BROWSER_FRAME: 'browser:frame',
   BROWSER_INFO_CHANGED: 'browser:info-changed',
@@ -592,6 +593,9 @@ export const IPC = {
   // fs:read-head: first bytes of a user-chosen file for a preview tile, capped in main (shared/read-head.ts); sensitive paths refused.
   FS_READ_HEAD: 'fs:read-head',
   FILE_UPLOAD: 'file:upload',
+  // The message box's "@" file list and long-paste card (computer windows only).
+  FS_FIND_FILES: 'fs:find-files',
+  FS_SAVE_PASTED_TEXT: 'fs:save-pasted-text',
   PERMISSIONS_LIST: 'permissions:list',
   PERMISSIONS_REMOVE: 'permissions:remove',
   PERMISSIONS_REMOVE_PROJECT: 'permissions:remove-project',
@@ -1430,6 +1434,10 @@ interface ClaudeApi {
   // capped in main (shared/read-head.ts).
   fs: {
     readHead: (filePath: string, maxBytes?: number) => Promise<import('./read-head').ReadHeadResult>;
+    /** The "@" list: file names under a chat's folder. The computer's windows only; a phone is refused. */
+    findFiles: (folder: string, query: string) => Promise<{ ok: boolean; files: string[]; truncated: boolean }>;
+    /** Save a very long paste as a file to attach. null = not saved, keep the words in the box. */
+    savePastedText: (text: string) => Promise<string | null>;
   };
   permissions: {
     list: () => Promise<import('./permission-types').StoredProject[]>;

@@ -2,7 +2,7 @@
 // Frames go only to windows watching that conversation, never broadcast; state changes go to every window.
 import { BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
-import type { BrowserFrame, BrowserInfo, BrowserInputEvent, BrowserSessionState, MyChromeCheck, PromptAnswer } from '../../shared/browser-types';
+import type { BrowserCapture, BrowserFrame, BrowserInfo, BrowserInputEvent, BrowserSessionState, MyChromeCheck, PromptAnswer } from '../../shared/browser-types';
 import { getBrowserClient } from '../assistant-browser/browser-electron';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -261,6 +261,16 @@ export const browserChannels: MainChannelDef[] = [
       const client = getBrowserClient();
       if (!client.alive) return '';
       return client.command<string>({ cmd: 'selection', sessionId });
+    },
+  }),
+  defineChannel({
+    name: IPC.BROWSER_CAPTURE, kind: 'handle', desktopOnly: true,
+    // "Ask about this" and the camera. Never starts the worker: there is no page to read without it.
+    handler: async (payload) => {
+      const sessionId = str(payload?.sessionId, 'sessionId');
+      const client = getBrowserClient();
+      if (!client.alive) throw new Error('No page is open.');
+      return client.command<BrowserCapture>({ cmd: 'capture', sessionId, picture: payload?.picture === true });
     },
   }),
   defineChannel({
