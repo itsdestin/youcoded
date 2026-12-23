@@ -28,6 +28,16 @@ function fixture(body: string): SkillEntry {
 }
 
 describe('skill catalog', () => {
+  // A copy installed by an earlier build must not offer an iPhone model a way to build Pages nobody there can open.
+  it('offers no page builder to an iPhone chat', () => {
+    const entries = [{ ...entryFor('wecoded-pages-plugin:page-builder'), pluginName: 'wecoded-pages-plugin' }, entryFor('demo')];
+    expect(createSkillCatalog(entries).list().map((s) => s.id)).toContain('wecoded-pages-plugin:page-builder');
+    process.env.YOUCODED_HOST_OS = 'ios';
+    try {
+      expect(createSkillCatalog(entries).list().map((s) => s.id)).toEqual(['demo']);
+    } finally { delete process.env.YOUCODED_HOST_OS; }
+  });
+
   it('loads a project-local skill when given that session’s cwd', () => {
     const project = fs.mkdtempSync(path.join(os.tmpdir(), 'youcoded-project-catalog-'));
     try {

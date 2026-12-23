@@ -34,7 +34,9 @@ vi.mock('../src/main/artifacts/project-file-discovery', () => ({ invalidateDisco
 vi.mock('../src/main/artifacts/project-manager', () => ({
   ensureProject: m.ensureProject, ensureProjectCoalesced: m.ensureProjectCoalesced, applyGitTreatmentCoalesced: m.applyGitTreatmentCoalesced,
 }));
-vi.mock('../src/main/artifacts/cas-write', () => ({ sweepStaleTmp: m.sweepStaleTmp }));
+vi.mock('../src/main/artifacts/cas-write', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/main/artifacts/cas-write')>(), sweepStaleTmp: m.sweepStaleTmp,
+}));
 vi.mock('../src/main/artifacts/project-watcher', () => ({
   watchProject: m.watchProject, unwatchProject: m.unwatchProject, dropSubscriber: m.dropSubscriber,
   noteOwnWrite: m.noteOwnWrite, invalidateSidecarIdCache: m.invalidateSidecarIdCache,
@@ -422,6 +424,15 @@ describe('save', () => {
     fs.chmodSync(f, 0o600);
     await save({ artifactId: 'run.sh', content: 'newer' });
     expect(fs.statSync(f).mode & 0o777).toBe(0o600);
+  });
+
+  it('reports a written file as saved even when its history cannot be updated', async () => {
+    fs.writeFileSync(path.join(root, 'a.md'), 'old');
+    m.readSidecarShared.mockResolvedValue({ artifacts: [{ id: 'rec1', kind: 'internal', path: 'a.md', absolutePath: null }] });
+    m.appendVersion.mockRejectedValueOnce(new Error('disk full'));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await save({ artifactId: 'rec1', content: 'v2' })).toMatchObject({ ok: true, mtimeMs: expect.any(Number) });
+    expect(fs.readFileSync(path.join(root, 'a.md'), 'utf8')).toBe('v2');
   });
 
   it('returns the authorizer refusal untouched and writes nothing', async () => {

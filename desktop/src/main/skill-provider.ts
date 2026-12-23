@@ -14,7 +14,8 @@ import { PluginOffSwitch, BLOCKED_MESSAGE, turnedOffDir, detachPluginExtras } fr
 import { reconcileHooks } from './hook-reconciler';
 import { reconcileMcp } from './mcp-reconciler';
 import { log } from './logger';
-import { BUNDLED_PLUGIN_IDS, isBundledPlugin } from '../shared/bundled-plugins';
+import { bundledPluginIdsFor, isBundledPlugin } from '../shared/bundled-plugins';
+import { hostOs } from './headless/host-bridge';
 import { getBundledPin, planBundledSync } from './bundled-plugin-sync';
 // The host the catalog is served from.
 import { MARKETPLACE_API_HOST } from '../renderer/state/marketplace-api-client';
@@ -815,7 +816,7 @@ export class LocalSkillProvider {
     type ReconcileAction = 'installed' | 'upgraded' | 'unchanged' | 'skipped-dev' | 'failed';
     // Off-switch: a built-in plugin on the list must not be put back at launch.
     const blocked = await this.offSwitch.getList();
-    const ids = [...BUNDLED_PLUGIN_IDS].filter((id) => !blocked.has(id));
+    const ids = bundledPluginIdsFor(hostOs()).filter((id) => !blocked.has(id));
 
     // WHY: ~/.claude is shared with the live app; a run-dev.sh copy must never rewrite the real install.
     if (process.env.YOUCODED_PROFILE && process.env.YOUCODED_BUNDLED_UPGRADE !== '1') {

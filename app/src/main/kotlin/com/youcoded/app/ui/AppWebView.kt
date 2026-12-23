@@ -7,6 +7,7 @@ import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -33,6 +34,7 @@ object AppWebView {
         host: HostJsBridge,
         homeDir: File,
         pickFiles: (ValueCallback<Array<Uri>>) -> Unit,
+        onRendererGone: (WebView) -> Boolean,
     ): WebView {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         return WebView(context).apply {
@@ -90,6 +92,12 @@ object AppWebView {
                 .build()
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) { LegacyStorageMigration.onPageLoaded(context) }
+
+                // Android kills the whole app, the running assistant with it, unless this says it was handled.
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    android.util.Log.w("AppWebView", "the page's process is gone (crashed=${detail.didCrash()}); building a new page")
+                    return onRendererGone(view)
+                }
 
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     return urlRouter.onNavigation(request.url.toString(), request.isForMainFrame, request.hasGesture())
