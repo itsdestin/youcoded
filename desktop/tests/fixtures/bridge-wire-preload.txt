@@ -514,6 +514,27 @@ marketplaceApi.reportItem#2 | invoke marketplace:report-item {"sessionId":"s","i
 marketplaceApi.thumb#0 | invoke marketplace:thumb  | = | = | =
 marketplaceApi.thumb#1 | invoke marketplace:thumb "s0" | = | = | =
 marketplaceApi.thumb#2 | invoke marketplace:thumb {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mcp.cancelSignIn | invoke mcp:cancel-sign-in  | = | = | =
+mcp.check#0 | invoke mcp:check {"id":"<undefined>"} | = | = | =
+mcp.check#1 | invoke mcp:check {"id":"s0"} | = | = | =
+mcp.check#2 | invoke mcp:check {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mcp.list | invoke mcp:list  | = | = | =
+mcp.remove#0 | invoke mcp:remove {"id":"<undefined>"} | = | = | =
+mcp.remove#1 | invoke mcp:remove {"id":"s0"} | = | = | =
+mcp.remove#2 | invoke mcp:remove {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mcp.save#0 | invoke mcp:save  | = | = | =
+mcp.save#1 | invoke mcp:save "s0" | = | = | =
+mcp.save#2 | invoke mcp:save {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mcp.setEnabled#0 | invoke mcp:set-enabled {"id":"<undefined>","enabled":"<undefined>"} | = | = | =
+mcp.setEnabled#1 | invoke mcp:set-enabled {"id":"s0","enabled":"s1"} | = | = | =
+mcp.setEnabled#2 | invoke mcp:set-enabled {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"enabled":{"raw":true}} | = | = | =
+mcp.signIn#0 | invoke mcp:sign-in {"id":"<undefined>"} | = | = | =
+mcp.signIn#1 | invoke mcp:sign-in {"id":"s0"} | = | = | =
+mcp.signIn#2 | invoke mcp:sign-in {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mcp.signInStatus | invoke mcp:sign-in-status  | = | = | =
+mcp.signOut#0 | invoke mcp:sign-out {"id":"<undefined>"} | = | = | =
+mcp.signOut#1 | invoke mcp:sign-out {"id":"s0"} | = | = | =
+mcp.signOut#2 | invoke mcp:sign-out {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 media.answer#0 | invoke media:answer  | = | = | =
 media.answer#1 | invoke media:answer "s0" | = | = | =
 media.answer#2 | invoke media:answer {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =

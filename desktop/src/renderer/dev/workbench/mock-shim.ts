@@ -26,6 +26,7 @@ import { createLiveMocks } from './mock/live';
 import { createSystemMocks } from './mock/system';
 import { createModelMocks } from './mock/models';
 import { createMarketMocks } from './mock/market';
+import { createConnectionsMock } from './mock/connections';
 import { HAND_WRITTEN } from './mock/hand-written';
 import { withCatchAll, NAMESPACES, applyFailSwitch, applyStallSwitch } from './mock/catch-all';
 import { setLatency, getLatency, delay } from './mock/latency';
@@ -97,7 +98,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       store.getState().sessions.forEach((x: any, i: number) => { perSession[x.id] = { status: colours[i] ?? 'gray' }; });
       return { anyNeedsAttention: true, perSession };
     } } } : { attention: { presence: (p: { sessionId: string | null }) => { if (p?.sessionId === 'wb-6' && !unseen.opened) { unseen.opened = true; summarySubs.forEach((say) => say()); } } } }),
-    skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, antigravity, openrouter, claudeCode, network, search, performance: perfMock,
+    skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, antigravity, openrouter, claudeCode, network, search, mcp: createConnectionsMock(store, activeScenario), performance: perfMock,
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
     pages: createPagesMock(activeScenario),
     // The built-in Automations page's fake (automations-mock.ts).
