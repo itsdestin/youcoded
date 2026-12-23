@@ -365,6 +365,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   let lastPress: { ok?: boolean; failure?: { reason: string } } | Error | null = null;
   /** Refusals of "Continue here" that name something the person can wait for. */
   const WAITS = ['chat-unreachable', 'reply-running', 'message-waiting', 'chat-checking', 'no-answer', 'chat-arriving', 'chat-moved-first', 'chat-too-big'];
+  /** The window's half of a move: the tab that asked ends its own copy (MoveChat.tsx). The device that runs the chat has its copy ended by the service, so that one is left to it. */
+  const windowCloses = (by: string, owner: string | null): void => { if (owner !== by && app[by].open) shut(by); };
   const step = async (s: Step, offered = false): Promise<void> => {
     const at = (i: number): string => (i < 0 ? live().find((x) => app[x].open && !(extra.has(x) && held(x))) ?? live()[0] : live()[i % live().length]);
     if (s.k === 'move') {
@@ -381,6 +383,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       // (a network lost in the middle of a move can leave the asker without an answer to give: "no answer" then claims nothing either way)
       if (muted) dev[muted].carrier.passFilter = null;
       const ok = !(r instanceof Error) && (r as { ok?: boolean }).ok === true;
+      if (ok) windowCloses(by, owner);
       // (a holder that is switched off cannot be asked: its chat may be moved, and its waiting message is kept there as "not sent": move-follow.test.ts)
       if (ok && holder && holder !== to && online(holder) && waited && app[holder].waiting) breaksNow('moved-with-a-message-waiting', `${to} took the chat while a message was still waiting on ${holder}`);
       // a hand-over made by a device that knew of the last "Continue here" replaces it
@@ -587,9 +590,11 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     const to = live().find((d) => d !== host);
     if (to) {
       let r: unknown;
+      const owner = await hostOf(host!);
       for (let tries = 0; tries < 3; tries++) { exited = null; r = await drive(host, `final move to ${to}`, () => dev[host!].svc.moveChatTo(idOf(to), CHAT)); if ((r as { ok?: boolean }).ok) break; await settle(); }
       if (!(r as { ok?: boolean }).ok) breaksNow('refused-for-ever', `all online and quiet, but the move from ${host} to ${to} answers ${JSON.stringify(r)}`);
       else {
+      windowCloses(host!, owner);
       claim = null;   // (asked of the device that runs it, after everyone agreed)
       await settle(); trace?.(`--- moved ${host} to ${to}`); await show();
       if (!app[to].open || app[host!]?.open) breaksNow('refused-for-ever', `the move to ${to} said ok, but it runs on ${live().filter((d) => app[d].open).join(',') || 'nobody'}`);
