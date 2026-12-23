@@ -2229,6 +2229,7 @@ describe('NativeSessionHost', () => {
         h.send(sid, 'first');
         h.send(sid, 'waiting');
         await vi.waitFor(() => expect(failed).toBe(1));
+        // settle: nothing more may be sent.
         await new Promise((r) => setTimeout(r, 40));
         expect(sent).toEqual(['first']);
         expect(h.queuedMessagesFor(sid).map((q) => q.content)).toEqual(['waiting']);

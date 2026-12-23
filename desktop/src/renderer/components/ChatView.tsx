@@ -1010,7 +1010,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 );
               }
               // Reopened: the last reply failed for a passing reason, or the app closed under it.
-              const unfinished = provider === 'native' ? unfinishedToShow(state) : null;
+              const unfinished = native ? unfinishedToShow(state) : null;
               if (unfinished) {
                 return <KeepGoingRow
                   line={unfinished === 'app-closed' ? 'Stopped when the app closed.' : "This reply didn't finish."}
