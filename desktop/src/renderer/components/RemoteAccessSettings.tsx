@@ -215,10 +215,12 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                                 disabled={hostOnly && !listening}
                                 className="w-full"
                               >
-                                {listening ? 'Show QR code' : 'Turn on and show QR code'}
+                                {/* By the switch, not by `listening`: "Turn on" beside a switch reading On makes no sense. */}
+                                {config?.enabled ? 'Show QR code' : 'Turn on and show QR code'}
                               </Button>
                               {/* No QR means the server did not start: say why, beside the button that was pressed. */}
-                              {!listening && notListening && <FieldError as="p" size="2xs">{notListening}</FieldError>}
+                              {/* Only once pressed: before that the Server section below already says it. */}
+                              {showSetupQR && !listening && notListening && <FieldError as="p" size="2xs">{notListening}</FieldError>}
                               {saveNotices.turnOn}
                             </div>
                           )
@@ -323,7 +325,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                         <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                           <path strokeLinecap="round" strokeLinejoin="round" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
                         </svg>
-                        {listening ? 'Add device' : 'Turn on and add device'}
+                        {config?.enabled ? 'Add device' : 'Turn on and add device'}
                       </Button>
                     )}
 

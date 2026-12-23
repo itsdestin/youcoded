@@ -266,6 +266,26 @@ describe('a switched-off server has no QR code to scan', () => {
   });
 });
 
+describe('switched on but never started', () => {
+  // The switch reads On, so the button must not offer to "turn on".
+  it('offers the QR code, starts the server when pressed, and says why once when it cannot', async () => {
+    let asked = 0;
+    claude({
+      getConfig: vi.fn(async () => ({ enabled: true, port: 9900, hasPassword: true, clientCount: 0, keepAwakeHours: 0 })),
+      getStatus: vi.fn(async () => ({ state: 'failed', reason: 'port is busy', port: 9900 })),
+      setConfig: vi.fn(async () => { asked += 1; return { enabled: true, error: 'port is busy' }; }),
+      detectTailscale: vi.fn(async () => running),
+    });
+    await openRemote();
+    expect(screen.queryByRole('button', { name: /Turn on/ })).toBeNull();
+    expect(screen.getAllByText(/port is busy/)).toHaveLength(1);
+    await click('Show QR code');
+    await tick(10);
+    expect(asked).toBe(1);
+    expect(screen.queryByText('Then scan to connect:')).toBeNull();
+  });
+});
+
 describe('Diagnose on a failed setup', () => {
   it('asks the bug report to diagnose Remote access, and names no model', () => {
     const report = vi.fn();
