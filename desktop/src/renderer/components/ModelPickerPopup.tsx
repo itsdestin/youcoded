@@ -491,7 +491,6 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
                 runsOn="host" // the conversation lives on the computer; a phone switching its model is executed there
                 defaultOpen
                 layout="flat"
-                pinSelectedToTop
                 hideSearch={!isNative}
                 onManageModels={openModelSettings}
               />

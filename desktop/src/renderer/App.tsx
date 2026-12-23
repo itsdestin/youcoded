@@ -2547,7 +2547,8 @@ function AppInner() {
                   {sharedNote}
                   <NewSessionFields
                     form={welcomeForm}
-                    includeTerminal
+                    // A newcomer with no assistant yet must not be able to start a blank command window instead.
+                    includeTerminal={!firstTimeWelcome}
                     onManageProjects={() => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' })}
                     onManageModels={openModelSettings}
                   />

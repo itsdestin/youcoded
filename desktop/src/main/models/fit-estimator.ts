@@ -263,7 +263,7 @@ export interface FitInputs {
   loadedBytes: number;
 }
 
-const ADVICE = "Lower this model's context length in its Settings to shrink this.";
+const ADVICE = "To use less memory, lower Context length (how much of a chat it remembers) in this model's Settings.";
 
 /**
  * need = model + vision + KV + headroom:
@@ -374,7 +374,7 @@ function labelFor(fit: FitEstimate['fit'], poolIsGpu: boolean, splits: boolean):
   if (fit === 'too-large') return 'Too large for this machine';
   if (fit === 'fits') return poolIsGpu ? 'Runs fast — fits on your GPU' : 'Should run well on this machine';
   // A split model runs, only slower; say both.
-  if (splits && poolIsGpu) return 'Runs, but splits across your GPU and memory';
+  if (splits && poolIsGpu) return 'Runs slower — too big for your graphics card alone';
   return 'Will be tight — close other apps first';
 }
 
