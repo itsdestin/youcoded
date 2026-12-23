@@ -39,7 +39,7 @@ function setup(st: TtsStatus, speak?: (req: any) => Promise<TtsSpeakResult>, opt
   const played: Array<{ onEnd: () => void; onNearEnd?: () => void }> = [];
   const player: ReadAloudPlayer = {
     schedule: vi.fn(async (_b, onEnd, onNearEnd) => { played.push({ onEnd, onNearEnd }); }),
-    pause: vi.fn(), resume: vi.fn(), stop: vi.fn(),
+    prime: vi.fn(), pause: vi.fn(), resume: vi.fn(), stop: vi.fn(),
   };
   const device: DeviceVoice = {
     status: vi.fn(async () => opts.device ?? { available: true, voices: [{ id: 'v1', name: 'Voice One', lang: 'en-US' }] }),
@@ -137,6 +137,30 @@ describe('the read-aloud store', () => {
     expect(t.store.get().phase).toBe('idle');
   });
 
+  it('asking again while the voice is already downloading shows that download and reads when it is done', async () => {
+    const t = setup(status({ basic: { state: 'downloading', percent: 30 } }), undefined, { prefs: { mode: 'basic' } });
+    let done!: () => void;
+    (t.bridge.download as any).mockImplementation(() => new Promise((res) => { done = () => res({ ok: true }); }));
+    const started = t.store.start('m1', 'One.');
+    await vi.waitFor(() => expect(t.bridge.download).toHaveBeenCalledWith('en'));
+    expect(t.store.get().phase).toBe('downloading');
+    t.emit({ type: 'readiness', lang: 'en', state: { state: 'downloading', percent: 60 } });
+    expect(t.store.get().percent).toBe(60);
+    done(); await started;
+    expect(t.store.get().phase).toBe('reading');
+  });
+
+  it('a request that never comes back ends with a notice, not a chip stuck on Reading', async () => {
+    const lost = async (): Promise<TtsSpeakResult> => { throw new Error('the connection to your computer timed out'); };
+    for (const over of [{}, { prefs: { mode: 'cloud' as const } }]) {
+      const t = setup(status({ cloud: { ready: true } as any }), lost, over);
+      await t.store.start('m1', 'One.');
+      await vi.waitFor(() => expect(t.store.get().phase).toBe('failed'));
+      expect(t.store.get().error).toContain('timed out');
+      expect(t.bridge.speak).toHaveBeenCalledTimes(1); // a paid part is never sent again by itself
+    }
+  });
+
   it('events from an older reading are ignored', async () => {
     const t = setup(status());
     await t.store.start('m1', 'One.');
@@ -145,11 +169,46 @@ describe('the read-aloud store', () => {
     expect(t.played).toHaveLength(0);
   });
 
-  it('a voice error shows the reason and stops', async () => {
+  it('lets go of the woken sound output when nothing is going to be read', async () => {
+    for (const st of [status({ basic: { state: 'needs-download', sizeMb: 64 } }), status({ basic: { state: 'unavailable', reason: 'no' } }), status({ defaultTier: 'device' })]) {
+      const t = setup(st, undefined, st.defaultTier === 'device' ? { prefs: { mode: 'cloud' } } : {});
+      await t.store.start('m1', 'One.');
+      expect(t.store.get().phase).not.toBe('reading');
+      expect((t.player.stop as any).mock.invocationCallOrder.at(-1)).toBeGreaterThan((t.player.prime as any).mock.invocationCallOrder.at(-1));
+    }
+  });
+
+  it('wakes the sound output inside the tap, after ending the reading before it and before anything is awaited', async () => {
+    const t = setup(status());
+    const first = t.store.start('m1', 'One.');
+    expect(t.player.prime).toHaveBeenCalledTimes(1);
+    await first;
+    const second = t.store.start('m2', 'Two.');
+    expect(t.player.prime).toHaveBeenCalledTimes(2);
+    expect((t.player.prime as any).mock.invocationCallOrder[1]).toBeGreaterThan((t.player.stop as any).mock.invocationCallOrder.at(-1));
+    await second;
+  });
+
+  it('a free voice that stops once carries on from the sentence being heard, without a notice', async () => {
+    const t = setup(status());
+    await t.store.start('m1', 'One. Two. Three.');
+    const sent = () => (t.bridge.speak as any).mock.calls.map((c: any) => c[0]);
+    const id = sent()[0].readId;
+    for (const n of [0, 1]) t.emit({ type: 'chunk', readId: id, seq: n, sentence: n, sampleRate: 22050, samples: new Float32Array(4).buffer });
+    await vi.waitFor(() => expect(t.played).toHaveLength(2));
+    t.played[0].onEnd(); // "One." was heard; "Two." was playing
+    t.emit({ type: 'error', readId: id, message: 'The voice stopped.' });
+    expect(t.store.get().phase).toBe('reading');
+    expect(sent()[1]).toMatchObject({ from: 1 });
+    expect(sent()[1].readId).not.toBe(id);
+  });
+
+  it('a voice that stops twice shows the reason and stops', async () => {
     const t = setup(status());
     await t.store.start('m1', 'One.');
-    const id = (t.bridge.speak as any).mock.calls[0][0].readId;
-    t.emit({ type: 'error', readId: id, message: 'The voice stopped.' });
+    const sent = () => (t.bridge.speak as any).mock.calls.map((c: any) => c[0]);
+    t.emit({ type: 'error', readId: sent()[0].readId, message: 'The voice stopped.' });
+    t.emit({ type: 'error', readId: sent()[1].readId, message: 'The voice stopped.' });
     expect(t.store.get().phase).toBe('failed');
     expect(t.store.get().error).toBe('The voice stopped.');
   });
@@ -267,6 +326,9 @@ describe('the read-aloud store', () => {
       expect(t.store.get().phase).toBe('reading');
       const id = (t.device.speak as any).mock.calls[0][0].readId;
       t.emitDevice({ type: 'device-error', readId: id, message: 'The voice stopped.' });
+      // Tried once more by itself; a second stop is shown.
+      const again = (t.device.speak as any).mock.calls[1][0].readId;
+      t.emitDevice({ type: 'device-error', readId: again, message: 'The voice stopped.' });
       expect(t.store.get().phase).toBe('failed');
       expect(t.store.get().error).toBe('The voice stopped.');
     });

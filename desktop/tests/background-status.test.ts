@@ -48,6 +48,10 @@ describe('describeAsk', () => {
     expect(describeAsk({ payload: { tool_name: 'Edit', tool_input: { file_path: 'C:\\Users\\sam\\plan.docx' } } })).toBe('Wants to change plan.docx');
   });
 
+  it('says a plan is waiting, not the tool\'s internal name', () => {
+    expect(describeAsk({ payload: { tool_name: 'ExitPlanMode', tool_input: { plan: '# Plan' } } })).toBe('Has a plan for you to approve');
+  });
+
   it('keeps forward-slash paths working', () => {
     expect(describeAsk({ payload: { tool_name: 'Edit', tool_input: { file_path: '/a/b.ts' } } })).toBe('Wants to change b.ts');
     expect(describeAsk({ payload: { tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which one?' }] } } })).toBe('Which one?');

@@ -11,6 +11,9 @@ import type { SkillEntry, SkillComponents } from "../../../shared/types";
 import { isBundledPlugin, BUNDLED_REASON } from "../../../shared/bundled-plugins";
 import type { ThemeRegistryEntryWithStatus } from "../../../shared/theme-marketplace-types";
 import LikeButton from "./LikeButton";
+import ListButton from './ListButton';
+import CreateOwnButton from './CreateOwnButton';
+import { partRef } from '../../../shared/plugin-parts';
 import { SourceBadge, ScanBadge, AuthorBadge } from "./TrustBadges";
 import { CapabilityList } from "./CapabilityList";
 import FeedbackSection from "./FeedbackSection";
@@ -60,9 +63,12 @@ export default function MarketplaceDetailOverlay({
     // Match bare id or pluginName (see installedIds in MarketplaceScreen). A bundle member counts
     // as installed when its bundle is.
     const bundleId = entry.catalog?.partOf?.id;
+    // A bundle installed in part holds only the parts it lists.
+    const ref = partRef(entry);
+    const bundleParts = bundleId ? mp.packages[bundleId]?.parts : undefined;
     const installed = mp.installedSkills.some(
       (e) => e.id === target.id || e.pluginName === target.id
-        || (!!bundleId && (e.id === bundleId || e.pluginName === bundleId)),
+        || (!!bundleId && (e.id === bundleId || e.pluginName === bundleId) && (!bundleParts || (!!ref && bundleParts.includes(ref)))),
     );
     // A bundle's members that have their own catalog row; else the file viewer.
     const member = (name: string): SkillEntry | null =>
@@ -76,14 +82,23 @@ export default function MarketplaceDetailOverlay({
         onClose={onClose}
         installed={installed}
         favorited={favorited}
-        isInstalling={mp.installingIds.has(installTrackingKey('skill', target.id))}
+        // A part's install is tracked under its bundle.
+        isInstalling={mp.installingIds.has(installTrackingKey('skill', target.id)) || (!!bundleId && mp.installingIds.has(installTrackingKey('skill', bundleId)))}
         // The key is shared with uninstall and update: only an INSTALL failure feeds "Try again".
-        installError={errEntry?.op === 'install' ? errEntry.message : null}
+        installError={errEntry?.op === 'install' ? errEntry.message : (bundleId && mp.installError.get(installTrackingKey('skill', bundleId))?.op === 'install' ? mp.installError.get(installTrackingKey('skill', bundleId))!.message : null)}
         updateAvailable={!!mp.updateAvailable[target.id]}
         onNavigate={onNavigate}
         member={member}
-        onInstall={() => mp.installSkill(entry.id).catch(() => undefined)}
-        onUninstall={() => mp.uninstallSkill(entry.id).catch(() => undefined)}
+        // benign: a failed install is kept in installError and shown on this page
+        // With the bundle already in part, "all of it" means the rest of that bundle.
+        onInstall={() => (bundleId && mp.packages[bundleId]?.parts ? mp.installSkill(bundleId, '*') : mp.installSkill(entry.id)).catch(() => undefined)}
+        // benign: a failed install is kept in installError and shown on this page
+        onInstallPart={ref && bundleId ? () => mp.installSkill(bundleId, ref).catch(() => undefined) : undefined}
+        partial={!!mp.packages[entry.id]?.parts}
+        // benign: a failed install is kept in installError and shown on this page
+        onInstallRest={() => mp.installSkill(entry.id, '*').catch(() => undefined)}
+        // A part is removed with its bundle: there is no removing one alone.
+        onUninstall={() => mp.uninstallSkill(bundleId ?? entry.id).catch(() => undefined)}
         onToggleFavorite={() => mp.setFavorite(entry.id, !favorited).catch((e) => announceFailed('change your favorites', e))}
         onShare={onOpenShareSheet ? () => onOpenShareSheet(entry.id) : undefined}
       />
@@ -145,7 +160,8 @@ export function ShareIcon() {
   );
 }
 
-function QuickActions({ installed, favorited, onToggleFavorite, onShare, shareNeedsInstall, noShare }: {
+function QuickActions({ listKey, installed, favorited, onToggleFavorite, onShare, shareNeedsInstall, noShare }: {
+  listKey: string;
   installed: boolean; favorited: boolean; onToggleFavorite(): void; onShare?(): void; shareNeedsInstall: boolean;
   /** A built-in theme has no link to share. */
   noShare?: boolean;
@@ -166,6 +182,7 @@ function QuickActions({ installed, favorited, onToggleFavorite, onShare, shareNe
       >
         <StarIcon filled={favorited} />
       </Button>
+      <ListButton itemKey={listKey} />
       {!noShare && (
         <Button
           variant="ghost"
@@ -194,7 +211,13 @@ function InstallingButton() {
 function SkillDetail({
   entry, screen, onClose, installed, favorited, isInstalling, installError, updateAvailable,
   onInstall, onUninstall, onToggleFavorite, onShare, onNavigate, member,
+  onInstallPart, partial, onInstallRest,
 }: {
+  // Set on a part that can be installed without the rest of its bundle.
+  onInstallPart?(): void;
+  // Only some of this bundle is installed.
+  partial?: boolean;
+  onInstallRest?(): void;
   entry: SkillEntry;
   screen: string;
   onClose(): void;
@@ -237,9 +260,11 @@ function SkillDetail({
       <DetailActions>
         {/* Bundled plugins cannot be uninstalled (the IPC handler rejects it too). */}
         <Button variant="secondary" size="lg" onClick={onUninstall} disabled={bundled} title={bundled ? BUNDLED_REASON : undefined}>
-          Uninstall
+          {catalog?.partOf ? `Uninstall ${catalog.partOf.displayName}` : 'Uninstall'}
         </Button>
         {updateAvailable && <UpdateButton id={entry.id} kind="skill" variant="button" primary block />}
+        {partial && onInstallRest && <Button size="lg" onClick={onInstallRest}>Install the rest</Button>}
+        {!partial && !bundled && !catalog?.partOf && <CreateOwnButton id={entry.id} name={entry.displayName} />}
       </DetailActions>
     );
   } else if (!installable) {
@@ -258,7 +283,12 @@ function SkillDetail({
       </DetailActions>
     );
   } else if (!installError) {
-    actions = <DetailActions><Button size="lg" onClick={onInstall}>Install</Button></DetailActions>;
+    actions = (
+      <DetailActions>
+        {onInstallPart && <Button size="lg" onClick={onInstallPart}>Install just this</Button>}
+        <Button size="lg" variant={onInstallPart ? 'secondary' : 'primary'} onClick={onInstall}>{onInstallPart ? 'Install all of it' : 'Install'}</Button>
+      </DetailActions>
+    );
   }
 
   const identity = (
@@ -268,7 +298,7 @@ function SkillDetail({
       quickActions={
         // Favourite drives the drawer's starred list and sharing needs local files: installed only.
         <>
-          <QuickActions installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall />
+          <QuickActions listKey={entry.id} installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall />
           {/* Only for what the marketplace lists. */}
           {catalog && <ReportItemButton kind="plugin" itemId={entry.id} name={entry.displayName} author={entry.author} onHidden={onClose} />}
         </>
@@ -289,7 +319,7 @@ function SkillDetail({
         <SettingRow
           variant="item"
           title={`Part of ${catalog.partOf.displayName}`}
-          description={`Installs with ${catalog.partOf.displayName} — open its page`}
+          description={onInstallPart ? 'Open its page' : `Installs with ${catalog.partOf.displayName} — open its page`}
           onClick={onNavigate ? () => onNavigate({ kind: "skill", id: catalog.partOf!.id }) : undefined}
         />
       )}
@@ -528,7 +558,7 @@ function ThemeDetail({
         <>
           {!builtin && <LikeButton themeId={entry.slug} initialCount={likes} initialLiked={workbenchThemeLiked()} onCountChange={setLikeCount} />}
           {/* Local favourite (Appearance panel), distinct from the public like. */}
-          <QuickActions installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall={false} noShare={builtin} />
+          <QuickActions listKey={`theme:${entry.slug}`} installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall={false} noShare={builtin} />
           {!builtin && <ReportItemButton kind="theme" itemId={entry.slug} name={entry.name} author={entry.author} onHidden={onClose} />}
         </>
       }

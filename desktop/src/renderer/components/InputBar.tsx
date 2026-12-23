@@ -100,6 +100,8 @@ export interface InputBarHandle {
   transferDraft: (fromId: string, toId: string) => void;
   /** Put a message that could not go out back in this chat's box, ahead of anything typed there since; the chat need not be on screen. */
   returnToDraft: (sessionId: string, text: string, files: string[]) => void;
+  /** Add what another app shared, after anything already typed there. No focus: a phone would raise its keyboard. */
+  addShared: (sessionId: string, text: string, files: string[]) => void;
   /** Replace and focus; caller must check hasDraft() first. `files` (sent-form text then) come back as chips. */
   fillDraft: (text: string, files?: string[]) => void;
 }
@@ -114,6 +116,7 @@ interface Props {
   minimal?: boolean;
   compact?: boolean;                // NEW: hides QuickChips for buddy chat
   view?: ViewMode;                  // Current view mode — forwarded to dispatcher (e.g. /config behaves differently in terminal view)
+  covered?: boolean;                // A full-screen page is over the chat, so this box cannot be seen
   onOpenDrawer?: (searchMode: boolean) => void;
   onCloseDrawer?: () => void;
   onDrawerSearch?: (query: string) => void;
@@ -178,7 +181,7 @@ function fileNameFromPath(p: string): string {
 
 const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }));
 
-const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, disabled, disabledReason = 'Waiting for approval...', sendBlocked: externalSendBlocked, minimal, compact, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, onDrawerKey, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, folder, provider, connection }, ref) {
+const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, disabled, disabledReason = 'Waiting for approval...', sendBlocked: externalSendBlocked, minimal, compact, view, covered, onOpenDrawer, onCloseDrawer, onDrawerSearch, onDrawerKey, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, folder, provider, connection }, ref) {
   const startup = useNativeStartup(provider === 'native' ? sessionId : null);
   const sendBlocked = externalSendBlocked || nativeStartupBlocked(startup);
   const draftAuthority = useRef(createQueueDraft(sessionId));
@@ -222,6 +225,12 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const { rec, withWrittenCopies, discardRecording } = useComposerRecording({ sessionId, provider, onToast, blocked: voice.phase !== 'idle', addAttachment: (a) => setAttachments((cur) => (cur.some((x) => x.path === a.path) ? cur : [...cur, a])) });
   const recording = rec.phase !== 'idle';
   recordingRef.current = recording;
+  // In terminal view on a computer, or under a full-screen page (`covered`), this box is off screen and its Stop
+  // buttons with it: close the microphone, keeping what was said. A phone's terminal layout (`minimal`) still shows them.
+  const offScreen = covered || (view === 'terminal' && !minimal);
+  useEffect(() => {
+    if (offScreen) { void voice.stop(); void rec.stop(); }
+  }, [offScreen]); // eslint-disable-line react-hooks/exhaustive-deps -- once, as the box leaves the screen
   const formRef = useRef<HTMLFormElement>(null);
   // The scroll fade (grows to three lines, then scrolls under a fade) is CSS on the text's wrapper, not the
   // textarea: the visible text is the mirror layer behind a see-through textarea, so the fade must cover both
@@ -417,6 +426,13 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       draftsRef.current.delete(fromId);
     },
     returnToDraft: (id, words, files) => returnToDraftRef.current(id, words, files),
+    addShared: (id, words, files) => {
+      const added = { text: words, attachments: files };
+      if (id !== sessionId) { putDraft(id, joinDrafts(draftOf(id), added)); return; }
+      // WHY the updater forms: a prefill from this same commit is in the refs but not yet on screen.
+      if (words) setText((prev) => joinDrafts({ text: prev, attachments: [] }, added).text);
+      addFiles(files);
+    },
     // Same placement as the initialInput prefill above, so an edited queued message is ready to review/send.
     fillDraft: (sentText: string, paths?: string[]) => {
       // A native queued message with files comes back as words (sent form) + chips, so reference markers become
@@ -1244,7 +1260,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           <VoiceListeningStrip level={voice.level} seconds={voice.seconds} micSilent={voice.micSilent} onStop={() => { void voice.stop(); }} />
         </div>
       )}
-      {recording && <RecordingStrip rec={rec} />}
+      {(recording || rec.unsaved) && <RecordingStrip rec={rec} />}
       {fileMention.list}
       <PastedTextDialog
         open={openPaste !== null}
@@ -1469,12 +1485,15 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
               seconds={voice.seconds}
               error={voice.error}
               notice={voice.notice}
+              refused={voice.refused}
+              startFailed={voice.startFailed}
               disabled={disabled || recording}
-              onAttachRecording={rec.available ? () => { void rec.start(); } : undefined}
+              onAttachRecording={rec.available && !rec.unsaved ? () => { void rec.start(); } : undefined}
               onStart={startVoice}
               onStop={() => { void voice.stop(); }}
               onDownload={() => { void voice.download(); }}
-              onRecheck={() => { void voice.recheck(); }}
+              micBlocked={voice.micBlocked}
+              onRecheck={voice.recheck}
               onClearError={voice.clearError}
               onReady={() => onToast?.('Voice is ready — tap the mic to talk.')}
             />

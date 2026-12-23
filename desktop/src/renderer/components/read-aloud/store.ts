@@ -13,6 +13,8 @@ export interface ReadAloudPlayer {
   /** Queue one piece of sound to play right after the last; resolves once queued, calls onEnd when it has been heard. */
   schedule(b: ReadAloudBuffer, onEnd: () => void, onNearEnd?: () => void): Promise<void>;
   pause(): void; resume(): void; stop(): void;
+  /** Called inside the tap, before anything is awaited: iPhone and iPad Safari only let sound out of an output woken there. */
+  prime?(): void;
 }
 
 type ReadAloudPhase = 'idle' | 'offer' | 'downloading' | 'reading' | 'failed';
@@ -63,13 +65,27 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
   let pending: { key: string; sessionId: string | null; sentences: string[]; /** the words before the skipped-code notes were put in the voice's language */ asWritten?: string[] } | null = null;
   let scheduled = 0, ended = 0, genDone = false, sentence = 0;
   let waiters: Array<() => void> = [];
+  /** The sentence of each sound received and not yet heard (basic voice), and of the last one heard. */
+  let unheard: number[] = [], lastHeard = 0;
+  /** A free voice that stops is started again once per asking. */
+  let resumed = false;
   let lastAsk: { key: string; text: string; sessionId: string | null; override?: Partial<ReadAloudSettings> } | null = null;
   const set = (patch: Partial<ReadAloudState>) => { state = { ...state, ...patch }; for (const l of listeners) l(); };
-  const reset = () => { readId = ''; scheduled = ended = sentence = 0; genDone = false; waiters.forEach((w) => w()); waiters = []; };
+  const reset = () => { readId = ''; unheard = []; lastHeard = 0; scheduled = ended = sentence = 0; genDone = false; waiters.forEach((w) => w()); waiters = []; };
   const newId = () => `r_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
   const fail = (message: string) => { player.stop(); reset(); set({ ...IDLE, phase: 'failed', key: state.key, sessionId: state.sessionId, error: message }); };
   // player.stop() closes the audio context, so no audio device stays open with nothing being read.
   const finishIfDone = () => { if (genDone && ended >= scheduled) { player.stop(); reset(); set({ ...IDLE }); } };
+
+  /** A voice process or device engine that stopped part way carries on from the sentence being heard, once.
+   *  Never a cloud voice (paid), and not while paused. */
+  const stopped = (message: string) => {
+    if (resumed || route === 'cloud' || !state.playing) { fail(message); return; }
+    resumed = true;
+    const from = route === 'device' ? sentence : unheard[0] ?? lastHeard;
+    player.stop(); reset();
+    void begin(state.key!, sentences, from);
+  };
 
   const onEvent = (e: TtsEvent | DeviceTtsEvent) => {
     if (e.type === 'readiness') {
@@ -85,19 +101,24 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     if (e.type === 'chunk') {
       scheduled++;
       const seq = e.seq, id = readId;
+      unheard.push(e.sentence);
       void player.schedule({ samples: new Float32Array(e.samples), sampleRate: e.sampleRate }, () => {
         if (readId !== id) return;
+        lastHeard = unheard.shift() ?? lastHeard;
         bridge.ack(id, seq); ended++; finishIfDone();
       });
     } else if (e.type === 'done') { genDone = true; finishIfDone(); }
-    else if (e.type === 'error') fail(e.message);
+    else if (e.type === 'error') stopped(e.message);
     else if (e.type === 'device-sentence') sentence = e.sentence;
     else if (e.type === 'device-done') { reset(); set({ ...IDLE }); }
-    else if (e.type === 'device-error') fail(e.message);
+    else if (e.type === 'device-error') stopped(e.message);
   };
   // Both: the page's engine reports here directly; a phone app's host reports through the backend bridge.
   bridge.onEvent(onEvent);
   device.onEvent(onEvent);
+
+  /** A call that is rejected (a dropped connection, a timeout) is an answer too, or the chip says Reading forever. */
+  const ask = (req: Parameters<TtsBridge['speak']>[0]) => bridge.speak(req).catch((e: Error): Awaited<ReturnType<TtsBridge['speak']>> => ({ ok: false, error: `Reading aloud failed: ${e.message}`, kind: 'failed' }));
 
   async function begin(key: string, list: string[], from = 0) {
     const sessionId = state.sessionId ?? undefined;
@@ -113,7 +134,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     readId = newId();
     const id = readId;
     if (route === 'cloud') { void runCloud(id, list, sessionId); return; }
-    const r = await bridge.speak({ readId: id, sessionId, sentences: list, from: 0, tier: 'basic', basicVoice, speed });
+    const r = await ask({ readId: id, sessionId, sentences: list, from, tier: 'basic', basicVoice, speed });
     if (readId !== id) return;
     if (!r.ok) { if ('needs' in r) { reset(); set({ ...IDLE, phase: 'offer', key, sessionId: state.sessionId, offer: { engine: 'basic', lang: basicLangOf(basicVoice), sizeMb: r.sizeMb, instead: null } }); pending = { key, sessionId: state.sessionId, sentences: list }; } else fail(r.error); }
   }
@@ -126,7 +147,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     for (;;) {
       await gate;
       if (readId !== id) return;
-      const r = await bridge.speak({ readId: id, sessionId, sentences: list, from, tier: 'cloud', speed }); // WHY tier on every part: each part is paid, and says so
+      const r = await ask({ readId: id, sessionId, sentences: list, from, tier: 'cloud', speed }); // WHY tier on every part: each part is paid, and says so
       if (readId !== id) return;
       if (!r.ok) { if ('error' in r && r.kind === 'stopped') return; fail('error' in r ? r.error : 'The voice could not start.'); return; }
       if (r.via !== 'cloud') { fail('The voice could not start.'); return; }
@@ -154,25 +175,32 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       // First and synchronous: iPhone Safari only lets a page speak when a tap asked, and all below awaits.
       // Only while the choice could be the device voice; else that engine is not touched.
       if (lastTier === null || lastTier === 'device') device.prime();
-      await self.stop();
+      // stop() closes the old output before its first await; the new one is woken while still inside the tap.
+      const stopping = self.stop();
+      if (lastTier !== 'device') player.prime?.();
+      await stopping;
+      resumed = false;
+      // Every way out below that reads nothing lets go of the output woken above, or it stays open with nothing on it.
+      const refuse = (error: string) => { player.stop(); set({ ...IDLE, phase: 'failed', key, sessionId, error }); };
       let list = sentencesOf(text);
-      if (list.length === 0) { set({ ...IDLE, phase: 'failed', key, sessionId, error: 'There is nothing to read.' }); return; }
+      if (list.length === 0) { refuse('There is nothing to read.'); return; }
       let prefs: ReadAloudSettings;
-      try { prefs = await deps.prefs.get(); } catch (e) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `Reading aloud could not start: ${(e as Error).message}` }); return; }
+      try { prefs = await deps.prefs.get(); } catch (e) { refuse(`Reading aloud could not start: ${(e as Error).message}`); return; }
       if (override) prefs = { ...prefs, ...override };
       ownVoice = prefs.basicVoice ?? BASIC_DEFAULT_VOICE; basicVoice = ownVoice; deviceVoice = prefs.deviceVoice; speed = clampSpeed(prefs.speed);
       // The device voice needs nothing from the computer (and works with it unreachable), so only ask otherwise.
       let st: TtsStatus | null = null;
       if (prefs.mode !== 'device') {
-        try { st = await bridge.status(); } catch (e) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `Reading aloud could not start: ${(e as Error).message}` }); return; }
+        try { st = await bridge.status(); } catch (e) { refuse(`Reading aloud could not start: ${(e as Error).message}`); return; }
       }
       route = prefs.mode === 'device' ? 'device' : effectiveTier(prefs.mode, st?.defaultTier ?? 'device');
       lastTier = route;
       if (route === 'device') {
+        player.stop(); // nothing of ours will play: let go of the output woken above
         const ds = await device.status();
-        if (!ds.available) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `${ds.reason ?? 'This device has no voice the app can use.'} ${CHOOSE_ANOTHER}` }); return; }
+        if (!ds.available) { refuse(`${ds.reason ?? 'This device has no voice the app can use.'} ${CHOOSE_ANOTHER}`); return; }
       } else if (route === 'cloud') {
-        if (!st!.cloud.ready) { set({ ...IDLE, phase: 'failed', key, sessionId, error: st!.cloud.reason }); return; }
+        if (!st!.cloud.ready) { refuse(st!.cloud.reason); return; }
       } else {
         // The YouCoded basic voice runs on the computer.
         // The voice follows the message's language; a sample is always the pressed voice; "not sure" is their own.
@@ -184,11 +212,14 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
         const stateOf = (l: BasicLang) => (l === 'en' ? st!.basic : st!.basicLangs?.[l] ?? st!.basic);
         const which = stateOf(lang);
         // A notice, not the device voice: this device cannot run the saved voice.
-        if (!which) { set({ ...IDLE, phase: 'failed', key, sessionId, error: NO_BASIC_HERE }); return; }
-        if (which.state === 'unavailable') { set({ ...IDLE, phase: 'failed', key, sessionId, error: which.reason }); return; }
+        if (!which) { refuse(NO_BASIC_HERE); return; }
+        if (which.state === 'unavailable') { refuse(which.reason); return; }
         if (which.state !== 'ready') {
           pending = { key, sessionId, sentences: list, asWritten }; sentences = list;
+          player.stop(); // Download is its own tap and wakes it again
           set({ ...IDLE, phase: 'offer', key, sessionId, offer: { engine: 'basic', lang, sizeMb: which.state === 'needs-download' ? which.sizeMb : lang === 'en' ? BASIC_VOICE_DOWNLOAD_MB : BASIC_PACK_MB, instead: lang !== own && stateOf(own)?.state === 'ready' ? ownVoice : null } });
+          // Already on its way (asked for before the card was closed): no second offer, show that download.
+          if (which.state !== 'needs-download') await self.download();
           return;
         }
       }
@@ -200,6 +231,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     /** The first-time card's Download: get the voice, then read what was asked for. */
     async download() {
       const p = pending; if (!p) return;
+      player.prime?.(); // the Download press is its own tap
       set({ phase: 'downloading', percent: 0, error: null, downloadFailed: false }); // `offer` stays, so the card keeps saying which voice
       const r = await bridge.download(state.offer?.lang ?? 'en').catch((e: Error) => ({ ok: false, error: e.message }));
       // `pending !== p`: another message may have asked for another language meanwhile.
@@ -218,7 +250,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       set({ ...IDLE, phase: 'reading', key: p.key, sessionId: p.sessionId, playing: true });
       await begin(p.key, sentences);
     },
-    dismissOffer() { pending = null; set({ ...IDLE }); },
+    dismissOffer() { pending = null; player.stop(); set({ ...IDLE }); },
     /** The failure notice's Try again: ask for the same message again. */
     retry() { return lastAsk ? self.start(lastAsk.key, lastAsk.text, lastAsk.sessionId, lastAsk.override) : Promise.resolve(); },
     dismissFailure() { if (state.phase === 'failed') set({ ...IDLE }); },
