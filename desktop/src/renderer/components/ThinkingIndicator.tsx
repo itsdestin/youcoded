@@ -104,9 +104,11 @@ interface ThinkingIndicatorProps {
   lastOutputAt?: number | null;
   /** So a provider-error retry can name the provider. */
   providerType?: string | null;
+  /** A sent picture is still being shrunk: nothing else is happening yet. */
+  preparingPicture?: boolean;
 }
 
-export default function ThinkingIndicator({ stallWarning, promptProcessing, lastOutputAt, providerType }: ThinkingIndicatorProps = {}) {
+export default function ThinkingIndicator({ stallWarning, promptProcessing, lastOutputAt, providerType, preparingPicture }: ThinkingIndicatorProps = {}) {
   // EVERY hook runs before any early return, or React throws "Rendered fewer hooks".
   const [lineIndex, setLineIndex] = useState(() =>
     Math.floor(Math.random() * THINKING_LINES.length),
@@ -186,7 +188,7 @@ export default function ThinkingIndicator({ stallWarning, promptProcessing, last
   // ── Hooks done; conditional rendering from here ───────────────────────────
   //
   // Hide while output arrives (it is the proof of life), unless stalled.
-  if (streamingNow && !stallWarning) return null;
+  if (streamingNow && !stallWarning && !preparingPicture) return null;
 
   // Elapsed time for THIS reading. Compare the key: effects run after render, so the ref may
   // still hold the previous reading's stamp, which would project a full batch ahead.
@@ -212,7 +214,7 @@ export default function ThinkingIndicator({ stallWarning, promptProcessing, last
       }`
     : smoothedPrefill
       ? prefillLabel(smoothedPrefill)
-      : THINKING_LINES[lineIndex]);
+      : preparingPicture ? 'Preparing your picture…' : THINKING_LINES[lineIndex]);
 
   return (
     // data-testid: the visible words are random. theme-engine glass targets `.in-view .bg-inset`.

@@ -42,11 +42,13 @@ export function LoadingState({ what, verb = 'Loading', variant = 'block', classN
 export type EmptyStateProps = {
   message: React.ReactNode;
   action?: { label: string; onClick: () => void };
+  /** A second way out of equal standing, drawn under `action`. */
+  secondAction?: { label: string; onClick: () => void };
   variant?: StateVariant;
   className?: string;
 };
 
-export function EmptyState({ message, action, variant = 'block', className = '' }: EmptyStateProps) {
+export function EmptyState({ message, action, secondAction, variant = 'block', className = '' }: EmptyStateProps) {
   const block = variant === 'block';
   return (
     <div
@@ -63,6 +65,11 @@ export function EmptyState({ message, action, variant = 'block', className = '' 
       {action && (
         <Button variant="secondary" size="sm" onClick={action.onClick}>
           {action.label}
+        </Button>
+      )}
+      {secondAction && (
+        <Button variant="secondary" size="sm" onClick={secondAction.onClick}>
+          {secondAction.label}
         </Button>
       )}
     </div>

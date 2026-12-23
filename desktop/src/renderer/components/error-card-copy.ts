@@ -48,11 +48,25 @@ export function billingUrl(providerType: string | null | undefined): string | nu
  * The card for a native error with a known kind. Null when there is no kind (an
  * older host) or the card already handles the code itself.
  */
-export function errorCardCopy(kind: string | null | undefined, code: string | null | undefined, message: string, providerType: string | null | undefined, modelChanged = false): ErrorCardCopy | null {
-  const card = cardFor(kind, code, message, providerType);
+export function errorCardCopy(kind: string | null | undefined, code: string | null | undefined, message: string, providerType: string | null | undefined, modelChanged = false, onPhone = false): ErrorCardCopy | null {
+  let card = cardFor(kind, code, message, providerType);
+  if (card && onPhone) card = forPhone(card);
   // Cards with no Try again omit it because the same request would fail again; a different model is not that request.
   if (card && modelChanged && !card.actions.includes('try-again')) return { ...card, actions: [...card.actions, 'try-again'] };
   return card;
+}
+
+const LOCAL_PAGE = /Assistant settings → Local models/g;
+
+// A phone has no Local models page: name the computer, and offer no button that would open another page.
+function forPhone(card: ErrorCardCopy): ErrorCardCopy {
+  const reword = (t: string) => t.replace(LOCAL_PAGE, 'Local models on your computer');
+  const named = card.line.search(LOCAL_PAGE) !== -1;
+  return {
+    line: reword(card.line),
+    details: card.details && reword(card.details),
+    actions: named ? card.actions.filter((a) => a !== 'open-settings') : card.actions,
+  };
 }
 
 function cardFor(kind: string | null | undefined, code: string | null | undefined, message: string, providerType: string | null | undefined): ErrorCardCopy | null {
