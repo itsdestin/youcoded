@@ -1,11 +1,12 @@
 // Second set of proposed chat cards, built from the app's own pieces: Pill, Callout, Chip, BrailleSpinner, tapered-rule.
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import BrailleSpinner from '../../../components/BrailleSpinner';
 import { CheckIcon, StoppedIcon } from '../../../components/Icons';
 import MarkdownContent from '../../../components/MarkdownContent';
 import { Callout } from '../../../components/ui/Callout';
 import { Chip } from '../../../components/ui/Chip';
 import { Pill } from '../../../components/ui/Pill';
+import { SegmentedTabs } from '../../../components/ui/SegmentedTabs';
 import { Bubble, Chevron, Code, Command, Field, Foot, Head, Icon, StatusButton, WELL, type Glyph } from './card-parts';
 
 const Rule = () => <div className="tapered-rule" style={{ margin: '0 10px' }} />;
@@ -88,7 +89,49 @@ const Stopped = <StoppedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />;
 const SaidNo = () => <><AppBubble><p>I’ll leave the old build alone.</p><RowCard mark={Stopped} words="Clear the old build" end={<Pill>You said no</Pill>} /></AppBubble><AppBubble><p>I’ll leave the old build alone.</p><RowCard mark={Stopped} words="Clear the old build" end={<Pill>You said no</Pill>}><div className="px-1.5 pb-1.5"><div className={`${WELL} px-2.5 py-2`}><div className="font-mono text-[11.5px]"><Code text="rm -rf dist" lang="bash" /></div></div><p className="px-2 pt-2 pb-1 text-xs text-fg-2">You wrote: “Keep it until Friday.”</p></div></RowCard></AppBubble></>;
 const SignIn = () => <Bubble><Head icon="person" title="How do you want to sign in?" /><div className={`${PANEL} py-1`}>{[['My Claude plan', 'Pro, Max, Team or Enterprise'], ['Pay as you go', 'Anthropic Console account'], ['Another company', 'Bedrock, Foundry or Google']].map(([t, d], i) => <div key={t}>{!!i && <Rule />}<div className="flex items-center gap-3 px-3 py-2"><div className="flex-1"><p className="text-[13px] leading-snug font-medium text-fg">{t}</p><p className="text-xs leading-snug text-fg-dim">{d}</p></div><Icon name="next" className="w-3.5 h-3.5 text-fg-muted" /></div></div>)}</div></Bubble>;
 
+/* ---- Line styles, second set: the error lives in the output ---- */
+const OUT = ['vite v6.0.3 building for production…', 'transforming…', '✓ 214 files checked'];
+const Output = ({ dim = 'text-fg-dim', bad = 'text-fg' }: { dim?: string; bad?: string }) => <div className="font-mono text-[11.5px] leading-[1.7]">{OUT.map((l) => <div key={l} className={dim}>{l}</div>)}<div className={`-mx-2.5 px-2.5 bg-destructive/15 whitespace-pre-wrap ${bad}`}>{ERR}</div></div>;
+const SOFT = 'rounded-control bg-inset/70 border border-edge-dim overflow-hidden';
+const OutFold = () => <><Rule /><FoldLine words="Full output" note="48 lines" /></>;
+const Closed = ({ className = SOFT }: { className?: string }) => <div className={className}><div className="px-2.5 py-2"><Parts /></div><OutFold /></div>;
+const LinesBoxes = () => <Shell><div className="px-1.5 pb-1.5 space-y-1">{ROWS.map((r, i) => <div key={i} className={`${PANEL} overflow-hidden`}><div className="px-2.5"><Step r={r} pills open={i === 6} /></div>{i === 6 && <><Rule /><div className="px-2.5 py-2"><Parts /></div><OutFold /></>}</div>)}</div></Shell>;
+const LinesFade = () => <Shell><div className="px-1.5 pb-1.5"><div className={PANEL}>{ROWS.map((r, i) => <div key={i}>{!!i && <Rule />}<div className="px-2.5"><Step r={r} pills open={i === 6} />{i === 6 && <div className="pb-2"><Closed /></div>}</div></div>)}</div></div></Shell>;
+const LinesTiles = () => <Shell><div className="px-1.5 pb-1.5"><div className={`${PANEL} p-1.5`}>{ROWS.map((r, i) => <div key={i}><div className="flex items-center gap-2.5 h-8 px-1 text-[13px] text-fg"><span className="w-[22px] h-[22px] shrink-0 rounded-md bg-accent/15 text-accent flex items-center justify-center"><Icon name={r[0]} className="w-3.5 h-3.5" /></span><span className="flex-1 min-w-0 truncate">{r[1]}</span>{r[3] ? <Pill tone="danger">{r[2]}</Pill> : <span className="text-xs text-fg-dim tabular-nums">{r[2]}</span>}<Chevron open={i === 6} /></div>{i === 6 && <div className="pl-[36px] pr-1 pb-2"><Closed /></div>}</div>)}</div></div></Shell>;
+const SAY = ['Finished in 1 second', '38 lines', 'Stopped with an error', '12 lines added, 4 removed', 'Finished in 11 seconds', 'Finished in 6 seconds', 'Stopped with an error', 'Finished in 1 second', '3 lines added, 3 removed'];
+const LinesTwo = () => <Shell><div className="px-1.5 pb-1.5"><div className={`${PANEL} p-1.5 overflow-hidden`} style={{ maxHeight: 420 }}>{ROWS.slice(1).map((r, i) => <div key={i}><div className="flex items-center gap-2.5 px-1 py-1"><Icon name={r[0]} className="w-4 h-4 text-fg-muted" /><div className="flex-1 min-w-0"><p className="text-[13px] leading-tight text-fg truncate">{r[1]}</p><p className="text-xs leading-tight pt-0.5 text-fg-dim">{SAY[i + 1]}</p></div>{r[3] && <Pill tone="danger">Failed</Pill>}<Chevron open={i === 5} /></div>{i === 5 && <div className="pl-[30px] pr-1 py-1"><Closed /></div>}</div>)}</div></div></Shell>;
+
+/* ---- One opened command, with its output ---- */
+const Opened = ({ children }: { children: ReactNode }) => <Shell><div className="px-1.5 pb-1.5"><div className={`${PANEL} px-2.5 py-1`}><Step r={ROWS[5]} pills /><Step r={ROWS[6]} pills open /><div className="pb-2">{children}</div><Step r={ROWS[7]} pills /></div></div></Shell>;
+const OutHead = () => <div className="flex items-center gap-2 h-7 px-2.5 text-xs text-fg-2"><span className="flex-1">Full output</span><Pill>48 lines</Pill><Chevron open /></div>;
+const LookSoft = () => <Opened><div className={SOFT}><div className="px-2.5 py-2"><Parts /></div><Rule /><OutHead /><div className="px-2.5 pb-2"><Output /></div></div></Opened>;
+const DARK = { background: '#17141f', color: '#ece8f5' };
+const LookDark = () => <Opened><div className="rounded-control overflow-hidden font-mono text-[11.5px] leading-[1.7]" style={DARK}><div className="px-3 pt-2.5 pb-2">{PARTS.map((c, i) => <div key={c} className="flex gap-2.5"><span className="opacity-40 select-none">{i + 1}</span><span>{c}</span></div>)}</div><div className="mx-3 h-px" style={{ background: 'linear-gradient(to right, transparent, #ffffff40 8%, #ffffff40 92%, transparent)' }} /><div className="flex items-center gap-2 h-7 px-3 font-sans text-xs"><span className="flex-1 opacity-80">Full output</span><span className="opacity-60">48 lines</span><span className="opacity-60"><Icon name="copy" className="w-3.5 h-3.5" /></span></div><div className="px-3 pb-2.5"><div className="opacity-60">{OUT.map((l) => <div key={l}>{l}</div>)}</div><div className="-mx-3 px-3 whitespace-pre-wrap" style={{ background: '#c9374a40' }}>{ERR}</div></div></div></Opened>;
+const LookTabs = () => <Opened><div className={SOFT}><div className="flex items-center gap-2 px-1.5 pt-1.5"><SegmentedTabs tabs={[{ id: 'c', label: 'Command' }, { id: 'o', label: 'Full output' }]} value="o" onChange={() => {}} snug /><span className="ml-auto pr-1.5 text-fg-muted"><Icon name="copy" className="w-3.5 h-3.5" /></span></div><div className="px-2.5 py-2"><Output /></div></div></Opened>;
+
+/* ---- Risky commands, second set ---- */
+const SECRET = 'Full auto still stops here. This uses a file that holds passwords or keys.';
+const Two = ({ card }: { card: (title: string, note: string, cmd: string, act: string, always: boolean) => ReactNode }) => <>{card('Clear the old build?', 'This permanently removes files.', 'rm -rf dist', 'Delete files', true)}{card('Stopped before using a secret file', SECRET, KEY, 'Use the file', false)}</>;
+const Answer = ({ always }: { always: boolean }) => <Foot>{always && <Always />}<No /><Yes /></Foot>;
+const Tile = () => <span className="w-9 h-9 shrink-0 rounded-control border bg-destructive/15 border-destructive/40 text-fg flex items-center justify-center"><Icon name="warning" className="w-[18px] h-[18px]" /></span>;
+const Lines = ({ title, note }: { title: string; note: string }) => <div className="min-w-0 flex-1"><p className="text-sm leading-snug font-semibold text-fg">{title}</p><p className="text-xs leading-snug pt-0.5 text-fg-dim">{note}</p></div>;
+const RiskTile = () => <Two card={(t, n, c, _a, w) => <Bubble key={t}><div className="flex items-center gap-2.5 pb-2.5"><Tile /><Lines title={t} note={n} /></div><Command text={c} /><Answer always={w} /></Bubble>} />;
+const RiskBand = () => <Two card={(t, n, c, _a, w) => <Bubble key={t}><div className="flex items-center gap-2.5 px-3 py-2 mb-2 rounded-control border bg-destructive/15 border-destructive/40"><Icon name="warning" className="w-[18px] h-[18px] text-fg" /><Lines title={t} note={n} /></div><Command text={c} /><Answer always={w} /></Bubble>} />;
+const RiskBlock = () => <Two card={(t, n, c, _a, w) => <Bubble key={t}><Head icon="terminal" title={t} /><div className="rounded-control border border-destructive/40 bg-destructive/15 overflow-hidden"><Command text={c} /><div className="flex items-center gap-2 px-3 py-1.5 text-xs text-fg"><Icon name="warning" className="w-3.5 h-3.5" />{n}</div></div><Answer always={w} /></Bubble>} />;
+const RiskAction = () => <Two card={(t, n, c, a, w) => <Bubble key={t}><div className="pl-1.5 pb-2.5 pt-0.5"><Lines title={t} note={n} /></div><Command text={c} /><Foot>{w && <Always />}<button type="button" className="h-8 flex-1 rounded-control border border-edge-strong text-[13px] font-medium text-fg-2">No</button><button type="button" className="h-8 flex-1 rounded-control bg-destructive text-on-destructive text-[13px] font-medium">{a}</button></Foot></Bubble>} />;
+
+/* ---- Corrected plan card and denied row ---- */
+const PlanBox = () => {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { const t = setInterval(() => { if (ref.current) ref.current.scrollTop = 90; }, 100); return () => clearInterval(t); }, []);
+  return <Bubble width={540}><Head icon="list" title="Go ahead with this plan?" /><div className={`${PANEL} overflow-hidden`}><div ref={ref} className="px-3 py-2 text-sm overflow-y-auto scroll-mask" style={{ height: 300 }}><Plan /></div></div><PlanBar /></Bubble>;
+};
+const Denied = () => { const p = <Pill tone="danger">Permission denied</Pill>; return <><AppBubble><p>I’ll leave the old build alone.</p><RowCard mark={Stopped} words="Clear the old build" end={p} /></AppBubble><AppBubble><p>I’ll leave the old build alone.</p><RowCard mark={Stopped} words="Clear the old build" end={p}><div className="px-1.5 pb-1.5"><div className={`${WELL} px-2.5 py-2`}><div className="font-mono text-[11.5px]"><Code text="rm -rf dist" lang="bash" /></div></div><p className="px-2 pt-2 pb-1 text-xs text-fg-2">You wrote: “Keep it until Friday.”</p></div></RowCard></AppBubble></>; };
+
 export const REST_VIEWS: Record<string, () => ReactNode> = {
+  'steps-lineboxes': LinesBoxes, 'steps-linefade': LinesFade, 'steps-linetiles': LinesTiles, 'steps-linetwo': LinesTwo,
+  'steps-looksoft': LookSoft, 'steps-lookdark': LookDark, 'steps-looktabs': LookTabs,
+  'more-risktile': RiskTile, 'more-riskband': RiskBand, 'more-riskblock': RiskBlock, 'more-riskaction': RiskAction, 'more-planbox': PlanBox, 'more-denied': Denied,
   'steps-linespanel': LinesPanel, 'steps-linesruled': LinesRuled, 'steps-cmdparts': CmdParts, 'steps-cmdfirst': CmdFirst, 'steps-cmdterminal': CmdTerminal,
   'more-risknotice': RiskNotice, 'more-riskpill': RiskPill, 'more-risktint': RiskTint, 'more-handchips': HandChips, 'more-handfacts': HandFacts,
   'more-planmessage': PlanMessage, 'more-plancard': PlanCard, 'more-planmenu': PlanMenu, 'more-running2': Running, 'more-saidno2': SaidNo, 'more-signin2': SignIn,

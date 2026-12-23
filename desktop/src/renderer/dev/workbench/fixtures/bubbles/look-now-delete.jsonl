@@ -1,0 +1,3 @@
+{"type": "user_message", "text": "clean up the recipe site"}
+{"type": "tool_use", "id": "now-delete", "name": "Bash", "input": {"command": "rm -rf dist", "description": "Clear the old build"}}
+{"type": "permission_request", "tool_use_id": "now-delete", "requestId": "native-now-delete", "permissionMode": "full-auto", "denyListed": true}

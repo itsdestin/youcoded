@@ -17,6 +17,7 @@ const PATHS = {
   next: 'M9.5 6l6 6-6 6',
   thought: 'M9.5 19.5h5M10.5 16.5h3M9 14.5a5.5 5.5 0 116 0v2H9z',
   list: 'M9 7h10M9 12h10M9 17h10M5 7v.1M5 12v.1M5 17v.1',
+  warning: 'M12 4.5l8.5 15h-17zM12 10.5v4M12 17v.1',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   cross: 'M7 7l10 10M17 7L7 17',
 };
