@@ -69,7 +69,7 @@ describe('what an automation cannot do is said before it is created', () => {
     const { rerender } = render(<Host start="site" seen={{ tools: [] }} />);
     expect(screen.getByText(/Nothing is allowed yet/)).toBeInTheDocument();
     expect(screen.getByText('Automations can’t use connected services such as calendar or email yet.')).toBeInTheDocument();
-    rerender(<PermissionsField chooseFolder={async () => null} tools={[{ kind: 'command', label: 'Run a command', exact: 'ls', mode: 'ask' } as AutomationTool]} unlisted={{ sites: 'never', commands: 'never' }} onChange={() => {}} onUnlisted={() => {}} menuOpen={false} onMenu={() => {}} />);
+    rerender(<PermissionsField chooseFolder={async () => null} tools={[{ id: 't1', kind: 'command', label: 'Run a command', exact: 'ls', mode: 'ask' } as AutomationTool]} unlisted={{ sites: 'never', commands: 'never' }} onChange={() => {}} onUnlisted={() => {}} menuOpen={false} onMenu={() => {}} />);
     expect(screen.queryByText(/Nothing is allowed yet/)).toBeNull();
   });
 });

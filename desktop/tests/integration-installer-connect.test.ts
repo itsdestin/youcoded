@@ -109,6 +109,6 @@ describe('IntegrationInstaller.connect', () => {
 
     const result = await installer.connect('todoist');
 
-    expect(result.error).toContain('no connect flow');
+    expect(result.error).toContain('no sign-in step');
   });
 });

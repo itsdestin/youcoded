@@ -42,7 +42,7 @@ describe('SettingsPanel — remote access panel', () => {
 
   it('preserves the panel: enabled, password, keep awake, full-width Add device and Info', async () => {
     const fns = await mount();
-    expect(screen.getByRole('switch', { name: 'Remote access server enabled' })).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Remote access on' })).toBeTruthy();
     const password = screen.getByLabelText('Remote access password');
     fireEvent.change(password, { target: { value: 'preview-secret' } });
     fireEvent.change(screen.getByLabelText('Confirm remote access password'), { target: { value: 'preview-secret' } });
@@ -191,7 +191,7 @@ describe('SettingsPanel — remote setup flow', () => {
 
     it('reports the listener and says no device has been tried', () => {
       checked({ listening: true, address: 'http://100.64.0.70:9900' });
-      expect(screen.getByText(/listening at http:\/\/100\.64\.0\.70:9900/)).toBeTruthy();
+      expect(screen.getByText(/ready for connections at http:\/\/100\.64\.0\.70:9900/)).toBeTruthy();
       // Contract row R1: a device is not pretended to be tested. Nothing in this flow has
       // contacted the phone, so nothing here may imply the phone works.
       expect(screen.getByText(/No device has connected yet/)).toBeTruthy();
@@ -204,7 +204,7 @@ describe('SettingsPanel — remote setup flow', () => {
 
     it('invents nothing when the server gave no reason', () => {
       checked({ listening: false, reason: null });
-      expect(screen.getByText(/isn.t listening yet/)).toBeTruthy();
+      expect(screen.getByText(/isn.t ready yet/)).toBeTruthy();
       expect(screen.getByRole('button', { name: /Report/i })).toBeTruthy();
     });
 

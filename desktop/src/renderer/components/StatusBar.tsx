@@ -175,7 +175,7 @@ export const PERMISSION_DISPLAY: Record<PermissionMode | NativePermissionMode | 
   'auto-accept': { label: 'ACCEPT CHANGES',     shortLabel: 'ACCEPT',  color: 'var(--accent)',   bg: 'var(--panel)', border: 'var(--edge)' },
   plan:          { label: 'PLAN MODE',           shortLabel: 'PLAN',    color: 'var(--fg-2)',     bg: 'var(--panel)', border: 'var(--edge)' },
   auto:          { label: 'AUTO MODE',           shortLabel: 'AUTO',    color: 'var(--status-auto)', bg: 'var(--panel)', border: 'color-mix(in srgb, var(--status-auto) 35%, transparent)' },
-  bypass:        { label: 'BYPASS PERMISSIONS',  shortLabel: 'BYPASS',  color: 'var(--status-bypass)', bg: 'var(--panel)', border: 'color-mix(in srgb, var(--status-bypass) 35%, transparent)' },
+  bypass:        { label: 'SKIP PERMISSIONS',  shortLabel: 'SKIP',  color: 'var(--status-bypass)', bg: 'var(--panel)', border: 'color-mix(in srgb, var(--status-bypass) 35%, transparent)' },
   // Native runtime modes.
   ask:           { label: 'ASK FIRST',          shortLabel: 'ASK',     color: 'var(--fg-muted)', bg: 'var(--panel)', border: 'var(--edge-dim)' },
   'auto-edit':   { label: 'AUTO EDIT',          shortLabel: 'EDIT',    color: 'var(--accent)',   bg: 'var(--panel)', border: 'var(--edge)' },
@@ -587,7 +587,7 @@ const SCOPE_NOTE = 'Counts this session so far, including specialists.';
 // a chip and its own tooltip end up disagreeing.
 const formatCostUsd = (usd: number) => (usd < 0.01 ? '<$0.01' : `$${usd.toFixed(2)}`);
 
-const INPUT_NOTE = 'Input is counted per request — a long turn re-sends its history each step, and that is what you are billed for.';
+const INPUT_NOTE = 'Every step of a long reply sends the conversation again, and you are billed for each time.';
 
 export default memo(function StatusBar({ // WHY memo: App hands this bar a memoised projection + stable handlers (hooks/useStatusBarProps.ts), so unrelated shell state no longer re-renders it
   statusData, onRunSync, onOpenSync, model, modelProviderType, provider, usagePlan,
@@ -1038,13 +1038,13 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
           arrive. An empty chip is furniture that teaches the user to ignore
           the bar. */}
       {show('session-time') && ss?.duration != null && (
-        <Tooltip text={ss.apiDuration != null ? `Wall: ${formatDuration(ss.duration)} | API: ${formatDuration(ss.apiDuration)}` : 'Session duration'}>
+        <Tooltip text={ss.apiDuration != null ? `Total time: ${formatDuration(ss.duration)} | Model working: ${formatDuration(ss.apiDuration)}` : 'Session duration'}>
         <span
           className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim"
         >
           <span>{formatDuration(ss.duration)}</span>
           {ss.apiDuration != null && (
-            <span className="text-fg-muted hidden sm:inline">({formatDuration(ss.apiDuration)} API)</span>
+            <span className="text-fg-muted hidden sm:inline">({formatDuration(ss.apiDuration)} working)</span>
           )}
         </span>
         </Tooltip>
@@ -1111,7 +1111,7 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
         if (cr == null) return null;
         const cc = cacheCreationTotal;
         return (
-          <Tooltip text={`Cache read: ${cr.toLocaleString()} | Cache created: ${(cc ?? 0).toLocaleString()}. ${SCOPE_NOTE}`}>
+          <Tooltip text={`Reused from earlier: ${cr.toLocaleString()} tokens. Saved for reuse: ${(cc ?? 0).toLocaleString()}. ${SCOPE_NOTE}`}>
           <span
             className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim"
           >
@@ -1150,13 +1150,13 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
         // uses for its own 0% case below.
         const title = usingTotals
           ? (reuse.readTokens === 0
-            ? `None of this session's prompt tokens came from cache; all ${prompt} were read fresh. ${SCOPE_NOTE}`
-            : `Reused ${(reuse.readTokens ?? 0).toLocaleString()} of this session's ${prompt} prompt tokens from cache. ${SCOPE_NOTE}`)
+            ? `Nothing was reused from earlier this session; all ${prompt} tokens sent were read fresh. ${SCOPE_NOTE}`
+            : `Reused ${(reuse.readTokens ?? 0).toLocaleString()} of the ${prompt} tokens sent this session, from earlier. ${SCOPE_NOTE}`)
           : display.kind === 'first-turn'
           ? `Nothing to reuse yet — this is the session's first turn, so all ${prompt} prompt tokens were read fresh.`
           : display.pct === 0
-            ? `None of this turn's prompt came from cache; all ${prompt} tokens were read fresh. Caches expire after a few minutes idle, and reset when the model or tool list changes.`
-            : `Reused ${(reuse.readTokens ?? 0).toLocaleString()} of this turn's ${prompt} prompt tokens from cache — that part was cheaper and faster than re-reading it.`;
+            ? `Nothing was reused for this reply; all ${prompt} tokens were read fresh. Reuse stops working after a few minutes idle, or when the model or tool list changes.`
+            : `Reused ${(reuse.readTokens ?? 0).toLocaleString()} of the ${prompt} tokens sent for this reply — that part was cheaper and faster than re-reading it.`;
         return (
           <Tooltip text={title}>
           <span

@@ -272,3 +272,22 @@ describe('useSessionTasks inactive flags for to-do items', () => {
     expect(stored[SESSION_ID]).toEqual(['todo:Stays']);
   });
 });
+
+describe('useSessionTasks and tool steps that are not tasks', () => {
+  it('does not redraw its reader for them, and does for a task call', () => {
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders++;
+      const seed = useSeedTasks();
+      return { seed, ...useSessionTasks(SESSION_ID) };
+    }, { wrapper: Providers });
+    act(() => result.current.seed([{ toolUseId: 't1', toolName: 'TaskCreate', input: { subject: 'One' }, response: 'Task #1 created successfully: One' }]));
+    expect(result.current.tasks.map((t) => t.subject)).toEqual(['One']);
+    const before = renders;
+    act(() => result.current.seed([{ toolUseId: 'b1', toolName: 'Bash', input: { command: 'ls' }, response: 'a' }]));
+    act(() => result.current.seed([{ toolUseId: 'b2', toolName: 'Read', input: { file_path: 'a' }, response: 'a' }]));
+    expect(renders).toBe(before);
+    act(() => result.current.seed([{ toolUseId: 't2', toolName: 'TaskUpdate', input: { taskId: '1', status: 'completed' }, response: 'ok' }]));
+    expect(result.current.tasks.map((t) => t.status)).toEqual(['completed']);
+  });
+});

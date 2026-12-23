@@ -233,11 +233,25 @@ export class PageSharingService {
     const same = record?.packageId === packageId && record.packaged?.lastContentId === packaged.lastContentId && record.packaged.history[built.contentId] === version;
     if (same) return; // nothing new to remember: no write
     const base: ShareRecord = record ?? { v: 1, packageId, origin: 'local', source: null, contentId: await diskContentId(session.pageDir) };
-    // Best effort: a record that cannot be written must not stop the person from getting their file.
-    await writeRecord(session.pageDir, { ...base, packaged }).catch(() => {}); // benign: the file is still produced; the next save tries again
+    // Read again: the Save window can stay open while another device shares this page. Best effort: a record that
+    // cannot be written must not stop the person from getting their file.
+    await writeRecord(session.pageDir, { ...((await readRecord(session.pageDir)) ?? base), packaged }).catch(() => {}); // benign: the file is still produced; the next save tries again
   }
 
+  private readonly publishing = new Map<string, Promise<unknown>>();
+
+  /** WHY one at a time per page: two devices sharing it at once each saw "not shared yet" and made two links, one unknown to the app. */
   async publish(c: Caller, input: { prepId: string; who: PublishWho; includeEntries: boolean }): Promise<PublishAnswer> {
+    const dir = this.preps.get(input.prepId, c.owner)?.pageDir;
+    if (!dir) return this.publishNow(c, input);
+    const run = (this.publishing.get(dir) ?? Promise.resolve()).then(() => this.publishNow(c, input));
+    const settled = run.catch(() => {}); // benign: the caller gets the failure; this only lets the next one start
+    this.publishing.set(dir, settled);
+    try { return await run; }
+    finally { if (this.publishing.get(dir) === settled) this.publishing.delete(dir); }
+  }
+
+  private async publishNow(c: Caller, input: { prepId: string; who: PublishWho; includeEntries: boolean }): Promise<PublishAnswer> {
     // WHY first: until the marketplace's server takes pages, "Everyone" would open a public pull request that nothing
     // checks or merges. A marketplace with no list of pages says so; the person still has the link and the file.
     if (input.who === 'everyone') {
@@ -288,7 +302,8 @@ export class PageSharingService {
 
   /** WHY read again: GitHub can take minutes, and an answer about notes or programs written meanwhile must survive. */
   private async saveShare(pageDir: string, base: ShareRecord, share: ShareState): Promise<void> {
-    await writeRecord(pageDir, { ...((await readRecord(pageDir)) ?? base), share });
+    // `packageId` stays the one just published, even if a Save made a record with another meanwhile.
+    await writeRecord(pageDir, { ...((await readRecord(pageDir)) ?? base), packageId: base.packageId, share });
   }
 
   private registryDeps(client: GithubClient): RegistryDeps {
@@ -343,6 +358,11 @@ export class PageSharingService {
 
   async inspect(c: Caller, source: InspectRequestSource): Promise<InspectAnswer> {
     const raw = makeRawFetcher(this.deps.fetchFn, ['raw.githubusercontent.com']);
+    // WHY first: a list that cannot be read is not the same as a page that is not in it (that was the message before).
+    if ((source as { listingId?: unknown } | null)?.listingId) {
+      const list = await this.deps.catalog?.read();
+      if (list && !list.ok && !list.missing) return fail('LINK_OFFLINE', 'The marketplace could not be reached.');
+    }
     try {
       const r = await inspectPackage({
         gist: this.gistDeps(),

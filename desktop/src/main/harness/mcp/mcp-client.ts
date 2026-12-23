@@ -180,7 +180,7 @@ export class McpConnection {
     } catch (err) {
       sdkLoading = null;
       this._state = 'error';
-      this._lastError = `Could not load the MCP connection code: ${errorMessage(err)}`;
+      this._lastError = `Could not load the part of YouCoded that runs connections: ${errorMessage(err)}`;
       return;
     }
     if (this.closes !== closesBefore) return;
@@ -205,7 +205,7 @@ export class McpConnection {
       if (result === TIMED_OUT) {
         this._state = 'error';
         this._lastCode = 'timeout';
-        this._lastError = `${this.server.label} did not respond within ${this.connectTimeoutMs}ms while connecting.`;
+        this._lastError = `${this.server.label} did not respond within ${Math.round(this.connectTimeoutMs / 1000)} seconds while connecting.`;
         // The connect was raced, not cancelled: close the abandoned client best-effort.
         void client.close().catch(() => {});
         return;
@@ -280,7 +280,7 @@ export class McpConnection {
         // code. The SDK uses the same code for aborts, so check `signal.aborted`, or a
         // user's interrupt reads as a server hang.
         if (sdk && err instanceof sdk.McpError && err.code === sdk.ErrorCode.RequestTimeout && !signal.aborted) {
-          return { text: `${label} did not respond within ${this.callTimeoutMs}ms.`, isError: true };
+          return { text: `${label} did not respond within ${Math.round(this.callTimeoutMs / 1000)} seconds.`, isError: true };
         }
         return { text: errorMessage(err), isError: true };
       });
@@ -289,7 +289,7 @@ export class McpConnection {
     // `maxTotalTimeout` are never passed: either would make this fire spuriously.
     const timeoutPromise = new Promise<ToolCallResult>((resolve) => {
       timer = setTimeout(() => {
-        resolve({ text: `${label} did not respond within ${this.callTimeoutMs}ms.`, isError: true });
+        resolve({ text: `${label} did not respond within ${Math.round(this.callTimeoutMs / 1000)} seconds.`, isError: true });
       }, this.callTimeoutMs + BACKSTOP_GRACE_MS);
     });
 

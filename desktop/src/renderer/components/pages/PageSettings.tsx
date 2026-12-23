@@ -14,7 +14,7 @@
 // label over one card per group. Settings save as you change them, so no Save.
 import React, { useState } from 'react';
 import type { PageSummary } from '../../../shared/pages-types';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, SectionLabel, Tooltip } from '../ui';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, ErrorState, SectionLabel, Tooltip } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import { TrashIcon } from '../project-view/icons';
 import { PageGlyph } from './page-icons';
@@ -34,6 +34,18 @@ import { usePageShare } from './sharing/use-page-share';
 import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
 import { pagesBridge as bridge } from './pages-bridge';
 
+/** A press whose change did not happen says so, with Try again; the item itself stays as it was. */
+function usePress() {
+  const [failed, setFailed] = useState<{ message: string; details: string; again: () => void } | null>(null);
+  const press = async (message: string, run: () => Promise<void>) => {
+    setFailed(null);
+    try { await run(); }
+    catch (e) { setFailed({ message, details: e instanceof Error ? e.message : String(e), again: () => { void press(message, run); } }); }
+  };
+  const notice = failed && <ErrorState variant="inline" message={failed.message} details={failed.details} onRetry={failed.again} />;
+  return { press, notice };
+}
+
 /** Where the page lives, as the library card says it. */
 function homeWords(page: PageSummary): string {
   return page.home.kind === 'personal' ? 'Personal' : page.home.kind === 'builtin' ? 'Built in' : page.home.name;
@@ -46,6 +58,9 @@ export function PageSettingsDialog({ page, onClose, onConnect, onEdit }: { page:
   const { view: sv, retry } = usePageShare(page?.id ?? null);
   const [view, setView] = React.useState<'main' | 'sharing'>('main');
   const [flow, setFlow] = React.useState(false);
+  // WHY: this window stays mounted while closed, so the Sharing page of one page must not open for the next.
+  const [shownId, setShownId] = React.useState(page?.id ?? null);
+  if (shownId !== (page?.id ?? null)) { setShownId(page?.id ?? null); setView('main'); setFlow(false); }
   const onSharing = view === 'sharing' && (sv.kind === 'link' || sv.kind === 'public');
   return (
     <Dialog screen="pages/library/settings" open={page !== null} onClose={onClose} layer={3} size="document" title={onSharing ? 'Sharing' : 'Page settings'}
@@ -162,11 +177,12 @@ function PageAutomations({ pageId, onOpen }: { pageId: string; onOpen: (pageId: 
   const { jobs } = useAutomations();
   // Every automation linked to this page, wherever it was made (plan deck Q-pagejobs).
   const mine = jobs.filter((j) => j.links.some((l) => l.kind === 'page' && l.id === pageId));
+  const { press, notice } = usePress();
   if (mine.length === 0) return null;
-  const setEnabled = async (id: string, on: boolean) => {
+  const setEnabled = (id: string, on: boolean) => press('This automation could not be changed.', async () => {
     const b = automationsBridge();
     if (b) publishAutomations(await b.setEnabled(id, on));
-  };
+  });
   return (
     <section className="flex flex-col gap-2" data-page-automations>
       <SectionLabel>Automations</SectionLabel>
@@ -176,6 +192,7 @@ function PageAutomations({ pageId, onOpen }: { pageId: string; onOpen: (pageId: 
             description={j.waiting ? `Waiting for you: ${j.waiting.action}` : startWords(j.start)}
             control={<Toggle checked={j.enabled} onChange={(on) => void setEnabled(j.id, on)} aria-label={j.enabled ? `Pause ${j.name}` : `Turn on ${j.name}`} />} />
         ))}
+        {notice}
         {/* UX review 1 U2: through onConnect, which closes this window first — otherwise it stayed over Automations. */}
         <Button variant="secondary" className="w-full" onClick={() => onOpen(AUTOMATIONS_PAGE_ID)}>Open in Automations</Button>
       </div>
@@ -199,15 +216,24 @@ function DeletePage({ page }: { page: PageSummary }) {
   const [choice, setChoice] = useState<Record<string, 'keep' | 'delete'>>({});
   const others = (id: string) => mine.find((j) => j.id === id)?.links.filter((l) => !(l.kind === 'page' && l.id === page.id)) ?? [];
   const chosen = (id: string): 'keep' | 'delete' => choice[id] ?? (others(id).length > 0 ? 'keep' : 'delete');
+  const [problem, setProblem] = useState<string | null>(null);
+  // The notice adds height at the very foot, which would leave it and the question below the edge.
+  const box = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => { if (problem) box.current?.scrollIntoView({ block: 'end' }); }, [problem]);
   const remove = async () => {
     const b = bridge();
     if (!b?.deletePage) return;
-    publishPages(await b.deletePage(page.id, mine.filter((j) => chosen(j.id) === 'delete').map((j) => j.id)));
+    setProblem(null);
+    try { publishPages(await b.deletePage(page.id, mine.filter((j) => chosen(j.id) === 'delete').map((j) => j.id))); }
+    catch (e) { setProblem(e instanceof Error ? e.message : String(e)); return; }
     const a = automationsBridge();
     if (a) publishAutomations(await a.list());
   };
   return (
-    <FootConfirm label="Delete page" confirmLabel="Delete" onConfirm={() => { void remove(); }} defaultAsking={photoView() === 'delete'}>
+    <div ref={box} className="flex flex-col gap-2">
+    {problem && <ErrorState variant="inline" message="This page could not be deleted." details={problem} onRetry={() => { void remove(); }} />}
+    <FootConfirm label="Delete page" confirmLabel="Delete" onConfirm={() => { void remove(); }} defaultAsking={photoView() === 'delete'}
+      onAskingChange={() => setProblem(null)}>
       <div>Delete &ldquo;{page.name}&rdquo;? The page and its earlier versions are removed. Its chats stay in Resume. This can&rsquo;t be undone.</div>
       {mine.length > 0 && (
         <div className="mt-2 flex flex-col gap-1.5" data-page-delete-automations>
@@ -224,6 +250,7 @@ function DeletePage({ page }: { page: PageSummary }) {
         </div>
       )}
     </FootConfirm>
+    </div>
   );
 }
 
@@ -234,22 +261,27 @@ function ReachRow({ page, c, onConnect }: { page: PageSummary; c: NonNullable<Pa
   const [confirming, setConfirming] = useState(false);
   // Files (step 2): change the folder, or forget one remembered file. Neither can
   // widen what the page reaches, so neither asks first.
+  const { press, notice } = usePress();
   const changeFolder = async (): Promise<string | undefined> => {
     const b = bridge();
     const r = await b?.chooseFolder?.();
-    if (r?.ok && b?.setFolder) { publishPages(await b.setFolder(page.id, c.id, r.token)); return undefined; }
+    if (r?.ok && b?.setFolder) {
+      // Caught here: FolderField's own catch blames the folder window.
+      try { publishPages(await b.setFolder(page.id, c.id, r.token)); } catch { return 'That folder could not be saved.'; }
+      return undefined;
+    }
     return r && 'message' in r ? r.message : undefined;
   };
-  const forgetFile = async (fileId: string) => {
+  const forgetFile = (fileId: string) => press('That file could not be forgotten.', async () => {
     const b = bridge();
     if (b?.forgetFile) publishPages(await b.forgetFile(page.id, c.id, fileId));
-  };
-  const remove = async () => {
+  });
+  const remove = () => press('This connection could not be removed.', async () => {
     const b = bridge();
     if (!b?.removeConnection) return;
     publishPages(await b.removeConnection(page.id, c.id));
     setConfirming(false);
-  };
+  });
   return (
     <div className={`${CARD_LEVEL_2} p-3 flex flex-col gap-2`} data-reach-row={c.kind}>
       <ConnectionLine c={c} small />
@@ -274,6 +306,7 @@ function ReachRow({ page, c, onConnect }: { page: PageSummary; c: NonNullable<Pa
               ))}
             </div>
       )}
+      {notice}
       {confirming ? (
         <div className="flex flex-col gap-2">
           <div className="text-xs text-fg-2 leading-relaxed" data-remove-confirm>
@@ -301,12 +334,14 @@ function ReachRow({ page, c, onConnect }: { page: PageSummary; c: NonNullable<Pa
  *  its links ask again; nothing else changes, so it needs no confirmation. */
 function SiteRow({ page, site }: { page: PageSummary; site: string }) {
   const { prefix, site: main } = splitAddress(site);
-  const forget = async () => {
+  const { press, notice } = usePress();
+  const forget = () => press('That website could not be removed from the list.', async () => {
     const b = bridge();
     if (!b?.forgetOpenSite) return;
     publishPages(await b.forgetOpenSite(page.id, site));
-  };
+  });
   return (
+    <>
     <div className="group flex items-center gap-2 px-3 py-1.5 text-sm" data-open-site={site}>
       <span className="min-w-0 flex-1 truncate">
         {prefix && <span className="text-fg-dim">{prefix}</span>}
@@ -318,5 +353,7 @@ function SiteRow({ page, site }: { page: PageSummary; site: string }) {
         </Button>
       </Tooltip>
     </div>
+    {notice && <div className="px-2 pb-1">{notice}</div>}
+    </>
   );
 }

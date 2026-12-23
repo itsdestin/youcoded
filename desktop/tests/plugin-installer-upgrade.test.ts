@@ -47,7 +47,7 @@ describe('plugin-installer upgrade primitives', () => {
     const mod = await import('../src/main/plugin-installer');
     fs.mkdirSync(cacheDir(), { recursive: true });
     const r = await mod.upgradePluginFromLocal('nope', 'nope', 'youcoded');
-    expect(r.status).toBe('failed'); if (r.status === 'failed') expect(r.error).toMatch(/Source not found in cache: nope/);
+    expect(r.status).toBe('failed'); if (r.status === 'failed') expect(r.error).toMatch(/not found in the downloaded marketplace: nope/);
   });
   // A crash mid-swap must restore the old tree: the reason for staging in a temp dir.
   it('restores the old tree, reports failed, and cleans up staging when the swap dies mid-rename', async () => {
@@ -120,6 +120,7 @@ describe('plugin-installer upgrade primitives', () => {
     w(path.join(pluginsDir(), 'test-plugin', 'plugin.json'), '{"name":"test-plugin","version":"0.2.0"}');
     w(path.join(pluginsDir(), '.old-test-plugin-4242', 'plugin.json'), '{"name":"test-plugin","version":"0.1.0"}');
     w(path.join(pluginsDir(), '.upgrade-test-plugin-4242', 'plugin.json'), '{"name":"test-plugin","version":"0.2.0"}');
+    w(path.join(pluginsDir(), '.own-my-copy-4242', 'plugin.json'), '{"name":"my-copy"}');
     // A real plugin legitimately named "old-fashioned-plugin" — no leading
     // dot, so name-PREFIX matching on ".old-" must not touch it.
     w(path.join(pluginsDir(), 'old-fashioned-plugin', 'plugin.json'), '{"name":"old-fashioned-plugin","version":"1.0.0"}');

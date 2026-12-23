@@ -119,7 +119,7 @@ describe('a Claude Code Workflow card', () => {
   it('a stopped workflow with no result says how it ended', () => {
     // Real summary (Claude Code 2.1.340): 'Task "<description>" was stopped by the user'.
     const c = renderBody(wf({ taskId: 'w0jp1p0s1', status: 'stopped', summary: 'Task "Two quick checks" was stopped by the user' }));
-    expect(c.textContent).toContain('Stopped. Helpers that had finished kept their results.');
+    expect(c.textContent).toContain('Stopped. Specialists that had finished kept their results.');
     expect(c.textContent).not.toContain('Task "Two quick checks"');
   });
 });

@@ -32,6 +32,9 @@ function isThirdParty(listed: ListedItem): boolean {
   return listed.sourceType === 'local' && !!listed.sourceMarketplace && listed.sourceMarketplace !== 'youcoded';
 }
 
+/** Why a part was not added to a bundle whose newest version asks for more: the Update button asks first. */
+export const UPDATE_FIRST_MESSAGE = 'The newest version of this bundle asks to do something new. Update the bundle first, then add this.';
+
 /** One installed item with a newer version listed. `changed` and `abilities` mean: ask before updating. */
 export interface ItemUpdate {
   id: string;

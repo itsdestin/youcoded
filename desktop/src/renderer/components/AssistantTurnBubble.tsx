@@ -27,6 +27,7 @@ import { Tooltip } from './ui';
 import { ClaudeSignInNotice, ClaudeConnectionNotice } from './SignInNotices';
 import { ClaudeErrorNotice } from './ClaudeErrorNotice';
 import { NOTICE_RING } from './ChatNoticeBubble';
+import { sameToolEntries } from '../state/same-turn-tools';
 
 interface Props {
   turn: AssistantTurn;
@@ -82,7 +83,7 @@ function TurnMetadataStrip({ turn }: { turn: AssistantTurn }) {
   const u = turn.usage;
   // A raw count, not a percentage: runtimes disagree on whether inputTokens includes cached reads.
   return (
-    <Tooltip text="Per-turn metadata from transcript">
+    <Tooltip text="Model and token counts for this reply">
       <div
         data-no-read /* Read aloud skips this model/token strip. */
         className="text-3xs text-fg-muted mt-1 pl-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono select-text"
@@ -335,17 +336,7 @@ function assistantTurnPropsAreEqual(prev: Props, next: Props): boolean {
   if (prev.latest !== next.latest) return false;
   if (prev.noteOnRow !== next.noteOnRow) return false;
 
-  const groupIds = turnGroupIds(next.turn);
-  for (const gid of groupIds) {
-    const prevGroup = prev.toolGroups.get(gid);
-    const nextGroup = next.toolGroups.get(gid);
-    if (prevGroup !== nextGroup) return false;
-    if (!nextGroup) continue;
-    for (const toolId of nextGroup.toolIds) {
-      if (prev.toolCalls.get(toolId) !== next.toolCalls.get(toolId)) return false;
-    }
-  }
-  return true;
+  return sameToolEntries(turnGroupIds(next.turn), prev.toolGroups, prev.toolCalls, next.toolGroups, next.toolCalls);
 }
 
 export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolCalls, sessionId, provider, showTimestamps, streaming, latest, noteOnRow }: Props) {
@@ -398,99 +389,182 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
   return (
     <>
       {shown.map(({ bubble, sentFiles, media }, i) => {
-        // A reply Claude Code wrote when sign-in expired becomes the sign-in card, chosen by CC's label, never its words.
-        if (bubble.text?.apiError === 'authentication_failed' && bubble.toolGroupIds.length === 0) {
-          return <ClaudeSignInNotice key={bubble.key} latest={!!latest} words={bubble.text.content} />;
-        }
-        // A notifications-only group draws nothing, so it must not change spacing.
-        const hasTools = bubble.toolGroupIds.some((g) => toolGroups.get(g)?.toolIds.some((id) => !isNotifyUserToolName(toolCalls.get(id)?.toolName ?? '')) ?? true);
-        // A sent-files card counts as content (prose padding).
-        const hasContent = !!(bubble.text || bubble.plan || sentFiles.length || media.length);
-        const hasReasoning = !!bubble.reasoning;
-        const toolsOnly = hasTools && !hasContent && !hasReasoning;
-        const reasoningOnly = hasReasoning && !hasContent && !hasTools;
         const isLastBubble = i === shown.length - 1;
-        const showCopy = isLastBubble && copyable;
-        const extras = (<>
-          {hasTools && (
-            <ToolGroupInline
-              groupIds={bubble.toolGroupIds}
-              toolGroups={toolGroups}
-              toolCalls={toolCalls}
-              sessionId={sessionId}
-              afterText={!!bubble.text}
-              slim={toolMode === 'slim'}
-            />
-          )}
-          {media.length > 0 && <MediaResults tools={media} sessionId={sessionId} />}
-          {sentFiles.length > 0 && (
-            <DeliverablesCard tools={sentFiles} sessionId={sessionId} />
-          )}
-          {isLastBubble && turnSkills.length > 0 && (
-            <div className="mt-1 space-y-0.5">
-              {/* Two or more skills share one card. */}
-              {turnSkills.length === 1 ? (
-                <ToolCard key={turnSkills[0].toolUseId} tool={turnSkills[0]} sessionId={sessionId} />
-              ) : (
-                <StackedSkillsCard skills={turnSkills} />
-              )}
-            </div>
-          )}
-        </>);
-        // Claude Code's other error replies on the LATEST turn get the error card: nothing else offers a way on. A plan
-        // limit is left to LimitResumeRow.
-        const apiError = bubble.text?.apiError;
-        const failed = !!latest && isLastBubble && !hasTools && !!apiError && apiError !== 'rate_limit' && !/^you.ve hit your\b/i.test(bubble.text!.content);
-        const reply = (errorCard: boolean) => (
-          <div key={bubble.key} className="flex justify-start px-4 py-0.5">
-            <ReadAloudShell bubbleKey={bubble.key} sessionId={sessionId} readable={!!bubble.text && !errorCard} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${errorCard ? `${NOTICE_RING.danger} ` : ''}${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
-              {bubble.reasoning && (
-                <ReasoningSection id={`${sessionId}:${bubble.key}`} content={bubble.reasoning.content} />
-              )}
-              {errorCard && <ClaudeErrorNotice sessionId={sessionId} words={bubble.text!.content} findIndex={bubble.text!.findIndex} />}
-              {bubble.text && !errorCard && (
-                // This is the ONE place a `conversations` fence becomes live Preview/Resume rows; elsewhere the ids could be from
-                // another device and resolve to nothing.
-                <SessionRefsEnabled.Provider value={true}>
-                  {/* Message find must not walk reasoning, tool controls or plan cards. */}
-                  <span data-message-find-body={bubble.text.findIndex} className="contents">
-                    <MarkdownContent content={bubble.text.content} sessionId={sessionId} incremental live={streaming} />
-                  </span>
-                </SessionRefsEnabled.Provider>
-              )}
-              {bubble.plan && (
-                <PlanBubbleContent
-                  id={`${sessionId}:${bubble.key}`}
-                  content={bubble.plan.content}
-                  planFilePath={bubble.plan.planFilePath}
-                  allowedPrompts={bubble.plan.allowedPrompts}
-                />
-              )}
-              {toolMode === 'summary'
-                ? <ReplySteps id={`${sessionId}:${bubble.key}`} steps={bubbleSteps(bubble.toolGroupIds, toolGroups, toolCalls)} fileCount={sentFiles.length} skillCount={isLastBubble ? turnSkills.length : 0}>{extras}</ReplySteps>
-                : toolMode !== 'hidden' && extras}
-              {isLastBubble && showTurnMetadata && <TurnMetadataStrip turn={turn} />}
-              {isLastBubble && !noteOnRow && abnormalStopReason(turn.stopReason) && <StopReasonFooter reason={turn.stopReason!} provider={provider} spentUsd={turn.usage?.spendPausedUsd} />}
-              {showTimestamps && isLastBubble && turn.timestamp && (
-                // The time steps left of the copy button, which sits in the corner.
-                <div data-no-read /* Read aloud skips the time. */ className={`bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none${showCopy ? ' pr-4' : ''}`}>
-                  {formatBubbleTime(turn.timestamp)}
-                </div>
-              )}
-              {showCopy && <ReplyCopyButton segments={segments} />}
-            </ReadAloudShell>
-          </div>
+        return (
+          <ReplyBlock
+            key={bubble.key}
+            bubble={bubble}
+            sentFiles={sentFiles}
+            media={media}
+            toolGroups={toolGroups}
+            toolCalls={toolCalls}
+            sessionId={sessionId}
+            provider={provider}
+            showTimestamps={showTimestamps}
+            showTurnMetadata={showTurnMetadata}
+            toolMode={toolMode}
+            streaming={streaming}
+            latest={latest}
+            // The turn and what trails it only reach the last block: the turn is a new object on every word, so
+            // handing it to the earlier ones would redraw them all.
+            turn={isLastBubble ? turn : undefined}
+            turnSkills={isLastBubble ? turnSkills : NO_SKILLS}
+            showCopy={isLastBubble && copyable}
+            noteOnRow={isLastBubble ? noteOnRow : undefined}
+          />
         );
-        if (!failed) return reply(false);
-        const card = reply(true);
-        // A connection error becomes the No internet card only if the connection check confirms offline.
-        return apiError === 'server_error' || apiError === 'unknown'
-          ? <ClaudeConnectionNotice key={bubble.key} fallback={card} />
-          : card;
       })}
     </>
   );
 }, assistantTurnPropsAreEqual);
+
+const NO_SKILLS: ToolCallState[] = [];
+
+interface ReplyBlockProps {
+  bubble: VisualBubble;
+  sentFiles: ToolCallState[];
+  media: ToolCallState[];
+  toolGroups: Map<string, ToolGroupState>;
+  toolCalls: Map<string, ToolCallState>;
+  sessionId: string;
+  provider?: SessionProvider;
+  showTimestamps: boolean;
+  showTurnMetadata: boolean;
+  toolMode: 'slim' | 'summary' | 'hidden' | null;
+  streaming?: boolean;
+  latest?: boolean;
+  /** Set on the last block only, like `turnSkills`, `showCopy` and `noteOnRow`. */
+  turn?: AssistantTurn;
+  turnSkills: ToolCallState[];
+  showCopy: boolean;
+  noteOnRow?: boolean;
+}
+
+/**
+ * Skip a block whose words and tool entries are unchanged. `splitIntoBubbles` rebuilds `bubble` on every word, so
+ * it is compared by its text; `sentFiles` and `media` come from the tool entries compared here. Anything new that a
+ * block draws must be added. Guard: tests/assistant-turn-block-renders.test.tsx.
+ */
+function replyBlockPropsAreEqual(prev: ReplyBlockProps, next: ReplyBlockProps): boolean {
+  const a = prev.bubble;
+  const b = next.bubble;
+  return a.key === b.key
+    && a.text?.content === b.text?.content
+    && a.text?.apiError === b.text?.apiError
+    && a.text?.findIndex === b.text?.findIndex
+    && a.reasoning?.content === b.reasoning?.content
+    && a.plan?.content === b.plan?.content
+    && a.plan?.planFilePath === b.plan?.planFilePath
+    && a.plan?.allowedPrompts === b.plan?.allowedPrompts
+    && a.toolGroupIds.length === b.toolGroupIds.length
+    && a.toolGroupIds.every((id, i) => id === b.toolGroupIds[i])
+    && prev.sessionId === next.sessionId
+    && prev.provider === next.provider
+    && prev.showTimestamps === next.showTimestamps
+    && prev.showTurnMetadata === next.showTurnMetadata
+    && prev.toolMode === next.toolMode
+    && prev.streaming === next.streaming
+    && prev.latest === next.latest
+    && prev.turn === next.turn
+    && prev.showCopy === next.showCopy
+    && prev.noteOnRow === next.noteOnRow
+    && prev.turnSkills.length === next.turnSkills.length
+    && prev.turnSkills.every((t, i) => t === next.turnSkills[i])
+    && sameToolEntries(b.toolGroupIds, prev.toolGroups, prev.toolCalls, next.toolGroups, next.toolCalls);
+}
+
+/** One visual block of a turn. Memoised: a long working turn has hundreds, and only the newest changes. */
+const ReplyBlock = React.memo(function ReplyBlock({ bubble, sentFiles, media, toolGroups, toolCalls, sessionId, provider, showTimestamps, showTurnMetadata, toolMode, streaming, latest, turn, turnSkills, showCopy, noteOnRow }: ReplyBlockProps) {
+  // `turn` is passed to the last block alone.
+  const isLastBubble = !!turn;
+  // A reply Claude Code wrote when sign-in expired becomes the sign-in card, chosen by CC's label, never its words.
+  if (bubble.text?.apiError === 'authentication_failed' && bubble.toolGroupIds.length === 0) {
+    return <ClaudeSignInNotice latest={!!latest} words={bubble.text.content} />;
+  }
+  // A notifications-only group draws nothing, so it must not change spacing.
+  const hasTools = bubble.toolGroupIds.some((g) => toolGroups.get(g)?.toolIds.some((id) => !isNotifyUserToolName(toolCalls.get(id)?.toolName ?? '')) ?? true);
+  // A sent-files card counts as content (prose padding).
+  const hasContent = !!(bubble.text || bubble.plan || sentFiles.length || media.length);
+  const hasReasoning = !!bubble.reasoning;
+  const toolsOnly = hasTools && !hasContent && !hasReasoning;
+  const reasoningOnly = hasReasoning && !hasContent && !hasTools;
+  const extras = (<>
+    {hasTools && (
+      <ToolGroupInline
+        groupIds={bubble.toolGroupIds}
+        toolGroups={toolGroups}
+        toolCalls={toolCalls}
+        sessionId={sessionId}
+        afterText={!!bubble.text}
+        slim={toolMode === 'slim'}
+      />
+    )}
+    {media.length > 0 && <MediaResults tools={media} sessionId={sessionId} />}
+    {sentFiles.length > 0 && (
+      <DeliverablesCard tools={sentFiles} sessionId={sessionId} />
+    )}
+    {turnSkills.length > 0 && (
+      <div className="mt-1 space-y-0.5">
+        {/* Two or more skills share one card. */}
+        {turnSkills.length === 1 ? (
+          <ToolCard key={turnSkills[0].toolUseId} tool={turnSkills[0]} sessionId={sessionId} />
+        ) : (
+          <StackedSkillsCard skills={turnSkills} />
+        )}
+      </div>
+    )}
+  </>);
+  // Claude Code's other error replies on the LATEST turn get the error card: nothing else offers a way on. A plan
+  // limit is left to LimitResumeRow.
+  const apiError = bubble.text?.apiError;
+  const failed = !!latest && isLastBubble && !hasTools && !!apiError && apiError !== 'rate_limit' && !/^you.ve hit your\b/i.test(bubble.text!.content);
+  const reply = (errorCard: boolean) => (
+    <div className="flex justify-start px-4 py-0.5">
+      <ReadAloudShell bubbleKey={bubble.key} sessionId={sessionId} readable={!!bubble.text && !errorCard} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${errorCard ? `${NOTICE_RING.danger} ` : ''}${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
+        {bubble.reasoning && (
+          <ReasoningSection id={`${sessionId}:${bubble.key}`} content={bubble.reasoning.content} />
+        )}
+        {errorCard && <ClaudeErrorNotice sessionId={sessionId} words={bubble.text!.content} findIndex={bubble.text!.findIndex} />}
+        {bubble.text && !errorCard && (
+          // This is the ONE place a `conversations` fence becomes live Preview/Resume rows; elsewhere the ids could be from
+          // another device and resolve to nothing.
+          <SessionRefsEnabled.Provider value={true}>
+            {/* Message find must not walk reasoning, tool controls or plan cards. */}
+            <span data-message-find-body={bubble.text.findIndex} className="contents">
+              <MarkdownContent content={bubble.text.content} sessionId={sessionId} incremental live={streaming} />
+            </span>
+          </SessionRefsEnabled.Provider>
+        )}
+        {bubble.plan && (
+          <PlanBubbleContent
+            id={`${sessionId}:${bubble.key}`}
+            content={bubble.plan.content}
+            planFilePath={bubble.plan.planFilePath}
+            allowedPrompts={bubble.plan.allowedPrompts}
+          />
+        )}
+        {toolMode === 'summary'
+          ? <ReplySteps id={`${sessionId}:${bubble.key}`} steps={bubbleSteps(bubble.toolGroupIds, toolGroups, toolCalls)} fileCount={sentFiles.length} skillCount={turnSkills.length}>{extras}</ReplySteps>
+          : toolMode !== 'hidden' && extras}
+        {turn && showTurnMetadata && <TurnMetadataStrip turn={turn} />}
+        {turn && !noteOnRow && abnormalStopReason(turn.stopReason) && <StopReasonFooter reason={turn.stopReason!} provider={provider} spentUsd={turn.usage?.spendPausedUsd} />}
+        {showTimestamps && turn?.timestamp && (
+          // The time steps left of the copy button, which sits in the corner.
+          <div data-no-read /* Read aloud skips the time. */ className={`bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none${showCopy ? ' pr-4' : ''}`}>
+            {formatBubbleTime(turn.timestamp)}
+          </div>
+        )}
+        {showCopy && turn && <ReplyCopyButton segments={turn.segments} />}
+      </ReadAloudShell>
+    </div>
+  );
+  if (!failed) return reply(false);
+  const card = reply(true);
+  // A connection error becomes the No internet card only if the connection check confirms offline.
+  return apiError === 'server_error' || apiError === 'unknown'
+    ? <ClaudeConnectionNotice fallback={card} />
+    : card;
+}, replyBlockPropsAreEqual);
 
 /** Same filter as ToolGroupInline. */
 function bubbleSteps(groupIds: string[], toolGroups: Map<string, ToolGroupState>, toolCalls: Map<string, ToolCallState>): ToolCallState[] {

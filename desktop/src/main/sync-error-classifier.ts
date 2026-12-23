@@ -57,7 +57,7 @@ const RCLONE_PATTERNS: Pattern[] = [
     match: (s) => s.includes("didn't find section in config file"),
     title: () => "Google Drive isn't connected",
     body: () =>
-      "The Google Drive connection is missing from rclone. Reconnect to resume backups.",
+      "The saved Google Drive connection is missing. Reconnect to resume backups.",
     fixAction: (inst) => ({
       label: 'Reconnect Google Drive',
       kind: 'open-sync-setup',
@@ -120,9 +120,9 @@ const RCLONE_PATTERNS: Pattern[] = [
       s.includes('userRateLimitExceeded') ||
       s.includes('Too Many Requests') ||
       s.includes('429 Too Many'),
-    title: () => 'Google Drive is throttling',
+    title: () => 'Google Drive asked us to slow down',
     body: () =>
-      "Google is asking us to slow down on Drive uploads. We'll back off and try again on the next sync.",
+      "Google is asking us to slow down on Drive uploads. We'll wait and try again on the next sync.",
     fixAction: (inst) => ({
       label: 'Try again',
       kind: 'retry',
@@ -155,7 +155,7 @@ const RCLONE_MISSING: Pattern = {
   match: (s) => s.includes('ENOENT'),
   title: () => "rclone isn't installed",
   body: () =>
-    "The rclone tool is needed for Google Drive sync but isn't installed. Install it to enable backups.",
+    "Google Drive sync needs a free program called rclone, which isn't installed. Install it to enable backups.",
   // Setup offers "Install now" and then signs in again: no developer website.
   fixAction: (instance) => ({
     label: 'Install rclone',

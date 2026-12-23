@@ -157,7 +157,7 @@ export function StepGuardRow() {
     save(value);
     return true;
   };
-  return <FieldRow title="Step guard" hint="Pause after this many tool-loop steps (rounds), not each parallel tool call. Other safety checks still apply. Choose None to run without this guard.">
+  return <FieldRow title="Step guard" hint="Pauses a reply after this many rounds of using tools. Several tools used at once count as one round. Other safety checks still apply. Choose None to run without this pause.">
     <TypeableSelect aria-label="Step guard" options={STEP_GUARD_OPTIONS} value={saved === null ? '' : String(saved)} onCommit={commit} disabled={disabled} />
     {loading && <p className="text-3xs text-fg-muted">Loading…</p>}
     {validationError && <FieldError as="p">{validationError}</FieldError>}

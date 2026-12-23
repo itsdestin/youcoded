@@ -48,6 +48,11 @@ vi.mock('../src/renderer/state/ArtifactContext', async (importOriginal) => {
 // Per-entry render counters (tests/helpers/entry-render-probes.tsx): each wraps
 // the real component, keeping its memo, and counts renders under its entry id.
 // Only the streamed-word budget below reads them; they change nothing else.
+vi.mock('../src/renderer/components/ChatTimelineRow', async (orig) => {
+  const real = await orig<any>();
+  const { probeEntry } = await import('./helpers/entry-render-probes');
+  return { ...real, default: probeEntry(real.default, 'Row', (p: any) => p.entryKey) };
+});
 vi.mock('../src/renderer/components/UserMessage', async (orig) => {
   const real = await orig<any>();
   const { probeEntry } = await import('./helpers/entry-render-probes');
@@ -596,7 +601,14 @@ describe('ChatView — a streamed word re-renders only the entry being written',
     for (let i = 5; i < 8; i++) exchange(i);
     d({ type: 'TRANSCRIPT_USER_MESSAGE', text: 'last question' });
     d({ type: 'TRANSCRIPT_ASSISTANT_TEXT', text: 'Streaming ', partId: 'live' });
-    return { state: () => chat.get(SID)!, word: () => d({ type: 'TRANSCRIPT_ASSISTANT_TEXT', text: 'word ', partId: 'live' }) };
+    return {
+      state: () => chat.get(SID)!,
+      word: () => d({ type: 'TRANSCRIPT_ASSISTANT_TEXT', text: 'word ', partId: 'live' }),
+      step: (i: number) => {
+        d({ type: 'TRANSCRIPT_TOOL_USE', toolUseId: `live-${i}`, toolName: 'Bash', toolInput: { command: `ls ${i}` } });
+        d({ type: 'TRANSCRIPT_TOOL_RESULT', toolUseId: `live-${i}`, result: 'a', isError: false });
+      },
+    };
   }
 
   it('a streamed word re-renders the live reply and no other entry', () => {
@@ -621,10 +633,27 @@ describe('ChatView — a streamed word re-renders only the entry being written',
     const live = `AssistantTurnBubble:${liveTurnId}`;
     // Control: the probes see renders at all — the live reply redraws per word.
     expect(entryRenders.get(live)).toBe(WORDS);
-    const others = Object.fromEntries([...entryRenders].filter(([k]) => k !== live));
+    // The live reply's own row redraws with it.
+    const others = Object.fromEntries([...entryRenders].filter(([k]) => k !== live && k !== `Row:${liveTurnId}`));
     const allowed = Object.fromEntries(Object.keys(others).map((k) => [k, BUDGET_OTHER_ENTRIES_PER_REPLY]));
     expect(others).toEqual(allowed);
     expect(r.container.textContent).toContain('word word');
+    resetEntryRenders();
+  });
+
+  it('a tool step re-renders the live reply’s row and no earlier one', () => {
+    const convo = build();
+    mocks.state = convo.state();
+    const liveTurnId = mocks.state.currentTurnId;
+    const r = render(view());
+    resetEntryRenders();
+    for (let i = 0; i < 5; i++) {
+      convo.step(i);
+      mocks.state = convo.state();
+      r.rerender(view());
+    }
+    const rows = [...entryRenders.keys()].filter((k) => k.startsWith('Row:'));
+    expect(rows).toEqual([`Row:${liveTurnId}`]);
     resetEntryRenders();
   });
 });

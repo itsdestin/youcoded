@@ -274,7 +274,7 @@ export class EngineAcquisition {
       const hash = await sha256Hex(archivePath);
       if (hash !== asset.sha256) {
         fs.rmSync(archivePath, { force: true });
-        throw new Error('The downloaded engine failed its integrity check — please try installing again.');
+        throw new Error('The downloaded engine arrived damaged. Please try installing again.');
       }
 
       if (asset.runtime && runtimePath) {
@@ -291,7 +291,7 @@ export class EngineAcquisition {
           // ONLY the corrupt one goes; the retry reuses the verified engine archive.
           fs.rmSync(runtimePath, { force: true });
           throw new Error(
-            `The ${asset.backend.toUpperCase()} runtime files failed their integrity check — please try installing again.`
+            `The ${asset.backend.toUpperCase()} runtime files arrived damaged. Please try installing again.`
           );
         }
       }
@@ -308,7 +308,7 @@ export class EngineAcquisition {
       const binaryPath = path.join(partialDir, asset.binaryRelPath);
       if (!fs.existsSync(binaryPath)) {
         throw new Error(
-          `The engine archive did not contain ${asset.binaryRelPath} — the pinned layout in engine-pin.ts is stale.`
+          `The engine archive did not contain ${asset.binaryRelPath} — this version of YouCoded expects a file that is not there.`
         );
       }
       if (process.platform !== 'win32') fs.chmodSync(binaryPath, 0o755);
@@ -388,8 +388,8 @@ export class EngineAcquisition {
     await fetchToFile({
       fetchImpl: this.fetchImpl, url, dest, openWrite: this.openWrite,
       errors: {
-        http: (status) => `Engine download failed: the server responded with HTTP ${status}.`,
-        empty: () => 'Engine download failed: empty response.',
+        http: (status) => `Engine download failed: the server answered with error ${status}.`,
+        empty: () => 'Engine download failed: the server sent nothing.',
       },
       onProgress: (received, ownTotal) => onProgress({
         kind: 'download',
@@ -401,7 +401,7 @@ export class EngineAcquisition {
         delaysMs: this.limits.retryDelaysMs,
         gaveUp: (why) => why === 'connection'
           ? 'The engine download kept failing over the connection. The part already downloaded is kept.'
-          : `Engine download failed: the server kept answering with HTTP ${why}. The part already downloaded is kept.`,
+          : `Engine download failed: the server kept answering with error ${why}. The part already downloaded is kept.`,
       },
     });
   }

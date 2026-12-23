@@ -19,7 +19,7 @@ const phone: Caller = { owner: 'client:abc', remote: true };
 
 let root: string; let pagesDir: string; let userData: string;
 let gists: Map<string, { files: Record<string, string>; rev: number }>; let calls: string[]; let prs: string[];
-let opts: { authDead?: boolean; noToken?: boolean; offline?: boolean; merged?: boolean; liveContentId?: string; keepGists?: boolean; during?: () => Promise<void> };
+let opts: { authDead?: boolean; noToken?: boolean; offline?: boolean; merged?: boolean; liveContentId?: string; closed?: boolean; keepGists?: boolean; during?: () => Promise<void>; saving?: () => Promise<void> };
 let dialogs: { opened: number; saved: number; savePath: string | null; openPath: string | null };
 let clock = 0; let pushed: unknown[][]; let svc: PageSharingService; let pageDirs: Map<string, string>;
 
@@ -38,7 +38,7 @@ function fakeClient() {
         gists.set(id, g);
         return { status: 201, json: { id, owner: { login: 'sam' } } };
       }
-      if (method === 'GET' && /\/pulls\/9$/.test(p)) return { status: 200, json: { merged: !!opts.merged, state: opts.merged ? 'closed' : 'open' } };
+      if (method === 'GET' && /\/pulls\/9$/.test(p)) return { status: 200, json: { merged: !!opts.merged, state: opts.merged || opts.closed ? 'closed' : 'open' } };
       const m = /^\/gists\/([0-9a-f]+)$/.exec(p); const g = m ? gists.get(m[1]) : undefined;
       if (method === 'PATCH') await opts.during?.();
       if (method === 'PATCH') { if (!g) return { status: 404, json: {} }; for (const [k, f] of Object.entries<any>(body.files)) { if (f === null) delete g.files[k]; else g.files[k] = f.content; } g.rev++; return { status: 200, json: {} }; }
@@ -85,7 +85,7 @@ function make(over: Partial<SharingDeps> = {}) {
     sharer: () => ({ homeDir: '/home/sam', osUser: 'sam', githubLogin: 'sam' }),
     dialogs: {
       showOpen: async () => { dialogs.opened++; return dialogs.openPath ? [dialogs.openPath] : null; },
-      showSave: async () => { dialogs.saved++; return dialogs.savePath; },
+      showSave: async () => { dialogs.saved++; await opts.saving?.(); return dialogs.savePath; },
     },
     automationModel: () => ({ name: 'S', runsOn: { runtime: 'claude', modelId: 'sonnet' }, subscription: true }),
     broadcastUpdates: (l) => pushed.push(l),
@@ -381,6 +381,24 @@ describe('publish: the record may change while GitHub is answering', () => {
   });
 });
 
+describe('publish: two devices at once, and a Save window left open', () => {
+  it('sharing the same page from two devices makes one link', async () => {
+    await makePage('budget');
+    const a = (await prepare()).prepId; const b = (await prepare(phone)).prepId;
+    const [x, y] = await Promise.all([svc.publish(win1, { prepId: a, who: 'private', includeEntries: false }), svc.publish(phone, { prepId: b, who: 'private', includeEntries: false })]) as any[];
+    expect(calls.filter((c) => c === 'POST /gists')).toHaveLength(1);
+    expect(y.url).toBe(x.url);
+  });
+  it('a file saved after the page was shared elsewhere keeps the share', async () => {
+    const dir = await makePage('budget');
+    const prepId = (await prepare()).prepId;
+    dialogs.savePath = path.join(root, 'budget.page');
+    opts.saving = async () => { await svc.publish(phone, { prepId: (await prepare(phone)).prepId, who: 'private', includeEntries: false }); };
+    await svc.saveFile(win1, prepId);
+    expect((await readRecord(dir))?.share?.link).toBeTruthy();
+  });
+});
+
 describe('listing: what the listing page draws (task 22)', () => {
   const row = (over: Record<string, unknown> = {}) => ({ id: 'x', name: 'Budget', description: 'Bills.', owner: 'sam', version: 2, contentId: 'sha256:' + 'a'.repeat(64), sourceCommit: 'c'.repeat(40), minApp: '1.0.0', icon: 'money', programs: false, connections: [], fileHashes: { 'package.page': 'b'.repeat(64) }, ...over });
   async function published(catalog?: any) {
@@ -442,19 +460,18 @@ describe('publish: everyone, once the listing is live', () => {
 
 describe('publishing again', () => {
   const share = async (who: 'private' | 'everyone') => svc.publish(win1, { prepId: (await prepare()).prepId, who, includeEntries: false }) as Promise<any>;
-  it('pressing Everyone again while the request is still waiting says "submitted", never "live"', async () => {
+  it('a lost connection while looking at a waiting request says "submitted", not that something went wrong', async () => {
     await makePage('budget');
     await share('everyone');
+    opts.offline = true;
     expect(await share('everyone')).toMatchObject({ ok: true, status: 'submitted', unchanged: true });
-    expect(prs).toHaveLength(1);
   });
-  it('once a waiting request is accepted, pressing Everyone again says "live" and ends the private link', async () => {
-    const dir = await makePage('budget');
-    await share('private'); await share('everyone');
-    opts.merged = true; opts.liveContentId = (await readRecord(dir))!.share!.lastContentId;
-    expect(await share('everyone')).toMatchObject({ ok: true, status: 'live', listingUrl: expect.stringContaining('/pages/budget-') });
-    expect(gists.size).toBe(0);
-    expect((await readRecord(dir))?.share?.link).toBeUndefined();
+  it('a rejected request is sent again', async () => {
+    await makePage('budget');
+    await share('everyone');
+    opts.closed = true;
+    await share('everyone');
+    expect(prs).toHaveLength(2);
   });
   it('a link the person deleted on GitHub does not stop them sharing by link again', async () => {
     const dir = await makePage('budget'); await share('private');
@@ -517,6 +534,10 @@ describe('updates through the service', () => {
     await fromMarketplace({ read: async () => ({ ok: false }), lookup: async () => null, installs: async () => null });
     expect(svc.updates()).toEqual([]);
   });
+  it('adding while the marketplace cannot be reached says that, not that the page is not listed', async () => {
+    svc.stop(); svc = make({ catalog: { read: async () => ({ ok: false }), lookup: async () => null, installs: async () => null } as any });
+    expect(await svc.inspect(win1, { listingId: 'budget-aaaaaa' })).toMatchObject({ ok: false, code: 'LINK_OFFLINE', message: 'The marketplace could not be reached.' });
+  });
   it('after "Keep mine" the offer is gone as soon as the press returns', async () => {
     await fromMarketplace(listed('budget-aaaaaa', 'sha256:' + '2'.repeat(64)));
     await svc.updateApply(win1, { pageId: 'personal:budget', choice: 'keep-mine', contentId: 'sha256:' + '2'.repeat(64) });
@@ -541,6 +562,7 @@ describe('updates through the service', () => {
     expect((await svc.keepChanges(phone, { pageId: added.pageId, action: 'check' }) as any).checks.ok).toBe(true);
     expect(await svc.keepChanges(phone, { pageId: added.pageId, action: 'put-back' })).toEqual({ ok: true });
     expect(await fs.readFile(path.join(pagesDir, added.slug, 'page.html'), 'utf8')).toBe('<h1>mine</h1>');
+    expect(svc.updates()).toHaveLength(1); // put back: the newer version is on offer again
     expect(await svc.updateApply(phone, { pageId: added.pageId, choice: 'replace' })).toMatchObject({ ok: true, displayVersion: 2 });
     expect(await fs.readFile(path.join(pagesDir, added.slug, 'page.html'), 'utf8')).toBe('<h1>Budget v2</h1>');
   });

@@ -71,7 +71,8 @@ export function useWallFrame(kind: WallKind, doc: string | null): WallFrame {
     });
     // WHY close on every change: the frame this address was for is gone (closed, another page, rebuilt after an edit), so the
     // document must not outlive it.
-    return () => { cancelled = true; if (token) close(token); };
+    // Forgotten too: the same document coming back before the next answer must not be framed at the closed address.
+    return () => { cancelled = true; if (token) { close(token); setSettled(null); } };
   }, [wall, kind, doc, attempt]);
 
   const retry = useCallback(() => { setSettled(null); setAttempt((n) => n + 1); }, []);

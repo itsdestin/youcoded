@@ -19,7 +19,7 @@ export default function PerformanceButton() {
 
   // Reads the saved preference, though it applies only after a restart.
   const stateLabel = cfg.multiGpuDetected
-    ? (cfg.saved ? 'Power saving' : 'Discrete GPU')
+    ? (cfg.saved ? 'Power saving' : 'Faster graphics chip')
     : (reducedEffects ? 'Reduced visual effects' : 'Full visual effects');
 
   return (

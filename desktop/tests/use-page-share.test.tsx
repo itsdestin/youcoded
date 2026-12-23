@@ -19,3 +19,16 @@ describe('usePageShare', () => {
     expect(state).toHaveBeenCalledWith('personal:money');
   });
 });
+
+describe('usePageShare, on another page', () => {
+  it('never answers for the page before', async () => {
+    const state = vi.fn(async (id: string) => (id === 'a'
+      ? { ok: true as const, mode: 'link' as const, url: 'https://example.test/a', version: 1, installs: null, unpublished: false }
+      : new Promise<never>(() => {})));
+    (window as any).claude = { pageShare: { state } };
+    const { result, rerender } = renderHook(({ id }: { id: string }) => usePageShare(id), { initialProps: { id: 'a' } });
+    await waitFor(() => expect(result.current.view.kind).toBe('link'));
+    rerender({ id: 'b' });
+    expect(result.current.view.kind).toBe('loading');
+  });
+});

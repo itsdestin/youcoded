@@ -148,7 +148,7 @@ export function renderSetupProgress(
     if (setupCheck.listening) {
       return (
         <StatusStrip tone="ok" detail="No device has connected yet — pair one below to try it.">
-          {setupCheck.address ? `This computer is listening at ${setupCheck.address}.` : 'This computer is listening.'}
+          {setupCheck.address ? `This computer is ready for connections at ${setupCheck.address}.` : 'This computer is ready for connections.'}
         </StatusStrip>
       );
     }
@@ -157,7 +157,7 @@ export function renderSetupProgress(
     ) : (
       <ErrorState
         mode="general"
-        title="Remote access isn't listening yet."
+        title="Remote access isn't ready yet."
         explainer="We don't know why yet. Diagnose has your assistant read the log to find out."
         onReportBug={report(false)}
         onDiagnose={report(true)}

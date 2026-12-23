@@ -32,7 +32,7 @@ function renderExpanded(t: ToolCallState): HTMLElement {
 
 describe('preparing tool card', () => {
   it('shows a thousands-separated character count in the collapsed detail line', () => {
-    expect(friendlyToolDisplay(preparingWrite).detail).toBe('preparing… 1,240 chars');
+    expect(friendlyToolDisplay(preparingWrite).detail).toBe('preparing… 1,240 characters');
   });
 
   it('keeps the tool name as the label so you can tell what is being composed', () => {
@@ -41,12 +41,12 @@ describe('preparing tool card', () => {
 
   it('handles a card that has not counted anything yet', () => {
     const display = friendlyToolDisplay({ ...preparingWrite, preparingChars: 0 } as ToolCallState);
-    expect(display.detail).toBe('preparing… 0 chars');
+    expect(display.detail).toBe('preparing… 0 characters');
   });
 
   it('renders the preparing body instead of the argument view', () => {
     const container = renderExpanded(preparingWrite);
-    expect(container.textContent).toContain('Still preparing tool call… 1,240 characters so far');
+    expect(container.textContent).toContain('Still getting this step ready… 1,240 characters so far');
   });
 
   it('renders the normal argument view once preparing is gone', () => {
