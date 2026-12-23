@@ -199,6 +199,13 @@ export function ClaudeCodeBlock({
     line = <span className="inline-flex items-center gap-1.5"><BrailleSpinner size="sm" />Waiting for the browser…</span>;
     detail = null;
   }
+  // A slow sign-in check reads 'unknown' and nothing re-asks by itself: read again on coming back.
+  const unknown = status?.state === 'unknown';
+  useEffect(() => {
+    if (!unknown) return;
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [unknown, refresh]);
   const claudeUsage = useClaudePlanUsage();
   const [signOutOpen, setSignOutOpen] = useState(false);
   // photo-only build: the mock defaults to signed-in, so Sign out is reachable.
@@ -248,6 +255,9 @@ export function ClaudeCodeBlock({
             {/* Last, so the filled button sits at the right. */}
             {status?.state === 'signed-out' && canSignIn && signInPhase === 'idle' && (
               <Button size="sm" onClick={() => void startSignIn('claude')}>Sign in</Button>
+            )}
+            {unknown && signInPhase === 'idle' && (
+              <Button variant="secondary" size="sm" onClick={refresh}>Check again</Button>
             )}
             {status?.state === 'not-installed' && (
               <Button variant="secondary" size="sm" onClick={installClaudeCode} disabled={installing}>

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import { ChatGptBlock, OpenRouterBlock } from '../src/renderer/components/ModelProviderBlocks';
+import { ChatGptBlock, ClaudeCodeBlock, OpenRouterBlock } from '../src/renderer/components/ModelProviderBlocks';
 import { ProviderSignInCard } from '../src/renderer/components/SignInNotices';
 import { cancelSignIn, markSignedIn, resetSignIn, useSignInPhase } from '../src/renderer/state/provider-sign-in-store';
 
@@ -98,6 +98,23 @@ describe('coming back to the app during a ChatGPT sign-in', () => {
     await tick(100);
     expect(chatgpt.signIn).toHaveBeenCalledTimes(2);
     expect(screen.getByText('Waiting for the browser…')).toBeInTheDocument();
+  });
+});
+
+describe('the Claude Code card when the sign-in state could not be read', () => {
+  it('offers Check again, and reads again on returning to the app', async () => {
+    let answer = { state: 'unknown' } as Record<string, unknown>;
+    const read = vi.fn(async () => answer);
+    (window as any).claude = { capabilities: { openExternal: true }, claudeCode: { status: read }, on: { statusData: () => () => {} }, off: () => {}, shell: { openExternal: vi.fn() } };
+    render(<ClaudeCodeBlock onCloseParent={() => {}} />);
+    const again = await screen.findByRole('button', { name: 'Check again' });
+    const before = read.mock.calls.length;
+    await act(async () => { fireEvent.click(again); });
+    expect(read.mock.calls.length).toBe(before + 1);
+    answer = { state: 'signed-out' };
+    await act(async () => { fireEvent.focus(window); });
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
   });
 });
 
