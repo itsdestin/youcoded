@@ -18,6 +18,7 @@
   border-bottom-left-radius: 6px;
   background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent);
 }
+.ask-danger [role="radio"][aria-checked="false"] { border-color: color-mix(in srgb, var(--fg) 45%, transparent); }
 /* The same warning inside a card that is already open. */
 .ask-danger-inline { padding: 8px 10px; border-radius: var(--radius-control); background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent); }
 .ask-well { border-radius: var(--radius-control); background: var(--canvas); overflow: hidden; font-size: 12.5px; line-height: 1.6; }
@@ -30,6 +31,7 @@
 .ask-foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
 /* No and Yes wrap together, so they keep their places when a long third button takes a line of its own. */
 .ask-foot-pair { display: flex; flex: 2 1 auto; gap: 8px; }
+.ask-foot:has(> .ask-foot-pair > :only-child) > * { flex: 1 1 0; min-width: max-content; }
 .ask-btn {
   --hue: #2aa561;
   display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 6px;
@@ -87,6 +89,7 @@
   display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 6px 10px; text-align: left;
   border-radius: calc(var(--radius-control) - 4px); font-size: 13px; line-height: 20px;
 }
+.ask-option-middle { align-items: center; }
 .ask-option:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .ask-option[data-on] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .ask-option[data-current]:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); outline-offset: -2px; }

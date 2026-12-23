@@ -365,7 +365,7 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
           return (
             <React.Fragment key={btn.label}>
               {index > 0 && <div className="tapered-rule" />}
-              <button type="button" className="ask-option items-center" data-current={focusIdx === index || undefined} data-confirming={confirming || undefined} {...pick(index)}>
+              <button type="button" className="ask-option ask-option-middle" data-current={focusIdx === index || undefined} data-confirming={confirming || undefined} {...pick(index)}>
                 {shortcut && !signIn && <span className="text-xs text-fg-muted tabular-nums" aria-hidden="true">{shortcut}</span>}
                 <span className="min-w-0 flex-1">
                   <span className="block font-medium text-fg break-words">{confirming ? `Press again: ${name}` : name}</span>

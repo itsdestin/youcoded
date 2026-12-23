@@ -328,6 +328,8 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#steps-denied', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-denied' }, open: ['Delete dist Permission denied'] },
   { ...chat('chat#trust-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-trust-cc' } },
   { ...chat('chat#theme-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-theme-cc' } },
+  { ...chat('chat#login-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-login-cc' } },
+  { ...chat('chat#login-cc-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-login-cc', platform: 'android' } },
   // Plan first: the chip tapped round to Plan, with the assistant's plan waiting.
   { ...chat('chat#plan-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-plan-native' }, open: ['ASK FIRST', 'AUTO EDIT'] },
   { ...chat('chat#plan-native-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-plan-native', platform: 'android' }, open: ['ASK', 'EDIT'] },

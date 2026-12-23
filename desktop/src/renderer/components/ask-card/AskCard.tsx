@@ -92,7 +92,7 @@ export function AskFacts({ rows }: { rows: Array<{ name: string; value: ReactNod
         {shown.map((r, i) => (
           <Fragment key={r.name}>
             {i > 0 && <div className="tapered-rule" />}
-            <div className="flex gap-3 px-3 py-1.5">
+            <div className="flex items-baseline gap-3 px-3 py-1.5">
               <span className={`${nameWidth} shrink-0 text-fg-dim break-words`}>{r.name}</span>
               <div className="min-w-0 flex-1 text-fg whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{r.value}</div>
             </div>
