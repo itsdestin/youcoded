@@ -24,6 +24,7 @@ import { syncChannels } from './sync';
 import { syncSpacesChannels } from './sync-spaces';
 import { githubChannels } from './github';
 import { sessionChannels } from './session';
+import { chatExportChannels } from './chat-export';
 import { queueChannels } from './queue';
 import { nativeChannels } from './native';
 import { permissionsChannels } from './permissions';
@@ -93,6 +94,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...syncSpacesChannels,
   ...githubChannels,
   ...sessionChannels,
+  ...chatExportChannels,
   ...queueChannels,
   ...nativeChannels,
   ...permissionsChannels,

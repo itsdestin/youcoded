@@ -1330,7 +1330,7 @@
     "useAvailabilityData": 1
   },
   "renderer/components/office/EditorFrame.tsx": {
-    "<top-level>": 3,
+    "<top-level>": 2,
     "canSaveCopy": 1,
     "answerRecoverOffer": 1
   },

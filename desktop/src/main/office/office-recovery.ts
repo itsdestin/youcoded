@@ -30,6 +30,8 @@ interface Journal {
   start: Promise<void> | null;
   chain: Promise<void>;
   media: Set<string>;
+  /** A write failed (a full disk): edits are missing from it. */
+  partial?: boolean;
 }
 const journals = new Map<string, Journal>(); // by the session's (real) file path
 
@@ -42,7 +44,7 @@ function mine(s: OfficeSession): Journal | null {
 }
 function queue(j: Journal, work: () => Promise<void>): Promise<void> {
   // Never rejects: one failed write must not stop the next; logged only.
-  j.chain = j.chain.then(work).catch((e) => log('WARN', 'Office', 'recovery journal write failed', { error: String(e) }));
+  j.chain = j.chain.then(work).catch((e) => { j.partial = true; log('WARN', 'Office', 'recovery journal write failed', { error: String(e) }); });
   return j.chain;
 }
 async function fileStamp(file: string): Promise<{ size: number; mtimeMs: number } | null> {
@@ -93,7 +95,7 @@ function started(j: Journal, s: OfficeSession): Promise<void> {
       await syncMedia(j, s);
       await writeInfo(j, s);
     });
-    j.chain = j.start.catch((e) => log('WARN', 'Office', 'recovery journal could not start', { error: String(e) }));
+    j.chain = j.start.catch((e) => { j.partial = true; log('WARN', 'Office', 'recovery journal could not start', { error: String(e) }); });
   }
   return j.start;
 }
@@ -171,14 +173,15 @@ async function readJournal(dir: string): Promise<OnDisk | null> {
 }
 
 /** This document's only, and no folders (the frame learns no paths). */
-export async function recoveryCandidates(s: OfficeSession): Promise<Array<{ id: string; name: string; docType: string; modifiedMs: number }>> {
+export async function recoveryCandidates(s: OfficeSession): Promise<Array<{ id: string; name: string; docType: string; modifiedMs: number; partial?: true }>> {
   if (!root) return [];
   const dir = path.join(root, keyOf(s.path));
   if (!(await settled(s.path))) return []; // a reloaded page's last edits may still be writing
   const j = await readJournal(dir);
   if (!j || j.info.path !== s.path || j.rev <= j.info.savedRev) return [];
   const st = await fsp.stat(path.join(dir, 'changes.log')).catch(() => null);
-  return [{ id: keyOf(s.path), name: path.basename(s.path), docType: j.info.docType, modifiedMs: st?.mtimeMs ?? Date.now() }];
+  const partial = journals.get(s.path)?.partial ? { partial: true as const } : {};
+  return [{ id: keyOf(s.path), name: path.basename(s.path), docType: j.info.docType, modifiedMs: st?.mtimeMs ?? Date.now(), ...partial }];
 }
 
 /**
