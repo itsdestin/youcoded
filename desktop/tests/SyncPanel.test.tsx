@@ -776,3 +776,23 @@ describe('Backup & sync actions that fail', () => {
     await waitFor(() => expect(screen.queryByText("Couldn't dismiss that warning")).toBeNull());
   });
 });
+
+describe('Set up sync on the "No sync configured" card', () => {
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  it('turns the main sync on, not the optional second copy', async () => {
+    stub({}, [{
+      code: 'PERSONAL_NOT_CONFIGURED', level: 'danger', title: 'No sync configured', body: 'Nothing is backing up your data yet.',
+      fixAction: { label: 'Set up sync', kind: 'open-sync-setup' }, dismissible: false, createdEpoch: 0,
+    }]);
+    const enable = vi.fn(async () => ({ enabled: true, spaces: [], recentEvents: [] }));
+    (window as any).claude.syncSpaces = {
+      status: async () => ({ enabled: false, spaces: [], recentEvents: [] }), onEvent: () => () => {}, listDevices: async () => [], enable,
+    };
+    render(<SyncSection autoOpen />);
+    await screen.findByText('Backup & sync is off');
+    fireEvent.click(screen.getByRole('button', { name: 'Set up sync' }));
+    await waitFor(() => expect(enable).toHaveBeenCalledWith(true));
+    expect(screen.queryByText('Add a backup')).toBeNull();
+  });
+});
