@@ -5,10 +5,11 @@
 // when the person just pressed something in it (finding 4) — otherwise the app asks.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, act, waitFor } from '@testing-library/react';
+import { render, act, waitFor, fireEvent } from '@testing-library/react';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
 import { PageHost } from '../src/renderer/components/pages/PageHost';
+import { prepareHostedDocument } from '../src/renderer/components/pages/page-theme';
 import type { PageConnectionStatus } from '../src/shared/pages-types';
 
 const snapshot = vi.hoisted(() => ({ current: { pages: [] as any[], loaded: true, failed: false } }));
@@ -94,5 +95,48 @@ describe('what a page tells the app', () => {
     await waitFor(() => expect(document.body.textContent).toMatch(/hnrss\.org/));
     expect(openWebsite).not.toHaveBeenCalled();
     view.unmount();
+  });
+});
+
+// The sandbox drops pop-ups and downloads without a word, so the page reports them and the person is told.
+describe('PageHost: a pop-up or download the frame cannot do', () => {
+  it('says what was dropped, only for this page’s own frame, and can be dismissed', async () => {
+    const { view, say } = await mount();
+    const said = () => document.querySelector('[data-page-blocked]')?.textContent ?? '';
+    say({ type: 'youcoded:blocked', kind: 'confirm', text: 'Delete this song?' }, window);
+    expect(said()).toBe('');
+    say({ type: 'youcoded:blocked', kind: 'confirm', text: 'Delete this song?' });
+    expect(said()).toContain('“Delete this song?”');
+    expect(said()).toContain('“No”');
+    say({ type: 'youcoded:blocked', kind: 'download', text: 'songs.csv' });
+    expect(said()).toContain('nothing was saved');
+    fireEvent.click(document.querySelector('[data-page-blocked] button') as HTMLButtonElement);
+    expect(said()).toBe('');
+    view.unmount();
+  });
+});
+
+// Run the page-side script itself.
+describe('the page’s own pop-ups and download links', () => {
+  it('report themselves and answer as a browser with them switched off would', () => {
+    const doc = prepareHostedDocument('<p>x</p>', '', '');
+    const script = /<script>([\s\S]*?)<\/script>/.exec(doc)![1];
+    const posted: any[] = [];
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const w = frame.contentWindow as any;
+    Object.defineProperty(w, 'parent', { value: { postMessage: (m: unknown) => posted.push(m) }, configurable: true });
+    w.eval(script);
+    expect(w.confirm('Delete?')).toBe(false);
+    expect(w.prompt('Song name')).toBeNull();
+    w.alert('Saved');
+    const loose = w.document.createElement('a');
+    loose.href = 'data:text/csv,a'; loose.download = 'songs.csv';
+    loose.click();
+    w.document.body.innerHTML = '<a href="data:text/plain,a" download="notes.txt">get</a>';
+    w.document.querySelector('a').click();
+    expect(posted.filter((m) => m.type === 'youcoded:blocked').map((m) => [m.kind, m.text])).toEqual(
+      [['confirm', 'Delete?'], ['prompt', 'Song name'], ['alert', 'Saved'], ['download', 'songs.csv'], ['download', 'notes.txt']]);
+    frame.remove();
   });
 });

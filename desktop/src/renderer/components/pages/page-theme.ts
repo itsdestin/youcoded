@@ -28,6 +28,8 @@ export const PAGE_DATA_SET_MESSAGE = 'youcoded:data:set';
 export const PAGE_ESC_MESSAGE = 'youcoded:esc';
 /** Host → page: saved data changed underneath (sync, another window); fires `youcoded.onData`. */
 export const PAGE_DATA_MESSAGE = 'youcoded:data';
+/** Page → host: a pop-up or download the sandbox drops (page-blocked.tsx says so). */
+export const PAGE_BLOCKED_MESSAGE = 'youcoded:blocked';
 /** Host → page: the refresh button. */
 export const PAGE_REFRESH_MESSAGE = 'youcoded:refresh';
 /** Page → host: `youcoded.fetch`, with its own request id. */
@@ -133,6 +135,7 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
   var V_ACK = ${JSON.stringify(PAGE_VIDEO_ACK_MESSAGE)};
   var V_EVENT = ${JSON.stringify(PAGE_VIDEO_EVENT_MESSAGE)};
   var OPEN = ${JSON.stringify(PAGE_OPEN_MESSAGE)};
+  var BLOCKED = ${JSON.stringify(PAGE_BLOCKED_MESSAGE)};
   var SESSION = ${JSON.stringify(PAGE_SESSION_START_MESSAGE)};
   var SESSION_RESULT = ${JSON.stringify(PAGE_SESSION_START_RESULT_MESSAGE)};
   var MAX_PROMPT = ${MAX_PAGE_SESSION_PROMPT};
@@ -176,6 +179,23 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
     try { parent.postMessage({ type: OPEN, url: new URL(String(url), document.baseURI).href }, '*'); } catch (e) {}
   }
   try { window.open = function (url) { askOpen(url); return null; }; } catch (e) {}
+  // Pop-ups and downloads the sandbox drops without a word: answered as before, but the app is told.
+  function blocked(kind, text) {
+    try { parent.postMessage({ type: BLOCKED, kind: kind, text: String(text === undefined || text === null ? '' : text).slice(0, 200) }, '*'); } catch (e) {}
+  }
+  try {
+    window.alert = function (t) { blocked('alert', t); };
+    window.confirm = function (t) { blocked('confirm', t); return false; };
+    window.prompt = function (t) { blocked('prompt', t); return null; };
+  } catch (e) {}
+  try {
+    // A download link the page builds and clicks without adding it: its click never reaches the window.
+    var nativeClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (!this.isConnected && this.hasAttribute('download')) blocked('download', this.getAttribute('download'));
+      return nativeClick.call(this);
+    };
+  } catch (e) {}
   // A link the page did not handle itself: never followed inside the frame (that
   // would replace the page, and the address could carry what the page knows).
   // Bubble phase on window, so a page that handles its own clicks (preventDefault)
@@ -186,7 +206,10 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
     var link = e.target && e.target.closest ? e.target.closest('a[href]') : null;
     if (!link) return;
     var href = link.href;
-    if (!/^(https?:|mailto:)/i.test(href)) return;
+    if (!/^(https?:|mailto:)/i.test(href)) {
+      if (link.hasAttribute('download')) { e.preventDefault(); blocked('download', link.getAttribute('download')); }
+      return;
+    }
     e.preventDefault();
     askOpen(href);
   });

@@ -13,6 +13,7 @@ import { onePaneLayout } from '../../device';
 import { isWorkbenchDocument, isWorkbenchMode, workbenchPageChat, workbenchScreenFrame } from '../../workbench-mode';
 import { ChatIcon } from '../Icons';
 import { PageChatPane } from './PageChatPane';
+import { blockedWords, PageBlockedNotice } from './page-blocked';
 import type { PermissionMode } from '../../../shared/types';
 import type { NativePermissionMode } from '../../../shared/permission-types';
 import { usePageAssistant } from './use-page-assistant';
@@ -62,7 +63,7 @@ import {
   PAGE_DATA_MESSAGE, PAGE_DATA_SET_MESSAGE, PAGE_ESC_MESSAGE, PAGE_FETCH_MESSAGE, PAGE_FETCH_RESULT_MESSAGE,
   PAGE_CHATS_MESSAGE, PAGE_CHATS_RESULT_MESSAGE, PAGE_PROGRAM_MESSAGE, PAGE_PROGRAM_RESULT_MESSAGE,
   PAGE_PLAID_MESSAGE, PAGE_PLAID_RESULT_MESSAGE, PAGE_FILES_MESSAGE, PAGE_FILES_RESULT_MESSAGE,
-  PAGE_OPEN_MESSAGE, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
+  PAGE_OPEN_MESSAGE, PAGE_BLOCKED_MESSAGE, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
 } from './page-theme';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { pagesBridge } from './pages-bridge';
@@ -280,6 +281,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   }, [openPageMissing, dispatch]);
 
   const [load, setLoad] = useState<Load>({ state: 'loading' });
+  /** The words for a pop-up or download the open page just had dropped. */
+  const [blocked, setBlocked] = useState<string | null>(null);
   // Session-local; not persisted.
   const [railCollapsed, setRailCollapsed] = useState(false);
   // The page's assistant (pages-finish step 3 design): closed until its round button opens it; the
@@ -337,6 +340,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     void refreshPages();
     if (pageId === null || pageId === OFFICE_PAGE_ID || pageId === AUTOMATIONS_PAGE_ID) { setLoad({ state: 'idle' }); return; }
     let cancelled = false;
+    setBlocked(null);
     setLoad({ state: 'loading' });
     const bridge = pagesBridge();
     if (!bridge) {
@@ -377,6 +381,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       }
       if (d.type === PAGE_ESC_MESSAGE) { dismissTop(); return; }
       if (d.type === PAGE_OPEN_MESSAGE) { requestOpenRef.current(d.url); return; }
+      if (d.type === PAGE_BLOCKED_MESSAGE) {
+        const { kind, text } = d as { kind?: unknown; text?: unknown };
+        setBlocked(blockedWords(kind, text));
+        return;
+      }
       if (d.type === PAGE_SESSION_START_MESSAGE) {
         // Checked HERE, not trusted from the bootstrap (page code can post this itself): needs an
         // approved `session` line and a sane message.
@@ -838,6 +847,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           )}
           {open && <>
           {saveProblem && <PageSaveNotice problem={saveProblem} />}
+          {!saveProblem && blocked && load.state === 'ready' && <PageBlockedNotice words={blocked} onDismiss={() => setBlocked(null)} />}
           {load.state === 'idle' && loaded && !failed && !isBuiltinBody && !listOnTop && <ScreenMark name="pages" />}
           {load.state === 'ready' && pageId && <ScreenMark name={`pages/${pageFocus ? 'focus' : 'page'}/${pageId}`} />}
           {load.state === 'idle' && !loaded && <LoadingState what="pages" />}
