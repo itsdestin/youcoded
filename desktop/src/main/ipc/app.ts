@@ -2,10 +2,8 @@
 // get-summary and remote:attention-changed (the computer's own windows only), and attention:presence (every screen).
 //
 // The attention SUMMARY reaches a phone through status:data, not through these.
-import { app } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import type { AttentionReport, AttentionSummary } from '../../shared/types';
-import { requestRestart } from '../app-restart';
 import { loadConfigSync, writeConfig, getAppliedAtLaunch, getCachedGpu } from '../performance-config';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { claimDrawingOffer, drawingWithoutGpu } from '../drawing-status';
@@ -20,6 +18,8 @@ interface AppDeps {
   presence(door: 'desktop' | 'remote', screenId: number, said: { sessionId: string | null; front: boolean; input: boolean; hello: boolean }): void;
   /** A window says a session's attention classifier changed; phones hear it without waiting for the status timer. */
   attentionChanged(payload: { sessionId: string; state: string }): void;
+  /** Ask about open chats, then restart (update-restart.ts createRestartNow). */
+  restartNow(): Promise<void>;
 }
 // main.ts and ipc-handlers.ts each bind their own part.
 const deps: Partial<AppDeps> = {};
@@ -27,8 +27,8 @@ export function bindApp(next: Partial<AppDeps>): void { Object.assign(deps, next
 const need = <K extends keyof AppDeps>(key: K): AppDeps[K] => { const fn = deps[key]; if (!fn) throw new Error('app signals are not ready'); return fn; };
 
 export const appChannels: MainChannelDef[] = [
-  // Restart by quitting, not exit(): see app-restart.ts.
-  defineChannel({ name: IPC.APP_RESTART, kind: 'handle', desktopOnly: true, handler: () => { requestRestart(() => app.quit()); } }),
+  // Restarting ends every chat, so main asks first.
+  defineChannel({ name: IPC.APP_RESTART, kind: 'handle', desktopOnly: true, handler: () => need('restartNow')() }),
 
   // The GPU switch is applied at module load in main.ts, so set-config only persists it; the renderer prompts a restart.
   defineChannel({

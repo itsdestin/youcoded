@@ -18,6 +18,32 @@ export interface RestartDeps {
   quitForUpdate: (untrack: string[], installsAtExit: boolean) => void;
 }
 
+/** "Restart now" after a setting that needs one: the same question about open chats, then an ordinary restart. */
+export function createRestartNow(deps: Pick<RestartDeps, 'allSessionIds' | 'ask' | 'shuttingDown'> & {
+  restart: (untrack: string[]) => void;
+}): () => Promise<void> {
+  let running: Promise<void> | null = null;
+
+  async function run(): Promise<void> {
+    if (deps.shuttingDown()) return;
+    const count = deps.allSessionIds().length;
+    let reopen = true;
+    if (count > 0) {
+      const answer = await deps.ask(count);
+      if (!answer.close) return;
+      reopen = !!answer.reopen;
+    }
+    // A quit that began meanwhile is not turned into a restart.
+    if (deps.shuttingDown()) return;
+    deps.restart(reopen ? [] : deps.allSessionIds());
+  }
+
+  return () => {
+    if (!running) running = run().finally(() => { running = null; });
+    return running;
+  };
+}
+
 export function createRestartToUpdate(deps: RestartDeps): () => Promise<RestartResult> {
   let running: Promise<RestartResult> | null = null;
 

@@ -27,8 +27,9 @@ let watchdog: ReturnType<typeof setTimeout> | null = null;
 export const QUIT_WATCHDOG_MS = 10_000;
 
 /** A restart was asked for: quit through the normal path (before-quit → the quit gate). */
-export function requestRestart(quit: () => void): void {
+export function requestRestart(quit: () => void, untrack: string[] = []): void {
   restartRequested = true;
+  untrackAfterGate = untrack;
   internalAppQuit(quit);
 }
 
@@ -121,7 +122,7 @@ export async function gatedQuit(deps: GatedQuitDeps): Promise<void> {
   restartRequested = false; installRestartRequested = false; untrackAfterGate = null;
   if (!(await d.gate())) return; // held: every request above is forgotten, sessions stay tracked
   if (installRestart) { exitAction = installsAtExit ? 'install-relaunch' : 'none'; untrackForTeardown = untrack ?? []; }
-  else if (restart) exitAction = 'relaunch';
+  else if (restart) { exitAction = 'relaunch'; untrackForTeardown = untrack ?? []; }
   // Decided AFTER the gate: the person may have spent a while on the unsaved list. SIGTERM/SIGINT never
   // come through here at all, so they can never install.
   // WHY only from 'none': a second quit while an earlier one already set 'relaunch' or
