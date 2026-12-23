@@ -46,7 +46,7 @@ export function McpFileChange({ tool }: { tool: Pick<ToolCallState, 'toolName' |
   // An edit changes part of the file, so what it ends up holding is not known here.
   const detail = tool.toolName === 'Write' && current ? ` ${connectionChange(current, asString(tool.input.content))}` : '';
   return (
-    <div className="px-3 pt-2">
+    <div className="px-3 py-2">
       <Callout tone="warning" compact>This changes your connections.{detail}</Callout>
     </div>
   );
