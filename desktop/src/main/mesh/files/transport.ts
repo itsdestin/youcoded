@@ -53,7 +53,7 @@ export class MeshFilesTransport {
   constructor(private readonly o: FilesTransportOptions) {
     this.large = new LargeTransfers({
       link: o.link, auto: o.autoLarge !== false, project: (id) => this.byProjectId.get(id) ?? null,
-      peers: () => o.peers().filter((p) => o.online?.(p) ?? true), group: (id) => (o.groupFor ?? ((x: string) => `project:${x}`))(id), log: o.log,
+      peers: () => o.peers().filter((p) => o.online?.(p) ?? true), members: o.peers, group: (id) => (o.groupFor ?? ((x: string) => `project:${x}`))(id), log: o.log,
     });
   }
 

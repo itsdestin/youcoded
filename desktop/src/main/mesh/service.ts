@@ -69,6 +69,7 @@ import { moveHost } from './move-bridge';
 import { activeMeshUi } from './active';
 import { stillPaired, WatchOpens } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
+import { offHolder } from './files/off-holder';
 import { INTERNAL_PROJECT_IDS, PERSONAL_FILES_ID, PERSONAL_PAGES_ID } from './files/internal-projects';
 import { pickCarried } from './carried-mode';
 import { cleanedSetting } from './control/settings';
@@ -1849,17 +1850,11 @@ export class MeshService {
       return from ? { ...r, from } : r;
     }));
   }
-  /** Who to wait for: a device that is off, and either the only other one or the one that saved this version (the one seen last, if two share the name).
-   *  WHY never a device that is on: the screen says it is off. */
   async #offHolder(at: { addedBy(rel: string): Promise<string | null> }, rel: string): Promise<string | null> {
-    const others = this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId));
     const on = (this.#pathCarrier ?? this.#base)?.peersOn?.();
     if (!on) return null;
-    const off = others.filter((d) => !on.includes(toHex(d.deviceId)));
-    if (others.length === 1) return off[0]?.name ?? null;
-    const adder = await at.addedBy(rel);
-    const seen = (d: (typeof off)[number]): number => this.seen.get(toHex(d.deviceId)) ?? this.seen.firstSeen(toHex(d.deviceId));
-    return off.filter((d) => d.name === adder).sort((a, b) => seen(b) - seen(a))[0]?.name ?? null;
+    const others = this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId)).map((d) => ({ id: toHex(d.deviceId), name: d.name }));
+    return offHolder(others, on, () => at.addedBy(rel), (id) => this.seen.get(id) ?? this.seen.firstSeen(id));
   }
   /** The synced project that holds `file`, with its files that are not here and, for a file inside it, that file's path in the project. */
   async missingAt(file: string): Promise<{ folder: string; rel: string | null; rows: LargeRow[] } | null> {
@@ -1944,7 +1939,7 @@ export class MeshService {
     this.#fetchClient = new FetchClient({ link, log: this.o.log, isOnline: async (h) => (await this.devicesOnline()).includes(h) });
     // WHY no fetcher without a home folder: a copy cannot be placed "the same place relative to home" without one; every call then answers `off`
     if (home) this.#fetcher = new ProjectFetcher({
-      client: this.#fetchClient, ids, home, selfHex, folderIsHere: (x) => (this.o.projectIsHere ? this.o.projectIsHere(x) : projectFolderIsHere(x)), journal: path.join(this.dir, 'files', 'fetch-jobs.json'),
+      client: this.#fetchClient, ids, home, selfHex, autoLarge: this.o.platform !== 'android', folderIsHere: (x) => (this.o.projectIsHere ? this.o.projectIsHere(x) : projectFolderIsHere(x)), journal: path.join(this.dir, 'files', 'fetch-jobs.json'),
       // WHY the chat is added here: the engine's events name only the job, but the strip belongs to a chat (also after a restart, when the window never started the job)
       emit: (e) => {
         const chat = this.#fetcher?.chatOf(e.job) ?? this.#fetchLast.get(e.job)?.chat ?? null;
@@ -2719,6 +2714,11 @@ export class MeshService {
   onLogStart(cb: () => void): () => void { this.#logStartListeners.add(cb); return () => { this.#logStartListeners.delete(cb); }; }
   onRecordChange(cb: (key: string) => void): () => void { this.#recordListeners.add(cb); return () => { this.#recordListeners.delete(cb); }; }
   async renameChat(chatId: string, title: string): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title); }
+  /** The one name the chat has on every device, or null when it has none. */
+  async nameOfChat(chatId: string): Promise<{ title: string; renamed: boolean; at: number } | null> {
+    const row = this.#ctl ? await this.#ctl.row(chatId) : null;
+    return row?.title ? { title: row.title, renamed: row.titleSource === 'renamed', at: row.titleAt } : null;
+  }
   /** WHY (2026-12-17, names that did not sync): does the control log hold anything for this chat? A rename or flag of a chat nobody here knows must not invent log entries for it, so callers that only have an id ask first. */
   async knowsChat(chatId: string): Promise<boolean> { return !!this.#ctl && (await this.#ctl.row(chatId)).entryCount > 0; }
   /**

@@ -44,7 +44,7 @@ import { rewriteOlderPersonalHistory } from './personal-history';
 import { freeBytesNear } from './fetch-place';
 import { formatMbWhole } from '../../../shared/format-bytes';
 import { HereRecord } from './here';
-import { LARGE_TEMP, LargeStage, syncFile } from './large';
+import { LARGE_TEMP, LargeStage, syncFile, clearTemps } from './large';
 import { consolidateHistory, dirBytes, dropUnreadableRefs, materialize, link as linkQuarantine, shrinkQuarantine, packLoose, SHARED_ALTERNATE } from './store-share';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
@@ -202,7 +202,7 @@ const SHA = /^[0-9a-f]{40}$/;
 
 interface SendPlan { sent: number; /** resolves to the number of updates that could not be cut (a send to a connected device is paced by that device's answers and needs no waiting) */ finish(): Promise<number> }
 /** What `offer` reports about a project (names and numbers; never contents). `dropped` = in the history but never written to another device's folder (secrets, hidden duplicates); `oversize` = left out for size. */
-export interface ProjectOffer { head: string | null; count: number; files: number; /** what comes with the copy: large files follow it and are not counted */ bytes: number; historyBytes: number; dropped: string[]; oversize: string[]; issues: Issue[] }
+export interface ProjectOffer { head: string | null; count: number; files: number; /** what comes with the copy: large files follow it and are not counted */ bytes: number; /** the large files' own size */ largeBytes?: number; historyBytes: number; dropped: string[]; oversize: string[]; issues: Issue[] }
 export interface PumpResult { committed?: string; /** how many files were held back as still being written (nothing was merged this round) */ held?: number; /** how many files a very large deletion would remove: held back until the folder has been quiet for a minute */ braked?: number; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
 
 /** Has a file been written since? (no content read: size, times and which file it is) */
@@ -540,15 +540,6 @@ export class MeshProject {
     const st = await this.lstatOrNull(full);
     return !!st?.isFile() && st.size === note.size && (await this.large.fingerprintOf(rel, st)) === note.sha;
   }
-  /** Large files this device knows of but does not have yet, with their sizes: what a screen says the project is still waiting for. */
-  arriving(): Promise<Array<{ path: string; size: number }>> {
-    return this.serial(async () => {
-      await this.loadState();
-      const head = await this.head(); if (!head) return [];
-      const notes = await this.large.notesOf(head);
-      return Object.keys(this.state.held ?? {}).flatMap((p) => { const n = notes.get(p); return n ? [{ path: p, size: n.note.size }] : []; });
-    });
-  }
   // ---- large files: what waits, what can be served, putting an arrived one in place (files/large-fetch.ts drives these) -------------------------------------
   get largeDir(): string { return path.join(this.meshDir, 'large'); }
   private async headNotes(): Promise<Awaited<ReturnType<LargeStage['notesOf']>>> { const head = await this.head(); return head ? this.large.notesOf(head) : new Map(); }
@@ -623,7 +614,7 @@ export class MeshProject {
     for (const [rel, n] of await this.headNotes()) {
       if (n.note.sha !== sha || await this.cannotTouch(rel)) continue;
       const st = await this.lstatOrNull(path.join(this.root, rel));
-      if (st?.isFile() && st.size === n.note.size && (await this.large.fingerprintOf(rel, st)) === sha) return path.join(this.root, rel);
+      if (st?.isFile() && st.size === n.note.size && await this.large.holds(rel, st, sha)) return path.join(this.root, rel);
     }
     return null;
   }
@@ -655,12 +646,12 @@ export class MeshProject {
         // the slow part first: the bytes ready on the same disk as their name
         const onSameDisk = from === part && (await fs.promises.stat(part)).dev === (await fs.promises.stat(path.dirname(full))).dev;
         const ready = onSameDisk ? part : `${full}${LARGE_TEMP}${process.pid}`;
-        if (!onSameDisk) { await fs.promises.copyFile(from, ready); await syncFile(ready); }
+        if (!onSameDisk) { await clearTemps(full); await fs.promises.copyFile(from, ready); await syncFile(ready); }
         // then look at the real name again and act at once
         const now = await this.lstatOrNull(full);
         if (now) {
           // what was last written here leaves through the trash; anything else, or anything that changed just now, is the person's own and stays under a copy name
-          if (old && had && now.size === had.size && now.mtimeMs === had.mtimeMs && now.ino === had.ino) { if ((await this.removeFile(rel)) === 'left') { if (!onSameDisk) await fs.promises.rm(ready, { force: true }); continue; } }
+          if (old && had && now.size === had.size && now.mtimeMs === had.mtimeMs && now.ctimeMs === had.ctimeMs && now.ino === had.ino) { if ((await this.removeFile(rel)) === 'left') { if (!onSameDisk) await fs.promises.rm(ready, { force: true }); continue; } }
           else copies.push(await this.moveAside(rel));
         }
         await fs.promises.rename(ready, full);
@@ -682,12 +673,24 @@ export class MeshProject {
       if (await this.cannotTouch(rel) || await this.lstatOrNull(path.join(this.root, rel))) continue;
       await ensureDir(path.dirname(path.join(this.root, rel)));
       await this.here.forget(from);
-      await fs.promises.rename(path.join(this.root, from), path.join(this.root, rel));
+      if (!(await this.moveFile(path.join(this.root, from), path.join(this.root, rel)))) return false;
       await this.here.see([rel]);
       await this.pruneEmptyDirs(path.dirname(path.join(this.root, from)));
       return true;
     }
     return false;
+  }
+  /** A rename, or across two disks (a drive inside the project): copied, forced to disk, and only then removed from where it was. False: it changed meanwhile and stays. */
+  private async moveFile(from: string, to: string): Promise<boolean> {
+    try { await fs.promises.rename(from, to); return true; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e; }
+    const before = await fs.promises.lstat(from);
+    await clearTemps(to); const temp = `${to}${LARGE_TEMP}${process.pid}`;
+    await fs.promises.copyFile(from, temp); await syncFile(temp);
+    const now = await fs.promises.lstat(from);
+    if (now.size !== before.size || now.mtimeMs !== before.mtimeMs || now.ino !== before.ino) { await fs.promises.rm(temp, { force: true }); return false; }
+    await fs.promises.rename(temp, to); await syncDir(path.dirname(to));
+    await fs.promises.rm(from, { force: true });
+    return true;
   }
   private tellArriving(): void { if (Object.values(this.state.held ?? {}).some((h) => h.why === 'arriving')) this.o.onArriving?.(this.o.projectId); }
   /** Was this path at or under a name the last save left out? Only for counting deletions; before writing or removing, blocked() asks the disk. */
@@ -807,7 +810,8 @@ export class MeshProject {
     const held = { ...this.state.held }; const head = await this.head();
     if (!head || Object.keys(held).length === 0) return;
     const entries = await this.hist.treeEntries(head); const never = await this.notOnDisk(head); const copies: string[] = [];
-    for (const [rel, { base }] of Object.entries(held)) {
+    for (const [rel, { base, why }] of Object.entries(held)) {
+      if (why === 'arriving' && !(await this.cannotTouch(rel))) await clearTemps(path.join(this.root, rel));
       const e = entries.get(rel);
       const done = !e || never.has(rel) || this.neverHere(rel) ? 'written' : await this.put(rel, e, base, false, copies);
       if (done === 'written' || done === 'kept') delete held[rel]; else held[rel] = { base, why: done };
@@ -1165,6 +1169,7 @@ export class MeshProject {
     if (was.length || aside.length) { this.ownScan.clear(); await this.saveState(); }
   }
 
+  // (a large file's note costs nothing here: the file comes later, and is checked against the room then)
   // WHY all the files TOGETHER against the room left: each file is under the size cap, but their sum was never looked at, and git keeps identical content
   // once, so a transfer of a few kilobytes can unpack into more than the disk holds. Small updates always go through (a nearly full disk still syncs notes).
   // WHY it waits (false) instead of throwing: a throw would end the whole round, so this device's own changes would stop going out too.
@@ -1172,7 +1177,7 @@ export class MeshProject {
     const list = async (c: string): Promise<TreeEntry[]> => parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', c])).out);
     const had = new Map((from ? await list(from) : []).map((e) => [e.path, e.oid] as const));
     const notes = await this.large.notesOf(to);
-    const need = (await list(to)).reduce((n, e) => n + (had.get(e.path) === e.oid ? 0 : notes.get(e.path)?.note.size ?? e.size ?? 0), 0);
+    const need = (await list(to)).reduce((n, e) => n + (had.get(e.path) === e.oid || notes.has(e.path) ? 0 : e.size ?? 0), 0);
     if (need <= SMALL_UPDATE_BYTES) return true;
     const free = await (this.o.freeBytes ?? freeBytesNear)(this.root).catch(() => Number.POSITIVE_INFINITY /* benign: free space cannot be read, so the write itself reports a full disk */);
     if (need + KEEP_FREE_BYTES <= free) { this.warnedNoRoom = null; return true; }
@@ -1204,13 +1209,17 @@ export class MeshProject {
     // WHY: on such a file system the path of a set-aside name reaches the file of the kept one, which its deletion must not take
     const notMine = new Set(this.state.asideWas);
     for (const c of changes) {
-      if (skip.has(c.path) || notMine.has(c.path) || this.neverHere(c.path) || c.next !== null) continue;
-      const was = held[c.path]?.base || c.base; delete held[c.path];
+      if (skip.has(c.path) || notMine.has(c.path) || this.neverHere(c.path)) continue;
+      const was = held[c.path]?.base || c.base;
+      // a large file whose note went to another name (moved, or both devices changed it and this one's version got a copy name) is moved there: nothing else holds those bytes
+      const movedTo = was && c.next?.oid !== was && await this.hist.notes.of(was) ? changes.filter((n) => n !== c && n.next?.oid === was).map((n) => n.path) : [];
+      if (c.next !== null) { if (movedTo.length && !(await this.cannotTouch(c.path))) await this.moveLarge(c.path, was!, movedTo); continue; }
+      delete held[c.path];
       const full = path.join(this.root, c.path);
       try {
         if (await this.here.away(c.path)) { if (was) toTrash[c.path] = was; continue; }
         if (await this.blocked(c.path)) continue;
-        if (was && await this.hist.notes.of(was) && await this.moveLarge(c.path, was, changes.filter((n) => n.next?.oid === was).map((n) => n.path))) continue;
+        if (movedTo.length && await this.moveLarge(c.path, was!, movedTo)) continue;
         const st = await this.lstatOrNull(full);
         if (await isUnreadable(full)) { keptLocal.push(c.path); continue; }
         // remove the file only when it is still exactly the old version; anything else is a newer local edit and stays
@@ -1982,8 +1991,9 @@ export class MeshProject {
       const dropped = new Set([...scan.dropped, ...hidden]);
       const travelling = entries.filter((e) => !dropped.has(e.path));
       const notes = await this.large.notesOf(head);
+      const largeBytes = travelling.reduce((n, e) => n + (notes.get(e.path)?.note.size ?? 0), 0);
       return {
-        head, count: await this.hist.count(head), files: travelling.length, bytes: travelling.reduce((n, e) => n + (notes.has(e.path) ? 0 : e.size ?? 0), 0),
+        ...(largeBytes ? { largeBytes } : {}), head, count: await this.hist.count(head), files: travelling.length, bytes: travelling.reduce((n, e) => n + (notes.has(e.path) ? 0 : e.size ?? 0), 0),
         historyBytes: await this.inner.gitDirSizeBytes(this.o.space), dropped: [...dropped], oversize: snap.oversize, issues: scan.issues.slice(0, 20),
       };
     });

@@ -24,6 +24,8 @@ export interface ChatControl {
   /** The name shown: the latest `renamed` beats the latest summary's title (6.5). */
   title: string | null;
   titleSource: 'renamed' | 'summary' | null;
+  /** When the winning `renamed` entry was made; 0 for a generated name. */
+  titleAt: number;
   summary: { title: string | null; projectId: string | null; projectName: string | null; lastLineAt: number; lines: number; replyEndLines: number; model: string | null } | null;
   /** Latest value of each flag ever set (`complete`, ...). A flag that was switched off reads false. */
   flags: Record<string, boolean>;
@@ -124,7 +126,8 @@ export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: Rea
   const hostBody = body<ClaimBody>(hostIdx);
 
   const summary = body<SummaryBody>(latest(c, of('summary')));
-  const renamed = body<RenamedBody>(latest(c, of('renamed'), true));   // WHY by time: see latestByTime
+  const renamedIdx = latest(c, of('renamed'), true);   // WHY by time: see latestByTime
+  const renamed = body<RenamedBody>(renamedIdx);
   const segment = body<SegmentBody>(latest(c, of('segment')));
 
   const flags: Record<string, boolean> = {};
@@ -154,6 +157,7 @@ export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: Rea
     hostConflict: new Set(claims.map((i) => (c.list[i].body as ClaimBody).host)).size > 1,
     title,
     titleSource: renamed ? 'renamed' : summary?.title ? 'summary' : null,
+    titleAt: renamedIdx === null ? 0 : foldAt(c.list[renamedIdx].entry.at),
     summary: summary ? { title: summary.title, projectId: summary.projectId, projectName: summary.projectName, lastLineAt: summary.lastLineAt, lines: summary.lines, replyEndLines: summary.replyEndLines, model: summary.model } : null,
     flags, flagsAt,
     segment: segment ? { segment: segment.segment, previousHead: segment.previousHead } : null,

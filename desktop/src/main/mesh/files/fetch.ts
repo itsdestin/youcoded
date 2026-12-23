@@ -193,7 +193,7 @@ export class FetchHolder {
       if (!offer.head) return this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'no-project' }));
       if (offer.issues.length) return this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'unsafe-files' }));
       const stays = await findStays(r.folder, { oversize: offer.oversize, signal: ctl.signal });
-      this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: r.id, name: r.name, folder: r.folder, home: this.#o.home, tip: offer.head, files: offer.files, bytes: offer.bytes, historyBytes: offer.historyBytes, stays: stays.stays, staysTotal: stays.total, staysCut: stays.cut, shared: true }));
+      this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: r.id, name: r.name, folder: r.folder, home: this.#o.home, tip: offer.head, files: offer.files, bytes: offer.bytes, largeBytes: offer.largeBytes, historyBytes: offer.historyBytes, stays: stays.stays, staysTotal: stays.total, staysCut: stays.cut, shared: true }));
     } catch (e) {
       // a cancel (end) or the time limit: nothing is answered, the asker's own wait ends; anything else is named `error`
       if (!ctl.signal.aborted) { this.#o.log?.('fetch-probe-failed', { err: String((e as Error).message).slice(0, 80) }); this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'error' })); }
@@ -225,7 +225,7 @@ export class FetchHolder {
     // what stays behind: secrets and generated folders by the cheap walk, over-size files from the look
     const walk = await findStays(u.folder, { oversize: [], signal, ...this.#o.survey });
     const over = look.stays.filter((s) => s.why === 'over-cap');
-    this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: u.id, name: u.name, folder: u.folder, home: this.#o.home, tip: '0'.repeat(40), files: look.files, bytes: look.bytes, historyBytes: look.bytes, stays: [...walk.stays, ...over].slice(0, 100), staysTotal: walk.total + over.length, staysCut: walk.cut, approx: true }));
+    this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: u.id, name: u.name, folder: u.folder, home: this.#o.home, tip: '0'.repeat(40), files: look.files, bytes: look.bytes, largeBytes: look.largeBytes, historyBytes: look.bytes, stays: [...walk.stays, ...over].slice(0, 100), staysTotal: walk.total + over.length, staysCut: walk.cut, approx: true }));
   }
   /** The look at a folder that is not shared yet, as a refusal when the first snapshot of it would not be copied (too large to look at, files that are refused, nothing to copy). */
   private async surveyRefusal(folder: string, signal: AbortSignal): Promise<{ reason: HolderRefusal | null; look?: Survey }> {

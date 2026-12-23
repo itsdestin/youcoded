@@ -28,7 +28,7 @@ export function outboxDir(homeRoot: string): string { return path.join(chatsearc
 /** The drainer changes flags, notes and tags outside any window's handler, so it must tell every window and phone. */
 export interface OutboxBroadcast {
   /** Same push the IPC flag/note handlers fire. */
-  sessionMeta(sessionId: string, payload: { flag: string; value: boolean } | { note: string }): void;
+  sessionMeta(sessionId: string, payload: { flag: string; value: boolean } | { note: string } | { title: string }): void;
   /** Same push the TAGS_CREATE handler fires. */
   tagsChanged(): void;
 }
@@ -274,7 +274,7 @@ function drainWhenStoreReady(triesLeft: number): void {
 }
 
 /** Tell every window and phone that a chat's note or a flag changed because of another device (the Mesh), the same way one saved here is announced. No-op before the app's windows exist. */
-export function announceMetaChange(sessionId: string, change: { note: string } | { flag: string; value: boolean }): void { doorBroadcast?.sessionMeta(sessionId, change); }
+export function announceMetaChange(sessionId: string, change: { note: string } | { flag: string; value: boolean } | { title: string }): void { doorBroadcast?.sessionMeta(sessionId, change); }
 
 export function startOutboxDrain(broadcast: OutboxBroadcast): void {
   stopOutboxDrain();
