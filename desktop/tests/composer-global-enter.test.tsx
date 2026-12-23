@@ -36,7 +36,7 @@ function chatWithCard(onSelect: () => void, onSendBlocked: () => void) {
   return (
     <ChatProvider><SkillProvider>
       <InputBar sessionId="ge-card" provider="claude" getSessionState={() => waiting} onSendBlocked={onSendBlocked} />
-      <PromptCard prompt={prompt} onSelect={onSelect} />
+      <PromptCard sessionId="ge-card" prompt={prompt} onSelect={onSelect} />
     </SkillProvider></ChatProvider>
   );
 }
