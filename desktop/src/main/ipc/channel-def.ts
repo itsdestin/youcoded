@@ -44,6 +44,8 @@ interface RemoteServices {
   /** A live page-socket event to THIS phone only, never queued. 'backed-up' = it stopped reading, so close that
    *  page socket, not the phone's connection. */
   pageSocketPush(event: PageSocketEvent): PushResult;
+  /** TRIAL: this phone as an Office window, and where its editor may be served. */
+  office?(): { sender: DesktopSender; bind?: string; firstPort: number };
   /** True when this phone said it reads binary answer frames; otherwise answer in base64. */
   acceptsBinary?(): boolean;
   /** For the read-only admin channels. */

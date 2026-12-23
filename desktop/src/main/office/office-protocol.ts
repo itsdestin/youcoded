@@ -5,6 +5,7 @@ import path from 'node:path';
 import { readEditorSettings } from './editor-settings';
 import { copyToMedia, downloadToMedia, pictureRequestVia, uploadToMedia, type PictureRequest, type ResolveHost } from './office-pictures';
 import type { createSessions } from './office-sessions';
+import { setPhoneDoorHandler } from './office-phone-door';
 import { createThemeFonts, currentThemeFontLinks, type ThemeFonts } from './theme-fonts';
 
 // Not exported: main.ts, the frame guard and the pin test spell 'office' themselves on purpose.
@@ -142,9 +143,11 @@ export function officeThemeFonts(userData: string, claudeDir: string): ThemeFont
 
 export function registerOfficeProtocol(deps: HandlerDeps): void {
   // Electron's net uses the system proxy; checks are in office-pictures.ts.
-  protocol.handle(OFFICE_SCHEME, officeRequestHandler({
+  const handler = officeRequestHandler({
     download: pictureRequestVia((o) => net.request(o as unknown as Electron.ClientRequestConstructorOptions)),
     resolveHost: async (host) => (await dnsLookup(host, { all: true, verbatim: true })).map((a) => a.address),
     ...deps,
-  }));
+  });
+  setPhoneDoorHandler(handler);
+  protocol.handle(OFFICE_SCHEME, handler);
 }

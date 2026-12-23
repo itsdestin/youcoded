@@ -26,7 +26,7 @@ export function buildAppCsp(opts: { workbench?: boolean } = {}): string {
     // ws:/wss: because the phone app and a second computer connect to the host by any address.
     `connect-src 'self' file: data: blob: theme-asset: ws: wss: ${API_HOSTS.join(' ')}${workbenchHosts}`,
     // about:srcdoc frames (previews, pages) are always allowed; office: is the document editor; https: for embeds in previews.
-    `frame-src 'self' office: blob: https:${workbenchHosts}`,
+    `frame-src 'self' office: blob: https: http:${workbenchHosts}`,
     "worker-src 'self' blob:",
     "object-src 'none'",
     // No <form> may post anywhere (inherited by previews, which also set their own).

@@ -16,6 +16,7 @@ import { OFFICE_MODE_MESSAGE, OFFICE_THEME_MESSAGE, editorFontLinks, readOfficeT
 import { claimOfficeToken, markChanged, markFailed, markNote, markSaved, markSaving, markUnchanged, mergeDuplicateTab, noteCloseFailedWhileHidden, noteCopying, noteRecoverOffer, onCommentsRequest, openCopyBeside, onDocumentReplaced, registerFlush, releaseOfficeToken, saveStateFor } from './office-store';
 import type { FlushResult } from './office-store';
 import { ScreenMark } from '../../shoot-mode';
+import { isRemoteMode } from '../../platform';
 import { useDismissTop } from '../../hooks/use-esc-close';
 import { plainMessage } from '../../utils/ipc-error';
 import { reportFailure } from '../../utils/report-failure';
@@ -137,7 +138,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   const [failure, setFailure] = useState('');
   // Every open document has its own sealed office://<token> origin, handed out by office.open.
   // null until main has answered.
-  const [opened, setOpened] = useState<{ token: string; origin: string } | null>(null);
+  const [opened, setOpened] = useState<{ token: string; origin: string; key?: string } | null>(null);
   const origin = opened?.origin ?? null;
   const openedRef = useRef(opened);
   openedRef.current = opened;
@@ -406,7 +407,9 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       replacedRef.current = false;
       // Edits kept from last time for a file that changed since: offered on the strip.
       noteRecoverOffer(file.path, r.recoverOffer === true);
-      setOpened({ token: r.token, origin: r.origin });
+      setOpened(r.phone
+        ? { token: r.token, origin: `${window.location.protocol}//${window.location.hostname}:${r.phone.port}`, key: r.phone.key }
+        : { token: r.token, origin: r.origin });
     }, (e: unknown) => {
       // Remote and phone refuse Office outright: a known fact, so a plain notice with no Retry
       // rather than "couldn't open", which would blame the file.
@@ -781,7 +784,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         post({ type: OFFICE_THEME_MESSAGE, theme: editorTheme(opened.origin) });
         post({ type: OFFICE_MODE_MESSAGE, slim });
         // An add-on that can take raw bytes waits for this; older ones ignore it.
-        post({ yc: 'event', name: 'host-features', payload: { binBytes: true } });
+        post({ yc: 'event', name: 'host-features', payload: { binBytes: !isRemoteMode() } });
         // The name, never the path: bridge.js needs only name and extension, and the sealed frame
         // must not learn where the file lives.
         post({ yc: 'event', name: 'open-file', payload: file.name });
@@ -819,7 +822,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   const editorIframe = (
     <iframe
       ref={ref}
-      src={origin === null ? undefined : `${origin}/index.html`}
+      src={origin === null ? undefined : `${origin}/index.html${opened?.key ? `?k=${opened.key}` : ''}`}
       title={file.name}
       // Scripts, workers and storage on ITS origin, never the app's.
       sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals"

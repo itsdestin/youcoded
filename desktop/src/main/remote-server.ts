@@ -16,6 +16,7 @@ import { describePhoneTimings, describeAnswer } from './remote-timings';
 import { localTokenMatches, ownerDesktopServices, type LocalModeOptions } from './remote-local';
 import net from 'net';
 import { WebSocketServer, WebSocket } from 'ws';
+import { EventEmitter } from 'node:events';
 import { isAllowedWsOrigin } from './remote-origin';
 import { readFirstFrames, TOOK_FRAMES_PROTOCOL } from '../shared/first-frames';
 import type { SessionManager } from './session-manager';
@@ -558,8 +559,29 @@ export class RemoteServer {
   }
 
   /** Every path that forgets a client goes through here. */
+  /** TRIAL: keyed by device, not socket, so a phone that slept keeps its open document for ten minutes. */
+  private officePhones = new Map<string, { sender: any; events: EventEmitter; timer?: ReturnType<typeof setTimeout> }>();
+  private officeSender(deviceId: string): any {
+    let held = this.officePhones.get(deviceId);
+    if (!held) {
+      const events = new EventEmitter();
+      const live = () => [...this.clients].find((c) => c.deviceId === deviceId && c.ws.readyState === WebSocket.OPEN);
+      const sender = {
+        id: this.nextWatchId--, isDestroyed: () => !this.officePhones.has(deviceId),
+        send: (type: string, payload: unknown) => { live()?.ws.send(JSON.stringify({ type, payload })); },
+        once: (e: string, f: () => void) => events.once(e, f), on: (e: string, f: (...a: any[]) => void) => events.on(e, f),
+      };
+      held = { sender, events };
+      this.officePhones.set(deviceId, held);
+    }
+    clearTimeout(held.timer); held.timer = undefined;
+    return held.sender;
+  }
+
   private removeClient(client: AuthenticatedClient): void {
     if (!this.clients.delete(client)) return;
+    const office = this.officePhones.get(client.deviceId);
+    if (office && !office.timer) office.timer = setTimeout(() => { this.officePhones.delete(client.deviceId); office.events.emit('destroyed'); }, 10 * 60_000);
     this.devices.touch(client.deviceId); // time connected counts as use
     this.leaveAudience(client);
     this.handoffRoute?.cancelOwner(`remote:${client.id}`);
@@ -962,6 +984,7 @@ export class RemoteServer {
           sendToWindows: (channel, payload) => this.broadcastToWindows(channel, payload),
           pageSocketPush: (event) => sendToClient(client, event),
           acceptsBinary: () => client.binary === true,
+          office: client.owner ? undefined : () => ({ sender: this.officeSender(client.deviceId), bind: this.bindAddress ?? undefined, firstPort: this.config.port + 20 }),
           host: { config: this.config, getClientCount: () => this.getClientCount(), getStatus: () => this.getStatus(), getDeviceList: () => this.getDeviceList() },
         },
         // Every screen: all phones (the sender included), then this computer's windows.

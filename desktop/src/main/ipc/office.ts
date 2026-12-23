@@ -3,6 +3,10 @@
 // arguments. A channel is declared only here, and no module registers with Electron itself.
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { IPC } from '../../shared/backend-contract';
+import type { MainChannelCtx } from './channel-def';
+import { isPhoneDeniedFile } from '../phone-read-deny';
+import { openPhoneDoor } from '../office/office-phone-door';
+import { getOfficeSessions } from '../office/office-session-registry';
 
 type Listener = (event: { sender: any }, ...args: any[]) => unknown;
 const handlers = new Map<string, Listener>();
@@ -38,13 +42,28 @@ function tell(channel: string, event: { sender: unknown }, ...args: unknown[]): 
   for (const l of [...(listeners.get(channel) ?? [])]) l(event as { sender: any }, ...args);
 }
 
+// TRIAL: a paired phone stands in as a window of its own.
+const from = (ctx: MainChannelCtx): { sender: unknown } => ({ sender: ctx.remote?.office?.().sender ?? ctx.sender });
+/** These open a dialog on the computer, where a phone's owner cannot see it. */
+const COMPUTER_ONLY = new Set(['open_dialog', 'save_dialog', 'save_file_as', 'print_document', 'save_editor_settings']);
+
 export const officeChannels: MainChannelDef[] = [
-  defineChannel({ name: IPC.OFFICE_STATUS, kind: 'handle', desktopOnly: true, handler: ({ projectRoot }, ctx) => ask(IPC.OFFICE_STATUS, { sender: ctx.sender }, projectRoot) as any }),
+  defineChannel({ name: IPC.OFFICE_STATUS, kind: 'handle', handler: ({ projectRoot }, ctx) => ask(IPC.OFFICE_STATUS, from(ctx), projectRoot) as any }),
   defineChannel({ name: IPC.OFFICE_CREATE, kind: 'handle', desktopOnly: true, handler: ({ kind, projectRoot }, ctx) => ask(IPC.OFFICE_CREATE, { sender: ctx.sender }, kind, projectRoot) as any }),
   defineChannel({ name: IPC.OFFICE_PICK, kind: 'handle', desktopOnly: true, handler: (_p, ctx) => ask(IPC.OFFICE_PICK, { sender: ctx.sender }) as any }),
-  defineChannel({ name: IPC.OFFICE_OPEN, kind: 'handle', desktopOnly: true, handler: ({ path }, ctx) => ask(IPC.OFFICE_OPEN, { sender: ctx.sender }, path) as any }),
-  defineChannel({ name: IPC.OFFICE_INVOKE, kind: 'handle', desktopOnly: true, handler: ({ token, cmd, args }, ctx) => ask(IPC.OFFICE_INVOKE, { sender: ctx.sender }, token, cmd, args) }),
-  defineChannel({ name: IPC.OFFICE_CLOSE, kind: 'handle', desktopOnly: true, handler: ({ token }, ctx) => ask(IPC.OFFICE_CLOSE, { sender: ctx.sender }, token) as any }),
+  defineChannel({ name: IPC.OFFICE_OPEN, kind: 'handle',
+    remoteGuard: async (p) => (typeof p?.path !== 'string' || await isPhoneDeniedFile(p.path) ? { ok: false as const, message: 'This file is kept on your computer.' } : undefined),
+    handler: async ({ path }, ctx) => {
+      const opened = await ask(IPC.OFFICE_OPEN, from(ctx), path) as any;
+      const at = ctx.remote?.office?.();
+      if (!at || !opened?.ok) return opened;
+      return { ...opened, phone: await openPhoneDoor(opened.token, at, (t) => !!getOfficeSessions()?.get(t)) };
+    } }),
+  defineChannel({ name: IPC.OFFICE_INVOKE, kind: 'handle', handler: ({ token, cmd, args }, ctx) => {
+    if (ctx.remote && COMPUTER_ONLY.has(String(cmd))) { if (cmd === 'save_editor_settings') return null; throw new Error('This works only on your computer for now.'); }
+    return ask(IPC.OFFICE_INVOKE, from(ctx), token, cmd, args);
+  } }),
+  defineChannel({ name: IPC.OFFICE_CLOSE, kind: 'handle', handler: ({ token }, ctx) => ask(IPC.OFFICE_CLOSE, from(ctx), token) as any }),
   defineChannel({ name: IPC.OFFICE_VERSIONS, kind: 'handle', desktopOnly: true, handler: ({ path }, ctx) => ask(IPC.OFFICE_VERSIONS, { sender: ctx.sender }, path) as any }),
   defineChannel({ name: IPC.OFFICE_RESTORE, kind: 'handle', desktopOnly: true, handler: ({ path, versionId }, ctx) => ask(IPC.OFFICE_RESTORE, { sender: ctx.sender }, path, versionId) as any }),
   defineChannel({ name: IPC.OFFICE_SAVE_COPY, kind: 'handle', desktopOnly: true, handler: ({ token, mode, data }, ctx) => ask(IPC.OFFICE_SAVE_COPY, { sender: ctx.sender }, token, mode, data) as any }),
