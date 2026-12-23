@@ -95,6 +95,12 @@ export function superHostPaths(c: CliEnv): { userData: string; socket: string; c
 }
 
 
+/** Why a project is not on this super-host: the sentences the app's own "copy this project" uses (mesh-words.ts). */
+const WAITING: Record<string, string> = {
+  'destination-exists': 'A project with this name is already on this device. Nothing was copied and nothing was changed.',
+  'not-enough-space': 'There is not enough space on this device for the project. Nothing was copied.',
+};
+
 const REASONS: Record<string, string> = {
   'no-chat-store': 'The chat store is not on.',
   'not-in-set': 'This computer is not in your set yet.',
@@ -368,7 +374,7 @@ async function setupSteps(c: CliEnv, io: PairIo, tx: Changes): Promise<number> {
   else if (!holds) {
     if (wasSetUp && st.holder && !(await askToMove(io, st.holder))) {
       await tx.undo();
-      await sayHowItEnded(c, io, 'no-move');
+      await sayHowItEnded(c, io, { keeps: st.holder });
       return 1;
     }
     const r = await t.makeSuperHost();
@@ -398,11 +404,12 @@ async function setupSteps(c: CliEnv, io: PairIo, tx: Changes): Promise<number> {
 
 /** What to say when setup gives up, after everything has been put back. WHY one place that looks (review): a running service that setup had stopped is started
  *  again, so what setup itself started says nothing about whether it is on now. */
-async function sayHowItEnded(c: CliEnv, io: PairIo, why: 'no-move' | 'not-at-login'): Promise<void> {
+async function sayHowItEnded(c: CliEnv, io: PairIo, why: { keeps: string } | 'not-at-login'): Promise<void> {
+  // WHY no look at the service: the move is only asked when another device holds the role, so this one does not, whether or not anything runs here
+  if (why !== 'not-at-login') { io.print(`Nothing was changed. ${why.keeps} is still your super-host.`); return; }
   const state = await unitState(c);
   const on = state === 'active' || state === 'activating' || (await isUp(c, superHostPaths(c).socket)) !== null;
-  if (why === 'no-move') { io.print(`Nothing was changed. The super-host ${on ? 'is still on' : 'stays off'}.`); return; }
-  if (on) { io.print('It could not be set to start at login. The super-host is still on.'); io.print(`To do it yourself, run: systemctl --user enable --now ${UNIT_NAME}`); return; }
+  if (on) { io.print('It could not be set to start at login. It is still running now, but will not come back after a restart.'); io.print(`To do it yourself, run: systemctl --user enable --now ${UNIT_NAME}`); return; }
   io.print('It could not be set to start at login, so the super-host is off.'); io.print(`To try again, run: ${await commandName(c)} setup`);
 }
 
@@ -472,6 +479,7 @@ export async function runCli(argv: string[], c: CliEnv, io: PairIo): Promise<num
     io.print(s.inSet && !s.alone ? (s.keeper ? 'This computer is your super-host.' : 'This computer is in your set, but is not the super-host.') : `This computer is not in a set yet. Run: ${await commandName(full)} setup`);
     const en = await full.run!('systemctl', ['--user', 'is-enabled', UNIT_NAME]);
     io.print(en.code === 0 ? 'It starts at login.' : 'It does not start at login.');
+    for (const w of s.waiting ?? []) if (WAITING[w.reason]) io.print(`${w.name}: ${WAITING[w.reason]}`);
     for (const l of await selfUpdateLines(full)) io.print(l);
     return 0;
   }

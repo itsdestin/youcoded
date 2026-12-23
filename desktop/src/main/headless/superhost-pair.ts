@@ -7,6 +7,16 @@
 // (which must be shown) and fixed phrases; the typed code is never echoed.
 import type { PairTarget } from './superhost-control';
 
+/** The joining engine's failure words as the sentences the Devices screen shows for them (mesh-words.ts failureWords; a test holds them equal). */
+export const WHY_NOT_PAIRED: Record<string, string> = {
+  closed: 'The other device closed that code. Make a new one there.',
+  rejected: 'The other device did not accept that code. Check it and try again.',
+  declined: 'The other device did not add this device.',
+  'declined-here': 'You cancelled. Nothing was added.',
+  busy: 'The other device is busy with another pairing. Try again in a moment.',
+  'meeting-ended': 'The other device ended the pairing before it finished.',
+};
+
 export interface PairIo {
   /** One line typed by the person, or null when input ended. */
   readLine(prompt: string): Promise<string | null>;
@@ -50,7 +60,7 @@ export async function pairWithoutScreen(t: PairTarget, io: PairIo, o: { giveUpMs
       if (!yes) { io.print('Cancelled.'); return 'cancelled'; }
     }
     if (s.done) { io.print('Added. This device now keeps your chats current.'); return 'paired'; }
-    if (s.failed) { io.print(`Pairing did not finish (${s.failed}). Start again from the other device.`); return 'failed'; }
+    if (s.failed) { io.print(WHY_NOT_PAIRED[s.failed] ?? 'Pairing did not finish.'); io.print('To try again, choose Add device on the other device, then run this again.'); return 'failed'; }
     if (waited >= limit) { io.print('Timed out waiting for approval. Start again.'); return 'failed'; }
     await io.sleep(poll); waited += poll;
   }

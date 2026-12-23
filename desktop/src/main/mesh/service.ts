@@ -111,6 +111,7 @@ import { githubProjectId, olderGitHubHistory, repositoryName } from './files/git
 import { setCarrierPrograms } from './files/git-run';
 import { FetchClient, FetchHolder, type HeldProject } from './files/fetch';
 import { FETCH_KINDS, GROUP_FETCH } from './files/fetch-wire';
+import { PROJECT_REF, SuperHostProjects, type WaitingProject } from './super-host-projects';
 import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } from './files/fetcher';
 import { ProjectIds } from './files/project-ids';
 import { projectFolderIsHere } from './project-here';
@@ -483,6 +484,9 @@ export class MeshService {
   #projectIds: ProjectIds | null = null;
   #fetchHolder: FetchHolder | null = null;
   #fetcher: ProjectFetcher | null = null;
+  /** A super-host's own copying of the other devices' projects (super-host-projects.ts). */
+  #superProjects: SuperHostProjects | null = null;
+  superHostWaitingProjects(): WaitingProject[] { return this.#superProjects?.waiting() ?? []; }
   #fetchClient: FetchClient | null = null;
   #fetchListeners = new Set<(e: FetchEvent & { chat: string | null }) => void>();
   /** The latest event of every copy still going (progress or waiting), so a window opened later can show the strip. Removed when the copy ends. */
@@ -629,7 +633,7 @@ export class MeshService {
     await this.#side?.stop().catch((cause) => reportFailure({ what: 'stop fetching the work beside chats when the mesh stops', cause, where: 'mesh.service' }));
     // WHY before the store closes: a copy in progress is cancelled (and its half removed) and a prepared copy for another device is deleted, so nothing of them is left on disk
     for (const w of [...this.#projectWatchers.values()]) await w.stop(); this.#projectWatchers.clear();
-    this.#fetcher?.suspendAll(); await this.#fetcher?.idle().catch((cause) => reportFailure({ what: 'finish cancelling a project copy when the mesh stops', cause, where: 'mesh.service' })); await this.#fetchHolder?.shutdown().catch((cause) => reportFailure({ what: 'remove a prepared project copy when the mesh stops', cause, where: 'mesh.service' }));
+    this.#superProjects?.stop(); this.#superProjects = null; this.#fetcher?.suspendAll(); await this.#fetcher?.idle().catch((cause) => reportFailure({ what: 'finish cancelling a project copy when the mesh stops', cause, where: 'mesh.service' })); await this.#fetchHolder?.shutdown().catch((cause) => reportFailure({ what: 'remove a prepared project copy when the mesh stops', cause, where: 'mesh.service' }));
     this.#rep?.stop();
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
     // WHY waited for (review): a switch of set or a new relay address starts a new link on the same folder at once; Link.stop returns when the saves already running have landed
@@ -819,7 +823,7 @@ export class MeshService {
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
       this.#relay.on('ready', () => { this.#watchOpens?.wake(); this.nudgeProjectWatchers(); this.#files?.helloAll(); this.#rep?.hello(); this.announceControl(true); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
-      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); this.#watchOpens?.wake(); this.#side?.changed(); this.#files?.large.retry(p.device); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
+      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.#superProjects?.soon(); this.confirmJoin(p.device); this.announceControl(); this.#watchOpens?.wake(); this.#side?.changed(); this.#files?.large.retry(p.device); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
     this.#core = new DeviceCore({ identity: this.id, setId, roster: this.roster, book: this.#book, takeoverMs: this.o.genTakeoverMs ?? 15_000 });
@@ -903,6 +907,8 @@ export class MeshService {
   // ---------------------------------------------------------------- super-host role, path and relay-holding automation (design 2.5, 5.10)
   /** Who holds the super-host role, as a hex device id, or null: the set's newest `super-host` statement (crypto/roster.ts `makeSuperHostEntry`; only a device's own
    *  statement takes the role, and a removed device never counts). A statement naming THIS device counts only while it acts as one. */
+  /** Write the keys again under what protects them now (boot-hook.ts moves them when the role is turned on). */
+  async resealKeys(): Promise<void> { await this.keys.update(() => undefined); }
   superHostId(): string | null {
     const to = this.roster.superHostEntry()?.to ?? null;
     return to === toHex(this.id.deviceId) && !this.#keeperOn ? null : to;
@@ -951,6 +957,7 @@ export class MeshService {
       this.#keeperOn = true;
       await this.#setStoodDown(null);
       await this.o.onSuperHostChange?.(true);
+      this.#superProjects?.soon();
       this.o.log('super-host-on', {});
     }
     this.#holdWake?.cancel(); this.#holdWake = null;
@@ -1946,7 +1953,9 @@ export class MeshService {
     this.#fetchHolder = new FetchHolder({
       link, isMember, online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; }, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
       port: {
+        isSuperHost: (h) => this.superHostId() === h,
         projectOfChat: async (chat) => {
+          if (chat.startsWith(PROJECT_REF)) return this.#listedProjects().find((h) => h.id === chat.slice(PROJECT_REF.length)) ?? 'no-project';
           const row = (await this.chats()).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'no-such-chat';
           if (!row.project) return 'no-project';
@@ -1999,10 +2008,11 @@ export class MeshService {
         const full = { ...e, chat };
         if (e.type === 'progress') this.#fetchLast.set(e.job, full); else this.#fetchLast.delete(e.job);
         for (const cb of this.#fetchListeners) cb(full);
+        if (e.type !== 'progress') this.#superProjects?.soon(); // the next project
       },
       log: this.o.log,
       port: {
-        chatFolder: async (chat) => { const row = (await this.chats()).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
+        chatFolder: async (chat) => { if (chat.startsWith(PROJECT_REF)) return this.#superProjects?.folderOf(chat) ?? null; const row = (await this.chats()).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
         holders: async (chat) => {
           const online = new Set(await this.devicesOnline());
           let host: string | null = null;
@@ -2024,6 +2034,16 @@ export class MeshService {
         registerSync: async (folder, projectId) => { await this.registerProject({ id: `project:${projectId}`, kind: 'project', root: path.resolve(folder) }, projectId); },
       },
     });
+    const client = this.#fetchClient;
+    if (home) this.#superProjects = new SuperHostProjects({
+      holdsRole: () => this.holdsRole(),
+      online: async () => (await this.devicesOnline()).filter((h) => h !== selfHex && this.isMember(h)),
+      list: (h) => client.list(h),
+      have: async (id) => this.#listedProjects().some((h) => h.id === id) || (await ids.folderOf(id)) !== undefined && (await projectFolderIsHere((await ids.folderOf(id))!)),
+      start: async (ref) => this.#fetcher?.start(ref) ?? { ok: false, failure: { reason: 'off' } },
+      timer: (fn, ms) => this.#clock.setTimeout(fn, ms) as { cancel(): void },
+    });
+    this.#superProjects?.start();
     // WHY after the window is up and not here in line (performance rule 14): a copy cut short by a crash is cleaned up, and every folder this device shares is registered again
     this.bg('clean up a project copy that a crash cut short, and register the shared folders again', this.restoreSharedFolders(ids));
   }
