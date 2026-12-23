@@ -57,7 +57,7 @@ const MAX_FIELD = 20_000;
 type Halt = 'stopped' | 'idle';
 class Halted extends Error { constructor(readonly why: Halt) { super(why); } }
 
-interface Step { title: string; kind?: string; command?: string; path?: string; details?: string; sent?: string; done?: boolean }
+interface Step { title: string; kind?: string; command?: string; path?: string; changes?: string; rest?: string; sent?: string; done?: boolean }
 
 export class LinkedRuns {
   private readonly active = new Map<() => void, { sessionId: string; done: Promise<unknown> }>();
@@ -128,11 +128,14 @@ export class LinkedRuns {
       } as TranscriptEvent);
     };
     const stepId = (callId: string) => `${childId}:${callId}`;
-    const inputOf = (callId: string, s: Step): Record<string, unknown> => ({
-      step: callId, title: s.title,
-      ...(s.kind ? { kind: s.kind } : {}), ...(s.command ? { command: s.command } : {}),
-      ...(s.path ? { path: s.path } : {}), ...(s.details ? { details: s.details } : {}),
-    });
+    const inputOf = (callId: string, s: Step): Record<string, unknown> => {
+      const details = [s.changes, s.rest].filter(Boolean).join('\n\n');
+      return {
+        step: callId, title: s.title,
+        ...(s.kind ? { kind: s.kind } : {}), ...(s.command ? { command: s.command } : {}),
+        ...(s.path ? { path: s.path } : {}), ...(details ? { details: clip(details) } : {}),
+      };
+    };
     const showStep = (callId: string, s: Step) => {
       const toolInput = inputOf(callId, s);
       const key = JSON.stringify(toolInput);
@@ -305,8 +308,9 @@ function describeCall(fields: Record<string, unknown>): Partial<Step> {
   const rest = raw ? Object.fromEntries(Object.entries(raw).filter(([k]) => !['command', 'cmd', 'file_path', 'filePath', 'path'].includes(k))) : undefined;
   const changes = (Array.isArray(fields.content) ? fields.content : []).filter((c): c is Record<string, unknown> => isRecord(c) && c.type === 'diff')
     .map((c) => `${String(c.path ?? '')}\n--- before\n${String(c.oldText ?? '')}\n+++ after\n${String(c.newText ?? '')}`);
-  const details = [...changes, ...(rest && Object.keys(rest).length ? [JSON.stringify(rest, null, 2)] : [])].join('\n\n');
-  if (details) out.details = clip(details);
+  // Kept apart: a later message carrying only other fields must not take the change off the card.
+  if (changes.length) out.changes = clip(changes.join('\n\n'));
+  if (rest) out.rest = Object.keys(rest).length ? clip(JSON.stringify(rest, null, 2)) : '';
   return out;
 }
 

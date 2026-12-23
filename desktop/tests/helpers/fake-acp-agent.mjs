@@ -53,6 +53,11 @@ async function turn(prompt) {
     log({ answer });
     say(`Answer was ${answer.outcome.optionId ?? answer.outcome.outcome}.`);
     send({ id: promptId, result: { stopReason: 'end_turn' } });
+  } else if (mode === 'permission-diff') {
+    // The change arrives with the step; the question that follows carries only a note.
+    update({ sessionUpdate: 'tool_call', toolCallId: 't3', title: 'Edit a.txt', kind: 'edit', content: [{ type: 'diff', path: '/w/a.txt', oldText: 'keep me', newText: 'replaced' }] });
+    log({ answer: await ask({ toolCallId: 't3', rawInput: { reason: 'tidy up' } }, OPTIONS) });
+    send({ id: promptId, result: { stopReason: 'end_turn' } });
   } else if (mode === 'crash') {
     say('Starting.');
     process.stderr.write('boom: lost the connection\n');

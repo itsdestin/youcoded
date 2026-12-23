@@ -105,6 +105,13 @@ describe('the agent asking to do something', () => {
     expect(String(asks[0].toolInput.details)).toContain('/w');
   });
 
+  it('keeps the change on the card when the question adds only other fields', async () => {
+    const { asks } = await run('permission-diff', { behavior: 'allow' });
+    const details = String(asks[0].toolInput.details);
+    expect(details).toContain('replaced');
+    expect(details).toContain('tidy up');
+  });
+
   it('allows one step only, even when the person’s Yes could be stretched to "always"', async () => {
     expect((await run('permission', { behavior: 'allow', always: true })).answer).toEqual({ outcome: { outcome: 'selected', optionId: 'yes' } });
     expect((await run('permission-no-once', { behavior: 'allow' })).answer).toEqual({ outcome: { outcome: 'cancelled' } });
