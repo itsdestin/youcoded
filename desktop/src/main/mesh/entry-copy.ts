@@ -136,8 +136,13 @@ export async function copyFor(store: Store, chatId: string, entryId: string, ent
 }
 
 const rows = new WeakMap<object, Map<string, boolean>>();
-/** Is the last conversation row of `from`'s first `lines` lines anywhere in `copy`? Bookkeeping rows (a "mode" row and the
- *  like) are passed over: an old file holds identical ones. Searched from the end, where it usually is. */
+/** Something a person or the assistant said, under its own id. WHY so strict: bookkeeping rows (mode, title, agent name) have none and an old file holds identical ones. */
+function saidRow(line: Buffer): boolean {
+  if (!countsForCombine(line)) return false;
+  try { const o = JSON.parse(line.toString('utf8')) as { type?: unknown; uuid?: unknown }; return (o.type === 'user' || o.type === 'assistant') && typeof o.uuid === 'string'; }
+  catch { return false; }
+}
+/** Is the last conversation row of `from`'s first `lines` lines anywhere in `copy`? Searched from the end, where it usually is. */
 async function hasLastRow(store: Store, copy: StoredCopy, from: StoredCopy, lines: number): Promise<boolean> {
   if (lines === 0) return true;
   const m = rows.get(store) ?? (rows.set(store, new Map()), rows.get(store) as Map<string, boolean>);
@@ -148,7 +153,7 @@ async function hasLastRow(store: Store, copy: StoredCopy, from: StoredCopy, line
   for (let end = lines; end > 0 && !want; end -= 32) {
     const batch = await store.read(from.local, 0, Math.max(0, end - 32), end);
     if (batch === 'evicted') return false;
-    want = [...batch].reverse().find((l) => countsForCombine(l));
+    want = [...batch].reverse().find(saidRow);
   }
   if (!want) return false;
   const row = want;

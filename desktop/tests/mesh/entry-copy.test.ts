@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { ParsedEntry } from '../../src/main/mesh/control/fold';
 import { containedIn, copyFor, type StoredCopy } from '../../src/main/mesh/entry-copy';
 
-const line = (s: string): Buffer => Buffer.from(`${JSON.stringify({ type: 'user', message: { role: 'user', content: s } })}\n`);
+const line = (s: string): Buffer => Buffer.from(`${JSON.stringify({ type: 'user', uuid: `u-${s}`, message: { role: 'user', content: s } })}\n`);
 const chain = (ls: Buffer[]): string => createHash('sha256').update(Buffer.concat(ls)).digest('hex');
 const data = new Map<string, Buffer[]>();
 const store = {
@@ -31,9 +31,9 @@ describe('the copy an entry names', () => {
     const later = copy(['q edited', 'a', 'last', 'more'], { generation: 1 });
     expect((await copyFor(store, 'c', 't', takeoverOf(child), [child, later]))?.id).toBe(later.id);
   });
-  it('a bookkeeping row at the end of the line does not let an older rewrite in', async () => {
+  it.each(['{"type":"mode","mode":"normal"}', '{"type":"custom-title","customTitle":"t"}', '{"type":"agent-name","agentName":"n"}'])('a bookkeeping row at the end of the line does not let an older rewrite in: %s', async (row) => {
     const child = copy(['q', 'last'], { token: 'host:t' });
-    const mode = Buffer.from('{"type":"mode","mode":"normal"}\n');
+    const mode = Buffer.from(`${row}\n`);
     data.get(child.local.toString('hex'))!.push(mode);
     const named = { ...child, lines: 3, hash: chain(data.get(child.local.toString('hex'))!) };
     const old = copy(words('old', 9), { generation: 1 });
