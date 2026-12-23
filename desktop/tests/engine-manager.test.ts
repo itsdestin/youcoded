@@ -2246,3 +2246,37 @@ describe('a new engine is never swapped in under a reply', () => {
     expect((mgr as any).supervisorBinary).toBe(underTest);
   });
 });
+
+describe('a model that is answering cannot be deleted', () => {
+  it('refuses, and leaves the file, instead of cutting the reply off', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-del-'));
+    try {
+      const home = new NativeHome(root);
+      const cacheDir = path.join(root, 'cache');
+      fs.mkdirSync(cacheDir);
+      fs.writeFileSync(path.join(cacheDir, 'M-Q4_K_M.gguf'), 'weights');
+      await updateEngineConfig(home, { cacheDir });
+      const mgr = new EngineManager(home, path.join(root, 'userData'), 9999);
+      (mgr as any).supervisor = { inFlightFor: () => 1, status: () => 'running' };
+      await expect(mgr.deleteModel('M-Q4_K_M')).rejects.toThrow('M-Q4_K_M is answering a message right now. Delete it when it has finished.');
+      expect(fs.existsSync(path.join(cacheDir, 'M-Q4_K_M.gguf'))).toBe(true);
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
+  });
+});
+
+describe('a model that needs a newer engine, when an update is waiting', () => {
+  it.each([['b0001', 'engine-outdated'], [ENGINE_VERSION, 'newer-engine']])('installed %s reads as %s', async (version, code) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-old-'));
+    try {
+      const userData = path.join(root, 'userData');
+      const dir = path.join(userData, 'engine', `${version}-cpu`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'llama-server'), 'fake');
+      fs.writeFileSync(path.join(dir, '.complete'), JSON.stringify({ version, backend: 'cpu', binaryRelPath: 'llama-server' }));
+      const mgr = new EngineManager(new NativeHome(root), userData, 9999);
+      (mgr as any).supervisor = { loadFailureOutput: () => "0.1 E llama_model_load: error loading model: unknown model architecture: 'x'\nsrv operator(): instance name=m exited with status 1\n" };
+      const f = await mgr.explainLoadFailure('m', 500, JSON.stringify({ error: { message: 'model name=m failed to load' } }));
+      expect(f?.code).toBe(code);
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
+  });
+});

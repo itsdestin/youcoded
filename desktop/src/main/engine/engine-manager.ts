@@ -757,6 +757,10 @@ export class EngineManager extends EventEmitter {
       reason = engineLoadReason(this.supervisor?.loadFailureOutput() ?? '', modelId);
     }
     let failure = classifyLoadFailure({ status, routerMessage, engineReason: reason });
+    // An update that was skipped at launch: the newer engine it needs is one press away.
+    if (failure.code === 'newer-engine' && this.currentInstall() && this.currentInstall()!.version !== ENGINE_VERSION) {
+      failure = { ...failure, code: 'engine-outdated', plain: 'The local engine is out of date. Update it in Assistant settings → Local models.' };
+    }
     const away = await this.driveAwayFor(modelId);
     if (away) failure = driveAwayFailure(away, failure.engineWords);
     void this.noteLoadError(modelId, loadFailureText(failure), seen);
@@ -1191,7 +1195,7 @@ export class EngineManager extends EventEmitter {
 
   /** Requests naming this model in flight; zero with no engine. */
   inFlightFor(modelId: string): number {
-    return this.supervisor?.inFlightFor(modelId) ?? 0;
+    return this.supervisor?.inFlightFor?.(modelId) ?? 0;
   }
 
   latestModels(): EngineModel[] | null { const l = this.supervisor?.latestModels?.(); return l ? this.withReasons(l) : null; } // null = not running
@@ -1660,6 +1664,8 @@ export class EngineManager extends EventEmitter {
   /** Delete a model (all parts). Unload, then WAIT for the process to exit: Windows refuses to remove an
    *  open file (EBUSY/EPERM) and unload returns early. Removes retry, which also covers antivirus. */
   async deleteModel(id: string, shownFiles?: readonly string[]): Promise<void> {
+    // Unloading it would cut that reply off.
+    if (this.inFlightFor(id) > 0) throw new Error(`${id} is answering a message right now. Delete it when it has finished.`);
     const cfg = readEngineConfig(this.home);
     // Added folders have a narrower delete; the app's own folder wins an id clash.
     if (cfg.modelFolders.length > 0 && !(await this.ownFolderHolds(cfg.cacheDir, id))) {
