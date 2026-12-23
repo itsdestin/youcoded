@@ -343,7 +343,7 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
                     // Picked first: saving it to the list can fail on its own and must not lose the pick.
                     onChange(folder);
                     setOpen(false);
-                    // No reload here: opening the list asks again.
+                    // The list is read again the next time it opens, so no reload is needed here.
                     await window.claude.folders.add(folder);
                   } catch (e) {
                     reportFailure({ what: 'add that folder to your list', cause: e, where: 'FolderSwitcher.browse', show: 'toast' });
