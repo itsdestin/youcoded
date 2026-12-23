@@ -38,4 +38,14 @@ describe('SearchFilterPill', () => {
     );
     expect(getByRole('button', { name: 'Filters' })).toBeTruthy();
   });
+
+  it('offers Clear search only while something is typed', () => {
+    const onChange = vi.fn();
+    const props = { onChange, placeholder: 'Search…', inputAriaLabel: 'Search' };
+    const { queryByRole, rerender, getByRole } = render(<SearchFilterPill {...props} value="" />);
+    expect(queryByRole('button', { name: 'Clear search' })).toBeNull();
+    rerender(<SearchFilterPill {...props} value="civic" />);
+    getByRole('button', { name: 'Clear search' }).click();
+    expect(onChange).toHaveBeenCalledWith('');
+  });
 });

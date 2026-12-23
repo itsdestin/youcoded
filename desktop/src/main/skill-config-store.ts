@@ -96,6 +96,8 @@ export class SkillConfigStore {
 
   setFavorite(id: string, favorited: boolean): void {
     const config = this.load();
+    // As in setChips: save() would skip silently and the star would look saved.
+    if (this.readFailed) throw new Error('Your settings file could not be read, so your favorite was not saved.');
     const set = new Set(config.favorites);
     if (favorited) set.add(id); else set.delete(id);
     config.favorites = [...set];
@@ -152,6 +154,7 @@ export class SkillConfigStore {
 
   setThemeFavorite(slug: string, favorited: boolean): void {
     const config = this.load();
+    if (this.readFailed) throw new Error('Your settings file could not be read, so your favorite was not saved.');
     // Offer any new built-in BEFORE applying the change, so unstarring a new
     // built-in on its very first touch is not undone by a later offer.
     if (config.themeFavorites !== undefined) offerNewBuiltinThemes(config);
