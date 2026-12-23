@@ -1,9 +1,10 @@
 import { announce } from '../../utils/announce';
 import { phoneOs } from '../../android-page';
-import { isRemoteMode } from '../../platform';
+import { deviceNoun, isRemoteMode } from '../../platform';
 
 /** The Android app on its own: the file is on this phone already, and Download copies it into the phone's Downloads. */
-const savesToThisPhone = (): boolean => phoneOs() === 'android' && !isRemoteMode();
+// (deviceNoun also answers for the practice app's Android switch, which photos use; the iPhone app has no saving yet)
+const savesToThisPhone = (): boolean => deviceNoun() === 'phone' && phoneOs() !== 'ios';
 /** Where a Download button is shown: on a screen looking at another device's files, and in the Android app on its own. */
 export const canDownload = (): boolean => isRemoteMode() || savesToThisPhone();
 
