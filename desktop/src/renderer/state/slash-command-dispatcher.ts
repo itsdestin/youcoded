@@ -75,6 +75,18 @@ const USAGE_CARD: ReadonlySet<string> = new Set(['/cost', '/usage']);
 /** The commands the switch below carries out itself. */
 const BUILT_INS: ReadonlySet<string> = new Set([...SCREEN_ONLY, '/compact', '/clear', '/reset', '/new']);
 
+/** A file ending people paste. A list, not "any dot": a command file may be named like `deploy.prod`. */
+const FILE_NAME = /\.(md|markdown|txt|log|csv|json|ya?ml|toml|xml|ini|conf|html?|css|[cm]?[jt]sx?|py|rs|go|java|kt|c|h|cpp|sh|sql|pdf|docx?|xlsx?|pptx?|odt|png|jpe?g|gif|webp|svg|mp[34]|zip)$/i;
+
+/** A path at the top level (`/README.md`), or one whose first folder has a space (`/My Files/notes.md`):
+ *  neither shows a second '/' in the first word (card #62). The spaced kind is told from a skill given a
+ *  path (`/journal docs/notes.md`) by its capital letter and by ending in a file name. */
+function isPathLike(text: string, word: string): boolean {
+  if (FILE_NAME.test(word)) return true;
+  const line = text.split('\n', 1)[0].trim();
+  return /^\/[A-Z][^/]* [^ /]*\//.test(line) && FILE_NAME.test(line);
+}
+
 /** Route a slash command. */
 export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
   const trimmed = input.raw.trim();
@@ -96,7 +108,7 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
   // An absolute path is not a command (no command or skill id contains '/'). Only the
   // command word is tested, so path arguments work.
   // Guard: tests/slash-command-dispatcher-filepath.test.ts.
-  if (cmd.includes('/', 1)) {
+  if (cmd.includes('/', 1) || isPathLike(trimmed, cmd)) {
     return { handled: false };
   }
 

@@ -203,6 +203,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/session-context#claude-code-global', 'dialog'), session: 'wb-1', open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }] },
   { ...chat('chat/session-context#skill-open-hover', 'dialog', 'fold'), open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, 'theme-builder Build, preview and publish a community theme', { do: 'hover', target: { role: 'button', label: 'theme-builder Build, preview and publish a community theme' } }] },
   { ...chat('chat/session-context#ancestors', 'dialog'), session: 'wb-2', params: { contextChain: '1' } },
+  ...(['Global context', 'Project context'] as const).map((tab) => ({ ...chat(`chat/session-context#imports-${tab === 'Global context' ? 'global' : 'project'}`, 'dialog'), session: 'wb-2', params: { contextImports: '1' }, open: [{ do: 'click' as const, target: { role: 'tab', label: tab } }] })),
   { ...chat('chat/session-context#antigravity', 'dialog'), session: 'wb-2', params: { agyChat: 'context' } },
   { ...chat('chat/session-context#antigravity-global', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }] },
   { ...chat('chat/session-context#antigravity-global-lower', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, { do: 'scroll', dir: 'down', times: 4 }] },
