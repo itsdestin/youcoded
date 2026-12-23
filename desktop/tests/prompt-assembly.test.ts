@@ -431,8 +431,8 @@ describe('assembleSystemPromptParts — the pieces ARE the prompt', () => {
   it('presetName labels the preset part and changes NO byte of the prompt', () => {
     const withName = { ...base, presetName: 'Coder' };
     expect(assembleSystemPrompt(withName)).toBe(assembleSystemPrompt(base));
-    expect(assembleSystemPromptParts(withName).find((p) => p.id === 'preset')?.label).toBe('Its preset — Coder');
-    expect(assembleSystemPromptParts(base).find((p) => p.id === 'preset')?.label).toBe('Its preset');
+    expect(assembleSystemPromptParts(withName).find((p) => p.id === 'preset')?.label).toBe('Its assistant — Coder');
+    expect(assembleSystemPromptParts(base).find((p) => p.id === 'preset')?.label).toBe('Its assistant');
   });
 });
 
