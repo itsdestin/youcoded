@@ -966,6 +966,8 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
   // can simply be started again. Live on purpose: a whole project must never sit in the relay's hold (design 2.8, 5.7).
   'fetch.probe': { durable: false, heal: 'live, the asker repeats it with the same id' },
   'fetch.info': { durable: false, heal: 'live, repeated from memory when the same id is asked again' },
+  'fetch.list': { durable: false, heal: 'live, the asker asks again' },
+  'fetch.listed': { durable: false, heal: 'live, answered again when asked again' },
   'fetch.begin': { durable: false, heal: 'live, the asker repeats it with the same id' },
   'fetch.head': { durable: false, heal: 'live, repeated from memory when the same id is asked again' },
   'fetch.get': { durable: false, heal: 'live, the downloader asks again for a piece that did not come' },

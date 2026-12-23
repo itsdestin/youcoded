@@ -34,7 +34,9 @@ describe('no mesh test can write to the real home folder', () => {
     // mesh/switchover: finds today's sync folders (`~/.claude/projects`, the conversations copy) for the one-time import and the rollback; reached only by the app's switch-over code, and tests give it a temp HOME.
     'inventory.ts', 'rollback.ts',
     // side-files/list.ts: a pattern that reads plan names (`.claude/plans/x.md`) out of a chat's own lines; it builds no path from the home folder (every folder comes from the chat roots).
-    'side-files/list.ts']);
+    'side-files/list.ts',
+    // boot-service.ts: the person's own "start with this computer" entry lives under the config folder (XDG, else ~/.config); it is not the chats or ~/.claude.
+    'boot-service.ts']);
   it('the mesh code resolves no other path from the home folder', async () => {
     const fs = await import('node:fs'); const dir = nodePath.join(__dirname, '../../src/main/mesh');
     const hits: string[] = [];
