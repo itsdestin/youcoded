@@ -75,6 +75,7 @@ import { stopSyncSpaces, setSyncSpacesWindowBroadcaster } from './sync-spaces/se
 import type { LeaseClient } from './conversations/lease-client';
 // Imported statically so the non-async quit path can call stopConversationStore() directly.
 import { stopConversationStore } from './conversations/service';
+import { getPagesService } from './pages/pages-service';
 import { getAutomationsService } from './automations/automations-service';
 import { stopChatsearchIndex } from './chatsearch-index/index-service';
 import { stopOutboxDrain, type OutboxBroadcast } from './chatsearch-index/outbox-drain';
@@ -789,6 +790,9 @@ async function runShutdown(): Promise<void> {
   // WHY first: from here on, an automation run whose program ends was cut off by the app closing, not failed,
   // so it stays resumable and is not recorded as failed (AutomationRunner.beginQuit).
   try { getAutomationsService()?.beginQuit(); } catch { /* benign: no automations service yet, so there is no run to protect */ }
+  // A page's helper programs run in their own process groups with their time limit held here: left alone they
+  // would outlive the app and have no limit.
+  try { getPagesService()?.stop(); } catch { /* benign: quitting */ }
   // Untrack only once the unsaved-files gate has passed, and before the flush below writes it.
   for (const sid of takeUntrackForTeardown()) welcomeBackStore?.untrack(sid);
   // The install's prepare step runs alongside the rest of teardown.

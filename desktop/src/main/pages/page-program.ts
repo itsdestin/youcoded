@@ -2,6 +2,8 @@
 // full access and is tied to the file's exact contents. Everything here is asynchronous.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
+// WHY the shared one: it also ends a program's own children on Windows, which a plain kill does not.
+import { killTree } from '../agy/kill-tree';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { PageProgramResult } from '../../shared/pages-types';
@@ -103,22 +105,16 @@ interface Running {
   stopped?: string;
 }
 
-/** Ends a program and everything it started. On a POSIX computer the program is its own process group, so
- *  a shell script's children do not outlive it. */
-function kill(child: ChildProcessWithoutNullStreams): void {
-  try {
-    if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL');
-    else child.kill('SIGKILL');
-  } catch { try { child.kill('SIGKILL'); } catch { /* already gone */ } }
-}
-
 export class PageProgramRunner {
   private readonly running = new Set<Running>();
+  /** Set once everything has been stopped for a quit: nothing new starts after that. */
+  private closed = false;
   /** `timeoutMs` is injectable ONLY so a test can watch the time limit work without waiting two minutes. */
   constructor(private readonly timeoutMs: number = PROGRAM_TIMEOUT_MS) {}
 
   /** Run `file` (already approved and hash-checked by the caller) with `input` on stdin. Always resolves. */
   run(pageId: string, owner: string, dir: string, file: string, input: string, opts: { scrubEnv?: boolean } = {}): Promise<PageProgramResult> {
+    if (this.closed) return Promise.resolve({ ok: false, reason: 'YouCoded is closing, so the program was not started.' });
     const interp = interpreterFor(file);
     if (!interp) return Promise.resolve({ ok: false, reason: `A ${path.extname(file) || 'file without a type'} file cannot be run. Programs can be .mjs, .js, .cjs, .py or .sh files.` });
     if (Buffer.byteLength(input, 'utf8') > MAX_PAGE_PROGRAM_INPUT) return Promise.resolve({ ok: false, reason: 'The input is larger than 1 MB, which is more than a program may be given.' });
@@ -157,12 +153,12 @@ export class PageProgramRunner {
         this.running.delete(rec);
         resolve(r);
       };
-      const timer = setTimeout(() => { timedOut = true; kill(child); }, this.timeoutMs);
+      const timer = setTimeout(() => { timedOut = true; killTree(child); }, this.timeoutMs);
       // The program may exit without reading its input; the broken pipe is its choice, not our error.
       child.stdin.on('error', () => { /* ignored on purpose */ });
       child.stdout.on('data', (b: Buffer) => {
         outBytes += b.length;
-        if (outBytes > PROGRAM_MAX_OUTPUT) { overflow = true; kill(child); return; }
+        if (outBytes > PROGRAM_MAX_OUTPUT) { overflow = true; killTree(child); return; }
         out.push(b);
       });
       child.stderr.on('data', (b: Buffer) => {
@@ -188,7 +184,7 @@ export class PageProgramRunner {
   }
 
   private stopWhere(match: (r: Running) => boolean, why: string): void {
-    for (const r of [...this.running]) if (match(r)) { r.stopped = why; kill(r.child); }
+    for (const r of [...this.running]) if (match(r)) { r.stopped = why; killTree(r.child); }
   }
 
   /** The page was closed, changed or lost an approval: everything it has running stops. */
@@ -197,5 +193,5 @@ export class PageProgramRunner {
   stopPageOf(pageId: string, owner: string): void { this.stopWhere((r) => r.pageId === pageId && r.owner === owner, 'The page was closed, so the program was stopped.'); }
   /** The window went away or the phone dropped. */
   stopOwner(owner: string): void { this.stopWhere((r) => r.owner === owner, 'The window was closed, so the program was stopped.'); }
-  stopAll(): void { this.stopWhere(() => true, 'YouCoded closed, so the program was stopped.'); }
+  stopAll(): void { this.closed = true; this.stopWhere(() => true, 'YouCoded closed, so the program was stopped.'); }
 }
