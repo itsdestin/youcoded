@@ -156,7 +156,7 @@ export function authOkMessage(who: { deviceId: string; secret?: string }, focusS
       chatgptAccount: process.env.YOUCODED_CHATGPT !== '0',
       // A phone's browser reaches the COMPUTER's files through YouCoded's own chooser; the Android app's own backend does not yet (card #203).
       pageFiles: !local,
-      // WHY (task 20): true only when this host's second-port wall listener is really running and the page it serves can frame it (built copy). The screen may still turn it off (remote-wall.ts) when it was not served by this host.
+      // WHY: true only when this host's second-port wall listener is really running and the page it serves can frame it (built copy). The screen may still turn it off (remote-wall.ts) when it was not served by this host.
       wall,
     },
     // A phone with no place of its own opens the computer's session.
@@ -176,7 +176,7 @@ export class RemoteServer {
   private uploadCleanupTimer: ReturnType<typeof setInterval> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private clients = new Set<AuthenticatedClient>();
-  /** The second-port wall listener (task 20): exists only while the main listener does. */
+  /** The second-port wall listener: exists only while the main listener does. */
   private wallServer: WallHttpServer | null = null;
   /** True when the page this server hands out is a built copy (its policy can be sent as a header naming the wall). */
   private pageIsBuilt = false;

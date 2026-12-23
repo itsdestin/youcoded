@@ -96,6 +96,7 @@ export type GameAction =
   | { type: 'ROOM_ENDED'; message: string }
   | { type: 'TOGGLE_PANEL' }
   | { type: 'RETURN_TO_LOBBY'; notice?: string }
+  | { type: 'CLEAR_LOBBY_NOTICE' }
   | { type: 'RESET' }
   | { type: 'CHALLENGE_RECEIVED'; from: { id: string; name: string; handle: string | null }; gameType: string; code: string }
   | { type: 'CHALLENGE_ACCEPTED'; by: { id: string; name: string; handle: string | null } }

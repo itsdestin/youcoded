@@ -175,8 +175,9 @@ export class AssistantStore {
     const base = WINDOWS_DEVICE.test(slug) ? `${slug}-assistant` : slug;
     for (let n = 1; ; n++) {
       const id = n === 1 ? base : `${base}-${n}`;
-      // Any existing file keeps its id, including a damaged one the person may want to repair.
-      if (isCustomAssistantId(id) && (await this.read(id)).status === 'missing') return id;
+      // Any existing file keeps its id, including a damaged one the person may want to repair. A deleted id is
+      // not reused either: chats made with the old one would pick the new file up.
+      if (isCustomAssistantId(id) && (await this.read(id)).status === 'missing' && !(await this.wasDeleted(id))) return id;
     }
   }
 
