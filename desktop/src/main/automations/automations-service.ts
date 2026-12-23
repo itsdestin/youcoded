@@ -17,6 +17,8 @@ import { AutomationRunner, RESUME_NOTE_START, type RunEngine, type StartResult }
 import { dueSince } from './schedule';
 import { removeClaudeJobSessions, removeClaudeSession } from './automation-sessions';
 import { reportFailure } from '../report-failure';
+import { hideEnding } from './run-brief';
+import type { TranscriptEvent } from '../../shared/types';
 
 export interface AutomationsServiceDeps {
   /** `~/.youcoded/automations` */
@@ -37,6 +39,22 @@ const TICK_MS = 30_000;
 function stored(job: AutomationSummary): StoredAutomation {
   const { runsToday: _a, usage: _b, lastRun: _c, waiting: _d, next: _e, going: _f, ...rest } = job;
   return rest;
+}
+
+/** The run's replies without the closing lines. A streamed reply is joined first: a line can arrive in halves. */
+function withoutEndings(events: TranscriptEvent[]): TranscriptEvent[] {
+  const joined: TranscriptEvent[] = [];
+  for (const e of events) {
+    const last = joined[joined.length - 1];
+    if (e.type === 'assistant-text' && last?.type === 'assistant-text' && e.data.partId && last.data.partId === e.data.partId) {
+      joined[joined.length - 1] = { ...last, data: { ...last.data, text: `${last.data.text ?? ''}${e.data.text ?? ''}` } };
+    } else joined.push(e);
+  }
+  return joined.flatMap((e): TranscriptEvent[] => {
+    if (e.type !== 'assistant-text') return [e];
+    const text = hideEnding(e.data.text ?? '');
+    return text ? [{ ...e, data: { ...e.data, text } }] : [];
+  });
 }
 
 export class AutomationsService {
@@ -132,7 +150,7 @@ export class AutomationsService {
       // While it is still going, only a step from before its last restart is certainly over.
       const over = going ? events.map((e) => e.type === 'user-message' && e.data.injected === 'automation-resume').lastIndexOf(true) : events.length;
       const cut = events.slice(0, Math.max(0, over)).flatMap((e) => (e.type === 'tool-use' && e.data.toolUseId && !answered.has(e.data.toolUseId) ? [e.data.toolUseId] : []));
-      return { ok: true, ...page, events, reconcileInterruptedToolIds: cut };
+      return { ok: true, ...page, events: withoutEndings(events), reconcileInterruptedToolIds: cut };
     }
     // Claude Code's conversation is copied beside the run only when the run ends.
     return going ? { ok: false, error: 'This run is still going. Its conversation opens when it finishes.' } : missing;
