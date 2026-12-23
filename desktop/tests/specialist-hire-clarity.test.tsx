@@ -13,6 +13,7 @@ import { PermissionBroker } from '../src/main/harness/permission-broker';
 import { automaticDelegatedModels } from '../src/main/harness/specialists/delegated-models';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import type { SpecialistDefinitionView } from '../src/shared/types';
+import { nativeModelLabel } from '../src/shared/native-model-label';
 
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
@@ -52,6 +53,9 @@ describe('the hire card’s model line', () => {
     bridge();
     envelope({ automaticModels: automaticDelegatedModels('openrouter') });
     await waitFor(() => expect(card().textContent).toContain('the budget model for'));
+    // Names the model that will be paid for.
+    const id = automaticDelegatedModels('openrouter').budget!;
+    expect(card().textContent).toContain(nativeModelLabel(id) || id);
     expect(card().textContent).not.toContain('will not start');
   });
 

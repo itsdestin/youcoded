@@ -200,6 +200,8 @@ describe('what Antigravity chats may do', () => {
     await waitFor(() => expect(block.textContent).toContain('Antigravity'));
     // Once under Full auto and at least once more outside it.
     expect(document.body.textContent!.split('Antigravity').length).toBeGreaterThan(block.textContent!.split('Antigravity').length);
+    expect(block.textContent).toMatch(/without asking/i); // what Full auto does there
+    expect(document.body.textContent!.replace(block.textContent!, '')).toMatch(/own rules/i); // the list does not govern it
     cleanup();
     for (const antigravity of [undefined, { status: vi.fn(async () => ({ state: 'not-installed' })) }, { status: vi.fn(async () => ({ state: 'signed-out' })) }]) {
       (window as any).claude.antigravity = antigravity;

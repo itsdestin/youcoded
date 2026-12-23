@@ -143,7 +143,9 @@ describe('what a person is told when something on the way to the computer fails'
     expect(events).toEqual([{ type: 'failed', kind: 'no-answer' }]);
     expect(page.Sock.instances.length).toBeGreaterThan(1);
     const { signInFailureText } = await import('../src/renderer/saved-computer-notices');
+    // Giving up waiting is not the computer closing the connection, so it must not say so.
     expect(signInFailureText(events[0])).toBeTruthy();
+    expect(signInFailureText(events[0])).not.toBe(signInFailureText({ type: 'failed', kind: 'closed' }));
   });
 });
 
@@ -522,11 +524,11 @@ describe('a close that arrives late, and connections that overlap', () => {
     await refusedOnReconnect(page, 'revoked');
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({ untilClosed: true });
+    expect(seen[0].message).toMatch(/removed or signed out/i);
   });
 
   it('a removed, timed-out or outdated close while connected returns the phone to its own runtime, each with its own reason', async () => {
-    const reasons: string[] = [];
-    for (const code of [4003, 4006, 4005]) {
+    for (const [code, why] of [[4003, /removed/], [4006, /without use/], [4005, /Update YouCoded/]] as const) {
       const page = await open(FILE);
       const seen = noticesSeen();
       const desk = await pairToDesk(page);
@@ -534,10 +536,8 @@ describe('a close that arrives late, and connections that overlap', () => {
       await settle();
       expect(page.latest().url, String(code)).toMatch(/^ws:\/\/localhost:/);
       expect(page.store['youcoded-last-computer'], String(code)).toBeUndefined();
-      expect(seen.length, String(code)).toBeGreaterThan(0);
-      reasons.push(seen.map((n) => n.message).join());
+      expect(seen.map((n) => n.message).join(), String(code)).toMatch(why);
     }
-    expect(new Set(reasons).size).toBe(3);
   });
 
   it('retries the phone\'s own assistant when the first sign-in after a failed pairing gets nowhere', async () => {

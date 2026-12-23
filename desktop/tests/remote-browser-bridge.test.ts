@@ -90,6 +90,7 @@ describe('messages sent before the page is signed in', () => {
     for (const press of ['interrupt', 'retry', 'continueTurn']) claude().native[press]('s');
     expect(notices).toHaveLength(3);
     expect(new Set(notices).size).toBe(1);
+    expect(notices[0]).toMatch(/not connected/i);
   });
 
   it('a queued request whose caller was already told it failed is dropped at replay', async () => {

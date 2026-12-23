@@ -101,6 +101,13 @@ describe('FeedbackSection', () => {
     fireEvent.click(btn);
     await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
     expect(btn.getAttribute('aria-pressed')).toBe('false');
+    // "Not allowed to vote" has its own answer: trying again would not help there.
+    const unsaved = screen.getByRole('alert').textContent;
+    cleanup();
+    thumb.mockResolvedValueOnce({ ok: false, status: 403, error: 'must install plugin before voting' });
+    render(<FeedbackSection pluginId="p1" installed />);
+    fireEvent.click(screen.getByRole('button', { name: /helpful/i }));
+    expect((await screen.findByRole('alert')).textContent).not.toBe(unsaved);
   });
 
   it('ignores a second click while the first is still saving', async () => {

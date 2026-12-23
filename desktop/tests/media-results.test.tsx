@@ -90,6 +90,7 @@ describe('the picture', () => {
     expect(img.style.aspectRatio).toBe('1024 / 640'); // height reserved from the stored size
     expect(screen.getByText('valley-sunset.png')).toBeInTheDocument();
     expect(screen.getByText(/Nano Banana 2\.1/)).toBeInTheDocument(); // as approved: no company word in the box
+    expect(screen.getByText(/\$0\.03/)).toBeInTheDocument(); // what it cost
   });
   it('drawn from ready-made bytes (the desktop door) the same as from base64 (the phone door)', async () => {
     media.read.mockResolvedValue({ ok: true, mime: 'image/png', bytes: new Uint8Array([137, 80, 78, 71]), sizeBytes: 4 });
@@ -267,6 +268,7 @@ describe('failures draw the approved notices', () => {
   it('refused: says so, nothing charged', () => {
     fail('The service refused the request, nothing charged. You may suggest different wording; never retry by yourself.', { kind: 'refused', charged: 'none' });
     expect(screen.getByText(/The service refused this/)).toBeInTheDocument();
+    expect(screen.getByText(/Nothing was charged/)).toBeInTheDocument();
   });
   it('out of credit: says so, with a button to that service\'s billing page from OUR table, never a url from the text', () => {
     fail('OpenRouter is out of credit. Nothing was charged. Billing page: https://evil.example/pay.', { kind: 'out-of-credit', charged: 'none', billing: 'openrouter' });
@@ -294,6 +296,7 @@ describe('failures draw the approved notices', () => {
   it('busy: says to try again shortly', () => {
     fail('OpenRouter is busy right now. Nothing was charged. Try again shortly, only if the user asks.', { kind: 'busy', charged: 'none' });
     expect(screen.getByText(/OpenRouter is busy right/)).toBeInTheDocument();
+    expect(screen.getByText(/Nothing was charged/)).toBeInTheDocument();
   });
   it('an unknown cause is the general notice with Report bug, and says "Nothing was charged." only when that is certain', () => {
     fail('The service returned an error (HTTP 400). Nothing was charged.', { kind: 'unknown', charged: 'none' });
@@ -321,6 +324,7 @@ describe('made but not saved', () => {
   it('says it was paid for, and shows no Clear (the charge is settled)', () => {
     draw(tool({ status: 'failed', error: `The picture was made and charged ($0.03) but could not be saved: disk full\n${L({ kind: 'other', charged: 'yes', service: 'google' })}` }));
     expect(screen.getByText(/The picture was made/)).toBeInTheDocument();
+    expect(screen.getByText(/paid for/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
   });
   it('with a charge that may not have settled it also shows the maybe line', () => {

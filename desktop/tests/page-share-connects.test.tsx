@@ -12,6 +12,7 @@ describe('ConnectsContent', () => {
   it('joins a sentence and its limit without a full stop before the dot', () => {
     render(<ConnectsContent lines={[{ id: 'bank', kind: 'plaid', environment: 'production' } as any]} />);
     expect(box().textContent).toContain('using your Plaid keys');
+    expect(box().textContent).toContain('Cannot move money');
     expect(box().textContent).not.toContain('. ·');
   });
 

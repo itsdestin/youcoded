@@ -36,7 +36,13 @@ it('a download or other text run unread has a card of its own that says so', () 
     header: 'Stopped to check a command',
     subline: "Full auto still stops here — this runs something that can't be checked first, such as a download.",
   });
-  expect(floorAskNote('runs-unread')).toContain('Always asks: this runs');
+  expect(floorAskNote('runs-unread')).toContain('checked first');
+});
+
+it('each reason for always asking has a note of its own', () => {
+  const stops = ['removal', 'removal-if-empty', 'removal-unknown', 'secret-path', 'secret-maybe', 'admin', 'protected-config', 'runs-unread', 'protected-config-check'] as const;
+  expect(new Set(stops.map((s) => floorAskNote(s))).size).toBe(stops.length);
+  expect(floorAskNote('admin')).toContain('password'); // the password card follows the Yes
 });
 
 describe('the protected-config cards say only what the check knows', () => {

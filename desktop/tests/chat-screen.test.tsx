@@ -206,7 +206,9 @@ describe('what the conversation draws', () => {
     const v = stopped('end_turn');
     expect(keepGoing()).toBeNull();
     v.unmount();
-    expect(stopped('thinking_exhausted').container.textContent).toMatch(/thinking/i);
+    const said = stopped('thinking_exhausted').container.textContent;
+    expect(said).toMatch(/thinking/i);
+    expect(said).not.toContain('thinking_exhausted'); // the fallback would show the raw code
   });
 });
 

@@ -172,6 +172,8 @@ describe('sending to a Claude Code chat goes through the host queue', () => {
     }
     expect(new Set(said).size).toBe(3); expect(said).not.toContain(CHAT_COULDNT_TAKE_MESSAGE); expect(said).not.toContain('technical text');
     expect(said[0]).toContain('32'); expect(said[1]).toContain('32'); // the limits
+    // Each sentence goes with its own reason.
+    expect(said[0]).toContain('files at once'); expect(said[1]).toContain('too large'); expect(said[2]).toContain("couldn't be read");
   });
 
   it('an unreadable saved send never blocks later messages in the conversation', async () => {

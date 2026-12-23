@@ -61,6 +61,15 @@ describe('explicit command routing',()=>{
       await vi.advanceTimersByTimeAsync(0);expect(sendInput).not.toHaveBeenCalled();
       expect(notice).not.toHaveBeenCalled(); // no floating toast over whichever chat is open
       expect(getChatNotice(S)?.text).toContain('/clear'); // names the command it could not confirm
+      // "Can't tell" must not read like a refusal: the command may well have run.
+      const unsure=getChatNotice(S)?.text;
+      clearChatNotice(S);
+      control.mockResolvedValue({status:'rejected',message:'No'});
+      vi.spyOn(console,'warn').mockImplementation(()=>{});
+      controls.sendClaudeCommand(S,'/clear\r');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getChatNotice(S)?.text).toContain('/clear');
+      expect(getChatNotice(S)?.text).not.toBe(unsure);
     }finally{window.removeEventListener(APP_NOTICE_EVENT,notice);clearChatNotice(S);}
   });
   it('never shows the computer\'s own technical text, only the shared sentence (it goes to the console)',async()=>{

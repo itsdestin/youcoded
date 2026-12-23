@@ -250,7 +250,7 @@ describe('the Cloud voices tab', () => {
     install({ owner: false, basic: null, defaultTier: 'device' });
     render(<ReadAloudVoice />);
     fireEvent.click(await screen.findByRole('tab', { name: 'Cloud voices' }));
-    await screen.findByText(/Uses the cloud voice/);
+    expect((await screen.findByText(/Uses the cloud voice/)).textContent).toContain('each time'); // it costs money per use
     expect(screen.queryByText('Service')).toBeNull();
   });
 });

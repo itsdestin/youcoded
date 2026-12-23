@@ -481,10 +481,19 @@ describe('quitting, closing or reloading with an Office document not saved yet',
     window.removeEventListener('beforeunload', handler);
   });
 
-  it('says on the strip when the editor recovered changes that had not been saved', async () => {
-    const { send } = await changed({ invoke: vi.fn(async (_t: string, cmd: string) => (cmd === 'recovery_load' ? { data: '', changes: ['c'], outsideChange: true } : null)) });
-    send({ yc: 'rpc', id: 3, cmd: 'recovery_load', args: { id: 'x' } });
-    await waitFor(() => expect(saveStateFor(FILE.path).note).toMatch(/recovered/i)); // the strip says changes were recovered
+  it('says on the strip when the editor recovered changes, and says more when the file also changed outside', async () => {
+    const recover = async (outsideChange: boolean) => {
+      const { send, unmount } = await changed({ invoke: vi.fn(async (_t: string, cmd: string) => (cmd === 'recovery_load' ? { data: '', changes: ['c'], outsideChange } : null)) });
+      send({ yc: 'rpc', id: 3, cmd: 'recovery_load', args: { id: 'x' } });
+      await waitFor(() => expect(saveStateFor(FILE.path).note).toMatch(/recovered/i)); // the strip says changes were recovered
+      const note = saveStateFor(FILE.path).note;
+      unmount();
+      return note;
+    };
+    const plain = await recover(false);
+    cleanup();
+    resetOfficeStoreForTests();
+    expect(await recover(true)).not.toBe(plain);
   });
 });
 
@@ -556,6 +565,16 @@ describe('the kept, hidden Office view', () => {
 });
 
 describe('Save a copy while the editor could still change', () => {
+  // The failed-save alert is already up, so only a CHANGE in it shows the copy has been answered.
+  async function clickSaveCopyAndAwaitAnswer() {
+    const button = await screen.findByRole('button', { name: 'Save a copy…' });
+    const before = screen.getByRole('alert').textContent;
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+      expect(screen.getByRole('alert').textContent).not.toBe(before);
+    });
+  }
   const COPY = '/home/you/Documents/plan (copy).docx';
   async function failedWith(opts: { againUnchanged?: boolean; writeFails?: boolean; handsOver?: (n: number) => boolean } = {}) {
     const saveCopy = vi.fn(async (_t: string, mode: string) => {
@@ -610,8 +629,7 @@ describe('Save a copy while the editor could still change', () => {
 
   it('does not switch when handing the editor\'s bytes to main failed before the copy (I3)', async () => {
     const { saveCopy } = await failedWith({ writeFails: true });
-    fireEvent.click(await screen.findByRole('button', { name: 'Save a copy…' }));
-    expect(await screen.findByRole('alert')).not.toHaveTextContent(/read-only disk/);
+    await clickSaveCopyAndAwaitAnswer();
     expect(saveCopy.mock.calls.map((c) => c[1])).not.toContain('save');
     expect(officeDocFor(COPY)).toBeNull();
     expect(officeDocFor(FILE.path)).not.toBeNull();
@@ -619,8 +637,7 @@ describe('Save a copy while the editor could still change', () => {
   // The copy is made only from bytes handed over for THIS request, never an older Editor.bin.
   it('does not copy or switch when the editor hands nothing over before the copy', async () => {
     const { saveCopy } = await failedWith({ handsOver: () => false });
-    fireEvent.click(await screen.findByRole('button', { name: 'Save a copy…' }));
-    expect(await screen.findByRole('alert')).not.toHaveTextContent(/read-only disk/);
+    await clickSaveCopyAndAwaitAnswer();
     expect(saveCopy.mock.calls.map((c) => c[1])).not.toContain('save');
     expect(officeDocFor(COPY)).toBeNull();
     expect(officeDocFor(FILE.path)).not.toBeNull();
@@ -724,7 +741,9 @@ describe('restoring a kept version of an open document', () => {
   it('restores nothing when the unsaved typing cannot be saved, and says why', async () => {
     const { office } = await editing({ invoke: vi.fn(async (_t: string, cmd: string) => { if (cmd === 'save_file') throw new Error("This file is on a read-only disk, so Office couldn't save it."); return 'ok'; }) });
     fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    // Inside the Versions window: the strip behind it has an alert of its own for the same failed save.
+    const versions = screen.getByText('When you opened it').closest<HTMLElement>('[role="dialog"]')!;
+    expect(await within(versions).findByRole('alert')).toBeInTheDocument();
     expect(office.restore).not.toHaveBeenCalled();
     expect(office.close).not.toHaveBeenCalled();
   });
@@ -806,7 +825,8 @@ describe('restoring a kept version of an open document', () => {
     expect(screen.getByText(/unsaved changes/i)).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Save a copy…' }));
     await waitFor(() => expect(saveCopy).toHaveBeenCalledWith('t1', 'save', 'VFlQSU5H'));
-    expect(await screen.findByText(/copy.*Documents/i)).toBeInTheDocument();
+    // The copy holds the newest typing, so it is not called an older one.
+    expect((await screen.findByText(/copy.*Documents/i)).textContent).not.toMatch(/older/i);
     // Nothing of the kept typing reached main as a save or as the session's Editor.bin.
     expect(invoke.mock.calls.filter((c) => c[1] === 'save_file' || c[1] === 'write_editor_bin').length).toBe(savesBefore);
   });

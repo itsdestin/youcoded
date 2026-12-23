@@ -355,7 +355,11 @@ describe('Friends panel — incognito', () => {
     h.state.onlineUsers = [{ id: 'github:1', name: 'Alice', handle: 'alice', status: 'idle' }];
     twoFriends();
     const u = render(<FriendsPanel social="incognito" incognito onRetry={vi.fn()} onToggleIncognito={h.toggleIncognito} />);
-    await u.findByText(/\b1\b.*\b2\b/);
+    const hidden = (await u.findByText(/\b1\b.*\b2\b/)).textContent;
+    u.unmount();
+    // Same friends, same count, not hidden: the line has to differ, or being hidden is not said.
+    const shown = render(<FriendsPanel social="online" onRetry={vi.fn()} onToggleIncognito={h.toggleIncognito} />);
+    expect((await shown.findByText(/\b1\b.*\b2\b/)).textContent).not.toBe(hidden);
   });
 
   it('not connected: each cause reads differently, and no online count is claimed', async () => {

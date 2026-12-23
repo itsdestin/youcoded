@@ -59,6 +59,7 @@ describe('a made picture inside the reply', () => {
   it('a failure notice replaces the tool card too', () => {
     const { container } = draw({ text: 'The service refused the request, nothing charged. You may suggest.\n[media kind=refused charged=none]', error: true });
     expect(container.textContent).toContain('The service refused this');
+    expect(container.textContent).toContain('Nothing was charged');
     expect(container.querySelector('[data-tool="make_picture"]')).toBeNull();
   });
   it('a call still running keeps its ordinary card', () => {

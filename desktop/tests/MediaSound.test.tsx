@@ -297,6 +297,7 @@ describe('failures say sound', () => {
   it('paid for but not saved', () => {
     draw([tool({ status: 'failed', response: undefined, error: `x\n${formatMediaLine({ kind: 'other', charged: 'yes', service: 'google' })}` })]);
     expect(screen.getByText(/The sound was made/)).toBeInTheDocument();
+    expect(screen.getByText(/paid for/)).toBeInTheDocument();
   });
   it('may have been charged keeps its Clear line', async () => {
     draw([tool({ status: 'failed', response: undefined, error: `Canceled after the request was sent.\n${formatMediaLine({ kind: 'stopped', charged: 'maybe', service: 'google', charge: CH })}` })]);

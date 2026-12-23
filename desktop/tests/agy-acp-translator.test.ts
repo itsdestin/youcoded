@@ -105,6 +105,7 @@ describe('AcpTranslator', () => {
       const card = failed(held);
       expect(card.errorCode).toBeUndefined();
       expect(card.text).toContain('Antigravity reported an error');
+      expect(card.text).not.toContain(held);
     }
     const other = failed('This account is not eligible for Antigravity.');
     expect(other.errorCode).toBeUndefined();
