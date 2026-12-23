@@ -330,7 +330,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const [reloadTick, setReloadTick] = useState(0);
   const beforePutBack = useCallback(async () => {
     putBackPageRef.current = pageId;
-    if (pageId !== null) await savePageNow(pageId);
+    if (pageId === null) return true;
+    await savePageNow(pageId);
+    return !unsavedPageData(pageId);
   }, [pageId]);
   const afterPutBack = useCallback((changed: boolean) => {
     putBackPageRef.current = null;
@@ -660,7 +662,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const pageNotes = usePageNotes(open && chatOpen && summary ? summary.id : null, summary);
   const [keepMessage, setKeepMessage] = useState<{ pageId: string; text: string } | null>(null);
   const [draftTick, setDraftTick] = useState(0);
-  const onKeepChanges = (text: string) => { if (!summary) return; setKeepMessage({ pageId: summary.id, text }); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
+  const onKeepChanges = (text: string) => { if (!summary) return; setKeepMessage({ pageId: summary.id, text }); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpenBy((by) => ({ ...by, [summary.id]: true })); };
   useEffect(() => {
     // Only into that page's own chat: the update can finish after another page is shown.
     if (!keepMessage || !chatSessionId || keepMessage.pageId !== pageId) return;
@@ -681,12 +683,13 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   useEffect(() => { if (chatOpen && assistantPageId && !isWorkbenchMode()) void openAssistantRef.current(); }, [chatOpen, assistantPageId]);
   // The chat was closed in the main window (its tab) or ended: let it go, so the next open finds the page's
   // chats again. WHY "seen, then gone": a new chat reaches this list a moment after it starts.
-  const seenChat = useRef<string | null>(null);
+  // Every chat seen, not only the last: one page's chat can be closed while another page is on screen.
+  const seenChats = useRef(new Set<string>());
   useEffect(() => {
     const id = assistant.sessionId;
     if (!id || !sessions) return;
-    if (sessions.some((s) => s.id === id)) { seenChat.current = id; return; }
-    if (seenChat.current === id) { seenChat.current = null; forgetAssistant(id); setChatOpen(false); }
+    if (sessions.some((s) => s.id === id)) { seenChats.current.add(id); return; }
+    if (seenChats.current.delete(id)) { forgetAssistant(id); setChatOpen(false); }
   }, [sessions, assistant.sessionId, forgetAssistant, setChatOpen]);
   // Closing a page stops its approved program.
   const runsPrograms = open && load.state === 'ready' && !awaitingApproval && !!loadedPage?.connections?.some((c) => c.kind === 'program' && c.approved);
