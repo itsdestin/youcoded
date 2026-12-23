@@ -2,7 +2,7 @@
 export type Edge = 'start' | 'end';
 export interface EdgeSpot { x: number; top: number; bottom: number }
 
-export const SURFACES = '.chat-scroll, [data-conversation-id], [data-artifact-viewer]';
+const SURFACES = '.chat-scroll, [data-conversation-id], [data-artifact-viewer]';
 
 export function surfaceOf(node: Node | null): HTMLElement | null {
   const el = node instanceof Element ? node : node?.parentElement;

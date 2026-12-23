@@ -209,7 +209,7 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
     const onMouseUp = (e: MouseEvent) => {
       if (e.button !== 0 || !downInside) return;
       downInside = false;
-      // A finger's selection gets its menu from the app-wide one (use-touch-selection-menu.ts).
+      // A finger's selection gets its menu from the app-wide one (use-touch-selection.ts).
       if (lastPressWasTouch()) return;
       // A tick later: the selection (a double-click's word-select) may not be final at mouseup.
       queueMicrotask(openForSelection);

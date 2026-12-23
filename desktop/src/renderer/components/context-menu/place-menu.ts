@@ -10,7 +10,7 @@ export function visibleArea(): VisibleArea {
     : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
 }
 
-export interface Box { left: number; top: number; right: number; bottom: number }
+interface Box { left: number; top: number; right: number; bottom: number }
 /** What a menu for a finger's selection must stay off: each drag marker always, the words when it can. */
 export interface KeepClear { words: Box; markers: Box[] }
 
