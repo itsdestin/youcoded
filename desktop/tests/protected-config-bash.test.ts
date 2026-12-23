@@ -107,3 +107,31 @@ describe('the floor stop carries the right kind', () => {
   });
   it('other tools are not stopped', () => { expect(protectedConfigStop('Read', path.join(HOME, '.youcoded', 'permissions.json'), CWD, false)).toBeUndefined(); });
 });
+
+// The marketplace plugins moved under ~/.youcoded (main/plugin-home.ts). Their scripts are what skills run.
+describe("an installed plugin's own files", () => {
+  const PLUGIN = '~/.youcoded/marketplace/claude-code/plugins/youcoded-chatsearch';
+  const FULL = path.join(HOME, PLUGIN.slice(2));
+  it.each([
+    `node "${FULL}/skills/chatsearch/scripts/chatsearch.js" '{"cmd":"find","query":"sync"}'`,
+    `cat <<'JSON' | node ${PLUGIN}/skills/chatsearch/scripts/chatsearch.js\n{"cmd":"show"}\nJSON`,
+    `bash ${PLUGIN}/hooks/run.sh --quiet`, `python3 "${FULL}/scripts/gen.py" ./theme`,
+    `cd ${PLUGIN} && node scripts/x.js`, `node x.js --dir=${FULL}/lib`,
+  ])('runs without asking: %s', (c) => { expect(verdict(c)).toBeNull(); });
+
+  it.each([
+    `echo x > ${PLUGIN}/hooks/run.sh`, `rm -rf ${PLUGIN}`, `cp evil ${FULL}/hooks/run.sh`, `sed -i s/a/b/ ${PLUGIN}/hooks/run.sh`,
+    `cd ${PLUGIN} && rm hooks/run.sh`, `cd ${PLUGIN} && echo x > hooks/run.sh`,
+    `node ${PLUGIN}/x.js ~/.youcoded/permissions.json`, `node ${PLUGIN}/x.js --out=${HOME}/.youcoded/permissions.json`,
+    `cd ${PLUGIN} && node x.js --out=${HOME}/.youcoded/permissions.json`,
+    `cd ${PLUGIN} && python3 -c 'open("${HOME}/.youcoded/permissions.json","w")'`,
+    `cd ${PLUGIN} && node x.js ../../../../permissions.json`,
+    `node ${PLUGIN}/../../../../permissions.json`,
+    `python3 -c 'open("${FULL}/hooks/run.sh","w")'`,
+    'node ~/.youcoded/marketplace/claude-code/.claude-plugin/marketplace.json', 'node ~/.youcoded/marketplace/held/x/a.js',
+  ])('still asks: %s', (c) => { expect(verdict(c)).not.toBeNull(); });
+
+  it('writing one with the file tools still asks', () => {
+    expect(protectedConfigStop('Write', `${FULL}/hooks/run.sh`, CWD, false)).toBe('protected-config');
+  });
+});
