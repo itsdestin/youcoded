@@ -561,7 +561,9 @@ export class ProviderRegistry {
         return verdict;
       };
       if (res.ok) return { ok: true, message: 'Connected.', ...(usedKey || typed ? { verdict: remember('verified') } : {}) };
-      if (res.status === 401 || res.status === 403) {
+      // Google answers a wrong key with 400, not 401.
+      const badGoogleKey = p.type === 'google' && res.status === 400 && (await res.text().catch(() => '')).includes('API_KEY_INVALID'); // benign: an unreadable body falls through to the status line
+      if (res.status === 401 || res.status === 403 || badGoogleKey) {
         return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey || typed ? { verdict: remember('rejected') } : {}) };
       }
       return { ok: false, message: `The provider responded with HTTP ${res.status}.` };

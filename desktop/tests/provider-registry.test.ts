@@ -844,6 +844,18 @@ describe('saved key checks for direct keys and custom endpoints', () => {
     await reg.setKey(id, 'sk-good');
     expect((await reg.list()).find((p) => p.id === id)!.health).toBeUndefined();
   });
+  it('Google answers a wrong key with HTTP 400, which reads as a refused key', async () => {
+    const id = await reg.upsert({ type: 'google', label: 'Google', enabled: true });
+    const body = { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT',
+      details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'API_KEY_INVALID', domain: 'googleapis.com' }] } };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status: 400 })));
+    expect(await reg.testConnection(id, 'typo')).toEqual({ ok: false, verdict: 'rejected', message: 'The API key was rejected — check it and try again.' });
+  });
+  it('another HTTP 400 is not blamed on the key', async () => {
+    const id = await reg.upsert({ type: 'google', label: 'Google', enabled: true });
+    answer(400);
+    expect(await reg.testConnection(id, 'k')).toEqual({ ok: false, message: 'The provider responded with HTTP 400.' });
+  });
   it('a server error is not a verdict about the key', async () => {
     const id = await reg.upsert({ type: 'google', label: 'Google', enabled: true });
     await reg.setKey(id, 'k');
