@@ -110,6 +110,7 @@ import { WelcomeAppIcon, ThemeMascot } from './components/Icons';
 import CommandDrawer from './components/CommandDrawer';
 import { TerminalScrollButtons } from './components/TerminalToolbar';
 import { InitializingCover } from './components/InitializingCover';
+import AttentionBanner from './components/AttentionBanner';
 import { composerDisabled, usePendingPromptActive, startedIds, announcedAsStarted } from './state/startup-dialog-store';
 import MovedGate from './components/MovedGate';
 import { readBuddyStyle } from './components/BuddyStyleRow';
@@ -1437,6 +1438,12 @@ function AppInner() {
     // WHY: drop the gone session's file-pane entries too (they were never freed).
     dispatchArtifact({ type: 'SESSION_REMOVED', sessionId: id });
   }, [dispatch, dispatchArtifact, registry]);
+  // WHY destroy() on a chat the computer already dropped: it is how main hears the PERSON closed it, so Welcome back
+  // stops offering it.
+  const closeEnded = useCallback((id: string) => {
+    void window.claude.session.destroy(id)?.catch(() => {}); // benign: the chat leaves this screen either way
+    removeSessionLocally(id);
+  }, [removeSessionLocally]);
   // A conversation that ended while this screen was away: shown the way an ended one is (its pill goes away), never as "may be behind".
   useEffect(() => { goneRef.current = removeSessionLocally; }, [removeSessionLocally]);
   // A phone's instant Close and mode chip; the computer's own window acts directly.
@@ -1473,8 +1480,9 @@ function AppInner() {
       return false; // no claim or handoff while the model picker is open
     }
     const epoch = sessionEpochRef.current;
-    // An ended chat of this conversation is replaced by its reopening, wherever that was asked from.
-    for (const [id, was] of registry.get().ended) if (was?.claudeSessionId === claudeSessionId) removeSessionLocally(id);
+    // An ended chat of this conversation is replaced by its reopening, wherever that was asked from — only once that has
+    // taken: a declined takeover or a failed reopen leaves it, with its messages and the reason it ended.
+    const dropEnded = () => { for (const [id, was] of registry.get().ended) if (was?.claudeSessionId === claudeSessionId) removeSessionLocally(id); };
     // askedAt: a sign-in carries this on, and was pressed there. Only that sign-in hands it over, so any other click is a click of its own.
     const askedFrom = askedAt ?? placeNow(openSessionIdRef.current);
     reopeningRef.current.set(claudeSessionId, askedFrom);
@@ -1508,6 +1516,7 @@ function AppInner() {
         }, projectSlug, savedName, launchInNewWindow);
         const tab = attempt.active as PendingTab | null;
         if (tab) {
+          dropEnded();
           // WHY into the box, unsent: this tab gets a new id once the other device lets go and only its draft moves across. Taking a
           // chat over is deliberate, so the person sends. Order as written: the unsent draft, then the held message.
           const waiting = releaseFirstMessage(claudeSessionId);
@@ -1545,6 +1554,7 @@ function AppInner() {
       if (info && takeScreen) screenMoved(info.id);
       if (info) adoptPastRef.current(info, claudeSessionId);
       if (info) adoptCreatedSession(info, recovering, takeScreen);
+      if (info) dropEnded();
       // A message sent from a past chat's tab on the phone goes out through this chat's box once it is ready (state/past-chat-reader.ts).
       if (info) claimFirstMessage(claudeSessionId, info.id);
       // "Try again" on the notice can open a built-in chat while its model picker is still up; the picker has nothing left to ask.
@@ -1660,7 +1670,8 @@ function AppInner() {
   handleResumeRef.current = handleResumeSession;
   const resumeEnded = useCallback((id: string) => {
     const was = registry.get().ended.get(id);
-    if (was) void handleResumeRef.current?.(was.claudeSessionId, was.projectSlug, was.projectPath);
+    // The button stays while the reopening is under way, so a second press must not start a second one.
+    if (was && !reopeningRef.current.has(was.claudeSessionId)) void handleResumeRef.current?.(was.claudeSessionId, was.projectSlug, was.projectPath);
   }, [registry]);
 
   // Deep cards ask for a resume by event. WHY here: it closes over handleResumeSession, declared just above (temporal dead
@@ -1976,7 +1987,7 @@ function AppInner() {
     // synchronously; session:destroy and the ordinary close prompt are wrong here.
     if (pendingRef.current?.close(id)) { removeSessionLocally(id); return; }
     // An ended chat has no process left to close, and nothing to ask about.
-    if (registry.get().ended.has(id)) { removeSessionLocally(id); return; }
+    if (registry.get().ended.has(id)) { closeEnded(id); return; }
     // "Don't show again" closes without flags. session:destroy is keyed by id, so it also works for another window's chat.
     if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1') {
       lastClosedRef.current = { id, name };
@@ -1985,7 +1996,7 @@ function AppInner() {
       setClosePromptName(name);
       setClosePromptFor(id);
     }
-  }, [removeSessionLocally, closeNow]);
+  }, [removeSessionLocally, closeEnded, closeNow]);
   const handleReorderSessions = useCallback((fromIndex: number, toIndex: number) => {
     registry.dispatch({ type: 'reorder', from: fromIndex, to: toIndex });
   }, [registry]);
@@ -2146,7 +2157,7 @@ function AppInner() {
                       gamePane={s.id === sessionId ? activeSidePane : null}
                       {...chatViewProps}
                       onResumeEnded={endedSessions.get(s.id) ? resumeEnded : undefined}
-                      onCloseEnded={endedSessions.has(s.id) ? removeSessionLocally : undefined}
+                      onCloseEnded={endedSessions.has(s.id) ? closeEnded : undefined}
                       filling={remoteWatch.isFilling(s.id)}
                       modelLoadingDemo={s.id === sessionId /* the workbench's ?modelLoading= demo applies to the visible chat only */}
                     />
@@ -2193,6 +2204,13 @@ function AppInner() {
                   {/* select-none: a status line, not content (ast-grep chrome-root-select-none-app). */}
                   <p className="text-sm text-fg-dim font-medium select-none">Initializing session...</p>
                 </InitializingCover>
+              )}
+              {/* Terminal view draws no chat, so an ended session's Resume and Close are offered here too. */}
+              {currentViewMode === 'terminal' && sessionId && endedSessions.has(sessionId) && (
+                <div className="absolute inset-x-0 bottom-3 z-10 flex justify-center px-3">
+                  <AttentionBanner state="session-died" onResume={endedSessions.get(sessionId) ? () => resumeEnded(sessionId) : undefined}
+                    onClose={() => closeEnded(sessionId)} />
+                </div>
               )}
               {backToChatHint && currentViewMode === 'terminal' && (
                 <ViewToggleHint onDismiss={() => setBackToChatHint(false)} />
@@ -2248,7 +2266,7 @@ function AppInner() {
                 {/* A shell chat draws none of the bottom chrome (message box, Stop, model chip and picker). The wrapper stays mounted because
                     useChromeMeasurements measures it. */}
                 {!isShellSession && (<>
-                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate || (!!sessionId && endedSessions.has(sessionId)), started: sessionInitialized, terminalTouch: isTerminalTouch })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
+                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate || (!!sessionId && endedSessions.has(sessionId)), started: sessionInitialized, terminalTouch: isTerminalTouch })} disabledPlaceholder={sessionId && endedSessions.has(sessionId) ? 'This session has ended.' : undefined} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
                   // Name the blocker so "Send anyway" is an informed choice: it presses Esc into Claude Code first,
                   // which on a live permission or plan menu DECLINES it.
                   if (sessionId) showBlockedSend(sessionId, block, retry);

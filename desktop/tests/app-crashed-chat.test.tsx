@@ -20,6 +20,8 @@ beforeAll(async () => { await import('../src/renderer/App'); }, 120_000);
 
 let app: BusyApp;
 let created: any[];
+let destroyed: string[];
+let createFails = false;
 beforeEach(() => { vi.useFakeTimers({ toFake: [...FAKE_TIMERS] }); });
 afterEach(() => {
   try { expect(app?.crashes() ?? []).toEqual([]); }
@@ -28,12 +30,18 @@ afterEach(() => {
 
 async function mount(): Promise<void> {
   created = [];
+  destroyed = [];
+  createFails = false;
   app = await mountBusyApp({
     sessions: 2,
     beforeMount: (claude) => {
       const { session } = claude;
       claude.session = new Proxy({}, {
-        get: (_t, k: string) => (k === 'create' ? (opts: any) => { created.push(opts); return session.create(opts); } : session[k]),
+        get: (_t, k: string) => {
+          if (k === 'create') return (opts: any) => { created.push(opts); return createFails ? Promise.reject(new Error('nope')) : session.create(opts); };
+          if (k === 'destroy') return (id: string) => { destroyed.push(id); return session.destroy(id); };
+          return session[k];
+        },
       });
     },
   });
@@ -59,10 +67,21 @@ describe('a Claude Code chat that ends badly', () => {
     expect(pill('busy-1')).not.toBeNull();
     expect(says('Session ended unexpectedly.')).toBe(true);
     expect(composer().disabled).toBe(true);
+    expect(composer().placeholder).toBe('This session has ended.');
     expect(buttons('Resume')).toHaveLength(1);
     await press(buttons('Close')[0]);
     expect(pill('busy-1')).toBeNull();
     expect(says('Session ended unexpectedly.')).toBe(false);
+    expect(destroyed).toEqual(['busy-1']); // main forgets it for Welcome back
+  });
+
+  it('a reopening that fails leaves the ended chat where it was', async () => {
+    await mount();
+    await app.emit('sessionDestroyed', 'busy-1', 1, null, RESUME);
+    createFails = true;
+    await press(buttons('Resume')[0]);
+    expect(pill('busy-1')).not.toBeNull();
+    expect(says('Session ended unexpectedly.')).toBe(true);
   });
 
   it('Resume reopens the same conversation in place of the ended chat', async () => {

@@ -1395,6 +1395,13 @@ describe('Welcome back tracking hooks', () => {
     manager.destroySession.mockReturnValueOnce(false);
     expect(await destroy('desktop-p2')).toBe(false);
     expect(store.untrack).not.toHaveBeenCalled();
+
+    // A crashed chat is already gone from the manager when its Close arrives, and the person closing it still counts.
+    for (const [, exit] of manager.on.mock.calls.filter((c: any) => c[0] === 'session-exit')) exit('desktop-p3', 1, 'claude', '/tmp');
+    expect(store.untrack).not.toHaveBeenCalled(); // the crash by itself keeps it
+    manager.destroySession.mockReturnValueOnce(false);
+    await destroy('desktop-p3');
+    expect(store.untrack).toHaveBeenCalledWith('desktop-p3');
   });
 
   it('the first user-message transcript event tracks a brand-new session, once', async () => {

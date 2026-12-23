@@ -605,6 +605,9 @@ export function registerIpcHandlers(
     return started ? result : { ...result, reused: true as const };
   };
 
+  // Chats whose process crashed or never started. They stay on screen, and stay in Welcome back until closed there.
+  const endedBadly = new Set<string>();
+
   // The teardown behind session:destroy (table entry, main/ipc/session.ts): the computer's windows AND a
   // phone run this one body, so a phone's close also releases the hold and forgets it for Welcome back.
   const destroySession = async (sessionId: string): Promise<boolean> => {
@@ -643,6 +646,8 @@ export function registerIpcHandlers(
       // Only this path means "the person closed it": exit and quit also destroy, and must keep it for Welcome back.
       untrackWelcomeBack(sessionId);
     }
+    // Close on a crashed chat lands here after the manager has already dropped it: still the person closing it.
+    if (endedBadly.delete(sessionId)) untrackWelcomeBack(sessionId);
     return result;
   };
 
@@ -707,6 +712,7 @@ export function registerIpcHandlers(
   // Forward session exit events — exitCode is piped through to the renderer
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
   sessionManager.on('session-exit', (sessionId: string, exitCode: number, provider?: string, cwd?: string) => {
+    if (exitCode !== 0) endedBadly.add(sessionId);
     void claudeQueues?.forget(sessionId).catch(error => log('WARN','ClaudeQueue','Queue close failed',{error:String(error)}));
     // A crashed Claude Code chat stays on screen: its Resume needs which conversation it was (read before the map is cleared below).
     const claudeId = exitCode !== 0 && provider === 'claude' ? sessionIdMap.get(sessionId) : undefined;
