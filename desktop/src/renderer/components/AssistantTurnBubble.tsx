@@ -418,7 +418,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
       {shown.map(({ bubble, sentFiles, media }, i) => {
         // A reply Claude Code wrote when sign-in expired becomes the sign-in card, chosen by CC's label, never its words.
         if (bubble.text?.apiError === 'authentication_failed' && bubble.toolGroupIds.length === 0) {
-          return <ClaudeSignInNotice key={bubble.key} latest={!!latest} />;
+          return <ClaudeSignInNotice key={bubble.key} latest={!!latest} words={bubble.text.content} />;
         }
         // A notifications-only group draws nothing, so it must not change spacing.
         const hasTools = bubble.toolGroupIds.some((g) => toolGroups.get(g)?.toolIds.some((id) => !isNotifyUserToolName(toolCalls.get(id)?.toolName ?? '')) ?? true);

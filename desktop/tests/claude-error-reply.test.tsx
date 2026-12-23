@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 // Claude Code's own error replies get the error card and a way on; the usage-limit ones stay replies.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 const send = vi.fn();
@@ -28,6 +28,30 @@ const draw = (t: AssistantTurn, latest: boolean) => render(
 
 beforeEach(() => { (window as any).claude = { capabilities: {}, session: {} }; });
 afterEach(() => { cleanup(); send.mockClear(); report.mockClear(); });
+
+describe('a refused sign-in', () => {
+  const withStatus = async (status: object) => {
+    (window as any).claude = { capabilities: { openExternal: true }, claudeCode: { status: vi.fn(async () => status) }, session: {} };
+    const view = draw(turn('authentication_failed', 'Invalid API key · Fix external API key'), true);
+    await act(async () => {});
+    return view;
+  };
+
+  it('with an API key set, says the key was not accepted and never claims success', async () => {
+    const view = await withStatus({ state: 'signed-in', apiKey: true });
+    expect(view.getByText("Claude didn't accept the API key set on this computer.")).toBeInTheDocument();
+    expect(view.container.textContent).not.toContain('Sign in successful');
+    expect(view.queryByRole('button', { name: 'Sign in' })).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: /Details/ }));
+    expect(view.getByText('Invalid API key · Fix external API key')).toBeInTheDocument();
+  });
+
+  it('when signed out, asks to sign in without saying anything expired', async () => {
+    const view = await withStatus({ state: 'signed-out' });
+    expect(view.getByText('Sign in to Claude to use this chat.')).toBeInTheDocument();
+    expect(view.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+  });
+});
 
 describe('a Claude Code error reply', () => {
   it('keeps Claude Code\'s words on the card, sends "continue" on Try again, and reports them', () => {

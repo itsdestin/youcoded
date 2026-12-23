@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import BrailleSpinner from './BrailleSpinner';
 import { Button } from './ui';
 import { ChatNoticeBubble } from './ChatNoticeBubble';
+import { BugReportPopup } from './development/BugReportPopup';
 import { useClaudeStatus } from './model/availability';
 import { getCapabilities } from '../platform';
 import { cancelSignIn, resetSignIn, startSignIn, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
@@ -68,19 +69,18 @@ export function useSignInCard(provider: SignInProvider, opts: {
  * Only the conversation's LATEST reply is live: an expiry further up the history
  * was fixed long ago, so it shows one quiet line and no buttons.
  */
-export function ClaudeSignInNotice({ latest }: { latest: boolean }) {
+export function ClaudeSignInNotice({ latest, words }: { latest: boolean; words?: string }) {
   // The card has no job once a message follows.
   if (!latest) return null;
-  // A phone or browser cannot sign Claude Code in.
-  if (!getCapabilities().openExternal) {
-    return <ChatNoticeBubble tone="danger" line={`Your Claude sign-in has expired. ${HOST_LINE}`} />;
-  }
-  return <LiveClaudeSignInNotice />;
+  return <LiveClaudeSignInNotice words={words} />;
 }
 
-function LiveClaudeSignInNotice() {
+function LiveClaudeSignInNotice({ words }: { words?: string }) {
   const { status, refresh } = useClaudeStatus();
   const phase = useSignInPhase('claude').phase;
+  const [reporting, setReporting] = useState(false);
+  // A phone or browser cannot sign Claude Code in.
+  const canSignIn = getCapabilities().openExternal;
   // Re-check for the gear's dot. A fresh expiry forgets an earlier "signed in",
   // only while status still reads expired (a remount after success keeps it).
   useEffect(() => {
@@ -93,12 +93,25 @@ function LiveClaudeSignInNotice() {
   }, []);
   // Re-read so Settings and the model menu agree.
   useEffect(() => { if (phase === 'signed-in') refresh(); }, [phase, refresh]);
-  // Signed in elsewhere since: say so.
-  const alreadyBack = status?.state === 'signed-in' && status.expired !== true;
+  // Signed in elsewhere since: say so. Never for an API key, which reads signed in while Claude refuses it.
+  const alreadyBack = status?.state === 'signed-in' && !status.apiKey && status.expired !== true;
+  const signedOut = status?.state === 'signed-out';
   const card = useSignInCard('claude', {
-    expiredLine: 'Your Claude sign-in has expired.',
+    expiredLine: signedOut ? 'Sign in to Claude to use this chat.' : 'Your Claude sign-in has expired.',
     alreadyBack,
   });
+  if (status?.state === 'signed-in' && status.apiKey) {
+    return (
+      <>
+        <ChatNoticeBubble tone="danger" line="Claude didn't accept the API key set on this computer." details={words}
+          buttons={<Button size="sm" onClick={() => setReporting(true)}>Report bug</Button>} />
+        <BugReportPopup open={reporting} onClose={() => setReporting(false)} context={{ surface: 'Chat', error: words }} />
+      </>
+    );
+  }
+  if (!canSignIn) {
+    return <ChatNoticeBubble tone="danger" line={signedOut ? 'Sign in to Claude from your host computer to use this chat.' : `Your Claude sign-in has expired. ${HOST_LINE}`} />;
+  }
   return <ChatNoticeBubble tone={card.tone} line={card.line} buttons={card.buttons} details={card.details} />;
 }
 
