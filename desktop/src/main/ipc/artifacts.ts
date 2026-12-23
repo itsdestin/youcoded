@@ -74,7 +74,7 @@ const watchedSenders = new Set<number>();
 
 /** A file attached to a message on another device (or since swept from this one's temp folder) is named in the chat by its old path; the copy the Mesh holds is offered beside the
  *  ordinary answer. A phone or browser reads the copy like any file (private names are still refused at the read). `chats`: only that chat's own copies. */
-async function withAttachedCopy<T extends object>(ctx: MainChannelCtx, root: unknown, filePath: string, asked: { at?: unknown; sessionId?: unknown }, answer: T): Promise<T | (T & { copy: string; use: boolean })> {
+async function withAttachedCopy<T extends object>(ctx: MainChannelCtx, root: unknown, filePath: string, asked: { at?: unknown; sessionId?: unknown }, answer: T): Promise<T | (T & { copy?: string; use?: boolean; arriving?: boolean })> {
   if (typeof filePath !== 'string') return answer;
   // no folder = the asker wants only the copy (a watched or saved chat): the path itself is not looked at
   const found = await activeMeshUi()?.attachmentCopy(filePath, { at: typeof asked.at === 'number' ? asked.at : undefined, chats: chatsOf(ctx, asked.sessionId), lookAtPath: !!root });

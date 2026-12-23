@@ -1017,7 +1017,7 @@ settings.set#2 | settings:set {"field":{"sessionId":"s","id":"i","toEnd":true,"r
 settings.takeRepairNotice | settings:repair-notice "<undefined>" wait 30000 | = | = | null
 shell.openChangelog |  | reject window.open is not a function | reject window.open is not a function | reject window.open is not a function
 shell.openExternal |  | reject window.open is not a function | reject window.open is not a function | reject window.open is not a function
-shell.openPath |  | "this screen can’t open it in another app" | "this screen can’t open it in another app" | "this screen can’t open it in another app"
+shell.openPath |  | "" | "" | ""
 shell.pictureAction |  | {"ok":false,"reason":"not-on-this-device"} | {"ok":false,"reason":"not-on-this-device"} | {"ok":false,"reason":"not-on-this-device"}
 shell.showItemInFolder |  | "<undefined>" | "<undefined>" | "<undefined>"
 skills.getChips | skills:get-chips "<undefined>" wait 30000 | = | = | reject unsupported

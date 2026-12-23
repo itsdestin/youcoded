@@ -14,7 +14,7 @@ import { isWatchedChat } from '../state/watch-state';
 import { getCapabilities } from '../platform';
 import { originalFileName } from '../../shared/upload-name';
 import { plainMessage } from '../utils/ipc-error';
-import { showAttachedFile } from '../state/attached-file-store';
+import { attachedFile, showAttachedFile, type AttachedFile } from '../state/attached-file-store';
 import { whenEditsSaved } from '../components/artifact-views/dirty-editor-guard';
 
 export interface OpenFilepathCtx {
@@ -32,6 +32,7 @@ export interface OpenFilepathOptions {
 
 // Stale-tap guard: a slow lookup must not replace a file tapped later. Each TAP takes a
 // per-session number. Auto-opens take none and yield to taps, never the reverse.
+const BUSY_AFTER_MS = 300;
 const latestTapBySession = new Map<string, number>();
 const tapInFlightBySession = new Map<string, number>();
 let tapSerial = 0;
@@ -115,14 +116,22 @@ async function openCopy(copy: string, failed: (message: string) => void, name: s
   if (err) failed(`Couldn’t open ${name}: ${err}`);
 }
 /** Open the copy of an attached file, if this computer holds one that should be opened. WHY an empty folder for a watched or saved chat: nothing at `path` itself, which may be
- *  another device's, is then looked at. `at`: the message whose chip was tapped. */
-async function openAttachedCopy(path: string, o: { sessionId: string; root?: string; at?: number; failed: (message: string) => void; name: string }): Promise<boolean> {
+ *  another device's, is then looked at. `at`: the message whose chip was tapped. A copy still on its way is waited for, with `busy` shown once the wait is felt. */
+async function openAttachedCopy(path: string, o: { sessionId: string; root?: string; at?: number; failed: (message: string) => void; name: string; busy: () => void; wanted: () => boolean }): Promise<'opened' | 'none' | 'superseded'> {
   const resolvePath = (window.claude as any)?.artifacts?.resolvePath;
-  if (typeof resolvePath !== 'function') return false;
-  const res = await Promise.resolve(resolvePath(o.root ?? '', path, o.sessionId, o.at)).catch(() => null /* benign: no copy to offer: the screen says what it always says */);
-  if (typeof res?.copy !== 'string' || res.use !== true) return false;
-  await openCopy(res.copy, o.failed, o.name);
-  return true;
+  if (typeof resolvePath !== 'function') return 'none';
+  const slow = setTimeout(() => { if (o.wanted()) o.busy(); }, BUSY_AFTER_MS);
+  try {
+    let res: any;
+    do {
+      res = await Promise.resolve(resolvePath(o.root ?? '', path, o.sessionId, o.at)).catch(() => null /* benign: no copy to offer: the screen says what it always says */);
+      if (!o.wanted()) return 'superseded';
+      if (res?.arriving === true) o.busy();
+    } while (res?.arriving === true);
+    if (typeof res?.copy !== 'string' || res.use !== true) return 'none';
+    await openCopy(res.copy, o.failed, o.name);
+    return 'opened';
+  } finally { clearTimeout(slow); }
 }
 
 export async function openFilepath(
@@ -137,13 +146,34 @@ export async function openFilepath(
   // A click still opens the files panel, which says plainly that this lives on the other device (SessionDrawer.tsx); an auto-open nobody clicked does nothing.
   const name = originalFileName(path.replace(/[\\/]+$/, '')) || path;
   const watched = isWatchedChat(sessionId);
-  // A failure to open a copy is said in the files panel, like any other.
-  const copyFailed = (message: string) => { ctx.dispatch({ type: 'DRAWER_OPENED', sessionId }); ctx.dispatch({ type: 'PILL_RESOLVE_FAILED', sessionId, message }); };
   const cwdNow = ctx.state.sessionCwd?.[sessionId];
   // The exception to the rule above: a file attached to a message, whose copy this computer holds. Asked first for a message's own chip (the panel's list would open the file
   // as it is now), and for a watched or saved chat, which has nothing else to open.
-  if (drawerOpensImmediately && (watched || !cwdNow || options?.at !== undefined)
-    && (await openAttachedCopy(path, { sessionId, root: watched ? '' : cwdNow, at: options?.at, failed: copyFailed, name }))) return;
+  if (drawerOpensImmediately && (watched || !cwdNow || options?.at !== undefined)) {
+    // a saved chat being read has no files panel: its wait and its failure are said in the file popup
+    const saved = sessionId.startsWith('preview:');
+    const mine = ++tapSerial; latestTapBySession.set(sessionId, mine);
+    let waiting = false;
+    const popup: AttachedFile = { name };
+    const failed = (message: string) => {
+      if (saved) { showAttachedFile({ name, error: message, retry: () => void openFilepath(ctx, sessionId, path, options) }); return; }
+      ctx.dispatch({ type: 'DRAWER_OPENED', sessionId }); ctx.dispatch({ type: 'PILL_RESOLVE_FAILED', sessionId, message });
+    };
+    const busy = () => {
+      if (waiting) return;
+      waiting = true;
+      if (saved) { showAttachedFile(popup); return; }
+      ctx.dispatch({ type: 'DRAWER_OPENED', sessionId }); ctx.dispatch({ type: 'PILL_ERROR_CLEARED', sessionId }); ctx.dispatch({ type: 'PILL_RESOLVE_STARTED', sessionId, name });
+    };
+    // closing the popup, or tapping another file, gives this one up
+    const wanted = () => latestTapBySession.get(sessionId) === mine && (!saved || !waiting || attachedFile() === popup);
+    const did = await openAttachedCopy(path, { sessionId, root: watched ? '' : cwdNow, at: options?.at, failed, name, busy, wanted });
+    if (did === 'superseded') return;
+    if (waiting && !saved) ctx.dispatch({ type: 'PILL_ERROR_CLEARED', sessionId });
+    // the popup either shows the file now, or has nothing more to say
+    if (did === 'opened') { if (attachedFile() === popup) showAttachedFile(null); return; }
+    if (saved) { failed(`Couldn’t open ${name}.`); return; }
+  }
   if (watched) { if (drawerOpensImmediately) ctx.dispatch({ type: 'DRAWER_OPENED', sessionId }); return; }
 
   let token: number;

@@ -1706,9 +1706,11 @@ export class MeshService {
   }
   /** A message with attached files went into a chat of this device: keep copies for the other devices. */
   /** The copy held here of a file attached under `recorded`, when the path itself should not be opened: nothing is there, or (for a message's own chip, `at`) it has changed since. */
-  async attachmentCopy(recorded: string, o: { at?: number; chats?: string[]; lookAtPath?: boolean } = {}): Promise<{ copy: string; use: boolean } | null> {
+  async attachmentCopy(recorded: string, o: { at?: number; chats?: string[]; lookAtPath?: boolean } = {}): Promise<{ copy?: string; use?: boolean; arriving?: boolean } | null> {
     const { at } = o;
-    const copy = await this.#side?.attachment(recorded, { at, chats: o.chats }); if (!copy) return null;
+    // the wait is cut short of a phone's time limit for one answer; the screen asks again
+    const copy = await this.#side?.attachment(recorded, { at, chats: o.chats, waitMs: 10_000 }); if (!copy) return null;
+    if (copy === 'arriving') return { arriving: true };
     if (o.lookAtPath === false) return { copy, use: true };
     const there = await fs.promises.stat(recorded).then(() => true, () => false /* benign: not here: that is the point */);
     return { copy, use: !there || (at !== undefined && !(await holdsSame(recorded, copy))) };

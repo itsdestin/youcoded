@@ -44,6 +44,25 @@ describe('a file attached on another device', () => {
     expect(t.openPath).not.toHaveBeenCalled();
     showAttachedFile(null);
   });
+  it('a copy still on its way is waited for with the busy look, then opened', async () => {
+    const t = setup(copy, '/proj');
+    (window.claude as any).artifacts.resolvePath.mockResolvedValueOnce({ arriving: true });
+    await openFilepath(t.ctx, 's1', '/tmp/other/shot.png', { at: 1 });
+    expect(t.openPath).toHaveBeenCalledWith('/mesh/copy/shot.png');
+    expect(t.types()).toEqual(['DRAWER_OPENED', 'PILL_ERROR_CLEARED', 'PILL_RESOLVE_STARTED', 'PILL_ERROR_CLEARED']);
+  });
+  it('a saved chat says its wait and its failure in the file popup, having no files panel', async () => {
+    const t = setup({ ok: false, error: 'not-found' }, undefined, REMOTE_SCREEN_CAPABILITIES);
+    const resolvePath = (window.claude as any).artifacts.resolvePath;
+    let shownWhileWaiting: unknown;
+    resolvePath.mockResolvedValueOnce({ arriving: true }).mockImplementationOnce(async () => { shownWhileWaiting = attachedFile(); return copy; });
+    await openFilepath(t.ctx, 'preview:abc', '/tmp/other/shot.png', { at: 1 });
+    expect(shownWhileWaiting).toEqual({ name: 'shot.png' });
+    expect(attachedFile()).toEqual({ name: 'shot.png', path: '/mesh/copy/shot.png' });
+    await openFilepath(t.ctx, 'preview:abc', '/tmp/other/shot.png', { at: 1 });
+    expect(attachedFile()).toMatchObject({ name: 'shot.png', error: 'Couldn’t open shot.png.' });
+    showAttachedFile(null);
+  });
   it('with no copy, a watched chat says what it said before', async () => {
     watched.ids = new Set(['s1']);
     const t = setup({ ok: false, error: 'bad-request' });

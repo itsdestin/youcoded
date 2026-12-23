@@ -112,6 +112,14 @@ describe('what is kept and what may be named', () => {
     fs.truncateSync(doc, 25 * 1024 * 1024); await A.attach(CC_CHAT, [doc]);
     expect(await A.attachment(doc, { chats: [CC_CHAT] })).toBeNull();
   }, 120_000);
+  it('a tap while the saved chat\'s files are on their way waits for them', async () => {
+    const w = world(CC_CHAT); const A = w.device(A_HEX, home()); const B = w.device(B_HEX, home(), true);
+    const sent = made('x', 'late.txt'); await A.attach(CC_CHAT, [sent]);
+    expect(await B.attachment(sent, { chats: [CC_CHAT], waitMs: 5_000 }), 'nothing is being fetched').toBeNull();
+    const fetching = B.fetchAttached(CC_CHAT);
+    expect(await B.attachment(sent, { chats: [CC_CHAT], waitMs: 20_000 })).not.toBeNull();
+    await fetching;
+  }, 60_000);
   it('a phone does not keep a second copy of its own work, and still serves it', async () => {
     const w = world(CC_CHAT); w.chats[0] = { ...w.chats[0], host: B_HEX };
     const b = home(); claudeChat(b); const a = home();
