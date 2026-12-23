@@ -15,6 +15,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../atomic-write';
+import { reportFailure } from '../report-failure';
 import { parseRunNote } from './automation-sessions';
 import type { AutomationOutcome, AutomationSummary } from '../../shared/automation-types';
 
@@ -52,6 +53,21 @@ interface UsageEntry {
 /** Newest runs kept per automation (plan decision 5). */
 export const MAX_RUNS_KEPT = 50;
 
+/** A saved file, or null when there is none yet. WHY nothing else reads as "none": the next save would write over
+ *  every automation. One that will not parse is kept aside under a new name; one that cannot be read fails the call. */
+async function readSaved<T>(file: string): Promise<T | null> {
+  let text: string;
+  try { text = await fs.readFile(file, 'utf8'); } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+  try { return JSON.parse(text) as T; } catch (err) {
+    await fs.rename(file, `${file}.damaged-${Date.now()}`);
+    reportFailure({ what: `read ${path.basename(file)} (the damaged file was kept beside it)`, cause: err, where: 'Automations' });
+    return null;
+  }
+}
+
 const pad = (n: number): string => String(n).padStart(2, '0');
 /** WHY local time: the daily limit says "It can run again tomorrow", which means this device's midnight
  *  (design-review ruling 5). */
@@ -84,29 +100,28 @@ export class AutomationStore {
   private async load(): Promise<void> {
     if (this.jobs) return;
     this.loading ??= (async () => {
-      try {
-        const j = JSON.parse(await fs.readFile(this.jobsFile(), 'utf8')) as { jobs?: unknown };
-        this.jobs = Array.isArray(j.jobs) ? j.jobs.filter((x): x is StoredAutomation => !!x && safeId(String((x as StoredAutomation).id))) : [];
-      } catch { this.jobs = []; }
-      try {
-        const u = JSON.parse(await fs.readFile(this.usageFile(), 'utf8')) as { usage?: Record<string, UsageEntry> };
-        this.usage = u.usage && typeof u.usage === 'object' ? u.usage : {};
-      } catch { this.usage = {}; }
-    })();
+      const u = await readSaved<{ usage?: Record<string, UsageEntry> }>(this.usageFile());
+      this.usage = u?.usage && typeof u.usage === 'object' ? u.usage : {};
+      const j = await readSaved<{ jobs?: unknown }>(this.jobsFile());
+      this.jobs = Array.isArray(j?.jobs) ? j.jobs.filter((x): x is StoredAutomation => !!x && safeId(String((x as StoredAutomation).id))) : [];
+    })().catch((err) => { this.loading = null; throw err; }); // the next call tries the disk again
     return this.loading;
   }
 
-  /** One write at a time, in order; a failed write is retried by the next change (same as the page chats store). */
-  private queue(work: () => Promise<void>): void {
-    this.saving = this.saving.catch(() => {}).then(work); // benign: the earlier save already told its own caller; this only keeps the queue moving
+  /** One write at a time, in order; a failed write is logged, and retried by the next change. */
+  private queue(work: () => Promise<void>): Promise<void> {
+    const next = this.saving.catch(() => {}).then(work); // benign: the earlier failure was reported below; this only keeps the queue moving
+    next.catch((err) => reportFailure({ what: 'save automations', cause: err, where: 'Automations' }));
+    this.saving = next;
+    return next;
   }
-  private saveJobs(): void {
+  private saveJobs(): Promise<void> {
     const body = JSON.stringify({ v: 1, jobs: this.jobs ?? [] });
-    this.queue(async () => { await fs.mkdir(this.dir(), { recursive: true }); await atomicWrite(this.jobsFile(), body); });
+    return this.queue(async () => { await fs.mkdir(this.dir(), { recursive: true }); await atomicWrite(this.jobsFile(), body); });
   }
   private saveUsage(): void {
     const body = JSON.stringify({ v: 1, usage: this.usage });
-    this.queue(async () => { await fs.mkdir(this.dir(), { recursive: true }); await atomicWrite(this.usageFile(), body); });
+    void this.queue(async () => { await fs.mkdir(this.dir(), { recursive: true }); await atomicWrite(this.usageFile(), body); });
   }
 
   /** Resolves once every change so far is on disk (tests, and a clean quit). */
@@ -116,13 +131,13 @@ export class AutomationStore {
 
   async get(id: string): Promise<StoredAutomation | undefined> { await this.load(); return this.jobs!.find((j) => j.id === id); }
 
-  /** Add an automation, or replace the one with the same id. */
+  /** Add an automation, or replace the one with the same id. Rejects when it did not reach the disk. */
   async save(job: StoredAutomation): Promise<void> {
     if (!safeId(job.id)) throw new Error('automation id not allowed');
     await this.load();
     const at = this.jobs!.findIndex((j) => j.id === job.id);
     if (at >= 0) this.jobs![at] = job; else this.jobs!.push(job);
-    this.saveJobs();
+    await this.saveJobs();
   }
 
   /** Delete an automation with its settings, its counts and its saved runs (review deck S-delete). */
@@ -130,17 +145,17 @@ export class AutomationStore {
     await this.load();
     this.jobs = this.jobs!.filter((j) => j.id !== id);
     delete this.usage[id];
-    this.saveJobs();
+    void this.saveJobs();
     this.saveUsage();
     if (safeId(id)) {
-      this.queue(async () => {
+      void this.queue(async () => {
         // The Claude sessions first, then the folder that remembers which session each run used.
         await this.hooks.claudeJobDropped?.(id)?.catch(() => {}); // benign: a leftover session file is only disk space
         await fs.rm(this.runsDir(id), { recursive: true, force: true });
       });
       // Its work folder and the two small files a Claude run is started with.
       const work = path.join(this.dir(), 'work');
-      this.queue(async () => {
+      void this.queue(async () => {
         await fs.rm(path.join(work, id), { recursive: true, force: true });
         await fs.rm(path.join(work, `${id}.brief.txt`), { force: true });
         await fs.rm(path.join(work, `${id}.mcp.json`), { force: true });
@@ -158,7 +173,7 @@ export class AutomationStore {
       changed = true;
       return { ...j, links };
     });
-    if (changed) this.saveJobs();
+    if (changed) void this.saveJobs();
   }
 
   // ---- counts ----------------------------------------------------------------------------------------------
@@ -201,7 +216,7 @@ export class AutomationStore {
     this.entry(jobId, run.startedAt).runsToday += 1;
     this.saveUsage();
     this.writeRun(jobId, run);
-    this.queue(() => this.trim(jobId));
+    void this.queue(() => this.trim(jobId));
   }
 
   /** Save a run's newer state (it finished, is waiting, was stopped…). */
@@ -215,7 +230,7 @@ export class AutomationStore {
 
   private writeRun(jobId: string, run: StoredRun): void {
     const body = JSON.stringify(run);
-    this.queue(async () => {
+    void this.queue(async () => {
       await fs.mkdir(this.runsDir(jobId), { recursive: true });
       await atomicWrite(path.join(this.runsDir(jobId), `${run.id}.json`), body);
     });
