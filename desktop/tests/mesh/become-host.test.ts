@@ -2,8 +2,8 @@
 // can resume, B's new lines reach every device as B's lines of the SAME chat, A's late lines are kept, and a kill at any disk step leaves the chat either not placed or whole.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { cc } from './support/store/fixtures';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cc, native as nativeFix } from './support/store/fixtures';
 import { FaultFs, InjectedCrash } from './support/store/fault-fs';
 import { realFs } from '../../src/main/mesh/store/fsio';
 import type { BesideInfo } from '../../src/main/mesh/become-host';
@@ -109,6 +109,56 @@ describe('Continue here: the new host can carry the chat on', () => {
     await W.until(async () => (await linesOf(C, B)).equals(cat([...hist2.slice(0, N), ...done(4), ...done(6)])), 'C holds B\'s lines after B restarted', 60_000);
     expect((await rowOf(B2))!.versions.filter((v) => v.writer === hexOf(B2)).length).toBe(1);
   }, 400_000);
+
+  // the two devices keep the same project in different folders, and each runtime only looks under its own
+  it.each(['claude-code', 'native'] as const)('%s: the chat is placed under THIS device\'s folder for the project, not the folder the other device wrote', async (runtime) => {
+    const id = SESSION; const chat = `${runtime}:${id}`;
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => [A, B].every((d) => d.svc.status().rosterCount >= 3), 'both know both', 60_000);
+    vi.spyOn(B.svc, 'localProjectFolder').mockImplementation(async (r) => (r === '/synthetic/project' ? '/elsewhere/project' : r));
+    const lines = runtime === 'native' ? [Buffer.from(`${JSON.stringify({ v: 1, sessionId: id, cwd: '/synthetic/project', createdAt: 1 })}\n`), nativeFix.user('question'), nativeFix.complete()] : done(1);
+    const root = (d: Dev): string => (runtime === 'native' ? d.nativeDir : d.claudeDir);
+    fs.mkdirSync(path.join(root(A), '-synthetic-project'), { recursive: true });
+    fs.writeFileSync(path.join(root(A), '-synthetic-project', `${id}.jsonl`), cat(lines));
+    await A.svc.chatFeedPoke();
+    await W.until(async () => (await B.svc.chats()).some((r) => r.chatId === chat && r.lines === lines.length), 'B holds the chat', 20_000);
+    A.carrier.setOnline(false);
+    await B.svc.takeOver(chat, { reason: 'host-offline' });
+    const st = B.svc.hostStatus(chat) as { outcome: string; file: string };
+    expect(st.outcome).toBe('placed');
+    expect(path.dirname(st.file)).toBe(path.join(root(B), '-elsewhere-project'));
+  }, 300_000);
+
+  // a native record names its chat in its first line: under a new file name the app cannot read it, so there is no "beside" for it
+  it('native: a differing file of the same chat is kept aside and the record is replaced where the app reads it, not placed under a new name', async () => {
+    const chat = `native:${SESSION}`;
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B', { chatInUse: () => false });
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => [A, B].every((d) => d.svc.status().rosterCount >= 3), 'both know both', 60_000);
+    const header = Buffer.from(`${JSON.stringify({ v: 1, sessionId: SESSION, cwd: '/synthetic/project', createdAt: 1 })}\n`);
+    const lines = [header, nativeFix.user('question'), nativeFix.complete()];
+    const file = (d: Dev): string => { const dir = path.join(d.nativeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true }); return path.join(dir, `${SESSION}.jsonl`); };
+    fs.writeFileSync(file(A), cat(lines)); await A.svc.chatFeedPoke();
+    await W.until(async () => (await B.svc.chats()).some((r) => r.chatId === chat && r.lines === 3), 'B holds the chat', 20_000);
+    A.carrier.setOnline(false);
+    const other = cat([header, nativeFix.user('something said only here'), nativeFix.complete()]);
+    fs.writeFileSync(file(B), other); await B.svc.chatFeedPoke();
+    await B.svc.takeOver(chat, { reason: 'host-offline' });
+    const st = B.svc.hostStatus(chat) as { outcome: string; file: string; beside?: BesideInfo };
+    expect(st).toMatchObject({ outcome: 'placed', file: file(B) });
+    expect(st.beside).toBeUndefined();
+    expect(fs.readFileSync(file(B)).equals(cat(lines))).toBe(true);
+    expect(fs.readdirSync(path.dirname(file(B))), 'no second file').toEqual([`${SESSION}.jsonl`]);
+    // what was here is still a version of the chat, and the replaced record does not grow versions of its own
+    await B.svc.chatFeedPoke(); await B.svc.chatFeedPoke();
+    const versions = (await B.svc.chats()).find((r) => r.chatId === chat)!.versions;
+    const texts = await Promise.all(versions.map(async (v) => cat(await B.svc.chatLines(v.version, 0, v.lines)).toString()));
+    expect(texts.some((t) => t.includes('something said only here'))).toBe(true);
+    expect(versions.length).toBeLessThanOrEqual(2);
+  }, 300_000);
 
   it('a file the device already has is never overwritten: its own longer work stays, an unrelated file stays, a shorter copy of the chat is extended', async () => {
     const hist = [...done(1), ...done(2)];
