@@ -87,6 +87,15 @@ export const pageSharingChannels: MainChannelDef[] = [
     handler: async (p) => { const s = getPageSharingService(); return !s ? NOT_AVAILABLE : s.listing(str(p?.pageId)); },
   }),
   defineChannel({
+    name: IPC.PAGESHARE_NOTES, kind: 'handle', remoteOnError: FAILED,
+    handler: async (p) => { const s = getPageSharingService(); return !s ? NOT_AVAILABLE : s.notes(str(p?.pageId)); },
+  }),
+  defineChannel({
+    name: IPC.PAGESHARE_ANSWER_NOTES, kind: 'handle', remoteOnError: FAILED,
+    // WHY only an explicit true allows: this is what puts a stranger's words in front of the assistant.
+    handler: async (p) => { const s = getPageSharingService(); return !s ? NOT_AVAILABLE : s.answerNotes(str(p?.pageId), p?.allow === true, str(p?.hash)); },
+  }),
+  defineChannel({
     name: IPC.PAGESHARE_BROWSE, kind: 'handle', remoteOnError: FAILED,
     handler: async () => { const s = getPageSharingService(); return !s ? NOT_AVAILABLE : s.browse(); },
   }),

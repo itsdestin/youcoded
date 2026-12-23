@@ -11,6 +11,7 @@ import { ClaudeControlBridge } from '../claude-control-bridge';
 import { HookRelay, hookPipeName } from '../hook-relay';
 import { WindowRegistry } from '../window-registry';
 import { registerIpcHandlers } from '../ipc-handlers';
+import { getPagesService } from '../pages/pages-service';
 import { getAutomationsService } from '../automations/automations-service';
 import { RemoteServer } from '../remote-server';
 import { createRuntime, type NativeRuntime } from '../create-runtime';
@@ -246,6 +247,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
       // WHY before anything stops: an automation run ended by this shutdown was cut off, not failed, so it stays resumable.
       try { getAutomationsService()?.beginQuit(); } catch { /* benign: no automations service yet */ }
       remoteServer.stop();
+      getPagesService()?.stop(); // page helper programs would outlive the backend
       void ipcWiring.cleanup?.();
       await nativeRuntime?.cleanup();
       void sessionManager.destroyAll?.();
