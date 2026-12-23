@@ -203,7 +203,7 @@ function previewFiles(): void {
   const noSave = async () => ({ error: 'preview' });
   const parked = (s: DraftFileStatus) => ({ available: async () => s, save: noSave });
   previewReleases = [
-    holdUnsavedEditor({ name: 'notes.md', discard: () => {} }),
+    holdUnsavedEditor({ name: 'notes.md', save: async () => false, discard: () => {} }),
     holdUnsavedEditor({ name: 'plan.txt', parked: parked('editable'), discard: () => {} }),
     holdUnsavedEditor({ name: 'budget.csv', parked: parked('editable'), discard: () => {} }),
     holdUnsavedEditor({ name: 'config.yaml', parked: parked('editable'), discard: () => {} }),
