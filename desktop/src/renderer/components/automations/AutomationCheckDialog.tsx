@@ -32,7 +32,6 @@ function sampleDraft(): AutomationSummary {
     tools: [
       { id: 'd-read', label: 'Read this page’s information', source: 'Money', mode: 'allow' },
       { id: 'd-note', label: 'Write a note on this page', source: 'Money', mode: 'allow' },
-      { id: 'd-notify', label: 'Send you a notification', source: 'YouCoded', mode: 'allow' },
     ],
     whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new',
     unlisted: { sites: 'never', commands: 'never' }, devices: [{ id: 'here', name: 'This computer', here: true, runs: true }],
@@ -84,6 +83,8 @@ function CheckBody({ draft, onChange }: { draft: AutomationSummary; onChange: (d
           </div>
         </div>
         <div className="text-xs text-fg-2 leading-relaxed">{draft.instruction}</div>
+        {/* Said before Turn on, so a reminder is not expected to ring (notifications are not built yet). */}
+        <p className="text-xs text-fg-muted leading-relaxed">It can’t send you a notification yet. What each run did is listed under Automations.</p>
       </div>
 
       <section className="flex flex-col gap-2">
