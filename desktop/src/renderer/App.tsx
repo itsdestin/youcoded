@@ -1431,7 +1431,7 @@ function AppInner() {
     // resolves the header-derived harnessId, so a resumed pill's announcement
     // can carry undefined; the returned SessionInfo has the resolved identity.
     if (info?.harnessId) {
-      registry.dispatch({ type: 'patch', id: info.id, patch: { harnessId: info.harnessId } });
+      registry.dispatch({ type: 'patch', id: info.id, patch: { harnessId: info.harnessId, harnessName: info.harnessName } });
     }
     // Launch-in-new-window: hand the freshly-created session off to a peer
     // window via the same ownership-transfer path used by drag-detach.
@@ -1623,7 +1623,7 @@ function AppInner() {
       if (!nativeSession) return false; // user declined the handoff / retry
       // The create reply carries the harness id the announcement could not; without it the tab reads "Assistant".
       if (nativeSession.harnessId) {
-        registry.dispatch({ type: 'patch', id: nativeSession.id, patch: { harnessId: nativeSession.harnessId } });
+        registry.dispatch({ type: 'patch', id: nativeSession.id, patch: { harnessId: nativeSession.harnessId, harnessName: nativeSession.harnessName } });
       }
       // A reused writer stays in its owner window; transferring from here
       // would create an empty window before ownership validation refuses it.

@@ -141,6 +141,13 @@ artifacts.versions#2 | artifacts:versions {"projectRoot":{"sessionId":"s","id":"
 artifacts.watchProject#0 | artifacts:watch-project {} wait 30000 | = | = | reject unsupported
 artifacts.watchProject#1 | artifacts:watch-project {"projectRoot":"s0"} wait 30000 | = | = | reject unsupported
 artifacts.watchProject#2 | artifacts:watch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+assistants.list | assistants:list "<undefined>" wait 30000 | = | = | reject unsupported
+assistants.remove#0 | assistants:remove {} wait 30000 | = | = | reject unsupported
+assistants.remove#1 | assistants:remove {"id":"s0"} wait 30000 | = | = | reject unsupported
+assistants.remove#2 | assistants:remove {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+assistants.save#0 | assistants:save "<undefined>" wait 30000 | = | = | reject unsupported
+assistants.save#1 | assistants:save "s0" wait 30000 | = | = | reject unsupported
+assistants.save#2 | assistants:save {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
 attention.getSummary |  | {"anyNeedsAttention":false,"perSession":{}} | {"anyNeedsAttention":false,"perSession":{}} | {"anyNeedsAttention":false,"perSession":{}}
 attention.presence#0 | attention:presence "<undefined>" | "<undefined>" | "<undefined>" | "<undefined>"
 attention.presence#1 | attention:presence "s0" | "<undefined>" | "<undefined>" | "<undefined>"
