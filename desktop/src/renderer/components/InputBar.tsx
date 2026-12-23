@@ -227,6 +227,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // In terminal view on a computer, or under a full-screen page (`covered`), this box is off screen and its Stop
   // buttons with it: close the microphone, keeping what was said. A phone's terminal layout (`minimal`) still shows them.
   const offScreen = covered || (view === 'terminal' && !minimal);
+  const offScreenRef = useRef(offScreen);
+  offScreenRef.current = offScreen;
   useEffect(() => {
     if (offScreen) { void voice.stop(); void rec.stop(); }
   }, [offScreen]); // eslint-disable-line react-hooks/exhaustive-deps -- once, as the box leaves the screen
@@ -462,7 +464,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const popupOpen = usePopupOpen();
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (disabled) return;
+      // Off screen, a window listener is the one way in that `inert` does not close: Enter here would send a draft
+      // nobody can see.
+      if (disabled || offScreenRef.current) return;
       if (e.defaultPrevented) return;
       // isTypingTarget: covers INPUT/TEXTAREA and the CodeMirror editor (a
       // contenteditable DIV) — without it, every printable key typed in the
@@ -480,6 +484,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // With a popup open, Enter belongs to the popup: this listener runs first and would otherwise send the
       // draft behind it.
       if (e.key === 'Enter' && popupOpen()) return;
+      // Nothing to send: Enter is the waiting card's. This listener runs before the cards', so focusing the box or
+      // marking the key handled would leave them deaf to it.
+      if (e.key === 'Enter' && !voiceListeningRef.current && !(inputRef.current?.value ?? '').trim()
+        && attachmentsRef.current.length === 0) return;
       if (e.key !== 'Backspace' && e.key !== 'Enter' && e.key.length !== 1) return;
       // WHY: a key arriving while no text field has focus came from a physical
       // keyboard — an on-screen keyboard only exists while a field is focused.
@@ -1030,6 +1038,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // Read directly from the DOM element to avoid stale-closure races
     // where paste + immediate Enter outrun React's render cycle
     const currentText = inputRef.current?.value ?? text;
+    // Nothing to send, so no gate to meet: an empty Enter must not report a message the computer "couldn't take".
+    if (!currentText.trim() && attachments.length === 0) return;
     // Here, not in handleSubmit: Enter, global keys, comments and "Send anyway" all call send() directly.
     // A send puts this chat's strip notice away; a refused send raises a fresh one.
     if (sessionId) clearChatNotice(sessionId);
