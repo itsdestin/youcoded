@@ -460,7 +460,7 @@ describe.skipIf(process.platform !== 'darwin')('the Mac password case, run by th
     const run = spawnSync('/usr/bin/osascript', safe, { env: { ...process.env, YC_PLANTED: '1' }, timeout: 30_000 });
     expect(String(run.stderr)).toBe('');
     await vi.waitFor(() => expect(fs.existsSync(out)).toBe(true), { timeout: 10_000 });
-    expect(fs.readFileSync(out, 'utf8').trim().split('\n')).toEqual(safe.slice(safe.indexOf(probe) + 2));
+    expect(fs.readFileSync(out, 'utf8').trim().split('\n')).toEqual(safe.slice(safe.indexOf(probe) + 1)); // "sh" is written into the command itself
     expect(fs.readFileSync(out, 'utf8')).toContain(oldBundle);
     const env = fs.readFileSync(envOut, 'utf8');
     expect(env).toContain('PATH=/usr/bin:/bin:/usr/sbin:/sbin\n');

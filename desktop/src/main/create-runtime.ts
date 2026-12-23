@@ -163,6 +163,8 @@ export interface NativeRuntime {
   modelManager: ModelManager;
   namingSettings: NamingSettings;
   sessionNamer: ReturnType<typeof createSessionNamer>;
+  /** One short answer from a chosen model, outside any chat (chat names, ticket rewording). */
+  generateOnce: (binding: ModelBinding, prompt: string, timeoutMs: number) => Promise<string>;
   applyAutomaticTitle: (
     desktopId: string, storeId: string, provider: SessionProvider, title: string,
     expectedAutoAt?: string, opening?: boolean,
@@ -467,6 +469,21 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     return true;
   });
 
+  // Bounded by an abort, or a hung call hangs the caller. Nothing is caught: a provider error is the caller's.
+  const generateOnce = async (binding: ModelBinding, prompt: string, timeoutMs: number) => {
+    const model = await providerRegistry.languageModel(binding);
+    // `ai` loads on the first call, to keep launch fast.
+    const { generateText } = await import('ai');
+    // Lowest thinking the model allows, so it can't spend the short answer's allowance.
+    const providers = await providerRegistry.list();
+    const providerType = providers.find((x) => x.id === binding.providerId)?.type as ProfileProviderType | undefined;
+    const providerOptions = providerType
+      ? helperReasoning({ facts: (await reasoningFactsFor(binding)) ?? undefined, provider: providerType, modelId: binding.modelId, optionsKey: optionsKeyOf(model) })
+      : {};
+    const { text } = await generateText({ model, prompt, abortSignal: AbortSignal.timeout(timeoutMs), ...(Object.keys(providerOptions).length > 0 ? { providerOptions: providerOptions as any } : {}) });
+    return text;
+  };
+
   const sessionNamer = createSessionNamer({
     settings: () => namingSettings.read(),
     identify: namingIdentity,
@@ -480,21 +497,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     },
     getBinding: (sessionId: string) => nativeHost.getBinding(sessionId),
     isOpen: (sessionId: string) => !!sessionManager.getSession(sessionId),
-    // Bounded by a 15s abort, or a hung call hangs the namer. Nothing is caught: a provider error is the
-    // namer's "stay silent, retry" path.
-    generate: async (binding: ModelBinding, prompt: string) => {
-      const model = await providerRegistry.languageModel(binding);
-      // `ai` loads on the first naming call, to keep launch fast.
-      const { generateText } = await import('ai');
-      // Lowest thinking the model allows, so it can't spend the short answer's allowance.
-      const providers = await providerRegistry.list();
-      const providerType = providers.find((x) => x.id === binding.providerId)?.type as ProfileProviderType | undefined;
-      const providerOptions = providerType
-        ? helperReasoning({ facts: (await reasoningFactsFor(binding)) ?? undefined, provider: providerType, modelId: binding.modelId, optionsKey: optionsKeyOf(model) })
-        : {};
-      const { text } = await generateText({ model, prompt, abortSignal: AbortSignal.timeout(15_000), ...(Object.keys(providerOptions).length > 0 ? { providerOptions: providerOptions as any } : {}) });
-      return text;
-    },
+    // A provider error is the namer's "stay silent, retry" path.
+    generate: (binding: ModelBinding, prompt: string) => generateOnce(binding, prompt, 15_000),
     // Claude Code with no chosen naming model: the Auto-Title hook asks its own model, in-session.
     // This file is the request; title-update.sh writes a topic only when it finds one.
     askInSessionModel: (_sessionId: string, storeId: string) => {
@@ -606,7 +610,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     nativeHome, permissionStore, stepGuardSettings, contextSettings, secretsStore, engineManager,
     chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, mcpConnections, modelCatalog, claudeAccount,
     searchKeyStore, searchService, imagePreparer, specialistCatalog, nativeHost, agy, modelManager, namingSettings,
-    sessionNamer, applyAutomaticTitle, queueTitle, publishNamingMode, resolvePortableModel,
+    sessionNamer, generateOnce, applyAutomaticTitle, queueTitle, publishNamingMode, resolvePortableModel,
     stampProviderTypes, sessionState, records, fills, replyAttention, replyScreens,
     onTitleApplied: (listener) => { titleListeners.push(listener); },
     cleanup: () => {

@@ -7,6 +7,8 @@ import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import type { FirstRunState } from '../src/shared/first-run-types';
 
 vi.mock('../src/renderer/components/brand/BrandLockup', () => ({ BrandWordmark: () => null }));
+const phone = vi.hoisted(() => ({ app: false }));
+vi.mock('../src/renderer/device', async (real) => ({ ...(await real<object>()), inPhoneApp: () => phone.app }));
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
 const base: FirstRunState = { currentStep: 'AUTHENTICATE', prerequisites: [], overallProgress: 45, statusMessage: '', authMode: 'none', authComplete: false };
@@ -130,5 +132,62 @@ describe('the Installing Antigravity screen', () => {
     await act(async () => { finish({ success: true }); });
     expect(install).toHaveBeenCalledTimes(1);
     expect(startAuth).not.toHaveBeenCalled();
+  });
+});
+
+describe('signing in again on an existing install', () => {
+  const line = 'Nothing is ready to answer you. Choose one to keep chatting.';
+
+  it('says why the sign-in screen is back', async () => {
+    await view({ reopened: true });
+    expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it('says nothing of the kind to someone setting up for the first time', async () => {
+    await view({});
+    expect(screen.queryByText(line)).toBeNull();
+  });
+});
+
+describe('the last screen only promises a tour that will happen', () => {
+  const promise = /show you around/;
+  afterEach(() => { phone.app = false; });
+
+  it('promises it to a new computer install', async () => {
+    await view({ currentStep: 'COMPLETE' });
+    expect(screen.getByText(promise)).toBeTruthy();
+  });
+
+  it.each([['someone signing in again', { reopened: true }, false], ['the phone app', {}, true]])('not to %s', async (_who, extra, onPhone) => {
+    phone.app = onPhone;
+    await view({ currentStep: 'COMPLETE', ...extra });
+    expect(screen.getByText("You're all set")).toBeTruthy();
+    expect(screen.queryByText(promise)).toBeNull();
+  });
+});
+
+describe('Enter submits setup’s two text fields', () => {
+  it('the API key, once, however often it is pressed', async () => {
+    const submitApiKey = vi.fn(() => new Promise<void>(() => {}));
+    await view({ authMode: 'apikey' }, { submitApiKey });
+    const box = screen.getByLabelText('API key');
+    fireEvent.change(box, { target: { value: 'sk-ant-api03-abcdefgh' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(submitApiKey).toHaveBeenCalledTimes(1);
+  });
+
+  it('a local app’s address', async () => {
+    const connectLocalApp = vi.fn(async () => ({ ok: true }));
+    await view({}, { connectLocalApp });
+    (window as any).claude.models = { detectEndpoints: async () => [] };
+    fireEvent.click(screen.getByText('Free, on this computer'));
+    fireEvent.click(screen.getByRole('button', { name: 'Use a local model' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Use an app on this computer' }));
+    await act(async () => {});
+    const box = screen.getByLabelText('Enter the address for your local endpoint');
+    fireEvent.change(box, { target: { value: 'http://localhost:11434' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(connectLocalApp).toHaveBeenCalledWith('http://localhost:11434', 'http://localhost:11434');
   });
 });

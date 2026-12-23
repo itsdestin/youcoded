@@ -3,10 +3,10 @@ import { useState, useEffect, useCallback } from 'react';
 
 export function useQuitPrompt() {
   // Asked on close with running chats, or on restart to update; `requestId` pairs the answer.
-  const [quitPrompt, setQuitPrompt] = useState<{ requestId: string; sessions: number; reason?: 'update' } | null>(null);
+  const [quitPrompt, setQuitPrompt] = useState<{ requestId: string; sessions: number; reason?: 'update' | 'restart' } | null>(null);
   useEffect(() => {
     const api = window.claude.window;
-    return api?.onCloseRequest?.((req: { requestId: string; sessions: number; reason?: 'update' }) => setQuitPrompt(req)) ?? undefined;
+    return api?.onCloseRequest?.((req: { requestId: string; sessions: number; reason?: 'update' | 'restart' }) => setQuitPrompt(req)) ?? undefined;
   }, []);
   useEffect(() => {
     // Quitting the whole app settles the question, so the dialog is closed; only the matching request.

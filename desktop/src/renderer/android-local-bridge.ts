@@ -38,8 +38,9 @@ export function invokeAndroidHost(type: string, payload?: unknown): Promise<any>
   if (!host) return Promise.reject(new Error('This is only available in the Android app.'));
   const id = `host-${Date.now()}-${++hostCounter}`;
   return new Promise((resolve, reject) => {
-    // The file picker is the person browsing, for as long as they like: a deadline would throw away what they then pick.
-    const timer = type === 'android:pick-files' ? undefined
+    // Choosing files, or where to save one, is the person browsing, for as long as they like: a deadline would
+    // throw away the choice, or call a save that then happens a failure.
+    const timer = type === 'android:pick-files' || type === 'android:save-text-file' ? undefined
       : setTimeout(() => { hostPending.delete(id); reject(new Error('The phone did not answer.')); }, HOST_TIMEOUT_MS);
     hostPending.set(id, { resolve, reject, timer });
     try {
@@ -82,6 +83,12 @@ const hostReceiver = {
 
 /** Fired when a "needs you" alert was tapped. */
 export const OPEN_SESSION_NUDGE = 'youcoded:android-open-session';
+
+/** The phone's own "save as" box for a text the page built; false when the person cancels. */
+export async function saveTextOnPhone(name: string, text: string): Promise<boolean> {
+  const r = await invokeAndroidHost('android:save-text-file', { name, text });
+  return r?.saved === true;
+}
 
 /** Fired when another app shared something in (hooks/use-shared-into-app.ts takes it). */
 export const SHARE_NUDGE = 'youcoded:android-shared';

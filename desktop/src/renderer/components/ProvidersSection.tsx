@@ -480,7 +480,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
     setError(null);
     try {
       // Editing a direct service: try the new key BEFORE saving, so one that was not accepted can't overwrite a
-      // working key. 'unchecked' is offline, which saves.
+      // working key. 'unchecked' (offline, or the service busy or down) says nothing about the key, so it saves.
       if (key && choice.kind === 'direct' && initial?.type === choice.type) {
         const checked: any = await window.claude.providers.test(initial.id, key);
         if (checked && !checked.ok && checked.verdict !== 'unchecked') {
@@ -500,7 +500,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
         if (key) await safeProviders.setKey(id, key);
       } catch (e) {
         // A new row without its key is half-made, and pressing Add again would make a second one.
-        if (!initial) await safeProviders.remove(id).catch(() => { /* benign: the key's error below is the one to show */ });
+        if (!initial) await safeProviders.remove(id).catch(() => { /* benign: the key error below is the one to show */ });
         throw e;
       }
       // A failed check never unsaves what was typed.

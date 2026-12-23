@@ -4,7 +4,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import React, { useState } from 'react';
+import { useState } from 'react';
 import AssistantSettingsRow from '../src/renderer/components/assistant-settings/AssistantSettings';
 import { useAppPlaces } from '../src/renderer/hooks/useAppPlaces';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';

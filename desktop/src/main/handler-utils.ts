@@ -6,6 +6,15 @@ import { MarketplaceApiError } from "../renderer/state/marketplace-api-client";
 import type { ApiResult } from "./marketplace-api-handlers";
 import { log } from "./logger";
 
+/** What a failure that is not the server's answer says. No network and a timeout would otherwise read "fetch
+ *  failed". No "Try again" here: the sign-in screen adds its own. */
+export function localFailureMessage(e: unknown): string {
+  if (!(e instanceof Error)) return String(e);
+  return (e.name === 'TypeError' && e.message === 'fetch failed') || e.name === 'TimeoutError'
+    ? "Couldn't reach YouCoded's server. Check your internet connection."
+    : e.message;
+}
+
 // A plain object, because structuredClone drops custom Error fields such as `status` across the
 // contextBridge.
 export async function wrap<T>(run: () => Promise<T>): Promise<ApiResult<T>> {
@@ -13,8 +22,7 @@ export async function wrap<T>(run: () => Promise<T>): Promise<ApiResult<T>> {
     return { ok: true, value: await run() };
   } catch (e) {
     if (e instanceof MarketplaceApiError) return { ok: false, status: e.status, message: e.message };
-    const message = e instanceof Error ? e.message : String(e);
-    return { ok: false, status: 0, message }; // status:0 = non-API error (network, parse, etc.)
+    return { ok: false, status: 0, message: localFailureMessage(e) }; // status:0 = non-API error (network, parse, etc.)
   }
 }
 

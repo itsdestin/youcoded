@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { guideOffHere } from './guide/guide-state';
 import type { FirstRunState } from '../../shared/first-run-types';
 import BrailleSpinner from './BrailleSpinner';
 import { describeStep, isStopped, stoppedSentence } from './first-run/describe-step';
@@ -233,11 +234,12 @@ function SetupStopped({ sentence, detail, busy, onRetry, onWithoutGit }: { sente
 }
 
 
-function CompletionCard() {
+function CompletionCard({ reopened }: { reopened: boolean }) {
   return (
     <div className="flex flex-col items-center gap-2 text-center">
       <h2 className="brand-heading text-2xl text-fg">You're all set</h2>
-      <p className="text-sm text-fg-dim">Your assistant will show you around once the app opens.</p>
+      {/* The tour is armed for a new install only, and never in the phone app (App.tsx, guide-state.ts). */}
+      {!reopened && !guideOffHere() && <p className="text-sm text-fg-dim">Your assistant will show you around once the app opens.</p>}
       <div className="flex items-center justify-center gap-2 text-xs text-fg-muted pt-1">
         <BrailleSpinner size="sm" />
         <span>Opening YouCoded…</span>
@@ -353,7 +355,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
         <BrandWordmark size="clamp(44px, min(9.5vh, 17vw), 88px)" tagline="stack" />
 
         {launching ? (
-          <CompletionCard />
+          <CompletionCard reopened={!!state?.reopened} />
         ) : (
           <div className="flex flex-col items-center gap-4 w-full max-w-md">
             {state && (
