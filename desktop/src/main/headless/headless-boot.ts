@@ -25,6 +25,7 @@ import { FirstRunManager, healBackupConfig } from '../first-run';
 import {
   startCoreServices, runLaunchChores, startAnnouncements, startAccountServices,
   createConversationLeases, createChatGptAuth, createLateFirstRun, startBackgroundServices,
+  installBuiltInsWhenSetupEnds,
 } from '../launch-chores';
 import { bindFirstRunManager } from '../ipc/first-run';
 import { setSyncSpacesWindowBroadcaster } from '../sync-spaces/service';
@@ -189,6 +190,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
     const frm = firstRunManager;
     frm.on('state-changed', (state) => remoteServer.broadcast({ type: IPC.FIRST_RUN_STATE, payload: state }));
     bindFirstRunManager({ getManager: () => frm, getState: () => { try { return frm.getState(); } catch { return { currentStep: 'COMPLETE' }; } }, chatgptAuth });
+    installBuiltInsWhenSetupEnds(frm, skillProvider);
     frm.run().catch((e) => log('ERROR', 'FirstRun', 'Run failed', { error: String(e) }));
   } else {
     const late = createLateFirstRun({
@@ -197,7 +199,10 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
       hasUsableProvider: ipcWiring.hasUsableProvider,
       antigravitySignedInLastTime: () => nativeRuntime!.agy.signedInLastTime(),
       claudeAccount: nativeRuntime.claudeAccount,
-      onReopened: (manager) => manager.on('state-changed', (state) => remoteServer.broadcast({ type: IPC.FIRST_RUN_STATE, payload: state })),
+      onReopened: (manager) => {
+        installBuiltInsWhenSetupEnds(manager, skillProvider);
+        manager.on('state-changed', (state) => remoteServer.broadcast({ type: IPC.FIRST_RUN_STATE, payload: state }));
+      },
     });
     bindFirstRunManager({ getManager: late.getManager, getState: late.getState, chatgptAuth: chatgptEnabled ? chatgptAuth : null });
   }

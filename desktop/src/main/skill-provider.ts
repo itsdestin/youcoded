@@ -844,8 +844,16 @@ export class LocalSkillProvider {
     return out;
   }
 
-  // Runs at every launch and never rejects: the caller does not wait for it.
-  async ensureBundledPluginsInstalled(): Promise<void> {
+  private bundledRun: Promise<void> = Promise.resolve();
+
+  // Runs at every launch and when setup ends; never rejects (callers do not wait for it). Queued behind a run
+  // already going: two would clone into the same folder at once.
+  ensureBundledPluginsInstalled(): Promise<void> {
+    this.bundledRun = this.bundledRun.then(() => this.installBundledPlugins());
+    return this.bundledRun;
+  }
+
+  private async installBundledPlugins(): Promise<void> {
     try {
       const results = await this.reconcileBundledPlugins();
       for (const r of results) {

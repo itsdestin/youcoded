@@ -73,6 +73,15 @@ export function startCoreServices(sessionManager: SessionManager, hookRelay: Hoo
   return commandProvider;
 }
 
+/** A new computer has no Git (or no internet) when the app starts, so the built-in skills cannot be fetched then.
+ *  Fetched again when setup ends, or the whole first session is without them. */
+export function installBuiltInsWhenSetupEnds(
+  manager: { on(event: 'launch-wizard', listener: () => void): unknown },
+  skillProvider: Pick<LocalSkillProvider, 'ensureBundledPluginsInstalled'>,
+): void {
+  manager.on('launch-wizard', () => { void skillProvider.ensureBundledPluginsInstalled(); });
+}
+
 export interface LaunchChoreOptions {
   side: BootSide;
   packaged: boolean;
