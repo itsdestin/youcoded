@@ -152,7 +152,7 @@ export async function checkDeviceSocketAccess(
 }
 
 /** Where a person replaces a key: the page only shows these words, so they have to say where. */
-export const REPLACE_KEY_HOW = 'Open this page’s settings (the gear at the top), remove this connection, then add the key again.';
+export const REPLACE_KEY_HOW = 'Open this page’s settings (the gear next to its name), remove this connection, then add the key again.';
 export const KEY_REFUSED = `The device refused the saved key. ${REPLACE_KEY_HOW}`;
 
 /** Where and how to open the wire for an approved device: the ws address, the
