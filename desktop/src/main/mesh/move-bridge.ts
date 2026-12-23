@@ -31,6 +31,8 @@ export interface MoveHostApp {
   cameUp?(conversationId: string): Promise<boolean | 'closed'>;
   /** Is a reply being written in ANY live session on this device? WHY (mesh/awake.ts): the device is kept awake per reply. Optional so a fake without it simply never holds the device awake. */
   anyReplyRunning?(): boolean;
+  /** Why the last start of this chat failed, in the program's or the system's own words. */
+  startFailure?(chat: string): string | undefined;
   /** Is a message waiting to be sent in the chat (queued behind a card or a pop-up)? */
   messageWaiting(chat: string): boolean;
   /** The messages typed here that are still waiting their turn (words included), so a chat that moves away does not take them with it. */

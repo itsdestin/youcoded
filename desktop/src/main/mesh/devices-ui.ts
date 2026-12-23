@@ -426,21 +426,16 @@ export class MeshDevicesUi {
   }
   /** The window's start came up (see MeshService.sessionAppeared). */
   sessionAppeared(kind: MeshChatKind, conversationId: string): Promise<void> { return this.#svc.inSet() ? this.#svc.sessionAppeared(this.chatKeyFor(kind, conversationId)) : Promise.resolve(); }
-  /** chat -> the device "Continue here" last took it from (only while that device was on). */
-  readonly #cameFrom = new Map<string, string>();
   readonly #filesOn = new Map<string, string>();
-  /** The window started the chat it brought here: did it come up? Same give-back as a talk-only start that fails (below). */
+  /** The window started the chat it brought here: did it come up? */
   private async confirmStart(chatId: string, sessionId: string): Promise<MeshContinueResult> {
     const up = (await moveHost()?.cameUp?.(sessionId)) ?? true;
-    const from = this.#cameFrom.get(chatId); this.#cameFrom.delete(chatId);
-    if (up !== false) return { ok: true, sessionId };
-    return this.startFailedHere(chatId, from, 'cannot-start');
+    return up !== false ? { ok: true, sessionId } : this.startFailedHere(chatId, 'cannot-start');
   }
-  /** This device could not start a chat it had just taken: give it back to `from` (when that device is on) and say which of the two really happened. */
-  private async startFailedHere(chatId: string, from: string | undefined, reason: MeshFailure['reason']): Promise<MeshContinueResult> {
-    // WHY the answer is read: only a hand-back that worked may be called "it stays where it was" (review)
-    const back = from !== undefined && (await this.#svc.moveChatTo(from, chatId)).ok;
-    return { ok: false, failure: { reason, here: true, ...(back ? { back: chatId } : { stayed: chatId }) } };
+  /** This device could not start a chat that is now its own. It stays: the person tries again or sends it back, nothing moves by itself. */
+  private startFailedHere(chatId: string, reason: MeshFailure['reason']): MeshContinueResult {
+    const detail = moveHost()?.startFailure?.(chatId);
+    return { ok: false, failure: { reason, here: true, stayed: chatId, ...(detail ? { detail } : {}) } };
   }
 
   async continueHere(req: MeshContinueRequest): Promise<MeshContinueResult> {
@@ -488,7 +483,7 @@ export class MeshDevicesUi {
         const now = r.reason === 'busy' || r.reason === 'stale' ? (await this.chatFacts())?.find((c) => c.chatId === chatId) : undefined;
         if (now && now.device !== before.device && !now.isThisDevice) return { ok: false, failure: { reason: 'chat-moved-first', detail: now.deviceName } };
         // WHY a flag-free fall-through when it arrived anyway (two-computer run 18: the other device's "Move to <this device>" pressed at the same moment): the outcome asked for is the outcome that happened
-        if (!now?.isThisDevice) return { ok: false, failure: moveFailure(r.reason) };
+        if (!now?.isThisDevice) return { ok: false, failure: moveFailure(r.reason, r.detail) };
       }
       // WHY checked: an answer can arrive before the hand-over it speaks of, and resuming without it would resume the older file
       if (!(await this.chatFacts())?.find((c) => c.chatId === chatId)?.isThisDevice) return fail('chat-arriving');
@@ -505,8 +500,6 @@ export class MeshDevicesUi {
         return fail('error');
       }
     }
-    // WHY remembered: if the program exits the moment the window starts it, the chat goes back where it came from (confirmStart)
-    if (before && !before.isThisDevice && before.deviceOnline) this.#cameFrom.set(chatId, before.device); else if (!before?.isThisDevice) this.#cameFrom.delete(chatId);
     if (svc.hostStatus(chatId)?.outcome === 'waiting') await svc.placeForPress(chatId);
     const st = svc.hostStatus(chatId);
     if (st?.outcome === 'waiting') return fail('chat-arriving');
@@ -516,10 +509,8 @@ export class MeshDevicesUi {
     // WHY the engine starts a talk-only chat itself and answers `started`: the window's own resume would look for the missing folder. The start refuses (false) for anything the device cannot run (model, sign-in).
     if (projectMissing) {
       if (!(await svc.startChatHere(chatId, { talkOnly: true, filesOn, ...(req.restricted === true ? { restricted: true } : {}) }))) {
-        // WHY the chat goes BACK (design: nothing lost, never a chat that runs nowhere): the checks above passed, so this is rare (the program would not start). The device it came from is asked to take it again,
-        // the same "run it there" move; that device still holds every line. If it is off, the chat stays here and can be started again.
         const why = (await svc.talkOnlyPreflight(chatId)) ?? 'cannot-start';
-        return this.startFailedHere(chatId, before && !before.isThisDevice && before.deviceOnline ? before.device : undefined, why);
+        return this.startFailedHere(chatId, why);
       }
       return { ok: true, sessionId, started: true };
     }
@@ -657,7 +648,7 @@ export class MeshDevicesUi {
     // WHY only a plain short alias reaches the engine: it is a model name typed into a request frame, never a path or a command
     const model = req.model && /^[A-Za-z0-9._:[\]-]{1,80}$/.test(req.model) ? req.model : undefined;
     const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model);
-    return r.ok ? { ok: true, chatId: t.chat } : { ok: false, failure: moveFailure(r.reason) };
+    return r.ok ? { ok: true, chatId: t.chat } : { ok: false, failure: moveFailure(r.reason, r.detail) };
   }
 
   // ---------------------------------------------------------------- adding a device (this device shows the code)
@@ -824,12 +815,14 @@ export class MeshDevicesUi {
 }
 
 /** A target's named refusal (or the asker's own `offline` / `no-answer`) as the engine's failure reasons. */
-function moveFailure(reason: string): MeshFailure {
+function moveFailure(reason: string, detail?: string): MeshFailure {
   switch (reason) {
     case 'offline': return { reason: 'device-offline' };
     case 'no-answer': return { reason: 'no-answer' };
     case 'busy': return { reason: 'target-busy' };
-    case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'claude-missing': case 'cannot-start': case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': case 'chat-arriving': return { reason };
+    case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'claude-missing': return { reason };
+    case 'cannot-start': return { reason, ...(detail ? { detail } : {}) };
+    case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': case 'chat-arriving': return { reason };
     default: return { reason: 'error' };
   }
 }

@@ -35,6 +35,7 @@ export interface MoveHostDeps {
   talkOnlyDir?(chat: string): Promise<string>;
   /** Resolves false when the session just started for this conversation exited before it was up (main/first-start.ts). */
   cameUp?(conversationId: string): Promise<boolean | 'closed'>;
+  startWhy?(conversationId: string): string | undefined;
   /** The account's sign-in state ('signed-in' | 'signed-out' | 'not-installed' | 'unknown'). */
   claudeSignIn(): Promise<string>;
 }
@@ -50,6 +51,7 @@ export function signInForTakeover(s: { state: string; expired?: boolean }): stri
 
 export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
   const sessionOf = (chat: string): string | null => meshHost()?.sessionIdForChat(chat) ?? null;
+  const failures = new Map<string, string>();
   // WHY one function for both the start check and the takeover (two-computer run 3: three different routes took a chat over on a device with no Claude sign-in): the assistant's own providers carry their own sign-in, so only a Claude chat is asked.
   const signInRefusal = async (runtime: MeshChatKind): Promise<'signed-out' | 'claude-missing' | null> => {
     // (the assistant's providers are checked by the model match; Antigravity's sign-in when agy starts)
@@ -92,33 +94,36 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     },
     signInRefusal,
     cameUp: async (conversationId) => (await d.cameUp?.(conversationId)) ?? true,
+    startFailure: (chat) => failures.get(chat),
     async startSession(a) {
       if (sessionOf(a.chat)) return true;
+      failures.delete(a.chat);
+      const failed = (why: string): false => { failures.set(a.chat, why.slice(0, 500)); return false; };
       // WHY (live bug: a second process on one conversation was possible): this device's own window may have started the chat a moment ago and not yet been registered as its session. Never start a second one beside it.
-      if (byKind(a.runtime, { 'claude-code': true, native: false, antigravity: false }) && d.startingFor?.(a.sessionId)) return false;
+      if (byKind(a.runtime, { 'claude-code': true, native: false, antigravity: false }) && d.startingFor?.(a.sessionId)) return failed('A window on this device was already starting this chat.');
       // WHY the folder is checked again HERE (talk-only engine): a start with no project folder is either talk-only (asked for by name) or refused. It never falls back to the home folder, and a native chat never
       // starts a fresh empty copy of itself under the same id (session-manager.ts meshStart; ipc-handlers.ts).
       if (!a.talkOnly) {
-        if (!a.cwd) return false;
-        try { if (!(await fs.promises.stat(a.cwd)).isDirectory()) return false; } catch { return false; /* benign: the project folder is gone; the caller leaves the chat this device's and not running */ }
+        if (!a.cwd) return failed('This chat has no project folder on this device.');
+        try { if (!(await fs.promises.stat(a.cwd)).isDirectory()) return failed(`Not a folder: ${a.cwd}`); } catch (e) { return failed(e instanceof Error ? e.message : String(e)); /* benign: the folder is gone; the cause goes to the caller */ }
       }
-      if (a.talkOnly && byKind(a.runtime, { 'claude-code': false, native: false, antigravity: true })) return false; // agy cannot run without files
+      if (a.talkOnly && byKind(a.runtime, { 'claude-code': false, native: false, antigravity: true })) return failed('Antigravity cannot run without files.'); // agy cannot run without files
       const picked = resolveChatModel(await d.modelsFor(a.runtime), a.runtime, a.model, a.provider);
-      if (!picked.ok) return false; // the device lost the model between the check and the start: the chat stays this device's and starts when someone opens it
+      if (!picked.ok) return failed(`This device no longer has the chat's model (${a.model ?? 'unknown'}).`); // the device lost the model between the check and the start: the chat stays this device's and starts when someone opens it
       const provider = providerOfKind(kindOfChatId(a.chat));
       try {
         // WHY the scratch folder is made inside the try: a failure to make it is a failed start, like any other, never a start in the wrong folder
-        if (a.talkOnly && !d.talkOnlyDir) return false; // no scratch folder to run in: a talk-only start is refused, never run somewhere else
+        if (a.talkOnly && !d.talkOnlyDir) return failed('No folder to talk in without files.'); // no scratch folder to run in: a talk-only start is refused, never run somewhere else
         const cwd = a.talkOnly ? await d.talkOnlyDir!(a.chat) : a.cwd!;
         await d.createSession({ name: path.basename(a.cwd ?? cwd) /* WHY the project's name even when talk-only: no new words on the tab; a resumed chat takes its stored title anyway */, cwd, skipPermissions: false, provider, resumeSessionId: a.sessionId, meshStart: true, ...(a.talkOnly ? { talkOnly: { transcriptCwd: a.cwd } } : {}), ...(a.note ? { contextNote: a.note } : {}), ...(picked.alias ? { model: picked.alias } : {}), ...(picked.binding ? { binding: picked.binding } : {}) });
-      } catch { return false; /* benign: the caller logs that the chat did not start and leaves it this device's */ }
+      } catch (e) { return failed(e instanceof Error ? e.message : String(e)); /* benign: the cause goes to the caller, who leaves the chat this device's */ }
       // WHY: see first-start.ts. A program that exits at once is answered "cannot start", so the chat goes back.
       // (only Claude Code comes up after its start returns)
       const up = byKind(a.runtime, { 'claude-code': false, native: true, antigravity: true }) ? true : await d.cameUp?.(a.sessionId);
-      if (up === false) return false;
+      if (up === false) return failed(d.startWhy?.(a.sessionId) ?? 'The program exited while starting.');
       // WHY true with no session: it was closed on purpose while starting; "false" would reopen it on the device it left
       if (up === 'closed') return true;
-      return sessionOf(a.chat) !== null;
+      return sessionOf(a.chat) !== null || failed('The program started and then had no session.');
     },
   };
 }

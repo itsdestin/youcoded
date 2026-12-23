@@ -882,6 +882,7 @@ export function registerIpcHandlers(
 
   // Forward session exit events — exitCode is piped through to the renderer
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
+  sessionManager.on('pty-output', (sessionId: string, data: string) => firstStarts.output(sessionId, data));
   sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
     firstStarts.ended(sessionId, exitCode);
     chatOnlyModes.delete(sessionId);
@@ -1649,6 +1650,7 @@ export function registerIpcHandlers(
     ownerOf: (id) => windowRegistry?.getOwner(id) ?? windowRegistry?.resolveAudience(id).windowIds[0] ?? windowRegistry?.getLeaderId() ?? (!mainWindow.isDestroyed() ? mainWindow.webContents.id : null) ?? null,
     createSession: (opts) => createSession(null, opts),
     cameUp: (conversationId) => firstStarts.outcome(conversationId),
+    startWhy: (conversationId) => firstStarts.why(conversationId),
     // WHY under the app's own data folder, one folder per chat: a talk-only chat needs a real folder to run in that holds nothing of the person's (never $HOME). The name is a hash, never chat words.
     talkOnlyDir: talkOnlyScratchDir,
     // WHY a fresh read, never the 60 s memory (see signInForTakeover): the answer decides whether a chat may be taken over
