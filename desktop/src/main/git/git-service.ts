@@ -14,6 +14,8 @@ import type {
 } from '../../shared/git-types';
 
 export const LOG_PAGE = 20;
+// The patch is parsed: the person's colour, external-diff and textconv settings would empty or garble it.
+const PLAIN_PATCH = ['--no-color', '--no-ext-diff', '--no-textconv'];
 const MAX_UNTRACKED_BYTES = 1024 * 1024; // beyond this, show as binary-style stub
 
 // WHY: NUL-delimit metadata as well as --numstat paths; control characters
@@ -186,7 +188,7 @@ export async function gitFileReview(
       const binary = text === null; // shown as the "no line diff" stub
       uncommitted = { hunks, counts: countsFromHunks(hunks), staged: entry.staged, untracked: entry.untracked, inHead: false, binary, conflicted };
     } else {
-      const diff = await execGit(repoRoot, ['diff', 'HEAD', '--', rel]);
+      const diff = await execGit(repoRoot, ['diff', ...PLAIN_PATCH, 'HEAD', '--', rel]);
       // A diff too large to read is a "no line diff" stub: history and Revert must still be reachable.
       if (diff.code !== 0 && !diff.tooLarge) return fail<GitFileReviewResult>(base, errText(diff));
       const { hunks, binary } = diff.tooLarge ? { hunks: [], binary: true } : parseUnifiedDiff(diff.stdout);
@@ -227,7 +229,7 @@ export async function gitCommitFileDiff(
   if (loc === 'outside') return { ok: false, error: 'path-outside-project', hunks: [], binary: false };
   if (!loc) return { ok: false, error: 'not-a-git-repository', hunks: [], binary: false };
   if (!/^[0-9a-f]{4,40}$/i.test(sha)) return { ok: false, error: 'invalid-sha', hunks: [], binary: false };
-  const args = ['show', sha, '--format='];
+  const args = ['show', ...PLAIN_PATCH, sha, '--format='];
   // -M with both paths: otherwise a rename shows as the whole file added. If prevPath does not locate, show
   // the add side rather than fail.
   let paired = false;

@@ -533,6 +533,16 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     expect(second.hasMore).toBe(false);
   });
 
+  // Either setting left the review with no lines changed while Revert was still offered.
+  it.each([['color.ui', 'always'], ['diff.external', 'true']])('shows the diff with %s=%s configured', async (key, value) => {
+    sh(root, ['config', key, value]);
+    await fs.promises.writeFile(path.join(root, 'a.txt'), 'one\nTWO\n');
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.counts).toEqual({ added: 1, removed: 1 });
+    const past = await gitCommitFileDiff(root, r.log[0].sha, 'a.txt');
+    expect(past.hunks[0]?.lines).toEqual(['+one', '+two']);
+  });
+
   // Unmerged (`u`) porcelain lines must report as conflicted, never clean.
   it('fileStatus + fileReview: a mid-merge conflicted file reports conflicted, never clean', async () => {
     sh(root, ['checkout', '-b', 'side']);
