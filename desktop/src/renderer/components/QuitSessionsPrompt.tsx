@@ -7,16 +7,17 @@ import { Button, CARD_LEVEL_1, Dialog, Toggle } from './ui';
 
 export default function QuitSessionsPrompt({ count, onCancel, onConfirm, reason }: {
   count: number;
-  /** 'update': raised by Restart to update, so it says restart, not close. */
-  reason?: 'update';
+  /** Raised by Restart to update or Settings' Restart now, so it says restart, not close. */
+  reason?: 'update' | 'restart';
   onCancel: () => void;
   onConfirm: (reopen: boolean) => void;
 }) {
   const [reopen, setReopen] = useState(false);
+  const title = reason === 'update' ? 'Restart to update' : reason === 'restart' ? 'Restart YouCoded' : 'Close window';
   return (
     // layer={3}: L3 Critical, like other destructive confirmations. No Enter-to-confirm: closing
     // ends sessions, so it takes a click.
-    <Dialog open onClose={onCancel} size="panel" title={reason === 'update' ? 'Restart to update' : 'Close window'} layer={3} screen="chat/quit-sessions"
+    <Dialog open onClose={onCancel} size="panel" title={title} layer={3} screen="chat/quit-sessions"
       footer={
         <div className="flex items-center justify-between gap-3">
           <label className="flex items-center gap-2 text-xs text-fg cursor-pointer select-none whitespace-nowrap">
@@ -24,7 +25,7 @@ export default function QuitSessionsPrompt({ count, onCancel, onConfirm, reason 
             Resume on Next Launch?
           </label>
           <Button size="sm" variant="danger" className="whitespace-nowrap" onClick={() => onConfirm(reopen)}>
-            {reason === 'update' ? 'Restart' : 'Close window'}
+            {reason ? 'Restart' : 'Close window'}
           </Button>
         </div>
       }>
@@ -33,7 +34,7 @@ export default function QuitSessionsPrompt({ count, onCancel, onConfirm, reason 
           You have {count} active session{count === 1 ? '' : 's'} - proceed?
         </p>
         <p className="text-2xs text-fg-muted leading-snug">
-          {reason === 'update' ? 'Restarting' : 'Closing this window'} will end your active sessions. Would you like an offer to resume these sessions the next time you launch YouCoded?
+          {reason ? 'Restarting' : 'Closing this window'} will end your active sessions. Would you like an offer to resume these sessions the next time you launch YouCoded?
         </p>
       </div>
     </Dialog>
