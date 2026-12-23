@@ -57,6 +57,11 @@ function saveErrorMessage(res: any): string {
   }
   // A `../` record refused at save time says the same as when it is opened.
   if (err === 'outside-projects' || err === 'not-in-home-project' || err === 'record-unreadable') return describeReadError(err, res?.code);
+  if (err === 'artifact-not-found') {
+    return res.folderMissing
+      ? 'Not saved: the folder this file was in was moved or deleted. Copy your text before closing.'
+      : 'Not saved: YouCoded couldn’t find where this file belongs. Copy your text before closing.';
+  }
   return `Save failed: ${String(err ?? 'unknown error')}`;
 }
 
