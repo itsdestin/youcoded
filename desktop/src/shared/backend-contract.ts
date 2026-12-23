@@ -26,6 +26,7 @@ import type { SyncChannelTypes } from './sync-channel-types';
 import type { SessionChannelTypes, ChatExportRequest, ChatExportResult } from './session-channel-types';
 import type { ConversationQueueChannelTypes, ConversationQueueBridge } from './conversation-queue-channel-types';
 import type { NativeChannelTypes } from './native-channel-types';
+import type { LinkedAgentsChannelTypes, LinkedAgentsBridge } from './linked-agents';
 import type { ModelsChannelTypes } from './models-channel-types';
 import type { FilesChannelTypes } from './files-channel-types';
 import type { PageShareBridge, PageShareChannelTypes } from './page-share-types';
@@ -64,6 +65,7 @@ export const IPC = {
   SESSION_SWITCH: 'session:switch',
   // A window tells main which session it shows.
   SESSION_SELECTED: 'session:selected',
+  SESSION_TERMINAL_PROGRAMS: 'session:terminal-programs',
   SKILLS_LIST: 'skills:list',
   COMMANDS_LIST: 'commands:list',
   SKILLS_LIST_MARKETPLACE: 'skills:list-marketplace',
@@ -612,6 +614,11 @@ export const IPC = {
   SPECIALISTS_SAVE: 'specialists:save',
   SPECIALISTS_DELETE: 'specialists:delete',
   SPECIALISTS_EVENT: 'specialists:event',
+  // Outside agents (Settings → Specialists → Other agents). The computer's own window only.
+  LINKED_AGENTS_LIST: 'linked-agents:list',
+  LINKED_AGENTS_SET_ENABLED: 'linked-agents:set-enabled',
+  LINKED_AGENTS_ADD: 'linked-agents:add',
+  LINKED_AGENTS_REMOVE: 'linked-agents:remove',
   // Local llama.cpp engine
   ENGINE_STATUS: 'engine:status',
   ENGINE_INSTALL: 'engine:install',
@@ -888,7 +895,7 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
  *  so a handler, the desktop bridge and the phone shim cannot disagree about a channel's shape.
  *  `request` is the ONE object the caller sends (void = no payload). A family adds its rows here
  *  when it moves into the table. */
-export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes {
+export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, TtsChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, LinkedAgentsChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes {
   'tags:list': { request: void; response: TagListResult };
   'tags:create': { request: { label: string; color: string }; response: TagMutationResult };
   'tags:update': { request: { id: string; patch: TagPatch }; response: TagMutationResult };
@@ -967,7 +974,7 @@ interface SessionBridge {
     force(id: string, consent: boolean, expectedHolderId: string): Promise<HandoffAttemptResult>;
     cancel(id: string): Promise<HandoffAttemptResult>;
   };
-  create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native' | 'antigravity'; model?: string; binding?: { providerId: string; modelId: string }; agyNoticeAccepted?: boolean; effort?: string }): Promise<any>;
+  create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native' | 'antigravity' | 'shell'; model?: string; binding?: { providerId: string; modelId: string }; agyNoticeAccepted?: boolean; effort?: string; startWith?: string }): Promise<any>;
   /** The ONE way a conversation is filled (main/session-open.ts). Undefined when this bridge has no host record (Android's own runtime). */
   open(req: { sessionId: string; claudeSessionId?: string; projectSlug?: string; fresh?: boolean }): Promise<import('./session-open-types').OpenReply | undefined>;
   /** Ends a phone's watch (`open` starts it). A window answers ok and changes nothing. */
@@ -1010,6 +1017,7 @@ interface SessionBridge {
   setNote(sessionId: string, note: string): Promise<unknown>;
   getMeta(sessionId: string): Promise<SessionMetaResult>;
   // Conversation ids open at the last shutdown. Desktop-only (Android answers []/{ok:true}); the renderer skips it off-desktop.
+  terminalPrograms(): Promise<Array<{ id: string; name: string }>>;
   reopenList(): Promise<ReopenEntry[]>;
   forgetReopen(ids: string[]): Promise<{ ok: boolean }>;
   exportDocument(request: ChatExportRequest): Promise<ChatExportResult>;
@@ -1462,6 +1470,8 @@ interface ClaudeApi {
     save: (request: import('./types').SpecialistSaveRequest) => Promise<import('./types').SpecialistSaveResult>;
     delete: (id: string, cwd?: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   };
+  // Outside agents a chat can hand work to (shared/linked-agents.ts).
+  linkedAgents: LinkedAgentsBridge;
   // Local llama.cpp engine. install() streams via onInstallProgress; onStatusChanged pushes state changes.
   engine: {
     status: () => Promise<any>;
