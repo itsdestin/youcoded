@@ -13,6 +13,13 @@ describe('a mail address, read', () => {
       { label: 'Message', value: 'INVOICE\n\nTo: Maya' },
     ]);
   });
+  it('lists what follows a # too: a mail program is handed the whole address', () => {
+    expect(mailParts(new URL('mailto:maya@x.test?body=hi#&bcc=other@b.test'))).toEqual([
+      { label: 'To', value: 'maya@x.test' },
+      { label: 'Bcc', value: 'other@b.test' },
+      { label: 'Message', value: 'hi#' },
+    ]);
+  });
   it('has no To line without an address, and keeps a part encoded when decoding would hide characters', () => {
     expect(mailParts(new URL('mailto:?subject=%E2%80%AEtxt'))).toEqual([{ label: 'Subject', value: '%E2%80%AEtxt' }]);
   });
