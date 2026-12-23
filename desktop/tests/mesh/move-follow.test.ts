@@ -90,6 +90,32 @@ describe('a device whose chat moved to another device stops running it', () => {
   });
 });
 
+describe('messages still waiting when the chat moves away are kept as "not sent"', () => {
+  const waiting = [{ id: 's1', text: 'and then tidy up', at: 5 }, { id: 's2', text: 'see this', attachments: ['/tmp/a.png'], at: 6 }];
+  it('kept before the session ends, still there after a restart, and Discard removes one', async () => {
+    const dir = tmp('handover-'); const { a, st } = app();
+    a.waitingMessages = () => { expect(st.session).toBe(true); return waiting; };
+    await handOver(dir, a).h.learned(CHAT, 'bb'.repeat(16));
+    const again = handOver(dir, a).h;
+    expect(await again.unsent(CHAT)).toEqual(waiting);
+    await again.resume();                                       // the unsent note is not taken for an unfinished hand-over
+    expect(st.ended).toBe(1);
+    await again.discardUnsent(CHAT, 's1');
+    expect(await again.unsent(CHAT)).toEqual([waiting[1]]);
+    await again.discardUnsent(CHAT, 's2');
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+  it('a failed end asks again and lists nothing twice', async () => {
+    const dir = tmp('handover-'); const { a } = app({ endFails: true });
+    a.waitingMessages = () => waiting;
+    const { h } = handOver(dir, a);
+    await h.learned(CHAT, 'bb'.repeat(16));
+    await h.resume();
+    expect(await h.unsent(CHAT)).toEqual(waiting);
+    h.stop?.();
+  });
+});
+
 describe('starting a chat that is this device\'s', () => {
   const deps = (a: MoveHostApp) => ({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code', model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => true });
   it('starts it once even when asked twice at the same time, and does nothing when it already runs', async () => {

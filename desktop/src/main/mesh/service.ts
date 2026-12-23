@@ -62,7 +62,7 @@ import { ChatMover, GROUP_MOVE, isMoveKind, type MoveHold, type MoveOutcome, typ
 import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
 import { ChatProviderRecordDamaged, ChatProviderRecords } from './chat-provider-record';
-import { moveHost } from './move-bridge';
+import { moveHost, type UnsentMessage } from './move-bridge';
 import { activeMeshUi } from './active';
 import { stillPaired, WatchOpens } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
@@ -1297,6 +1297,9 @@ export class MeshService {
     return (await this.devicesOnline()).includes(to);
   }
   /** THE start gate's question (mesh move rebuild, step 2): the device this chat is on when that is not this one; null = a start here is fine (also: Mesh off, unknown chat, nobody's). */
+  /** Messages typed here that were never sent because the chat moved away, and "Discard" for one of them. No screen yet. */
+  unsentMessages(chat: string): Promise<UnsentMessage[]> { return this.#handOver?.unsent(chat) ?? Promise.resolve([]); }
+  discardUnsent(chat: string, id: string): Promise<void> { return this.#handOver?.discardUnsent(chat, id) ?? Promise.resolve(); }
   async mustContinue(chat: string): Promise<boolean> {
     if (!this.#hostChange) return false;
     const d = await this.hostChange.decision(chat);

@@ -2,7 +2,7 @@
 // Kept outside mesh/ for the same reason mesh-host-app.ts is: the Mesh must not import the session manager. Everything here is a thin translation to code the app already has.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { MoveHostApp } from './mesh/move-bridge';
+import type { MoveHostApp, UnsentMessage } from './mesh/move-bridge';
 import { meshHost } from './mesh/watch/app-bridge';
 import { resolveChatModel, type HostModels } from './host-models';
 import type { ModelBinding } from '../shared/provider-types';
@@ -17,6 +17,8 @@ export interface MoveHostDeps {
   /** The app's own teardown (the one session:destroy runs). */
   /** `chat` (when the end is a move away) is told to the window so its old tab can offer to open the chat where it runs now. */
   destroySession(sessionId: string, chat?: string): Promise<boolean>;
+  /** The messages still waiting in a session, with their words. */
+  queued?(sessionId: string): UnsentMessage[];
   /** The window that owns a session (null: none, a phone's, or unknown). */
   ownerOf(sessionId: string): number | null;
   /** The app's own session start with no window attached (what a phone's session:create runs): the session belongs to the primary window as a background tab, no focus taken. */
@@ -60,6 +62,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     // WHY every live session and not only mesh chats: a reply being written on this device is lost if it sleeps, whoever is watching (mesh/awake.ts)
     anyReplyRunning: () => (d.liveSessionIds?.() ?? []).some((id) => d.busy(id).reply),
     messageWaiting: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).waiting : false; },
+    waitingMessages: (chat) => { const s = sessionOf(chat); return s ? d.queued?.(s) ?? [] : []; },
     providerOf: (chat) => { const s = sessionOf(chat); return s ? d.providerOf(s) : null; },
     modeOf: (chat) => { const s = sessionOf(chat); return s ? d.modeOf?.(s) ?? null : null; },
     async endSession(chat) {

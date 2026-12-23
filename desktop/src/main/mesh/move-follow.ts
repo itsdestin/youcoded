@@ -14,7 +14,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { ensureDir, readFileIfExists, writeFileDurable } from './fs-durable';
-import type { MoveHostApp } from './move-bridge';
+import type { MoveHostApp, UnsentMessage } from './move-bridge';
 
 export interface HandOverDeps {
   /** `<mesh dir>/handover` */
@@ -46,6 +46,7 @@ interface Handed { v: 1; chat: string; to: string }
 const handedFile = (d: HandOverDeps, chat: string): string => path.join(d.dir, `handed-${createHash('sha256').update(chat).digest('hex').slice(0, 40)}.json`);
 /** How long to wait before trying again to end a session that would not end: 1 s, doubling, never more than 10 s (the hold on messages is renewed at every try, and it lasts 30 s). */
 const RETRY_FIRST_MS = 1000; const RETRY_MAX_MS = 10_000;
+const unsentFile = (d: HandOverDeps, chat: string): string => path.join(d.dir, `unsent-${createHash('sha256').update(chat).digest('hex').slice(0, 40)}.json`);
 const file = (d: HandOverDeps, chat: string): string => path.join(d.dir, `${createHash('sha256').update(chat).digest('hex').slice(0, 40)}.json`);
 
 /** The first 8 characters of the conversation id: enough to match the other device's log, nothing of the chat itself. */
@@ -71,6 +72,24 @@ export class HandOver {
     if (!this.#handed.delete(chat)) return;
     await fs.promises.rm(handedFile(this.#d, chat), { force: true });
   }
+  /** Messages that were waiting here when the chat moved away: never sent, kept until the person discards them (across restarts). */
+  async unsent(chat: string): Promise<UnsentMessage[]> {
+    const raw = await readFileIfExists(unsentFile(this.#d, chat));
+    try { const j = JSON.parse(raw?.toString('utf8') ?? 'null') as { items?: UnsentMessage[] } | null; return Array.isArray(j?.items) ? j.items : []; }
+    catch { this.#d.log?.('handover-unsent-damaged'); return []; /* benign: an unreadable note shows nothing; the file is left as it is */ }
+  }
+  async discardUnsent(chat: string, id: string): Promise<void> {
+    const left = (await this.unsent(chat)).filter((m) => m.id !== id);
+    if (left.length) await writeFileDurable(unsentFile(this.#d, chat), Buffer.from(JSON.stringify({ v: 1, chat, items: left })));
+    else await fs.promises.rm(unsentFile(this.#d, chat), { force: true });
+  }
+  async #keepUnsent(chat: string, waiting: UnsentMessage[]): Promise<void> {
+    if (!waiting.length) return;
+    const have = await this.unsent(chat);
+    const items = [...have, ...waiting.filter((w) => !have.some((h) => h.id === w.id))];
+    await writeFileDurable(unsentFile(this.#d, chat), Buffer.from(JSON.stringify({ v: 1, chat, items })));
+  }
+
   /** The mesh stops: no more retries. (A note still on disk is finished at the next start.) */
   close(): void { this.#closed = true; for (const t of this.#retries.values()) t.cancel(); this.#retries.clear(); }
 
@@ -117,6 +136,10 @@ export class HandOver {
       // WHY these INFO lines (live bug: the losing device logged nothing, so a stale tab could not be traced): ids cut short, never chat words
       this.#d.log?.('handover-asked', { chat: shortChat(chat), to: to.slice(0, 8), hasSession: app?.hasSession(chat) ? 'yes' : 'no' });
       if (app?.hasSession(chat)) {
+        // WHY kept BEFORE the session ends: messages still waiting live in the session and would vanish with it (owner: they show "not sent"). If they cannot be
+        // written down the session is not ended yet, and the whole step is tried again.
+        try { await this.#keepUnsent(chat, app.waitingMessages?.(chat) ?? []); }
+        catch { this.#d.log?.('handover-unsent-not-kept'); return false; /* benign: the hold stays and the caller tries again */ }
         let windowId: number | null; let endedId: string | undefined;
         try { ({ windowId, sessionId: endedId } = await app.endSession(chat)); this.#d.log?.('handover-session-ended', { chat: shortChat(chat), window: windowId ?? -1 }); }
         catch { this.#stuck.add(chat); this.#d.log?.('handover-end-failed'); return false; /* WHY the hold stays: the old session still runs, and a chat must never keep taking messages on the device it left. The note stays too; a retry (and the next start) ends it. */ }

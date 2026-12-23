@@ -27,7 +27,7 @@
 // create-runtime imports Electron, and the record is built there.
 import { randomBytes } from 'crypto';
 import type { SessionSummary } from '../shared/session-summary-types';
-import type { SessionLive } from '../shared/session-live-types';
+import type { QueuedItem, SessionLive } from '../shared/session-live-types';
 import type { BrowserPrompt } from '../shared/browser-types';
 import type { InputBlock } from '../shared/cc-input-focus';
 import { isNativeStartupState, type NativeStartupState } from '../shared/native-startup';
@@ -796,6 +796,12 @@ export class SessionRecords {
    * Is a reply being written or about to be, and is anything waiting to be sent? WHY more than `working` (a move must never cut a reply): `working` is only set once the turn's first line is folded, so it reads false (a) between
    * a send being accepted and its line being recorded, which `lastSendAt` covers for a few seconds until a turn ends, and (b) while messages wait behind a card or pop-up, which `queued` says.
    */
+  /** The messages still waiting their turn, words included (both kinds of chat publish them as the `queue` snapshot). */
+  waitingMessages(sessionId: string): Array<{ id: string; text: string; attachments?: string[]; at: number }> {
+    const q = (this.records.get(sessionId)?.queueSnapshot as { queue?: QueuedItem[] } | undefined)?.queue ?? [];
+    return q.map((m) => ({ id: m.sendId ?? m.queueId, text: m.content, at: m.timestamp, ...(m.attachments?.length ? { attachments: [...m.attachments] } : {}) }));
+  }
+
   busy(sessionId: string, now = Date.now()): { reply: boolean; waiting: boolean } {
     const rec = this.records.get(sessionId);
     if (!rec) return { reply: false, waiting: false };
