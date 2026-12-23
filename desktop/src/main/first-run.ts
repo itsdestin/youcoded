@@ -665,7 +665,8 @@ export class FirstRunManager extends EventEmitter {
     const label = /^https?:\/\//i.test(name) ? 'Local endpoint' : name;
     let id: string | null = null;
     let created = false;
-    const drop = async () => { if (id && created) await deps.providers.remove(id).catch(() => { /* best effort */ }); };
+    // benign: an entry left behind answers nothing and can be removed in Settings
+    const drop = async () => { if (id && created) await deps.providers.remove(id).catch(() => {}); };
     this.startWay();
     this.noteSetupChoice('local');
     try {
