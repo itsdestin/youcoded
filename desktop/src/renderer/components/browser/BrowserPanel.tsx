@@ -18,6 +18,7 @@ import { plainMessage } from '../../utils/ipc-error';
 import BrowserAskCard, { BrowserDownloadFailed, BrowserDownloadProgress } from './BrowserAskCard';
 import { MenuIcon } from '../context-menu/menu-icons';
 import { addPagePicture, askAboutPage } from './ask-about-page';
+import { shortcutLetter } from '../../utils/shortcut-letter';
 
 const dismissedDownloads = new Set<number>();
 
@@ -105,7 +106,7 @@ const SPECIAL_KEY = /^(F\d{1,2}|Enter|Backspace|Tab|Escape|Delete|Arrow(Left|Rig
  *  plain character, a named key (with modifiers) otherwise, 'paste' for
  *  Ctrl/Cmd+V (the page gets the clipboard's text), 'copy'/'cut' for Ctrl/Cmd+C/X
  *  (the page's highlight goes to the clipboard), null to ignore. */
-export function keyEventFor(e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; getModifierState?: (k: 'AltGraph') => boolean }, mac = /mac/i.test(navigator.platform)): BrowserInputEvent | 'paste' | 'copy' | 'cut' | { panel: PanelKey } | null {
+export function keyEventFor(e: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; getModifierState?: (k: 'AltGraph') => boolean }, mac = /mac/i.test(navigator.platform)): BrowserInputEvent | 'paste' | 'copy' | 'cut' | { panel: PanelKey } | null {
   const single = [...e.key].length === 1;
   // AltGr (Windows: Ctrl+Alt) and Option (Mac) are how many keyboards TYPE @ € {: send the character, not a shortcut.
   if (single && (e.getModifierState?.('AltGraph') || (e.ctrlKey && e.altKey && !/^[a-z0-9]$/i.test(e.key)) || (mac && e.altKey && !e.ctrlKey && !e.metaKey))) {
@@ -114,7 +115,7 @@ export function keyEventFor(e: { key: string; ctrlKey: boolean; metaKey: boolean
   const cmd = e.ctrlKey || e.metaKey;
   // The app does copy/cut/paste: a hidden browser's clipboard is its own, not the computer's.
   if (cmd && !e.altKey) {
-    const k = e.key.toLowerCase();
+    const k = shortcutLetter(e);
     if (k === 'v') return 'paste';
     if (k === 'c') return 'copy';
     if (k === 'x') return 'cut';
@@ -133,7 +134,8 @@ export function keyEventFor(e: { key: string; ctrlKey: boolean; metaKey: boolean
   if (single && !cmd && !e.altKey) return { type: 'text', text: e.key };
   if (!single && !SPECIAL_KEY.test(e.key)) return null; // Shift alone, Dead, Process…
   const mods = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.metaKey && 'Meta', e.shiftKey && !single && 'Shift'].filter(Boolean);
-  return { type: 'key', key: [...mods, e.key].join('+') };
+  // A shortcut goes by its letter: a page key is named in Latin (the computer refuses other names).
+  return { type: 'key', key: [...mods, single ? shortcutLetter(e) : e.key].join('+') };
 }
 
 /** Where a point on the drawn picture is on the page (CSS px), or null outside it.

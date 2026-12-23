@@ -770,3 +770,17 @@ describe('a website\'s pop-up in the panel', () => {
     await waitFor(() => expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', dialog: { id: 2, ok: true, text: 'Grace' } }));
   });
 });
+
+describe('shortcuts on a non-Latin layout', () => {
+  it.each([
+    ['\u0441', 'KeyC', 'copy'], ['\u043c', 'KeyV', 'paste'], ['\u0447', 'KeyX', 'cut'],
+  ])('%s on %s is %s', (key, code, want) => {
+    expect(keyEventFor({ key, code, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false })).toBe(want);
+  });
+
+  it('sends select all by its Latin name, and leaves Dvorak to its own letters', () => {
+    const ctrl = { ctrlKey: true, metaKey: false, altKey: false, shiftKey: false };
+    expect(keyEventFor({ key: '\u0444', code: 'KeyA', ...ctrl })).toEqual({ type: 'key', key: 'Control+a' });
+    expect(keyEventFor({ key: 'c', code: 'KeyI', ...ctrl })).toBe('copy');
+  });
+});

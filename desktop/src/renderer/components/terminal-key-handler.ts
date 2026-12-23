@@ -2,6 +2,7 @@
 import { copyText } from './context-menu/clipboard';
 import { announceFailed } from '../utils/announce';
 import { isRemoteMode } from '../platform';
+import { shortcutLetter } from '../utils/shortcut-letter';
 
 // The slice of xterm's Terminal used here, so tests can fake it.
 export interface ClipboardTerminal {
@@ -21,7 +22,7 @@ export function createTerminalKeyHandler(terminal: ClipboardTerminal): (e: Keybo
     if (e.type !== 'keydown') return true;
     const mod = e.ctrlKey || e.metaKey;
     if (!mod || e.shiftKey || e.altKey) return true;
-    const key = e.key.toLowerCase();
+    const key = shortcutLetter(e);
     if (key === 'c' && terminal.hasSelection()) {
       // Highlight gone once copied, so the next Ctrl+C stops the program instead of copying again. A failed copy keeps it.
       void copyText(terminal.getSelection()).then((ok) => { if (ok) terminal.clearSelection(); else announceFailed('copy'); });
