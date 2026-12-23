@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { CommandEntry } from '../shared/types';
 import { pluginsRoot } from './plugin-home';
+import { readEnabledPlugins } from './claude-settings';
 
 /** Folders in `dir`: links and the installer's dot-named half-finished copies are not plugins. */
 async function foldersIn(dir: string): Promise<string[]> {
@@ -20,10 +21,7 @@ async function jsonIn(file: string): Promise<Record<string, any>> {
  *  and enabled. WHY not every folder under marketplaces/: Claude Code keeps a marketplace's whole catalogue there,
  *  so "/" listed commands from plugins nobody installed. */
 export async function commandPluginDirs(claudeDir: string, cwd?: string): Promise<Array<{ slug: string; root: string }>> {
-  const settings = [path.join(claudeDir, 'settings.json')];
-  if (cwd) settings.push(path.join(cwd, '.claude', 'settings.json'), path.join(cwd, '.claude', 'settings.local.json'));
-  const enabled: Record<string, unknown> = {};
-  for (const file of settings) Object.assign(enabled, (await jsonIn(file)).enabledPlugins);
+  const enabled = await readEnabledPlugins(claudeDir, cwd);
 
   const found = new Map<string, string>(); // folder -> slug
   const ours = pluginsRoot();
