@@ -41,7 +41,8 @@ export function usePhoneFirstScreen({ isFirstRun, phoneLayout, sessions, pastTab
         if (opensLast && Array.isArray(list)) {
           const closed = lastClosedRef.current;
           const rows = (list as (PastChat & { lastModified?: number })[])
-            .filter((r) => !pastSkipRef.current.has(r.sessionId) && (!closed || (r.sessionId !== closed.id && (!closed.name || r.name !== closed.name))))
+            // Not synced or folder elsewhere: opening it by itself could only fail or lead nowhere.
+            .filter((r) => !r.notSyncedYet && !r.missingProject && !pastSkipRef.current.has(r.sessionId) && (!closed || (r.sessionId !== closed.id && (!closed.name || r.name !== closed.name))))
             .sort((x, y) => (y.lastModified ?? 0) - (x.lastModified ?? 0));
           // Quietly: the menu stays as is.
           if (rows[0]) openPastChat(rows[0], { keepMenu: true });

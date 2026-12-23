@@ -9,7 +9,7 @@ type Props = Omit<React.ComponentProps<typeof TextInput>, 'value' | 'onChange' |
   undoUnfinished?: boolean;
 };
 
-export function CheckedInput({ value, valid, onValid, undoUnfinished, ...rest }: Props) {
+function CheckedInput({ value, valid, onValid, undoUnfinished, ...rest }: Props) {
   // What is being typed; null = show the saved value (so leaving the field drops a half-typed one).
   const [typed, setTyped] = useState<string | null>(null);
   // WHY remembered: deleting "50" passes through "5", which is valid and was saved on the way. Left empty,
