@@ -152,7 +152,7 @@ describe('the buddy floater empty screen', () => {
   it('honours a saved non-Claude default instead of silently starting Claude', async () => {
     // The form must read `defaults.startModel` (the saved pick), not `defaults.model` (a Claude alias only).
     defaultsGet.mockResolvedValue({
-      projectFolder: '/p', skipPermissions: false, model: 'sonnet',
+      projectFolder: '/p', skipPermissions: true, model: 'sonnet',
       startModel: { runtime: 'native', providerId: 'openrouter', modelId: 'gpt-5' },
     });
     render(<BuddyWelcome onSessionCreated={vi.fn()} />);
