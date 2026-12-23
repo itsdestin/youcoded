@@ -268,6 +268,22 @@ export class ProviderRegistry {
     return (await this.secrets.get(p.secretRef)) ?? undefined;
   }
 
+  /** A direct key's chat requests also say what the key is worth, or Settings keeps reading "Connected" for one
+   *  chat has just refused (OpenRouter does the same in openRouterTurnFetch). */
+  private keyVerdictFetch(ref: string | undefined, key: string, google = false): typeof fetch {
+    return (async (input: any, init?: any) => {
+      const res = await fetch(input, init);
+      // Google answers a mistyped key with 400, not 401.
+      const refused = res.status === 401 || (google && res.status === 400
+        // benign: a body that is not JSON is not Google's bad-key shape
+        && isGoogleBadKey(await res.clone().json().catch(() => null)));
+      if (ref && refused) this.health?.recordCheck(ref, key, 'rejected');
+      // A reply that got through clears a refusal; nothing else needs writing on every turn.
+      else if (ref && res.ok && this.health?.get(ref)?.verdict === 'rejected') this.health.recordCheck(ref, key, 'verified');
+      return res;
+    }) as typeof fetch;
+  }
+
   /** THE factory. `serialToolCalls` applies to local-engine only. `cacheKey` (harness session id)
    *  drives prompt caching for chatgpt, anthropic, openrouter and openai (prompt-cache.ts).
    *  Throws plain-language errors. */
@@ -380,22 +396,23 @@ export class ProviderRegistry {
         if (!apiKey) throw notSetUp(`${p.label} needs an API key — add one in Assistant settings → Cloud providers.`);
         // The SDK's option schema lacks Sonnet 5.5's "off" (between_tools): anthropicBodyFixup
         // (reasoning/wire.ts) rewrites the `disabled` it is asked for.
+        const send = this.keyVerdictFetch(p.secretRef, apiKey);
         return cached('anthropic', createAnthropic({
           apiKey,
           fetch: (async (input: any, init?: any) => (typeof init?.body === 'string'
-            ? fetch(input, { ...init, body: anthropicBodyFixup(init.body, binding.modelId) })
-            : fetch(input, init))) as typeof fetch,
+            ? send(input, { ...init, body: anthropicBodyFixup(init.body, binding.modelId) })
+            : send(input, init))) as typeof fetch,
         })(binding.modelId));
       }
       case 'openai': {
         const apiKey = await this.keyFor(p);
         if (!apiKey) throw notSetUp(`${p.label} needs an API key — add one in Assistant settings → Cloud providers.`);
-        return cached('openai', createOpenAI({ apiKey })(binding.modelId));
+        return cached('openai', createOpenAI({ apiKey, fetch: this.keyVerdictFetch(p.secretRef, apiKey) })(binding.modelId));
       }
       case 'google': {
         const apiKey = await this.keyFor(p);
         if (!apiKey) throw notSetUp(`${p.label} needs an API key — add one in Assistant settings → Cloud providers.`);
-        return createGoogleGenerativeAI({ apiKey })(binding.modelId);
+        return createGoogleGenerativeAI({ apiKey, fetch: this.keyVerdictFetch(p.secretRef, apiKey, true) })(binding.modelId);
       }
       case 'chatgpt': {
         // Normally the virtual row, but a corrupt providers.json could carry this type too.
