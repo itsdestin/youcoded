@@ -89,6 +89,20 @@ describe('the listener is private by construction', () => {
     expect((server as any).wss.options.perMessageDeflate).toMatchObject({ threshold: 1024, zlibDeflateOptions: { level: 1 } });
   });
 
+  it('a port something else holds is a failed start with the system’s reason, not a thrown error', async () => {
+    const { createServer } = await import('net');
+    const holder = createServer();
+    await new Promise<void>((r) => holder.listen(0, '127.0.0.1', r));
+    try {
+      const { mockSessionManager, mockHookRelay, config } = makeServer();
+      config.port = (holder.address() as { port: number }).port;
+      const { RemoteServer } = await import('../src/main/remote-server');
+      server = new RemoteServer(mockSessionManager, mockHookRelay, config);
+      await expect(server.start()).rejects.toThrow(/EADDRINUSE/);
+      expect(server.isRunning()).toBe(false);
+    } finally { holder.close(); }
+  });
+
   it('two starts at once bind one listener, and the terminal is relayed once', async () => {
     // The Tailscale retry, the wake handler and the settings switch can all start it; a second bind rolled the first one back.
     const { mockSessionManager, mockHookRelay, config } = makeServer();
