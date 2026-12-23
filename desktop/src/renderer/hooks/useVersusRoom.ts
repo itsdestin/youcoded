@@ -142,6 +142,11 @@ export function useVersusRoom<S>(
             break;
           }
 
+          case 'leave': {
+            dispatch({ type: 'OPPONENT_LEFT' });
+            break;
+          }
+
           case 'room-full': {
             // Close the client to prevent a partysocket auto-reconnect loop.
             clientRef.current?.close();

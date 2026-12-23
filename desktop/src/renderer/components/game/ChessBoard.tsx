@@ -132,10 +132,10 @@ export default function ChessBoard({ connection, treatment = 'outline' }: Props)
 
   return (
     <div className="p-3 flex flex-col gap-2 shrink-0">
-      {state.opponentDisconnected && (
+      {state.screen === 'playing' && state.opponentDisconnected && (
         <StatusStrip
           tone="busy"
-          detail="They have a moment to come back before the game is called."
+          detail="You can wait for them, or leave."
           action={
             // Secondary actions are outlined, never bare text.
             <Button

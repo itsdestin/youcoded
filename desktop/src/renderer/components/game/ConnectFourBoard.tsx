@@ -85,10 +85,10 @@ export default function ConnectFourBoard({ connection }: Props) {
 
   return (
     <div className="flex flex-col gap-2 p-3">
-      {state.opponentDisconnected && (
+      {state.screen === 'playing' && state.opponentDisconnected && (
         <StatusStrip
           tone="busy"
-          detail="They have a moment to come back before the game is called."
+          detail="You can wait for them, or leave."
           action={
             <Button
               variant="secondary"

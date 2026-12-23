@@ -142,6 +142,12 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
     case 'OPPONENT_DISCONNECTED':
       return { ...state, opponentDisconnected: true };
 
+    // The opponent pressed Leave: there is nobody to wait for. A finished game keeps its result on
+    // screen (the `player-left` that follows stops a rematch).
+    case 'OPPONENT_LEFT':
+      if (state.screen !== 'playing') return state;
+      return gameReducer(state, { type: 'RETURN_TO_LOBBY', notice: `${state.opponent ?? 'Your opponent'} left the game.` });
+
     case 'OPPONENT_RECONNECTED':
       return { ...state, opponentDisconnected: false, opponent: action.username };
 

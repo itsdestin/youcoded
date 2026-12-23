@@ -84,4 +84,24 @@ describe.each([
     expect(clients[0].close).toHaveBeenCalled();
     expect(status).toHaveBeenLastCalledWith('idle');
   });
+
+  it('the opponent pressing Leave mid-game ends it: lobby, with who left', () => {
+    const { hook, send, status } = setup();
+    send({ type: 'leave', username: 'Opp' });
+    send({ type: 'player-left', username: 'Opp' });
+    expect(hook.result.current.state.screen).toBe('lobby');
+    expect(hook.result.current.state.lobbyNotice).toBe('Opp left the game.');
+    expect(clients[0].close).toHaveBeenCalled();
+    expect(status).toHaveBeenLastCalledWith('idle');
+  });
+
+  it('leaving after the game is over keeps the result on screen', () => {
+    const { hook, send } = setup();
+    act(() => hook.result.current.dispatch({ type: 'GAME_STATE', play: {}, turnSeat: 1, outcome: { winnerSeat: 0 } } as any));
+    send({ type: 'leave', username: 'Opp' });
+    send({ type: 'player-left', username: 'Opp' });
+    expect(hook.result.current.state.screen).toBe('game-over');
+    expect(hook.result.current.state.opponentDisconnected).toBe(true);
+    expect(hook.result.current.state.lobbyNotice).toBeNull();
+  });
 });

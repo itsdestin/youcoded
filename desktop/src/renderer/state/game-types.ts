@@ -87,6 +87,7 @@ export type GameAction =
   | { type: 'GAME_STATE'; play: unknown; turnSeat: Seat; outcome?: GameOutcome }
   | { type: 'CHAT_MESSAGE'; from: string; text: string }
   | { type: 'OPPONENT_DISCONNECTED' }
+  | { type: 'OPPONENT_LEFT' }
   | { type: 'OPPONENT_RECONNECTED'; username: string }
   | { type: 'ROOM_FULL' }
   | { type: 'ROOM_ENDED'; message: string }
