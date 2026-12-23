@@ -362,6 +362,7 @@ export class MeshDevicesUi {
     const chat = this.chatKeyFor(kind, conversationId);
     const row = (await svc.chats(chat)).find((r) => r.chatId === chat);
     if (!row) return null;
+    svc.preferChat?.(chat);
     const self = svc.status().deviceId;
     if (copy === undefined && hasFile && row.hostDevice === self) return null;
     const version = copy !== undefined ? row.versions.find((v) => v.version === copy)
@@ -383,6 +384,7 @@ export class MeshDevicesUi {
     const svc = this.#svc;
     const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
     if (!f) return { ok: false, reason: 'no-such-chat' };
+    svc.preferChat?.(chatId);
     // WHY answered like an offline device: the window then shows the popup whose button is "Continue here"
     if (f.needsContinue) return { ok: false, reason: 'device-offline' };
     if (f.isThisDevice) return { ok: false, reason: 'runs-here' };
