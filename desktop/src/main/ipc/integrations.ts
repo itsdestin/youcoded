@@ -12,7 +12,8 @@ const need = (): IntegrationInstaller => { if (!installer) throw new Error('inte
 export const integrationsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.INTEGRATIONS_LIST, kind: 'handle', handler: () => listWithState(need()) }),
   defineChannel({ name: IPC.INTEGRATIONS_STATUS, kind: 'handle', handler: ({ slug }) => need().status(slug) }),
-  defineChannel({ name: IPC.INTEGRATIONS_INSTALL, kind: 'handle', handler: ({ slug }) => need().install(slug) }),
+  // A phone's press does not open a password window on the computer: nobody may be there to see it.
+  defineChannel({ name: IPC.INTEGRATIONS_INSTALL, kind: 'handle', handler: ({ slug }, ctx) => need().install(slug, { fetchGit: ctx.door !== 'remote' }) }),
   defineChannel({ name: IPC.INTEGRATIONS_UNINSTALL, kind: 'handle', handler: ({ slug }) => need().uninstall(slug) }),
   defineChannel({ name: IPC.INTEGRATIONS_CONFIGURE, kind: 'handle', handler: ({ slug, settings }) => need().configure(slug, settings) }),
   defineChannel({ name: IPC.INTEGRATIONS_CONNECT, kind: 'handle', handler: ({ slug }) => need().connect(slug) }),

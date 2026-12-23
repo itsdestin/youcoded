@@ -2,9 +2,12 @@
 // windows and (for the reads) to a phone.
 //
 // A phone may use them for a folder the computer shows, never for a private file (`remoteGuard`).
+import { promises as fs } from 'fs';
 import { IPC } from '../../shared/backend-contract';
 import { listConversations, repoInfo, listContextFiles, readContext } from '../project-read-service';
 import { writeContextFile } from '../project-context';
+import { everyProjectInstructionsPath } from '../harness/injection/project-instructions';
+import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { isVisitor, refuseUnknownRoot } from './file-gates';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
@@ -53,6 +56,9 @@ export const projectChannels: MainChannelDef[] = [
     remoteGuard: async (p, ctx) => {
       if (typeof p?.absolutePath !== 'string' || typeof p?.content !== 'string') return { ok: false, error: 'bad-request' };
       if (await isPhoneDeniedFile(p.absolutePath)) return { ok: false, error: KEPT_ON_COMPUTER };
+      // Editing the every-project file is remote access; bringing it into being is done on the computer.
+      if (isVisitor(ctx) && canonicalize(p.absolutePath, null) === canonicalize(everyProjectInstructionsPath(), null)
+        && !await fs.stat(p.absolutePath).then(() => true, () => false)) return { ok: false, error: 'not-a-context-file' }; // benign: missing is what is being asked
       return (await refuseUnknownRoot(p.projectPath, ctx)) ?? undefined;
     },
     handler: ({ projectPath, absolutePath, content }) => writeContextFile(projectPath, absolutePath, content),
