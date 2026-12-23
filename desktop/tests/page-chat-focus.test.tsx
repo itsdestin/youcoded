@@ -5,6 +5,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import React, { useImperativeHandle } from 'react';
 import { render, waitFor, cleanup } from '@testing-library/react';
 import { PageChatPane } from '../src/renderer/components/pages/PageChatPane';
+import { mayTakeFocus } from '../src/renderer/hooks/use-focus-composer-after-switch';
 
 const focus = vi.hoisted(() => vi.fn());
 vi.mock('../src/renderer/components/ChatView', () => ({ default: () => null }));
@@ -30,5 +31,14 @@ describe('page chat cursor', () => {
     view.rerender(pane('ready'));
     await waitFor(() => expect(focus).toHaveBeenCalledWith(true));
     expect(onFocused).toHaveBeenCalled();
+  });
+});
+
+describe('what an asked-for chat may take the cursor from', () => {
+  it('a button or nothing, never a field or the page being typed in', () => {
+    expect(mayTakeFocus(document.body, true)).toBe(true);
+    expect(mayTakeFocus(document.createElement('button'), true)).toBe(true);
+    expect(mayTakeFocus(document.createElement('button'))).toBe(false);
+    for (const tag of ['input', 'textarea', 'iframe']) expect(mayTakeFocus(document.createElement(tag), true)).toBe(false);
   });
 });

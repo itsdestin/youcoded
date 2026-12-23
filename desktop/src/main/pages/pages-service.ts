@@ -110,7 +110,7 @@ class PagesService {
     this.programs = new PageProgramRunner(deps.programTimeoutMs);
     this.refreshTimes = new PageRefreshTimes(() => path.join(deps.localFallbackDir(), 'page-refresh-times.json'), this.freshness);
     this.store = new PagesStore({
-      ...deps, refreshState: (id) => this.freshness.get(id), keyRefused: (keyId) => this.refusedKeys.has(keyId), hasBin: !!deps.fileDialogs?.trash,
+      ...deps, refreshState: (id) => this.freshness.get(id), keyRefused: (keyId) => this.refusedKeys.has(keyId),
       // WHY the pinned restore point: it is what a cut-short update rolls back to (page-swap.ts).
       recoverSwap: deps.recoverSwap ?? ((id, dir) => recoverSwap(dir, (at) => this.versions.restorePinned(id, at))),
     });

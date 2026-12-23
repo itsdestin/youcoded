@@ -493,8 +493,6 @@ export interface PageSummary {
   broken?: true;
   /** How many of page.json's connection lines were not understood, and so are off. */
   unreadLines?: number;
-  /** Deleting it moves its folder to the computer's bin. */
-  bin?: true;
 }
 
 /** A page's working version, ready to show. `html` is a complete document;

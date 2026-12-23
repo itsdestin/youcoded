@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef, useContext } from 'react';
+import { mayTakeFocus } from '../hooks/use-focus-composer-after-switch';
 import { globalShortcutsBlocked } from '../utils/shortcut-gate';
 import { announce, announceFailed } from '../utils/announce';
 import { NARROW_VIEWPORT_QUERY } from '../hooks/use-narrow-viewport';
@@ -92,7 +93,7 @@ export interface InputBarHandle {
   /** True when the composer holds typed words or attached files. */
   hasDraft: () => boolean;
   /** Take focus after the user switched session — only when that is safe (see the method). `asked`: the person
-   *  pressed a button for this box, so focus still on that button is taken too. */
+   *  pressed a button for this box, so focus still on a button is taken too (never out of a field or a page). */
   focusAfterSwitch: (asked?: boolean) => void;
   /** Any chat's unsent words and files. */
   readDraftPayload: (sessionId?: string) => { text: string; attachments: string[] };
@@ -422,7 +423,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         || window.matchMedia?.(NARROW_VIEWPORT_QUERY)?.matches === true) return;
       if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
       const active = document.activeElement;
-      if (!asked && active && active !== document.body && active !== el && !active.closest('[data-session-strip]')) return;
+      if (active !== el && !mayTakeFocus(active, asked)) return;
       el.focus({ preventScroll: true });
     },
     readDraftPayload: (id = sessionId) => draftOf(id),

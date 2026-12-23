@@ -251,9 +251,7 @@ function DeletePage({ page }: { page: PageSummary }) {
     {problem && <ErrorState variant="inline" message="This page could not be deleted." details={problem} onRetry={() => { void remove(); }} />}
     <FootConfirm label="Delete page" confirmLabel="Delete" onConfirm={() => { void remove(); }} defaultAsking={photoView() === 'delete'}
       onAskingChange={() => setProblem(null)}>
-      <div>Delete &ldquo;{page.name}&rdquo;? {page.bin
-        ? <>The page and everything you saved in it go to the bin on your computer. Its earlier versions are deleted for good. Its chats stay in Resume.</>
-        : <>The page, everything you saved in it and its earlier versions are removed. Its chats stay in Resume. This can&rsquo;t be undone.</>}</div>
+      <div>Delete &ldquo;{page.name}&rdquo;? The page, everything you saved in it and its earlier versions are removed. Its chats stay in Resume. This can&rsquo;t be undone.</div>
       {mine.length > 0 && (
         <div className="mt-2 flex flex-col gap-1.5" data-page-delete-automations>
           <div className="text-fg-2">Its automations</div>
