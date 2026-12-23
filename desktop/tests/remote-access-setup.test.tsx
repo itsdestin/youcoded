@@ -76,7 +76,7 @@ describe('where the app cannot install Tailscale itself', () => {
     const detectTailscale = vi.fn(async () => missing);
     const openExternal = vi.fn(async () => {});
     const fake = claude({ detectTailscale });
-    (fake as any).openExternal = openExternal;
+    (fake as any).shell = { openExternal };
     await openRemote();
     await click('Set up');
     expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();

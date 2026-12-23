@@ -1,5 +1,6 @@
 /** Guided backup setup for Google Drive, GitHub or iCloud, a sub-view of the Backup & sync popup. No jargon. */
 
+import { openExternalUrl } from './DeliverablesCard';
 import { createContext, useContext, useRef, useState, useEffect, useCallback } from 'react';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, CloseButton, ErrorState, FieldError, FieldRow, LoadingState, Pill, SectionLabel, SettingRow, TextInput, Toggle, Radio, RadioGroup, Callout } from './ui';
 import { isAndroid as checkIsAndroid, isRemoteMode } from '../platform';
@@ -592,7 +593,7 @@ function PrereqCheckStep({
 
         {installError && (
           <ErrorState mode="recoverable" message={installError} details={installDetails} onRetry={() => void handleInstall()}
-            moreActions={[{ label: 'Install manually', onClick: () => claude.openExternal('https://rclone.org/install/') }]} />
+            moreActions={[{ label: 'Install manually', onClick: () => openExternalUrl('https://rclone.org/install/') }]} />
         )}
         </div>
         </div>
@@ -620,11 +621,11 @@ function IcloudMissingHelp({ onRecheck }: { onRecheck: () => void }) {
         <div className="text-3xs text-fg-muted space-y-1">
           <div>On Windows, iCloud isn't built in — you need to install <span className="text-fg-dim">iCloud for Windows</span> from the Microsoft Store or Apple's website.</div>
           <div className="flex flex-wrap gap-2 pt-1">
-            <button className="text-accent underline link-control" onClick={() => claude.openExternal('https://apps.microsoft.com/detail/9PKTQ5699M62')}>
+            <button className="text-accent underline link-control" onClick={() => openExternalUrl('https://apps.microsoft.com/detail/9PKTQ5699M62')}>
               Microsoft Store
             </button>
             <span className="text-fg-muted">or</span>
-            <button className="text-accent underline link-control" onClick={() => claude.openExternal('https://www.apple.com/icloud/setup/pc.html')}>
+            <button className="text-accent underline link-control" onClick={() => openExternalUrl('https://www.apple.com/icloud/setup/pc.html')}>
               apple.com/icloud
             </button>
           </div>
@@ -711,12 +712,12 @@ function GhInstallHelp({ onRecheck }: { onRecheck: () => void }) {
         <div className="text-3xs text-fg-muted space-y-1">
           <div>On macOS, the easiest way is Homebrew. In Terminal, run:</div>
           <div className={`font-mono text-fg-dim ${CARD_LEVEL_2} px-2 py-1`}>brew install gh</div>
-          <div>No Homebrew? Download the installer from <button className="text-accent underline link-control" onClick={() => claude.openExternal('https://cli.github.com')}>cli.github.com</button>.</div>
+          <div>No Homebrew? Download the installer from <button className="text-accent underline link-control" onClick={() => openExternalUrl('https://cli.github.com')}>cli.github.com</button>.</div>
         </div>
       )}
       {(installError || !canAutoInstall) && os === 'windows' && (
         <div className="text-3xs text-fg-muted space-y-1">
-          <div>On Windows, download the installer from <button className="text-accent underline link-control" onClick={() => claude.openExternal('https://cli.github.com')}>cli.github.com</button>.</div>
+          <div>On Windows, download the installer from <button className="text-accent underline link-control" onClick={() => openExternalUrl('https://cli.github.com')}>cli.github.com</button>.</div>
           <div>Or, if you use winget, open PowerShell and run:</div>
           <div className={`font-mono text-fg-dim ${CARD_LEVEL_2} px-2 py-1`}>winget install GitHub.cli</div>
         </div>
@@ -726,12 +727,12 @@ function GhInstallHelp({ onRecheck }: { onRecheck: () => void }) {
           <div>On Linux, install with your package manager:</div>
           <div className={`font-mono text-fg-dim ${CARD_LEVEL_2} px-2 py-1`}>sudo apt install gh  # Debian/Ubuntu</div>
           <div className={`font-mono text-fg-dim ${CARD_LEVEL_2} px-2 py-1`}>sudo dnf install gh  # Fedora</div>
-          <div>Full instructions: <button className="text-accent underline link-control" onClick={() => claude.openExternal('https://github.com/cli/cli/blob/trunk/docs/install_linux.md')}>install guide</button>.</div>
+          <div>Full instructions: <button className="text-accent underline link-control" onClick={() => openExternalUrl('https://github.com/cli/cli/blob/trunk/docs/install_linux.md')}>install guide</button>.</div>
         </div>
       )}
       {(installError || !canAutoInstall) && os === 'other' && (
         <div className="text-3xs text-fg-muted">
-          Install from <button className="text-accent underline link-control" onClick={() => claude.openExternal('https://cli.github.com')}>cli.github.com</button>, then come back and tap "Check again".
+          Install from <button className="text-accent underline link-control" onClick={() => openExternalUrl('https://cli.github.com')}>cli.github.com</button>, then come back and tap "Check again".
         </div>
       )}
       {(installError || !canAutoInstall) && (

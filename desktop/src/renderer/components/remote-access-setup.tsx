@@ -1,3 +1,4 @@
+import { openExternalUrl } from './DeliverablesCard';
 import { Button, StatusStrip, ErrorState } from './ui';
 
 export interface TailscaleInfo {
@@ -17,7 +18,7 @@ function TailscaleByHand({ onCancel, onCheckAgain }: { onCancel: () => void; onC
   return (
     <div className="space-y-2">
       <p className="text-2xs text-fg-2">YouCoded can&apos;t install Tailscale on this computer. Install it from Tailscale&apos;s website, then check again.</p>
-      <Button className="w-full" onClick={() => (window as any).claude.openExternal('https://tailscale.com/download')}>
+      <Button className="w-full" onClick={() => openExternalUrl('https://tailscale.com/download')}>
         Download Tailscale
       </Button>
       <div className="flex gap-2">
