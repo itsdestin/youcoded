@@ -35,7 +35,7 @@ import {
   ModelFolderIndex, resolveFolders, toInstalledRow, driveNameFor, folderRefusal, isDirectory,
   type ExternalModel, type ResolvedFolder,
 } from './model-folders';
-import { classifyLoadFailure, engineLoadReason, isRouterLoadFailure, loadFailureText, type LoadFailure } from './load-failure';
+import { classifyLoadFailure, driveAwayFailure, engineLoadReason, isRouterLoadFailure, loadFailureText, type LoadFailure } from './load-failure';
 import * as os from 'os';
 import { ManifestBackfill, defaultBackfillLookups, isStaleBackfillMiss } from '../models/manifest-backfill';
 import type { BackfillCandidate, BackfillLookups } from '../models/manifest-backfill';
@@ -62,6 +62,8 @@ export interface LocalEngineHook {
   fetchImpl(): typeof fetch;          // supervisor.trackedFetch — idle accounting sees every request
   /** Can the router actually SERVE this model right now? Fails OPEN. */
   ensureServable(modelId: string): Promise<boolean>;
+  /** The drive's name when the model lives on an added folder that is not reachable, else null. */
+  awayDrive?(modelId: string): Promise<string | null>;
   /** Report a finished reply's speed from the engine's final streamed frame. `null` (no timings)
    *  CLEARS the reading rather than leaving an older reply's number under a newer one. */
   recordReply(timings: ReplyTimings | null): void;
@@ -742,9 +744,8 @@ export class EngineManager extends EventEmitter {
       reason = engineLoadReason(this.supervisor?.loadFailureOutput() ?? '', modelId);
     }
     let failure = classifyLoadFailure({ status, routerMessage, engineReason: reason });
-    // A missing drive is a known fact, not inferred from the engine's words.
     const away = await this.driveAwayFor(modelId);
-    if (away) failure = { kind: 'permanent', code: 'drive-away', plain: `${away} isn't connected. Plug it in to load this model.`, engineWords: failure.engineWords };
+    if (away) failure = driveAwayFailure(away, failure.engineWords);
     void this.noteLoadError(modelId, loadFailureText(failure), seen);
     return failure;
   }
@@ -1241,6 +1242,7 @@ export class EngineManager extends EventEmitter {
         return this.supervisor!.ensureRunning();
       },
       ensureServable: async (modelId: string) => this.ensureServable(modelId),
+      awayDrive: (modelId) => this.driveAwayFor(modelId),
       recordReply: (timings) => this.recordReply(timings),
       slotFor: (modelId, key, helper) => this.slotPins.slotFor(modelId, key, helper),
       // Bound lazily: the supervisor may not exist yet when the registry is

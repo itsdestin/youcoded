@@ -1,6 +1,7 @@
 // ProviderRegistry: CRUD over ~/.youcoded/providers.json (secretRef pointers only, never keys), key
 // management, and the model factory the harness calls. Thrown messages surface directly in the UI
 // error banner, so write them in plain language that says what to do.
+import { driveAwayFailure, loadFailureError } from '../engine/load-failure';
 import { ulid } from 'ulid';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -302,6 +303,9 @@ export class ProviderRegistry {
         // Every local send crosses here; ensureServable re-scans once and is false only when the router
         // listed its models without this one.
         if (!(await this.localEngine.ensureServable(binding.modelId))) {
+          // An unplugged drive's models are not listed either, and only need plugging in.
+          const drive = await this.localEngine.awayDrive?.(binding.modelId);
+          if (drive) throw loadFailureError(driveAwayFailure(drive, ''));
           throw new Error(
             `The local engine could not find the model file for '${binding.modelId}'. `
             + 'It may have been deleted, moved, or renamed — re-download it in Assistant settings → Local models.',
