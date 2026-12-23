@@ -812,3 +812,14 @@ describe('a link the browser would not follow', () => {
     expect(screen.getByText(/192\.168\.1\.1/)).toBeInTheDocument();
   });
 });
+
+describe('leaving a page with unsaved changes', () => {
+  it('asks with Cancel and Leave', () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ dialog: { id: 7, kind: 'beforeunload', message: 'Changes may be lost.' } }));
+    render(<BrowserPanel sessionId="s1" />);
+    expect(screen.getByText('Leave this page?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', dialog: { id: 7, ok: true } });
+  });
+});

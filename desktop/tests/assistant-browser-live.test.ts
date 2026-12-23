@@ -53,6 +53,7 @@ const PAGES: Record<string, string> = {
   '/home-link': `<!doctype html><title>Links</title><body style="margin:0"><a href="http://127.0.0.1:9/" style="display:block;width:300px;height:60px">Router</a></body>`,
   '/framed-text': `<!doctype html><title>Framed</title><iframe src="/framed-inner"></iframe>`,
   '/framed-inner': `<!doctype html><p id="p">words inside the frame</p>`,
+  '/half-filled': `<!doctype html><title>Form</title><body style="margin:0"><input id="t" style="display:block;width:200px;height:30px"><a href="/keys" style="display:block;width:300px;height:60px">Away</a><script>onbeforeunload=(e)=>{e.preventDefault()}</script></body>`,
   '/keys': `<!doctype html><title>Keys</title><input type="checkbox" id="c" autofocus><input id="t" aria-label="Note">
     <script>window.keys=[];addEventListener('keydown',(e)=>keys.push(e.key))</script>`,
   '/slow': `<!doctype html><title>Slow</title><p id="x">waiting</p><script>setTimeout(()=>{document.getElementById('x').textContent='READY NOW'},800)</script>`,
@@ -609,6 +610,28 @@ describe('Browser, live', () => {
     await page.waitForLoadState('load');
     await page.frames()[1].evaluate(() => getSelection()!.selectAllChildren(document.getElementById('p')!));
     expect(await service.personSelection('s-framed')).toBe('words inside the frame');
+  }, 60_000);
+
+  live()('a person leaving a half-filled form is asked, and staying keeps what they typed', async () => {
+    await openForPerson(env, 's-leave', `${base}/half-filled`);
+    const page = (await service.activePage('s-leave', false))!;
+    await page.waitForLoadState('load');
+    service.watch('s-leave');
+    const click = (y: number) => service.personInput('s-leave', { type: 'click', x: 40, y, clickCount: 1, button: 'left' });
+    click(15);
+    service.personInput('s-leave', { type: 'text', text: 'half' });
+    await vi.waitFor(async () => expect(await page.inputValue('#t')).toBe('half'));
+    click(60);
+    const asked = await vi.waitFor(() => { const q = service.state('s-leave').dialog; expect(q).toBeTruthy(); return q!; });
+    expect(asked.kind).toBe('beforeunload');
+    service.answerDialog('s-leave', asked.id, false);
+    await vi.waitFor(() => expect(service.state('s-leave').dialog).toBeNull());
+    expect([page.url().endsWith('/half-filled'), await page.inputValue('#t')]).toEqual([true, 'half']);
+    click(60);
+    const again = await vi.waitFor(() => { const q = service.state('s-leave').dialog; expect(q).toBeTruthy(); return q!; });
+    service.answerDialog('s-leave', again.id, true);
+    await vi.waitFor(() => expect(page.url().endsWith('/keys')).toBe(true));
+    service.unwatch('s-leave');
   }, 60_000);
 
   live()('invalid input is a clear error, never a crash', async () => {

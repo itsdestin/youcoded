@@ -165,7 +165,7 @@ let downloadSeq = Date.now(); // not 0: the panel remembers dismissed ids across
 let dialogSeq = 0;
 let pickerSeq = 0;
 interface PageQuestion {
-  id: number; message: string; kind: 'alert' | 'confirm' | 'prompt'; value?: string;
+  id: number; message: string; kind: 'alert' | 'confirm' | 'prompt' | 'beforeunload'; value?: string;
   inPanel: boolean; page: Page; settle(ok: boolean, text?: string): void;
 }
 
@@ -751,8 +751,9 @@ export class BrowserService extends EventEmitter {
       // hidden page's pop-up is shown in the panel, if the panel is up (answered for them it looked like a dead
       // button: "Wrong password" was never seen).
       const visible = this.windowShown || this.myChrome;
-      if (!e.busy && kind !== 'beforeunload' && (visible || (e.lastBy === 'person' && this.watchers.has(sessionId)))) {
-        this.askPerson(sessionId, page, d, msg, !visible);
+      // ('beforeunload' too: leaving a half-filled form asks first, as any browser does.)
+      if (!e.busy && (visible || (e.lastBy === 'person' && this.watchers.has(sessionId)))) {
+        this.askPerson(sessionId, page, d, kind === 'beforeunload' ? 'Changes may be lost.' : msg, !visible);
         return;
       }
       // Otherwise it is answered at once (an unanswered dialog freezes the page): alerts are accepted; confirm
@@ -802,7 +803,7 @@ export class BrowserService extends EventEmitter {
         e.dialog = null;
         void (ok ? d.accept(text) : d.dismiss()).then(
           // What the person typed is theirs: the note says only that they answered.
-          () => e.notes.push(kind === 'alert' ? `The page showed a message: "${message}"` : `The page asked "${message}" — it was answered ${ok ? 'OK' : 'No (Cancel)'}.`),
+          () => kind !== 'beforeunload' && e.notes.push(kind === 'alert' ? `The page showed a message: "${message}"` : `The page asked "${message}" — it was answered ${ok ? 'OK' : 'No (Cancel)'}.`),
         ).catch(() => undefined); // benign: already answered in the window itself, or the page is gone
         this.emitState(sessionId);
       },

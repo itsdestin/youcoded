@@ -191,6 +191,20 @@ describe('a website asking "are you sure?"', () => {
     expect(service.state('s').dialog).toBeNull();
   });
 
+  it('leaving a page with unsaved changes asks the person, and still never holds up the assistant', async () => {
+    const { service, page } = await clicked();
+    const d = { ...question('beforeunload'), message: () => '' };
+    page.handlers.dialog(d);
+    expect(d.accept).not.toHaveBeenCalled();
+    const shown = service.state('s').dialog!;
+    expect(shown).toMatchObject({ kind: 'beforeunload', message: 'Changes may be lost.' });
+    service.answerDialog('s', shown.id, false);
+    expect(d.dismiss).toHaveBeenCalled();
+    const mine = { ...question('beforeunload'), message: () => '' };
+    await service.withSession('s', async () => { page.handlers.dialog(mine); });
+    expect(mine.accept).toHaveBeenCalled();
+  });
+
   it('during the assistant\'s own step it is answered at once, as before', async () => {
     const { service, page } = await clicked();
     const d = question();

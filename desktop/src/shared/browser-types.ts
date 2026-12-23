@@ -58,7 +58,7 @@ export interface BrowserSessionState {
   errorCode?: 'no-browser' | null;
   /** A website's pop-up (message, "are you sure?" or a text question) raised by the person's own use of
    *  a hidden page. `value` is a text question's suggested answer. */
-  dialog?: { id: number; message: string; kind?: 'alert' | 'confirm' | 'prompt'; value?: string } | null;
+  dialog?: { id: number; message: string; kind?: 'alert' | 'confirm' | 'prompt' | 'beforeunload'; value?: string } | null;
   /** A drop-down the person pressed on a hidden page, whose list the panel draws. */
   picker?: BrowserPicker | null;
   download?: BrowserDownload | null;

@@ -41,10 +41,11 @@ function PageQuestion({ sessionId, question }: { sessionId: string; question: No
   const [text, setText] = useState(question.value ?? '');
   const asks = question.kind === 'prompt';
   const message = question.kind === 'alert';
+  const leaving = question.kind === 'beforeunload';
   const answer = (ok: boolean) => void bridge().open({ sessionId, dialog: { id: question.id, ok, ...(asks && ok ? { text } : {}) } })
     .catch(() => undefined); // benign: unanswered, it is cancelled after a minute
   return (
-    <Dialog open onClose={() => answer(false)} title={message ? 'This page says' : 'This page asks'} size="prompt"
+    <Dialog open onClose={() => answer(false)} title={leaving ? 'Leave this page?' : message ? 'This page says' : 'This page asks'} size="prompt"
       noScreen="a website's own question inside the Browser panel; pinned by BrowserPanel.test.tsx">
       <p className="text-sm text-fg-2 whitespace-pre-wrap break-words">{question.message}</p>
       {asks && (
@@ -53,7 +54,7 @@ function PageQuestion({ sessionId, question }: { sessionId: string; question: No
       )}
       <div className="flex justify-end gap-2 mt-4">
         {!message && <Button variant="secondary" onClick={() => answer(false)}>Cancel</Button>}
-        <Button variant="primary" onClick={() => answer(true)}>OK</Button>
+        <Button variant="primary" onClick={() => answer(true)}>{leaving ? 'Leave' : 'OK'}</Button>
       </div>
     </Dialog>
   );
