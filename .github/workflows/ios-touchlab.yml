@@ -25,7 +25,6 @@ jobs:
     timeout-minutes: 40
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      YOUCODED_PORT_OFFSET: '170'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
@@ -41,10 +40,9 @@ jobs:
       - name: Start the page
         run: |
           mkdir -p "$RUNNER_TEMP/shots"
-          (cd desktop && nohup npm run dev:renderer -- --port 5343 --host 127.0.0.1 > "$RUNNER_TEMP/shots/page.log" 2>&1 &)
-          nohup node ios/touchlab/server.mjs > "$RUNNER_TEMP/shots/server.log" 2>&1 &
-          for i in $(seq 60); do curl -sf "http://127.0.0.1:5400/?mode=workbench" > /dev/null && break; sleep 1; done
-          curl -sf "http://127.0.0.1:5400/?mode=workbench" | head -c 300
+          (cd desktop && VITE_WORKBENCH=1 VITE_SHOOT=1 npx vite build --outDir "$RUNNER_TEMP/page" --emptyOutDir --logLevel error)
+          nohup node ios/touchlab/server.mjs "$RUNNER_TEMP/page" > "$RUNNER_TEMP/shots/server.log" 2>&1 &
+          sleep 2; curl -sf "http://127.0.0.1:5400/?mode=workbench" | head -c 300
       - name: Hold and drag
         run: |
           X="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"; [ -z "$X" ] || sudo xcode-select -s "$X"

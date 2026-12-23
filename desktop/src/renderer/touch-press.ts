@@ -21,6 +21,15 @@ export function ownsSelection(): boolean {
   return isAppleTouch() && typeof CSS !== 'undefined' && 'highlights' in CSS;
 }
 
+/** Runs `read` with the words selectable for that moment: a browser reports unselectable words as an empty selection.
+ *  The phone never sees it, because nothing is drawn before this returns. */
+export function withSelectableWords<T>(read: () => T): T {
+  if (!ownsSelection()) return read();
+  const root = document.documentElement;
+  delete root.dataset.ownSelection;
+  try { return read(); } finally { root.dataset.ownSelection = ''; }
+}
+
 /** What a finger's hold is on: a typing box (the phone's own cursor and paste), words to select, or a whole thing. */
 export function holdKind(target: Element): 'field' | 'words' | 'thing' {
   if (target.closest(TEXT_FIELD)) return 'field';

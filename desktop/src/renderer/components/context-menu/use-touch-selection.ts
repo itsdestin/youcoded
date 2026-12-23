@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildContextMenu, type MenuEntry } from './build-menu';
 import { caretAt, edgeSpot, surfaceOf, wordRange } from './touch-selection';
 import { visibleArea, type KeepClear } from './place-menu';
-import { ownsSelection } from '../../touch-press';
+import { ownsSelection, withSelectableWords } from '../../touch-press';
 import { paint } from '../comments/use-ref-source-highlight';
 
 type OpenMenu = { x: number; y: number; entries: MenuEntry[]; clear?: KeepClear };
@@ -50,10 +50,10 @@ export function useTouchSelection(setMenu: (menu: OpenMenu | null) => void) {
     const end = edgeSpot(now, 'end');
     const area = visibleArea();
     if (!target || !start || !end || end.bottom < area.top || start.top > area.top + area.height) return;
-    const entries = buildContextMenu(target)?.map((entry): MenuEntry => {
+    const entries = withSelectableWords(() => buildContextMenu(target))?.map((entry): MenuEntry => {
       if (entry.type !== 'item') return entry;
       return { ...entry, run: () => {
-        void entry.run();
+        void withSelectableWords(entry.run);
         if (entry.id === 'select-all') { setTimeout(open, 0); return; }
         window.getSelection()?.removeAllRanges();
         clear();

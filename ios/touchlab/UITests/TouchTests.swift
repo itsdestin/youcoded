@@ -11,7 +11,7 @@ final class TouchTests: XCTestCase {
     private func get(_ path: String) -> Data {
         var out = Data(); let done = expectation(description: path)
         URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:5400\(path)")!) { d, _, _ in out = d ?? Data(); done.fulfill() }.resume()
-        wait(for: [done], timeout: 10); return out
+        wait(for: [done], timeout: 60); return out
     }
     private func state(after: TimeInterval = 0.9) -> [String: Any] {
         Thread.sleep(forTimeInterval: after)
@@ -44,7 +44,7 @@ final class TouchTests: XCTestCase {
     }
 
     private func walk() {
-        let end = Date().addingTimeInterval(90)
+        let end = Date().addingTimeInterval(240)
         while Date() < end, ((state()["words"] as? [String: Any])?.count ?? 0) < 2 { }
         // Where the page starts on screen: touch a known spot and compare with what the page saw.
         at(200, 330).tap()
@@ -66,7 +66,7 @@ final class TouchTests: XCTestCase {
             at(h.0, h.1).press(forDuration: 0.05, thenDragTo: at(to.0, to.1 + 22), withVelocity: .slow, thenHoldForDuration: 0.2)
             s = snap("drag-start"); XCTAssertTrue((s["sel"] as? String ?? "").contains("toggles"), "start marker did not move the selection")
         } else { XCTFail("no start marker") }
-        if let c = item(s, "Copy") { at(c.0, c.1).tap(); s = snap("copied"); XCTAssertNil(s["menu"] as? [Any]) } else { XCTFail("no Copy") }
+        if let c = item(s, "Copy") { at(c.0, c.1).tap(); s = snap("copied"); XCTAssertNil(s["menu"] as? [Any]); XCTAssertTrue((s["copied"] as? String ?? "").contains("PDF"), "Copy took nothing") } else { XCTFail("no Copy") }
 
         Thread.sleep(forTimeInterval: 1.6)
         if let w = word(s, "Appearance"), let to = word(s, "latency") {
@@ -89,6 +89,6 @@ final class TouchTests: XCTestCase {
 
     func testSafari() {
         name_ = "safari"; _ = get("/__clear"); app = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
-        app.terminate(); app.launch(); app.open(URL(string: "http://localhost:5400/?mode=workbench")!); walk()
+        app.terminate(); app.launch(); app.open(URL(string: "http://127.0.0.1:5400/?mode=workbench&child=1&scenario=default")!); walk()
     }
 }
