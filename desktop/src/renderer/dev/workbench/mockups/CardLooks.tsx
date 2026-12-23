@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckIcon, ChevronIcon } from '../../../components/Icons';
 import { Bubble, Change, Chevron, Command, Field, Foot, Gap, Head, Icon, Main, Quiet, StatusButton, WELL, toneStyle, type Glyph, type Line as DiffLine } from './card-parts';
+import { REST_VIEWS } from './CardRest';
 
 const TITLE: DiffLine[] = [[' ', 11, '<header className="top">'], ['-', 12, '  <h1>Home</h1>'], ['+', 12, '  <h1>Welcome back</h1>'], [' ', 13, '</header>']];
 const B = ({ children }: { children: ReactNode }) => <span className="font-medium text-fg">{children}</span>;
@@ -156,6 +157,7 @@ const MoreShort = () => <><Short first /><Short last /></>;
 const MoreSignIn = () => <Bubble><Head icon="person" title="How do you want to sign in?" /><Ways under /></Bubble>;
 
 const VIEWS: Record<string, () => ReactNode> = {
+  ...REST_VIEWS,
   'steps-rowpanel': RowPanel, 'steps-rowrail': RowRail, 'steps-rowresults': RowResults, 'steps-rowcommand': RowCommand, 'steps-thinktoday': ThinkToday, 'steps-thinkcard': ThinkCard, 'steps-thinklist': ThinkList,
   'more-plan': MorePlan, 'more-helper': MoreHelper, 'more-outside': MoreOutside, 'more-delete': MoreDelete, 'more-running': MoreRunning, 'more-saidno': MoreSaidNo, 'more-short': MoreShort, 'more-signin': MoreSignIn,
   'ask-count': () => <Ask aside="1 of 3" />, 'ask-menu': AskMenu, 'ask-no': AskNo, 'startup-colors': () => <Colors at="foot" />,

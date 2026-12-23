@@ -45,7 +45,7 @@ export const Head = ({ icon, title, aside, actions }: { icon: Glyph; title: stri
   </div>
 );
 
-const Code = ({ text, lang }: { text: string; lang: string }) => <code className="hljs" style={{ background: 'none', padding: 0 }} dangerouslySetInnerHTML={{ __html: hljs.highlight(text, { language: lang }).value }} />;
+export const Code = ({ text, lang }: { text: string; lang: string }) => <code className="hljs" style={{ background: 'none', padding: 0 }} dangerouslySetInnerHTML={{ __html: hljs.highlight(text, { language: lang }).value }} />;
 export const WELL = 'rounded-control bg-canvas overflow-hidden text-[12.5px] leading-[1.6]';
 export const Command = ({ text }: { text: string }) => (
   <div className={`${WELL} flex items-center gap-2 px-3 py-2`}><span className="font-mono text-fg-muted select-none">$</span><pre className="yc-code flex-1 min-w-0 font-mono whitespace-pre-wrap break-words text-fg"><Code text={text} lang="bash" /></pre><Icon name="copy" className="w-3.5 h-3.5 text-fg-muted" /></div>
@@ -65,11 +65,13 @@ export const Output = ({ text }: { text: string }) => <pre className={`${WELL} p
 
 /** Status hues leaned a little toward the theme's accent. */
 const HUE = { yes: '#1f7d47', no: '#b93445', always: '#2b66c4' };
+/** Brighter than HUE: a tint of the darker ones disappears on a near-black theme. */
+const TINT_HUE = { yes: '#2aa561', no: '#d04455', always: '#4285e8' };
 export type Tone = keyof typeof HUE;
 const lean = (t: Tone) => `color-mix(in oklab, ${HUE[t]} 92%, var(--accent))`;
 export const toneStyle = (t: Tone, solid: boolean): CSSProperties => solid
   ? { background: lean(t), color: '#fff', borderColor: 'transparent' }
-  : { background: `color-mix(in srgb, ${HUE[t]} 26%, var(--canvas))`, borderColor: `color-mix(in srgb, ${HUE[t]} 60%, transparent)`, color: 'var(--fg)' };
+  : { background: `color-mix(in srgb, ${TINT_HUE[t]} 32%, var(--canvas))`, borderColor: `color-mix(in srgb, ${TINT_HUE[t]} 70%, transparent)`, color: 'var(--fg)' };
 const BTN = 'h-8 px-3.5 shrink-0 rounded-control border text-[13px] font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap';
 export const StatusButton = ({ tone, solid, menu, wide, grow, children }: { tone: Tone; solid: boolean; menu?: boolean; wide?: boolean; grow?: boolean; children: ReactNode }) => (
   <button type="button" className={`${BTN} ${wide ? 'min-w-[64px]' : ''} ${grow ? 'flex-1' : ''}`} style={toneStyle(tone, solid)}>{children}{menu && <ChevronIcon className="w-3 h-3" />}</button>
