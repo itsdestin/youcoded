@@ -313,3 +313,38 @@ describe('automation runner', () => {
     expect((await r.runs('one'))[0]).toMatchObject({ outcome: 'stopped', summary: 'Stopped: YouCoded was closed before it finished.' });
   });
 });
+
+describe('two starts at the same moment', () => {
+  it('start one run, not two (a page pressing its button in a loop, a double press)', async () => {
+    await store.save(job());
+    const { engine, runs } = handEngine();
+    const r = runner(engine);
+    const both = await Promise.all([r.start('one', 'button'), r.start('one', 'button')]);
+    expect(both.map((x) => x.started)).toEqual([true, false]);
+    expect(runs).toHaveLength(1);
+    runs[0].end({ summary: 'ok' });
+    await settle();
+  });
+
+  it('never pass the daily limit together', async () => {
+    await store.save(job({ maxRunsPerDay: 1, overlap: 'both' }));
+    const { engine, runs } = handEngine();
+    const r = runner(engine);
+    await Promise.all([r.start('one', 'manual'), r.start('one', 'manual')]);
+    expect(runs).toHaveLength(1);
+    runs[0].end({ summary: 'ok' });
+    await settle();
+  });
+});
+
+describe('a page starting runs', () => {
+  it('gets one at a time even for an automation set to run alongside itself', async () => {
+    await store.save(job({ overlap: 'both' }));
+    const { engine, runs } = handEngine();
+    const r = runner(engine);
+    await Promise.all([r.start('one', 'button', { oneAtATime: true }), r.start('one', 'button', { oneAtATime: true })]);
+    expect(runs).toHaveLength(1);
+    runs[0].end({ summary: 'ok' });
+    await settle();
+  });
+});
