@@ -102,7 +102,7 @@ describe('chatsearch wiring — ToolBody + ToolCard', () => {
 
   it('renders the plain shell view with its normal header for an ordinary Bash call', () => {
     render(<ChatProvider><ToolCard tool={finishedBash(ORDINARY_CMD, 'file1\nfile2')} sessionId="s1" /></ChatProvider>);
-    expect(screen.getByText(commandTitle(ORDINARY_CMD))).toBeTruthy();
+    expect(screen.getByText(commandTitle(ORDINARY_CMD)!)).toBeTruthy();
     openCard();
     // Positive: the plain shell view's own content — the full command.
     expect(shownCommand()).toContain(ORDINARY_CMD);
