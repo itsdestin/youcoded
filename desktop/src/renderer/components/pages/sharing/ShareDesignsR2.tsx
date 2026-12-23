@@ -88,7 +88,7 @@ export function PublishPopupR2({ name, step, layer, onBack, onClose, screen, sum
         <div className="flex flex-col gap-4">
           {summary.changes.length > 0 && (
             <section>
-              <SectionLabel className="mb-2">What the assistant did</SectionLabel>
+              <SectionLabel className="mb-2">What was changed</SectionLabel>
               <div className={`${CARD_LEVEL_1} p-3`}><PreparedList lines={summary.changes} /></div>
             </section>
           )}

@@ -82,13 +82,13 @@ describe('the Share popup without GitHub, and with nothing changed', () => {
     expect(screen.getByText('Only people I send it to')).toBeInTheDocument();
   });
 
-  it('draws no empty "What the assistant did" box when nothing was changed', async () => {
+  it('draws no empty "What was changed" box when nothing was changed', async () => {
     const { prepare } = setup({ ok: true, mode: 'none', unpublished: false, installs: null });
     prepare.mockImplementation(async () => ({ ok: true, prepId: 'p1', changes: [], notIncluded: [], entries: [{ key: 'kids', count: 2 }], size: 10, tooBig: false, largeFiles: [], scan: { blocked: 0, asked: 0 } }) as any);
     render(<PageShareButton pageId="personal:money" name="Money" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
     await screen.findByRole('button', { name: 'Continue' });
-    expect(screen.queryByText('What the assistant did')).toBeNull();
+    expect(screen.queryByText('What was changed')).toBeNull();
   });
 
   it('goes straight to "who" when step 1 would be empty', async () => {
@@ -108,6 +108,6 @@ describe('what the "Your entries" switch says it carries', () => {
     prepare.mockImplementation(async () => ({ ok: true, prepId: 'p1', changes: [], notIncluded: [], entries: [{ key: 'gateCode', count: 1, single: true }, { key: 'kids', count: 2 }], size: 10, tooBig: false, largeFiles: [], scan: { blocked: 0, asked: 0 } }) as any);
     render(<PageShareButton pageId="personal:money" name="Money" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
-    expect(await screen.findByText(/^Your gate code and 2 kids\. Off: they are left out/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Your saved entries \(gate code, 2 kids\)\. Off: they are left out/)).toBeInTheDocument();
   });
 });

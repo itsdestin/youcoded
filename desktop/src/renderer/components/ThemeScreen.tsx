@@ -145,7 +145,7 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
           <div
             ref={favBoxRef}
             onWheel={markFavsTouched} onPointerDown={markFavsTouched} onTouchStart={markFavsTouched}
-            className="scroll-mask overflow-y-auto scrollbar-none max-h-64 overscroll-contain p-2"
+            className="scroll-mask overflow-y-auto scrollbar-none max-h-64 p-2"
             // 40 = the buttons' top edge; 48 leaves the last card 8px above them.
             style={{ ['--scroll-mask-under' as string]: `${40 + grow}px`, paddingBottom: 48 + grow }}
             aria-label="Favorited themes"

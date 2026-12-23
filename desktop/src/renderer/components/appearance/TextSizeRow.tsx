@@ -4,7 +4,8 @@ import { getPlatform, isRemoteMode } from '../../platform';
 import { ZOOM_CHANGED } from '../../hooks/useZoomControls';
 import { Button, SettingRow } from '../ui';
 
-export function TextSizeRow() {
+/** The window's zoom percentage, or null where there is no text size to change. */
+export function useTextSize(): number | null {
   // Only the computer's own window: from a phone or browser these calls resize the COMPUTER's screen.
   const here = getPlatform() === 'electron' && !isRemoteMode() && !!window.claude?.zoom;
   const [percent, setPercent] = useState(100);
@@ -18,9 +19,14 @@ export function TextSizeRow() {
     window.addEventListener(ZOOM_CHANGED, onZoom);
     return () => { live = false; window.removeEventListener(ZOOM_CHANGED, onZoom); };
   }, [here]);
-  if (!here) return null;
+  return here ? percent : null;
+}
+
+export function TextSizeRow() {
+  const percent = useTextSize();
+  if (percent === null) return null;
   // A screen with no real zoom (the workbench's stand-in) answers something else: keep the last number.
-  const press = (change: () => Promise<number>) => () => { void change().then((p) => { if (typeof p === 'number') setPercent(p); }); };
+  const press = (change: () => Promise<number>) => () => { void change().then((p) => { if (typeof p === 'number') window.dispatchEvent(new CustomEvent(ZOOM_CHANGED, { detail: p })); }); };
   return (
     <SettingRow
       variant="item"

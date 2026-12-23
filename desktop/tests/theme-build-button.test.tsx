@@ -61,6 +61,12 @@ describe('ThemeScreen build button', () => {
     expect(onSendInput).toHaveBeenCalledWith('/theme-builder ');
   });
 
+  // Containing the wheel here left 'Text size', below the box, out of reach at large text.
+  it('hands the wheel on to the popup at the end of the themes box', () => {
+    renderScreen({});
+    expect(screen.getByLabelText('Favorited themes').className).not.toContain('overscroll-contain');
+  });
+
   it('still closes the screen either way', () => {
     const onClose = vi.fn();
     renderScreen({ onClose, onRunCommand: vi.fn() });
