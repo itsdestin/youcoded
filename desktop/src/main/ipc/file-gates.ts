@@ -9,6 +9,8 @@ import { isKnownRoot, isKnownProjectRef } from '../artifacts/read-service';
 import * as os from 'os';
 import { ownRecordingKey, recordingsRootReal } from '../media/recording-store';
 import { everyProjectInstructionsPath } from '../harness/injection/project-instructions';
+import { canonicalize } from '../../shared/artifacts/canonicalize';
+import { normalizeTypedPath } from '../phone-read-deny';
 import type { MainChannelCtx } from './channel-def';
 
 type Refusal = { ok: false; error: string };
@@ -44,7 +46,8 @@ export async function refuseProtectedWrite(ctx: MainChannelCtx, ...targets: Arra
     const folder = path.dirname(path.resolve(target));
     const real = await fs.promises.realpath(folder).catch(() => folder); // benign: a missing folder is judged by its typed name
     if ([folder, real].some((f) => f.split(/[\\/]/).some((seg) => seg.toLowerCase() === '.share'))) return true;
-    if (path.basename(target).toLowerCase() !== 'claude.md') continue;
+    // normalizeTypedPath: Windows opens `CLAUDE.md.` and `CLAUDE.md::$DATA` as CLAUDE.md.
+    if (path.basename(normalizeTypedPath(canonicalize(path.resolve(target), null))).toLowerCase() !== 'claude.md') continue;
     const at = await fs.promises.stat(real).catch(() => null); // benign: as above
     const sameFolder = folder === path.dirname(everyProject) || (!!home && !!at && at.dev === home.dev && at.ino === home.ino);
     if (sameFolder && !await fs.promises.stat(everyProject).then(() => true, () => false)) return true; // benign: missing is what is being asked

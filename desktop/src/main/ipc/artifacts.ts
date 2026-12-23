@@ -374,11 +374,12 @@ export const artifactsChannels: MainChannelDef[] = [
         // Neither a private file, nor a new name that would make one (the extension is kept).
         const sidecar = await readSidecarShared(projectRoot);
         const a = sidecar && !('corrupted' in sidecar) ? sidecar.artifacts.find((x) => x.id === artifactId) : undefined;
-        const from = a && (a.kind === 'internal' ? path.join(projectRoot, a.path) : a.absolutePath);
+        // A file with no record is named by its path in the project (artifact-store's renameUnrecorded).
+        const from = a ? (a.kind === 'internal' ? path.join(projectRoot, a.path) : a.absolutePath) : path.resolve(projectRoot, artifactId);
         // Renaming a folder would take the private files in it out from under the names that protect them.
         const st = from ? await fs.promises.stat(from).catch(() => null) : null; // benign: renameArtifact answers for a missing file
         if (st && !st.isFile()) return { ok: false as const, error: 'not-a-file' };
-        const to = from && path.join(path.dirname(from), String(newName).trim() + path.extname(a!.path));
+        const to = from && path.join(path.dirname(from), String(newName).trim() + path.extname(a ? a.path : from));
         if (from && (await isPhoneDeniedFile(from, to) || await refuseProtectedWrite(ctx, from, to))) {
           return { ok: false as const, error: KEPT_ON_COMPUTER };
         }

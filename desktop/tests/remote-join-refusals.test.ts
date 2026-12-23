@@ -8,6 +8,7 @@ const install = vi.fn(async () => ({ slug: 'x', installed: true, connected: fals
 import { bindIntegrations, integrationsChannels } from '../src/main/ipc/integrations';
 import { projectChannels } from '../src/main/ipc/project';
 import { refuseProtectedWrite } from '../src/main/ipc/file-gates';
+import { artifactsChannels } from '../src/main/ipc/artifacts';
 
 const phone = { door: 'remote', clientId: 'c' } as never;
 
@@ -19,6 +20,11 @@ describe('an integration installed from a paired screen', () => {
   it('never fetches Git', async () => {
     await channel.handler({ slug: 'x' } as never, phone);
     expect(install).toHaveBeenCalledWith('x', { fetchGit: false });
+  });
+
+  it('fetches Git on the Android app’s own page, which owns its backend', async () => {
+    await channel.handler({ slug: 'x' } as never, { door: 'remote', clientId: 'own', desktop: {} } as never);
+    expect(install).toHaveBeenCalledWith('x', { fetchGit: true });
   });
 
   it('fetches Git when pressed on the computer', async () => {
@@ -77,6 +83,22 @@ describe('files a paired screen may not write', () => {
     fs.symlinkSync(path.dirname(record), path.join(home, 'alias'), 'junction');
     expect(await refused(phone, path.join(home, 'alias', 'record.json'))).toBe(true);
     expect(await refused(computer, record)).toBe(false);
+  });
+
+  it('refuses the same names as Windows would open them', async () => {
+    for (const name of ['CLAUDE.md.', 'CLAUDE.md ', 'CLAUDE.md::$DATA']) expect(await refused(phone, path.join(home, '.claude', name)), name).toBe(true);
+  });
+
+  // A file with no record is named by its path in the project.
+  it('refuses a paired screen renaming a private file that has no record', async () => {
+    const project = path.join(home, 'Pages');
+    fs.writeFileSync(path.join(project, 'secrets.json'), '{}');
+    fs.writeFileSync(path.join(project, 'theirs', '.share', 'record.json'), '{}');
+    const rename = artifactsChannels.find((d) => d.name === 'artifacts:rename')!;
+    for (const artifactId of ['secrets.json', 'theirs/.share/record.json']) {
+      expect(await rename.handler({ projectRoot: project, artifactId, newName: 'plain' } as never, phone), artifactId).toMatchObject({ ok: false, error: 'kept-on-computer' });
+      expect(fs.existsSync(path.join(project, artifactId))).toBe(true);
+    }
   });
 
   it('refuses bringing the every-project file into being through another way to the folder', async () => {
