@@ -47,6 +47,7 @@ import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send
 import { shellEndKind, shellFacts, specialistFacts } from '../../state/native-run-facts';
 import { whenEditsSaved } from '../artifact-views/dirty-editor-guard';
 import { copyText } from '../context-menu/clipboard';
+import { writeOutcome } from '../../utils/tool-group-summary';
 
 // Parsed views for expanded tool cards: one dispatcher and inline view functions.
 // Falls back to a polished raw view for anything we haven't specialized.
@@ -341,21 +342,6 @@ function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
       {tool.error && <ErrorBlock error={tool.error} />}
     </div>
   );
-}
-
-/** Whether a finished Write made a new file or replaced one, read from the tool's own result
- *  — or null when the result does not say (still running, failed, or wording we don't know).
- *
- *  WHY (small-fixes-1): the card said "New file" on EVERY Write, including one that replaced an
- *  existing file. The tool's input never says which; only its result does. Claude Code answers
- *  "File created successfully at: …" or "The file … has been updated successfully."; the
- *  native Write tool (harness/tools/write.ts) answers "Created …" or "Overwrote …". Unknown is
- *  shown as no chip, never guessed as new (error-message-standards: unknown is not "none"). */
-export function writeOutcome(response: string | undefined): 'created' | 'replaced' | null {
-  const r = (response ?? '').trimStart();
-  if (/^File created successfully\b/.test(r) || /^Created\s/.test(r)) return 'created';
-  if (/^The file .* has been (?:updated|overwritten)\b/s.test(r) || /^Overwrote\s/.test(r)) return 'replaced';
-  return null;
 }
 
 function WriteView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {

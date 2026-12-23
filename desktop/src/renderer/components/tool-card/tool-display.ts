@@ -9,7 +9,7 @@ import { describeChatsearchCall, COPY } from '../../../shared/chatsearch-refs';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
 import { linkedAgentName } from '../../../shared/linked-agents';
 import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_USER_TOOL, notifyFieldsOf } from '../../../shared/notify-user';
-import { isPartialRead, mayReplaceFile, toolActionLabel, toolRefusedLabel } from '../../utils/tool-group-summary';
+import { isPartialRead, writeKindKey, toolActionLabel, toolRefusedLabel } from '../../utils/tool-group-summary';
 import { didNotRun } from '../../utils/tool-outcome';
 import { notRunKind } from '../../../shared/tool-result-words';
 import { appToolDisplay } from '../../utils/app-tool-words';
@@ -223,7 +223,7 @@ function describeCall(
     case 'Write': {
       const fp = asString(input.file_path);
       return {
-        label: toolActionLabel(mayReplaceFile(input) ? 'write-over' : 'Write', active, failed),
+        label: toolActionLabel(writeKindKey(tool), active, failed),
         detail: fp ? `· ${basename(fp)}` : '',
       };
     }
