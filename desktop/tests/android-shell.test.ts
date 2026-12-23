@@ -53,4 +53,19 @@ describe('Android builds tell the truth about themselves', () => {
     const activity = read('app', 'src', 'main', 'kotlin', 'com', 'youcoded', 'app', 'MainActivity.kt');
     expect(activity).toMatch(/try \{\s*documentSaver\.launch\(name\)\s*\} catch \(\w+: android\.content\.ActivityNotFoundException\) \{\s*pendingSave = null\s*done\(false, "/);
   });
+
+  it('answers, not crashes, on a phone with no file picker screen', () => {
+    // Both pickers launch on the main thread too, and launch() throws where the screen is missing.
+    const activity = read('app', 'src', 'main', 'kotlin', 'com', 'youcoded', 'app', 'MainActivity.kt');
+    const bare = activity.split('\n').filter((l) => /[pP]icker\.launch\(/.test(l) && !l.includes('openSystemScreen'));
+    expect(bare).toEqual([]);
+  });
+
+  it('never hands Compose a page view that still has its old holder', () => {
+    // Android throws "child already has a parent". Compose does not free the view when it drops a holder,
+    // and a second Page() call (one per assistant state) is a second holder.
+    const activity = read('app', 'src', 'main', 'kotlin', 'com', 'youcoded', 'app', 'MainActivity.kt');
+    expect(activity.match(/(?<!fun )\bPage\((?!\))/g)).toHaveLength(1);
+    expect(activity).toMatch(/\(it\.parent as\? android\.view\.ViewGroup\)\?\.removeView\(it\)/);
+  });
 });
