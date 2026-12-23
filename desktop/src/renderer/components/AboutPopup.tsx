@@ -62,13 +62,11 @@ const IOS_LIBS: { lib: string; license: string; source: string }[] = [
 ];
 
 const ANDROID_LIBS: { lib: string; license: string; source: string }[] = [
-  // Termux licenses terminal-emulator as Apache 2.0 (the rest is GPLv3).
-  { lib: 'Termux terminal-emulator', license: 'Apache 2.0', source: 'github.com/termux/termux-app' },
+  // The programs the app carries (app/runtime/pins.env), then its libraries (app/build.gradle.kts).
+  { lib: 'Alpine Linux programs (Node.js, Bash, Git, ripgrep, jq, SQLite, nano and what they need)', license: 'GPL / LGPL / MIT / others', source: 'alpinelinux.org' },
+  { lib: 'musl', license: 'MIT', source: 'musl.libc.org' },
   { lib: 'AndroidX / Jetpack Compose', license: 'Apache 2.0', source: 'developer.android.com' },
   { lib: 'Apache Commons Compress', license: 'Apache 2.0', source: 'commons.apache.org' },
-  { lib: 'CommonMark', license: 'BSD 2-Clause', source: 'github.com/commonmark/commonmark-java' },
-  { lib: 'XZ for Java', license: 'Public Domain', source: 'tukaani.org/xz' },
-  { lib: 'Zstd-JNI', license: 'BSD', source: 'github.com/luben/zstd-jni' },
   { lib: 'Cascadia Mono', license: 'SIL OFL', source: 'github.com/microsoft/cascadia-code' },
 ];
 
@@ -222,7 +220,7 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
               {platform === 'desktop' ? (
                 <>
                   <p className="text-2xs text-fg-dim leading-relaxed">The YouCoded desktop application is licensed under the MIT License.</p>
-                  <p className="text-2xs text-fg-dim leading-relaxed">The YouCoded Android application is MIT-licensed as well; it includes Termux&apos;s terminal-emulator library under the Apache License 2.0.</p>
+                  <p className="text-2xs text-fg-dim leading-relaxed">The YouCoded Android application is MIT-licensed as well. The Linux programs inside it keep their own licenses, some of them GPL.</p>
                 </>
               ) : ios ? (
                 <>
@@ -232,7 +230,7 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
               ) : (
                 <>
                   <p className="text-2xs text-fg-dim leading-relaxed">The YouCoded Android application is licensed under the MIT License, the same as the desktop app and the shared interface that powers both.</p>
-                  <p className="text-2xs text-fg-dim leading-relaxed">It includes a copy of Termux&apos;s terminal-emulator library, which is licensed under the Apache License 2.0; its license and NOTICE ship with the app.</p>
+                  <p className="text-2xs text-fg-dim leading-relaxed">The Linux programs inside it keep their own licenses, some of them GPL.</p>
                 </>
               )}
               <FoldRow title="Open-source libraries">
