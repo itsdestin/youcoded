@@ -93,12 +93,17 @@ describe.runIf(N > 0 && !(DEVICES > 1))('measure a join', () => {
     }
     let queue = 0;
     const sampler = setInterval(() => { for (const n of ['A', 'B']) queue = Math.max(queue, W.get(n).outboxFrames()); }, 500);
+    // lines typed into three OLD chats at set times after the join: how long until the other side has each
+    const typed: Array<{ at: number; chat: number; lines?: number; sent?: number; took?: number; onFull?: number }> = [{ at: 5, chat: 7 }, { at: 60, chat: 11 }, { at: 180, chat: 13 }].filter((x) => x.chat < N);
+    const cpu0 = process.cpuUsage(); const ops0 = { ...((W.relay as any)?.ops ?? {}) };
+    const spent = (): string => `processor ${(process.cpuUsage(cpu0).user / 1e6 + process.cpuUsage(cpu0).system / 1e6).toFixed(0)}s (both devices), relay messages ${JSON.stringify(Object.fromEntries(Object.entries((W.relay as any)?.ops ?? {}).map(([k, v]) => [k, (v as number) - (ops0[k] ?? 0)])))}`;
+    let joinedAt = 0; let lastShort = 0;
     t0 = performance.now();
     for (let i = 0; ; i++) {
       try { await W.pair('A', 'B'); break; }
       catch (e) { say(`pairing attempt ${i + 1} failed: ${e instanceof Error ? e.message : String(e)}; relay ${W.get('A').status().relay}`); if (i >= 4) throw e; await sleep(5000); t0 = performance.now(); }
     }
-    say(`joined ${t(t0)}`);
+    say(`joined ${t(t0)}; ${spent()}`); joinedAt = performance.now();
     // a new message: written on the full side the moment the two are one group
     const probe = chatId(N - 1);
     fs.appendFileSync(path.join(W.devs.get(full)!.claudeDir, '-synthetic-project', `${sid(N - 1)}.jsonl`), Buffer.concat([cc.user('new message', { sessionId: sid(N - 1) }), cc.block('new', 'end_turn', 'text', { sessionId: sid(N - 1) }), cc.turnDuration()]));
@@ -106,7 +111,7 @@ describe.runIf(N > 0 && !(DEVICES > 1))('measure a join', () => {
     await W.get(empty).sendNote('ping');
     let names = ''; let message = ''; let pinged = ''; let all = ''; let last = performance.now();
     const end = performance.now() + MINUTES * 60_000;
-    while (performance.now() < end && !(names && message && all && pinged)) {
+    while (performance.now() < end && !(names && message && all && pinged && typed.every((x) => x.took !== undefined))) {
       const rows = await W.get(empty).chats();
       let named = 0; let complete = 0;
       for (const r of rows) {
@@ -116,10 +121,19 @@ describe.runIf(N > 0 && !(DEVICES > 1))('measure a join', () => {
         if (have >= w) complete++;
         if (r.chatId === probe && have >= newLines && !message) message = t(t0);
       }
-      if (!names && named === N) names = t(t0);
-      if (!all && complete === N) all = t(t0);
+      if (performance.now() - joinedAt < 100_000 && performance.now() - lastShort > 5000) { lastShort = performance.now(); say(`t+${t(joinedAt)}: listed ${rows.length} named ${named} complete ${complete}`); }
+      for (const x of typed) {
+        if (x.sent !== undefined && x.onFull === undefined && (await W.get(full).chats()).some((r) => r.chatId === chatId(x.chat) && r.versions.some((v) => v.lines >= x.lines!))) { x.onFull = (performance.now() - x.sent) / 1000; say(`line typed ${x.at}s after the join was taken in here after ${x.onFull.toFixed(0)}s`); }
+        if (x.sent === undefined && performance.now() - joinedAt >= x.at * 1000) {
+          fs.appendFileSync(path.join(W.devs.get(full)!.claudeDir, '-synthetic-project', `${sid(x.chat)}.jsonl`), Buffer.concat([cc.block(`typed-${x.chat}`, 'end_turn', 'text', { sessionId: sid(x.chat) }), cc.turnDuration()]));
+          x.lines = want.get(chatId(x.chat))! + 2; want.set(chatId(x.chat), x.lines); x.sent = performance.now();
+        }
+        if (x.sent !== undefined && x.took === undefined && rows.some((r) => r.chatId === chatId(x.chat) && r.versions.some((v) => v.lines >= x.lines!))) { x.took = (performance.now() - x.sent) / 1000; say(`line typed ${x.at}s after the join arrived in ${x.took.toFixed(0)}s`); }
+      }
+      if (!names && named === N) { names = t(t0); say(`all names ${names}; ${spent()}`); }
+      if (!all && complete === N) { all = t(t0); say(`everything ${all}; ${spent()}`); }
       if (!pinged && W.inboxTexts(full).includes('ping')) pinged = t(t0);
-      if (performance.now() - last > 30_000) { last = performance.now(); say(`at ${t(t0)}: listed ${rows.length}, named ${named}, complete ${complete}, queued ${W.get('A').outboxFrames()}/${W.get('B').outboxFrames()} (most ${queue})`); }
+      if (performance.now() - last > 30_000) { last = performance.now(); for (const n of ['A', 'B']) say(`${n} counters ${JSON.stringify((W.get(n) as any).rep.counters())}`); say(`at ${t(t0)}: listed ${rows.length}, named ${named}, complete ${complete}, queued ${W.get('A').outboxFrames()}/${W.get('B').outboxFrames()} (most ${queue})`); }
       // settle: the measurement samples once a second
       await sleep(1000);
     }

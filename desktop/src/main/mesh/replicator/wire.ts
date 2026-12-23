@@ -132,6 +132,13 @@ const INTRO_KEYS = ['v', 'chat', 'rt', 'parent', 'forkLine', 'forkHash', 'token'
 export const introBodyOf = (b: IntroBody): CborValue => ({
   v: b.version, chat: b.chatId, rt: b.runtime, parent: b.parent, forkLine: b.forkLine, forkHash: b.forkHash, token: b.token, writer: b.writer, nonce: b.nonce ?? null, sig: b.sig,
 });
+/** Announcements share a frame when there are many: one message per chat used up the relay's allowance for a device with hundreds. */
+export const MAX_INTROS_PER_FRAME = 100;
+export const introsBodyOf = (b: IntroBody[]): CborValue => ({ batch: b.map(introBodyOf) });
+export function parseIntrosBody(body: unknown): IntroBody[] {
+  if (!body || typeof body !== 'object' || !('batch' in body)) return [parseIntroBody(body)];
+  return guard(() => { const m = asMap(body, 'intro batch'); onlyKeys(m, ['batch'], 'intro batch'); return asArray(m.batch, 'batch', MAX_INTROS_PER_FRAME).map(parseIntroBody); });
+}
 export function parseIntroBody(body: unknown): IntroBody {
   return guard(() => {
     const m = asMap(body, 'intro body');
