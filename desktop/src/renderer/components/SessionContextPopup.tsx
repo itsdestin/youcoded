@@ -402,7 +402,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
     return [
       { key: 'rules', label: `${whose} rules folder`, files: ofScope(context.ruleFiles, scope), title: (f: SessionContextFile) => f.name, about: ruleWhen },
       { key: 'commands', label: `${whose} commands`, files: ofScope(context.commandFiles, scope), title: (f: SessionContextFile) => `/${f.name}`, about: (f: SessionContextFile) => f.description },
-      { key: 'helpers', label: `${whose} helpers`, files: ofScope(context.helperFiles, scope), title: (f: SessionContextFile) => f.name, about: (f: SessionContextFile) => f.description },
+      { key: 'helpers', label: `${whose} specialists`, files: ofScope(context.helperFiles, scope), title: (f: SessionContextFile) => f.name, about: (f: SessionContextFile) => f.description },
     ].filter((g) => (g.key === 'rules') === (which === 'rules') && g.files.length > 0).map((g) => (
       <Group key={g.key} label={g.label} count={g.files.length}>
         <CappedRows
@@ -429,14 +429,14 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
     countWord(globalRules.length + ofScope(context.ruleFiles, 'global').length, 'rules file'),
     countWord(globalSkills.length, 'skill'),
     countWord(ofScope(context.commandFiles, 'global').length, 'command'),
-    countWord(ofScope(context.helperFiles, 'global').length, 'helper'),
+    countWord(ofScope(context.helperFiles, 'global').length, 'specialist'),
     countWord(tools.length, 'tool'),
   ].filter(Boolean).join(' · ');
   const projectGiven = [
     countWord(projectFiles.length + ofScope(context.ruleFiles, 'project').length, 'rules file'),
     countWord(projectSkills.length, 'skill'),
     countWord(ofScope(context.commandFiles, 'project').length, 'command'),
-    countWord(ofScope(context.helperFiles, 'project').length, 'helper'),
+    countWord(ofScope(context.helperFiles, 'project').length, 'specialist'),
   ].filter(Boolean).join(' · ');
 
   const skillsWarning = skillsHidden && (

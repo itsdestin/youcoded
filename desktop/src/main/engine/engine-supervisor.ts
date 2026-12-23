@@ -407,6 +407,11 @@ export class EngineSupervisor extends EventEmitter {
    *  never drop while a chat tab is open. */
   inFlightFor(modelId: string): number { return this.inFlightByModel.get(modelId) ?? 0; }
 
+  /** Of those, the warm-ups loadModel() sends: loading a model is not answering anyone. */
+  private warming = new Map<string, number>();
+
+  answeringFor(modelId: string): number { return Math.max(0, this.inFlightFor(modelId) - (this.warming.get(modelId) ?? 0)); }
+
   status(): EngineRunState { return this.state; }
 
   /** OpenAI-compatible base URL while running, else null. The /v1 suffix is deliberate:
@@ -428,8 +433,18 @@ export class EngineSupervisor extends EventEmitter {
     this.emit('status-changed');
   }
 
+  /** Set once the manager replaces this supervisor. Whoever still holds it is sent on, so it is never started
+   *  again beside its replacement on the same port. */
+  private successor: (() => Promise<EngineSupervisor>) | null = null;
+
+  retire(successor: () => Promise<EngineSupervisor>): Promise<void> {
+    this.successor = successor;
+    return this.stop();
+  }
+
   /** Start if needed; resolves the base URL. Single-flight. Errors are plain language (shown in chat). */
   ensureRunning(): Promise<string> {
+    if (this.successor) return this.successor().then((s) => s.ensureRunning());
     // A stopping child still holds the port and looks 'running': wait, then start cleanly.
     if (this.stopPromise) {
       return this.stopPromise.then(() => this.ensureRunning());
@@ -452,7 +467,12 @@ export class EngineSupervisor extends EventEmitter {
         .catch((err: unknown) => { throw err instanceof Error ? Object.assign(err, { engineFailure: 'start' }) : err; })
         .finally(() => { this.startPromise = null; });
     }
-    return this.startPromise;
+    // A start cut short by a replacement is not this caller's failure. Chained here, not on startPromise: stop()
+    // awaits that one, and the replacement waits for stop().
+    return this.startPromise.catch((err: unknown) => {
+      if (this.successor) return this.ensureRunning();
+      throw err;
+    });
   }
 
   /** A bad key in ANY preset section stops the whole engine, so: retry without the section the engine names, and
@@ -760,7 +780,7 @@ export class EngineSupervisor extends EventEmitter {
     this.disarmIdleTimer();
     const lastModels = this.lastPolledModels;
     this.stopModelPoll();
-    this.emitAllUnloaded(lastModels);
+    this.emitAllUnloaded(lastModels, this.intentionalShutdown || !wasRunning ? undefined : 'The local engine stopped unexpectedly.');
     if (this.intentionalShutdown) { this.state = 'stopped'; this.emit('status-changed'); return; }
     if (!wasRunning) return;
     const now = Date.now();
@@ -1130,10 +1150,13 @@ export class EngineSupervisor extends EventEmitter {
   latestModels(): EngineModel[] | null { return this.lastPolledModels; }
 
   /** Announce all unloaded, or a chat whose last news was 'loading' keeps its strip forever.
-   *  Takes the reading from just before poll teardown. */
-  private emitAllUnloaded(last: EngineModel[] | null): void {
+   *  Takes the reading from just before poll teardown. `why` marks the models that were in memory. */
+  private emitAllUnloaded(last: EngineModel[] | null, why?: string): void {
     if (!last?.length) return;
-    this.emit('models-changed', last.map((m) => ({ ...m, state: 'unloaded' as const, loaded: false, loadedBytes: undefined })));
+    this.emit('models-changed', last.map((m) => ({
+      ...m, state: 'unloaded' as const, loaded: false, loadedBytes: undefined,
+      ...(why && m.state !== 'unloaded' ? { unloadReason: why } : {}),
+    })));
   }
 
   /** Compute the live model set (with load progress) and emit if it changed. */
@@ -1227,7 +1250,10 @@ export class EngineSupervisor extends EventEmitter {
    *  counts as activity and is never reaped mid-load. */
   async loadModel(modelId: string, slot?: number): Promise<void> {
     const base = await this.ensureRunning(); // http://127.0.0.1:port/v1
+    // Replaced meanwhile: the warm-up belongs to the replacement, which holds the password.
+    if (this.successor) return (await this.successor()).loadModel(modelId, slot);
     // The outcome is emitted: /models rows carry no failure text. Engine words are passed raw.
+    this.warming.set(modelId, (this.warming.get(modelId) ?? 0) + 1);
     void this.trackedFetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1242,6 +1268,10 @@ export class EngineSupervisor extends EventEmitter {
       this.emit('model-load-result', {
         modelId, ok: false, status: null, body: (e?.message ?? String(e)).trim(),
       });
+    }).finally(() => {
+      const left = (this.warming.get(modelId) ?? 1) - 1;
+      if (left > 0) this.warming.set(modelId, left);
+      else this.warming.delete(modelId);
     });
     // Show 'loading' promptly.
     this.nudgeModelPoll();

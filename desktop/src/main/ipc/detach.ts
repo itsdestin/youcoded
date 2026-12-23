@@ -7,6 +7,7 @@ import type { SessionOwnershipAcquired } from '../../shared/types';
 import { validateHandoffDraft, type DetachedHandoffDraft } from '../../shared/handoff-draft';
 import type { PendingAcquireQueue } from '../pending-acquire';
 import { markRendererReady, sendToRenderer } from '../renderer-recovery';
+import { bringForward } from '../live-window';
 import type { AudienceFills } from '../audience-fill';
 import type { WindowRegistry } from '../window-registry';
 import type { SessionManager } from '../session-manager';
@@ -226,7 +227,7 @@ function makeOps(deps: DetachDeps) {
     const info = sessionManager.getSession(sessionId);
     const win = windowFromWcId(windowId);
     if (!win || !info) return;
-    win.focus();
+    bringForward(win);
     // refocusOnly tells the target its state already has this session — just switch active.
     win.webContents.send(IPC.SESSION_OWNERSHIP_ACQUIRED, { sessionId, sessionInfo: info, freshWindow: false, refocusOnly: true });
   };

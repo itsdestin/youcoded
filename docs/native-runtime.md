@@ -537,8 +537,9 @@ Guards: `tool-arg-errors.test.ts`, `native-tools-polish.test.ts`, `read-pdf.test
 
 Design: workspace `docs/archive/specs/2026-07-30-native-mcp-design.md`. Nine tasks built a
 registry store, a single-server client, a refcounted connection manager, a per-tool adapter,
-budget-gated session wiring, and projection into Claude Code's `~/.claude.json` — all on branch
-`feat/native-mcp-phase1`, not yet merged to master.
+budget-gated session wiring, and projection into Claude Code's `~/.claude.json`. The screen over
+them is Settings → Assistant settings → Connections (`mcp-connections.ts`, `ipc/mcp.ts`, browser
+sign-in in `mcp-oauth.ts`).
 
 - **Registry** (`harness/mcp/mcp-registry.ts`) persists WHICH servers exist to the synced
   `~/.youcoded/mcp.json`, split the same way `providers.json`/`search-providers.json` are: only
@@ -580,7 +581,9 @@ budget-gated session wiring, and projection into Claude Code's `~/.claude.json` 
   plus the `mcpServers` array reference so an unchanged binding doesn't re-tokenize every
   server's schema on every turn.
 - **Projection** (`mcp-reconciler.ts`) writes the registry's enabled servers into
-  `~/.claude.json`'s `mcpServers` so Claude Code sessions see them too. **Ownership is tracked
+  `~/.claude.json`'s `mcpServers` so Claude Code sessions see them too. A saved key or value is
+  never written there: the entry asks the running app for it (`connection-key-handout.ts`), so
+  Claude Code outside the app can use a keyed connection only while YouCoded is open. **Ownership is tracked
   in a TOP-LEVEL `_youcodedOwnedMcpServers: string[]` key, not a per-entry marker** — the
   original plan called for a per-entry flag, but Claude Code's tolerance for an unknown
   top-level key is demonstrated (Destin's real file carries 59 of them), while its tolerance for
@@ -590,32 +593,15 @@ budget-gated session wiring, and projection into Claude Code's `~/.claude.json` 
   manifest — is SKIPPED, never overwritten, and reported via `skippedCollisions`; that is the
   adopt-candidate case, and adopt itself is phase 2.
 
-**Deliberately deferred, not a phase-1 oversight:**
-- The plugin-manifest scan (the pre-existing `~/.claude/plugins/*/mcp-manifest.json` walk that
-  has fed `~/.claude.json` since decomposition v3) was **not** migrated to feed the YouCoded
-  registry, despite the original plan's own Step 4 saying it would. No production
-  registry-write path exists yet (`McpRegistry.upsert()` has zero production callers), and the
-  manifest schema (`platform`, and since 2026-09-23 a `platforms` list that wins over it; `auto`,
-  `command_windows`, `{{plugin_root}}` template expansion, with `${PACKAGE_DIR}` as an alias)
-  has no lossless equivalent in the registry's `McpServerEntry`/`McpTransport` shape.
-  **Consequence, stated plainly: a marketplace-installed MCP server is visible in Claude Code
-  sessions but NOT in native sessions today** — the stated cross-runtime parity goal is not yet
-  met for that path.
-- No settings UI, no adopt flow, no `mcp:*` IPC channel. Phase 1 is configured entirely by
-  hand-editing `~/.youcoded/mcp.json` — developer-operable only, per the design spec's own
-  phasing. The registry is read only in the main process; nothing crosses to the renderer, so
-  `ipc-channels.test.ts` has no `mcp:*` row to pin — its absence is not an oversight.
-- **Phase 1 cannot configure a secret-bearing server at all.** `McpRegistry.upsert()` — the ONLY
-  path that produces a `secretRef` — has zero production callers, so hand-editing a raw
-  `env`/`headers` key straight into `~/.youcoded/mcp.json` was, before a fix pass, the one way to
-  make a token-requiring server (Gmail, any OAuth-style API) work — and it worked by leaking
-  plaintext into the synced registry file, exactly the failure mode envRefs/headerRefs exists to
-  prevent. `fromStored()` (`mcp-registry.ts`) now builds a server entry from known fields only, so
-  a hand-written `env`/`headers` key is inert (silently dropped, never reaches `resolveEntry`'s
-  spread). Net effect: a stdio/http server needing a secret genuinely cannot be configured by hand
-  in phase 1 — it needs `upsert()`, which needs a settings UI, which is phase 2. Not a regression
-  (there was never a SAFE way to do this), but worth stating plainly since the unsafe way used to
-  quietly work.
+**Still not built:**
+- The plugin-manifest scan (the `~/.claude/plugins/*/mcp-manifest.json` walk that feeds
+  `~/.claude.json`) does not feed the registry: the manifest schema (`platform`/`platforms`,
+  `auto`, `command_windows`, `{{plugin_root}}` and `${PACKAGE_DIR}` expansion) has no lossless
+  equivalent in `McpServerEntry`/`McpTransport`. **So a marketplace-installed MCP server is visible
+  in Claude Code sessions but NOT in the app's own assistant.**
+- No "adopt" of an entry someone added to Claude Code by hand.
+- A secret only ever enters through `McpRegistry.upsert()`: `fromStored()` builds an entry from
+  known fields, so a hand-written `env`/`headers` key in the synced `mcp.json` is ignored.
 - **Connection failures are visible; budget drops remain diagnostic.** `McpManager.acquire()`
   returns redacted `unavailableServers` and logs each unavailable connection. Native startup
   blocks sending and shows those failures above the composer, with explicit Retry / Continue

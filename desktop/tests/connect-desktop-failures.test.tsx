@@ -23,15 +23,16 @@ beforeAll(() => {
 const saved = [{ name: 'Home PC', host: '100.64.0.71', port: 9900, password: 'wrong' }];
 const removePairedDevice = vi.fn(async () => {});
 
+const savePairedDevice = vi.fn(async (_device: unknown) => {});
 function open(devices = saved) {
-  (window as any).claude = { android: { getPairedDevices: async () => ({ devices }), savePairedDevice: async () => {}, removePairedDevice } };
+  (window as any).claude = { android: { getPairedDevices: async () => ({ devices }), savePairedDevice, removePairedDevice } };
   render(<ConnectToDesktopButton />);
   fireEvent.click(screen.getByText('Connect to Desktop'));
 }
 const tapSaved = async () => { fireEvent.click(await screen.findByText('100.64.0.71:9900')); };
 const signInError = (message: string, signInFailure: object) => Object.assign(new Error(message), { signInFailure });
 
-afterEach(() => { cleanup(); connectToHost.mockReset(); removePairedDevice.mockClear(); mode = 'local'; delete (window as any).claude; });
+afterEach(() => { cleanup(); connectToHost.mockReset(); removePairedDevice.mockClear(); savePairedDevice.mockClear(); mode = 'local'; delete (window as any).claude; });
 
 describe('Connect to Desktop when connecting fails', () => {
   it('a wrong password is said in words, and the saved computer opens for editing with the password box ready', async () => {
@@ -62,6 +63,37 @@ describe('Connect to Desktop when connecting fails', () => {
     expect(save.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText('Remote access password'), { target: { value: 'pw' } });
     expect(save.disabled).toBe(false);
+  });
+});
+
+describe('Connect to Desktop typed addresses', () => {
+  const enter = async (text: string) => {
+    open([]);
+    fireEvent.click(await screen.findByText('Enter manually'));
+    const host = screen.getByLabelText('Host / IP') as HTMLInputElement;
+    fireEvent.change(host, { target: { value: text } });
+    fireEvent.change(screen.getByLabelText('Remote access password'), { target: { value: 'pw' } });
+    return host;
+  };
+
+  // The computer shows and copies `http://ip:port`; that whole text must work when pasted here.
+  it.each([
+    ['http://100.64.0.9:9901', '100.64.0.9', 9901],
+    ['100.64.0.9:9901', '100.64.0.9', 9901],
+    ['  https://pc.tail1.ts.net/ ', 'pc.tail1.ts.net', 9900],
+    ['fd7a:115c:a1e0::5', 'fd7a:115c:a1e0::5', 9900],
+    ['[fd7a:115c:a1e0::5]:9901', '[fd7a:115c:a1e0::5]', 9901],
+  ])('saves %s as its host and port', async (text, host, port) => {
+    await enter(text);
+    fireEvent.click(screen.getByText('Save & Connect'));
+    await waitFor(() => expect(savePairedDevice).toHaveBeenCalledWith(expect.objectContaining({ host, port })));
+  });
+
+  it('splits a pasted address into the two boxes on leaving the host box', async () => {
+    const host = await enter('http://100.64.0.9:9901');
+    fireEvent.blur(host);
+    expect(host.value).toBe('100.64.0.9');
+    expect((screen.getByLabelText('Port') as HTMLInputElement).value).toBe('9901');
   });
 });
 
