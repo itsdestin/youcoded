@@ -5,6 +5,10 @@ import type { ToolCallState } from '../../shared/types';
 import type { AssistantTurn } from '../state/chat-types';
 import { waitingAskText } from './tool-card/waiting-ask-text';
 
+// A question card moves with Up and Down and submits its own way, so only approvals name the arrows.
+const spokenAsk = (tool: ToolCallState) =>
+  tool.toolName === 'AskUserQuestion' ? waitingAskText(tool) : `${waitingAskText(tool)}. Use left and right arrows to choose, then Enter`;
+
 export function ChatAnnouncer({ visible, asks, thinking, turnId, turns }: {
   visible: boolean;
   asks: readonly ToolCallState[];
@@ -34,7 +38,7 @@ export function ChatAnnouncer({ visible, asks, thinking, turnId, turns }: {
     <>
       {/* No role: an always-present "alert" would read as an error box on screen to anything looking for one. */}
       <div aria-live="polite" aria-atomic="true" data-announce="reply" className="sr-only">{visible ? reply : ''}</div>
-      <div aria-live="assertive" aria-atomic="true" data-announce="ask" className="sr-only">{visible && waiting ? waitingAskText(asks[asks.length - 1]) : ''}</div>
+      <div aria-live="assertive" aria-atomic="true" data-announce="ask" className="sr-only">{visible && waiting ? spokenAsk(asks[asks.length - 1]) : ''}</div>
     </>
   );
 }

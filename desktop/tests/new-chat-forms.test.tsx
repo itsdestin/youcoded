@@ -87,7 +87,7 @@ async function buddyRequest(saved: Saved, choose?: () => Promise<void> | void) {
   const sessionCreate = bridge(saved);
   acknowledge();
   render(<BuddyNewSessionForm onCreated={vi.fn()} onCancel={vi.fn()} />);
-  await screen.findByRole('button', { name: 'Model' });
+  await screen.findByRole('button', { name: /^Model:/ });
   await waitFor(() => expect(screen.getByText(/^p$/)).toBeTruthy());
   await choose?.();
   await pressCreate();
@@ -106,7 +106,7 @@ async function welcomeRequest(saved: Saved, choose?: () => Promise<void> | void)
   } });
   await screen.findByLabelText('Settings', {}, { timeout: 15_000 });
   if (!screen.queryByRole('button', { name: /^(Start|Create) session$/ })) fireEvent.click((await screen.findAllByRole('button', { name: /^New session$/i })).at(-1)!);
-  await screen.findAllByRole('button', { name: 'Model' });
+  await screen.findAllByRole('button', { name: /^Model:/ });
   await choose?.();
   await pressCreate();
   await waitFor(() => expect(sessionCreate).toHaveBeenCalled());
@@ -150,7 +150,7 @@ describe('the Skip permissions switch', () => {
 });
 
 describe('the plain Terminal choice', () => {
-  const openModels = async () => { fireEvent.click((await screen.findAllByRole('button', { name: 'Model' })).at(-1)!); };
+  const openModels = async () => { fireEvent.click((await screen.findAllByRole('button', { name: /^Model:/ })).at(-1)!); };
   const pickTerminal = async () => {
     await openModels();
     fireEvent.click(await screen.findByText('Terminal'));
@@ -250,7 +250,7 @@ describe('a new chat without a Claude sign-in', () => {
 
   it('opens on the app’s own engine when nobody chose Claude Code', async () => {
     const sessionCreate = await buddy({});
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toContain('GPT-5'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Model:/ }).textContent).toContain('GPT-5'));
     await pressCreate();
     await waitFor(() => expect(sessionCreate).toHaveBeenCalledOnce());
     expect((sessionCreate.mock.calls as any[])[0][0]).toMatchObject({ provider: 'native', binding: NATIVE });
@@ -259,7 +259,7 @@ describe('a new chat without a Claude sign-in', () => {
   it('puts nothing in the place of a saved Claude default, and cannot create it', async () => {
     await buddy({ startModel: { runtime: 'claude', alias: 'opus' } });
     await waitFor(() => expect((create() as HTMLButtonElement).disabled).toBe(true));
-    expect(screen.getByRole('button', { name: 'Model' }).textContent).not.toMatch(/Opus|GPT-5/);
+    expect(screen.getByRole('button', { name: /^Model:/ }).textContent).not.toMatch(/Opus|GPT-5/);
   });
 });
 

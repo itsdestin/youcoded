@@ -18,6 +18,7 @@ import { type PackResult } from './header/pack-sessions';
 import { pillLabelStyle } from './header/pill-label-style';
 import { pillSurfaceClass } from './header/control-states';
 import { useEscClose, useEscCovered } from '../hooks/use-esc-close';
+import { useDialogFocus } from './ui/use-dialog-focus';
 import { isTypingTarget } from '../utils/is-typing-target';
 import { ContextMenu } from './context-menu/ContextMenu';
 import SessionRenameDialog from './SessionRenameDialog';
@@ -310,6 +311,9 @@ export default function SessionStrip({
     if (phoneRef.current && showNewFormRef.current) { setShowNewForm(false); return; }
     setMenuOpen(false); setShowNewForm(false);
   }, []));
+  // The dropdown opened from the keyboard takes focus and hands it back. Not the Shift-hold switcher, which
+  // must leave focus where it is, nor the phone's full-screen menu.
+  const menuFocusRef = useDialogFocus(menuOpen && !phone && !shiftNavActive.current, menuIsTop, dropdownRef, true);
   // A popup opened from the phone menu (Session details, the close question) draws over it (phoneMenuStyle).
   const menuCovered = useEscCovered(menuOpen && phone, menuIsTop);
   // The phone cards' buttons (header/phone-session-card.tsx). One stable object whose handlers read the
@@ -606,6 +610,8 @@ export default function SessionStrip({
             ref={triggerBtnRef}
             onClick={phone ? undefined : handleMenuToggle}
             aria-label={phone && hiddenCount > 0 ? `All sessions (${hiddenCount} more)` : undefined}
+            aria-haspopup="dialog"
+            aria-expanded={menuOpen}
             className={`flex items-center justify-center gap-0.5 h-5 ${phone ? '-ml-1' : 'ml-1'} rounded-sm ${phone ? '' : 'hover:bg-inset'} transition-colors text-fg-muted hover:text-fg-2 w-5`}
           >
             <svg className={`w-3 h-3 shrink-0 transition-transform ${menuOpen ? 'rotate-180' : ''} ${phone ? 'hidden' /* phone layout: a full-screen menu, not a dropdown, so no arrow */ : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
@@ -620,7 +626,9 @@ export default function SessionStrip({
       {(menuOpen || menuLeaving) && createPortal(
         <>
         <div
-          ref={dropdownRef}
+          ref={menuFocusRef}
+          role="group"
+          aria-label="Sessions"
           {...menuSwipe}
           // The phone layout's full-screen menu: globals.css keeps sideways touches inside it for the closing swipe.
           data-phone-menu={phone ? '' : undefined}

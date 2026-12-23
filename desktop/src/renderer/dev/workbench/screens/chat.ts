@@ -264,12 +264,12 @@ export const CHAT: readonly ScreenEntry[] = [
   { name: 'welcome#returning', tags: ['view'], scenario: 'returning' },
   { name: 'welcome/new-session', tags: ['view'], scenario: 'empty', sameAs: { name: 'welcome', why: 'a first-ever launch opens the form already' } },
   // A YouCoded-engine model picked, so the preset tiles (the built-in two and your own) are showing.
-  { name: 'welcome/new-session#own-assistants', tags: ['view'], scenario: 'empty', open: [{ do: 'click', target: { role: 'button', label: 'Model' } }, 'Claude Sonnet 4.6 · OpenRouter'] },
+  { name: 'welcome/new-session#own-assistants', tags: ['view'], scenario: 'empty', open: [{ do: 'click', target: { role: 'button', labelStarts: 'Model:' } }, 'Claude Sonnet 4.6 · OpenRouter'] },
   // The new-chat form's plain terminal (the computer only), and the Skip permissions switch once Settings unlocks it.
-  { name: 'welcome#model-list', tags: ['view'], scenario: 'empty', open: ['Model'] },
-  { name: 'welcome#terminal', tags: ['view'], scenario: 'empty', open: ['Model', 'Terminal · No assistant'] },
-  { name: 'welcome#terminal-start', tags: ['view'], scenario: 'empty', open: ['Model', 'Terminal · No assistant', 'Start with'] },
-  { name: 'welcome#terminal-narrow', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, open: ['Model', 'Terminal · No assistant'] },
+  { name: 'welcome#model-list', tags: ['view'], scenario: 'empty', open: ['Model:…'] },
+  { name: 'welcome#terminal', tags: ['view'], scenario: 'empty', open: ['Model:…', 'Terminal · No assistant'] },
+  { name: 'welcome#terminal-start', tags: ['view'], scenario: 'empty', open: ['Model:…', 'Terminal · No assistant', 'Start with'] },
+  { name: 'welcome#terminal-narrow', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, open: ['Model:…', 'Terminal · No assistant'] },
   { name: 'welcome#skip-unlocked', tags: ['view'], scenario: 'empty', params: { skipUnlocked: '1' } },
   // The one start screen phones keep: with past chats, a phone opens the newest.
   { name: 'welcome#phone-first', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },

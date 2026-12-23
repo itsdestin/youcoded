@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { lastInputWasPointer } from '../utils/input-modality';
 
 /**
 * After a pointer switch in chat view, the message box takes focus. The strip marks which switches count
@@ -9,10 +10,21 @@ const INTENT_MS = 1500;
 let markedAt = -Infinity;
 export function markPointerSwitch(): void { markedAt = Date.now(); }
 
+/** A start can take this long before its message box is usable. */
+const START_MS = 60_000;
+let keyed: { from: string | null; at: number } | null = null;
+/** A chat is being started or closed from the keyboard: the message box takes focus once the chat this leads to
+ *  is on screen and usable. `from` is the chat on screen now, or null when a chat behind it is closing. */
+export function markKeyboardStartOrClose(from: string | null): void {
+  keyed = lastInputWasPointer() ? null : { from, at: Date.now() };
+}
+
 export function useFocusComposerAfterSwitch(
   sessionId: string | null,
   viewMode: 'chat' | 'terminal',
   focusComposer: () => void,
+  usable = true,
+  chats = 0,
 ): (id: string) => void {
   const pending = useRef<string | null>(null);
   const noteUserSwitch = useCallback((id: string) => {
@@ -30,6 +42,14 @@ export function useFocusComposerAfterSwitch(
     const raf = requestAnimationFrame(() => focusRef.current());
     return () => cancelAnimationFrame(raf);
   }, [sessionId, viewMode]);
+  useEffect(() => {
+    if (!keyed || !sessionId || sessionId === keyed.from || !usable) return;
+    const late = Date.now() - keyed.at > START_MS;
+    keyed = null;
+    if (late || viewMode !== 'chat') return;
+    // After a closing popup has handed focus back; no cleanup, so a later change cannot take it back.
+    requestAnimationFrame(() => focusRef.current());
+  }, [sessionId, viewMode, usable, chats]);
   return noteUserSwitch;
 }
 

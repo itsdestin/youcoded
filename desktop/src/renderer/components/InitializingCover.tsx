@@ -57,13 +57,16 @@ export function InitializingCover({ sessionId, onOpenTerminal, children }: {
           <Button variant="secondary" size="sm" onClick={onOpenTerminal}>Answer in terminal view</Button>
         </div>
       ) : children}
-      {slow && !unreadable && (
-        <div className="mt-4 text-xs text-fg-muted text-center max-w-xs flex flex-col items-center gap-2">
-          <p>{offline ? 'No internet connection.' : 'Something may be wrong. The terminal may show what it is waiting on.'}</p>
-          {/* Switching to terminal view also clears the cover. */}
-          <Button variant="secondary" size="sm" onClick={onOpenTerminal}>Check terminal view</Button>
-        </div>
-      )}
+      {/* Always here: a screen reader only hears changes inside a region it already knows. */}
+      <div aria-live="polite">
+        {slow && !unreadable && (
+          <div className="mt-4 text-xs text-fg-muted text-center max-w-xs flex flex-col items-center gap-2">
+            <p>{offline ? 'No internet connection.' : 'Something may be wrong. The terminal may show what it is waiting on.'}</p>
+            {/* Switching to terminal view also clears the cover. */}
+            <Button variant="secondary" size="sm" onClick={onOpenTerminal}>Check terminal view</Button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

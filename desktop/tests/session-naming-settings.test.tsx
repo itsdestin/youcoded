@@ -117,7 +117,7 @@ describe('Session naming settings card on a phone', () => {
       models: { onDownloadProgress: () => () => {} },
     };
     render(<SessionNaming />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     fireEvent.change(await screen.findByLabelText('Search all models'), { target: { value: 'Nimbus' } });
     expect(await screen.findByText('Nimbus Native One')).toBeTruthy();
   });

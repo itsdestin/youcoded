@@ -32,7 +32,7 @@ function bridge({ claude = 'signed-out', last, saved, others = true }: { claude?
 
 async function open() {
   render(<BuddyNewSessionForm onCreated={vi.fn()} onCancel={vi.fn()} />);
-  await screen.findByRole('button', { name: 'Model' });
+  await screen.findByRole('button', { name: /^Model:/ });
   await waitFor(() => expect(screen.getByText(/^p$/)).toBeTruthy());
 }
 const createButton = () => screen.getByRole('button', { name: 'Create session' }) as HTMLButtonElement;
@@ -50,7 +50,7 @@ describe('a new chat while Claude cannot answer', () => {
   it('signed out after a chat on this computer: opens on that model', async () => {
     const create = bridge({ last: LOCAL });
     await open();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toContain('Qwen'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Model:/ }).textContent).toContain('Qwen'));
     await waitFor(() => expect(createButton().disabled).toBe(false));
     fireEvent.click(createButton());
     await waitFor(() => expect(create).toHaveBeenCalled());
@@ -61,7 +61,7 @@ describe('a new chat while Claude cannot answer', () => {
     bridge({ claude: 'signed-in', last: { providerId: 'or', modelId: 'gpt' } });
     offline();
     await open();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toContain('Qwen'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Model:/ }).textContent).toContain('Qwen'));
   });
 
   it('a saved default model is never swapped for another', async () => {
@@ -69,7 +69,7 @@ describe('a new chat while Claude cannot answer', () => {
     await open();
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy();
     // Shown as nothing chosen, not as the model that cannot start, and not swapped for the local one.
-    expect(screen.getByRole('button', { name: 'Model' }).textContent).not.toMatch(/Sonnet|Qwen/);
+    expect(screen.getByRole('button', { name: /^Model:/ }).textContent).not.toMatch(/Sonnet|Qwen/);
     expect(createButton().disabled).toBe(true);
   });
 });

@@ -46,7 +46,7 @@ describe('Antigravity brand', () => {
   it('every picker row is marked with the Antigravity mark; none with the Claude Code mark, even Claude Opus', async () => {
     bridge();
     render(<ModelPicker value={null} onSelect={() => {}} includeAntigravity includeClaude />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     for (const name of [/^Gemini 4 Neon/, /^Claude Opus 5\.5/]) {
       const b = await screen.findByRole('button', { name });
       expect(b.querySelector('svg[data-provider-icon="antigravity"]')).not.toBeNull();
@@ -58,7 +58,7 @@ describe('Antigravity brand', () => {
     bridge();
     (window as any).claude.providers.catalog.mockResolvedValue([row('claude-opus-5-5', 'Claude Opus 5.5'), { ...row('gemini-4-neon', 'Gemini 4 Neon'), agy: { status: 'ready', levels: lv, current: true } }]);
     render(<ModelPicker value={{ runtime: 'antigravity' }} onSelect={() => {}} includeAntigravity includeClaude />);
-    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toContain('Gemini 4 Neon · Google'));
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: /^Model:/ }).textContent).toContain('Gemini 4 Neon · Google'));
   });
   it('the colour exists in every theme block of globals.css and in the engine tables (same mechanism as --brand-google)', () => {
     const css = readFileSync(resolve(__dirname, '..', 'src', 'renderer', 'styles', 'globals.css'), 'utf8');

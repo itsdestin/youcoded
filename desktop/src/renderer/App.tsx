@@ -213,7 +213,7 @@ import { requestGuideAdvance } from './components/guide/guide-events';
 import { armGuideForFreshInstall, bumpCounter, isGuidePending } from './components/guide/guide-state';
 import { triggerTip } from './components/guide/tips';
 // --- First-time warnings: Skip permissions, Full auto, a small model ---
-import { useFocusComposerAfterSwitch } from './hooks/use-focus-composer-after-switch';
+import { markKeyboardStartOrClose, useFocusComposerAfterSwitch } from './hooks/use-focus-composer-after-switch';
 import { NewSessionFields, useNewSessionForm } from './components/NewSessionForm';
 import { handToBuilder, handToView } from './components/automations/use-automations';
 import { AUTOMATIONS_PAGE_ID, type AutomationSummary } from '../shared/automation-types';
@@ -1431,6 +1431,7 @@ function AppInner() {
 
   const createSession = useCallback(async (cwd: string, dangerous: boolean, sessionModel?: string, provider?: Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string, initialInput?: string): Promise<StartAnswer> => {
     const epoch = sessionEpochRef.current;
+    markKeyboardStartOrClose(openSessionIdRef.current);
     // Use the explicitly chosen model; fall back to the current session's model.
     // realModelAlias guards against sending the literal 'unknown' sentinel to CC.
     // WHY no fallback for Antigravity: the open tab's model is a Claude alias or a native id; agy's model is its own id, and none means agy's default.
@@ -2095,7 +2096,7 @@ function AppInner() {
   // Stable references on purpose — see the hook for what an inline arrow costs.
   const chatViewProps = useChatViewHandlers({ setProvidersAutoOpen, setAssistantPageAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, firstPages });
   // Chat view only: after the user's own switch the message box takes focus (hook explains).
-  const noteUserSwitch = useFocusComposerAfterSwitch(sessionId, currentViewMode, () => inputBarRef.current?.focusAfterSwitch());
+  const noteUserSwitch = useFocusComposerAfterSwitch(sessionId, currentViewMode, () => inputBarRef.current?.focusAfterSwitch(), sessionInitialized, sessions.length);
   const handleSelectSession = useCallback((id: string) => {
     noteUserSwitch(id);
     // Switching sessions REMOUNTS the artifact drawer, which would silently
@@ -2126,6 +2127,7 @@ function AppInner() {
     const chat = chatStore.getState().get(id);
     if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !chat?.queuedMessages.length && !closeStops(sessionStatuses.get(id), chat?.isThinking)) {
       lastClosedRef.current = { id, name };
+      markKeyboardStartOrClose(id === openSessionIdRef.current ? id : null);
       closeNow(id, name);
     } else {
       setClosePromptName(name);
@@ -2805,6 +2807,7 @@ function AppInner() {
           // WHY the captured name first, unlike the title shown: a chat in another window is in no list here.
           const name = closePromptName ?? sessions.find((s) => s.id === id)?.name;
           lastClosedRef.current = { id, name };
+          markKeyboardStartOrClose(id === sessionId ? id : null);
           closeNow(id, name);
         }}
       />

@@ -153,7 +153,7 @@ describe('model prefill for Claude Code rows', () => {
       await expandRow('CC Chat');
 
       // Visible without opening the dropdown — the trigger names the resolved pick.
-      expect(await screen.findByRole('button', { name: 'Model' })).toHaveTextContent(/Opus/);
+      expect(await screen.findByRole('button', { name: /^Model:/ })).toHaveTextContent(/Opus/);
       expect(await resumeAndReadAlias(onResume)).toBe('opus[1m]');
     });
 
@@ -186,10 +186,10 @@ describe('model prefill for Claude Code rows', () => {
       render(<ResumeBrowser open={true} onClose={() => {}} onResume={onResume} defaultModel="sonnet" />);
 
       await expandRow('Opus Chat');
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent(/Opus/));
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Model:/ })).toHaveTextContent(/Opus/));
       await expandRow('Opus Chat');   // collapse
       await expandRow('Haiku Chat');
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent(/Haiku/));
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Model:/ })).toHaveTextContent(/Haiku/));
       expect(await resumeAndReadAlias(onResume)).toBe('haiku');
     });
 
@@ -201,7 +201,7 @@ describe('model prefill for Claude Code rows', () => {
       render(<ResumeBrowser open={true} onClose={() => {}} onResume={onResume} defaultModel="sonnet" />);
       await expandRow('CC Chat');
 
-      fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+      fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
       fireEvent.change(await screen.findByPlaceholderText('Search all models…'), { target: { value: 'Fable' } });
       fireEvent.click(await screen.findByText(/Fable/));
       expect(await resumeAndReadAlias(onResume)).toBe('fable');
@@ -438,7 +438,7 @@ describe('native resume', () => {
 
   /** The model list is behind a dropdown, so open the trigger before clicking a row. */
   async function openModelPicker() {
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     return screen.findByPlaceholderText('Search all models…');
   }
 
@@ -551,10 +551,10 @@ describe('native resume', () => {
       render(<ResumeBrowser open={true} onClose={() => {}} onResume={() => {}} />);
 
       fireEvent.click(await screen.findByText('First Chat'));
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent('GPT-5'));
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Model:/ })).toHaveTextContent('GPT-5'));
 
       fireEvent.click(screen.getByText('Second Chat'));
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent('Claude X'));
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Model:/ })).toHaveTextContent('Claude X'));
       delete (window as any).matchMedia;
     });
   });
@@ -860,7 +860,7 @@ describe('preview panel', () => {
       expect(screen.queryByText(/Claude Code · read-only/)).toBeNull();
       expect((window as any).claude.chatsearch.read).toHaveBeenCalledWith(expect.objectContaining({ provider: 'antigravity', id: 'agy-0001' }));
       // No Claude model control is drawn for it (its model is Antigravity's own), and Resume names the provider so App takes the Antigravity arm.
-      expect(screen.queryByRole('button', { name: 'Model' })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Model:/ })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Resume session' }));
       await waitFor(() => expect(onResume).toHaveBeenCalled());
       expect(onResume.mock.calls[0][6]).toBe('antigravity');

@@ -25,7 +25,7 @@ describe('ChatAnnouncer', () => {
     expect(spoken()).toEqual(['', '']);
     r.rerender(view({ thinking: true, turnId: 't' }));
     r.rerender(view({ thinking: true, turnId: 't', asks: [write] }));
-    expect(spoken()).toEqual(['', 'Approval needed: Creating a file notes.md']);
+    expect(spoken()).toEqual(['', 'Approval needed: Creating a file notes.md. Use left and right arrows to choose, then Enter']);
     r.rerender(view({ thinking: true, turnId: 't' }));
     r.rerender(view({}));
     expect(spoken()).toEqual(['Assistant replied', '']);

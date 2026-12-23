@@ -144,7 +144,7 @@ describe('CloseSessionPrompt', () => {
     await screen.findByText('No tags on this session yet');
     expect(screen.getByRole('heading', { name: 'Close session' })).toBeInTheDocument();
     expect(screen.getByText('fix chat scroll stick')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Close Close session' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
 
     const sw = screen.getByRole('switch', { name: "Don't show again" });
     expect(sw).toHaveAttribute('aria-checked', 'false');

@@ -67,14 +67,14 @@ const fillIn = async () => {
   await waitFor(() => expect(folder()).not.toHaveTextContent('Select folder')); // the form first takes its saved folder
   fireEvent.click(folder());
   fireEvent.click(await screen.findByText(PICKED.path));
-  fireEvent.click((await screen.findAllByRole('button', { name: 'Model' }))[0]);
+  fireEvent.click((await screen.findAllByRole('button', { name: /^Model:/ }))[0]);
   fireEvent.click((await screen.findAllByRole('button', { name: /^Gemini 4 Neon/ }))[0]);
   const go = () => screen.getByRole('button', { name: /^(Create|Start) session$/ });
   await waitFor(() => expect(go()).toBeEnabled());
   return go;
 };
 const filledIn = async () => {
-  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Model' })[0]).toHaveTextContent('Gemini 4 Neon'));
+  await waitFor(() => expect(screen.getAllByRole('button', { name: /^Model:/ })[0]).toHaveTextContent('Gemini 4 Neon'));
   expect(folder()).toHaveTextContent(PICKED.name);
 };
 const nothingOpened = () => { expect(document.body.textContent).not.toContain('was not accepted'); expect(getFloatingNotices().needsYou).toEqual([]); expect(screen.queryByRole('dialog', { name: AGY_NOTICE_TITLE })).toBeNull(); };
@@ -198,7 +198,7 @@ it.each([['another model is picked', true], ['the form is closed', false]])('%s 
   fireEvent.click(go());
   await notice();
   if (kept) {
-    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Model:/ }));
     fireEvent.click((await screen.findAllByRole('button', { name: /^Orchestrator \(Neon\)/ }))[0]);
   } else cleanup();
   if (kept) await answer('Continue'); else await act(async () => { answerAgyNotice(true); });

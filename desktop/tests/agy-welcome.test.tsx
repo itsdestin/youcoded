@@ -242,7 +242,7 @@ describe('the shared new-chat form (the floating window, Create a page, Build a 
   it('offers its models beside the other choices on any install, and starts the one picked', async () => {
     const create = bridge();
     render(React.createElement(BuddyNewSessionForm, { onCreated: vi.fn(), onCancel: vi.fn() }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^Gemini 4 Neon/ }));
     await pressCreate();
     await waitFor(() => expect(create.mock.calls[0]?.[0]).toMatchObject({ provider: 'antigravity', model: 'gemini-4-neon' }));
@@ -301,8 +301,8 @@ describe('the shared new-chat form (the floating window, Create a page, Build a 
     });
 
     it.each([
-      ['a Claude model', async () => { await press('Model'); await press(/^Sonnet/); }, { provider: 'claude', model: 'sonnet' }],
-      ['another Antigravity model', async () => { await press('Model'); await press(/^Gemini 4 Neon/); }, { provider: 'antigravity', model: 'gemini-4-neon' }],
+      ['a Claude model', async () => { await press(/^Model:/); await press(/^Sonnet/); }, { provider: 'claude', model: 'sonnet' }],
+      ['another Antigravity model', async () => { await press(/^Model:/); await press(/^Gemini 4 Neon/); }, { provider: 'antigravity', model: 'gemini-4-neon' }],
       ['another folder', async () => { await press('Other folder'); }, { provider: 'antigravity', cwd: '/tmp/other' }],
     ])('%s was picked meanwhile: it starts nothing, and the form is ready for Create', async (_what, change, now) => {
       expect(await signInAfter(change)).toHaveLength(1);

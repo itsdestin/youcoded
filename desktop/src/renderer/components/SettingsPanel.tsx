@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { Scrim } from './overlays/Overlay';
 import { useEscClose } from '../hooks/use-esc-close';
+import { useDialogFocus } from './ui/use-dialog-focus';
 import { PhonePlaceFoot } from './header/phone-place-nav';
 import { usePhoneNoChatYet } from './header/phone-first-session';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
@@ -37,7 +38,8 @@ interface Props {
 }
 
 function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, remoteAutoOpen, onRemoteAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround }: Props) {
-  useEscClose(open, onClose);
+  const isTop = useEscClose(open, onClose);
+  const focusRef = useDialogFocus(open, isTop, undefined, true);
   const phone = usePhoneLayout();
   const noChatYet = usePhoneNoChatYet();
   // `animating` cheapens blur during the slide and keeps the Scrim mounted while closing;
@@ -84,6 +86,9 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSession
       <div
         // Below 640px a full-screen page; on a phone it comes in from the right.
         data-tab-scope
+        ref={focusRef}
+        role="group"
+        aria-label="Settings panel"
         // Closed, it is only slid off screen: inert keeps its buttons out of the Tab order.
         inert={!open}
         className={`fixed top-0 left-0 h-full z-50 transform transition-transform duration-300 ease-out overlay-no-drag ${

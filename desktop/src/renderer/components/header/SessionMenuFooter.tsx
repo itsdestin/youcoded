@@ -4,6 +4,7 @@ import { Button, CloseButton, Toggle } from '../ui';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useArtifactDispatch } from '../../state/ArtifactContext';
 import { NewSessionFields, useNewSessionForm } from '../NewSessionForm';
+import { takeDroppedFocus } from '../ui/use-dialog-focus';
 
 /** The foot of the All sessions menu: the New session form, or the Resume and New session buttons. */
 export function SessionMenuFooter({ form, showNewForm, closeForm, openNewForm, closeMenu, phone, viewer, detachAvailable,
@@ -27,6 +28,9 @@ export function SessionMenuFooter({ form, showNewForm, closeForm, openNewForm, c
       // On the phone: not flex-1 (sharing height with the list leaves the form floating mid-screen), and its own
       // first-level card with a "New session" heading and a ✕ back to the list, so it reads as one menu.
       <div
+        ref={takeDroppedFocus}
+        role="group"
+        aria-label="New session"
         className={`scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none p-3 ${phone ? `flex-none ${CARD_LEVEL_1} mx-3 mb-2` : 'flex-1 rounded-b-lg'} flex flex-col gap-2`}
         // WHY paddingBottom: while the phone's tab bar is raised it covers the form's foot; --tab-raise (set by PhoneTabBar)
         // pads the scroll end by that much so Create session can still be scrolled clear of the bar.
