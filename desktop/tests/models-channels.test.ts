@@ -315,3 +315,14 @@ describe('Download brings the engine with it', () => {
     expect(install).not.toHaveBeenCalled();
   });
 });
+
+// Cancelling first threw away the vision download of a model that was then not deleted.
+describe('a Delete that is refused', () => {
+  it('leaves the downloads running', async () => {
+    const modelManager = { cancelFor: vi.fn(async () => {}) };
+    const engineManager = { refuseWhileAnswering: () => { throw new Error('m is answering a message right now.'); }, deleteModel: vi.fn() };
+    await expect(call('models:delete', { id: 'm' }, desktopCtx({ modelManager, engineManager } as any))).rejects.toThrow('answering');
+    expect(modelManager.cancelFor).not.toHaveBeenCalled();
+    expect(engineManager.deleteModel).not.toHaveBeenCalled();
+  });
+});

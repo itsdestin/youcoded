@@ -515,6 +515,7 @@ describe('EngineManager — on a temp home', () => {
         },
         refreshModels: async () => {},
         unloadModel: async () => {},
+        answeringFor: () => 0,
         authedFetch: async () => ({ ok: true, status: 200 }),
       };
       (mgr as any).refreshModels = async () => {};
@@ -1160,7 +1161,7 @@ describe('EngineManager — on a temp home', () => {
       // boot then fails, that binary is about to be deleted underneath it.
       vi.spyOn(mgr as unknown as { verifyBoot: () => Promise<void> }, 'verifyBoot')
         .mockImplementation(async () => {
-          (mgr as any).supervisor = { status: () => 'running', presetInForce: () => true, presetProblem: () => null, stop };
+          (mgr as any).supervisor = { status: () => 'running', presetInForce: () => true, presetProblem: () => null, retire: stop };
           (mgr as any).supervisorBinary = path.join(ROCM_DIR(), 'llama-server');
           throw new Error('port busy');
         });
@@ -1752,7 +1753,7 @@ describe('EngineManager — on a temp home', () => {
     ].join('\n');
     const routerFails = (id: string) => new Response(JSON.stringify({ error: { code: 500, message: `model name=${id} failed to load`, type: 'server_error' } }), { status: 500 });
     const sendFor = (mgr: any, id: string, log: string) => {
-      mgr.supervisor = { trackedFetch: async () => routerFails(id), loadFailureOutput: () => log };
+      mgr.supervisor = { trackedFetch: async () => routerFails(id), loadFailureOutput: () => log, latestModels: () => null };
       return mgr.registryHook().fetchImpl()('http://x/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: id }) });
     };
 
@@ -1769,7 +1770,7 @@ describe('EngineManager — on a temp home', () => {
 
     it('an error that is not a load failure passes through untouched', async () => {
       const mgr = await mk();
-      (mgr as any).supervisor = { trackedFetch: async () => new Response('{"error":{"message":"the request exceeds the available context size"}}', { status: 400 }), loadFailureOutput: () => '' };
+      (mgr as any).supervisor = { trackedFetch: async () => new Response('{"error":{"message":"the request exceeds the available context size"}}', { status: 400 }), loadFailureOutput: () => '', latestModels: () => null };
       const res = await (mgr as any).registryHook().fetchImpl()('http://x', { method: 'POST', body: JSON.stringify({ model: 'Qwen4' }) });
       expect((await res.json()).error.message).toMatch(/exceeds the available context/);
     });
@@ -2257,7 +2258,7 @@ describe('a model that is answering cannot be deleted', () => {
       fs.writeFileSync(path.join(cacheDir, 'M-Q4_K_M.gguf'), 'weights');
       await updateEngineConfig(home, { cacheDir });
       const mgr = new EngineManager(home, path.join(root, 'userData'), 9999);
-      (mgr as any).supervisor = { inFlightFor: () => 1, status: () => 'running' };
+      (mgr as any).supervisor = { answeringFor: () => 1, status: () => 'running' };
       await expect(mgr.deleteModel('M-Q4_K_M')).rejects.toThrow('M-Q4_K_M is answering a message right now. Delete it when it has finished.');
       expect(fs.existsSync(path.join(cacheDir, 'M-Q4_K_M.gguf'))).toBe(true);
     } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
@@ -2274,7 +2275,7 @@ describe('a model that needs a newer engine, when an update is waiting', () => {
       fs.writeFileSync(path.join(dir, 'llama-server'), 'fake');
       fs.writeFileSync(path.join(dir, '.complete'), JSON.stringify({ version, backend: 'cpu', binaryRelPath: 'llama-server' }));
       const mgr = new EngineManager(new NativeHome(root), userData, 9999);
-      (mgr as any).supervisor = { loadFailureOutput: () => "0.1 E llama_model_load: error loading model: unknown model architecture: 'x'\nsrv operator(): instance name=m exited with status 1\n" };
+      (mgr as any).supervisor = { latestModels: () => null, loadFailureOutput: () => "0.1 E llama_model_load: error loading model: unknown model architecture: 'x'\nsrv operator(): instance name=m exited with status 1\n" };
       const f = await mgr.explainLoadFailure('m', 500, JSON.stringify({ error: { message: 'model name=m failed to load' } }));
       expect(f?.code).toBe(code);
     } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }

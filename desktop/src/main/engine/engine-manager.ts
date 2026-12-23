@@ -897,16 +897,42 @@ export class EngineManager extends EventEmitter {
       return installed;
     } catch (bootErr) {
       this.lastBootFailed = true;
-      if (!preexisting) {
-        if (this.supervisor) { try { await this.supervisor.stop(); } catch { /* already dead */ } }
-        this.supervisor = null;
-        this.supervisorBinary = null;
-        this.acquisition.discard(installed);
-      }
+      if (!preexisting) await this.dropSupervisor(installed);
       throw bootErr;
     } finally {
       this.trying = false;
     }
+  }
+
+  /** Set while one supervisor is being taken out and the next put in; every request waits it out. */
+  private swapping: Promise<void> | null = null;
+
+  /** The one way a supervisor is taken out of service. `replace` must move `this.supervisor` off the old one, and
+   *  runs before anything waiting is let through, so a discarded build cannot be picked up again. */
+  private async retireSupervisor(replace: () => void): Promise<void> {
+    let done: () => void = () => {};
+    this.swapping = new Promise<void>((r) => { done = r; });
+    try {
+      await this.supervisor?.retire(async () => {
+        const inst = this.currentInstall();
+        if (!inst) throw new Error('The local engine is not installed.');
+        await this.rebuildSupervisor(inst);
+        return this.supervisor!;
+      });
+    } finally {
+      try { replace(); } finally { this.swapping = null; done(); }
+    }
+  }
+
+  /** Stop and delete a build that failed its check. */
+  private async dropSupervisor(failed: InstalledEngine): Promise<void> {
+    try {
+      await this.retireSupervisor(() => {
+        this.supervisor = null;
+        this.supervisorBinary = null;
+        this.acquisition.discard(failed);
+      });
+    } catch { /* benign: it was already dead, and the build is gone either way */ }
   }
 
   /** Bring an installed engine up to the pin at launch, in the background: new model architectures need a
@@ -1097,10 +1123,15 @@ export class EngineManager extends EventEmitter {
   }
 
   private async rebuildSupervisorNow(installed: InstalledEngine, fromInstaller = false): Promise<void> {
+    while (this.swapping) await this.swapping;
     if (this.supervisor && this.supervisorBinary === installed.binaryPath) return;
     // Never replace an engine that is answering, or while one is being tried; the next request after that swaps.
     if (!fromInstaller && this.supervisor && (this.trying || this.supervisor.busy?.())) return;
-    if (this.supervisor) await this.supervisor.stop();
+    if (this.supervisor) await this.retireSupervisor(() => this.createSupervisor(installed));
+    else this.createSupervisor(installed);
+  }
+
+  private createSupervisor(installed: InstalledEngine): void {
     this.supervisor = new EngineSupervisor({
       binaryPath: installed.binaryPath,
       port: this.port,
@@ -1197,10 +1228,10 @@ export class EngineManager extends EventEmitter {
 
   /** Requests naming this model in flight; zero with no engine. */
   inFlightFor(modelId: string): number {
-    return this.supervisor?.inFlightFor?.(modelId) ?? 0;
+    return this.supervisor?.inFlightFor(modelId) ?? 0;
   }
 
-  latestModels(): EngineModel[] | null { const l = this.supervisor?.latestModels?.(); return l ? this.withReasons(l) : null; } // null = not running
+  latestModels(): EngineModel[] | null { const l = this.supervisor?.latestModels(); return l ? this.withReasons(l) : null; } // null = not running
 
   /** The router's own word on one model's residency; `null` = could not be
    *  determined, NEVER "unloaded" (EngineSupervisor.routerModelState). */
@@ -1496,12 +1527,8 @@ export class EngineManager extends EventEmitter {
     if (!preexisting) {
       // Drop the supervisor only if it points at the deleted binary; otherwise it is the old engine,
       // possibly mid-reply, and stop() has no in-flight guard.
-      if (this.supervisor && this.supervisorBinary === installed.binaryPath) {
-        try { await this.supervisor.stop(); } catch { /* already dead */ }
-        this.supervisor = null;
-        this.supervisorBinary = null;
-      }
-      this.acquisition.discard(installed);
+      if (this.supervisorBinary === installed.binaryPath) await this.dropSupervisor(installed);
+      else this.acquisition.discard(installed);
     }
     // Installed engine and offered switch changed back; nothing else pushes that.
     this.emit('status-changed');
@@ -1663,11 +1690,15 @@ export class EngineManager extends EventEmitter {
   // Per-tier default model and last-used stats: do NOT add until the model picker consumes them,
   // a write-only stat is dead state.
 
+  /** Unloading a model would cut its reply off. A model that is only loading may be deleted. */
+  refuseWhileAnswering(id: string): void {
+    if ((this.supervisor?.answeringFor(id) ?? 0) > 0) throw new Error(`${id} is answering a message right now. Delete it when it has finished.`);
+  }
+
   /** Delete a model (all parts). Unload, then WAIT for the process to exit: Windows refuses to remove an
    *  open file (EBUSY/EPERM) and unload returns early. Removes retry, which also covers antivirus. */
   async deleteModel(id: string, shownFiles?: readonly string[]): Promise<void> {
-    // Unloading it would cut that reply off.
-    if (this.inFlightFor(id) > 0) throw new Error(`${id} is answering a message right now. Delete it when it has finished.`);
+    this.refuseWhileAnswering(id);
     const cfg = readEngineConfig(this.home);
     // Added folders have a narrower delete; the app's own folder wins an id clash.
     if (cfg.modelFolders.length > 0 && !(await this.ownFolderHolds(cfg.cacheDir, id))) {
