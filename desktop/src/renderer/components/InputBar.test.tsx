@@ -406,6 +406,17 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
     expect(input.value).toBe('');
   });
 
+  it('on a past chat that cannot continue here, says why and keeps the words', () => {
+    const onToast = vi.fn();
+    render(<ChatProvider><SkillProvider><InputBar sessionId="past:conv-8" provider="claude" onToast={onToast}
+      onSendInstead={() => 'Project folder not on this device'} /></SkillProvider></ChatProvider>);
+    const input = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'carry on' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(onToast).toHaveBeenCalledWith('Project folder not on this device');
+    expect(input.value).toBe('carry on');
+  });
+
   it('keeps a refused earlier message and its files recoverable when a newer draft already exists', async () => {
     let finish!: (value: unknown) => void;
     (window as any).claude.native.send.mockReturnValue(new Promise(resolve => { finish = resolve; }));

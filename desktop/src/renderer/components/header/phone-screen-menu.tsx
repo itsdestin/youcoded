@@ -8,6 +8,7 @@ import { useTagRegistry } from '../../hooks/useTagRegistry';
 import { resolveModelBrand } from '../provider-brand';
 import { sessionRuntimeLabel } from './session-runtime-label';
 import { claudeAliasForModelId } from '../../../shared/model-ids';
+import { COPY } from '../../../shared/chatsearch-refs';
 import { PhoneSessionCard, PhoneCardGroup, type PhoneCardActions, type PhoneCardModel } from './phone-session-card';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
@@ -405,6 +406,7 @@ interface PastRow {
   sessionId: string; name: string; projectSlug: string; projectPath: string; lastModified: number; provider?: string;
   flags?: { complete?: boolean; priority?: boolean }; tags?: string[]; note?: string;
   lastUsedModel?: PortableModelRef;
+  missingProject?: boolean; notSyncedYet?: boolean;
 }
 
 /** Every past chat not open now, newest first, filtered by the search box.
@@ -506,6 +508,9 @@ const PastChatCard = React.memo(function PastChatCard({ row: r, tagsById, action
     tags: (r.tags ?? []).map((id) => tagsById.get(id)).filter((t): t is TagRecord => !!t),
     note: !!r.note,
     complete: !!r.flags?.complete,
+    // Resume's own words. A chat that has not synced has nothing to show, so it is not tappable.
+    blocked: r.missingProject ? COPY.resumeMissingProject : r.notSyncedYet ? COPY.resumeNotSynced : undefined,
+    unopenable: !!r.notSyncedYet,
   };
   return <PhoneSessionCard model={model} actions={actions} />;
 });

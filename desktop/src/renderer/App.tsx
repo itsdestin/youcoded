@@ -122,7 +122,7 @@ import { composerDisabled, composerDisabledReason, usePendingPromptActive, start
 import MovedGate, { EndedGate } from './components/MovedGate';
 import { readBuddyStyle } from './components/BuddyStyleRow';
 import QuitSessionsPrompt from './components/QuitSessionsPrompt';
-import { fetchReopenList, forgetReopenList, resolveNativeBinding } from './state/welcome-back'; import { CLOSE_PROMPT_SUPPRESS_KEY } from './components/CloseSessionPrompt';
+import { fetchReopenList, forgetReopenList, resolveNativeBinding } from './state/welcome-back'; import { COPY } from '../shared/chatsearch-refs'; import { CLOSE_PROMPT_SUPPRESS_KEY } from './components/CloseSessionPrompt';
 import PreferencesPopup from './components/PreferencesPopup';
 import { loadLastBinding, defaultRuntime, type Runtime } from './components/RuntimeBinding';
 import { type ModelChoice } from './components/model/ModelPicker';
@@ -1316,8 +1316,10 @@ function AppInner() {
   }, []));
 
   // The past tab's first Send (its bubble goes up when this answers true): restart the chat behind it.
-  const sendFromPastTab = useCallback((m: HeldMessage): boolean => {
+  const sendFromPastTab = useCallback((m: HeldMessage): boolean | string => {
     const t = pastTabRef.current;
+    // Restarting a chat whose folder is elsewhere would run it in the home folder instead.
+    if (t?.chat.missingProject) return COPY.resumeMissingProject;
     // One message waits at a time; another stays in the box, which goes to the new chat as a draft.
     if (!t || hasFirstMessage(t.chat.sessionId)) return false;
     // A reopening from its notice is already under way: this message goes out once that chat is open.

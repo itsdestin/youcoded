@@ -35,6 +35,21 @@ describe('Previous sessions in the phone menu', () => {
     (await screen.findByText('Chat 1')).closest('button')!.click();
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'c-1', projectSlug: 'p' }));
   });
+
+  // A tap on a chat whose messages are not here yet could only end in a raw file error.
+  it('says why a chat cannot be continued here, and does not open one that has not synced', async () => {
+    const [a, b, c] = past(3);
+    (window as any).claude = { session: { browse: vi.fn().mockResolvedValue([a, { ...b, notSyncedYet: true }, { ...c, missingProject: true }]) } };
+    const onOpen = vi.fn();
+    render(<ScreenMenuPrevious openIds={new Set()} onOpen={onOpen} />);
+    const waiting = (await screen.findByText('Chat 1')).closest('button')!;
+    expect(waiting).toBeDisabled();
+    expect(waiting).toHaveTextContent('Not synced to this device yet');
+    const elsewhere = screen.getByText('Chat 2').closest('button')!;
+    expect(elsewhere).toHaveTextContent('Project folder not on this device');
+    elsewhere.click();
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'c-2', missingProject: true }));
+  });
 });
 
 describe('words typed in the past-chat reader', () => {
