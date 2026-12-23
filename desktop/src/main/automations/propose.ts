@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import type { AutomationLink, AutomationSummary } from '../../shared/automation-types';
 import type { PageSummary } from '../../shared/pages-types';
 import type { TranscriptEvent } from '../../shared/types';
-import { draftFromProposal, isProposeAutomationTool, type ProposalContext } from '../../shared/propose-automation';
+import { DEFAULT_AUTOMATION_MODEL, draftFromProposal, isProposeAutomationTool, type ProposalContext } from '../../shared/propose-automation';
 
 export interface ProposalWatcherDeps {
   pages: () => Promise<PageSummary[]>;
@@ -19,8 +19,6 @@ export interface ProposalWatcherDeps {
   /** Show the draft to the person. */
   show: (draft: AutomationSummary, sessionId: string) => void;
 }
-
-const DEFAULT_MODEL: ProposalContext['model'] = { name: 'Claude Sonnet', runsOn: { runtime: 'claude', modelId: 'sonnet' }, subscription: true };
 
 /** The page the assistant named: by the app's id, by the shorter id its page tools list ("money",
  *  "project:money"), or by its exact name. */
@@ -48,7 +46,7 @@ export function watchProposals(deps: ProposalWatcherDeps): (event: TranscriptEve
     void (async () => {
       const input = (d.toolInput ?? {}) as { page?: unknown };
       const page = pageNamed(await deps.pages().catch(() => []), input.page); // benign: no page list means the proposal simply links no page
-      const r = draftFromProposal(d.toolInput, { id: `job-${randomUUID().slice(0, 8)}`, model: deps.modelFor(event.sessionId) ?? DEFAULT_MODEL, ...(page ? { page } : {}) });
+      const r = draftFromProposal(d.toolInput, { id: `job-${randomUUID().slice(0, 8)}`, model: deps.modelFor(event.sessionId) ?? DEFAULT_AUTOMATION_MODEL, ...(page ? { page } : {}) });
       // An unusable proposal shows nothing: the assistant was already told what the tool needs by its
       // description, and a half-filled popup would ask the person to approve something nobody wrote.
       if (r.ok) deps.show(r.draft, event.sessionId);
