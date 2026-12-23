@@ -343,6 +343,14 @@ describe('pages that cannot be read, or would be read twice', () => {
     await fs.writeFile(path.join(dir, 'page.json'), JSON.stringify({ name: 'Typo', connections: [{ id: 'a', kind: 'new-session' }] }));
     expect((await store.list())[0]).toMatchObject({ unreadLines: 1 });
   });
+
+  it('does not call lines unreadable when they were read and refused together', async () => {
+    const dir = await writePage(personal, 'combo');
+    await fs.writeFile(path.join(dir, 'page.json'), JSON.stringify({ name: 'Combo', connections: [{ id: 'g', kind: 'open' }, { id: 'y', kind: 'youcoded' }] }));
+    const page = (await store.list())[0];
+    expect(page.connections).toBeUndefined();
+    expect(page.unreadLines).toBeUndefined();
+  });
 });
 
 describe('helpers', () => {

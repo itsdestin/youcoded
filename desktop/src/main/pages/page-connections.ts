@@ -24,6 +24,20 @@ export function savedKeyTarget(c: PageConnection): { service: string; address: s
  *  cannot vouch for is dropped; a list that mixes `open` with a line holding
  *  private data is dropped WHOLE (rule 2 above). */
 export function parseConnections(raw: unknown): PageConnection[] {
+  const out = readLines(raw);
+  const hasOpen = out.some((c) => c.kind === 'open');
+  if (hasOpen && out.some(holdsPrivateData)) return [];
+  return out;
+}
+
+/** How many lines of page.json's `connections` were not understood. WHY not "raw minus parseConnections": a set
+ *  refused as a whole (any website beside private data) was understood, and must not be called a typo. */
+export function unreadConnectionLines(raw: unknown): number {
+  if (raw === undefined) return 0;
+  return Array.isArray(raw) ? raw.length - readLines(raw).length : 1;
+}
+
+function readLines(raw: unknown): PageConnection[] {
   if (!Array.isArray(raw)) return [];
   const out: PageConnection[] = [];
   const ids = new Set<string>();
@@ -41,8 +55,6 @@ export function parseConnections(raw: unknown): PageConnection[] {
     out.push(c);
     if (out.length >= MAX_CONNECTIONS) break;
   }
-  const hasOpen = out.some((c) => c.kind === 'open');
-  if (hasOpen && out.some(holdsPrivateData)) return [];
   return out;
 }
 

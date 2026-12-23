@@ -14,7 +14,7 @@ import { mapLimit } from '../map-limit';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { programProblem } from './page-interpreter';
 import { isRecord, keepDamagedCopy, parseStoreText, StoreShapeError } from '../store-file';
-import { fingerprint, parseConnections, withApprovedAddress } from './page-connections';
+import { fingerprint, parseConnections, unreadConnectionLines, withApprovedAddress } from './page-connections';
 import { approvalKey, savedKeyId, type ConnectionsSnapshot, type PageConnectionsStore, hashHtml } from './connections-store';
 import { programApprovalHash } from './page-program';
 import { readRecord, writeRecord, pageTrust, pageFollowsSomeoneElse, type PageTrust } from './sharing/share-record';
@@ -382,10 +382,8 @@ export class PagesStore {
     // an old page.json with no `connections` still reads as a page.
     // Helper files a program imports (pages sharing, design 2.2a): only plain relative names, never a path out of the folder.
     const programFiles = Array.isArray(o.programFiles) ? o.programFiles.filter((f): f is string => typeof f === 'string' && /^[A-Za-z0-9._\-/]{1,120}$/.test(f) && !f.split('/').some((s) => s === '' || s === '.' || s === '..')) : [];
-    const connections = parseConnections(o.connections);
     // A line the parser dropped is off without a word, so it is counted and said.
-    const unreadLines = o.connections === undefined ? 0 : Array.isArray(o.connections) ? o.connections.length - connections.length : 1;
-    return { name, description, icon, ...(customIcon ? { customIcon } : {}), connections, unreadLines, programFiles };
+    return { name, description, icon, ...(customIcon ? { customIcon } : {}), connections: parseConnections(o.connections), unreadLines: unreadConnectionLines(o.connections), programFiles };
   }
 
   /** Where a page's approvals are filed. Project pages use the project's canonical path, never its display name. */
