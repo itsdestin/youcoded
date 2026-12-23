@@ -65,6 +65,20 @@ interface NumstatRecord {
   binary: boolean;
 }
 
+// git diff --cached --name-status -z -M: what a commit would take, without looking at untracked files.
+// Records are `status\0path\0`, a rename `R100\0old\0new\0`.
+export function parseCachedNameStatus(text: string): { stagedCount: number; unmerged: string[] } {
+  const records = text.split('\0');
+  let stagedCount = 0;
+  const unmerged: string[] = [];
+  for (let i = 0; i + 1 < records.length; i += 2) {
+    const status = records[i][0];
+    if (status === 'R' || status === 'C') i += 1;
+    if (status === 'U') unmerged.push(records[i + 1]); else stagedCount += 1;
+  }
+  return { stagedCount, unmerged };
+}
+
 // In --numstat -z an empty path field signals a rename (counts\t\0old\0new\0). Log parsing
 // shares this reader so rename records are never mistaken for commit headers.
 function readNumstat(records: string[], index: number): { entry: NumstatRecord; next: number } | null {

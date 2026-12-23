@@ -543,6 +543,18 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     expect(past.hunks[0]?.lines).toEqual(['+one', '+two']);
   });
 
+  it('fileReview: counts every staged file in the repo, a rename once', async () => {
+    await fs.promises.writeFile(path.join(root, 'b.txt'), 'bee\nbee\nbee\n');
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '-m', 'add b']);
+    sh(root, ['mv', 'b.txt', 'c.txt']);
+    await fs.promises.writeFile(path.join(root, 'new file.txt'), 'n\n');
+    sh(root, ['add', 'new file.txt']);
+    await fs.promises.writeFile(path.join(root, 'untracked.txt'), 'u\n');
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r).toMatchObject({ ok: true, branch: 'main', uncommitted: null, stagedCount: 2, unmerged: [] });
+  });
+
   // Unmerged (`u`) porcelain lines must report as conflicted, never clean.
   it('fileStatus + fileReview: a mid-merge conflicted file reports conflicted, never clean', async () => {
     sh(root, ['checkout', '-b', 'side']);

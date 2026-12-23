@@ -6,7 +6,7 @@ import { shell } from 'electron';
 import { execGit, resolveRepoRoot, MAX_BUFFER } from './git-exec';
 import {
   parsePorcelainV2, parseNumstat, parseLogRecords, parseUnifiedDiff,
-  countsFromHunks, synthesizeAddHunk,
+  countsFromHunks, synthesizeAddHunk, parseCachedNameStatus,
 } from './porcelain';
 import type {
   GitFileStatusResult, GitFileReviewResult, GitCommitFileDiffResult,
@@ -164,14 +164,16 @@ export async function gitFileReview(
   if (!loc) return { ok: true, ...base };
   const { repoRoot, abs, rel, realProject } = loc;
 
-  // Whole-repo status: branch + this file's entry + the repo-wide staged count
-  // (the commit button label counts everything a commit would include).
-  const status = await execGit(repoRoot, ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all']);
+  // Branch and this file's entry only: a whole-repo status walks every untracked file, which in a large
+  // repository (a home folder under git) is slow or never finishes.
+  const status = await execGit(repoRoot, ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--', rel]);
   if (status.code !== 0) return fail<GitFileReviewResult>(base, errText(status));
   const parsed = parsePorcelainV2(status.stdout);
   const entry = parsed.files.find((f) => f.path === rel) ?? null;
-  const stagedCount = parsed.files.filter((f) => f.staged).length;
-  const unmerged = parsed.files.filter((f) => f.kind === 'conflicted').map((f) => f.path);
+  // Repo-wide: the commit button counts everything a commit would include.
+  const cached = await execGit(repoRoot, ['diff', '--cached', '--name-status', '-z', '-M']);
+  if (cached.code !== 0) return fail<GitFileReviewResult>(base, errText(cached));
+  const { stagedCount, unmerged } = parseCachedNameStatus(cached.stdout);
   // A merge resolved to what was already here has nothing staged, yet still needs its commit.
   const mergeReady = stagedCount === 0 && unmerged.length === 0
     && (await execGit(repoRoot, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'])).code === 0;
