@@ -162,6 +162,19 @@ describe('editing a saved provider with a new key', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(claude.setKey).toHaveBeenCalledWith('p-openai', 'sk-new'));
   });
+
+  // A 403 or a busy server gives no verdict, and a key that was not accepted must not replace one that works.
+  it('keeps the working key when the check fails without a verdict', async () => {
+    render(<ProvidersSection embedded="cloud" />);
+    const claude = bridge();
+    claude.test = vi.fn(async () => ({ ok: false, message: 'OpenAI refused the check (HTTP 403).' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Edit/ }));
+    fireEvent.change(screen.getByLabelText(/API key/), { target: { value: 'sk-other' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('OpenAI refused the check (HTTP 403).')).toBeInTheDocument();
+    expect(claude.setKey).not.toHaveBeenCalled();
+    expect(claude.upsert).not.toHaveBeenCalled();
+  });
 });
 
 describe('a saved server that needs no key', () => {

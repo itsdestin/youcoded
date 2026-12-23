@@ -17,6 +17,7 @@ function afterWrite<T>(value: T): T {
 }
 
 import { plainMessage } from '../utils/ipc-error';
+import { useUnsavedText } from './assistant-settings/unsaved-text';
 
 // Settings → Providers. IPC rejects on a throw, but the remote WS resolves { ok:false, error }:
 // the safe* helpers turn both into a throw. testConnection's { ok:false } is a result to show.
@@ -441,6 +442,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
   const [labelTouched, setLabelTouched] = useState(editing);
   const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? '');
   const [apiKey, setApiKey] = useState('');
+  useUnsavedText(!!apiKey || baseUrl !== (initial?.baseUrl ?? ''));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -477,10 +479,11 @@ function ProviderForm({ initial, onDone, onCancel }: {
     setBusy(true);
     setError(null);
     try {
-      // Editing a direct service: try the new key BEFORE saving, so a wrong one can't overwrite a working key.
+      // Editing a direct service: try the new key BEFORE saving, so one that was not accepted can't overwrite a
+      // working key. 'unchecked' is offline, which saves.
       if (key && choice.kind === 'direct' && initial?.type === choice.type) {
         const checked: any = await window.claude.providers.test(initial.id, key);
-        if (checked?.verdict === 'rejected') {
+        if (checked && !checked.ok && checked.verdict !== 'unchecked') {
           setError(checked.message);
           setBusy(false);
           return;
