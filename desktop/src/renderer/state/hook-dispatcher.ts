@@ -63,6 +63,8 @@ export function hookEventToAction(event: HookEvent): ChatAction | null {
         permissionMode,
         // Only a literal true counts.
         chainsHonoured: typeof payload.chainsHonoured === 'boolean' ? payload.chainsHonoured : undefined,
+        automaticModels: payload.automaticModels && typeof payload.automaticModels === 'object'
+          ? payload.automaticModels as { budget?: string; frontier?: string } : undefined,
         specialist,
       };
     }

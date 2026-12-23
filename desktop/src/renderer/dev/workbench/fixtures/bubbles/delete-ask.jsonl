@@ -1,0 +1,3 @@
+{"type": "user_message", "text": "tidy up my notes folder"}
+{"type": "tool_use", "id": "delete-ask", "name": "Bash", "input": {"command": "rm ~/Documents/notes/holiday-list.txt", "description": "Remove an old list"}}
+{"type": "permission_request", "tool_use_id": "delete-ask", "requestId": "native-delete-ask", "denyListed": false, "permissionMode": "ask"}

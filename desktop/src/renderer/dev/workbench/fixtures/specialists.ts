@@ -1,28 +1,29 @@
 import type { SpecialistDefinitionView, DelegatedModelsView } from '../../../../shared/types';
+import { BUILTIN_SPECIALIST_SUMMARIES } from '../../../../shared/specialist-summaries';
 
-// The `specialists.list` roster. The built-ins mirror harness/specialists/builtins.ts VERBATIM so the
-// consent block is accurate; the rest are a personal, a project and a Claude Code `.claude/agents` file
+// The `specialists.list` roster. The built-ins mirror harness/specialists/builtins.ts (tools and the
+// Settings line) so the consent block and the list are accurate; the rest are a personal, a project and a Claude Code `.claude/agents` file
 // with narrowed grants.
 export function specialistRoster(): SpecialistDefinitionView[] {
   return [
     {
       id: 'explorer', displayName: 'Explorer', source: 'builtin', grantScope: 'builtin', charter: 'read-only',
-      description: 'Finds things: files, code, facts. Reads and searches, never edits.',
+      description: BUILTIN_SPECIALIST_SUMMARIES.explorer,
       allowedTools: ['Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch'], warnings: [], offered: true,
     },
     {
       id: 'researcher', displayName: 'Researcher', source: 'builtin', grantScope: 'builtin', charter: 'read-only',
-      description: 'Web-heavy research with sourced summaries.',
+      description: BUILTIN_SPECIALIST_SUMMARIES.researcher,
       allowedTools: ['Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch'], warnings: [], offered: true,
     },
     {
       id: 'reviewer', displayName: 'Reviewer', source: 'builtin', grantScope: 'builtin', charter: 'read-only',
-      description: 'Checks finished work with fresh eyes. Sees only what it is handed, never the conversation.',
+      description: BUILTIN_SPECIALIST_SUMMARIES.reviewer,
       allowedTools: ['Read', 'Glob', 'Grep'], warnings: [], offered: true,
     },
     {
       id: 'worker', displayName: 'Worker', source: 'builtin', grantScope: 'builtin', charter: 'read-write',
-      description: 'Does the work: edits files and runs commands. Only one Worker runs at a time.',
+      description: BUILTIN_SPECIALIST_SUMMARIES.worker,
       allowedTools: ['Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep'], warnings: [], offered: true,
     },
     {

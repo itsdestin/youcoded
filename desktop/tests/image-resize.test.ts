@@ -82,12 +82,12 @@ describe('runResizeJob (the worker body) decodes, shrinks and encodes real pictu
     expect(runResizeJob({ bytes: new Uint8Array([1, 2, 3]), width: 8, height: 8, format: 'png' })).toEqual({ ok: false, reason: 'undecodable' });
   });
 
-  it('a PNG or JPEG whose decode throws (corrupt data, the JPEG memory cap) is a failed shrink, not an undecodable format', () => {
+  it('a PNG or JPEG whose decode throws is a failed shrink, not an undecodable format; the JPEG memory cap is named', () => {
     const truncatedPng = Buffer.concat([pngHeader(64, 64), Buffer.from('not an IDAT')]);
     expect(runResizeJob({ bytes: new Uint8Array(truncatedPng), width: 8, height: 8, format: 'png' })).toEqual({ ok: false, reason: 'failed' });
     const memoryCap = () => { throw new Error('maxMemoryUsageInMB limit exceeded by at least 1MB'); };
     const jpegMagic = new Uint8Array([0xff, 0xd8, 0xff, 0xc0]);
-    expect(runResizeJob({ bytes: jpegMagic, width: 8, height: 8, format: 'jpeg' }, memoryCap)).toEqual({ ok: false, reason: 'failed' });
+    expect(runResizeJob({ bytes: jpegMagic, width: 8, height: 8, format: 'jpeg' }, memoryCap)).toEqual({ ok: false, reason: 'memory' });
   });
 });
 
@@ -152,4 +152,31 @@ describe('memory allowed for opening a JPEG', () => {
     expect(jpegMemoryCapMB(true, 4 * GB)).toBe(512);
     expect(jpegMemoryCapMB(false, 12 * GB)).toBe(512); // the phone app
   });
+});
+
+describe('a photo needing more memory than is allowed here', () => {
+  const overLimit = () => { throw new Error('maxMemoryUsageInMB limit exceeded by at least 96MB'); };
+
+  it('is named as memory by the worker, and passed on by the service', async () => {
+    expect(runResizeJob({ bytes: new Uint8Array(1), width: 1, height: 1, format: 'png' }, overLimit)).toEqual({ ok: false, reason: 'memory' });
+    const { resize } = createResizeService({ spawn: () => ({ on: (e: string, cb: (r: any) => void) => { if (e === 'message') queueMicrotask(() => cb({ ok: false, reason: 'memory' })); }, terminate: () => {} }) });
+    await expect(resize({ bytes: Buffer.alloc(1), width: 1, height: 1, format: 'png' })).resolves.toEqual({ ok: false, reason: 'memory' });
+  });
+
+  it('is refused with that reason, not a vague failure', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imgmem-'));
+    const p = path.join(dir, 'photo.png');
+    fs.writeFileSync(p, pngHeader(8000, 6000));
+    const prep = new ImagePreparer(path.join(dir, 'cache'), async () => ({ ok: false, reason: 'memory' }));
+    const r = await prep.prepare(p, IMAGE_LIMITS_DEFAULT);
+    expect(r).toMatchObject({ kind: 'refused', reason: expect.stringContaining('more memory than YouCoded allows') });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+it('recognises the wording jpeg-js itself uses when over its memory cap', async () => {
+  const jpeg = await import('jpeg-js');
+  const bytes = jpeg.encode({ data: Buffer.alloc(512 * 512 * 4), width: 512, height: 512 }, 90).data;
+  const tiny = () => jpeg.decode(bytes, { useTArray: true, maxMemoryUsageInMB: 1 });
+  expect(runResizeJob({ bytes, width: 8, height: 8, format: 'png' }, tiny)).toEqual({ ok: false, reason: 'memory' });
 });

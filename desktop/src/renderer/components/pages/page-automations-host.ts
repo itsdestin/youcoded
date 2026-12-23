@@ -31,7 +31,8 @@ export interface PageAutomationState {
 export function pageAutomationStates(jobs: readonly AutomationSummary[], pageId: string): PageAutomationState[] {
   return jobs.filter((j) => j.links.some((l) => l.kind === 'page' && l.id === pageId)).map((j) => {
     if (j.waiting) return { id: j.id, name: j.name, state: 'waiting' as const, message: 'Waiting for your OK' };
-    if (j.lastRun?.outcome === 'running') return { id: j.id, name: j.name, state: 'running' as const };
+    // `going` first: a "Skipped: still going" line becomes the newest one while the run goes on.
+    if (j.going || j.lastRun?.outcome === 'running') return { id: j.id, name: j.name, state: 'running' as const };
     if (j.maxRunsPerDay != null && (j.runsToday ?? 0) >= j.maxRunsPerDay) {
       // The same words as the popup's greyed Run now (step4g G-limit: one rule for every start).
       return { id: j.id, name: j.name, state: 'limit' as const, message: `Daily limit reached. ${j.runsToday} of ${j.maxRunsPerDay} runs today. It can run again tomorrow.` };

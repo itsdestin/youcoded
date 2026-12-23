@@ -53,7 +53,7 @@ import { PageUpdateBanner, KeepChangesTray, RailUpdateDot, usePageBannerShown, u
 // WHY: lets a design drawing (photo-only build) fill the strip above the chat's message box; null in the real app.
 import { useDrawnTray } from './sharing/share-drawing-tray';
 import { PageNotesStrip, usePageNotes } from './sharing/PageNotes';
-import { writeComposerDraft } from '../composer-draft-recovery';
+import { addToStoredDraft } from '../composer-draft-recovery';
 import { AddPageButton } from './sharing/PageAdd';
 import { PageSettingsDialog } from './PageSettings';
 import { PageOpenWebsite } from './PageOpenWebsite';
@@ -195,6 +195,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // The ask in the photo-only build: the analytics practice page (allowed to reach
   // YouCoded's service, not GitHub) wanting to open a GitHub address whose end
   // carries more than a plain link would.
+  // The question belongs to the page that asked: "Open" would otherwise be recorded for the next one.
+  // Only when leaving a page: the photo-only build sets the page and its question in one step.
+  const askPageRef = useRef(pageId);
+  useEffect(() => { if (askPageRef.current !== null && askPageRef.current !== pageId) setOpenAsk(null); askPageRef.current = pageId; }, [pageId]);
   // YouCoded's own file chooser (pages-finish step 2), shown to a page used from a
   // phone's browser; in the photo-only build, on the Budget practice page.
   const [chooser, setChooser] = useState<FileChooserMode | null>(null);
@@ -632,14 +636,15 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const drawnTray = useDrawnTray();
   // The notes that came with someone else's page, asked about above the message box (PageNotes.tsx).
   const pageNotes = usePageNotes(open && chatOpen && summary ? summary.id : null, summary);
-  const [keepMessage, setKeepMessage] = useState<string | null>(null);
+  const [keepMessage, setKeepMessage] = useState<{ pageId: string; text: string } | null>(null);
   const [draftTick, setDraftTick] = useState(0);
-  const onKeepChanges = (message: string) => { setKeepMessage(message); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
+  const onKeepChanges = (text: string) => { if (!summary) return; setKeepMessage({ pageId: summary.id, text }); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
   useEffect(() => {
-    if (!keepMessage || !chatSessionId) return;
-    writeComposerDraft(`composer:${chatSessionId}`, { text: keepMessage, attachments: [] });
+    // Only into that page's own chat: the update can finish after another page is shown.
+    if (!keepMessage || !chatSessionId || keepMessage.pageId !== pageId) return;
+    addToStoredDraft(chatSessionId, { text: keepMessage.text, attachments: [] });
     setKeepMessage(null); setDraftTick((n) => n + 1);
-  }, [keepMessage, chatSessionId]);
+  }, [keepMessage, chatSessionId, pageId]);
   const bannerShown = usePageBannerShown(summary?.id ?? null);
   // WHY the room: the banner sits across the top of the page's pane; one line on a computer, more on a phone where its words wrap.
   const bannerInset = bannerShown && load.state === 'ready' && !awaitingApproval ? (phoneLayout ? 84 : 52) : 0;

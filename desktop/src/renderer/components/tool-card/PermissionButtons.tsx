@@ -25,7 +25,9 @@ import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond'
 // rule from the tool call), so any single-element marker works. CC asks keep sending their real suggestion string.
 const NATIVE_ALWAYS_ALLOW = 'native:always-allow';
 
-export function PermissionButtons({ requestId, suggestions, denyListed, command, filePath, chainsHonoured, folderName, toolName, external, specialistName, suppressAlwaysAllow, floorStop, alwaysAllowNote, site, permissionMode, onResponded, onFailed, onAnswerNow, answerUnconfirmed = false, bare = false, noKeyboard = false, custom }: {
+export function PermissionButtons({ requestId, suggestions, denyListed, command, filePath, chainsHonoured, folderName, toolName, external, specialistName, suppressAlwaysAllow, floorStop, alwaysAllowNote, site, permissionMode, onResponded, onFailed, onAnswerNow, answerUnconfirmed = false, bare = false, noKeyboard = false, custom, onConfirmingChange }: {
+  /** The "Always allow?" step took over (or left): it shows the command itself. */
+  onConfirmingChange?: (confirming: boolean) => void;
   requestId: string;
   /** A non-tool ask (the browser's) that must look and behave exactly like a tool ask: same colours, keys and
    *  click-only rule, with its own question, note and answer sink. */
@@ -128,6 +130,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // confirm in LocalModelsSection: replace the button row with a plain-language
   // warning + Cancel / confirm.
   const [confirmingAlways, setConfirmingAlways] = useState(false);
+  useEffect(() => { onConfirmingChange?.(confirmingAlways); }, [confirmingAlways, onConfirmingChange]);
 
   // M5 2c — the widths this command may be granted at. The card shows what the
   // SHARED derivation produced and never builds a pattern itself; it sends back
