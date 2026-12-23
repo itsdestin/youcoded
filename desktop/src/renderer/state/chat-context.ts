@@ -8,7 +8,7 @@ import React, {
 } from 'react';
 import { ChatAction, ChatState, SessionChatState, ToolCallState, createSessionChatState } from './chat-types';
 import { chatReducer } from './chat-reducer';
-import { toolIdsBeforeLastClear } from './task-state';
+import { toolIdsBeforeLastClear, sameTaskCalls } from './task-state';
 
 // Must be one object: useSyncExternalStore loops on a snapshot that changes identity.
 const EMPTY_SESSION_STATE: SessionChatState = Object.freeze(createSessionChatState()) as SessionChatState;
@@ -188,6 +188,26 @@ const isEmptyOf = (s: SessionChatState) => s.timeline.length === 0;
 
 export function useSessionToolCalls(sessionId: string): Map<string, ToolCallState> {
   return useSessionSelector(sessionId, toolCallsOf, EMPTY_SESSION_STATE.toolCalls);
+}
+
+/** A chat's tool calls, held at the older Map while its task calls are unchanged, for Open tasks: its one reader
+ *  is the app shell, which must not redraw on every tool step. */
+export function useSessionTaskCalls(sessionId: string): Map<string, ToolCallState> {
+  const store = useStore();
+  const cache = useRef<{ id: string; seen: Map<string, ToolCallState>; value: Map<string, ToolCallState> } | null>(null);
+  const subscribe = useCallback(
+    (cb: () => void) => store.subscribeSession(sessionId, cb),
+    [store, sessionId],
+  );
+  const getSnapshot = useCallback(() => {
+    const calls = store.getSession(sessionId).toolCalls;
+    const c = cache.current;
+    if (c && c.id === sessionId && c.seen === calls) return c.value;
+    const value = c && c.id === sessionId && sameTaskCalls(c.value, calls) ? c.value : calls;
+    cache.current = { id: sessionId, seen: calls, value };
+    return value;
+  }, [store, sessionId]);
+  return useSyncExternalStore(subscribe, getSnapshot);
 }
 
 // Tool calls from before the session's last /clear, for Open tasks. Cached on the timeline
