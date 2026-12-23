@@ -1775,13 +1775,18 @@ export class NativeSessionHost extends EventEmitter {
     // A takeover is winding down.
     if (entry.quiescing) return { ok: false, reason: 'not-live' };
     // Refuse rather than queue: the instructions would land after work started without them.
-    if (entry.inFlight || entry.compacting || entry.queue.length > 0) return { ok: false, reason: 'turn-in-flight' };
+    const busy = () => (entry.inFlight || entry.compacting ? 'turn-in-flight'
+      // Held after a failed reply: nothing is running, so there is no reply to wait for or stop.
+      : entry.queue.length > 0 ? (entry.queueHeld ? 'messages-waiting' : 'turn-in-flight') : null);
+    const before = busy();
+    if (before) return { ok: false, reason: before };
 
     // Finding the file yields; the chat may have closed or started a turn meanwhile.
     const changed = (): { ok: false; reason: string; detail?: string } | null => {
       if (this.live.get(sessionId) !== entry || entry.quiescing) return { ok: false, reason: 'not-live' };
       if (!this.entryReady(entry)) return { ok: false, reason: 'error', detail: 'This conversation has not finished starting.' };
-      return entry.inFlight || entry.compacting || entry.queue.length > 0 ? { ok: false, reason: 'turn-in-flight' } : null;
+      const reason = busy();
+      return reason ? { ok: false, reason } : null;
     };
     let loaded;
     try {

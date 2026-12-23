@@ -146,4 +146,27 @@ describe('a link to Cloud providers from a page with a half-typed form', () => {
     expect(question()).toBeNull();
     expect(onCloud()).toBe(true);
   });
+
+  it('asks before the side list leaves a half-typed assistant', async () => {
+    await openPage('Your assistants');
+    fireEvent.click(await screen.findByRole('button', { name: 'New assistant' }));
+    type('Instructions', 'Quiz me.');
+    fireEvent.click(screen.getByRole('button', { name: 'Specialists' }));
+    expect(question()).not.toBeNull();
+    expect(screen.getByLabelText('Instructions')).toHaveValue('Quiz me.');
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByLabelText('Instructions')).toBeNull();
+  });
+
+  it('asks before the phone back arrow leaves a half-typed assistant', async () => {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width: 519'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    await openPage('Your assistants');
+    fireEvent.click(await screen.findByRole('button', { name: 'New assistant' }));
+    type('Instructions', 'Quiz me.');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(question()).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.getByRole('button', { name: 'Specialists' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Instructions')).toBeNull();
+  });
 });
