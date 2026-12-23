@@ -82,6 +82,22 @@ describe('Automation details', () => {
     expect(asked).toEqual([['one', 'a']]);
   });
 
+  // WHY: only a question that falls under one of the permissions can be remembered; elsewhere the button did
+  // exactly what Allow does.
+  it('offers "Allow from now on" only where there is a permission to change', () => {
+    const waiting = { runId: 'r', action: 'Run a step again that may have already run', asked: 'Asked just now', until: 'It waits until you answer.' };
+    const view = render(details(job({ waiting })));
+    expect(screen.queryByRole('button', { name: 'Allow from now on' })).toBeNull();
+    view.rerender(details(job({ waiting: { ...waiting, toolId: 't1' } })));
+    expect(screen.getByRole('button', { name: 'Allow from now on' })).toBeInTheDocument();
+  });
+
+  it('names this computer once', () => {
+    render(details(job({ devices: [{ id: 'here', name: 'This computer', here: true, runs: true }] })));
+    expect(screen.getByText('This computer')).toBeInTheDocument();
+    expect(screen.queryByText(/this one/)).toBeNull();
+  });
+
   it('links to my own pages and projects', async () => {
     render(details(job()));
     fireEvent.click(screen.getByRole('button', { name: 'Link to a page or project' }));

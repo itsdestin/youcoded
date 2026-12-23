@@ -221,7 +221,7 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
             <Tooltip text={note.trim() ? '' : 'Say what to do instead'} placement="bottom">
               <span><Button variant="secondary" size="sm" disabled={!note.trim()} onClick={() => void answer(false)}>Don&rsquo;t allow</Button></span>
             </Tooltip>
-            <Button variant="secondary" size="sm" onClick={() => void answer(true, true)}>Allow from now on</Button>
+            {job.waiting.toolId && <Button variant="secondary" size="sm" onClick={() => void answer(true, true)}>Allow from now on</Button>}
             <Button variant="primary" size="sm" onClick={() => void answer(true)}>Allow</Button>
           </>}>
           <div className="flex flex-col gap-2">
@@ -355,7 +355,7 @@ function DevicesField({ devices, onChange }: { devices: AutomationDevice[]; onCh
   const on = devices.filter((d) => d.runs).length;
   return (<>
     {devices.map((d) => (
-      <SettingRow key={d.id} variant="item" title={d.here ? `${d.name} (this one)` : d.name}
+      <SettingRow key={d.id} variant="item" title={d.here && d.name !== 'This computer' ? `${d.name} (this one)` : d.name}
         control={<Toggle checked={d.runs} onChange={(v) => onChange(devices.map((x) => (x.id === d.id ? { ...x, runs: v } : x)))} aria-label={`Runs on ${d.name}`} />} />
     ))}
     {on > 1 && <Callout tone="warning" compact>On for {on} devices, so it may run on each of them.</Callout>}
