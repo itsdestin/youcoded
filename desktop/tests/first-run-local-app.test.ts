@@ -119,3 +119,13 @@ describe('an app that answers with an error', () => {
     expect((await connect('http://localhost:8080')).message).toContain('(HTTP 503)');
   });
 });
+
+describe('a saved app whose second address cannot be added', () => {
+  it('is not removed', async () => {
+    const id = await providers.upsert({ type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434', enabled: true });
+    serve({});
+    vi.spyOn(providers, 'upsert').mockRejectedValueOnce(new Error('disk full'));
+    expect(await connect('http://localhost:11434', 'Ollama')).toMatchObject({ ok: false });
+    expect((await providers.list()).some((p) => p.id === id)).toBe(true);
+  });
+});

@@ -47,6 +47,19 @@ describe('the approval screen', () => {
     expect(document.querySelector('[data-device-extra]')).toBeNull();
   });
 
+  it('says what Plaid is at its key step, and names the page author only for the page’s own steps', () => {
+    const plaid = { id: 'bank', kind: 'plaid' as const, environment: 'production' as const, approved: false };
+    render(<PageApproval page={page([plaid])} onNotNow={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByText(/apply to Plaid for access/)).toBeInTheDocument();
+    expect(screen.getByText('Where to find it:')).toBeInTheDocument();
+    expect(screen.queryByText(/page's author/)).toBeNull();
+    cleanup();
+    render(<PageApproval page={page([{ ...plaid, keyHelp: { steps: ['Ask your bank.'] } }])} onNotNow={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByText("Where to find it, from this page's author:")).toBeInTheDocument();
+  });
+
   // A short field error is the shared FieldError, never a plain grey line.
   it('shows a bad device address as the shared field error under the address box', () => {
     const { container } = render(<FieldError as="div" size="2xs">x</FieldError>);

@@ -1,0 +1,97 @@
+{
+ "ccVersion": "2.1.356",
+ "scenario": "untrusted-answer-no",
+ "key": "untrusted-answer-no-100x35",
+ "folder": "plain",
+ "trusted": false,
+ "args": [],
+ "files": [],
+ "auth": false,
+ "cols": 100,
+ "rows": 35,
+ "capturedAt": "2026-12-23T01:35:56.231Z",
+ "chunks": [
+  {
+   "t": 233,
+   "b64": "GzcbW3IbOBtbPzI1aA=="
+  },
+  {
+   "t": 245,
+   "b64": "G1s/MjVsG1s/MjAwNGgbWz8yMDMxaBtbPzEwMDRo"
+  },
+  {
+   "t": 250,
+   "b64": "DQ0KG1szODsyOzI1NTsxOTM7N23ilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIAbWzM5bQ0NChtbMkcbWzM4OzI7MjU1OzE5Mzs3bRtbMW1UcnVzdBtbOEd0aGlzG1sxM0dmb2xkZXI/G1syMm0bWzM5bQ0NCg0NChtbMkcbWzFtL3RtcC9zdGFydHVwLXVudHJ1c3RlZC1hbnN3ZXItbm8tOXdyaHdLL3Byb2plY3QbWzIybQ0NCg0NChtbMkdGaWxlcxtbOEdoZXJlG1sxM0djYW4bWzE3R3J1bhtbMjFHY29kZRtbMjZHd2l0aG91dBtbMzRHYXNraW5nLhtbNDJHG104O2lkPXRxM2JqMztodHRwczovL2NvZGUuY2xhdWRlLmNvbS9kb2NzL2VuL3Blcm1pc3Npb25zI3Byb2plY3QtYWxsb3ctcnVsZXMtYW5kLXdvcmtzcGFjZS10cnVzdAcbWzM4OzI7MTY4OzE2ODsxNjhtTGVhcm4gbW9yZTogaHR0cHM6Ly9jb2RlLmNsYXVkZS5jb20vZG9jcy9lbi9wZXJtaXNzaW9ucxtbMzltG104OzsHDQ0KDQ0KG1syRxtbMzg7MjsxNzc7MTg1OzI0OW3ina8bWzRHTm8sG1s4R2V4aXQbWzM5bQ0NChtbNEdZZXMsG1s5R0kbWzExR3RydXN0G1sxN0d0aGlzG1syMkdmb2xkZXINDQoNDQobWzJHG1szODsyOzE2ODsxNjg7MTY4bWVudGVyG1s4R3RvG1sxMUdjb25maXJtG1sxOUfCtxtbMjFHZXNjG1syNUd0bxtbMjhHY2FuY2VsG1szOW0NDQobWzFDG1s0QRtbPjBxG1s/dRtdNzUwMTs/BxtbYw=="
+  },
+  {
+   "t": 1016,
+   "b64": "G1sxRBtbNEI="
+  },
+  {
+   "t": 1267,
+   "b64": "G1s/MTAwNGwbWz40bRtbPHUbWz8yMDMxbBtbPzIwMDRsGyhCDxtbMG0bWz8xMDE2bBtbPzEwMDZsG1s/MTAwM2wbWz8xMDAybBtbPzEwMDBsG1s/N2gbWz8yNWgbNxtbchs4DQpDbGF1ZGUgQ29kZSBkaWRuJ3Qgc3RhcnQgYmVjYXVzZSB0aGlzIGZvbGRlciBpc24ndCB0cnVzdGVkLg0KUnVuIGNsYXVkZSBhZ2FpbiBhbmQgY2hvb3NlIFllcywgb3IgcnVuIGl0IGluIGFub3RoZXIgZm9sZGVyLg0K"
+  }
+ ],
+ "marks": [
+  {
+   "t": 1002,
+   "label": "dialog-1-visible",
+   "chunkIndex": 3
+  },
+  {
+   "t": 1004,
+   "label": "send",
+   "chunkIndex": 3,
+   "data": "\r"
+  },
+  {
+   "t": 1591,
+   "label": "dialog-1-stuck",
+   "chunkIndex": 5
+  },
+  {
+   "t": 1591,
+   "label": "exited",
+   "chunkIndex": 5
+  }
+ ],
+ "dialogs": [
+  {
+   "present": true,
+   "kind": "select",
+   "heading": "Trust this folder?",
+   "options": [
+    "No, exit",
+    "Yes, I trust this folder"
+   ],
+   "numbers": [
+    null,
+    null
+   ],
+   "defaultCursor": 0,
+   "selection": "cursor-arrows",
+   "footer": "enter to confirm · esc to cancel",
+   "body": [
+    "<tmp-path>",
+    "Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions"
+   ]
+  }
+ ],
+ "outcome": {
+  "steps": [
+   {
+    "dialog": 1,
+    "answered": "No, exit",
+    "gone": false
+   }
+  ],
+  "exitCode": 1,
+  "folderTrusted": false,
+  "bypassAccepted": false,
+  "userSettingsKeys": [
+   "hooks"
+  ],
+  "credentialsWritten": false,
+  "sessionStartHookAt": []
+ }
+}

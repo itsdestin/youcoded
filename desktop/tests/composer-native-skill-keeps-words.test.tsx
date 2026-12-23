@@ -10,6 +10,7 @@ import InputBar from '../src/renderer/components/InputBar';
 import { flushRecoveryDrafts } from '../src/renderer/state/draft-recovery';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 import { getChatNotice } from '../src/renderer/state/chat-notice-store';
+import { rememberPastedText } from '../src/renderer/state/pasted-text-store';
 import { MESSAGE_UNSURE } from '../src/renderer/utils/notice-words';
 
 let invokeSkill: ReturnType<typeof vi.fn>;
@@ -48,6 +49,16 @@ describe('a skill typed into a YouCoded-runtime chat', () => {
     await sendText('/summarize\nthe notes');
     expect(invokeSkill).toHaveBeenCalledWith('skill-ok', 'summarize', 'the notes');
     expect(box().value).toBe('');
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+  });
+
+  it('that runs with a pasted-text card takes the card along and does not leave it to be sent twice', async () => {
+    const paste = '/p/youcoded-paste-1-abc123.txt';
+    rememberPastedText(paste, 'long pasted words');
+    render(<ChatProvider><SkillProvider><InputBar sessionId="skill-paste" provider="native" initialAttachments={[paste, '/p/notes.txt']} /></SkillProvider></ChatProvider>);
+    await sendText('/summarize');
+    expect(invokeSkill).toHaveBeenCalledWith('skill-paste', 'summarize', 'long pasted words');
+    expect(screen.queryByText('Pasted text')).toBeNull();
     expect(screen.getByText('notes.txt')).toBeInTheDocument();
   });
 

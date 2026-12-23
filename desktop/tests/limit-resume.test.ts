@@ -362,3 +362,22 @@ describe('typing continue into Claude Code', () => {
     expect(actions).toEqual(['identity', 'continue']);
   });
 });
+
+describe('two chats waiting for the same reset', () => {
+  it('sends to each once even when one send takes longer than a tick', async () => {
+    let release!: () => void;
+    const sends: string[] = [];
+    const slow = new Promise<void>((r) => { release = r; });
+    const { h, limit, hit, at } = rig({ send: async (id) => { sends.push(id); if (id === 'cc') await slow; return true; } });
+    await hit('cc');
+    limit.noteTranscript({ type: 'session-error', sessionId: 'nat', uuid: 'n1', timestamp: h.now, data: { text: chatGptLimitMessage('5-hour', iso(RESET)) } });
+    await Promise.resolve();
+    await limit.action('cc', 'arm');
+    await limit.action('nat', 'arm');
+    const first = at(RESET + FIRE_GRACE_MS);
+    await at(RESET + FIRE_GRACE_MS + 5_000); // the next tick, while the first is still sending
+    release();
+    await first;
+    expect(sends).toEqual(['cc', 'nat']);
+  });
+});
