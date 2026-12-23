@@ -38,6 +38,8 @@ export function setOfficeWorkerForTests(fake?: Spawn, limitMs = OFFICE_TIMEOUT_M
   cached = undefined;
 }
 
+const INTERRUPTED: OfficeReply = { ok: false, message: 'was not read: the user interrupted.' };
+
 function runWorker(job: OfficeJob, signal: AbortSignal): Promise<OfficeReply> {
   return new Promise((resolve) => {
     let settled = false;
@@ -57,7 +59,7 @@ function runWorker(job: OfficeJob, signal: AbortSignal): Promise<OfficeReply> {
       resolve(reply);
     };
     const fail = (message: string) => finish({ ok: false, message });
-    const onAbort = () => fail('was not read: the user interrupted.');
+    const onAbort = () => finish(INTERRUPTED);
     const timer = setTimeout(() => fail(`took more than ${Math.round(timeoutMs / 1000)} seconds to read, so it was stopped. It is very large or complex.`), timeoutMs);
     signal.addEventListener('abort', onAbort, { once: true });
     worker.on('message', finish);
@@ -77,6 +79,7 @@ let cached: { key: string; reply: OfficeReply } | undefined;
 /** `key` identifies the file's bytes (its fingerprint). Never throws for a bad file. */
 export function readOfficeText(absPath: string, kind: OfficeKind, key: string, signal: AbortSignal): Promise<OfficeReply> {
   const run = async (): Promise<OfficeReply> => {
+    if (signal.aborted) return INTERRUPTED;
     if (cached?.key === `${kind}|${key}`) return cached.reply;
     const reply = await runWorker({ bytes: await fs.promises.readFile(absPath), kind }, signal);
     if (reply.ok) cached = { key: `${kind}|${key}`, reply };
@@ -85,7 +88,13 @@ export function readOfficeText(absPath: string, kind: OfficeKind, key: string, s
   const next = chain.then(run, run);
   // benign: the caller gets the rejection from `next`; this copy only keeps one failure from blocking the queue.
   chain = next.catch(() => undefined);
-  return next;
+  // Stop must not wait out another chat's parse ahead of this one in the queue.
+  return new Promise((resolve, reject) => {
+    const stop = () => resolve(INTERRUPTED);
+    signal.addEventListener('abort', stop, { once: true });
+    if (signal.aborted) stop();
+    void next.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
 }
 
 /** For Write and Edit: saving plain text over a real Office file would destroy it, and their usual "Read it
