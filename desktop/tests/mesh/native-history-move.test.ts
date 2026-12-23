@@ -1,7 +1,6 @@
 // A built-in chat moved back and forth between two computers that keep the project in different folders, written by the assistant's REAL
 // session store. What is asserted is what the assistant would be GIVEN as history, never what a screen shows.
 // (The random-moves stand-in writes only Claude Code chats, into one shared folder, so it cannot see any of this.)
-import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NativeHome } from '../../src/main/native-home';
 import { SessionStore } from '../../src/main/harness/session-store';

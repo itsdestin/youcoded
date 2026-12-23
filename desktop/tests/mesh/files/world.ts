@@ -135,7 +135,7 @@ export class FilesWorld {
   files(name: string): string[] { return listFiles(this.devs.get(name)!.root); }
   git(name: string, args: string[]): string {
     const d = this.devs.get(name)!;
-    return execFileSync('git', args, { env: { PATH: process.env.PATH!, GIT_DIR: path.join(d.root, '.youcoded', 'sync.git'), HOME: process.env.HOME!, GIT_CONFIG_GLOBAL: '/dev/null' }, encoding: 'utf8' }).trim();
+    return execFileSync('git', args, { env: { PATH: process.env.PATH!, GIT_DIR: path.join(d.root, '.youcoded', 'sync.git'), GIT_WORK_TREE: d.root, HOME: process.env.HOME!, GIT_CONFIG_GLOBAL: '/dev/null' }, encoding: 'utf8' }).trim();
   }
 }
 

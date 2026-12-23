@@ -412,10 +412,21 @@ export class GitTransport implements SyncTransport {
       await fs.promises.mkdir(path.join(gd, 'info'), { recursive: true });
       await fs.promises.writeFile(path.join(gd, 'info', 'attributes'), '* -text\n');
     }
+    await this.forgetWorkFolder(space);
     // info/exclude is OURS, rewritten on every init so ignore updates roll out.
     // Async: init runs on the main process (main-blocking-calls.test.ts).
     await fs.promises.mkdir(path.join(gd, 'info'), { recursive: true });
     await fs.promises.writeFile(path.join(gd, 'info', 'exclude'), this.baseIgnores(space).join('\n') + '\n');
+  }
+
+  /** WHY the hidden history never names its folder: `git init` writes it (core.worktree), and the history moves with the folder (a downloaded copy is built under a temporary
+   *  name, a person renames a project), so anything that runs git there follows a folder that is gone. Every call here passes the folder itself. Also repairs one already
+   *  written wrong. Only ever `.youcoded/`, never the person's own `.git`. */
+  private async forgetWorkFolder(space: SyncSpace): Promise<void> {
+    const config = await fs.promises.readFile(path.join(this.gitDir(space), 'config'), 'utf8').catch(() => '' /* benign: no history yet */);
+    if (!/^\s*worktree\s*=/im.test(config)) return;
+    const r = await this.git(space, ['config', '--unset-all', 'core.worktree']);
+    if (r.code !== 0) this.log(`[sync] ${space.id}: the old folder record could not be removed (${r.stderr.slice(0, 120)}); tried again at the next start`);
   }
 
   async hasRemote(space: SyncSpace): Promise<boolean> {
