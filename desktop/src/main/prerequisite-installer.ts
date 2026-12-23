@@ -85,6 +85,15 @@ export const GH_ARCHIVE_SHA256: Record<string, string> = {
   'gh_2.103.3_macOS_amd64.zip': 'a2f86418f4350ae6e9ec60d5000bdf7665728436946a97fc27fe50e6ae752682',
   'gh_2.103.3_macOS_arm64.zip': 'd700207eae9ae98fe2b89535c2c087c07823d4628c56364695a5a07ef311c062',
 };
+// rclone (Google Drive backup) on Mac and Linux. Checked before unpacking; bump both together, from the
+// release's SHA256SUMS. scripts/security-watch.mjs reads RCLONE_VERSION.
+export const RCLONE_VERSION = '1.76.1';
+export const RCLONE_ARCHIVE_SHA256: Record<string, string> = {
+  'rclone-v1.76.1-linux-amd64.zip': '76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31',
+  'rclone-v1.76.1-linux-arm64.zip': '3eef4b7ed3f71f9d8c37ab63939caafb35f61441819bb91c53b4ce5c1181c698',
+  'rclone-v1.76.1-osx-amd64.zip': 'e87e6578a46f1f4fc6c47f06cc998b738c6ef4499ead8409f1a85fef63386213',
+  'rclone-v1.76.1-osx-arm64.zip': 'f8a11796fca19cf93e8f2ea9975c63ce976b48975af3f3ccf734441479eac292',
+};
 const PATH_MARKER = '# Added by YouCoded first-run installer';
 
 /** Root for user-local tools (macOS: ~/Library/..., otherwise ~/.youcoded). */
@@ -391,7 +400,7 @@ export function buildRefreshedPath(
 
 /** Windows only: rebuild PATH from the registry so fresh installs are visible without a restart.
  *  execSync is safe here: fixed query strings, no user input. */
-function refreshPath(): void {
+export function refreshPath(): void {
   if (process.platform !== 'win32') return;
 
   try {
@@ -851,6 +860,45 @@ export async function installGit(): Promise<{ success: boolean; error?: string }
     const msg = String(err);
     log('ERROR', 'prereq', 'Git install failed', { error: msg });
     return { success: false, error: msg };
+  }
+}
+
+/** macOS + Linux only (Windows uses winget): the app's own copy, so no sudo and no Homebrew. */
+export async function installRcloneUserLocal(): Promise<{ success: boolean; error?: string; details?: string }> {
+  const failed = "Couldn't install the Google Drive tool.";
+  const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'amd64' : process.arch;
+  const stem = `rclone-v${RCLONE_VERSION}-${process.platform === 'darwin' ? 'osx' : 'linux'}-${arch}`;
+  const expected = RCLONE_ARCHIVE_SHA256[`${stem}.zip`];
+  if (!expected) return { success: false, error: failed, details: `No download for this computer (${process.platform} ${process.arch}).` };
+  let scratch: string | null = null;
+  try {
+    scratch = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'youcoded-rclone-'));
+    const archive = path.join(scratch, `${stem}.zip`);
+    await downloadFile(`https://downloads.rclone.org/v${RCLONE_VERSION}/${stem}.zip`, archive);
+    if ((await sha256Hex(archive)) !== expected) {
+      return { success: false, error: "The download didn't match the expected file, so nothing was installed." };
+    }
+    // jszip, not `unzip`: not every Linux has it.
+    const JSZip = (await import('jszip')).default;
+    const entry = (await JSZip.loadAsync(await fs.promises.readFile(archive))).file(`${stem}/rclone`);
+    if (!entry) return { success: false, error: failed, details: `The download had no ${stem}/rclone.` };
+
+    const binDir = userLocalToolsBinDir();
+    await fs.promises.mkdir(binDir, { recursive: true });
+    // Run it under a temporary name first, so a half-written or unrunnable file is never left as `rclone`.
+    const partial = path.join(binDir, 'rclone.partial');
+    await fs.promises.writeFile(partial, await entry.async('nodebuffer'));
+    await fs.promises.chmod(partial, 0o755);
+    await runCommand(partial, ['version']);
+    await fs.promises.rename(partial, path.join(binDir, 'rclone'));
+    prependToProcessPath(binDir);
+    log('INFO', 'prereq', `rclone ${RCLONE_VERSION} installed`);
+    return { success: true };
+  } catch (err) {
+    log('ERROR', 'prereq', 'rclone install failed', { error: String(err) });
+    return { success: false, error: failed, details: String(err) };
+  } finally {
+    if (scratch) await fs.promises.rm(scratch, { recursive: true, force: true });
   }
 }
 

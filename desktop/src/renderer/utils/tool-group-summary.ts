@@ -77,6 +77,10 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     done: (n) => (n === 1 ? 'brought in a specialist' : `brought in ${n} specialists`),
     active: (n) => (n === 1 ? 'bringing in a specialist' : `bringing in ${n} specialists`),
   },
+  AskAgent: {
+    done: (n) => (n === 1 ? 'asked another agent' : `asked other agents ${n} times`),
+    active: (n) => (n === 1 ? 'asking another agent' : `asking other agents ${n} times`),
+  },
   Agent: {
     done: (n) => (n === 1 ? 'ran a sub-agent' : `ran ${n} sub-agents`),
     active: (n) => (n === 1 ? 'running a sub-agent' : `running ${n} sub-agents`),

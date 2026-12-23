@@ -18,6 +18,7 @@ import { log } from './logger';
 import { withoutInheritedSession } from './inherited-session-env';
 import { SessionCleanup, type CleanupFn } from './session-cleanup';
 import { NEW_SESSION } from '../shared/session-title';
+import { terminalProgram } from './terminal-programs';
 import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode, appendedSystemPrompt, refreshUserSystemPrompt } from './claude-start-mode';
 import { deployClaudeCodeLinkMcp } from './claude-code-mcp';
 import { deployClaudeCodeDocCommentsMcp } from './claude-code-doc-comments-mcp';
@@ -76,6 +77,10 @@ export interface CreateSessionOpts {
   shellToken?: symbol;
   /** provider='shell': typed onto the prompt, never run (no carriage return), after the PTY's first output. */
   initialCommand?: string;
+  /** provider='shell', from the new-chat form: the id of the program to start in it (terminal-programs.ts). */
+  startWith?: string;
+  /** provider='shell': typed AND run after the first output. Set only by prepareTerminalSession(). */
+  startCommand?: string;
 }
 
 /** The user's own shell for provider 'shell'; PowerShell on Windows, which has no $SHELL. */
@@ -119,13 +124,32 @@ export function prepareRunInTerminal(command: unknown): { shell: string; command
       `which would run it without you pressing Enter. Copy the command instead.`
     );
   }
+  return { shell: existingShell('Run in terminal'), command, shellToken: RUN_IN_TERMINAL_TOKEN };
+}
+
+function existingShell(asker: string): string {
   const shell = resolveShellCommand();
   // A missing $SHELL would otherwise fail asynchronously with no error shown. Absolute paths only:
   // Windows resolves bare 'powershell.exe' through PATH.
   if (path.isAbsolute(shell) && !fs.existsSync(shell)) {
-    throw new Error(`Run in terminal could not start a terminal: your shell (${shell}) does not exist on this computer.`);
+    throw new Error(`${asker} could not start a terminal: your shell (${shell}) does not exist on this computer.`);
   }
-  return { shell, command, shellToken: RUN_IN_TERMINAL_TOKEN };
+  return shell;
+}
+
+/**
+ * The new-chat form's Terminal: the same bare shell, optionally starting one known program. Deliberately apart from
+ * prepareRunInTerminal (which never presses Enter). The answer is built from scratch, so nothing else the screen
+ * sent (a command, a resume id) reaches the shell.
+ */
+export async function prepareTerminalSession(asked: Pick<CreateSessionOpts, 'cwd' | 'cols' | 'rows' | 'startWith'>): Promise<CreateSessionOpts> {
+  const shell = existingShell('Terminal');
+  const program = asked.startWith ? await terminalProgram(asked.startWith) : null;
+  return {
+    name: program?.name ?? shellDisplayName(shell), cwd: asked.cwd, cols: asked.cols, rows: asked.rows,
+    skipPermissions: false, provider: 'shell', shellToken: RUN_IN_TERMINAL_TOKEN,
+    ...(program ? { startCommand: program.command } : {}),
+  };
 }
 
 type ClaudeControls = Pick<ClaudeControlBridge, 'prepare' | 'execute' | 'isReady' | 'closeSession' | 'close' | 'on'>;
@@ -441,14 +465,15 @@ export class SessionManager extends EventEmitter {
 
     // Typed only after the shell's FIRST OUTPUT: input sent during startup can be swallowed.
     // Measured by test-engine/probe-shell-command.mjs.
-    let pendingCommand: string | null =
-      isShell && opts.initialCommand ? opts.initialCommand : null;
+    // Only a startCommand carries a carriage return (the person picked a program to start).
+    let pendingCommand: string | null = !isShell ? null
+      : opts.startCommand ? `${opts.startCommand}\r` : opts.initialCommand || null;
     const flushCommand = () => {
       if (pendingCommand === null) return;
       const command = pendingCommand;
       pendingCommand = null;
       clearTimeout(commandFallbackTimer);
-      // NO trailing carriage return: the user decides. 'input-chunked' because ConPTY truncates a single
+      // Run in terminal adds NO carriage return: the user decides. 'input-chunked' because ConPTY truncates a single
       // write over ~600 chars.
       const session = this.sessions.get(id);
       try { if (!this.handoffStopping.has(id)) session?.worker?.send({ type: 'input-chunked', data: command }); }
