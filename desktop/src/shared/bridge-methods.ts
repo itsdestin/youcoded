@@ -44,6 +44,7 @@ export function bridgeMethods(wire: BridgeWire) {
       },
       peerTitles: (): Promise<Record<string, string>> => call('session:peer-titles'),
       stopWorkflow: (sessionId: string, name?: string) => call('session:workflow-stop', { sessionId, name }),
+      limitResume: (sessionId: string, action: Req<'session:limit-resume'>['action']) => call('session:limit-resume', { sessionId, action }),
       destroy: (sessionId: string) => call('session:destroy', { sessionId }),
       // One device at a time answers a menu; the lock lives in main (menu-answer-lock.ts), shared with the remote host.
       menuLock: (sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean> => call('session:menu-lock', { sessionId, holder, action }),
@@ -70,7 +71,8 @@ export function bridgeMethods(wire: BridgeWire) {
       list: () => call('skills:list'),
       listMarketplace: (filters?: Req<'skills:list-marketplace'>) => call('skills:list-marketplace', filters),
       search: (query: string) => call('skills:search', { query }),
-      install: (id: string) => call('skills:install', { id }, INSTALL),
+      install: (id: string, part?: string) => call('skills:install', { id, part }, INSTALL),
+      createOwn: (id: string, name: string) => call('skills:create-own', { id, name }, INSTALL),
       uninstall: (id: string) => call('skills:uninstall', { id }),
       getFavorites: (): Promise<string[]> => call('skills:get-favorites'),
       setFavorite: (id: string, favorited: boolean): Promise<void> => call('skills:set-favorite', { id, favorited }),
@@ -79,7 +81,10 @@ export function bridgeMethods(wire: BridgeWire) {
       publish: (id: string) => call('skills:publish', { id }),
       getCuratedDefaults: (): Promise<string[]> => call('skills:get-curated-defaults'),
       getFeatured: () => call('skills:get-featured'),
-      update: (id: string) => call('skills:update', { id }, INSTALL),
+      updates: () => call('skills:updates'),
+      getLists: () => call('skills:get-lists'),
+      setList: (name: string, ids: string[] | null) => call('skills:set-list', { name, ids }),
+      update: (id: string, confirmed?: boolean) => call('skills:update', { id, confirmed }, INSTALL),
     },
     commands: {
       list: () => call('commands:list'),
@@ -268,7 +273,7 @@ export function bridgeMethods(wire: BridgeWire) {
         install: (slug: string) => call('theme-marketplace:install', { slug }, INSTALL),
         uninstall: (slug: string) => call('theme-marketplace:uninstall', { slug }),
         // Reinstalls at the same slug, overwriting files.
-        update: (slug: string) => call('theme-marketplace:update', { slug }, INSTALL),
+        update: (slug: string, confirmed?: boolean) => call('theme-marketplace:update', { slug, confirmed }, INSTALL),
         publish: (slug: string) => call('theme-marketplace:publish', { slug }),
         generatePreview: (slug: string): Promise<string | null> => call('theme-marketplace:generate-preview', { slug }),
       },

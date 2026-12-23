@@ -41,6 +41,13 @@ describe('RecordingBubbleBox', () => {
     render(<RecordingBubbleBox path="/q/Recordings/Recording 2026-12-13 15.01.00.wav" />);
     await waitFor(() => expect(screen.getByText('Recording not on this computer')).toBeTruthy());
   });
+  it('a read the connection dropped says it could not be loaded, and Try again reads it', async () => {
+    const readBinary = vi.fn(async () => ({ ok: true, bytes: wav() })).mockRejectedValueOnce(new Error('timed out'));
+    (window as any).claude = { artifacts: { readBinary } };
+    render(<RecordingBubbleBox path="/q/Recordings/Recording 2026-12-13 16.00.00.wav" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Play' })).toBeTruthy();
+  });
 });
 
 describe('UserMessage with a recording', () => {

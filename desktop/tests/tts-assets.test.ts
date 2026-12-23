@@ -79,7 +79,7 @@ describe('two voices at once, and a last step', () => {
   });
   it('a download that goes silent gives up, says so, and lets the next voice through', async () => {
     const silent: VoiceFetch = async (url) => (url.endsWith('dead') ? new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([1])); } }), { status: 200 }) : fetchStub(url));
-    const assets = new VoiceAssets(userData, silent, undefined, undefined, 50);
+    const assets = new VoiceAssets(userData, silent, undefined, undefined, 50, [1]);
     const dead: VoiceFileSet = { ...set, id: 'dead', rootDir: path.join(userData, 'voice', 'dead'), files: [{ ...set.files[0], url: 'https://m.test/dead', bytes: 100 }] };
     const first = assets.installFileSet(dead, () => {}); const second = assets.installFileSet(set, () => {});
     await expect(first).rejects.toThrow(/nothing arrived/);

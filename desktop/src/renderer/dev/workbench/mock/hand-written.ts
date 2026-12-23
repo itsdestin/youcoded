@@ -115,7 +115,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'appearance.set', 'appearance.broadcast', 'appearance.onSync',
   // The slash-command list the "/" drawer shows (the real lists, so a native chat's missing Claude Code commands can be photographed).
   'commands.list',
-  'skills.listMarketplace', 'skills.list', 'skills.getFavorites', 'skills.setFavorite', 'skills.getFeatured',
+  'skills.listMarketplace', 'skills.list', 'skills.getFavorites', 'skills.setFavorite', 'skills.getFeatured', 'skills.updates', 'skills.getLists', 'skills.setList', 'skills.createOwn',
   'marketplace.getPackages', 'theme.marketplace',
   // Marketplace integrations (fixtures/marketplace/integrations.ts).
   'integrations.list', 'integrations.status', 'integrations.install', 'integrations.connect', 'integrations.uninstall',

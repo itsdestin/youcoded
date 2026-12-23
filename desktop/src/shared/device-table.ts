@@ -234,7 +234,7 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['network:check'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone-app cell has not been tried on a phone.' },
   { id: 'skills-install', name: 'Install or remove skills', group: 'Setup and settings',
-    channels: ['skills:install', 'skills:uninstall', 'skills:update'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: false,
+    channels: ['skills:install', 'skills:uninstall', 'skills:update', 'skills:updates', 'skills:get-lists', 'skills:set-list', 'skills:create-own'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: false,
     note: 'Today a paired browser CAN do this. Whether it should is open (review item R-5, question D-3); this row records what is true now.' },
   { id: 'marketplace-refresh', name: 'Refresh the skill store and read a skill\'s files', group: 'Setup and settings',
     channels: ['marketplace:read-component'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,

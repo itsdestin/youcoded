@@ -153,6 +153,27 @@ describe('desktop speech worker host wiring', () => {
   });
 });
 
+describe('a second window while the engine downloads', () => {
+  it('sees the same progress and the ready at the end, whether it pressed Download or only asked', async () => {
+    const h = harness({ installed: false, alive: [1, 2, 3] });
+    let report!: (p: { phase: 'downloading'; percent: number; receivedBytes: number; totalBytes: number } | { phase: 'ready' }) => void;
+    let finish!: () => void;
+    (h.service as any).deps.assets.install = (on: typeof report) => new Promise<void>((res) => { report = on; finish = res; });
+    const first = h.service.download(1);
+    const second = h.service.download(2);
+    h.service.status(3);
+    report({ phase: 'downloading', percent: 40, receivedBytes: 4, totalBytes: 10 });
+    report({ phase: 'ready' });
+    finish();
+    await Promise.all([first, second]);
+    for (const win of [1, 2, 3]) {
+      const states = h.events.filter((e) => e.to === win && e.event.type === 'readiness').map((e) => (e.event as any).readiness);
+      expect(states.map((r) => r.percent), `window ${win}`).toContain(40);
+      expect(states.at(-1).state, `window ${win}`).toBe('ready');
+    }
+  });
+});
+
 describe('voice-service: exactly one ending per start', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });

@@ -6,6 +6,7 @@ import type { HarnessSessionOpts } from './harness-session';
 import type { NativeTool } from './tools/types';
 import { syncBrowserTools } from './tools/browser';
 import { syncMediaTools } from './tools/media';
+import { syncPlanTool } from './tools/exit-plan';
 import { syncDocumentTool } from './tools/make-document';
 import { syncNotifyTool } from './tools/notify-user';
 import { syncLinkedAgentTool } from './tools/linked-agent';
@@ -115,6 +116,7 @@ export class SessionTools {
     // An assistant that may not write files may not make documents either.
     syncDocumentTool(this.byName, !!this.opts.toolServices?.documents && fullSession && this.byName.has('Write'));
     this.syncMcpTools();
+    syncPlanTool(this.byName, !this.opts.isSpecialistChild && !!this.opts.plan?.active());
     // Last, so nothing added above survives being switched off. A tool that is not here cannot be called either.
     for (const name of this.opts.blockedTools ?? []) this.byName.delete(name);
     // Small models get shorter wording.
