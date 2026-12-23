@@ -147,7 +147,7 @@ export default function MarketplaceFilterBar({ value, onChange, pagesTab }: Prop
       </div>
       {/* WHY one group: with four dropdowns the row no longer fits most windows, and a lone "Recommended" plus the
           search box fell onto a second line. They now move down together. */}
-      <div className="flex flex-1 items-center gap-2">
+      <div className="flex grow flex-wrap items-center gap-2 min-w-0">
         {selects.map((sel) => (
           <div key={sel.label} className="w-36 shrink-0"><Select size="sm" aria-label={sel.label} options={sel.options} value={sel.value} onChange={sel.set} /></div>
         ))}
