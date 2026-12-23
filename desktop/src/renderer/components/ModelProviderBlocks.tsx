@@ -17,6 +17,8 @@ import { getCapabilities } from '../platform';
 import { startSignIn, cancelSignIn, markSignedIn, resetSignIn, forgetSignInTrouble, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
 import { recheckExpiredSignIns } from '../hooks/useExpiredSignIns';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
+import { useUsageAccounts } from './usage/usage-live';
+import { ChatGptExtras, UsageLine } from './usage/ChatGptExtras';
 
 // The provider cards of Settings → Assistant settings; assistant-settings/ gives each its own page.
 
@@ -123,6 +125,8 @@ type ProviderNotice = { tone: 'warning' | 'danger'; text: React.ReactNode; detai
 
 // ── 1. Claude Code ───────────────────────────────────────────────────────────
 
+const INSTALL_FAILED = "Claude Code couldn't be installed.";
+
 export function ClaudeCodeBlock({
   onOpenClaudePreferences,
   onCloseParent,
@@ -146,16 +150,19 @@ export function ClaudeCodeBlock({
   const expired = status?.state === 'signed-in' && status.expired === true;
   // Claude Code installs only when chosen, so a missing install is fixed here.
   const [installing, setInstalling] = useState(false);
-  // The installer's own words on failure (docs/error-message-standards.md).
-  const [installError, setInstallError] = useState<string | null>(null);
+  // The installer's own words (a shell command and its output) go under Details, never the headline.
+  const [installError, setInstallError] = useState<{ message: string; details?: string } | null>(null);
   const installClaudeCode = async () => {
     setInstalling(true);
     setInstallError(null);
     try {
       const result = await window.claude?.claudeCode?.install?.();
-      if (result && result.success === false) setInstallError(result.error ?? 'Claude Code could not be installed.');
+      if (result && result.success === false) {
+        // Offline is already a plain sentence of its own.
+        setInstallError(result.offline && result.error ? { message: result.error } : { message: INSTALL_FAILED, details: result.error });
+      }
     } catch (e) {
-      setInstallError(e instanceof Error ? e.message : 'Claude Code could not be installed.');
+      setInstallError({ message: INSTALL_FAILED, details: plainMessage(e) });
     } finally { setInstalling(false); refresh(); }
   };
 
@@ -182,9 +189,7 @@ export function ClaudeCodeBlock({
     line = installing ? 'Installing Claude Code…' : 'Claude Code is not installed';
     detail = installing
       ? { text: 'Then you can sign in with your Claude plan.' }
-      : installError
-        ? { text: installError, tone: 'bad' }
-        : { text: 'Install it to use Claude models.' };
+      : installError ? null : { text: 'Install it to use Claude models.' };
   } else if (status?.state === 'not-possible') {
     // iPhone cannot run Claude Code: nothing to install or sign in to.
     line = 'Runs on a computer';
@@ -249,7 +254,7 @@ export function ClaudeCodeBlock({
             {status?.state === 'signed-out' && canSignIn && signInPhase === 'idle' && (
               <Button size="sm" onClick={() => void startSignIn('claude')}>Sign in</Button>
             )}
-            {status?.state === 'not-installed' && (
+            {status?.state === 'not-installed' && !installError && (
               <Button variant="secondary" size="sm" onClick={installClaudeCode} disabled={installing}>
                 {installing ? 'Installing…' : 'Install Claude Code'}
               </Button>
@@ -257,6 +262,9 @@ export function ClaudeCodeBlock({
           </>
         }
       >
+        {status?.state === 'not-installed' && installError && (
+          <ErrorState variant="inline" message={installError.message} details={installError.details} onRetry={() => void installClaudeCode()} />
+        )}
         {/* API-key logins have no windows. */}
         {status?.state === 'signed-in' && !status.apiKey && <PlanWindows usage={claudeUsage} />}
       </ProviderRow>
@@ -302,6 +310,7 @@ export function ChatGptBlock() {
   const signIn = useSignInPhase('chatgpt');
   const signInPhase = signIn.phase;
   useEffect(() => { resetSignIn('chatgpt'); }, []); // a new expiry must not hide behind an old outcome
+  const extras = useUsageAccounts()?.chatgpt; // a model's own limit and extra credits (computer only)
   const [status, setStatus] = useState<ChatGptAccountStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -478,7 +487,12 @@ export function ChatGptBlock() {
         action={action}
       >
         {/* No bars on the official route; an empty component would leave a blank strip. */}
-        {status?.state === 'signed-in' && !official && <PlanWindows usage={status.usage} />}
+        {status?.state === 'signed-in' && !official && (
+          <div className="space-y-2">
+            <PlanWindows usage={status.usage} />
+            <ChatGptExtras extras={extras} />
+          </div>
+        )}
       </ProviderRow>
     </>
   );
@@ -625,6 +639,8 @@ export function OpenRouterBlock() {
     await refresh();
   };
 
+  // Only OpenRouter's own answer for the saved key is ever shown (main/usage-service.ts).
+  const balance = useUsageAccounts()?.openrouter;
   const connected = openrouter?.hasKey === true;
   const words = openRouterKeyWords(openrouter?.health);
   const unread = loadFailed && openrouter === undefined;
@@ -728,7 +744,10 @@ export function OpenRouterBlock() {
             </Button>
           )}
         >
-          {unread && <ErrorState variant="inline" message="Couldn't load your OpenRouter connection." onRetry={() => void refresh()} />}
+          {unread ? <ErrorState variant="inline" message="Couldn't load your OpenRouter connection." onRetry={() => void refresh()} />
+            : connected && !waiting && !words.broken && balance
+              ? <UsageLine label={balance.limitedBy === 'key' ? "Left on this key's limit" : 'Credit left'} value={`$${balance.balanceUsd.toFixed(2)}`} />
+              : null}
         </ProviderRow>
       </div>
 

@@ -94,6 +94,9 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'share-usage', name: 'Share anonymous usage numbers', group: 'Accounts and sign-in',
     channels: ['analytics:'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'A browser cannot read or change it. The phone-app cell has not been tried on a phone.' },
+  { id: 'usage-view', name: 'See what you used, by day, account and model', group: 'Accounts and sign-in',
+    channels: ['usage:'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
+    note: 'Computer only by the owner\'s decision (card 231). A phone or browser keeps the website links on its usage chips.' },
 
   // ── Chat, files and projects ──────────────────────────────────────────────────────────────────────────────────────
   { id: 'built-in-assistant', name: 'The built-in assistant (its own models and keys)', group: 'Chat, files and projects',
@@ -115,6 +118,9 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'git-review', name: 'See and commit a file\'s Git changes', group: 'Chat, files and projects',
     channels: ['git:'], apis: ['git'], capability: 'git', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: '' },
+  { id: 'chat-import', name: 'Bring your ChatGPT or Claude chats in', group: 'Chat, files and projects',
+    channels: ['chat-import:'], apis: ['chatImport'], capability: 'openInOs', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: true,
+    note: 'The export is picked and read on the computer. A phone sees the choice with "This is done in YouCoded on your computer."' },
   { id: 'plain-terminal', name: 'Start a plain terminal from the new-chat form', group: 'Chat, files and projects',
     channels: ['session:terminal-programs'], apis: [], capability: 'nativeWindows', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: '' },
@@ -136,6 +142,12 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'pages-folder', name: 'Choose the folder a page may use', group: 'Chat, files and projects',
     channels: ['pages:choose-folder', 'pages:set-folder'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'Uses the computer\'s own folder chooser, and the folder is on the computer. The phone-app cell is a guess: not tried on a phone.' },
+
+  // ── Your own assistants ────────────────────────────────────────────────────────────────────────────────────────────
+  { id: 'own-assistants', name: 'Make, change and delete your own assistants', group: 'Setup and settings',
+    channels: ['assistants:save', 'assistants:remove'], apis: [], capability: 'projectWrites',
+    doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    note: 'The files live on the computer or phone that made them; a paired phone or browser lists and picks them only. Not tried on a phone.' },
 
   // ── Voice ─────────────────────────────────────────────────────────────────────────────────────────────────────────
   { id: 'edit-specialists', name: 'Create, change or delete your own specialists (helpers)', group: 'Setup and settings',
@@ -228,7 +240,7 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['network:check'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
     note: 'The phone-app cell has not been tried on a phone.' },
   { id: 'skills-install', name: 'Install or remove skills', group: 'Setup and settings',
-    channels: ['skills:install', 'skills:uninstall', 'skills:update'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: false,
+    channels: ['skills:install', 'skills:uninstall', 'skills:update', 'skills:updates', 'skills:get-lists', 'skills:set-list', 'skills:create-own'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'works' }, whenNotWorking: 'greyed', verified: false,
     note: 'Today a paired browser CAN do this. Whether it should is open (review item R-5, question D-3); this row records what is true now.' },
   { id: 'marketplace-refresh', name: 'Refresh the skill store and read a skill\'s files', group: 'Setup and settings',
     channels: ['marketplace:read-component'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,

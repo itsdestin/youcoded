@@ -393,6 +393,8 @@ export type PageConnectionStatus = PageConnection & {
   folder?: string;
   /** `files` at `remember` level: the files remembered so far, by display name. */
   remembered?: Array<{ id: string; name: string }>;
+  /** `program`, not yet allowed: why this computer cannot run it (nothing installed that starts it). */
+  cannotRun?: string;
 };
 
 /** Freshness of a connected page, shown in the band. `at` is null before the first successful update. */
@@ -542,7 +544,9 @@ export type PageSaveResult =
 
 export interface PagesBridge {
   list: () => Promise<PageSummary[]>;
-  get: (id: string) => Promise<{ ok: true; page: PageDocument } | { ok: false; failure: PageLoadFailure }>;
+  /** `dataOnly` answers with `page.data` alone, so an open page is not sent again to ask whether its data moved. An
+   *  older computer ignores it and answers in full, so only `page.data` may be read from such an answer. */
+  get: (id: string, opts?: { dataOnly?: boolean }) => Promise<{ ok: true; page: PageDocument } | { ok: false; failure: PageLoadFailure }>;
   setPinned: (id: string, pinned: boolean) => Promise<PageSummary[]>;
   /** Writes the page's own data beside it (`data.json`, later save wins).
    *  Refused over MAX_PAGE_DATA_BYTES or for an unknown page; `final` means retrying cannot help. */
@@ -635,7 +639,7 @@ export interface PageAssistantChat {
   conversationId?: string;
   sessionId?: string;
   live: boolean;
-  provider: 'claude' | 'native';
+  provider: 'claude' | 'native' | 'antigravity';
   cwd: string;
   startedAt: number;
   usedAt: number;

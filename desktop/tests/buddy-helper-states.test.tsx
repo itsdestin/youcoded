@@ -204,6 +204,23 @@ describe('row 4 — a helper is needed and can work here', () => {
   });
 });
 
+describe('adding the helper again after removing it', () => {
+  it('offers Add helper again, not a greyed Adding…', async () => {
+    const calls = fakeClaude(NEEDS_HELPER);
+    await openPopup();
+
+    fireEvent.click(toggleSwitch()!);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add helper' }));
+    await waitFor(() => expect(removeButton()).toBeInTheDocument());
+    fireEvent.click(removeButton()!);
+    await waitFor(() => expect(removeButton()).not.toBeInTheDocument());
+    fireEvent.click(toggleSwitch()!);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add helper' }));
+    await waitFor(() => expect(calls.install).toBe(2));
+  });
+});
+
 describe('the status is still unknown', () => {
   it('leaves the switch alone rather than inventing a state', async () => {
     // A lookup that has not answered yet must not be read as "unsupported": the
@@ -277,5 +294,20 @@ describe('the two gates that would otherwise survive deletion', () => {
     await waitFor(() => expect(calls.remove).toBe(1));
     await waitFor(() => expect(calls.hide).toBe(1));
     expect(localStorage.getItem('youcoded-buddy-enabled')).toBe('0');
+  });
+});
+
+describe('adding the helper again after removing it', () => {
+  it('offers Add helper again, not a greyed-out "Adding…"', async () => {
+    const calls = fakeClaude(NEEDS_HELPER);
+    await openPopup();
+    fireEvent.click(toggleSwitch()!);
+    fireEvent.click(screen.getByRole('button', { name: 'Add helper' }));
+    await waitFor(() => expect(calls.show).toBe(1));
+    fireEvent.click(await screen.findByRole('button', { name: /remove kde helper/i }));
+    await waitFor(() => expect(calls.remove).toBe(1));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /remove kde helper/i })).toBeNull());
+    fireEvent.click(toggleSwitch()!);
+    expect(screen.getByRole('button', { name: 'Add helper' })).toBeEnabled();
   });
 });

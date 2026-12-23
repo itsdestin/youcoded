@@ -1,4 +1,5 @@
 import { APP_VERSION } from '../../../app-version';
+import { createContentMatcher } from '../../../../main/chatsearch-index/search-core';
 import { rankFiles } from '../../../../shared/file-mention';
 import { FULL_READ_MAX_BYTES } from '../../../../shared/artifacts/editable-path-policy';
 import { REMOTE_TEXT_PREVIEW_MAX_BYTES, REMOTE_BINARY_PREVIEW_MAX_BYTES } from '../../../../shared/remote-file-limits';
@@ -180,7 +181,23 @@ export function createFileMocks(ctx: MockContext) {
     ['ask about the demand curve on Thursday',
      'Added to your note for this conversation, so it shows under All Sessions.'],
   ];
+  // `?contentSearch=building` keeps saying older chats are still being read. Matches come from the same lines the
+  // fake previews show, so opening a result lands on them.
   const chatsearch = {
+    search: async (query: string) => {
+      const building = new URLSearchParams(window.location.search).get('contentSearch') === 'building';
+      const matcher = createContentMatcher(query);
+      const turns = studentSwitch ? STUDENT_TURNS : CHAT_TURNS;
+      const past = store.getState().past;
+      if (matcher) {
+        turns.forEach(([ask], i) => {
+          // A spread of rows, not the first ones, so results from inside chats visibly sit below name matches.
+          const row = past[(i * 2 + 1) % past.length];
+          if (row) matcher.add('claude', { conversationId: row.sessionId, turn: i + 1, ts: new Date(row.lastModified).toISOString(), text: ask });
+        });
+      }
+      return { ok: true as const, hits: matcher?.results() ?? [], building };
+    },
     resolve: async (shortIds: string[]) => ({ ok: true as const, results: shortIds.map(resolveFixture) }),
     read: async (req: { provider: string; id: string; before?: number }) => {
       if (req.id === CS_ERR_READ) return { ok: false as const, error: "EACCES: permission denied, open '/home/destin/YouCoded/Personal/Conversations/claude/transcripts/youcoded/ee0011aa.jsonl'" };
@@ -567,5 +584,18 @@ export function createFileMocks(ctx: MockContext) {
       return { ok: true as const, text: text.slice(0, cap), truncated: text.length > cap };
     },
   };
-  return { chatsearch, artifacts, project, folders, fs, git };
+  // `?chatImport=wrong|found|importing`: the states of "Import chats from ChatGPT or Claude".
+  const importSwitch = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('chatImport') : null;
+  const importCounts = { source: 'chatgpt' as const, found: 420, already: 8, unreadable: 3, empty: 0 };
+  const chatImport = {
+    pick: async () => '/home/you/Downloads/chatgpt-export.zip',
+    run: (_path: string, dryRun: boolean) => {
+      if (importSwitch === 'wrong') return Promise.resolve({ ok: false as const, error: 'not-export' as const });
+      if (!dryRun && importSwitch === 'importing') return new Promise<never>(() => {});
+      return Promise.resolve({ ok: true as const, cancelled: false as const, counts: importCounts, imported: dryRun ? 0 : 412, folder: '/home/you/YouCoded/Imported chats' });
+    },
+    progress: async () => ({ percent: 41, chats: 170 }),
+    cancel: async () => {},
+  };
+  return { chatsearch, artifacts, project, folders, fs, git, chatImport };
 }

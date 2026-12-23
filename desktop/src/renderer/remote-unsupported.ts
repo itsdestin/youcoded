@@ -29,6 +29,7 @@ const FEATURE_NAMES: Array<[string, string]> = [
   ['syncspaces:', 'Syncing across your devices'],
   ['transcript:', 'Older messages'],
   ['office:', 'Office'],
+  ['account:', 'Changing your account'],
 ];
 
 // Plural names take "work" instead of "works".
@@ -39,7 +40,8 @@ const PLURAL_NAMES = new Set([
 export function remoteFeatureIsPlural(name: string): boolean { return PLURAL_NAMES.has(name); }
 
 // Features whose own screen already says the refusal: no toast.
-const SAID_IN_PLACE = ['office:'];
+// skills:updates is a background count: an older computer simply shows none.
+const SAID_IN_PLACE = ['office:', 'skills:updates', 'skills:get-lists', 'chatsearch:search'];
 
 export function saidInPlace(channel: string): boolean {
   return SAID_IN_PLACE.some((prefix) => channel.startsWith(prefix));

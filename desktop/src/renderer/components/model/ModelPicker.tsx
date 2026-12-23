@@ -26,6 +26,7 @@ import {
   isRecommendedOpenRouterModel,
 } from '../../../shared/recommended-models';
 import { matchesQuery } from '../../../shared/text-match';
+import { isLocalEndpoint } from '../../../shared/provider-types';
 // WHY: search can match 300+ rows, so the list draws through the shared reveal window.
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useScrollFade } from '../../hooks/useScrollFade';
@@ -222,6 +223,7 @@ export default function ModelPicker({
   runsOn = 'this-screen',
   onManageModels,
   prefill,
+  onPrefillMissed,
   defaultOpen = false,
   layout = 'floating',
   pinSelectedToTop = false,
@@ -261,6 +263,8 @@ export default function ModelPicker({
    * No match leaves it unfilled: never an error or a substitute.
    */
   prefill?: PortableModelRef;
+  /** The list loaded and holds no match for `prefill`. */
+  onPrefillMissed?: () => void;
   /** Start expanded, for a host where the picker IS the surface. */
   defaultOpen?: boolean;
   /**
@@ -442,6 +446,8 @@ export default function ModelPicker({
             { runtime: 'native', providerId: match.providerId, modelId: match.id },
             { provider: prov?.label ?? match.providerId, model: match.label ?? match.id },
           );
+        } else {
+          onPrefillMissed?.();
         }
       }
     }).catch((e: unknown) => {
@@ -567,10 +573,13 @@ export default function ModelPicker({
   // Not the terminal: it must not hide "You have not set up any model providers".
   const anyPickable = useMemo(() => entries.some((e) => !e.unavailable && e.choice.runtime !== 'shell'), [entries]);
   /** A provider is ready but returned no models (offline setup). */
-  const keySavedNoModels = useMemo(
-    () => includeNative && providers.some((p) => p.ready && p.type !== 'local-engine' && !catalog.some((c) => c.providerId === p.id)),
+  const emptyProviders = useMemo(
+    () => (includeNative ? providers.filter((p) => p.ready && p.type !== 'local-engine' && !catalog.some((c) => c.providerId === p.id)) : []),
     [providers, catalog, includeNative],
   );
+  const keySavedNoModels = emptyProviders.length > 0;
+  /** Set when every one of them is a model app on this computer: being online has nothing to do with it. */
+  const emptyLocalApp = emptyProviders.every((p) => p.type === 'openai-compatible' && isLocalEndpoint(p.baseUrl)) ? emptyProviders[0] : undefined;
 
   // Only the computer's own connection check may blame the connection.
   const [offline, setOffline] = useState(false);
@@ -885,7 +894,11 @@ export default function ModelPicker({
                   {/* A ready provider with no models: the key is saved, the list did not arrive. */}
                   {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && keySavedNoModels && (
                     <div className="px-4 py-4 text-center space-y-2.5">
-                      <p className="text-xs text-fg-muted leading-relaxed">Your provider is saved, but its list of models could not be loaded.{offline ? ' Models load when you are back online.' : ''}</p>
+                      <p className="text-xs text-fg-muted leading-relaxed">
+                        {emptyLocalApp
+                          ? `No models from ${emptyLocalApp.label}. Check that it is running and has a model downloaded.`
+                          : `Your provider is saved, but its list of models could not be loaded.${offline ? ' Models load when you are back online.' : ''}`}
+                      </p>
                       <Button variant="secondary" size="sm" disabled={refreshState.kind === 'running'}
                         onClick={() => { if (canRefresh) void refreshModelList(); else setReload((n) => n + 1); }}>Try again</Button>
                     </div>

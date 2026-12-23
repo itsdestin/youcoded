@@ -685,6 +685,7 @@ describe.skipIf(!hasGit())('git-service: binary and oversized changes', () => {
     root = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-git-bin-')));
     invalidateRepoRootCache();
     sh(root, ['init', '-b', 'main']);
+    sh(root, ['config', 'core.autocrlf', 'false']); // Windows runners would write restored files back with CRLF
     await fs.promises.writeFile(path.join(root, 'big.csv'), 'a\n');
     sh(root, ['add', '.']);
     sh(root, ['commit', '-m', 'initial']);

@@ -1,5 +1,6 @@
 import fs from 'fs';
-import { access, realpath, stat } from 'fs/promises';
+import { access } from 'fs/promises';
+import { findAdminProgram, PKEXEC } from './admin-program';
 import path from 'path';
 import bcrypt from 'bcryptjs';
 import { execFile, spawn } from 'child_process';
@@ -58,32 +59,15 @@ function runSignIn(cmd: string, args: string[], waitMs: number): Promise<{ url: 
   });
 }
 
-// What may be run as administrator is looked for only here, never on PATH: the app puts the person's own writable
-// folders (~/.local/bin and others) ahead of /usr/bin, and anything there could pose as Tailscale.
+// Where an administrator's Tailscale lives: see admin-program.ts for why PATH is never searched.
 const ADMIN_TAILSCALE_PATHS = ['/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale', '/snap/bin/tailscale'];
-const PKEXEC = '/usr/bin/pkexec';
-
-/** True when only the administrator can change `file`: it and every folder above it. */
-async function onlyAdminCanChange(file: string): Promise<boolean> {
-  for (let p = file; ; p = path.posix.dirname(p)) {
-    const st = await stat(p);
-    if (st.uid !== 0 || (st.mode & 0o022) !== 0) return false;
-    if (path.posix.dirname(p) === p) return true;
-  }
-}
 
 /** pkexec's arguments for `tailscale up`, or null when no installed copy is safe to run that way. */
 async function adminTailscaleUp(): Promise<string[] | null> {
-  for (const found of ADMIN_TAILSCALE_PATHS) {
-    try {
-      const target = await realpath(found);
-      // The folder it was found in (who can repoint it) and the file it leads to, which is what runs.
-      if (!(await onlyAdminCanChange(path.posix.dirname(found))) || !(await onlyAdminCanChange(target))) continue;
-      // A snap's command is a link to snap itself, which has to be told which program.
-      return path.posix.basename(target) === 'snap' ? [target, 'run', 'tailscale', 'up'] : [target, 'up'];
-    } catch { /* benign: not installed there */ }
-  }
-  return null;
+  const target = await findAdminProgram(ADMIN_TAILSCALE_PATHS);
+  if (!target) return null;
+  // A snap's command is a link to snap itself, which has to be told which program.
+  return path.posix.basename(target) === 'snap' ? [target, 'run', 'tailscale', 'up'] : [target, 'up'];
 }
 
 /** Tailscale's own BackendState values, mapped to the three states a user can act on. */
@@ -100,6 +84,7 @@ interface ConfigData {
   port: number;
   passwordHash: string | null;
   keepAwakeHours: number; // 0 = off
+  keepAwakeUntil?: number; // when the chosen hours end (epoch ms)
   everPaired: boolean;
   weakPassword?: boolean;
 }
@@ -109,6 +94,7 @@ export class RemoteConfig {
   port: number;
   passwordHash: string | null;
   keepAwakeHours: number;
+  keepAwakeUntil = 0;
   everPaired: boolean;
   // Drives a "short password" note in Settings; never forces a change. Persisted because
   // the hash does not reveal the length.
@@ -134,6 +120,7 @@ export class RemoteConfig {
         this.port = data.port ?? defaults.port;
         this.passwordHash = data.passwordHash ?? defaults.passwordHash;
         this.keepAwakeHours = data.keepAwakeHours ?? defaults.keepAwakeHours;
+        this.keepAwakeUntil = data.keepAwakeUntil ?? 0;
         this.everPaired = data.everPaired ?? defaults.everPaired;
         this.weakPassword = data.weakPassword === true;
         return;
@@ -183,6 +170,7 @@ export class RemoteConfig {
       port: this.port,
       passwordHash: this.passwordHash,
       keepAwakeHours: this.keepAwakeHours,
+      keepAwakeUntil: this.keepAwakeUntil,
       everPaired: this.everPaired,
       weakPassword: this.weakPassword,
     }, null, 2), { mode: 0o600 });

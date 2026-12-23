@@ -4,23 +4,23 @@
 // stop, never "read-only"/"safe" for an outside service; the whole internet gets its own blunt
 // line; Remove "stops future use", never "revokes".
 import React, { useState } from 'react';
-import type { PageConnection, PageConnectionStatus, PageKeyPart, PageSummary, PagesBridge } from '../../../shared/pages-types';
+import type { PageConnection, PageConnectionStatus, PageKeyPart, PageSummary } from '../../../shared/pages-types';
 import { PLAID_SERVICE, plaidAddress } from '../../../shared/pages-types';
-import { getCapabilities, isRemoteMode } from '../../platform';
+import { getCapabilities, isAndroid, isRemoteMode } from '../../platform';
 import { isWorkbenchMode } from '../../workbench-mode';
+import { foreignPageNeedsWall, OPENS_ON_COMPUTER_MESSAGE } from '../wall/use-wall-frame';
 import { Button, CARD_LEVEL_2, Callout, ConsentRow, ErrorState, FieldError, SectionLabel, TextInput, Tooltip } from '../ui';
 import { PageGlyph } from './page-icons';
 import { cleanDeviceAddress, deviceAddressProblem } from '../../../shared/page-device-address';
 import { publishPages } from './use-pages';
+import { pagesBridge as bridge } from './pages-bridge';
 
-function bridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
-
-/** A new key is typed on the computer only. `?pagesPhone=1` shows the remote state. */
-function keysEnteredHere(): boolean {
+/** Keys, programs and folders are set up on the computer only. WHY Android too: the app's own page on the phone reaches
+ *  its backend the way a paired phone does, so main refuses a key or a program from it; the card must not offer them.
+ *  `?pagesPhone=1` shows the phone state. */
+function setUpHere(): boolean {
   if (isWorkbenchMode() && new URLSearchParams(location.search).get('pagesPhone') === '1') return false;
-  return !isRemoteMode();
+  return !isRemoteMode() && !isAndroid();
 }
 
 /** `what` is the main clause ("This page can…"); `limit` says both facts. */
@@ -128,7 +128,7 @@ function allFilesMeans(c: Extract<PageConnection, { kind: 'files' }>): string[] 
 /** The plain words for what a service recipe allows, each once, in the order the
  *  recipe lists them (several method + path pairs may share one sentence). Empty
  *  for a line with no recipe list. */
-function doesOf(c: PageConnection): string[] {
+export function doesOf(c: PageConnection): string[] {
   const rules = c.kind === 'key' || c.kind === 'public' ? c.allow ?? [] : [];
   return [...new Set(rules.map((r) => r.does))];
 }
@@ -475,7 +475,7 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
   const [busy, setBusy] = useState(false);
   // Allowing can fail with no keychain (no approval recorded), so say so.
   const [failure, setFailure] = useState<string | null>(null);
-  const here = keysEnteredHere();
+  const here = setUpHere();
   // Each device line's address as typed, starting from the page's suggestion.
   const [addresses, setAddresses] = useState<Record<string, string>>(() =>
     Object.fromEntries(asking.filter((c) => c.kind === 'device').map((c) => [c.id, (c as { address: string }).address])));
@@ -513,6 +513,14 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
   const missingKey = toType.some((c) => !(keys[c.id] ?? '').trim());
   const waitingPrograms = asking.filter((c) => c.kind === 'program');
   const needsTick = !!page.foreign && waitingPrograms.length > 0;
+  // What this screen cannot finish, said where Allow would be. A folder already chosen is approved, so it is not asked here.
+  const elsewhere = here ? null
+    // Someone else's page is never drawn in the Android app (no wall), so a yes here would lead nowhere.
+    : isAndroid() && foreignPageNeedsWall(page.foreign) ? OPENS_ON_COMPUTER_MESSAGE
+    : waitingPrograms.length > 0 ? 'A program can only be allowed on your computer. Open this page there.'
+    : toType.length > 0 ? "Adding a key isn't supported on the phone yet. Open this page on your computer to set it up."
+    : folderLines.length > 0 ? "Choosing a folder isn't supported on the phone yet. Open this page on your computer to set it up."
+    : null;
 
   const allow = async () => {
     const b = bridge();
@@ -634,6 +642,7 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
                 {PROGRAM_MEANS.map((t) => <li key={t}>{t}</li>)}
               </ul>
             )}
+            {c.kind === 'program' && c.cannotRun && <Callout tone="warning" compact>{c.cannotRun}</Callout>}
             {c.kind === 'device' && (
               <DeviceAddressField c={c} value={addresses[c.id] ?? ''} onChange={(v) => setAddresses((m) => ({ ...m, [c.id]: v }))} />
             )}
@@ -683,7 +692,8 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
       <Callout tone="warning" title="Not reviewed">
         <div className="flex flex-col gap-3">
           <div>Nobody has reviewed this program. It can do anything you can do on this computer.</div>
-          <ConsentRow checked={understood} onChange={setUnderstood}>I understand, and I trust where this page came from.</ConsentRow>
+          {/* No tick where Allow cannot be pressed: ticking it would do nothing. */}
+          {!elsewhere && <ConsentRow checked={understood} onChange={setUnderstood}>I understand, and I trust where this page came from.</ConsentRow>}
         </div>
       </Callout>
     )}
@@ -698,13 +708,13 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
             <span className="text-2xs opacity-80">Pages can't use files on the phone yet. Open this page in YouCoded on your computer.</span>
           </span>
         </Button>
-      ) : toType.length > 0 && !here ? (
+      ) : elsewhere ? (
         // The reason sits INSIDE the greyed button (review round 2, D-6), so
         // the one control where Allow would be carries its own explanation.
         <Button variant="primary" disabled className="w-full h-auto" data-finish-on-computer>
           <span className="flex flex-col items-center gap-0.5 py-1 whitespace-normal text-center">
             <span>Finish on your computer</span>
-            <span className="text-2xs opacity-80">Adding a key isn't supported on the phone yet. Open this page on your computer to set it up.</span>
+            <span className="text-2xs opacity-80">{elsewhere}</span>
           </span>
         </Button>
       ) : toType.length > 0 ? (
