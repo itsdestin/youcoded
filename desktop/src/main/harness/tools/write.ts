@@ -138,6 +138,6 @@ async function writeLocked(args: z.infer<typeof WRITE_INPUT>, ctx: ToolContext):
       // Tell the model this Write satisfied the read gate; it cannot learn that otherwise.
       text: `${exists ? 'Overwrote' : 'Created'} ${args.file_path} (${args.content.length} chars). `
         + 'This counts as having Read it — you can Edit it now without reading it first.',
-      structuredPatch: await diffHunks(lf(old), lf(args.content), args.file_path),
+      structuredPatch: await diffHunks(lf(old), lf(args.content), args.file_path, undefined, ctx.signal),
     };
 }
