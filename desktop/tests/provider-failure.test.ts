@@ -35,6 +35,7 @@ describe('classifyFailure sorts provider errors by their documented shape', () =
     ['OpenRouter out of credits (402)', api(402, { error: { code: 402, message: 'This request requires more credits' } }), 'out-of-credits'],
     ['Anthropic bad key (401)', anthropic(401, 'authentication_error', 'invalid x-api-key'), 'key-rejected'],
     ['OpenAI bad key', api(401, { error: { code: 'invalid_api_key', message: 'Incorrect API key provided' } }), 'key-rejected'],
+    ['Anthropic key with no credit (400)', anthropic(400, 'invalid_request_error', 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.'), 'out-of-credits'],
     ['Anthropic permission (403)', anthropic(403, 'permission_error', 'Your API key does not have permission'), 'no-access'],
     ['model not found (404)', anthropic(404, 'not_found_error', 'model: claude-x'), 'model-unavailable'],
   ])('%s → account (never retried)', (_name, err, code) => {

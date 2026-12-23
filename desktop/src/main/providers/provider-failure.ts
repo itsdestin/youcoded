@@ -179,6 +179,8 @@ export function classifyFailure(error: unknown, providerType?: string): Provider
   if (/^You have reached your specified (workspace )?API usage limits/.test(message)) return { kind: 'account', code: 'spend-limit' };
   if (codeField === 'insufficient_quota' || type === 'insufficient_quota') return { kind: 'account', code: 'quota-exhausted' };
   if (status === 402 || type === 'billing_error') return { kind: 'account', code: 'out-of-credits' };
+  // Anthropic answers an unfunded key with a plain 400 invalid_request_error: only its sentence tells it apart.
+  if (status === 400 && message.startsWith('Your credit balance is too low')) return { kind: 'account', code: 'out-of-credits' };
   // The raw body: the AI SDK's parsed `data` drops Google's details.
   if (status === 400 && typeof e.responseBody === 'string' && e.responseBody.includes('API_KEY_INVALID')) {
     try { if (isGoogleBadKey(JSON.parse(e.responseBody))) return { kind: 'account', code: 'key-rejected' }; } catch { /* benign: not JSON, so not Google's shape */ }
