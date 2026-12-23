@@ -348,7 +348,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
   // The buddy's small window draws steps, files and skills smaller or not at all. null = full cards.
   const toolMode = useCompactSurface()?.tools ?? null;
   // Keyed on `segments`, not `turn`: the reducer mints a new turn for every delta or stamp, so keying on `turn`
-  // would re-split constantly. Pinned by tests/assistant-turn-split-depends-on-segments.test.tsx.
+  // would re-split constantly.
   const segments = turn.segments;
   const bubbles = React.useMemo(() => splitIntoBubbles({ segments }), [segments]);
   const turnSkills = React.useMemo(

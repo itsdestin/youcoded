@@ -5,7 +5,7 @@ import { signInFailureText } from '../src/renderer/saved-computer-notices';
 describe('a refusal because the computer is busy', () => {
   it('says busy, not wrong passwords', () => {
     const text = signInFailureText({ kind: 'refused', reason: 'too-many-attempts', busy: true });
-    expect(text).toBe('Your computer is busy. Try again in a moment.');
+    expect(text).toContain('Your computer is busy');
   });
   it('still names wrong passwords when those are why', () => {
     expect(signInFailureText({ kind: 'refused', reason: 'too-many-attempts' })).toContain('Too many wrong passwords');

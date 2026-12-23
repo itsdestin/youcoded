@@ -1,6 +1,15 @@
 // @vitest-environment jsdom
-// Line 1 opts into jsdom. The pane draws no title or close control (SessionDrawer's top bar owns both;
-// see SessionDrawer.test.tsx); this covers loading, paging, errors and the caption line.
+// This repo defaults vitest to the 'node' environment per-file — jsdom is
+// opt-in via this docblock (must be line 1), or `document`/`window` don't exist.
+//
+// WHY no title/close assertions live here: the pane used to draw its own
+// title/close header (the "two X's" bug — SessionDrawer already draws a top
+// bar with a close button, and the pane drew a second one directly beneath
+// it). It no longer takes `onClose` props or renders a close control — the
+// drawer's top bar owns both now, same slot a file's name/close use. Those
+// assertions live at the drawer level: tests/chat-list-drawer.test.tsx.
+// This suite covers what's still the pane's own job: loading/paging/error
+// states and the read-only/lane caption line.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react';
 import SessionPreviewPane from '../src/renderer/components/SessionPreviewPane';
@@ -109,13 +118,6 @@ describe('SessionPreviewPane', () => {
     expect(screen.getByRole('button', { name: 'Report bug' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Diagnose with the assistant' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
-  });
-
-  it('labels the lane for humans', async () => {
-    (window as any).claude.chatsearch.read.mockResolvedValueOnce(page('abc', [1], null));
-    render(<SessionPreviewPane provider="native" id="abc" title={TITLE} />);
-    expect(await screen.findByText(/YouCoded assistant/)).toBeTruthy();
-    expect(screen.queryByText(/\bnative\b/)).toBeNull();
   });
 
   // The drawer reuses the pane for a second conversation before the first

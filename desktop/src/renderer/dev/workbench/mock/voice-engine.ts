@@ -5,7 +5,7 @@ import { type VoiceEvent, type VoiceReadiness, splitAtLastSentenceEnd } from '..
 const VOICE_SCRIPT = "Can you look at the budget spreadsheet I sent yesterday? Row 14 is wrong: it says $2,300 but Sarah's invoice was $2,030. Fix it and draft a short reply to her.".split(' ');
 
 /** A self-contained fake; exported so the compare view can give each composer its own instance. */
-export function createVoiceMock(initial: string | null, opts: { loopReset?: boolean } = {}): NonNullable<Window['claude']['voice']> {
+export function createVoiceMock(initial: string | null, opts: { loopReset?: boolean; holdAt?: number } = {}): NonNullable<Window['claude']['voice']> {
   const engine = 'Parakeet';
   let readiness: VoiceReadiness =
     initial === 'needs-download' ? { state: 'needs-download', engine, sizeMb: 639 }
@@ -65,6 +65,7 @@ export function createVoiceMock(initial: string | null, opts: { loopReset?: bool
         // The composer's watchdog arms when these stop, as with the real host.
         emit({ type: 'heartbeat' });
         // The silence stop: two quiet seconds after the script.
+        if (opts.holdAt && words >= opts.holdAt) return;   // held for a picture: still listening, no more words
         if (words < VOICE_SCRIPT.length) later(step, 300 + Math.random() * 160); else later(finish, 2000);
       };
       later(step, 450);

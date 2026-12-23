@@ -20,7 +20,7 @@ let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{
     const rem=j.context_window?.remaining_percentage!=null?Math.round(j.context_window.remaining_percentage):100;
     const home=process.env.HOME||process.env.USERPROFILE||'';
     // Rate limits come from the rate_limits field Claude Code sends (Pro/Max, after the first reply),
-    // never from a token (tests/statusline-rate-limits.test.ts). The cache keeps the shape the app and
+    // never from a token (tests/plan-usage.test.ts). The cache keeps the shape the app and
     // Android read: {five_hour:{utilization, resets_at: ISO}, seven_day:{...}}.
     let usage=null;
     const cachePath=home?path.join(home,'.claude','.usage-cache.json'):'';

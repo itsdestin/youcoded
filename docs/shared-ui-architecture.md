@@ -26,7 +26,7 @@ Most features share both their UI and backend. Kotlin implements only phone-spec
 2. **Shared handler:** add one `defineChannel` entry in `desktop/src/main/ipc/<family>.ts` and register its family in `channel-table.ts`. Both Electron and WebSocket requests use this entry; do not add separate feature handlers to `ipc-handlers.ts` or `remote-server.ts`.
 3. **Both bridges at once:** a request that is the same on every screen is one member of `desktop/src/shared/bridge-methods.ts`; `preload.ts` and `remote-shim.ts` spread it.
 4. **Where a screen differs** (pushes, local files and dialogs, the Android bridge, reply shapes), write the member by hand in `preload.ts` and in `desktop/src/renderer/remote-shim.ts`. `scripts/build-preload.mjs` bundles preload after `tsc`, because a sandboxed preload can require only `electron`.
-5. **Policy and verification:** declare remote restrictions on the channel entry (`desktopOnly`, `remoteAllowed`, guards and refusal/reply shaping). Check `ipc-channels.test.ts`, `channel-table-complete.test.ts` and `bridge-wire.test.ts`.
+5. **Policy and verification:** declare remote restrictions on the channel entry (`desktopOnly`, `remoteAllowed`, guards and refusal/reply shaping). Check `bridge-surface.test.ts`, `channel-table-rules.test.ts` and `bridge-wire.test.ts`.
 
 Phone-only calls are separate: `invokeAndroidHost` communicates with `HostJsBridge.kt`. Add those calls to both sides and run `android-host-channels.test.ts`. Ordinary shared features need no Kotlin handler. The local-owner policy in `serveRemoteChannel` bypasses visitor restrictions, so use the capability contract to determine which interface a device can actually offer.
 

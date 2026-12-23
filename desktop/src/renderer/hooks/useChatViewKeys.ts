@@ -22,7 +22,7 @@ export function useChatViewKeys({ sessionId, sessions, registry, currentViewMode
       if (!sessionId) return;
       // Antigravity has no terminal at all; a shell is terminal-only.
       const toggled = registry.find(sessionId)?.provider;
-      if (toggled === 'shell' || toggled === 'antigravity' || pendingRef.current?.active?.tabId === sessionId) return;
+      if (toggled === 'shell' || toggled === 'antigravity' || pendingRef.current?.active?.tabId === sessionId || sessionId.startsWith('pending-handoff:')) return;
       registry.dispatch({ type: 'view', id: sessionId, view: mode });
       // Each screen's view is its own.
     },
@@ -60,7 +60,8 @@ export function useChatViewKeys({ sessionId, sessions, registry, currentViewMode
       const forward = shouldForwardEscToPty({
         defaultPrevented: e.defaultPrevented,
         viewMode: s.viewMode,
-        hasActiveSession: !!s.activeSessionId,
+        // A pending tab has no process to interrupt.
+        hasActiveSession: !!s.activeSessionId && !s.activeSessionId.startsWith('pending-handoff:'),
       });
       if (!forward) return;
       // Each engine stops its own way; only Claude gets the Escape byte.

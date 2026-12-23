@@ -93,6 +93,8 @@ describe('a start that failed while another chat is open', () => {
     await mount();
     await start('/agy', 'antigravity');
     await start('/other', 'claude');
+    // A Claude start asks whether Claude Code is installed before it creates.
+    await waitFor(() => expect(calls).toHaveLength(2));
     await fail(0);
     await pressSignIn();
     await end(0, { phase: 'signed-in' });
@@ -389,7 +391,7 @@ describe.each(CASES)('reopening a past %s chat from its message box, in %s', (pr
     type('SECOND words');
     await send();
     expect(box().value).toBe('SECOND words');
-    expect(await screen.findByText('This conversation is not ready to send yet. Your message is still here.')).toBeInTheDocument();
+    expect(await screen.findByText(/This conversation is not/)).toBeInTheDocument();
     await opens(0);
     await waitFor(() => expect(sent()).toHaveLength(1));
     expect(sent()[0]).toContain('FIRST words');
@@ -441,7 +443,7 @@ describe.each(CASES)('reopening a past %s chat from its message box, in %s', (pr
     await waitFor(() => expect(calls).toHaveLength(2));
     await opens(1);
     await waitFor(() => expect(box().value).toBe('FIRST words'));
-    expect(screen.queryByText('Choose a model to resume with')).toBeNull();
+    expect(screen.queryByText(/Choose a model to/)).toBeNull();
     expect(sent()).toHaveLength(0);
   });
 

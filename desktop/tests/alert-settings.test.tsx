@@ -53,9 +53,9 @@ describe('computer alert settings', () => {
 
   it('show a refused alert, and drop it once a test works', async () => {
     await mount({ get: vi.fn(async () => ({ replyFinished: true, waiting: true, supported: true, failure: 'refused' })) });
-    expect(screen.getByText("Your computer didn't show the alert.")).toBeTruthy();
+    expect(screen.getByText(/Your computer didn't show/)).toBeTruthy();
     await click('Try again');
-    expect(screen.queryByText("Your computer didn't show the alert.")).toBeNull();
+    expect(screen.queryByText(/Your computer didn't show/)).toBeNull();
     expect(screen.getByRole('status').textContent).toContain('Sent.');
   });
 });

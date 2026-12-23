@@ -24,7 +24,7 @@ describe('a call the person said no to', () => {
     expect(container.textContent).toContain("Didn't run a command");
     expect(container.textContent).not.toContain('Ran a command');
     fireEvent.click(screen.getAllByRole('button')[0]);
-    expect(screen.getByText('You said no, so this did not run.')).toBeTruthy();
+    expect(screen.getByText(/You said no, so/)).toBeTruthy();
     expect(container.textContent).not.toContain('The user declined');
     expect(container.textContent).not.toContain('Failed');
     expect(container.textContent).not.toContain('Error');

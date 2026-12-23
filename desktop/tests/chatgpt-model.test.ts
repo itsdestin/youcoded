@@ -1,6 +1,6 @@
 // foldStream runs the ChatGPT stream and returns what a one-shot call would (the endpoint refuses
 // non-streaming calls). Pinned here: the quiet failures (swallowed stream errors, a missing
-// finish-reason default, a connection left open when the fold gives up).
+// finish-reason default, a connection left open when the fold gives up). The happy path is in ai-providers.test.ts.
 import { describe, it, expect } from 'vitest';
 import { foldStream, transformParams, chatGptMiddleware } from '../src/main/providers/chatgpt-model';
 import { ChatGptRequestDiagnostics, currentChatGptRequest } from '../src/main/providers/chatgpt-request-diagnostics';

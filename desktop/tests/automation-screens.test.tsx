@@ -284,6 +284,7 @@ describe('an automation card', () => {
     await refreshAutomations();
     render(<AutomationsView visible />);
     const name = await screen.findByText('A very long automation name that needs two lines');
+    // styling-hook: jsdom has no layout; this class is what would cut the name off
     expect(name.className).not.toContain('truncate');
   });
 });

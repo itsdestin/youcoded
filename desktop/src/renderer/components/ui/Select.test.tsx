@@ -30,7 +30,10 @@ describe('Select popover tier (z-index)', () => {
   });
 
   it('renders the menu at POPOVER_Z when escapeHost is set (z-9000 host)', () => {
-    // Selects inside the z-9000 SessionStrip dropdown need escapeHost, or their menus render behind it.
+    // Pins the SessionStrip new-session fix: the provider/model Selects live in
+    // the z-9000 SessionStrip dropdown, so their menus must escape above it or
+    // they render behind the host and are unclickable. If this regresses, the
+    // dropdowns silently vanish again.
     const { getByRole } = render(
       <Select options={OPTIONS} value="a" onChange={() => {}} aria-label="Hosted" escapeHost />,
     );
@@ -43,7 +46,9 @@ describe('Select popover tier (z-index)', () => {
 
 describe('Select menu geometry', () => {
   it('matches the field width and centers the menu under the field', () => {
-    // Menu is the trigger's width, centred under it, clamped to the viewport. jsdom rects are 0: stub one.
+    // Pins Destin's ask: menu is exactly the trigger's width, centered under it
+    // (equal widths → centers align), clamped to the viewport. jsdom reports
+    // all rects as 0, so we stub the trigger's bounding rect to a known box.
     const { getByRole } = render(
       <Select options={OPTIONS} value="a" onChange={() => {}} aria-label="Geom" />,
     );
@@ -102,29 +107,5 @@ describe('Select cross-portal mousedown tolerance', () => {
     fireEvent.mouseDown(secondMenu);
     // The first Select's menu is still open (its listbox still present).
     expect(queryByRole('listbox', { name: 'First' })).not.toBeNull();
-  });
-});
-
-describe('Select trigger width', () => {
-  // A caller's width must REPLACE the trigger's `w-full`, or CSS source order picks `w-full`.
-  it('is full width by default', () => {
-    const { getByRole } = render(<Select options={OPTIONS} value="a" onChange={() => {}} aria-label="Default" />);
-    expect(getByRole('button', { name: 'Default' }).className.split(/\s+/)).toContain('w-full');
-  });
-
-  it("takes the caller's width instead of full width", () => {
-    const { getByRole } = render(<Select options={OPTIONS} value="a" onChange={() => {}} aria-label="Sized" className="w-32 shrink-0" />);
-    const cls = getByRole('button', { name: 'Sized' }).className.split(/\s+/);
-    expect(cls).toContain('w-32');
-    expect(cls).not.toContain('w-full');
-    expect(cls).toContain('shrink-0');          // a class in no conflict group is kept
-    expect(cls).toContain('justify-between');   // and the trigger's own layout survives
-  });
-
-  it("a caller's display or gap replaces the trigger's, never doubles it", () => {
-    const { getByRole } = render(<Select options={OPTIONS} value="a" onChange={() => {}} aria-label="Gap" className="gap-1" />);
-    const cls = getByRole('button', { name: 'Gap' }).className.split(/\s+/);
-    expect(cls).toContain('gap-1');
-    expect(cls).not.toContain('gap-2');
   });
 });

@@ -11,7 +11,7 @@ afterEach(() => { cleanup(); delete (window as any).claude; });
 describe('coming back from a sign-in button', () => {
   it('an offline press reopens its page with the notice', () => {
     render(<SignInChoices chatGpt antigravity={null} onPick={vi.fn()} offline lastWay="openrouter" />);
-    expect(screen.getByText('No internet connection. Connect, then try again.')).toBeInTheDocument();
+    expect(screen.getByText(/No internet connection\. Connect/)).toBeInTheDocument();
     expect(screen.getByText('Pay as you go')).toBeInTheDocument();
   });
 

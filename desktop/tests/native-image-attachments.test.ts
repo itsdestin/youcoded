@@ -1,5 +1,5 @@
 // Images reach the model through the USER MESSAGE: an attachment is a path in the text, and imagePartsFor adds the
-// file part, which works on every provider. Model-initiated image reads (Read) are in harness-tools-core.test.ts, and
+// file part, which works on every provider. Model-initiated image reads (Read) are in assistant-file-tools.test.ts, and
 // wire-adapter.ts rewrites image tool results per provider.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
@@ -242,7 +242,7 @@ describe('HarnessSession.send — attachments become image parts', () => {
   });
 
   // The SDK turns string content into [{type:'text'}], so assert "no file part"; the history shape is pinned by
-  // harness-history-rebuild.test.ts.
+  // reopened-chat-history.test.ts.
   const noFileParts = (user: any) =>
     expect((user.content as any[]).filter((c) => c.type === 'file')).toHaveLength(0);
 

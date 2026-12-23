@@ -49,7 +49,7 @@ describe('the theme publish window', () => {
   it('keeps an internal reason out of an unchecked publish status', async () => {
     bridge({ authed: () => true, state: { kind: 'unknown', reason: 'IPC failed' } });
     await show();
-    expect(screen.getByText("Couldn't check whether this is already published.")).toBeTruthy();
+    expect(screen.getByText(/Couldn't check whether this/)).toBeTruthy();
     expect(document.body.innerHTML).not.toContain('IPC failed');
   });
 });

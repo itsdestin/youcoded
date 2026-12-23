@@ -9,6 +9,7 @@ import { typeIcon } from "./type-icons";
 import { useMarketplace } from "../../state/marketplace-context";
 import { AREAS, JOBS, type Area, type Job, type SortKey } from "../../../shared/marketplace-finding";
 import { useEscClose } from "../../hooks/use-esc-close";
+import { useScreenOpen, ScreenMark } from "../../shoot-mode";
 import { useNarrowViewport } from "../../hooks/use-narrow-viewport";
 
 // "skill" is an actual skill; "plugin" is the bundle.
@@ -90,6 +91,8 @@ export default function MarketplaceFilterBar({ value, onChange, pagesTab, counts
   const compact = useNarrowViewport();
   const [sheetOpen, setSheetOpen] = useState(false);
   const shown = pagesTab?.active ? "page" : (value.type ?? "all");
+  // WHY (screen coverage): photo-only build, `shoot` opens the phone filter sheet by name — what the Filters button does.
+  useScreenOpen('marketplace/skills/filters', () => setSheetOpen(true));
   const typeTabs = useTypeTabs(shown, pagesTab, countsUnknown);
 
   // "all" → null, so isActive() / activeFilterCount() see no type filter.
@@ -212,6 +215,8 @@ function FilterSheet({
         className="fixed inset-x-2 max-h-[80vh] rounded-2xl flex flex-col"
         style={{ bottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
       >
+        {/* WHY: lets `shoot` prove the sheet is showing; hidden, photo build only. */}
+        <ScreenMark name="marketplace/skills/filters" />
         <header className="sticky top-0 z-10 flex items-center justify-between px-4 py-3 border-b border-edge-dim bg-panel">
           <h2 id="marketplace-filter-sheet-title" className="text-base font-semibold text-fg">Filters</h2>
           <button

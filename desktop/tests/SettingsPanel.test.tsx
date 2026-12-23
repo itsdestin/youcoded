@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi, describe } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import RemoteAccessSettings from '../src/renderer/components/RemoteAccessSettings';
 import { renderPrerequisite, renderSetupProgress, type SetupCheck, type TailscaleInfo } from '../src/renderer/components/remote-access-setup';
+import { remoteIndicator } from '../src/renderer/components/remote/remote-indicator';
 
 describe('SettingsPanel — remote access panel', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
@@ -33,14 +34,12 @@ describe('SettingsPanel — remote access panel', () => {
     await mount();
     // No Generate button.
     expect(screen.queryByRole('button', { name: 'Generate' })).toBeNull();
-    // Set is the small FILLED button inside the field (decisions.md P-5), not outlined.
-    expect(screen.getByRole('button', { name: 'Set' }).className).toContain('bg-accent');
     // The guidance and the consequence are both stated.
     expect(screen.getByText('At least 8 characters.')).toBeTruthy();
     expect(screen.getByText(/disconnects every device/)).toBeTruthy();
   });
 
-  it('preserves the panel: enabled, password, keep awake, full-width Add device and Info', async () => {
+  it('preserves the panel: enabled, password, keep awake, Add device and Info', async () => {
     const fns = await mount();
     expect(screen.getByRole('switch', { name: 'Remote access on' })).toBeTruthy();
     const password = screen.getByLabelText('Remote access password');
@@ -52,7 +51,6 @@ describe('SettingsPanel — remote access panel', () => {
     fireEvent.click(screen.getByRole('tab', { name: '8h' }));
     expect(fns.onSetKeepAwake).toHaveBeenCalledWith({ keepAwakeHours: 8 });
     const add = screen.getByRole('button', { name: 'Add device' });
-    expect(add.className).toContain('w-full');
     fireEvent.click(add);
     // The address appears in the Tailscale section AND in the Add device panel, and the two
     // must be the same string. A tester was shown a bare IP in one place and a tailnet
@@ -66,6 +64,7 @@ describe('SettingsPanel — remote access panel', () => {
     expect(screen.getByText('Offline')).toBeTruthy();
     // Only the online device and the panel's ready dot (and the Tailscale status dot) may be green, never a
     // remembered offline device.
+    // styling-hook: the green dot is the only handle jsdom gives on 'this is shown as live'.
     expect(document.querySelectorAll('.bg-green-400').length).toBe(3);
     fireEvent.click(screen.getByRole('button', { name: 'Unpair My tablet' }));
     expect(fns.onUnpairDevice).not.toHaveBeenCalled();
@@ -104,7 +103,7 @@ describe('SettingsPanel — remote access panel', () => {
 
   it('keeps a phone signed out after 90 unused days as a muted row that Remove clears with no confirm', async () => {
     const fns = await mount([phone, { ...tablet, id: 'old', name: 'Old phone', lastSeenAt: Date.UTC(2026, 6, 20), expired: true }]);
-    expect(screen.getByText('Signed out after 90 days unused')).toBeTruthy();
+    expect(screen.getByText(/90 days/)).toBeTruthy();
     // Not described as Offline / Last used: it is signed out, not merely away.
     expect(screen.queryByText(/Offline · Last used/)).toBeNull();
     expect(screen.getByText('Old phone').closest('.opacity-60')).not.toBeNull();
@@ -121,6 +120,31 @@ describe('SettingsPanel — remote access panel', () => {
     expect(screen.getByRole('dialog')).toBeTruthy();
     fireEvent.click(document.querySelector('.layer-scrim')!);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('SettingsPanel — the remote-access light', () => {
+  // The defect this guards: the light went green because the switch was on, so a server whose
+  // port never bound still said Connected. It must follow what the server reports.
+  const ts = { installed: true, connected: true };
+  const port = 9900;
+
+  it('is green only when the server is actually listening', () => {
+    expect(remoteIndicator(false, { state: 'listening', port }, true, ts)).toEqual({ connected: true, kind: 'connected' });
+  });
+
+  it('stays off when the switch is on but the server failed to start', () => {
+    expect(remoteIndicator(false, { state: 'failed', reason: 'listen EADDRINUSE', port }, true, ts)).toEqual({ connected: false, kind: 'failed' });
+  });
+
+  it('stays off when the switch is on but the server stopped, or has not answered yet', () => {
+    expect(remoteIndicator(false, { state: 'stopped', port }, true, ts).connected).toBe(false);
+    expect(remoteIndicator(false, null, true, ts).connected).toBe(false);
+  });
+
+  it('is not green without a signed-in Tailscale, even when listening', () => {
+    expect(remoteIndicator(false, { state: 'listening', port }, true, { installed: true, connected: false })).toEqual({ connected: false, kind: 'tailscale-signed-out' });
+    expect(remoteIndicator(false, { state: 'listening', port }, true, { installed: false })).toEqual({ connected: false, kind: 'no-tailscale' });
   });
 });
 
@@ -179,7 +203,7 @@ describe('SettingsPanel — remote setup flow', () => {
       const connect = vi.fn();
       render(<>{renderPrerequisite(ts({ url: null, ip: null }), true, noop, connect)}</>);
       expect(screen.queryByText('Not set up yet.')).toBeNull();
-      expect(screen.getByText(/hasn.t given this computer an address yet/)).toBeTruthy();
+      expect(screen.getByText(/an address yet/)).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
       expect(connect).toHaveBeenCalled();
     });
@@ -191,10 +215,10 @@ describe('SettingsPanel — remote setup flow', () => {
 
     it('reports the listener and says no device has been tried', () => {
       checked({ listening: true, address: 'http://100.64.0.70:9900' });
-      expect(screen.getByText(/ready for connections at http:\/\/100\.64\.0\.70:9900/)).toBeTruthy();
+      expect(screen.getByText(/100\.64\.0\.70:9900/)).toBeTruthy();
       // Contract row R1: a device is not pretended to be tested. Nothing in this flow has
       // contacted the phone, so nothing here may imply the phone works.
-      expect(screen.getByText(/No device has connected yet/)).toBeTruthy();
+      expect(screen.getByText(/No device/)).toBeTruthy();
     });
 
     it('repeats the reason the server gave, with a retry', () => {

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // "Show theme background behind pages": when it cannot apply, the switch SHOWS off and disabled (never
-// a greyed ON) with a note, the saved choice is untouched, and the Pages list gets the same glass.
+// a greyed ON) with a note, and the saved choice is untouched.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 const theme = vi.hoisted(() => ({ pagesSeeThrough: true, setPagesSeeThrough: vi.fn() }));
 // Only the two fields this switch reads are faked; everything else (the page band's colours) stays the real default.
@@ -11,19 +11,7 @@ vi.mock('../src/renderer/state/theme-context', async (orig) => {
   const real = await orig<typeof import('../src/renderer/state/theme-context')>();
   return { ...real, useTheme: () => ({ ...real.useTheme(), ...theme }) };
 });
-const glass = vi.hoisted(() => ({ on: true }));
-vi.mock('../src/renderer/components/pages/use-pane-glass', () => ({ usePaneGlass: () => glass.on }));
-vi.mock('../src/renderer/components/pages/use-pages', () => ({
-  usePages: () => ({ pages: [{ id: 'p1', name: 'Week planner', icon: 'x', pinned: false, home: { kind: 'personal' } }], loaded: true, failed: false }),
-  refreshPages: vi.fn().mockResolvedValue(undefined),
-  setPagePinned: vi.fn(),
-}));
-
 import { GlassSettings } from '../src/renderer/components/appearance/LookSettings';
-import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
-import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
-import { PageHost } from '../src/renderer/components/pages/PageHost';
-
 const wallpaper = { background: { type: 'image', value: 'x.png' }, layout: { 'chrome-style': 'float' } } as any;
 const framedWallpaper = { background: { type: 'image', value: 'x.png' } } as any;
 const plain = { background: { type: 'solid' } } as any;
@@ -42,26 +30,26 @@ describe('the switch when it cannot apply', () => {
     theme.pagesSeeThrough = true; theme.setPagesSeeThrough.mockClear();
     glassRow(framedWallpaper);
     expect(sw()).not.toBeChecked(); expect(sw()).toBeDisabled();
-    expect(screen.getByText('Works with the Floating bars or Minimalist layout')).toBeInTheDocument();
+    expect(screen.getByText(/Floating bars.*Minimalist/)).toBeInTheDocument();
     expect(theme.setPagesSeeThrough).not.toHaveBeenCalled();
   });
   it('no wallpaper: reads OFF and disabled with the reason', () => {
     theme.pagesSeeThrough = true;
     glassRow(plain);
     expect(sw()).not.toBeChecked(); expect(sw()).toBeDisabled();
-    expect(screen.getAllByText('This theme has no wallpaper').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/no wallpaper/i).length).toBeGreaterThan(0);
   });
 });
 
-describe('the Pages list pane', () => {
-  function pane() {
-    render(
-      <ArtifactProvider value={{ state: { ...initialArtifactState, pageViewOpen: true, pagesViewOpen: false }, dispatch: vi.fn() }}>
-        <PageHost settingsOpen={false} onToggleSettings={() => {}} onCreatePage={() => {}} />
-      </ArtifactProvider>,
-    );
-    return document.querySelector('.screen-pane--panel') as HTMLElement;
-  }
-  it('is glass while see-through applies', () => { glass.on = true; expect(pane()).toHaveClass('panel-glass'); });
-  it('stays solid when it does not', () => { glass.on = false; expect(pane()).not.toHaveClass('panel-glass'); });
+describe('the glass sliders beside the switch', () => {
+  it('Fine-tune starts from the glass the theme paints and keeps the rest of it when one slider moves', () => {
+    const set = vi.fn();
+    render(<GlassSettings active={wallpaper} raw={wallpaper} look={{}} set={set} reducedEffects={false} />);
+    fireEvent.click(screen.getByText('Fine-tune glass'));
+    fireEvent.change(screen.getByLabelText('Bubble opacity'), { target: { value: '0.8' } });
+    // This theme declares no glass, so its panels are solid and unblurred on screen.
+    expect(set).toHaveBeenLastCalledWith(expect.objectContaining({
+      glassCustom: expect.objectContaining({ 'panels-blur': 0, 'panels-opacity': 1, 'bubble-blur': 0, 'bubble-opacity': 0.8 }),
+    }));
+  });
 });

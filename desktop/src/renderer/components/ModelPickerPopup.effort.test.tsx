@@ -64,6 +64,7 @@ describe('the model picker Effort row for a built-in chat', () => {
     const r = await row();
     expect(await labels()).toEqual(['Off', 'Minimal', 'Low', 'Medium', 'High', 'XHigh', 'Max']);
     // No sideways-scrolling wrapper around the row: it clips the last options.
+    // styling-hook: jsdom has no layout; a sideways scroller would clip the last options
     expect(r.parentElement?.className ?? '').not.toMatch(/overflow-x-auto/);
   });
 

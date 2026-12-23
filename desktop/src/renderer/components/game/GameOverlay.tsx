@@ -3,13 +3,16 @@ import { GameConnection } from '../../state/game-types';
 import { OverlayPanel } from '../overlays/Overlay';
 import { Button } from '../ui';
 import { recordSentence } from './head-to-head';
+import { ScreenMark } from '../../shoot-mode';
 
 interface Props {
   connection: GameConnection;
+  /** Photo-only (`shoot`): the screen name this card marks itself with. Draws nothing. */
+  screen?: string;
 }
 
 // A small centred card, so the final board stays visible.
-export default function GameOverlay({ connection }: Props) {
+export default function GameOverlay({ connection, screen }: Props) {
   const state = useGameState();
   const dispatch = useGameDispatch();
 
@@ -37,6 +40,8 @@ export default function GameOverlay({ connection }: Props) {
         layer={2}
         className="flex flex-col items-center gap-4 px-6 py-5 pointer-events-auto"
       >
+        {/* WHY: lets `shoot` prove the card is showing; hidden, photo build only. */}
+        {screen && <ScreenMark name={screen} />}
         <div className="flex flex-col items-center gap-1">
           <span className={`text-3xl font-black ${headlineClass}`}>{headline}</span>
           {outcome && !draw && (

@@ -29,7 +29,9 @@ describe('Enter on a focused control belongs to that control', () => {
     card(tool({}));
     const no = screen.getByRole('button', { name: 'No' });
     focus(no);
+    // styling-hook: the only mark of which button the keyboard is on
     expect(no.className).toContain('ring-2');
+    // styling-hook: the only mark of which button the keyboard is on
     expect(screen.getByRole('button', { name: 'Yes' }).className).not.toContain('ring-2');
     expect(enter(no)).toBe(true);
     expect(respond).not.toHaveBeenCalled();
@@ -64,6 +66,7 @@ describe('Enter on a focused control belongs to that control', () => {
     const dismiss = screen.getByRole('button', { name: 'Dismiss' });
     focus(dismiss);
     expect(enter(dismiss)).toBe(true);
+    // styling-hook: the only mark of which button the keyboard is on
     expect(screen.getByRole('button', { name: 'Blue' }).className).not.toContain('border-accent');
     // A clicked option keeps DOM focus: ArrowDown must take focus along, or Enter would hit the old one.
     const blue = screen.getByRole('button', { name: 'Blue' });

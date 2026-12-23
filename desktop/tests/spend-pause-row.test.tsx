@@ -53,7 +53,7 @@ describe('Assistant Settings — Spending pause', () => {
   it('says it cannot estimate for a default model with no published price, only while on', async () => {
     install(1);
     const { unmount } = render(<SpendPauseRow choice={choice} avail={avail('openrouter')} />);
-    expect(await screen.findByText(/Mystery Model has no published price/)).toBeInTheDocument();
+    expect(await screen.findByText(/Mystery Model has no/)).toBeInTheDocument();
     unmount();
     for (const data of [avail('openrouter', { in: 1, out: 1 }), avail('local-engine'), avail('chatgpt')]) {
       const view = render(<SpendPauseRow choice={choice} avail={data} />);

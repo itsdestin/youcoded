@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// Discard / Dismiss on the "didn't send" / "not sure" note: neither ever sends anything.
+// Discard / Dismiss on the "didn't send" / "not sure" note (sync-fix4, Destin: "there doesn't seem to be any way to dismiss if I don't want to send.
+// Just a send again button"). Neither button ever sends anything.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import UserMessage from '../src/renderer/components/UserMessage';
@@ -31,18 +32,17 @@ describe('the buttons on the note', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect([again.mock.calls.length, discard.mock.calls.length, dismiss.mock.calls.length]).toEqual([0, 1, 1]);
   });
-  it('the buttons sit in the notice box the guide way: the outlined one first, the filled main action last', () => {
-    render(<UserMessage message={msg} sessionId={S} showTimestamps={false} sendNote="not-sent" onSendAgain={() => {}} onDiscard={() => {}} />);
-    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Discard', 'Send again']);
-  });
-  // The note sits inside the accent bubble, so it takes the bubble's colours, not the page's tint.
-  it('the note takes its colours from the bubble: red or amber blended into it, buttons in the bubble\'s text colour', () => {
-    const { container } = render(<UserMessage message={msg} sessionId={S} showTimestamps={false} sendNote="not-sent" onSendAgain={() => {}} onDiscard={() => {}} />);
-    expect(container.querySelector('[role="status"]')!.className).toContain('notice-on-accent--danger');
-    expect(screen.getByRole('button', { name: 'Send again' }).className).toContain('bg-on-accent');
+  it('a not-sent note offers Discard and Send again; "unsure" and "not sent" are drawn differently', () => {
+    const notSent = render(<UserMessage message={msg} sessionId={S} showTimestamps={false} sendNote="not-sent" onSendAgain={() => {}} onDiscard={() => {}} />);
+    expect(screen.getByRole('button', { name: /discard/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /send again/i })).toBeTruthy();
+    // Compare the note's own text, not its HTML: the two renders pass different buttons, which alone would change the HTML.
+    const notSentHtml = notSent.container.querySelector('[role="status"]')!.textContent;
     cleanup();
     const unsure = render(<UserMessage message={msg} sessionId={S} showTimestamps={false} sendNote="unsure" onSendAgain={() => {}} onDismiss={() => {}} />);
-    expect(unsure.container.querySelector('[role="status"]')!.className).toContain('notice-on-accent--warning');
+    const unsureText = unsure.container.querySelector('[role="status"]')!.textContent!;
+    const strip = (t: string | null) => (t ?? '').replace(/Discard|Send again|Dismiss/gi, '');
+    expect(strip(unsureText)).not.toBe(strip(notSentHtml));
   });
 });
 

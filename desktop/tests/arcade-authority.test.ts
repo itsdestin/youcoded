@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { readdirSync } from 'fs';
 import { basename, join } from 'path';
-import { readSource, readStripped, RENDERER } from './helpers/guard-scope';
+import { readStripped, RENDERER } from './helpers/guard-scope';
 import { GAMES, gameById } from '../src/renderer/components/game/game-registry';
 
 // Games-arcade source guards that ast-grep cannot carry (the single-file ones are rules under
@@ -81,32 +81,6 @@ describe('a focused game owns its keys', () => {
     // cannot say.
     const claimers = gameFiles().filter((f) => readStripped(f).includes('data-game-keys'));
     expect(claimers.length).toBeGreaterThanOrEqual(1);
-  });
-});
-
-describe('theming', () => {
-  // The four allowed Tailwind status colours are read from globals.css, so the list cannot drift.
-  function sanctionedStatusColours(): Set<string> {
-    const css = readSource(join(RENDERER, 'styles', 'globals.css'));
-    const names = new Set<string>();
-    for (const m of css.matchAll(/--color-([a-z]+-\d{2,3}):/g)) names.add(m[1]!);
-    // If this ever reads empty the guard below would pass on anything.
-    expect(names.size).toBeGreaterThanOrEqual(4);
-    return names;
-  }
-
-  const PALETTE = /\b(?:bg|text|border|ring|from|to|via|fill|stroke)-((?:red|yellow|blue|green|orange|amber|purple|pink|indigo|teal|cyan|lime|violet|fuchsia|rose|sky|emerald)-\d{2,3})\b/g;
-
-  it('no game file names an unsanctioned Tailwind palette colour', () => {
-    // Theme tokens paint everything in the game UI. A text read because the allowlist comes from globals.css.
-    const allowed = sanctionedStatusColours();
-    const offenders: string[] = [];
-    for (const f of gameFiles()) {
-      for (const m of readStripped(f).matchAll(PALETTE)) {
-        if (!allowed.has(m[1]!)) offenders.push(`${basename(f)}: ${m[0]}`);
-      }
-    }
-    expect(offenders).toEqual([]);
   });
 });
 

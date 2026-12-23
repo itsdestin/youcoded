@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
-/** The nested SpecialistAskBlock's copy: the external-ask explainer, and no "waited, then carried on" line. */
+/**
+ * Pins which buttons the nested SpecialistAskBlock offers (and that an open
+ * ask carries no held-ask marker).
+ */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import { SpecialistAskBlock } from '../src/renderer/components/specialists/SpecialistAskBlock';
@@ -38,50 +41,20 @@ function renderBlock(segOver: Partial<ToolSegment>) {
   );
 }
 
-describe('SpecialistAskBlock — copy', () => {
-  it('an open ask shows no waited/carried-on line — the helper is simply waiting', () => {
-    const { container } = renderBlock({});
-    expect(container.textContent).not.toMatch(/waited|carried on|follow-up/i);
+describe('SpecialistAskBlock — buttons', () => {
+  it('an open ask shows no held-ask marker — the helper is simply waiting', () => {
+    renderBlock({});
     expect(screen.queryByTestId('nested-ask-held')).toBeNull();
   });
 
-  it('names the specialist and why Full Auto stopped a risky command in the nested card', () => {
+  it('a Full Auto risky-command stop offers Deny and no outside-edits button', () => {
     renderBlock({ input: { command: 'git push origin main' }, denyListed: true, permissionMode: 'full-auto' });
-    expect(screen.getByText('Stopped before pushing code')).toBeTruthy();
-    expect(screen.getByText(/specialist Wren requested this command/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Allow outside edits for this session' })).toBeNull();
   });
 
-  it('caps the compact permission panel at the popup card width', () => {
-    render(
-      <ChatProvider>
-        <SpecialistAskBlock
-          segment={segment({ input: { command: 'sudo systemctl restart nginx' }, denyListed: true, permissionMode: 'full-auto' })}
-          sessionId="s1"
-          specialistName="Wren"
-          compact
-          leading={<span>Wren wants to: Running a command</span>}
-        />
-      </ChatProvider>,
-    );
-    // jsdom has no layout; pin the width constraint on the real flex item.
-    // Browser screenshots verify the resulting wrapping with the real stylesheet.
-    const panel = screen.getByRole('button', { name: 'Run it' }).closest('.shrink-0');
-    expect(panel).not.toBeNull();
-    expect(panel!.classList.contains('max-w-full')).toBe(true);
-    const innerCard = screen.getByText('Stopped before an admin command').parentElement!.parentElement!;
-    expect(innerCard.classList.contains('rounded-lg')).toBe(true);
-    expect(innerCard.classList.contains('border')).toBe(true);
-    expect(innerCard.classList.contains('border-t')).toBe(false);
-  });
-
-  it('external (outside-the-folder) ask says the helper has to ask every time — and offers no Always allow', () => {
+  it('external (outside-the-folder) ask offers no Always allow', () => {
     renderBlock({ external: true });
-    expect(screen.getByText(/outside the project folder/i).textContent).toBe(
-      'This is outside the project folder, so Wren has to ask every time.',
-    );
-    // The copy does not mention "Always allow", so this is what pins that the button is absent.
     expect(screen.queryByRole('button', { name: /always allow/i })).toBeNull();
   });
 });

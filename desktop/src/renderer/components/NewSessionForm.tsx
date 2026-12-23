@@ -89,7 +89,9 @@ function useUsableStartModel({ active, claudeUnusable, runtime, chosen, stoodIn,
   }, [active, claudeUnusable, online, runtime, chosen, stoodIn, setRuntime, setBinding]);
 }
 
-export function useNewSessionForm({ active, warning }: { active: boolean; warning?: FirstTimeGateOptions }) {
+export function useNewSessionForm({ active, warning, installsClaude }: { active: boolean; warning?: FirstTimeGateOptions;
+  /** The host's Create installs Claude Code first when it is missing, so a missing one does not block. */
+  installsClaude?: boolean }) {
   const [cwd, setCwd] = useState('');
   const [skipSwitch, setDangerous] = useState(false);
   const [skipUnlocked, setSkipUnlocked] = useState(false);
@@ -123,7 +125,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   /** Why the Claude choice on screen cannot start, or null. A Claude model this computer cannot run is left
    *  unchosen, as an unusable model of any other provider is: never a chat that is dead on arrival, and a model
    *  the person named is never swapped. */
-  const claudeBlocked = runtime === 'claude' ? claudeReason : null;
+  const claudeBlocked = runtime === 'claude' && !(installsClaude && claudeStatus?.state === 'not-installed') ? claudeReason : null;
   const createBlocked = nb.nativeCreateBlocked || !!claudeBlocked || folderMissing;
   const { preset, setPreset } = usePreset({ active, cwd });
   const { gate: gateSkip, dialog: skipDialog } = useFirstTimeGate('skip-permissions', warning);
@@ -231,13 +233,15 @@ function NoClaudeCode({ children, onManageModels }: { children: React.ReactNode;
 }
 
 /** Project folder, model, provider extras and Skip permissions, as rows of the host's own column. */
-export function NewSessionFields({ form, includeTerminal = false, onManageProjects, onManageModels }: {
+export function NewSessionFields({ form, includeTerminal = false, onManageProjects, onManageModels, notice }: {
   form: NewSessionFormState;
   /** Off where the chat opened could not show a terminal (the buddy, Make a page). */
   includeTerminal?: boolean;
   /** Omit where there is no Projects screen. */
   onManageProjects?: () => void;
   onManageModels?: (page?: 'local') => void;
+  /** Sits above the Skip permissions switch. */
+  notice?: React.ReactNode;
 }) {
   const { nb, runtime } = form;
   return (
@@ -262,6 +266,7 @@ export function NewSessionFields({ form, includeTerminal = false, onManageProjec
         <NativeExtras nb={nb} preset={form.preset} onPreset={form.setPreset} />
       )}
       {runtime === 'shell' && <TerminalStartWith value={form.startWith} onChange={form.setStartWith} />}
+      {notice}
       {/* Claude Code only: others have no permission flow. Hidden until Settings unlocks it. */}
       {runtime === 'claude' && form.skipUnlocked && (
         <>

@@ -1,5 +1,5 @@
 // What happens to the PERSON browsing from the panel (downloads, idle tabs, their pages), over fake pages; the
-// real browser is assistant-browser-live.test.ts.
+// real browser is assistant-web-browser-live.test.ts.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';

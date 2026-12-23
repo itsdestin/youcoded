@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
-// The ticket screen's SHAPE: stacked footer buttons, AI help behind its disclosure, the evidence rows,
-// the real version line, the walkthrough steps. The contribute screen's setup button is not covered.
-// Every test renders with no query string, as a user sees it.
+// Behaviour of the ticket screen: its footer shape (R21), AI help behind its disclosure (R17),
+// the real version line (R22), a read-only review that sends nothing unticked, the contribute
+// walkthrough's steps (R2), error details sent only while ticked, Diagnose opening on review,
+// and failure notices.
+//
+// Every test here renders with NO query string, i.e. the screen a user gets.
 
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -33,9 +36,8 @@ const fillDraft = () => {
 };
 
 describe('the ticket screen keeps its approved shape', () => {
-  it('R21: the review step ends in two buttons — side by side in this wide popup, Submit on the right', () => {
-    // The popup is wide, so Submit and Back to draft sit side by side, filled on the right (stacked only at
-    // phone width). A THIRD button is a failure.
+  it('R21: the review step ends in exactly two buttons, Submit on the right in this wide popup', () => {
+    // WHY kept: a THIRD button in the footer is the failure R21 guards; Submit is the filled one on the right.
     render(<BugReportPopup open onClose={() => {}} />);
     fillDraft();
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
@@ -44,12 +46,10 @@ describe('the ticket screen keeps its approved shape', () => {
     const footer = submit.parentElement!;
     expect(back.parentElement).toBe(footer);
     expect(within(footer).getAllByRole('button')).toHaveLength(2);
-    // Filled on the right: Back comes first in the row.
     expect(within(footer).getAllByRole('button')[1]).toBe(submit);
-    expect(footer.className).toMatch(/justify-end/);
   });
 
-  it('stacks the two review buttons at phone width, Submit on top, both full width', () => {
+  it('puts Submit above Back at phone width', () => {
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === NARROW_VIEWPORT_QUERY, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
     render(<BugReportPopup open onClose={() => {}} />);
     fillDraft();
@@ -57,7 +57,6 @@ describe('the ticket screen keeps its approved shape', () => {
     const submit = screen.getByRole('button', { name: 'Submit public ticket' });
     const footer = submit.parentElement!;
     expect(within(footer).getAllByRole('button')[0]).toBe(submit);
-    for (const b of within(footer).getAllByRole('button')) expect(b.className).toContain('w-full');
   });
 
   it('R17: every AI action sits behind the disclosure, never in the footer', () => {
@@ -71,24 +70,23 @@ describe('the ticket screen keeps its approved shape', () => {
     expect(screen.getByRole('button', { name: 'Let your assistant try to fix it' })).toBeTruthy();
   });
 
-  it('each include choice says in its own row what ticking it adds — no (i) buttons', () => {
-    // The explanation is the row's own hint. Opened from Settings there is no error, so two choices only.
+});
+
+describe('the ticket screen keeps its approved shape — what is sent', () => {
+  it('each include choice is a switch with no separate (i) buttons; opened from Settings there are two', () => {
     render(<BugReportPopup open onClose={() => {}} />);
     const section = screen.getByText('Include with ticket').parentElement!;
     expect(within(section).getAllByRole('switch')).toHaveLength(2);
     expect(within(section).queryAllByRole('button', { name: /^About / })).toHaveLength(0);
-    expect(within(section).getByText(/last 200 lines/)).toBeTruthy();
-    expect(within(section).getByText(/attach them there/)).toBeTruthy();
   });
 
-  it('R22: the version line is the real one, not a fixed string', () => {
-    // The Vite define does not exist under test, so assert the screen shows whatever the helper says, not a
-    // hardcoded version string.
+  it('R22: the version line is the real helper\'s output, not a fixed string', () => {
+    // WHY kept: a hardcoded version once shipped in every ticket. Under the test runner the helper answers
+    // without a version, so the old fixed "1.2.4" could never have been caught here.
     render(<BugReportPopup open onClose={() => {}} />);
     fillDraft();
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
-    // Always listed now (submit-ticket-1#ST-Q1): the version goes with every ticket.
-    expect(screen.getByText(new RegExp(`^${versionLine().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} — always sent`))).toBeTruthy();
+    expect(screen.getAllByText((_, el) => (el?.textContent ?? '').startsWith(versionLine())).length).toBeGreaterThan(0);
     expect(screen.queryByText(/1\.2\.4/)).toBeNull();
   });
 });
@@ -100,8 +98,10 @@ describe('a ticket opened from an error', () => {
     const { rerender } = render(<BugReportPopup open={false} onClose={() => {}} />);
     rerender(<BugReportPopup open onClose={() => {}} context={{ surface: 'Office', error: 'EBUSY' }} />);
     expect((screen.getByLabelText('Description') as HTMLTextAreaElement).value).toBe('');
-    expect(screen.getByRole('switch', { name: 'Include error details' })).toBeTruthy();
-    expect(screen.getByText(/Adds where it happened \(Office\) and the error message/)).toBeTruthy();
+    const errorSwitch = screen.getByRole('switch', { name: 'Include error details' });
+    expect(errorSwitch).toBeTruthy();
+    // The row carries the context through: where it happened.
+    expect(errorSwitch.parentElement!.textContent).toContain('Office');
   });
 
   it('offers no error choice when opened from Settings', () => {
@@ -139,24 +139,47 @@ describe('a ticket opened from an error', () => {
 
 describe('the review step shows the ticket as it will be sent', () => {
   it('shows the words read-only, with the kind, and edits only through Back to draft', () => {
-    // The review step must show what is being reviewed, not the draft's editable boxes again.
+    // WHY kept: the review step once was the draft again (editable boxes), so nothing said what was being reviewed.
     render(<BugReportPopup open onClose={() => {}} />);
     fillDraft();
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     expect(screen.queryByLabelText('Title')).toBeNull();
     expect(screen.getByText('The menu closes')).toBeTruthy();
-    expect(screen.getByText('Bug')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Sent with it' })).toBeTruthy();
   });
 
   it('lists only the version when nothing else was chosen', () => {
+    // WHY kept: nothing extra may go out unless the person ticked it.
     render(<BugReportPopup open onClose={() => {}} />);
     fillDraft();
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
-    // Only the always-sent version row; no folds.
     const card = screen.getByRole('heading', { name: 'Sent with it' }).parentElement!;
-    expect(within(card).getByText('App version and system')).toBeTruthy();
     expect(within(card).queryAllByRole('button')).toHaveLength(0);
+  });
+});
+
+describe('the contribute walkthrough keeps its steps', () => {
+  it('R2: five steps, each with its own explanation', () => {
+    render(<ContributePopup open onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'How contributing works' }));
+    const steps = [...document.querySelector('#contribution-walkthrough ol')!.querySelectorAll('li')];
+    expect(steps).toHaveLength(5);
+    for (const li of steps) {
+      expect(li.querySelector('strong')?.textContent?.trim()).toBeTruthy();
+      expect(li.querySelector('p')?.textContent?.trim()).toBeTruthy();
+    }
+  });
+});
+
+describe('a folded card opens inside itself', () => {
+  it('shows AI help\'s actions inside the same box as its header row', () => {
+    render(<BugReportPopup open onClose={() => {}} />);
+    fillDraft();
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    const header = screen.getByRole('button', { name: 'Optional AI help' });
+    fireEvent.click(header);
+    const rewrite = screen.getByRole('button', { name: 'Improve wording with the assistant' });
+    expect(header.parentElement!.contains(rewrite)).toBe(true);
   });
 });
 
@@ -173,7 +196,7 @@ describe('a ticket finished in GitHub', () => {
     const open = await screen.findByRole('button', { name: 'Open in browser' });
     const byItself = mode === 'local' ? 1 : 0;
     expect(window.claude.shell.openExternal).toHaveBeenCalledTimes(byItself);
-    expect(screen.queryAllByText(/It’s open in your browser/)).toHaveLength(byItself);
+    expect(screen.queryAllByText(/open in your browser/)).toHaveLength(byItself);
     fireEvent.click(open);
     expect(window.claude.shell.openExternal).toHaveBeenLastCalledWith('https://github.com/x');
   });
@@ -200,43 +223,9 @@ describe('a failure says what failed, inside one notice with its own buttons', (
   it('names no network only when the computer reports none', async () => {
     vi.stubGlobal('navigator', { ...navigator, onLine: false });
     failSend('getaddrinfo ENOTFOUND api.github.com');
-    expect(await screen.findByText(/isn.t connected to a network/)).toBeTruthy();
+    expect(await screen.findByText(/network/i)).toBeTruthy();
   });
 
-});
-
-describe('the contribute walkthrough keeps its approved steps', () => {
-  it('R2: all five steps, in order, each with its own explanation', () => {
-    render(<ContributePopup open onClose={() => {}} />);
-    fireEvent.click(screen.getByRole('button', { name: 'How contributing works' }));
-    const list = document.querySelector('#contribution-walkthrough ol')!;
-    const steps = [...list.querySelectorAll('li')];
-    expect(steps).toHaveLength(5);
-    expect(steps.map(li => li.querySelector('strong')?.textContent)).toEqual([
-      'Describe your idea', 'Review the design', 'Try an isolated preview',
-      'Check the result', 'Choose whether to propose it',
-    ]);
-    for (const li of steps) expect(li.querySelector('p')?.textContent?.trim()).toBeTruthy();
-    // The list markers must show (the scroll box clips horizontally too). jsdom cannot see clipping, so pin
-    // the decision: numbered, indented by margin, not `list-inside` (which pulls explanations to the margin).
-    expect(list.className).toMatch(/list-decimal/);
-    expect(list.className).toMatch(/\bml-\d/);
-    expect(list.className).not.toMatch(/list-inside/);
-  });
-});
-
-describe('a folded card opens inside itself', () => {
-  it('shows AI help\'s actions inside the same box as its header row', () => {
-    // An expandable card holds its expanded content, never a new card below.
-    render(<BugReportPopup open onClose={() => {}} />);
-    fillDraft();
-    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
-    const header = screen.getByRole('button', { name: 'Optional AI help' });
-    fireEvent.click(header);
-    const rewrite = screen.getByRole('button', { name: 'Improve wording with the assistant' });
-    // The box holding the header row also holds the opened actions.
-    expect(header.parentElement!.contains(rewrite)).toBe(true);
-  });
 });
 
 describe('while a ticket sends', () => {

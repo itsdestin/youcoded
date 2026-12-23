@@ -23,11 +23,11 @@ describe('the update banner', () => {
   it('an unchanged copy: one sentence, Later and Update; Update asks main for the update with the version it saw', async () => {
     const { pageId, updateApply } = setup({ changed: false });
     render(<PageUpdateBanner pageId={pageId} name="Money" onKeepChanges={() => {}} />);
-    await screen.findByText('A new version of Money is available.');
+    await screen.findByText(/A new version of/);
     expect(screen.queryByRole('button', { name: 'Review update' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Update' }));
     await waitFor(() => expect(updateApply).toHaveBeenCalledWith(pageId, 'update', 'sha256:new'));
-    await waitFor(() => expect(screen.queryByText('A new version of Money is available.')).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/A new version of/)).toBeNull());
   });
 
   it('a changed copy: Review update opens the three choices, and Update and keep my changes hands the chat message back', async () => {
@@ -35,7 +35,7 @@ describe('the update banner', () => {
     const onKeep = vi.fn();
     render(<PageUpdateBanner pageId={pageId} name="Money" onKeepChanges={onKeep} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Review update' }));
-    expect(screen.getByText('You changed this page since you added it.')).toBeInTheDocument();
+    expect(screen.getByText(/You changed this page/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Replace with the new one' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Keep mine' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Update and keep my changes' }));
@@ -48,7 +48,7 @@ describe('the update banner', () => {
     render(<><PageUpdateBanner pageId={pageId} name="Money" onKeepChanges={() => {}} /><RailUpdateDot pageId={pageId} /></>);
     fireEvent.click(await screen.findByRole('button', { name: 'Later' }));
     expect(updateApply).toHaveBeenCalledWith(pageId, 'later');
-    await waitFor(() => expect(screen.queryByText('A new version of Money is available.')).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/A new version of/)).toBeNull());
     expect(screen.getByRole('img', { name: 'Update available' })).toBeInTheDocument();
   });
 

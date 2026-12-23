@@ -47,7 +47,7 @@ describe('the Share button in the page band', () => {
     render(<PageShareButton pageId="personal:money" name="Money" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    fireEvent.click(await screen.findByText('Only people I send it to'));
+    fireEvent.click(await screen.findByText(/Only people I send/));
     fireEvent.click(await screen.findByRole('button', { name: 'Save as a file' }));
     await waitFor(() => expect(saveFile).toHaveBeenCalledWith('p1', false));
     // Saved: the GitHub notice goes, so it cannot read as the save having failed.
@@ -71,7 +71,7 @@ describe('the Share popup without GitHub, and with nothing changed', () => {
     render(<PageShareButton pageId="personal:money" name="Money" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    fireEvent.click(await screen.findByText('Only people I send it to'));
+    fireEvent.click(await screen.findByText(/Only people I send/));
     fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub\u2026' }));
     expect(await screen.findByText('ABCD-1234')).toBeInTheDocument();
     act(() => finish({ ok: true, login: 'sam' }));
@@ -79,7 +79,7 @@ describe('the Share popup without GitHub, and with nothing changed', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Connect GitHub\u2026' })).toBeNull());
     // Connecting never publishes by itself: the person picks a row again.
     expect(publish).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Only people I send it to')).toBeInTheDocument();
+    expect(screen.getByText(/Only people I send/)).toBeInTheDocument();
   });
 
   it('draws no empty "What was changed" box when nothing was changed', async () => {
@@ -96,7 +96,7 @@ describe('the Share popup without GitHub, and with nothing changed', () => {
     prepare.mockImplementation(async () => ({ ok: true, prepId: 'p1', changes: [], notIncluded: [], entries: [], size: 10, tooBig: false, largeFiles: [], scan: { blocked: 0, asked: 0 } }) as any);
     render(<PageShareButton pageId="personal:money" name="Money" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
-    expect(await screen.findByText('Only people I send it to')).toBeInTheDocument();
+    expect(await screen.findByText(/Only people I send/)).toBeInTheDocument();
     expect(screen.getByText('Step 1 of 2')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /back/i })).toBeNull();
   });
@@ -108,6 +108,6 @@ describe('what the "Your entries" switch says it carries', () => {
     prepare.mockImplementation(async () => ({ ok: true, prepId: 'p1', changes: [], notIncluded: [], entries: [{ key: 'gateCode', count: 1, single: true }, { key: 'kids', count: 2 }], size: 10, tooBig: false, largeFiles: [], scan: { blocked: 0, asked: 0 } }) as any);
     render(<PageShareButton pageId="personal:money" name="Money" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
-    expect(await screen.findByText(/^Your saved entries \(gate code, 2 kids\)\. Off: they are left out/)).toBeInTheDocument();
+    expect(await screen.findByText(/gate code, 2 kids/)).toBeInTheDocument();
   });
 });

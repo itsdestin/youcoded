@@ -10,6 +10,7 @@ import { Button, CARD_LEVEL_1, CloseButton, LoadingState, SegmentedTabs, Dialog,
 import { Toggle } from './settings-toggle';
 import { RemotePasswordFields } from './remote/RemotePasswordFields';
 import { renderPrerequisite, renderSetupProgress, plainReason } from './remote-access-setup';
+import { remoteIndicator } from './remote/remote-indicator';
 import { useRemoteAccess, MIN_REMOTE_PASSWORD_LENGTH } from './use-remote-access';
 
 const TAILSCALE_DOWNLOAD = 'https://tailscale.com/download';
@@ -133,21 +134,17 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   // Both: a switched-on server whose port never bound is not listening, and a switched-off one has nothing to scan.
   const listening = !!config?.enabled && status?.state === 'listening';
   const canPair = !!(tailscale?.installed && tailscale?.connected && tailscale?.url && config?.hasPassword);
-  const isFullyConnected = listening && tailscale?.installed && tailscale?.connected;
-  const statusText = loading
-    ? 'Loading...'
-    : unread ? 'Couldn’t load'
-    : status?.state === 'failed'
-      ? 'Not running'
-      : !config?.enabled || status?.state === 'stopped'
-        ? 'Disabled'
-        : isFullyConnected
-          ? hasClients
-            ? `Connected · ${clients.filter(d => d.online).length} online`
-            : 'Connected'
-          : tailscale?.installed
-            ? 'Tailscale not connected'
-            : 'On · Tailscale not installed';
+  // WHY: the light and its words come from the server's own state — see remoteIndicator().
+  const indicator = remoteIndicator(loading, status, config?.enabled, tailscale);
+  const isFullyConnected = indicator.connected;
+  const statusText = !loading && unread ? 'Couldn’t load' : {
+    loading: 'Loading...',
+    failed: 'Not running',
+    off: 'Disabled',
+    connected: hasClients ? `Connected · ${clients.filter(d => d.online).length} online` : 'Connected',
+    'tailscale-signed-out': 'Tailscale not connected',
+    'no-tailscale': 'On · Tailscale not installed',
+  }[indicator.kind];
 
   // Tailscale is named in the subtitle only when fully connected, to avoid "Tailscale not connected · Tailscale".
   const subtitle = isFullyConnected ? `${statusText} · Tailscale` : statusText;

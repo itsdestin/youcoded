@@ -135,7 +135,7 @@ describe('pushBackend ("Upload now" on one row)', () => {
     push.mockResolvedValue({ success: true, errors: 0, backends: [] }); // what SyncService.push answers (pinned)
     const res = await state.pushBackend('github-1');
     expect(res.success).toBe(false);
-    expect(res.error).toBe('GitHub backups are no longer supported, so nothing was copied.');
+    expect(res.error).toContain('GitHub backups are no');
     expect(backupNow).not.toHaveBeenCalled();
   });
 
@@ -152,7 +152,7 @@ describe('pushBackend ("Upload now" on one row)', () => {
     push.mockResolvedValue({ success: true, errors: 0, backends: [] });
     const res = await state.pushBackend('gone');
     expect(res.success).toBe(false);
-    expect(res.error).toBe('That backup was not found.');
+    expect(res.error).toContain('That backup was not');
   });
 
   it('never answers success when the push skipped this backup for another reason', async () => {

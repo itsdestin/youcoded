@@ -32,7 +32,7 @@ describe('the instructions editor and the phone tab bar', () => {
     fireEvent.click(edit);
     fireEvent.change(screen.getByRole('textbox', { name: 'Edit CLAUDE.md' }), { target: { value: 'typed' } });
     await act(async () => { goPhone(tab); });
-    await screen.findByText(/has edits that are not saved yet/);
+    await screen.findByText(/has edits that are/);
     expect(screen.getByRole('textbox', { name: 'Edit CLAUDE.md' })).toHaveProperty('value', 'typed');
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     await vi.waitFor(() => expect(screen.queryByRole('textbox', { name: 'Edit CLAUDE.md' })).toBeNull());

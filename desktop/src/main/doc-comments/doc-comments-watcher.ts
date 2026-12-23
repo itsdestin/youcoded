@@ -111,7 +111,11 @@ export async function watchComments(target: CommentsWatchTarget, subscriberId: n
       ignoreInitial: true,
       followSymlinks: false,
       // The request queue's `.pending/` files live in this tree and are not comment changes.
-      ignored: target.kind === 'project' ? '**/.pending/**' : undefined,
+      // A function because chokidar 4+ matches no globs. Relative to the watched folder, so a project that itself
+      // lives under some folder named .pending is still watched.
+      ignored: target.kind === 'project'
+        ? (p: string) => path.relative(target.commentsDir, p).split(/[\\/]/).includes('.pending')
+        : undefined,
       // Well under chokidar's 2000ms default: the request queue's response time pays for it.
       awaitWriteFinish: { stabilityThreshold: 500, pollInterval: 100 },
     });

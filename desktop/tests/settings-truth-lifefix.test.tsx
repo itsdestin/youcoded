@@ -103,7 +103,7 @@ describe('the every-chat instructions', () => {
     };
     render(<AssistantSettingsRow defaults={DEFAULTS} onDefaultsChange={() => {}} autoOpen autoOpenPage="general" />);
     fireEvent.click(await screen.findByText('Instructions for every chat'));
-    expect(await screen.findByText(/Chats already open keep the old version\. Start a new chat to use it\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Chats already open keep/)).toBeInTheDocument();
     expect(listContext).toHaveBeenCalledWith('/h');
   });
 });

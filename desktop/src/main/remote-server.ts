@@ -131,7 +131,7 @@ export interface RemoteStatus {
 /**
  * Which copy of the app a phone is served. A dev window must not serve a stale built copy left on
  * disk, so it serves live code unless run-dev.sh --phone-build.
- * Pinned by tests/remote-server-connections.test.ts.
+ * Pinned by tests/remote-access-connections.test.ts.
  */
 export function choosePhonePageSource(opts: { serveBuiltPage: boolean; hasBuild: boolean }): 'built' | 'dev-server' {
   return opts.serveBuiltPage && opts.hasBuild ? 'built' : 'dev-server';

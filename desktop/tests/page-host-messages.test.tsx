@@ -203,7 +203,7 @@ describe('copy, script errors and Not now', () => {
     const { view, say } = await mount();
     say({ type: 'youcoded:blocked', kind: 'error', text: 'Uncaught ReferenceError: draw is not defined' });
     say({ type: 'youcoded:blocked', kind: 'alert', text: 'later' });
-    expect(view.getByText(/stopped working: “Uncaught ReferenceError: draw is not defined”/)).toBeInTheDocument();
+    expect(view.getByText(/stopped working: “Uncaught ReferenceError/)).toBeInTheDocument();
     expect(view.getByRole('button', { name: 'Fix in chat' })).toBeInTheDocument();
     view.unmount();
   });

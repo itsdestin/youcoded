@@ -53,6 +53,7 @@ describe('Select stays smooth with a long list', () => {
     s.scrollInto.mockClear(); const r0 = s.rect.mock.calls.length;
     s.r.rerender(s.ui(many.map((o) => ({ ...o, action: { ...o.action, onClick: () => {} } }))));
     console.log(`[select] parent redraw: trigger-measures=${s.rect.mock.calls.length - r0} scrollIntoView=${s.scrollInto.mock.calls.length}`);
+    // styling-hook: the only mark of which option is highlighted
     expect(s.r.getAllByRole('option')[7].className).toContain('bg-inset');
     expect(s.rect.mock.calls.length - r0).toBe(0);
     expect(s.scrollInto).not.toHaveBeenCalled();

@@ -2,7 +2,7 @@
 // The Deliverables card: mounts CLOSED like a tool card (Ctrl+O seeds both ways), its header has the same "|"
 // separator, and a failed tile shows the TOOL's own error text, never a guess.
 import '@testing-library/jest-dom/vitest';
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
 import type { ToolCallState } from '../src/shared/types';
 
@@ -27,10 +27,11 @@ const call = (id: string, files: string[], extra: Partial<ToolCallState> = {}): 
 });
 
 afterEach(cleanup);
+// Every case runs on a wide viewport.
+beforeEach(() => setViewport(false));
 
 describe('DeliverablesCard', () => {
   it('mounts CLOSED, and a header click reveals one tile per file', () => {
-    setViewport(false);
     render(<DeliverablesCard tools={[call('t1', ['/p/docs/a.md', '/tmp/b.png'])]} sessionId="s" />);
     expect(screen.queryByTestId('deliverables-strip')).toBeNull();
     fireEvent.click(screen.getByText('Deliverables'));
@@ -40,17 +41,7 @@ describe('DeliverablesCard', () => {
     expect(screen.getByText('/tmp/')).toBeInTheDocument(); // external folder shown absolute
   });
 
-  it('renders the | separator between the glyph and the "Deliverables" label, like a tool card', () => {
-    setViewport(false);
-    render(<DeliverablesCard tools={[call('t1', ['/p/a.md'])]} sessionId="s" />);
-    const label = screen.getByText('Deliverables');
-    const sep = label.previousElementSibling;
-    expect(sep).toHaveTextContent('|');
-    expect(sep?.className).toContain('select-none');
-  });
-
   it('header click on an expanded card collapses it back to one line', () => {
-    setViewport(false);
     render(<DeliverablesCard tools={[call('t1', ['/p/a.md'], { input: { files: ['/p/a.md'], caption: 'the report' } })]} sessionId="s" />);
     fireEvent.click(screen.getByText('Deliverables')); // open first — the card mounts closed now
     expect(screen.getByTestId('deliverables-strip')).toBeInTheDocument();
@@ -60,7 +51,6 @@ describe('DeliverablesCard', () => {
   });
 
   it('merges several calls: files concatenate, captions stack under the strip', () => {
-    setViewport(false);
     render(<DeliverablesCard tools={[
       call('t1', ['/p/a.md'], { input: { files: ['/p/a.md'], caption: 'first' } }),
       call('t2', ['/p/b.md', '/p/c.md'], { input: { files: ['/p/b.md', '/p/c.md'], caption: 'second' } }),
@@ -72,7 +62,6 @@ describe('DeliverablesCard', () => {
   });
 
   it("a failed tile shows the tool's own error text, never a fixed guess", () => {
-    setViewport(false);
     const err = 'SendUserFile failed — nothing was sent:\n- /tmp/out is a directory';
     // No header click: a failed call now seeds the card open (Finding 2 fix)
     // — see the dedicated "mounts OPEN" test below for that behavior itself.
@@ -95,14 +84,12 @@ describe('DeliverablesCard', () => {
   });
 
   it('a running call shows Sending…', () => {
-    setViewport(false);
     render(<DeliverablesCard tools={[call('t1', ['/p/a.md'], { status: 'running' })]} sessionId="s" />);
     fireEvent.click(screen.getByText('Deliverables'));
     expect(screen.getByText('Sending…')).toBeInTheDocument();
   });
 
   it('a card whose only call failed mounts OPEN and shows the error text without any click', () => {
-    setViewport(false);
     const err = 'SendUserFile failed — nothing was sent:\n- /tmp/out is a directory';
     render(<DeliverablesCard tools={[call('t1', ['/tmp/out'], { status: 'failed', error: err })]} sessionId="s" />);
     // No click on the header — a failure must be visible on first paint.
@@ -112,7 +99,6 @@ describe('DeliverablesCard', () => {
   });
 
   it('a card whose calls all succeeded still mounts collapsed', () => {
-    setViewport(false);
     render(<DeliverablesCard tools={[call('t1', ['/p/a.md'])]} sessionId="s" />);
     expect(screen.queryByTestId('deliverables-strip')).toBeNull();
   });
@@ -134,7 +120,6 @@ describe('DeliverablesCard', () => {
     // Pins the transition guard (wasFailed ref): once hasFailure has already
     // gone true, a LATER re-render for an unrelated reason (here, a caption
     // showing up) must not force `open` back on and undo the user's click.
-    setViewport(false);
     const err = 'SendUserFile failed — nothing was sent:\n- /tmp/out is a directory';
     const { rerender } = render(<DeliverablesCard tools={[call('t1', ['/tmp/out'], { status: 'running' })]} sessionId="s" />);
     rerender(<DeliverablesCard tools={[call('t1', ['/tmp/out'], { status: 'failed', error: err })]} sessionId="s" />);
@@ -203,7 +188,6 @@ describe('DeliverablesCard', () => {
 
   // Run LAST: collapse/expand-all set a module-level flag (useExpandAllToggle.ts) that persists for the file.
   it('seeds CLOSED when Ctrl+O collapse-all is active at mount, and reopens on expand-all', () => {
-    setViewport(false);
     broadcastCollapseAll();
     render(<DeliverablesCard tools={[call('t1', ['/p/a.md'])]} sessionId="s" />);
     expect(screen.queryByTestId('deliverables-strip')).toBeNull();

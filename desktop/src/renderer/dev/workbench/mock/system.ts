@@ -330,7 +330,12 @@ export function createSystemMocks(ctx: MockContext) {
       }
       return new Promise(() => {});
     },
-    download: async () => ({ jobId: 'wb-update-1', filePath: '/home/destin/Downloads/YouCoded-1.3.0.AppImage' }),
+    // `?updateDownloadError=<code>`: refused as main refuses it (update-installer.ts `<code>: <detail>`).
+    download: async () => {
+      const code = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('updateDownloadError') : null;
+      if (code) throw new Error(`${code}: refusing rollback: 1.3.0 < highest installed 1.3.4`);
+      return { jobId: 'wb-update-1', filePath: '/home/destin/Downloads/YouCoded-1.3.0.AppImage' };
+    },
     cancel: async () => undefined,
     launch: async (jobId: string): Promise<UpdateLaunchResult> => {
       if (!updateInstall) return { success: true, quitPending: false, fallback: 'browser' };

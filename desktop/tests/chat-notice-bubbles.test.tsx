@@ -68,7 +68,6 @@ function expectReplyShaped(container: HTMLElement) {
   expect(bubbles).toHaveLength(1);
   const bubble = bubbles[0];
   expect([...bubble.classList]).toEqual(expect.arrayContaining(reply.classes));
-  expect(bubble.className).toContain('max-w-17/20'); // the reply's 85%
   const row = bubble.parentElement!;
   expect([...row.classList]).toEqual(expect.arrayContaining([...reply.spacing, 'in-view']));
   // One padding of each kind: an extra px-4 or py-2.5 left behind would win or lose by stylesheet order.

@@ -95,10 +95,10 @@ describe('Antigravity permission card', () => {
   it('an Antigravity plan says how to answer it; Claude Code\'s keeps its own words', () => {
     const plan = (input: object) => ({ toolUseId: 'p', toolName: 'ExitPlanMode', status: 'complete', input: { plan: '# Plan', ...input } } as unknown as ToolCallState);
     renderCard(plan({ answerInChat: true }));
-    expect(screen.getByText('Plan ready. Reply to approve it or ask for changes.')).toBeInTheDocument();
+    expect(screen.getByText(/Plan ready\. Reply to/)).toBeInTheDocument();
     cleanup();
     renderCard(plan({}));
-    expect(screen.getByText('Plan ready — would you like to proceed?')).toBeInTheDocument();
+    expect(screen.getByText(/Plan ready — would you/)).toBeInTheDocument();
   });
 
   it('the hook:event main publishes becomes an awaiting-approval card with the suggestion', () => {

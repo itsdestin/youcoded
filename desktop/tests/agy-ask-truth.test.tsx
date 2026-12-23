@@ -197,13 +197,13 @@ describe('a command', () => {
     cleanup();
     await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: `echo ${'x'.repeat(3000)}; rm a` } });
     expect(details()).toHaveTextContent('rm a');
-    expect(details()).toHaveTextContent('Long command. Scroll to see all of it.');
+    expect(details()).toHaveTextContent(/Long command\. Scroll to/);
   });
 
   it('says so whenever its box overflows (a short one on a narrow phone), and never when all of it fits', async () => {
     textHeight(240);
     await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: `echo ${'x'.repeat(300)}` } });
-    expect(details()).toHaveTextContent('Long command. Scroll to see all of it.');
+    expect(details()).toHaveTextContent(/Long command\. Scroll to/);
     expect(details().querySelector('pre')).toHaveAttribute('tabindex', '0');
     cleanup();
     textHeight(180);
@@ -219,7 +219,7 @@ describe('a command', () => {
     expect(details()).not.toHaveTextContent('Scroll');
     textHeight(240);
     act(() => resized());
-    expect(details()).toHaveTextContent('Long command. Scroll to see all of it.');
+    expect(details()).toHaveTextContent(/Long command\. Scroll to/);
   });
 
   it('leaves a Claude Code or native ask as it was', () => {

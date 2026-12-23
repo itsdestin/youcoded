@@ -56,7 +56,7 @@ function resolveCommand(cmd) {
 // Above FLOW_HIGH unacknowledged the PTY is paused. Units are UTF-16 length, as the renderer acks.
 const COALESCE_MS = 4;
 const COALESCE_MAX = 256 * 1024;
-// Env overrides exist ONLY so tests can shrink the numbers (tests/pty-worker-flow.test.ts); the app never sets them.
+// Env overrides exist ONLY so tests can shrink the numbers (tests/terminal-output-flow.test.ts); the app never sets them.
 const envNum = (k, d) => { const v = Number(process.env[k]); return Number.isFinite(v) && v > 0 ? v : d; };
 const FLOW_HIGH = envNum('YOUCODED_PTY_FLOW_HIGH', 1024 * 1024);
 const FLOW_LOW = envNum('YOUCODED_PTY_FLOW_LOW', 256 * 1024);
@@ -65,7 +65,7 @@ const FLOW_LOW = envNum('YOUCODED_PTY_FLOW_LOW', 256 * 1024);
 const FLOW_STALL_MS = envNum('YOUCODED_PTY_FLOW_STALL_MS', 15000);
 const FLOW_POLL_MS = 25;
 // Test seam only (never set by the app): the worker stands frozen this long just as the child exits
-// while paused, as a loaded machine can make it — tests/pty-worker-flow.test.ts.
+// while paused, as a loaded machine can make it — tests/terminal-output-flow.test.ts.
 const TEST_EXIT_FREEZE_MS = envNum('YOUCODED_PTY_TEST_EXIT_FREEZE_MS', 0);
 // How long node-pty's "destroy the output socket" is held back, once, for a PTY whose read side
 // the brake has paused (see guardExitDrain).
@@ -81,7 +81,7 @@ let lastAckAt = 0;
 let flowPoll = null;
 let flowEverPaused = false; // this PTY's read side has been paused at least once
 
-// Date.now(), not hrtime: fake timers in tests/pty-worker-flow.test.ts must drive it.
+// Date.now(), not hrtime: fake timers in tests/terminal-output-flow.test.ts must drive it.
 function nowMs() { return Date.now(); }
 
 function sendBatch(data) {

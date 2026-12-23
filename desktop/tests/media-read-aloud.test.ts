@@ -130,7 +130,7 @@ describe('a cloud reading', () => {
   it('the no-account message names all three services', async () => {
     rows.google = []; rows.openai = []; rows.openrouter = [];
     const r: any = await reader.speak(req(), settings());
-    expect(r.error).toBe('No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.');
+    expect(r.error).toContain('No cloud voice is');
   });
 
   it('over the chat\'s limit shows the limit card; Stop on it reads nothing and charges nothing', async () => {

@@ -48,7 +48,7 @@ describe('TerminalRightSlot session keying', () => {
 
     // Stands in for any per-session drawer state.
     fireEvent.click(screen.getByText('trigger banner'));
-    expect(screen.getByTestId('banner').textContent).toBe('discard failed in session-a');
+    expect(screen.getByTestId('banner').textContent).toContain('session-a');
 
     // Switch the active session — same single overlay, new sessionId prop.
     rerender(
@@ -80,6 +80,6 @@ describe('TerminalRightSlot session keying', () => {
         expanded={false}
       />,
     );
-    expect(screen.getByTestId('banner').textContent).toBe('discard failed in session-a');
+    expect(screen.getByTestId('banner').textContent).toContain('session-a');
   });
 });

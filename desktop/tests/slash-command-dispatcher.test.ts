@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { dispatchSlashCommand, type DispatcherCallbacks } from '../src/renderer/state/slash-command-dispatcher';
+import { dispatchSlash as dispatchModelCommand } from './helpers/dispatch-slash-command';
 import { routeSlashResult } from '../src/renderer/state/native-slash-actions';
 import { YOUCODED_COMMANDS, expandWithAliases } from '../src/main/youcoded-commands';
 import { CC_BUILTIN_COMMANDS } from '../src/main/cc-builtin-commands';
@@ -8,25 +9,20 @@ import { ANDROID_LOCAL_CAPABILITIES } from '../src/shared/capabilities';
 // A screen whose host keeps no session record and reads its own terminal (an older computer).
 const NO_RECORD_SCREEN = { ...ANDROID_LOCAL_CAPABILITIES, sessionRecord: false };
 import { chatReducer } from '../src/renderer/state/chat-reducer';
-import type { ChatAction, ChatState } from '../src/renderer/state/chat-types';
+import type { ChatState } from '../src/renderer/state/chat-types';
 
-// `/model`, `/fast` and `/effort` are answered by Claude Code locally, with no assistant line, so
-// TRANSCRIPT_TURN_COMPLETE never fires: they must not dispatch USER_PROMPT, or the spinner never stops.
-function dispatchModelCommand(raw: string, callbacks: DispatcherCallbacks = {}, dispatch: (a: ChatAction) => void = () => {}) {
-  return dispatchSlashCommand({
-    raw,
-    sessionId: 'sess-1',
-    view: 'chat',
-    files: [],
-    dispatch,
-    timeline: [],
-    callbacks,
-    deferUiEffectsToRuntime: false,
-  });
-}
-
-// What a screen draws ITSELF, so it runs as a screen whose host has no record
-// (session-live-two-screens.test.ts covers the host's event).
+// Regression guard for the "Contemplating…" spinner that never stops after
+// typing `/model opus` (or `/fast on`, `/effort high`) into chat.
+//
+// Root cause: `/model`, `/fast` and `/effort` are answered by Claude Code
+// LOCALLY — no API call, so the transcript never gets an `assistant` line and
+// TRANSCRIPT_TURN_COMPLETE never fires. Before this fix, an arg'd command
+// returned `{ handled: false }`, which InputBar treats exactly like plain
+// text: it dispatches USER_PROMPT (isThinking: true) and nothing ever clears
+// it. See slash-command-dispatcher.ts's `/model`/`/fast`/`/effort` case for
+// the full story.
+// These pin what a screen draws ITSELF; a host with a record draws the divider from the host's event instead (tests/session-live-two-screens.test.ts),
+// so they run as a screen whose host has none (one-core R5-4a).
 beforeEach(() => { (window as any).claude = { capabilities: NO_RECORD_SCREEN }; });
 afterEach(() => { delete (window as any).claude; });
 

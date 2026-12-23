@@ -26,6 +26,7 @@ export const MARKETPLACE: readonly ScreenEntry[] = [
   { ...mp('library#plugin-turned-off-phone', 'view', 'narrow'), mark: 'library', viewport: { width: 390, height: 844 }, params: { turnedOff: '1' } },
   mp('marketplace/theme-detail', 'dialog'),
   mp('marketplace/theme-detail/not-installed', 'dialog'),
+  // A built-in theme (ships in the app): Apply only.
   { ...mp('marketplace/theme-detail/builtin', 'dialog') },
   mp('marketplace/integration-detail', 'dialog'),
   { ...mp('marketplace/integration-detail#failed', 'dialog', 'error-state'), params: { integration: 'failed' } },

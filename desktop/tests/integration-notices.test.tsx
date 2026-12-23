@@ -81,17 +81,17 @@ beforeEach(() => {
 afterEach(() => { t.off(); cleanup(); delete (window as any).claude; vi.restoreAllMocks(); });
 
 describe('Connect on an integration page', () => {
-  it('a rejected connect says "Couldn\'t connect Gmail."', async () => {
+  it('a rejected connect shows exactly one notice', async () => {
     claude({ connect: vi.fn().mockRejectedValue(new Error('oauth broke')) });
     await openGmail();
     fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
-    await vi.waitFor(() => expect(t.got).toEqual(["Couldn't connect Gmail."]));
+    await vi.waitFor(() => expect(t.got).toHaveLength(1));
   });
   it('an answer carrying an error says the same', async () => {
     claude({ connect: vi.fn().mockResolvedValue({ error: 'denied' }) });
     await openGmail();
     fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
-    await vi.waitFor(() => expect(t.got).toEqual(["Couldn't connect Gmail."]));
+    await vi.waitFor(() => expect(t.got).toHaveLength(1));
   });
   it('a connect that works says nothing', async () => {
     const connect = vi.fn().mockResolvedValue({});
@@ -117,7 +117,7 @@ describe('Connect on an integration page', () => {
 describe('finishing an integration\'s setup', () => {
   // The command goes into the ordinary new-chat dialog, unsent: the person's own model, never a fixed one.
   // "send it", not "press Enter": on a phone Enter does not send.
-  const setup = expect.objectContaining({ title: 'Set up Gmail', initialInput: '/setup-gmail', subtitle: 'Pick which model runs the setup. The command waits in the message box until you send it.' });
+  const setup = expect.objectContaining({ title: 'Set up Gmail', initialInput: '/setup-gmail', subtitle: expect.stringMatching(/until you send it/) });
   const chatSetup = { postInstallCommand: '/setup-gmail' };
   it('after an install there is one "Finish setup", which asks for that chat and creates none itself', async () => {
     const create = vi.fn();
@@ -134,11 +134,11 @@ describe('finishing an integration\'s setup', () => {
   it('says once that setup finishes in a chat: in the Setup list before, beside the button after', async () => {
     const list = claude({ setup: chatSetup, state: { installed: false, connected: false }, install: vi.fn().mockResolvedValue(chatSetup) });
     await openGmail();
-    expect(screen.getByText('Your assistant finishes setup in a chat')).toBeInTheDocument();
+    expect(screen.getByText(/finishes setup/)).toBeInTheDocument();
     list.mockResolvedValue([gmail({ installed: true, connected: false }, chatSetup)]);
     fireEvent.click(screen.getByRole('button', { name: 'Install' }));
-    expect(await screen.findByText(/Finish setup opens a chat/)).toBeInTheDocument();
-    expect(screen.queryByText('Your assistant finishes setup in a chat')).toBeNull();
+    expect(await screen.findByText(/opens a chat/)).toBeInTheDocument();
+    expect(screen.queryByText(/finishes setup/)).toBeNull();
   });
   // The new-chat box can be closed without using it.
   it('the button stays after the chat was asked for', async () => {

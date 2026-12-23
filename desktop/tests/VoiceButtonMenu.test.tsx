@@ -103,7 +103,7 @@ describe('the card after voice typing failed', () => {
   });
   it('one that stopped part way also offers Try again, with the engine’s words under Details', () => {
     const m = open({});
-    expect(screen.getByRole('alert')).toHaveTextContent('Voice input stopped before it finished.');
+    expect(screen.getByRole('alert')).toHaveTextContent(/Voice input stopped before/);
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(m.onStart).toHaveBeenCalled();
   });

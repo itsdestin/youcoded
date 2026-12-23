@@ -182,7 +182,8 @@ export class ParentDeliveries {
       return;
     }
     // A report may be in the transcript though the ledger never heard.
-    let receipts: Set<string>;
+    // null = transcript unreadable: dead owners are still cleaned up (that needs no transcript), nothing is delivered.
+    let receipts: Set<string> | null;
     // Host notes already in the transcript, to tell which stopped helpers the model has been told about.
     let notes = '';
     try {
@@ -196,11 +197,11 @@ export class ParentDeliveries {
     } catch (err) {
       // Absence proves nothing unless the whole transcript was read.
       log('WARN', 'NativeSessionHost', 'delivery receipt reconcile could not read transcript', { parentId, error: String(err) });
-      return;
+      receipts = null;
     }
     let hasUndelivered = false;
     for (const rec of records) {
-      if (rec.background && !rec.delivered && (!rec.claimedBy || !isOwnerAlive(rec.claimedBy))) {
+      if (receipts && rec.background && !rec.delivered && (!rec.claimedBy || !isOwnerAlive(rec.claimedBy))) {
         try {
           if (receipts.has(reportKey(rec.childId, rec.parentToolCallId, rec.runNumber))) {
             await this.host.ledger.confirmDelivered(cwd, parentId, rec.childId, rec.runNumber ?? 1);
@@ -225,6 +226,7 @@ export class ParentDeliveries {
       // The original snapshot: only background 'completed' or 'failed' runs owe a delivery.
       if (rec.background && (rec.status === 'completed' || rec.status === 'failed') && !rec.delivered) hasUndelivered = true;
     }
+    if (!receipts) return;
     if (hasUndelivered) this.queueDelivery(parentId, true); // recovered at reopen: held for the user's next message
     this.noteStoppedHelpers(parentId, cwd, notes);
   }

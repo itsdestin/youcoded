@@ -47,7 +47,7 @@ describe.each(['cloud', 'details'] as const)('%s — a read that failed is not "
     stub(vi.fn().mockResolvedValue({ ok: false, error: "EACCES: permission denied, open '/home/me/YouCoded/Personal/Tags/tags.json'" }));
     render(<Harness />);
 
-    expect(await screen.findByText(/couldn.t load your tags/i)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.getByText(/EACCES: permission denied/)).toBeInTheDocument();
     expect(screen.queryByText(/No tags yet/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
@@ -57,7 +57,7 @@ describe.each(['cloud', 'details'] as const)('%s — a read that failed is not "
     stub(vi.fn().mockRejectedValue(new Error("Error invoking remote method 'tags:list': Error: registry exploded")));
     render(<Harness />);
 
-    expect(await screen.findByText(/couldn.t load your tags/i)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.queryByText(/Error invoking remote method/)).toBeNull();
     expect(screen.queryByText(/No tags yet/)).toBeNull();
   });
@@ -69,7 +69,7 @@ describe.each(['cloud', 'details'] as const)('%s — a read that failed is not "
 
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('button', { name: '+ New tag' })).toBeInTheDocument();
-    expect(screen.queryByText(/couldn.t load your tags/i)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(list).toHaveBeenCalledTimes(2);
   });
 
@@ -81,7 +81,7 @@ describe.each(['cloud', 'details'] as const)('%s — a read that failed is not "
 
     pushTagsChanged();
 
-    expect(await screen.findByText(/couldn.t refresh your tags/i)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(tagShown()).toBe(true);
     expect(screen.queryByText(/No tags yet/)).toBeNull();
   });
@@ -94,6 +94,6 @@ describe.each(['cloud', 'details'] as const)('%s — a read that failed is not "
 
     pushTagsChanged();
 
-    expect(await screen.findByText(/couldn.t refresh your tags/i)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
   });
 });

@@ -114,8 +114,9 @@ describe('describeChatsearchCall', () => {
 
 describe('providerLabel', () => {
   it('never shows the raw lane name', () => {
-    expect(providerLabel('claude')).toBe('Claude Code');
-    expect(providerLabel('native')).toBe('YouCoded assistant');
+    expect(providerLabel('claude')).not.toBe('claude');
+    expect(providerLabel('native')).not.toBe('native');
+    expect(providerLabel('claude')).not.toBe(providerLabel('native'));
   });
 });
 

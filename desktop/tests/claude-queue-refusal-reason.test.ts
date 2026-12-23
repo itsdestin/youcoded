@@ -15,7 +15,7 @@ describe('refusal reasons', () => {
   it('a pasted picture that cannot be read as a file', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'queue-reason-'));
     try {
-      // A folder where the picture should be. (A picture that is gone is named instead: claude-queue-attachments.test.ts.)
+      // A folder where the picture should be. (A picture that is gone is named instead: queued-message-input.test.ts.)
       await mkdir(path.join(root, 'paste-1.png'));
       await expect(retainQueueAttachments(root, '22222222-2222-2222-2222-222222222222', [path.join(root, 'paste-1.png')], root, path.join(root, 'uploads')))
         .rejects.toMatchObject({ reason: 'file-unreadable' });

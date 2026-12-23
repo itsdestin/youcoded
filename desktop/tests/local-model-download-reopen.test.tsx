@@ -188,9 +188,9 @@ describe('typed settings are not lost', () => {
     const box = screen.getByLabelText('Context length for this model');
     fireEvent.change(box, { target: { value: '32' } });
     fireEvent.blur(box);
-    expect(screen.getByText('Context length must be at least 1024 tokens.')).toBeTruthy();
+    expect(screen.getByText(/Context length must be/)).toBeTruthy();
     fireEvent.change(box, { target: { value: '3' } });
-    expect(screen.queryByText('Context length must be at least 1024 tokens.')).toBeNull();
+    expect(screen.queryByText(/Context length must be/)).toBeNull();
     expect(setSettings).not.toHaveBeenCalled();
   });
 

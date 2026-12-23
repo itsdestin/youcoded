@@ -26,7 +26,7 @@ describe('notes that came with a page, in its chat', () => {
     const answered = vi.spyOn(bridge, 'answerNotes');
     render(<Strip sessionId="chat-1" />);
     await settle();
-    expect(screen.getByText('This page came with notes for the assistant.')).toBeTruthy();
+    expect(screen.getByText(/This page came with/)).toBeTruthy();
     await press('Allow');
     expect(answered).toHaveBeenCalledWith('page-money', true, 'sha256:sample');
     expect(screen.getByText('The assistant reads this page’s notes in your next new chat.')).toBeTruthy();
@@ -58,9 +58,9 @@ describe('notes that came with a page, in its chat', () => {
     host('?shareNotes=changed');
     render(<Strip sessionId="chat-3" />);
     await settle();
-    expect(screen.getByText('The notes for the assistant changed.')).toBeTruthy();
+    expect(screen.getByText(/The notes for the/)).toBeTruthy();
     await press('Read');
-    expect(screen.getByText(/When someone says they paid a bill/)).toBeTruthy();
+    expect(screen.getByText(/When someone says they/)).toBeTruthy();
   });
 
   it('shows nothing for a page with no question to ask, or notes the chat already has', async () => {
@@ -77,7 +77,7 @@ describe('notes that came with a page, in its chat', () => {
     await settle();
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Use the page’s notes' })); });
     expect(answered).toHaveBeenCalledWith('page-money', false, 'sha256:sample');
-    expect(screen.getByText('Not used. The assistant does not read them.')).toBeTruthy();
+    expect(screen.getByText(/Not used\. The assistant/)).toBeTruthy();
   });
 });
 
@@ -98,7 +98,7 @@ describe('notes on a paired phone or browser', () => {
     await settle();
     noAllow();
     await press('Read');
-    expect(screen.getByText(/When someone says they paid a bill/)).toBeTruthy();
+    expect(screen.getByText(/When someone says they/)).toBeTruthy();
     noAllow();
     await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Don’t use' }).at(-1)!); });
     expect(answered).toHaveBeenCalledWith('page-money', false, 'sha256:sample');

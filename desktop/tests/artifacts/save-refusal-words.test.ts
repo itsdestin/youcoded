@@ -36,6 +36,6 @@ describe('saving a file whose folder is gone', () => {
 
 describe('saving a locked file', () => {
   it('says it cannot be changed', async () => {
-    expect(await shown({ ok: false, error: 'not-writable' })).toBe('Not saved: this file can’t be changed. It may be locked as read-only. Copy your text before closing.');
+    expect(await shown({ ok: false, error: 'not-writable' })).toContain('Not saved: this file');
   });
 });

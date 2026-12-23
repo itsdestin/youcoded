@@ -1107,6 +1107,11 @@ contextBridge.exposeInMainWorld('claude', {
   // `claude auth status`. No sign-out: Claude Code owns its login. `refresh: true` skips main's cache.
   claudeCode: {
     ...shared.claudeCode,
+    onInstallProgress: (cb: (p: import('../shared/claude-install-types').ClaudeInstallProgress) => void) => {
+      const listener = (_e: unknown, p: import('../shared/claude-install-types').ClaudeInstallProgress) => cb(p);
+      ipcRenderer.on(IPC.CLAUDE_CODE_INSTALL_PROGRESS, listener);
+      return () => ipcRenderer.removeListener(IPC.CLAUDE_CODE_INSTALL_PROGRESS, listener);
+    },
     signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CLAUDE_CODE_SIGN_IN)),
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CLAUDE_CODE_CANCEL_SIGN_IN)),
   },

@@ -55,7 +55,9 @@ describe('copy button on a reply', () => {
     // The hover reveal is a stylesheet rule on the bubble (jsdom cannot hover), so read the sheet.
     expect(reveal.parentElement!.classList).toContain('assistant-bubble');
     expect(readFileSync('src/renderer/styles/globals.css', 'utf8')).toContain('.assistant-bubble:hover > [data-reply-copy] { opacity: 1; }');
+    // styling-hook: these are how the buttons become reachable by keyboard and touch
     expect(reveal.className).toContain('focus-within:opacity-100');
+    // styling-hook: these are how the buttons become reachable by keyboard and touch
     expect(reveal.className).toContain('touch-faint');
   });
 

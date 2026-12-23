@@ -183,8 +183,10 @@ export default function ConnectGithubModal({ onClose, onConnected, layer, signIn
         aria-label="Connect GitHub"
         scrollBody={false}
         className="p-5"
-        // Needs a live device-code flow to show; `explore` covers it.
-        noScreen="a live GitHub device-code OAuth poll in flight; explore covers it"
+        // WHY marked only at the code stage (the one with the real content): the checking and error stages are
+        // a spinner or one line, and a spinner must never count as "showing". Photo build: the workbench's fake
+        // GitHub hands out a sample code (`?github=code`). The mark draws nothing.
+        screen={stage === 'code' && code ? 'settings/account/connections/connect-github' : undefined}
       >
         <div className="flex items-start justify-between gap-3">
           <div id="connect-github-title" className="text-sm font-semibold text-fg">Connect GitHub</div>

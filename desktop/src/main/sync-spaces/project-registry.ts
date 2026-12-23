@@ -65,7 +65,7 @@ function parseEntry(json: string): ProjectRegistryEntry | null {
 // PURE, commutative + associative, so any copy order converges. TRAP: `laterOf` breaks an
 // equal-clock tie on JSON.stringify of what it is given, so give each dimension a wrapper with
 // ONLY its own value. A whole entry makes the result depend on readdir order. Pinned by
-// sync-spaces-project-registry.test.ts → "converges on the same record for every fold order".
+// sync-projects-and-devices.test.ts → "converges on the same record for every fold order".
 export function mergeProjectEntries(a: ProjectRegistryEntry, b: ProjectRegistryEntry): ProjectRegistryEntry {
   const state: ProjectState = a.state === 'stopped' || b.state === 'stopped' ? 'stopped' : 'active';
   const newer = laterOf(a, b, a.updatedAt, b.updatedAt); // displayName LWW, content-tiebroken

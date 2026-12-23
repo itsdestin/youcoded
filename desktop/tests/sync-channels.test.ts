@@ -1,5 +1,5 @@
 // The sync, syncspaces and github channels: who may call what, the open-folder branch and
-// the device/lease guards. channel-table-families.test.ts covers the generic checks.
+// the device/lease guards. channel-table-doors.test.ts covers the generic checks.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';

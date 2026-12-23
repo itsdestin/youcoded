@@ -76,7 +76,7 @@ describe('choosing files', () => {
     void ask({ kind: 'files' });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Your computer' }));
     await press(/^Pictures/);
-    await screen.findByText(/doesn’t let YouCoded open this folder/);
+    await screen.findByText(/doesn’t let YouCoded open/);
     await press('Try again');
     await screen.findByText('a.png');
   });

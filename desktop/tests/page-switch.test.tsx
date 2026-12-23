@@ -39,7 +39,7 @@ describe('the update notice on the next page', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Update' }));
     await screen.findByText('The first page could not be updated.');
     view.rerender(<PageUpdateBanner pageId="personal:two" name="Two" onKeepChanges={() => {}} />);
-    await screen.findByText('A new version of Two is available.');
+    await screen.findByText(/A new version of/);
     expect(screen.queryByText('The first page could not be updated.')).toBeNull();
   });
 });

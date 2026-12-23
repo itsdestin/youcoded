@@ -9,7 +9,7 @@ describe('formatVersionLine', () => {
     expect(formatVersionLine({ version: 'unknown', build: '17' })).toBe('YouCoded');
   });
 
-  // Release builds must render exactly as they did before the channel existed.
+  // WHY kept: this string is parsed and pasted into every bug ticket, so its exact format is behaviour, not UI copy.
   it('renders a plain release version with no channel', () => {
     expect(formatVersionLine({ version: '1.2.4' })).toBe('YouCoded 1.2.4');
   });

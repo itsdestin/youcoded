@@ -108,7 +108,7 @@ describe('updating from the marketplace', () => {
   it('says so when the store lists nothing, rather than a heading over a blank page', async () => {
     empty = true;
     await renderScreen();
-    expect(await screen.findByText('The marketplace has nothing to show right now.')).toBeTruthy();
+    expect(await screen.findByText(/The marketplace has nothing/)).toBeTruthy();
     expect(screen.queryByText('Explore')).toBeNull();
   });
 });

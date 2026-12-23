@@ -20,11 +20,13 @@ async function list(mode: FileChooserMode) {
 describe('PageFileChooser', () => {
   // The popup is at most 700px tall: a full-height file list pushed the "File name" box of a save below the fold.
   it('keeps the file list short when saving, so the name box is in view', async () => {
+    // styling-hook: jsdom has no layout; this height keeps the File name box in view
     expect(await list({ kind: 'save', ask: 'a', suggestedName: 'Budget.csv' })).toHaveClass('max-h-56');
     expect(screen.getByLabelText('File name')).toHaveValue('Budget.csv');
   });
 
   it('gives the list the room when only choosing a file', async () => {
+    // styling-hook: jsdom has no layout; this height keeps the File name box in view
     expect(await list({ kind: 'open', ask: 'a' })).toHaveClass('max-h-104');
   });
 });

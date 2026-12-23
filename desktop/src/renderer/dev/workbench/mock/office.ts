@@ -8,6 +8,10 @@ import type { OfficeBridge, OfficeFile, OfficeVersion } from '../../../../shared
  * 'ok' and writes nothing. */
 export function createOfficeMock(empty: boolean): OfficeBridge {
   const HOUR = 3_600_000;
+  // `?office=<state>`: failures a real host can answer with (`failed`, `unavailable`, `versions-error`,
+  // `versions-empty`). The `-later` forms answer the Pages list normally and fail Office's own request.
+  const state = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('office');
+  let statusCalls = 0;
   const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
   // `let`: Rename, Make a copy and Remove from Recent change them.
   let recent: OfficeFile[] = empty ? [] : OFFICE_FILES.map((f, i) => ({ ...f, at: ago([0.4, 5, 30][i] * HOUR) }));
@@ -28,7 +32,11 @@ export function createOfficeMock(empty: boolean): OfficeBridge {
   const withName = (f: OfficeFile, name: string): OfficeFile => ({ ...f, name, path: `${f.path.slice(0, f.path.lastIndexOf('/') + 1)}${name}` });
   let created = 0;
   return {
-    status: async () => ({ available: true, recent, project: empty ? null : { name: 'community-garden', files: projectFiles } }),
+    status: async () => {
+      const nth = ++statusCalls;
+      if (state === 'failed' || (state === 'failed-later' && nth > 1)) throw new Error('Mock failure (office.status)');
+      return { available: state !== 'unavailable' && !(state === 'unavailable-later' && nth > 1), recent, project: empty ? null : { name: 'community-garden', files: projectFiles } };
+    },
     // Home's row actions.
     rename: async (path, newName) => {
       const f = everywhere().find((x) => x.path === path);
@@ -87,7 +95,8 @@ export function createOfficeMock(empty: boolean): OfficeBridge {
     close: async () => {},
     saveCopy: async (_token, mode) => (mode === 'check' ? { ok: true, possible: true } : { ok: true, folder: 'Documents', path: '/home/you/Documents/Garden plan (copy).docx', ...(mode === 'again' ? { unchanged: true } : {}) }),
     versions: async () => {
-      if (empty) return [];
+      if (state === 'versions-error') throw new Error('Mock failure (office.versions)');
+      if (empty || state === 'versions-empty') return [];
       const v = (id: string, h: number, reason: OfficeVersion['reason']): OfficeVersion => ({ id, at: ago(h * HOUR), reason, bytes: 37_000 });
       return [v('v4', 0.1, 'autosave'), v('v3', 0.4, 'opened'), v('v2', 3, 'autosave'), v('v1', 26, 'opened')];
     },

@@ -1,0 +1,166 @@
+# Release walk-through (plan: youcoded-dev docs/active/plans/2026-11-01-real-app-testing.md, Phase 3).
+# Uses test builds only, on throwaway GitHub machines: it never tags, publishes or updates anything.
+# Linux tests the nightly build; Windows and Mac install the real installers silently and walk the same steps.
+name: Release walk-through
+on:
+  # WHY (Destin, 2026-12-13): the full walk-through (~$0.10 a run, $2 cap per run) runs every night on its own, on the newest
+  # successful master builds, so a break shows up the morning after the change that caused it. 09:30 UTC is two hours after
+  # the nightly Desktop CI run (07:23) whose prepared app it tests (that artifact is kept for only one day). Schedules run
+  # only from the default branch, so this starts after merge; nothing below depends on a branch name.
+  schedule:
+    - cron: '30 9 * * *'
+  workflow_dispatch:
+    inputs:
+      run:
+        description: 'Desktop CI run whose builds to test (blank = latest scheduled nightly)'
+        required: false
+      installers:
+        description: 'Desktop Test Build run whose Windows/Mac installers to test (blank = the latest published release)'
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  # Which Windows/Mac installers to test. A manual run keeps its own input. A scheduled run takes the newest SUCCESSFUL
+  # master Desktop Test Build (those are started by hand, not nightly, and their installers are kept 7 days); with none
+  # in that window the jobs below fall back to the latest published release, exactly as a blank manual input does.
+  pick:
+    name: Pick the installers to test
+    runs-on: ubuntu-latest
+    outputs:
+      installers: ${{ steps.p.outputs.installers }}
+    steps:
+      - id: p
+        env: { GH_TOKEN: '${{ github.token }}', INPUT: '${{ inputs.installers }}', EVENT: '${{ github.event_name }}' }
+        run: |
+          RUN="$INPUT"
+          if [ -z "$RUN" ] && [ "$EVENT" = schedule ]; then
+            # WHY --branch master and --status success: a branch's test build is not what ships, and a failed build uploads no installer.
+            RUN=$(gh run list -R "$GITHUB_REPOSITORY" --workflow 'Desktop Test Build' --branch master --status success --limit 1 --json databaseId -q '.[0].databaseId' || true)
+          fi
+          echo "installers=$RUN" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Linux — walk-through on the real app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with: { sparse-checkout: .github/real-app }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with: { node-version: '22' }
+      - name: Get the packaged app
+        env: { GH_TOKEN: '${{ github.token }}', RUN: '${{ inputs.run }}' }
+        run: |
+          # WHY --status success (fresh review F3): the newest scheduled run may have failed and uploaded no app
+          [ -n "$RUN" ] || RUN=$(gh run list -R "$GITHUB_REPOSITORY" --workflow 'Desktop CI' --event schedule --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          echo "Testing builds from Desktop CI run $RUN" >> "$GITHUB_STEP_SUMMARY"
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n prepared-app -D prepared
+          mkdir app && tar --zstd -xpf prepared/prepared.tar.zst -C app
+          ls app | head
+      - name: Install the walk-through's browser driver
+        run: cd .github/real-app/walkthrough && npm i --no-save --silent playwright-core@1.64.0
+      - name: Use the app as a brand-new user
+        env:
+          WALKTHROUGH_KEY: ${{ secrets.YOUCODED_TEST_ANTHROPIC_KEY }}
+        # WHY the keyring: a normal Linux desktop has one, and the app stores keys in it. Without it the app
+        # (correctly) refuses to save the key — seen on the first run, 2026-11-01.
+        run: |
+          # WHY update first (2026-11-12): the machine's package list was stale and the install 404'd before the app ever opened.
+          sudo apt-get update -qq > /dev/null
+          sudo apt-get install -y -qq gnome-keyring dbus-x11 > /dev/null
+          # The Chrome sandbox helper must be owned by root with the setuid bit — exactly what the .deb installer does.
+          sudo chown root:root app/chrome-sandbox && sudo chmod 4755 app/chrome-sandbox
+          exe=$(find app -maxdepth 1 -type f -iname 'youcoded' | head -1); echo "app: $exe"
+          dbus-run-session -- bash -c '
+            echo -n walkthrough | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+            xvfb-run --auto-servernum -s "-screen 0 1440x900x24" node .github/real-app/walkthrough/walkthrough.mjs "$PWD/'"$exe"'" "$PWD/look"'
+      - name: Hide anything key-shaped before saving the recording
+        # WHY: artifacts on this public repo can be downloaded; GitHub only masks the whole secret in logs.
+        if: always()
+        run: find look -type f \( -name '*.log' -o -name '*.json' \) -exec sed -i -E 's/sk-ant-[A-Za-z0-9_.-]+/sk-ant-[hidden]/g' {} +
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        if: always()
+        with: { name: linux-walkthrough, path: look/, retention-days: 7 }
+
+  windows:
+    name: Windows — install, then walk-through
+    needs: pick
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with: { sparse-checkout: .github/real-app }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with: { node-version: '22' }
+      - name: Get the real installer and install it silently, as a user's double-click would
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}', RUN: '${{ needs.pick.outputs.installers }}' }
+        run: |
+          if ($env:RUN) { gh run download $env:RUN -R $env:GITHUB_REPOSITORY -n youcoded-desktop-windows -D inst; "Installer from Desktop Test Build run $env:RUN" >> $env:GITHUB_STEP_SUMMARY }
+          else { gh release download -R $env:GITHUB_REPOSITORY -p 'YouCoded-Installer-*.exe' -D inst; "Installer from the latest published release" >> $env:GITHUB_STEP_SUMMARY }
+          $exe = (Get-ChildItem inst\*.exe)[0].FullName; "installer: $exe"
+          Start-Process $exe -ArgumentList '/S' -Wait
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Programs","$env:ProgramFiles" -Recurse -Filter 'YouCoded.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $app) { Write-Error 'installed YouCoded.exe not found'; exit 1 }
+          "APP=$($app.FullName)" | Out-File -Append $env:GITHUB_ENV
+      - name: Install the walk-through's browser driver
+        shell: bash
+        run: cd .github/real-app/walkthrough && npm i --no-save --silent playwright-core@1.64.0
+      - name: Use the app as a brand-new user
+        shell: bash
+        env: { WALKTHROUGH_KEY: '${{ secrets.YOUCODED_TEST_ANTHROPIC_KEY }}' }
+        run: node .github/real-app/walkthrough/walkthrough.mjs "$APP" "$PWD/look"
+      - name: Hide anything key-shaped before saving the recording
+        if: always()
+        shell: bash
+        run: find look -type f \( -name '*.log' -o -name '*.json' \) -exec sed -i -E 's/sk-ant-[A-Za-z0-9_.-]+/sk-ant-[hidden]/g' {} +
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        if: always()
+        with: { name: windows-walkthrough, path: look/, retention-days: 7 }
+
+  mac:
+    name: Mac — install, then walk-through
+    needs: pick
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with: { sparse-checkout: .github/real-app }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with: { node-version: '22' }
+      - name: Get the real installer and drag the app into Applications, as a user would
+        env: { GH_TOKEN: '${{ github.token }}', RUN: '${{ needs.pick.outputs.installers }}' }
+        run: |
+          if [ -n "$RUN" ]; then gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n youcoded-desktop-macos -D inst; echo "Installer from Desktop Test Build run $RUN" >> "$GITHUB_STEP_SUMMARY"
+          else gh release download -R "$GITHUB_REPOSITORY" -p 'YouCoded-Installer-*-arm64.dmg' -D inst; echo "Installer from the latest published release" >> "$GITHUB_STEP_SUMMARY"; fi
+          dmg=$(ls inst/*arm64*.dmg 2>/dev/null | head -1); [ -n "$dmg" ] || dmg=$(ls inst/*.dmg | head -1); echo "installer: $dmg"
+          hdiutil attach "$dmg" -nobrowse -mountpoint /Volumes/yc > /dev/null
+          app=$(find /Volumes/yc -maxdepth 1 -name '*.app' | head -1); cp -R "$app" /Applications/
+          bin=$(find "/Applications/$(basename "$app")/Contents/MacOS" -type f -perm +111 | head -1)
+          echo "APP=$bin" >> "$GITHUB_ENV"
+      - name: Install the walk-through's browser driver
+        run: cd .github/real-app/walkthrough && npm i --no-save --silent playwright-core@1.64.0
+      - name: Use the app as a brand-new user
+        env: { WALKTHROUGH_KEY: '${{ secrets.YOUCODED_TEST_ANTHROPIC_KEY }}' }
+        run: node .github/real-app/walkthrough/walkthrough.mjs "$APP" "$PWD/look"
+      - name: Hide anything key-shaped before saving the recording
+        if: always()
+        run: find look -type f \( -name '*.log' -o -name '*.json' \) -exec sed -i '' -E 's/sk-ant-[A-Za-z0-9_.-]+/sk-ant-[hidden]/g' {} +
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        if: always()
+        with: { name: mac-walkthrough, path: look/, retention-days: 7 }
+
+  # Phone alert when any job above failed (ntfy, same secret as the drift checks). Runs even though the others failed.
+  alert:
+    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    needs: [pick, linux, windows, mac]
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with: { sparse-checkout: .github/actions }
+      - uses: ./.github/actions/failure-alert
+        with:
+          check-name: release walk-through
+          ntfy-topic: ${{ secrets.NTFY_TOPIC }}
+          github-token: ${{ github.token }}

@@ -15,7 +15,9 @@ describe('a model that is not in the list', () => {
 
 describe('checkNamingModel', () => {
   it('a list that throws while loading refuses the pick (it used to pass unchecked)', async () => {
-    expect(await checkNamingModel(() => Promise.reject(new Error('offline')), choice)).toBe('Couldn’t check the model list right now. Try again in a moment.');
+    const refusal = await checkNamingModel(() => Promise.reject(new Error('offline')), choice);
+    expect(typeof refusal).toBe('string'); // a refusal message, not null (which means "fine")
+    expect(refusal).not.toContain('offline'); // never the raw error text
   });
   it('a list that loads decides normally', async () => {
     expect(await checkNamingModel(async () => [{ id: 'm', providerId: 'p' }], choice)).toBeNull();

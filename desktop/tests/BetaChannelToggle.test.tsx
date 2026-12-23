@@ -86,11 +86,11 @@ describe('BetaChannelRow', () => {
     update.setBetaChannel.mockRejectedValueOnce(new Error('config locked')).mockResolvedValueOnce({ betaChannel: true, effective: true });
     render(<BetaChannelRow />);
     fireEvent.click(await screen.findByRole('switch', { name: 'Get beta builds' }));
-    expect(await screen.findByText("Couldn't save the beta builds setting")).toBeTruthy();
+    expect(await screen.findByText(/Couldn't save the beta/)).toBeTruthy();
     expect(screen.getByRole('switch', { name: 'Get beta builds' }).getAttribute('aria-checked')).toBe('false');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Get beta builds' }).getAttribute('aria-checked')).toBe('true'));
-    expect(screen.queryByText("Couldn't save the beta builds setting")).toBeNull();
+    expect(screen.queryByText(/Couldn't save the beta/)).toBeNull();
   });
 
   it('says when automatic updates could not be saved', async () => {
@@ -99,7 +99,7 @@ describe('BetaChannelRow', () => {
     (update as any).setAutoInstall = vi.fn().mockResolvedValue({ ok: false, error: 'config locked' });
     render(<AutoInstallRow />);
     fireEvent.click(await screen.findByRole('switch', { name: 'Install updates automatically' }));
-    expect(await screen.findByText("Couldn't save the automatic updates setting")).toBeTruthy();
+    expect(await screen.findByText(/Couldn't save the automatic/)).toBeTruthy();
     expect(screen.getByRole('switch', { name: 'Install updates automatically' }).getAttribute('aria-checked')).toBe('true');
   });
 

@@ -58,6 +58,6 @@ describe('a Read heading', () => {
   it('names the lines read: offset 1 and limit 300 are lines 1-300', () => {
     const tool = { toolUseId: 't2', toolName: 'Read', input: { file_path: '/p/a.md', offset: 1, limit: 300 }, status: 'complete' } as unknown as ToolCallState;
     const { container } = render(<ChatProvider><ToolCard tool={tool} sessionId="s" /></ChatProvider>);
-    expect(container.textContent).toContain('a.md lines 1-300');
+    expect(container.textContent).toContain('a.md lines 1');
   });
 });

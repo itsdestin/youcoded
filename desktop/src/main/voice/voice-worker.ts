@@ -14,7 +14,7 @@ import { addonPath, wrapperEntryPath, modelDir, MODEL_FILES } from './voice-pin'
 export const VOICE_SAMPLE_RATE = 16_000;
 
 /** 100 ms; all timing counts frames. */
-export const FRAME_SAMPLES = VOICE_SAMPLE_RATE / 10;
+const FRAME_SAMPLES = VOICE_SAMPLE_RATE / 10;
 
 /** Below this RMS (0..1) a frame is silence. Generous on purpose: it only places
  *  cuts. The 2 s microphone stop lives in the service. */
@@ -96,7 +96,7 @@ function rmsOf(samples: Float32Array, from: number, count: number): number {
 }
 
 /** Seconds of quiet at the end. */
-export function trailingSilenceSeconds(frames: readonly number[]): number {
+function trailingSilenceSeconds(frames: readonly number[]): number {
   let quiet = 0;
   for (let i = frames.length - 1; i >= 0; i -= 1) {
     if (frames[i] >= SPEECH_RMS_FLOOR) break;
@@ -110,7 +110,7 @@ function heardSpeech(frames: readonly number[]): boolean {
   return frames.some((f) => f >= SPEECH_RMS_FLOOR);
 }
 
-export function shouldCommitOnPause(segmentSeconds: number, frames: readonly number[]): boolean {
+function shouldCommitOnPause(segmentSeconds: number, frames: readonly number[]): boolean {
   if (segmentSeconds <= COMMIT_MIN_SECONDS) return false;
   if (!heardSpeech(frames)) return false;
   return trailingSilenceSeconds(frames) >= COMMIT_PAUSE_SECONDS;
@@ -118,7 +118,7 @@ export function shouldCommitOnPause(segmentSeconds: number, frames: readonly num
 
 /** Where to cut a too-long stretch: the quietest tenth of the last second, so a
  *  word isn't split. Returns a sample count. */
-export function hardCutSamples(frames: readonly number[], totalSamples: number): number {
+function hardCutSamples(frames: readonly number[], totalSamples: number): number {
   const lookback = Math.min(10, frames.length); // the last second, in frames
   if (lookback === 0) return totalSamples;
   const first = frames.length - lookback;

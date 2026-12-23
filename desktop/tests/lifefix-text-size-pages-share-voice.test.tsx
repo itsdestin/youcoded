@@ -77,7 +77,7 @@ describe('Save as a file says what happened', () => {
     render(<PageShareButton pageId="personal:money" name="Money" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    fireEvent.click(await screen.findByText('Only people I send it to'));
+    fireEvent.click(await screen.findByText(/Only people I send/));
     fireEvent.click(await screen.findByRole('button', { name: 'Save as a file' }));
     expect(await screen.findByText(SAVED)).toBeInTheDocument();
   });
@@ -89,7 +89,7 @@ describe('the share summary', () => {
     render(<PageShareButton pageId="personal:money" name="Money" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
     expect(await screen.findByText('What was changed')).toBeInTheDocument();
-    expect(screen.getByText(/^Your saved entries \(2 kids, 2 done\)\. Off: they are left out/)).toBeInTheDocument();
+    expect(screen.getByText(/2 kids, 2 done/)).toBeInTheDocument();
   });
 });
 

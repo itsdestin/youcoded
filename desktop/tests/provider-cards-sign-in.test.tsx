@@ -151,18 +151,18 @@ describe('the OpenRouter card and the chat', () => {
     fireEvent.click(screen.getByRole('button', { name: 'API Key' }));
     fireEvent.change(await screen.findByLabelText('API key'), { target: { value: 'sk-or-v1-new' } });
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
-    expect(await screen.findByText('Sign in successful. Send another message to continue.')).toBeInTheDocument();
+    expect(await screen.findByText(/Sign in successful\. Send/)).toBeInTheDocument();
   });
 
   it("Cancel in Settings ends the chat's sign-in without calling it a success", async () => {
     const claude = stubOpenRouter({ providers: { list: async () => [{ ...orRow, connectedVia: 'browser' }], test: async () => ({ ok: false }) } });
     card();
     fireEvent.click((await screen.findAllByRole('button', { name: 'Sign in with OpenRouter' }))[0]);
-    await screen.findByText('Browser opened, please continue to sign in.');
+    await screen.findByText(/Browser opened, please continue/);
     const [, settingsCancel] = screen.getAllByRole('button', { name: 'Cancel' });
     fireEvent.click(settingsCancel);
     expect(claude.openrouter.cancelSignIn).toHaveBeenCalled();
-    expect(screen.queryByText('Browser opened, please continue to sign in.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Browser opened, please continue/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Sign in successful/)).not.toBeInTheDocument();
   });
 
@@ -170,7 +170,7 @@ describe('the OpenRouter card and the chat', () => {
     const claude = stubOpenRouter();
     render(<ProviderSignInCard provider="openrouter" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with OpenRouter' }));
-    await screen.findByText('Browser opened, please continue to sign in.');
+    await screen.findByText(/Browser opened, please continue/);
     await claude.openrouter.cancelSignIn();
     expect(await screen.findByText('Signing in failed.', undefined, { timeout: 4000 })).toBeInTheDocument();
   });

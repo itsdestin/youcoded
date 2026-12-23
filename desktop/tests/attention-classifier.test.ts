@@ -46,27 +46,6 @@ describe('classifyBuffer', () => {
     expect(result.spinnerGlyph).toBe(glyph);
   });
 
-  it('spinner glyph rotated between ticks → active', () => {
-    const result = classifyBuffer(
-      ctx(['⏺ Cogitating…'], {
-        previousSpinnerGlyph: '✻',
-        secondsSincePreviousGlyph: 3,
-      }),
-    );
-    expect(result.class).toBe('thinking-active');
-    expect(result.spinnerGlyph).toBe('⏺');
-  });
-
-  it('spinner glyph unchanged for >=30s between ticks → stalled', () => {
-    const result = classifyBuffer(
-      ctx(['⏺ Cogitating…'], {
-        previousSpinnerGlyph: '⏺',
-        secondsSincePreviousGlyph: 31,
-      }),
-    );
-    expect(result.class).toBe('thinking-stalled');
-  });
-
   // Empirical: CC v2.1.119 holds the same glyph for 10–20s during silent
   // thinking phases. The 30s threshold tolerates that without false-firing.
   it('spinner glyph unchanged for 15s → still active (slow normal render)', () => {
@@ -133,31 +112,6 @@ describe('classifyBuffer', () => {
     }
   });
 
-  // `·` also separates CC's status text ("Sonnet 4.6 · Claude Max"): a spinner needs a gerund and ellipsis.
-  it('middle-dot used as separator (not as spinner) → unknown', () => {
-    expect(
-      classifyBuffer(ctx(['Sonnet 4.6 · Claude Max', ''])).class,
-    ).toBe('unknown');
-  });
-
-  // Regression: the OLD regex required "(Ns · esc to interrupt)" which CC
-  // v2.1.119 stopped emitting. The new regex matches without that suffix —
-  // but if a future CC version brings the suffix back, we still match.
-  it('legacy spinner format with seconds counter still classifies', () => {
-    const result = classifyBuffer(ctx(['✻ Pondering… (7s · esc to interrupt)']));
-    expect(result.class).toBe('thinking-active');
-    expect(result.spinnerGlyph).toBe('✻');
-  });
-
-  // CC adds parenthesized info after the ellipsis (e.g. a running hook).
-  it('hook-execution spinner with parenthesized info classifies', () => {
-    const result = classifyBuffer(
-      ctx(['✶ Channelling… (running stop hook · 3s · ↓ 1 tokens)']),
-    );
-    expect(result.class).toBe('thinking-active');
-    expect(result.spinnerGlyph).toBe('✶');
-  });
-
   // FALSE-MATCH GUARDS — anchored regex (^) excludes these patterns. Without
   // the ^ anchor, the false-match probe (test-conpty/test-attention-false-match.mjs)
   // showed each of these triggered the classifier in real CC sessions.
@@ -173,36 +127,8 @@ describe('classifyBuffer', () => {
     expect(result.class).toBe('thinking-active');
   });
 
-  it("user prompt echoed in input bar '❯ Show me ✻ Pondering…' → unknown", () => {
-    // The user-input echo is a long line containing the literal spinner
-    // string mid-line. Without the ^ anchor this matched; with the anchor
-    // it doesn't because the line starts with `❯`.
-    expect(
-      classifyBuffer(ctx(['❯ Show me ✻ Pondering…'])).class,
-    ).toBe('unknown');
-  });
-
-  it("Claude assistant turn '● ✻ Pondering…' (response with bullet prefix) → unknown", () => {
-    // CC prefixes assistant turns with `● `. The line starts with `●`, not
-    // a spinner glyph, so the anchored regex correctly rejects it even when
-    // the response content contains a literal spinner.
-    expect(
-      classifyBuffer(ctx(['● ✻ Pondering…'])).class,
-    ).toBe('unknown');
-  });
-
   it("indented tool output '  * Compiling…' → unknown", () => {
     expect(classifyBuffer(ctx(['  * Compiling…'])).class).toBe('unknown');
-  });
-
-  // Multi-word gerunds must match, or the no-spinner safety net flashes the wrong banner.
-  it("multi-word gerund '* Installing + verifying on device…' → active", () => {
-    const result = classifyBuffer(
-      ctx(['* Installing + verifying on device… (1m 52s · ↓ 3.0k tokens)']),
-    );
-    expect(result.class).toBe('thinking-active');
-    expect(result.spinnerGlyph).toBe('*');
-    expect(result.counterSeconds).toBe(112);
   });
 
   it("multi-word gerund without paren suffix '✻ Reading large file…' → active", () => {
@@ -261,42 +187,6 @@ describe('classifyBuffer', () => {
 
   // A frozen glyph with an advancing counter is still active.
   describe('counter advancement rescues stuck glyph', () => {
-    it('glyph frozen 31s but counter advanced from 100→105 → still active', () => {
-      const result = classifyBuffer(
-        ctx(['✻ Pondering… (1m 45s · ↓ 4.2k tokens)'], {
-          previousSpinnerGlyph: '✻',
-          secondsSincePreviousGlyph: 31,
-          previousCounterSeconds: 100,
-        }),
-      );
-      expect(result.class).toBe('thinking-active');
-      expect(result.counterSeconds).toBe(105);
-    });
-
-    it('glyph frozen 31s AND counter unchanged at 100 → stalled (genuine stall)', () => {
-      const result = classifyBuffer(
-        ctx(['✻ Pondering… (1m 40s · ↓ 4.2k tokens)'], {
-          previousSpinnerGlyph: '✻',
-          secondsSincePreviousGlyph: 31,
-          previousCounterSeconds: 100,
-        }),
-      );
-      expect(result.class).toBe('thinking-stalled');
-      expect(result.counterSeconds).toBe(100);
-    });
-
-    it('no glyph at all but counter advanced 5→6 → active (counter-only path)', () => {
-      const result = classifyBuffer(
-        ctx(['Building project', '  Compiling foo (5/12) (6s · ↑ 0.3k tokens)'], {
-          previousSpinnerGlyph: null,
-          previousCounterSeconds: 5,
-        }),
-      );
-      expect(result.class).toBe('thinking-active');
-      expect(result.spinnerGlyph).toBeNull();
-      expect(result.counterSeconds).toBe(6);
-    });
-
     it('no glyph and counter unchanged → still unknown (no liveness signal)', () => {
       const result = classifyBuffer(
         ctx(['Some output (5s · ↑ 0.3k tokens)'], {

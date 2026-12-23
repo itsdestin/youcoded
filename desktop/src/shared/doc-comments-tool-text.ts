@@ -1,6 +1,6 @@
 // The six document-comment tools' exact description text, shared so the native harness
 // (harness/tools/doc-comments-tools.ts) and the Claude Code MCP surface show the model IDENTICAL words. The MCP
-// server cannot import this file and hand-copies it; claude-code-doc-comments-mcp.test.ts pins the two.
+// server cannot import this file and hand-copies it; doc-comments-for-claude-code.test.ts pins the two.
 export const READ_FILE_COMMENTS_DESCRIPTION =
   'Every comment on a file, with status (anchored/detached), replies, and resolve history. '
   + 'Read this before replying to, resolving, reopening, or moving any comment — the ids and '

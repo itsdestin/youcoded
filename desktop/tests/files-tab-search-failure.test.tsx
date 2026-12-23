@@ -49,7 +49,7 @@ describe('FilesTab search that passed over a very long line', () => {
   it('says so, with no Try again that could never succeed', async () => {
     searchContent.mockResolvedValue({ ok: true, hits: [], truncated: false, skippedLongLines: true });
     tab();
-    await screen.findByText(/very long lines weren’t searched/, {}, { timeout: 3000 });
+    await screen.findByText(/very long lines weren’t/, {}, { timeout: 3000 });
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
@@ -79,7 +79,7 @@ describe('FilesTab whole-project list the computer refused', () => {
     searchContent.mockResolvedValue({ ok: true, hits: [], truncated: false });
     (window as any).claude.artifacts.listAllFiles.mockResolvedValue({ ok: false, error: 'bad-request' });
     tab();
-    expect((await screen.findByRole('alert', {}, { timeout: 3000 })).textContent).toMatch(/Couldn’t load your files: bad-request/);
+    expect((await screen.findByRole('alert', {}, { timeout: 3000 })).textContent).toMatch(/Couldn’t load your files/);
     expect(screen.queryByText(/No files match/)).toBeNull();
   });
 });

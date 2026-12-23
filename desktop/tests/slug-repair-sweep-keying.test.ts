@@ -18,7 +18,7 @@ function jsonlLine(obj: Record<string, unknown>): string {
   return JSON.stringify(obj) + '\n';
 }
 
-// Same shape as conversation-reconciler.test.ts's writeTranscript: a >500-byte
+// Same shape as chats-started-outside-the-app.test.ts's writeTranscript: a >500-byte
 // transcript with a parseable tail timestamp, so it clears both the junk gate
 // and the corrupt-transcript guard.
 function writeTranscript(projectsDir: string, slug: string, sid: string, lastTimestamp: string): string {

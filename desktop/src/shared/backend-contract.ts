@@ -354,7 +354,7 @@ export const IPC = {
   BUDDY_TOGGLE_CHAT_SIZE: 'buddy:toggle-chat-size',
   BUDDY_CHAT_SIZE: 'buddy:chat-size',
   // On native Wayland an app cannot move its own windows, so the buddy cannot be dragged; a KWin script can. These ask whether
-  // it is needed/present, install it and remove it. No Android or remote presence, on purpose (noted in ipc-channels.test.ts).
+  // it is needed/present, install it and remove it. No Android or remote presence, on purpose (noted in bridge-surface.test.ts).
   BUDDY_HELPER_STATUS: 'buddy:helper-status',
   BUDDY_INSTALL_HELPER: 'buddy:install-helper',
   BUDDY_REMOVE_HELPER: 'buddy:remove-helper',
@@ -531,6 +531,8 @@ export const IPC = {
   CLAUDE_CODE_STATUS: 'claude-code:status',
   // Install Claude Code on demand. Desktop and remote desktop only.
   CLAUDE_CODE_INSTALL: 'claude-code:install',
+  // PUSH: how far that download has got (a ClaudeInstallProgress, shared/claude-install-types.ts), to every window and phone.
+  CLAUDE_CODE_INSTALL_PROGRESS: 'claude-code:install-progress',
   // Opens the browser through `claude auth login` and answers true once open (a THROWN sentence when no link appeared).
   // The end of the sign-in is read from CLAUDE_CODE_STATUS.
   CLAUDE_CODE_SIGN_IN: 'claude-code:sign-in',
@@ -1158,7 +1160,10 @@ interface ClaudeApi {
     marketplace: Shared['theme']['marketplace'] & { resolvePublishState: (slug: string) => Promise<any>; refreshRegistry: () => Promise<any[]> };
   };
   antigravity: Shared['antigravity'] & { signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean>; signOut: () => Promise<boolean> };
-  claudeCode: Shared['claudeCode'] & { signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean> };
+  claudeCode: Shared['claudeCode'] & {
+    signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean>;
+    onInstallProgress: (cb: (p: import('./claude-install-types').ClaudeInstallProgress) => void) => () => void;
+  };
   chatgpt: { supported: boolean; status: () => Promise<import('./chatgpt-types').ChatGptAccountStatus>; signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean>; signOut: () => Promise<boolean> };
   mcp: McpBridge;
   openrouter: { supported: boolean; status: () => Promise<any>; signIn: () => Promise<boolean>; cancelSignIn: () => Promise<boolean> };

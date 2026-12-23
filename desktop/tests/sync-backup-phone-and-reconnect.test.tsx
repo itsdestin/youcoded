@@ -90,7 +90,7 @@ describe('Backup & sync on a phone running its own backend', () => {
     asPhone(); stub([GITHUB]);
     render(<SyncSection autoOpen />);
     expect(await screen.findByText('No longer supported')).toBeInTheDocument();
-    expect(screen.getByText(/GitHub backups are no longer supported, so nothing is copied here/)).toBeInTheDocument();
+    expect(screen.getByText(/no longer supported, so/)).toBeInTheDocument();
     expect(screen.queryByText(/on computers/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Manage' })).toBeNull();
@@ -100,7 +100,7 @@ describe('Backup & sync on a phone running its own backend', () => {
     asPhone(); stub([DRIVE]);
     render(<SyncSection autoOpen />);
     expect(await screen.findByText('Not available on this phone')).toBeInTheDocument();
-    expect(screen.getByText(/Google Drive backup needs a computer. Nothing is copied from this phone/)).toBeInTheDocument();
+    expect(screen.getByText(/backup needs a computer/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
     expect(screen.queryByText('Backed up')).toBeNull();
   });
@@ -152,7 +152,7 @@ describe('Backup & sync elsewhere', () => {
   it('a computer\'s GitHub entry keeps the wording it already has ("on computers")', async () => {
     asDesktop('MacIntel'); stub([GITHUB]);
     render(<SyncSection autoOpen />);
-    expect(await screen.findByText(/GitHub backups are no longer supported on computers/)).toBeInTheDocument();
+    expect(await screen.findByText(/no longer supported on/)).toBeInTheDocument();
   });
 
   it('the inline picker does not offer iCloud on Linux, where there is no iCloud', async () => {

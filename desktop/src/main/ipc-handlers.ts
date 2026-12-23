@@ -331,7 +331,7 @@ export function registerIpcHandlers(
   });
 
   // Forwarded on nextTick so SESSION_CREATE can run assignSession first; otherwise a session made in window 2 lands
-  // in window 1. assignSession must stay before the handler's first await (ipc-handlers-create-ownership.test.ts).
+  // in window 1. assignSession must stay before the handler's first await (window-request-ownership.test.ts).
   const startedIn = new Map<string, string>(); // each chat's folder, for the exit below: the record is gone by then
   sessionManager.on('session-created', (info) => {
     startedIn.set(info.id, info.cwd);

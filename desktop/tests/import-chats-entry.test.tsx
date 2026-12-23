@@ -35,7 +35,7 @@ describe('Resume with nothing to show', () => {
     render(<ResumeBrowser open onClose={() => {}} onResume={vi.fn()} />);
     fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'tax' } });
     await screen.findByText(/completed session is hidden/);
-    expect(await screen.findByText('Chats you imported are in Projects, under Imported chats.')).toBeTruthy();
+    expect(await screen.findByText(/Chats you imported are/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: BUTTON })).toBeNull();
   });
 

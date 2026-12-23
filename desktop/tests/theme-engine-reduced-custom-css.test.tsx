@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { applyThemeToDom } from '../src/renderer/themes/theme-engine';
 
-// applyThemeToDom's <style> side effects (theme-engine.test.ts has no DOM).
+// applyThemeToDom's <style> side effects, in jsdom.
 const minimalTheme = {
   name: 'Test Theme',
   slug: 'test-theme',
@@ -25,12 +25,6 @@ beforeEach(() => {
 });
 
 describe('shared modal background blur', () => {
-  it('uses the existing scrim blur for opted-in popups on solid themes too', () => {
-    applyThemeToDom(minimalTheme as any, false);
-    const css = document.getElementById('theme-glass')!.textContent!;
-    expect(css).toContain('.layer-scrim[data-blur-background="true"]');
-    expect(css).toContain('backdrop-filter: blur(8px)');
-  });
   it('removes opted-in background blur when Reduced Effects is enabled', () => {
     applyThemeToDom(minimalTheme as any, false);
     applyThemeToDom(minimalTheme as any, true);

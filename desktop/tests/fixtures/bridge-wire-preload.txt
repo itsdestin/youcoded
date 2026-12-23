@@ -286,6 +286,7 @@ chatsearch.search#1 | invoke chatsearch:search {"query":"s0"} | = | = | =
 chatsearch.search#2 | invoke chatsearch:search {"query":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 claudeCode.cancelSignIn | invoke claude-code:cancel-sign-in  | = | = | =
 claudeCode.install | invoke claude-code:install  | = | = | =
+claudeCode.onInstallProgress |  | fn | fn | fn
 claudeCode.signIn | invoke claude-code:sign-in  | = | = | =
 claudeCode.status#0 | invoke claude-code:status  | = | = | =
 claudeCode.status#1 | invoke claude-code:status "s0" | = | = | =

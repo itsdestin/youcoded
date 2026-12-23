@@ -30,7 +30,6 @@ describe('roster cache states', () => {
   });
 
   // Android and an older remote peer RESOLVE with `ok: false` and this exact string.
-  // tests/ipc-channels.test.ts pins the Kotlin side.
   it('reads the not-implemented-on-mobile shape as unavailable, not failed', async () => {
     mockList(async () => ({ ok: false, error: NOT_IMPLEMENTED_ON_MOBILE }));
     const { result } = renderHook(() => useSpecialistRoster('cwd-mobile'));

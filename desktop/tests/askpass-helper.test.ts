@@ -5,11 +5,18 @@ import * as path from 'path';
 import * as net from 'net';
 import { spawn, type ChildProcess } from 'child_process';
 
-// The REAL youcoded-askpass wrapper and askpass.cjs, unmocked, against a real unix-socket server, under the
-// Electron binary in ELECTRON_RUN_AS_NODE mode (what the wrapper sets in production).
+// Exercises the REAL youcoded-askpass wrapper + askpass.cjs against a real unix-socket server, under the real
+// Electron binary in ELECTRON_RUN_AS_NODE mode (exactly what the wrapper sets in production; askpass.cjs
+// require()s koffi relative to its own location). Nothing in the helper is mocked.
 const WRAPPER_PATH = path.join(__dirname, '..', 'scripts', 'askpass', 'youcoded-askpass');
 const ASKPASS_CJS_PATH = path.join(__dirname, '..', 'scripts', 'askpass', 'askpass.cjs');
 const ELECTRON_PATH = require('electron') as unknown as string;
+
+// WHY these skips: the admin-password feature only starts on Linux. The suites below drive a REAL Unix-socket
+// server and the /bin/sh wrapper; on Windows the listen is refused (the helper waits out its 30 s timeout), and
+// on macOS the peer-pid self-test and the injected __CF_USER_TEXT_ENCODING make them fail for unreachable reasons.
+const NOT_LINUX = process.platform !== 'linux';
+const IS_WINDOWS = process.platform === 'win32';
 
 interface HelperResult {
   code: number | null;
@@ -17,15 +24,15 @@ interface HelperResult {
   stderr: Buffer;
 }
 
-/** Spawn the real wrapper with extra env and socket path; returns the child and a promise for its exit.
- *  `wrapperPath` may be a relocated copy (makeScratchScriptsAskpassDir). */
+/** Spawn the real wrapper (or a relocated copy) with a given extra env and socket path. */
 function spawnHelper(
   socketPath: string,
   extraEnv: NodeJS.ProcessEnv = {},
   wrapperPath: string = WRAPPER_PATH,
 ): { child: ChildProcess; done: Promise<HelperResult> } {
   const child = spawn(wrapperPath, [], {
-    // process.env is the harness's environment; the wrapper's `env -i` drops it either way.
+    // process.env is spread only so the wrapper's `dirname`/`cd`/`/usr/bin/env` can run; the wrapper's own
+    // `env -i` is what matters for production.
     env: { ...process.env, ...extraEnv, YOUCODED_ASKPASS_SOCKET: socketPath, YOUCODED_ASKPASS_RUNTIME: ELECTRON_PATH },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -39,25 +46,24 @@ function spawnHelper(
   return { child, done };
 }
 
-/** A throwaway unix socket directory + path, cleaned up by the caller. */
+const cleanupDirs: string[] = [];
+afterEach(() => {
+  for (const dir of cleanupDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/** A throwaway unix socket directory + path, removed after the test. */
 function makeSocketDir(): { dir: string; socketPath: string } {
-  // macOS cuts a socket path off past 103 bytes, and the run's own temp folder is already most of that.
   const dir = fs.mkdtempSync(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'youcoded-askpass-test-'));
+  cleanupDirs.push(dir);
   return { dir, socketPath: path.join(dir, 'askpass.sock') };
 }
 
-const cleanupDirs: string[] = [];
-afterEach(() => {
-  for (const dir of cleanupDirs.splice(0)) {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-/** A scratch `<root>/scripts/askpass/` with a byte-for-byte copy of the wrapper, so a test can stub
- *  askpass.cjs or omit node_modules without touching the real files. The wrapper finds its directory from
- *  `$0`, so its logic runs unmodified. */
+/** A scratch `<root>/scripts/askpass/` holding a BYTE-FOR-BYTE copy of the shipped wrapper, so a test can swap
+ *  in a stub for askpass.cjs without touching the real files other tests run concurrently. The wrapper resolves
+ *  its directory from `$0`, so relocating it exercises its real logic unmodified. */
 function makeScratchScriptsAskpassDir(): { root: string; wrapperCopy: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'youcoded-askpass-scratch-'));
+  cleanupDirs.push(root);
   const scriptsAskpassDir = path.join(root, 'scripts', 'askpass');
   fs.mkdirSync(scriptsAskpassDir, { recursive: true });
   const wrapperCopy = path.join(scriptsAskpassDir, 'youcoded-askpass');
@@ -66,9 +72,13 @@ function makeScratchScriptsAskpassDir(): { root: string; wrapperCopy: string } {
   return { root, wrapperCopy };
 }
 
-/** A fake AskpassServer for protocol v2 (askpass.cjs's header explains the order): sends `{"harden":true}`,
- *  waits for `{"hardened":true}` (written only after hardenSelf() succeeds), then calls `onReady` with the
- *  connection so the test picks the final reply. */
+/**
+ * A minimal fake AskpassServer speaking protocol v2: the app verifies the helper from OUTSIDE while it is still
+ * readable, THEN tells it to harden, THEN sends the password. Drives the harden round trip itself ({"v":2} ->
+ * {"harden":true} -> {"hardened":true}) and only then calls `onReady`, so a test body only decides the FINAL
+ * reply. By then the helper has hardened (it writes {"hardened":true} only after hardenSelf() succeeded), so
+ * /proc checks made inside `onReady` run at the right moment with no sleep.
+ */
 function startFakeServer(
   socketPath: string,
   onReady: (conn: net.Socket, handshakeLine: string) => void,
@@ -89,7 +99,6 @@ function startFakeServer(
           conn.write('{"harden":true}\n');
           stage = 'awaiting-hardened';
         } else {
-          // This reply is {"hardened":true}; onReady owns the connection from here.
           onReady(conn, handshakeLine);
           return;
         }
@@ -100,26 +109,28 @@ function startFakeServer(
   return server;
 }
 
-// Platform skips: the feature starts only on Linux. These suites use a real Unix socket, /bin/sh and exec
-// bits, which fail on Windows (EACCES, 30 s timeout) and macOS (peer-pid self-test, injected env var).
-const NOT_LINUX = process.platform !== 'linux';
-const IS_WINDOWS = process.platform === 'win32';
+/** Run the real helper against `server` (already listening on `socketPath`) and return its result. */
+async function runAgainst(server: net.Server, socketPath: string, extraEnv: NodeJS.ProcessEnv = {}): Promise<HelperResult> {
+  const { done } = spawnHelper(socketPath, extraEnv);
+  const result = await done;
+  server.close();
+  return result;
+}
 
-describe.skipIf(IS_WINDOWS)('askpass helper: (i) delivers the password on {ok:true}', () => {
+/** Run the helper against a fake server whose final reply is chosen by `reply`. */
+async function runWithReply(reply: (conn: net.Socket, handshakeLine: string) => void, extraEnv?: NodeJS.ProcessEnv) {
+  const { socketPath } = makeSocketDir();
+  return runAgainst(startFakeServer(socketPath, reply), socketPath, extraEnv);
+}
+
+const sentinelReply = (password: string) => (conn: net.Socket) => { conn.write(JSON.stringify({ ok: true, password }) + '\n'); };
+
+describe.skipIf(IS_WINDOWS)('askpass helper: delivers the password on {ok:true}', () => {
   it('prints exactly the password, nothing else, and exits 0', async () => {
-    const { dir, socketPath } = makeSocketDir();
-    cleanupDirs.push(dir);
     const SENTINEL = 'sentinel-pw-6f3a9c';
     let handshakeLine = '';
-    const server = startFakeServer(socketPath, (conn, line) => {
-      handshakeLine = line;
-      conn.write(JSON.stringify({ ok: true, password: SENTINEL }) + '\n');
-    });
-    const { done } = spawnHelper(socketPath);
-    const result = await done;
-    server.close();
-
-    // The first message is the bare handshake: no pid or argv a spoofing peer could reuse.
+    const result = await runWithReply((conn, line) => { handshakeLine = line; sentinelReply(SENTINEL)(conn); });
+    // The first outbound message is the bare v2 handshake: no pid, no argv, nothing a spoofing peer could reuse.
     expect(handshakeLine).toBe('{"v":2}');
     expect(result.code).toBe(0);
     expect(result.stdout.toString('utf8')).toBe(SENTINEL + '\n');
@@ -127,96 +138,54 @@ describe.skipIf(IS_WINDOWS)('askpass helper: (i) delivers the password on {ok:tr
   });
 });
 
-describe.skipIf(IS_WINDOWS)('askpass helper: (ii) refuses silently on anything else', () => {
-  it('prints nothing and exits 1 on {ok:false}', async () => {
-    const { dir, socketPath } = makeSocketDir();
-    cleanupDirs.push(dir);
-    const server = startFakeServer(socketPath, (conn) => {
-      conn.write(JSON.stringify({ ok: false }) + '\n');
-    });
-    const { done } = spawnHelper(socketPath);
-    const result = await done;
-    server.close();
-
-    expect(result.code).toBe(1);
-    expect(result.stdout.length).toBe(0);
-  });
-
-  it('prints nothing and exits 1 on a garbage (non-JSON) reply', async () => {
-    const { dir, socketPath } = makeSocketDir();
-    cleanupDirs.push(dir);
-    const server = startFakeServer(socketPath, (conn) => {
-      conn.write('this is not json at all\n');
-    });
-    const { done } = spawnHelper(socketPath);
-    const result = await done;
-    server.close();
-
-    expect(result.code).toBe(1);
-    expect(result.stdout.length).toBe(0);
-  });
-
-  it('prints nothing and exits 1 when the socket closes with no reply', async () => {
-    const { dir, socketPath } = makeSocketDir();
-    cleanupDirs.push(dir);
-    const server = startFakeServer(socketPath, (conn) => {
-      conn.end(); // close right after the handshake, before any reply
-    });
-    const { done } = spawnHelper(socketPath);
-    const result = await done;
-    server.close();
-
+describe.skipIf(IS_WINDOWS)('askpass helper: refuses silently on anything else', () => {
+  it.each([
+    ['{ok:false}', (conn: net.Socket) => { conn.write(JSON.stringify({ ok: false }) + '\n'); }],
+    ['a garbage (non-JSON) reply', (conn: net.Socket) => { conn.write('this is not json at all\n'); }],
+    ['the socket closing with no reply', (conn: net.Socket) => { conn.end(); }],
+  ])('prints nothing and exits 1 on %s', async (_label, reply) => {
+    const result = await runWithReply(reply);
     expect(result.code).toBe(1);
     expect(result.stdout.length).toBe(0);
   });
 });
 
-describe.skipIf(IS_WINDOWS)('askpass helper: (iii) env -i blocks a caller-set loader hijack', () => {
+describe.skipIf(IS_WINDOWS)('askpass helper: env -i blocks a caller-set loader hijack', () => {
   it('does not run a NODE_OPTIONS --require hook set by the spawning command', async () => {
     const { dir, socketPath } = makeSocketDir();
-    cleanupDirs.push(dir);
     const markerPath = path.join(dir, 'hijack-ran.marker');
     const hookPath = path.join(dir, 'hook.js');
-    // If env -i failed to scrub NODE_OPTIONS, this hook would run inside the verified helper before the
-    // password is read, leaving a marker.
+    // If `env -i` failed to scrub NODE_OPTIONS this file would run inside the helper BEFORE the password is
+    // read and leave evidence on disk (the NODE_OPTIONS='--require=evil.js' attack). Set it on the spawning
+    // process, as the model's Bash command setting it ahead of `sudo` would.
     fs.writeFileSync(hookPath, `require('fs').writeFileSync(${JSON.stringify(markerPath)}, 'ran');`);
-
     const SENTINEL = 'sentinel-pw-env-i';
-    const server = startFakeServer(socketPath, (conn) => {
-      conn.write(JSON.stringify({ ok: true, password: SENTINEL }) + '\n');
-    });
-    // NODE_OPTIONS on the spawning process, as a Bash command setting it before `sudo` would.
-    const { done } = spawnHelper(socketPath, { NODE_OPTIONS: `--require=${hookPath}` });
-    const result = await done;
-    server.close();
-
+    const result = await runAgainst(startFakeServer(socketPath, sentinelReply(SENTINEL)), socketPath, { NODE_OPTIONS: `--require=${hookPath}` });
     expect(fs.existsSync(markerPath)).toBe(false);
-    // The helper must still work normally once the hijack is neutralised —
-    // env -i scrubbing NODE_OPTIONS must not also break the real runtime.
+    // Scrubbing NODE_OPTIONS must not also break the real runtime.
     expect(result.code).toBe(0);
     expect(result.stdout.toString('utf8')).toBe(SENTINEL + '\n');
   });
 });
 
-describe('askpass helper: (iv) makes itself non-dumpable before the password can arrive', () => {
-  // PR_SET_DUMPABLE=0 closes same-uid ptrace and core dumps. Opening /proc/<pid>/mem hits the same kernel
-  // check, so it is an outside proxy for "not dumpable". onReady fires only after {"hardened":true}, so the
-  // ordering needs no sleep.
+describe('askpass helper: makes itself non-dumpable before the password can arrive', () => {
+  // PR_SET_DUMPABLE=0 closes same-uid ptrace/core-dump access while the helper holds the password. The same
+  // ptrace_may_access() check gates opening /proc/<pid>/mem, so "can a same-uid process open it" is a direct
+  // observable proxy for "is it dumpable". `onReady` fires after the helper's {"hardened":true}, i.e. hardened
+  // but not yet holding the password; that ordering is the real signal, so no sleep.
   it.skipIf(process.platform !== 'linux')(
     '/proc/<helper-pid>/mem is not openable from this (same-uid) test process while the helper is alive',
     async () => {
-      const { dir, socketPath } = makeSocketDir();
-      cleanupDirs.push(dir);
+      const { socketPath } = makeSocketDir();
       let memCheckResult: { openable: boolean; code: string | null } | null = null;
       const server = startFakeServer(socketPath, (conn) => {
         try {
-          const fd = fs.openSync(`/proc/${child.pid}/mem`, 'r');
-          fs.closeSync(fd);
+          fs.closeSync(fs.openSync(`/proc/${child.pid}/mem`, 'r'));
           memCheckResult = { openable: true, code: null };
         } catch (err) {
           memCheckResult = { openable: false, code: (err as NodeJS.ErrnoException).code ?? null };
         }
-        conn.write(JSON.stringify({ ok: true, password: 'sentinel-pw-dumpable' }) + '\n');
+        sentinelReply('sentinel-pw-dumpable')(conn);
       });
       const { child, done } = spawnHelper(socketPath);
       const result = await done;
@@ -225,28 +194,21 @@ describe('askpass helper: (iv) makes itself non-dumpable before the password can
       expect(memCheckResult).not.toBeNull();
       expect(memCheckResult!.openable).toBe(false);
       expect(memCheckResult!.code).toBe('EACCES');
-      // Sanity: the reply still reached a working helper.
-      expect(result.code).toBe(0);
+      expect(result.code).toBe(0);   // the reply still reached a working helper
       expect(result.stdout.toString('utf8')).toBe('sentinel-pw-dumpable\n');
     },
   );
 
-  // Control: without prctl the same open succeeds, so the EACCES above is not ambient /proc sandboxing. The
-  // "ready" stdout line proves the child is running.
+  // Control: an ordinary same-uid child's /proc/<pid>/mem IS openable, so the EACCES above comes from
+  // askpass.cjs's own prctl() and not from some unrelated /proc sandboxing. Waits on the child's first stdout
+  // write (proof it is running) rather than a sleep.
   it.skipIf(process.platform !== 'linux')(
     'control: /proc/<pid>/mem of an ordinary (dumpable) same-uid child IS openable',
     async () => {
-      const child = spawn(
-        process.execPath,
-        ['-e', "process.stdout.write('ready\\n'); setTimeout(() => {}, 5000);"],
-        { stdio: ['ignore', 'pipe', 'ignore'] },
-      );
+      const child = spawn(process.execPath, ['-e', "process.stdout.write('ready\\n'); setTimeout(() => {}, 5000);"], { stdio: ['ignore', 'pipe', 'ignore'] });
       try {
-        await new Promise<void>((resolve) => {
-          child.stdout!.once('data', () => resolve());
-        });
-        const fd = fs.openSync(`/proc/${child.pid}/mem`, 'r');
-        fs.closeSync(fd);
+        await new Promise<void>((resolve) => { child.stdout!.once('data', () => resolve()); });
+        fs.closeSync(fs.openSync(`/proc/${child.pid}/mem`, 'r'));
       } finally {
         child.kill();
       }
@@ -254,22 +216,19 @@ describe('askpass helper: (iv) makes itself non-dumpable before the password can
   );
 });
 
-describe.skipIf(NOT_LINUX)('askpass wrapper: (T2-3) resulting environment is EXACTLY the two-variable allowlist', () => {
-  // The helper's env must be EXACTLY {ELECTRON_RUN_AS_NODE, YOUCODED_ASKPASS_SOCKET}. /proc/<pid>/environ is
-  // unreadable once hardened and reading it earlier is a race, so a copy of the real wrapper runs a stub
-  // askpass.cjs that reports its own process.env.
+describe.skipIf(NOT_LINUX)('askpass wrapper: resulting environment is EXACTLY the two-variable allowlist', () => {
+  // The helper's env must be exactly {ELECTRON_RUN_AS_NODE, YOUCODED_ASKPASS_SOCKET}. Reading the real helper's
+  // /proc/<pid>/environ races its hardening (it is gated like /proc/<pid>/mem), so instead run a byte-for-byte
+  // copy of the real wrapper with a stub standing in for askpass.cjs that just reports its own process.env.
   it('no other ambient variable (LD_PRELOAD, SSH_AUTH_SOCK, AWS-shaped, HOME, TERM, ...) survives into the child process env', async () => {
     const { root, wrapperCopy } = makeScratchScriptsAskpassDir();
-    cleanupDirs.push(root);
-    fs.writeFileSync(
-      path.join(root, 'scripts', 'askpass', 'askpass.cjs'),
-      "process.stdout.write(JSON.stringify(process.env));\n",
-    );
+    fs.writeFileSync(path.join(root, 'scripts', 'askpass', 'askpass.cjs'), "process.stdout.write(JSON.stringify(process.env));\n");
 
     const child = spawn(wrapperCopy, [], {
       env: {
         ...process.env,
-        // Ambient variables a real shell might carry, none allowed, including a loader hook besides NODE_OPTIONS.
+        // Ambient variables a Bash command could carry, none in the allowlist (incl. a loader-hook-shaped one
+        // other than NODE_OPTIONS, which the env -i test covers).
         LD_PRELOAD: '/tmp/youcoded-test-does-not-exist.so',
         SSH_AUTH_SOCK: '/tmp/youcoded-test-fake-agent.sock',
         AWS_ACCESS_KEY_ID: 'AKIA-YOUCODED-TEST-FAKE',
@@ -292,57 +251,34 @@ describe.skipIf(NOT_LINUX)('askpass wrapper: (T2-3) resulting environment is EXA
   });
 });
 
-describe.skipIf(IS_WINDOWS)('askpass helper: (T2-4) the password only arrives after hardening — never before', () => {
-  // The helper enforces the order: verify, harden, then password. It accepts no password before being told
-  // to harden and outputs nothing if never told.
-  it('a server that sends the password without a harden step first: helper exits 1, prints nothing', async () => {
-    const { dir, socketPath } = makeSocketDir();
-    cleanupDirs.push(dir);
-    // The password straight after the handshake, skipping {"harden":true}: refused unread.
-    const server = net.createServer((conn) => {
-      conn.on('data', () => {
-        conn.write(JSON.stringify({ ok: true, password: 'should-never-print' }) + '\n');
-      });
-    });
+describe.skipIf(IS_WINDOWS)('askpass helper: the password only arrives after hardening — never before', () => {
+  // The helper's own state machine must never accept a password sent before it was told to harden, and must
+  // produce nothing if it is never told to harden at all.
+  it.each([
+    // Replies to the bare {"v":2} handshake with the password directly, skipping {"harden":true} (a buggy or hostile server).
+    ['a server that sends the password without a harden step first', (conn: net.Socket) => { conn.on('data', () => { conn.write(JSON.stringify({ ok: true, password: 'should-never-print' }) + '\n'); }); }],
+    // Closes right after the handshake, so the helper can never have written {"hardened":true}.
+    ['a server that never sends {"harden":true} at all (closes instead)', (conn: net.Socket) => { conn.on('data', () => conn.end()); }],
+  ])('%s: helper exits 1, prints nothing', async (_label, onConn) => {
+    const { socketPath } = makeSocketDir();
+    const server = net.createServer(onConn);
     server.listen(socketPath);
-
-    const { done } = spawnHelper(socketPath);
-    const result = await done;
-    server.close();
-
-    expect(result.code).toBe(1);
-    expect(result.stdout.length).toBe(0);
-  });
-
-  it('a server that never sends {"harden":true} at all (closes instead) gets nothing back', async () => {
-    const { dir, socketPath } = makeSocketDir();
-    cleanupDirs.push(dir);
-    // Closes after the handshake without ever asking the helper to harden.
-    const server = net.createServer((conn) => {
-      conn.on('data', () => conn.end());
-    });
-    server.listen(socketPath);
-
-    const { done } = spawnHelper(socketPath);
-    const result = await done;
-    server.close();
-
+    const result = await runAgainst(server, socketPath);
     expect(result.code).toBe(1);
     expect(result.stdout.length).toBe(0);
   });
 });
 
-describe.skipIf(NOT_LINUX)('askpass wrapper: (T2-5) ulimit -c 0 actually zeroes the core-dump limit', () => {
-  // `ulimit -c 0` in the wrapper must override an inherited unlimited (rlimits survive exec).
-  // /proc/<pid>/limits is not gated by dumpability, so it is read inside onReady.
+describe.skipIf(NOT_LINUX)('askpass wrapper: ulimit -c 0 actually zeroes the core-dump limit', () => {
+  // `ulimit -c 0` in the wrapper must override an inherited `ulimit -c unlimited` (rlimits survive exec, so
+  // `sh -c 'ulimit -c unlimited; exec "$0"'` reproduces it). /proc/<pid>/limits is not dumpable-gated, so it is
+  // read inside `onReady`, an already-synchronized point.
   it('resulting process has "Max core file size" 0/0 even though the spawning shell set it unlimited', async () => {
-    const { dir, socketPath } = makeSocketDir();
-    cleanupDirs.push(dir);
+    const { socketPath } = makeSocketDir();
     let limitsLine: string | undefined;
     const server = startFakeServer(socketPath, (conn) => {
-      const limits = fs.readFileSync(`/proc/${child.pid}/limits`, 'utf8');
-      limitsLine = limits.split('\n').find((l) => l.includes('core file'));
-      conn.write(JSON.stringify({ ok: true, password: 'sentinel-pw-ulimit' }) + '\n');
+      limitsLine = fs.readFileSync(`/proc/${child.pid}/limits`, 'utf8').split('\n').find((l) => l.includes('core file'));
+      sentinelReply('sentinel-pw-ulimit')(conn);
     });
 
     const child = spawn('sh', ['-c', 'ulimit -c unlimited; exec "$0"', WRAPPER_PATH], {
@@ -357,48 +293,35 @@ describe.skipIf(NOT_LINUX)('askpass wrapper: (T2-5) ulimit -c 0 actually zeroes 
     server.close();
 
     expect(limitsLine).toBeDefined();
-    // "Max core file size        0                    0                    bytes"
     expect(limitsLine).toMatch(/Max core file size\s+0\s+0\s/);
-    // Sanity: the wrapper still worked normally.
-    expect(result.code).toBe(0);
+    expect(result.code).toBe(0);   // the wrapper still worked normally
     expect(result.stdout.toString('utf8')).toBe('sentinel-pw-ulimit\n');
   });
 });
 
-describe('askpass.cjs: (T2-6) isTraced() refuses when a tracer is already attached', () => {
-  // A tracer attached before prctl() is not severed by it; attaching one in a test is a race, so only the
-  // parsing is pinned. require() is safe (the require.main guard), and `readStatus` is injected because
-  // vitest cannot spy on `fs` exports.
+describe('askpass.cjs: isTraced() refuses when a tracer is already attached', () => {
+  // A tracer attached BEFORE hardenSelf()'s prctl() is not retroactively severed, and reproducing that race
+  // in a process-level test is not reliable, so this pins the pure parsing/decision logic (a regression in the
+  // `!== '0'` comparison or the regex). require()'d: the require.main === module guard means no socket is opened.
+  // WHY injection, not vi.spyOn(fs, ...): vitest makes the shared fs module's exports non-configurable.
   const askpass = require(ASKPASS_CJS_PATH) as { isTraced: (readStatus?: () => string) => boolean };
 
-  // Linux only: elsewhere isTraced() returns before calling readStatus.
-  it.skipIf(process.platform !== 'linux')('refuses (returns true) when TracerPid is non-zero', () => {
-    expect(askpass.isTraced(() => 'Name:\tnode\nState:\tS (sleeping)\nTracerPid:\t4242\nUid:\t1000\t1000\t1000\t1000\n')).toBe(true);
-  });
-
-  it.skipIf(process.platform !== 'linux')('allows (returns false) when TracerPid is 0', () => {
-    expect(askpass.isTraced(() => 'Name:\tnode\nState:\tR (running)\nTracerPid:\t0\nUid:\t1000\t1000\t1000\t1000\n')).toBe(false);
-  });
-
-  it.skipIf(process.platform !== 'linux')('fails closed (returns true) when the status text has no TracerPid line at all', () => {
-    expect(askpass.isTraced(() => 'Name:\tnode\nState:\tR (running)\n')).toBe(true);
-  });
-
-  it.skipIf(process.platform !== 'linux')('fails closed (returns true) when /proc/self/status is unreadable', () => {
-    expect(askpass.isTraced(() => { throw new Error('ENOENT: no such file or directory'); })).toBe(true);
+  // The TracerPid branch is Linux-only (other platforms return false before reading), so these skip elsewhere.
+  it.skipIf(process.platform !== 'linux').each([
+    ['refuses (returns true) when TracerPid is non-zero', () => 'Name:\tnode\nState:\tS (sleeping)\nTracerPid:\t4242\nUid:\t1000\t1000\t1000\t1000\n', true],
+    ['allows (returns false) when TracerPid is 0', () => 'Name:\tnode\nState:\tR (running)\nTracerPid:\t0\nUid:\t1000\t1000\t1000\t1000\n', false],
+    ['fails closed (returns true) when the status text has no TracerPid line at all', () => 'Name:\tnode\nState:\tR (running)\n', true],
+    ['fails closed (returns true) when /proc/self/status is unreadable', () => { throw new Error('ENOENT: no such file or directory'); }, true],
+  ])('%s', (_label, readStatus, expected) => {
+    expect(askpass.isTraced(readStatus as () => string)).toBe(expected);
   });
 
   it('does not false-positive against this test process\'s own real, untraced /proc/self/status', () => {
-    // No mock here — this is the real isTraced() reading this actual test
-    // process's real /proc/self/status, which the whole suite already runs
-    // under (vitest does not attach a ptrace-style tracer to its workers).
+    // No mock: vitest does not attach a ptrace-style tracer to its workers.
     expect(askpass.isTraced()).toBe(false);
   });
 });
 
-describe('askpass helper: (v) packaged-layout koffi resolution', () => {
-  // Packaged, askpass.cjs resolves koffi two levels up (app.asar.unpacked/node_modules, per asarUnpack); the
-  // unpackaged run above exercises the same relative path. Building an asar needs @electron/asar, which is
-  // not a dependency.
-  it.skip('requires @electron/asar (not a devDependency here) to build a real app.asar/app.asar.unpacked tree — skipped, see comment above', () => {});
-});
+// Not tested here: the packaged-layout koffi resolution (askpass.cjs in app.asar.unpacked reaching the sibling
+// node_modules/koffi). Proving it needs a real app.asar built with @electron/asar, which is not a devDependency;
+// every test above already runs askpass.cjs from its shipped location with the same relative resolution.

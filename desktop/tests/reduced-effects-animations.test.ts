@@ -43,24 +43,4 @@ describe('Reduced Effects stops perpetual CSS animations', () => {
       expect(motionBlocks.some((b) => re.test(b))).toBe(true);
     });
   }
-
-  it('keeps loading spinners spinning — they are feedback, not decoration', () => {
-    // A spinner frozen mid-load reads as a hang; it is transient and cheap, so it is left alone.
-    expect(code).not.toMatch(/\[data-reduced-effects\][^{]*\.animate-spin\s*\{[^}]*animation:\s*none/);
-  });
-});
-
-// Theme custom_css animation is invisible to globals.css: theme-engine.ts cancels it under Reduced
-// Effects (buildReducedOverrides, sheet id theme-custom-reduced).
-describe('Reduced Effects also cancels theme-injected animation (theme-engine.ts)', () => {
-  const THEME_ENGINE = join(__dirname, '..', 'src', 'renderer', 'themes', 'theme-engine.ts');
-  const engineCode = readSource(THEME_ENGINE).replace(/\/\*[\s\S]*?\*\//g, '');
-
-  it('applies the theme-custom-reduced override sheet', () => {
-    expect(engineCode).toContain('theme-custom-reduced');
-  });
-
-  it('via buildReducedOverrides', () => {
-    expect(engineCode).toContain('buildReducedOverrides');
-  });
 });

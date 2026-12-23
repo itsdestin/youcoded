@@ -124,7 +124,7 @@ describe('typing "@"', () => {
   it('a chat with no folder says why there is nothing to pick', async () => {
     render(tree('s8', '/home/me/.config/youcoded/No folder'));
     type('@');
-    expect(await screen.findByText(/This chat has no folder/)).toBeInTheDocument();
+    expect(await screen.findByText(/This chat has no/)).toBeInTheDocument();
     expect(findFiles).not.toHaveBeenCalled();
   });
 

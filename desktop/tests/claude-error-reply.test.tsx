@@ -50,7 +50,7 @@ describe('a refused sign-in', () => {
 
   it('with an API key set, says the key was not accepted and never claims success', async () => {
     const view = await withStatus({ state: 'signed-in', apiKey: true });
-    expect(view.getByText("Claude didn't accept the API key set on this computer.")).toBeInTheDocument();
+    expect(view.getByText(/Claude didn't accept the/)).toBeInTheDocument();
     expect(view.container.textContent).not.toContain('Sign in successful');
     expect(view.queryByRole('button', { name: 'Sign in' })).toBeNull();
     fireEvent.click(view.getByRole('button', { name: /Details/ }));
@@ -59,7 +59,7 @@ describe('a refused sign-in', () => {
 
   it('when signed out, asks to sign in without saying anything expired', async () => {
     const view = await withStatus({ state: 'signed-out' });
-    expect(view.getByText('Sign in to Claude to use this chat.')).toBeInTheDocument();
+    expect(view.getByText(/Sign in to Claude/)).toBeInTheDocument();
     expect(view.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
   });
 });

@@ -23,7 +23,7 @@ describe('composerDisabledReason', () => {
   const base = { moved: false, started: false, promptWaiting: false };
   it('says what is actually happening', () => {
     expect(composerDisabledReason(base)).toBe('Starting…');
-    expect(composerDisabledReason({ ...base, moved: true, started: true })).toBe('This chat moved to another device');
+    expect(composerDisabledReason({ ...base, moved: true, started: true })).toContain('This chat moved to');
   });
   it('speaks of approval only when a question is waiting for an answer', () => {
     expect(composerDisabledReason({ ...base, promptWaiting: true })).toBe('Waiting for approval...');

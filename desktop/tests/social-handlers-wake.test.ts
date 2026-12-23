@@ -1,5 +1,5 @@
 // The WIRING that releases the presence suspend latch (input-event filter, poller wakeEvidence) through the
-// real start-up with a fake Electron; the pure pieces are in presence-socket.test.ts.
+// real start-up with a fake Electron; the pure pieces are in who-is-online.test.ts.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
 

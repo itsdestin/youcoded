@@ -1,0 +1,36 @@
+# Pings Destin's phone (ntfy) when a scheduled check run has a failed job. Added 2026-12-13 for the daily outside-services
+# check, the nightly real-app check and the release walk-through, so a red run is noticed the same day instead of
+# waiting for GitHub's email. Uses the SAME NTFY_TOPIC secret and the same ntfy.sh posting as drift-alert (the topic is
+# a private channel name: never write it in a workflow file or a log). Silent when the secret is not set.
+# The Work board reads the same runs with `gh run list` (see the test-takeover report); it does not need this action.
+name: Failure alert
+description: One short phone message naming the check, the failed step and a link to the run
+inputs:
+  check-name:
+    description: Plain name of the check, e.g. "nightly" or "daily outside-services"
+    required: true
+  ntfy-topic:
+    required: true
+  github-token:
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CHECK: ${{ inputs.check-name }}
+        NTFY_TOPIC: ${{ inputs.ntfy-topic }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPO: ${{ github.repository }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        RUN_ID: ${{ github.run_id }}
+      run: |
+        set -uo pipefail
+        # WHY look the step up: the job itself only knows "something failed"; the failed job + step names are what
+        # make the phone message useful. A failed lookup must never swallow the alert, so it falls back to a generic line.
+        what=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" --jq \
+          '[.jobs[] | select(.conclusion=="failure") | (.name + " › " + ([.steps[]? | select(.conclusion=="failure") | .name] | first // "setup"))] | join("; ")' 2>/dev/null)
+        [ -n "$what" ] || what="a step (open the run to see which)"
+        msg="YouCoded $CHECK check failed: $what — $RUN_URL"
+        if [ -z "$NTFY_TOPIC" ]; then echo "NTFY_TOPIC not set; nothing sent. Would send: $msg"; exit 0; fi
+        curl -fsS -H "Title: YouCoded $CHECK check failed" -H "Priority: high" -H "Tags: rotating_light" -H "Click: $RUN_URL" -d "$msg" "https://ntfy.sh/$NTFY_TOPIC" > /dev/null && echo "alert sent"

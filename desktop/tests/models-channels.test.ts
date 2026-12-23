@@ -5,10 +5,12 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { IPC } from '../src/shared/backend-contract';
 import { CHANNEL_TABLE, findChannel, serveRemoteChannel } from '../src/main/ipc/channel-table';
 import { bindSessionOps } from '../src/main/ipc/session';
+import { readStripped } from './helpers/guard-scope';
+import path from 'node:path';
 
 const FAMILY = /^(models|engine|provider|search|chatgpt|openrouter|claude-code|endpoints):/;
 // Pushes are never entries.
-const PUSHES = new Set<string>([IPC.ENGINE_INSTALL_PROGRESS, IPC.ENGINE_STATUS_CHANGED, IPC.MODELS_DOWNLOAD_PROGRESS]);
+const PUSHES = new Set<string>([IPC.ENGINE_INSTALL_PROGRESS, IPC.ENGINE_STATUS_CHANGED, IPC.MODELS_DOWNLOAD_PROGRESS, IPC.CLAUDE_CODE_INSTALL_PROGRESS]);
 const desktopCtx = (runtime: any, extra: any = {}): any => ({ door: 'desktop', runtime, broadcast: () => {}, windowId: 1, ...extra });
 const phoneCtx = (runtime: any, extra: any = {}): any => ({ door: 'remote', runtime, broadcast: () => {}, clientId: 'phone-a', ...extra });
 const call = (name: string, payload: unknown, ctx: any) => findChannel(name)!.handler(payload, ctx);
@@ -324,5 +326,20 @@ describe('a Delete that is refused', () => {
     await expect(call('models:delete', { id: 'm' }, desktopCtx({ modelManager, engineManager } as any))).rejects.toThrow('answering');
     expect(modelManager.cancelFor).not.toHaveBeenCalled();
     expect(engineManager.deleteModel).not.toHaveBeenCalled();
+  });
+});
+
+// WHY source-read: these pushes are wired in local-model-pushes.ts against the app's live runtime. Both halves must be there for one push: sent to every window AND broadcast to every phone; the phone half alone
+// missing is a progress bar that moves on the computer and freezes on the phone.
+describe('engine and download progress reach every window and every phone (source-read)', () => {
+  const handlers = readStripped(path.join(__dirname, '..', 'src', 'main', 'local-model-pushes.ts'));
+  it.each([
+    ['engine:install-progress', 'ENGINE_INSTALL_PROGRESS'],
+    ['engine:status-changed', 'ENGINE_STATUS_CHANGED'],
+    ['models:download-progress', 'MODELS_DOWNLOAD_PROGRESS'],
+  ])('%s is sent to the windows and broadcast to the phones', (channel, konst) => {
+    // \s* so a reformat (line breaks, spacing) is not a failure.
+    expect(handlers).toMatch(new RegExp(`send\\(IPC\\.${konst},`));
+    expect(handlers).toMatch(new RegExp(`remoteServer\\?\\.broadcast\\(\\{\\s*type:\\s*'${channel}'`));
   });
 });

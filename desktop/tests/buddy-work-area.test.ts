@@ -20,34 +20,22 @@ const LITERAL_OK = '[Argument: (iiii) 0, 0, 1707, 1015]\n';
 const STDOUT_ERROR = "qdbus: I don't know how to display an argument of type '(iiii)', run with --literal.\n";
 
 describe('parseAvailableScreenRect', () => {
-  it('parses the --literal success line', () => {
+  it('parses the --literal success line, including a negative origin (a screen left of the primary)', () => {
     expect(parseAvailableScreenRect(LITERAL_OK)).toEqual({ x: 0, y: 0, width: 1707, height: 1015 });
+    expect(parseAvailableScreenRect('[Argument: (iiii) -1920, -100, 1920, 1040]')).toEqual({ x: -1920, y: -100, width: 1920, height: 1040 });
   });
 
-  it('parses a negative origin (a screen placed left of the primary)', () => {
-    expect(parseAvailableScreenRect('[Argument: (iiii) -1920, -100, 1920, 1040]')).toEqual({
-      x: -1920, y: -100, width: 1920, height: 1040,
-    });
-  });
-
-  it('rejects the "I don\'t know how to display" line that arrives on stdout at exit 0', () => {
-    expect(parseAvailableScreenRect(STDOUT_ERROR)).toBeNull();
-  });
-
-  it('rejects empty stdout', () => {
-    expect(parseAvailableScreenRect('')).toBeNull();
-    expect(parseAvailableScreenRect('   \n')).toBeNull();
-  });
-
-  it('rejects a malformed or truncated struct rather than producing a partial rect', () => {
-    expect(parseAvailableScreenRect('[Argument: (iiii) 0, 0, 1707]')).toBeNull();
-    expect(parseAvailableScreenRect('0, 0, 1707, 1015')).toBeNull();
-    expect(parseAvailableScreenRect('[Argument: (iiii) a, b, c, d]')).toBeNull();
-  });
-
-  it('rejects a zero-area rect — a malformed answer, not an answer', () => {
-    expect(parseAvailableScreenRect('[Argument: (iiii) 0, 0, 0, 0]')).toBeNull();
-    expect(parseAvailableScreenRect('[Argument: (iiii) 0, 0, 1707, 0]')).toBeNull();
+  it.each([
+    ['the "I don\'t know how to display" line that arrives on stdout at exit 0', STDOUT_ERROR],
+    ['empty stdout', ''],
+    ['whitespace only', '   \n'],
+    ['a truncated struct', '[Argument: (iiii) 0, 0, 1707]'],
+    ['no Argument wrapper', '0, 0, 1707, 1015'],
+    ['non-numeric fields', '[Argument: (iiii) a, b, c, d]'],
+    ['a zero-area rect (a malformed answer, not an answer)', '[Argument: (iiii) 0, 0, 0, 0]'],
+    ['a zero-height rect', '[Argument: (iiii) 0, 0, 1707, 0]'],
+  ])('rejects %s', (_n, stdout) => {
+    expect(parseAvailableScreenRect(stdout)).toBeNull();
   });
 });
 
@@ -192,36 +180,14 @@ describe('WorkAreaResolver', () => {
     expect(callScreenRect).toHaveBeenCalledWith('eDP-1');
   });
 
-  it('falls back unresolved when the call exits non-zero', async () => {
-    const resolver = makeResolver({
-      callScreenRect: async () => ({ ok: false, reason: 'qdbus: Cannot find \'/StrutManager\'' }),
-    });
-    await resolver.refresh();
-    expect(resolver.areaFor(display(1, LAPTOP))).toEqual({ rect: LAPTOP, resolved: false });
-  });
-
-  it('falls back unresolved when the call exits 0 but writes its error to stdout', async () => {
-    // The trap this whole module exists for: exit 0, stdout is a sentence.
-    const resolver = makeResolver({
-      callScreenRect: async () => ({ ok: true, stdout: STDOUT_ERROR }),
-    });
-    await resolver.refresh();
-    const area = resolver.areaFor(display(1, LAPTOP));
-    expect(area.resolved).toBe(false);
-    expect(area.rect).toEqual(LAPTOP);
-    // Never a zero rect — that would clamp the buddy to a single point.
-    expect(area.rect.width).toBeGreaterThan(0);
-    expect(area.rect.height).toBeGreaterThan(0);
-  });
-
-  it('falls back unresolved on empty stdout', async () => {
-    const resolver = makeResolver({ callScreenRect: async () => ({ ok: true, stdout: '' }) });
-    await resolver.refresh();
-    expect(resolver.areaFor(display(1, LAPTOP)).resolved).toBe(false);
-  });
-
-  it('falls back unresolved when KWin itself does not answer', async () => {
-    const resolver = makeResolver({ readSession: async () => null });
+  // The stdout case is the trap this module exists for: exit 0, stdout is a sentence. Never a zero rect (it would clamp the buddy to a point).
+  it.each<[string, Partial<WorkAreaDeps>]>([
+    ['the call exits non-zero', { callScreenRect: async () => ({ ok: false, reason: 'qdbus: Cannot find \'/StrutManager\'' }) }],
+    ['the call exits 0 but writes its error to stdout', { callScreenRect: async () => ({ ok: true, stdout: STDOUT_ERROR }) }],
+    ['stdout is empty', { callScreenRect: async () => ({ ok: true, stdout: '' }) }],
+    ['KWin itself does not answer', { readSession: async () => null }],
+  ])('falls back unresolved when %s', async (_n, deps) => {
+    const resolver = makeResolver(deps);
     await resolver.refresh();
     expect(resolver.areaFor(display(1, LAPTOP))).toEqual({ rect: LAPTOP, resolved: false });
   });
@@ -292,9 +258,7 @@ describe('WorkAreaResolver', () => {
   const QDBUS_SERVICE_MISSING = "Service 'org.kde.plasmashell' does not exist.";
 
   it('stops retrying once plasmashell has been shown to be absent from this session', async () => {
-    // org.kde.plasmashell has no DBus activation file (it is a systemd user
-    // unit), so a KWin-only desktop will never answer — paying 600 ms of
-    // backoff at the start of every drag would be a felt cost for nothing.
+    // plasmashell is a systemd user unit (no DBus activation file), so a KWin-only desktop never answers; retrying would be a felt cost for nothing.
     const wait = vi.fn(async () => {});
     const callScreenRect = vi.fn(async () =>
       ({ ok: false, reason: QDBUS_SERVICE_MISSING }) as KdeCallResult);
@@ -328,15 +292,11 @@ describe('WorkAreaResolver', () => {
       wait,
     });
     await resolver.refresh();
-    // One display failed at the call, one never got there — so "every failure
-    // was a missing service" is false and the latch stays open.
     expect(wait).toHaveBeenCalled();
   });
 
   it('settles even when a dependency throws, rather than wedging ready=false forever', async () => {
-    // screen.getAllDisplays() throws before app-ready, and §0.6 asks for this to
-    // be awaited at the earliest startup step. If a throw left the resolver
-    // un-ready, the buddy would never be constructed and nothing would say why.
+    // WHY: getAllDisplays() throws before app-ready; an un-ready resolver would mean the buddy is never constructed and nothing says why.
     const resolver = makeResolver({
       listDisplays: async () => {
         throw new Error('screen module not ready');
@@ -348,9 +308,7 @@ describe('WorkAreaResolver', () => {
   });
 
   it('re-runs once when a display change lands during an in-flight pass', async () => {
-    // Coalescing alone would answer the second request from the first pass's
-    // snapshot, so a monitor plugged in mid-resolve would stay unresolved until
-    // some later gesture.
+    // coalescing alone would answer a mid-resolve monitor change from the first pass's snapshot
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => (release = r));
     let calls = 0;

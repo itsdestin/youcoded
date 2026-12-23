@@ -98,6 +98,7 @@ describe('PdfView page number in a narrow pane', () => {
     const { PdfView } = await import('../src/renderer/components/artifact-views/PdfView');
     render(<PdfView {...({ path: 'a.pdf', absolutePath: '/p/a.pdf', content: null, isEditable: false } as any)} />);
     const counter = (await screen.findByText('of 8')).parentElement!;
+    // styling-hook: jsdom has no layout; this is the only handle on the counter moving below the bar
     await vi.waitFor(() => expect(counter.classList.contains('top-12')).toBe(below));
     vi.unstubAllGlobals();
   });

@@ -23,7 +23,8 @@ describe('buildOutgoingMessage', () => {
   // Tabs written to the PTY act as the Tab KEY in Claude Code, so the bubble could never be confirmed.
   it('replaces tabs with spaces in BOTH content and ptyText', () => {
     const out = buildOutgoingMessage('Purpose\tPath\nnotes.md\t\tdone', []);
-    expect(out!.ptyText).toBe('Purpose Path notes.md  done');
+    expect(out!.ptyText).toContain('Purpose Path'); // each tab became one space (two tabs, two spaces)
+    expect(out!.ptyText).toContain('notes.md  done');
     expect(out!.ptyText).not.toContain('\t');
     expect(out!.content).toBe(out!.ptyText);
   });

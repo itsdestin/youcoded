@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-// vitest.config.ts applies jsdom only to tests/**/*.tsx, so it is named here.
+// Fix: pin jsdom here because vitest.config.ts only auto-applies jsdom to
+// tests under `tests/**/*.tsx`; this file lives under `src/**/*.test.tsx`
+// and would otherwise run in the default `node` env with no `window`.
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, act } from '@testing-library/react';
@@ -173,8 +175,10 @@ describe('useEscClose', () => {
     expect(onCloseA).not.toHaveBeenCalled();
   });
 
-  // A layered overlay peels one layer per Esc: its entry must survive, or the next Esc falls through to
-  // the chat and interrupts the assistant.
+  // A layered overlay (Resume browser: Organize sheet → expanded row → browser)
+  // peels one layer per Esc and stays OPEN. Its entry must survive that press,
+  // or the next Esc finds an empty stack: the browser won't close, and the
+  // key falls through to the chat and interrupts the assistant.
   it('a layered overlay that peels one layer keeps its place: every Esc is consumed until it closes', () => {
     function Layered({ onClosed }: { onClosed: () => void }) {
       const [layers, setLayers] = React.useState(2);
@@ -225,7 +229,8 @@ describe('useEscClose', () => {
   });
 
   it('Android Back keeps peeling a panel that Escape already spent, and never reports the stack empty while it is open', () => {
-    // A spent drawer must not count as empty: that switches Android's Back interception off.
+    // Re-review C2: a spent drawer counted as empty, which switched Android's
+    // Back interception off — the next Back left the app with the drawer open.
     const onBack = vi.fn();
     let dismiss: () => void = () => {};
     const empties: boolean[] = [];
@@ -257,7 +262,8 @@ describe('useEscClose', () => {
   });
 });
 
-// The guided tour's bubble takes Escape but is not a popup: Enter in the message box keeps working.
+// Final review F40: the guided tour's bubble takes Escape but is not a popup — Enter in the
+// message box must keep working under it.
 describe('an Escape-taking overlay that is not a popup', () => {
   it('closes on Escape but does not count as an open popup', async () => {
     const { usePopupOpen } = await import('./use-esc-close');
@@ -280,11 +286,12 @@ describe('an Escape-taking overlay that is not a popup', () => {
   });
 });
 
-// A place opened from the phone menu comes back to the menu on Back.
+// Destin, 2026-12-07: "back gestures dont go back properly, all return to chat". A place opened from
+// the phone menu (which closes as it opens the place) comes back to the menu on Back.
 describe('useBackReturn', () => {
-  // Real frames, not a sleep: useBackReturn waits two animation frames, which can exceed 50 ms under load.
-  // A double frame requested after back() runs after the hook's own two.
-  const frames = async () => { await act(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(undefined)))); }); };
+  // WHY two animation frames, not a 50 ms sleep: the hook registers its work after exactly two frames
+  // (use-esc-close.ts), and frames queued earlier fire before ours, so this resolves on that signal.
+  const frames = async () => { await act(async () => { await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))); }); };
   function Harness({ api }: { api: { back?: (r: () => void) => () => void; dismiss?: () => void } }) {
     api.back = useBackReturn();
     api.dismiss = useDismissTop();
@@ -315,7 +322,7 @@ describe('useBackReturn', () => {
     expect(reopen).not.toHaveBeenCalled();
   });
 
-  // `always` reopens the menu even when the popup closes itself.
+  // Outside UX tester U5: closing a chat from the phone menu used to leave you on the chat.
   it('with always, reopens the menu however the popup closes', async () => {
     const api: { back?: (r: () => void, o?: { always?: boolean }) => () => void; dismiss?: () => void } = {};
     const reopen = vi.fn();

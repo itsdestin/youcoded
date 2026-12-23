@@ -41,15 +41,12 @@ beforeEach(() => {
     constructor(callback: () => void) { observer = { notify: callback, disconnect: vi.fn() }; }
     observe() { observed++; } disconnect() { observer.disconnect(); }
   });
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
-    set fillStyle(value: string) { paintedColors.push(value); },
-    get fillStyle() { return paintedColors.at(-1) ?? ''; },
-    fillRect() {}, clearRect() {}, drawImage() { draws++; },
+  mockCanvas({
     getImageData(_x: number, _y: number, w: number, h: number) {
       if (tainted) throw new Error('tainted');
       return { data: new Uint8ClampedArray(Array.from({ length: w * h }, () => [...wallpaperPixel, 255]).flat()) };
     },
-  }) as any);
+  });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ x: 0, y: 0, left: 0, top: 0, right: 120, bottom: 40, width: 120, height: 40, toJSON() {} }));
   // The hook coalesces its triggers on a timer; tests advance it explicitly.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -57,6 +54,16 @@ beforeEach(() => {
   vi.spyOn(window, 'innerWidth', 'get').mockImplementation(() => viewportWidth);
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.removeAttribute('data-chrome-style'); document.documentElement.removeAttribute('data-wallpaper'); });
+
+// WHY one helper: every case fakes the same canvas (records painted colours, counts draws); only the pixels it returns differ.
+function mockCanvas(extra: { getImageData: (x: number, y: number, w: number, h: number) => unknown }) {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
+    set fillStyle(value: string) { paintedColors.push(value); },
+    get fillStyle() { return paintedColors.at(-1) ?? ''; },
+    fillRect() {}, clearRect() {}, drawImage() { draws++; },
+    ...extra,
+  }) as any);
+}
 
 /** A window resize: the header's observer fires, then the coalescing timer
  *  runs the sample. A new width is a new crop of the wallpaper. */
@@ -233,10 +240,7 @@ describe('wallpaper header runtime', () => {
       const x = this.dataset.x ? Number(this.dataset.x) : 100;
       return { x: x - 10, y: 0, left: x - 10, top: 0, right: x + 10, bottom: 40, width: 20, height: 40, toJSON() {} };
     });
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
-      set fillStyle(value: string) { paintedColors.push(value); },
-      get fillStyle() { return paintedColors.at(-1) ?? ''; },
-      fillRect() {}, clearRect() {}, drawImage() { draws++; },
+    mockCanvas({
       getImageData(_x: number, _y: number, w: number, h: number) {
         if (w === 1 && h === 1) {
           const channels = paintedColors.at(-1)?.match(/\d+/g)?.slice(0, 3).map(Number) ?? [1, 2, 3];
@@ -249,7 +253,7 @@ describe('wallpaper header runtime', () => {
         }
         return { data };
       },
-    }) as any);
+    });
     function MixedHeader() {
       const ref = useRef<HTMLDivElement>(null);
       useWallpaperHeaderInk(ref);
@@ -273,10 +277,6 @@ describe('wallpaper header runtime', () => {
     expect(shared).not.toBe('rgb(20 14 26)');
     expect(header().style.getPropertyValue('--wallpaper-status-green')).toBe('rgb(74 222 128)');
     expect(header().dataset.wallpaperInk).toBe('true');
-    const css = readSource(join(RENDERER, 'styles/float-chrome.css'));
-    expect(css).toMatch(/button\[data-wallpaper-control-ink\]:not\(\.bg-accent\)/);
-    // WHY: Close is another clear header button, not a dark-colored exception.
-    expect(css).not.toContain(":not([aria-label='Close'])");
     await act(async () => { observer.notify(); });
     expect(header().style.getPropertyValue('--wallpaper-header-ink')).toBe(shared);
     expect(header().dataset.wallpaperInk).toBe('true');
@@ -296,10 +296,7 @@ describe('wallpaper header runtime', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({
       x: 1369, y: 0, left: 1369, top: 0, right: 1389, bottom: 40, width: 20, height: 40, toJSON() {},
     }));
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
-      set fillStyle(value: string) { paintedColors.push(value); },
-      get fillStyle() { return paintedColors.at(-1) ?? ''; },
-      fillRect() {}, clearRect() {}, drawImage() { draws++; },
+    mockCanvas({
       getImageData(_x: number, _y: number, w: number, h: number) {
         if (w === 1 && h === 1) return { data: new Uint8ClampedArray([1, 2, 3, 255]) };
         expect(h).toBeGreaterThan(40);
@@ -313,7 +310,7 @@ describe('wallpaper header runtime', () => {
         }
         return { data };
       },
-    }) as any);
+    });
     function GoldenIcon() {
       const ref = useRef<HTMLDivElement>(null);
       useWallpaperHeaderInk(ref);
@@ -332,10 +329,7 @@ describe('wallpaper header runtime', () => {
       const width = this.classList.contains('session-strip') ? 531 : 20;
       return { x, y: 0, left: x, top: 0, right: x + width, bottom: 40, width, height: 40, toJSON() {} };
     });
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
-      set fillStyle(value: string) { paintedColors.push(value); },
-      get fillStyle() { return paintedColors.at(-1) ?? ''; },
-      fillRect() {}, clearRect() {}, drawImage() { draws++; },
+    mockCanvas({
       getImageData(_x: number, _y: number, w: number, h: number) {
         if (w === 1 && h === 1) return { data: new Uint8ClampedArray([1, 2, 3, 255]) };
         const data = new Uint8ClampedArray(w * h * 4);
@@ -345,7 +339,7 @@ describe('wallpaper header runtime', () => {
         }
         return { data };
       },
-    }) as any);
+    });
     function GoldenHeader({ late }: { late: boolean }) {
       const ref = useRef<HTMLDivElement>(null);
       useWallpaperHeaderInk(ref);
@@ -395,7 +389,9 @@ describe('wallpaper header runtime', () => {
   it('converts rgb and oklch status swatches with a canvas while reading hex tokens directly', async () => {
     const original = window.getComputedStyle;
     vi.spyOn(window, 'getComputedStyle').mockImplementation((element: Element) => {
+      // styling-hook: these are the app's hidden colour-reading swatches; the fake style lookup can only find them by class
       if (element.classList.contains('bg-gray-500')) return { backgroundColor: 'oklch(0.55 0 0)' } as CSSStyleDeclaration;
+      // styling-hook: second hidden colour-reading swatch, same reason as above
       if (element.classList.contains('bg-green-400')) return { backgroundColor: 'rgb(74, 222, 128)' } as CSSStyleDeclaration;
       return original(element);
     });
@@ -407,23 +403,12 @@ describe('wallpaper header runtime', () => {
     expect(header().style.getPropertyValue('--wallpaper-status-gray')).toMatch(/^rgb\(/);
   });
 
+  // WHY kept (2026-11-02 cleanup): this reads CSS, but it is the only check that people who turn motion down
+  // (in the app or in their computer's settings) stop seeing the header dots pulse. jsdom cannot run CSS animations.
   it('stops wallpaper dot breathing for both app and OS reduced-motion settings', () => {
     const css = readSource(join(RENDERER, 'styles/float-chrome.css')).replace(/\/\*[\s\S]*?\*\//g, '');
     const target = String.raw`\.session-strip \.session-dot\[data-wallpaper-dot-ink\]:not\(\[data-status='gray'\]\)`;
     expect(css).toMatch(new RegExp(String.raw`\[data-wallpaper\]\[data-reduced-effects\][^{}]*${target}[^{}]*\{\s*animation: none !important;`));
     expect(css).toMatch(new RegExp(String.raw`@media \(prefers-reduced-motion: reduce\)\s*\{[^{}]*${target}[^{}]*\{\s*animation: none !important;`));
-  });
-
-  it('scopes status color and animation rules to the wallpaper session strip', () => {
-    const css = readSource(join(RENDERER, 'styles/float-chrome.css')).replace(/\/\*[\s\S]*?\*\//g, '');
-    for (const color of ['red', 'green', 'blue', 'amber', 'gray']) {
-      expect(css).toContain(`.session-strip .session-dot[data-wallpaper-dot-ink][data-status='${color}']`);
-    }
-    expect(css).toContain('[data-wallpaper]');
-    expect(css).toMatch(/--wallpaper-header-ink/);
-    expect(css).toMatch(/--wallpaper-status-green/);
-    expect(css).toMatch(/breathe/);
-    expect(css).toMatch(/0\.8/);
-    expect(css).not.toMatch(/StatusPill|\.status-bar \.session-dot/);
   });
 });

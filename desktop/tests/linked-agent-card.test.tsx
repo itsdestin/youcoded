@@ -24,7 +24,7 @@ const open = () => fireEvent.click(screen.getByTestId('tool-card-chevron').close
 describe('AskAgent card', () => {
   it('shows the task and the warning above the buttons, without Always allow', () => {
     const c = draw(call({ status: 'awaiting-approval', requestId: 'native-1' }));
-    expect(c.textContent).toContain('OpenCode runs on the computer with its own settings and safety rules');
+    expect(c.textContent).toContain('OpenCode runs on the');
     expect(c.textContent).toContain('Find why the date test fails.');
     expect(c.textContent).not.toMatch(/always allow/i);
   });

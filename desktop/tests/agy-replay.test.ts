@@ -43,6 +43,13 @@ describe.each(AGY_RECORDINGS.filter((n) => n !== 'auth-nokeyring'))('recording %
   });
 });
 
+// What Antigravity itself said in the recordings (its words, not the app's).
+const LINK = '[src/calc.py](file:///home/user/agy/work/src/calc.py#L1-L2)';
+const NODE_LINK = '(https://nodejs.org/en/blog/release/v26.15.0)';
+const QUESTION = 'Do you prefer red or blue?\n- [1] red\n- [2] blue';
+const NO_CHANGES = 'No code changes have been made.';
+const APPROVE = 'reply to let me know if you approve';
+
 describe('what each recording shows in the chat', () => {
   it('code: reads, runs, edits and reports, with each command asked for by its exact text', () => {
     const run = runs.code;
@@ -55,13 +62,13 @@ describe('what each recording shows in the chat', () => {
     expect(cards.filter((c) => c.name === 'Edit').map((c) => c.input.file_path)).toEqual(['/home/user/agy/work/src/calc.py']);
     expect(cards.filter((c) => c.name === 'Bash')[1].result).toContain('add is broken');
     // A link cut into several streamed pieces comes out whole.
-    expect(run.text()).toContain('[src/calc.py](file:///home/user/agy/work/src/calc.py#L1-L2)');
+    expect(run.text()).toContain(LINK);
     expect(titles(run)).toEqual(['Fix Calculator Bug and Tests']);
   });
 
   it('web: a search keeps its query and the reply keeps its link', () => {
     expect(runs.web.cards().find((c) => c.name === 'WebSearch')).toMatchObject({ open: false, input: { query: 'current Node.js LTS version' } });
-    expect(runs.web.text()).toContain('(https://nodejs.org/en/blog/release/v26.15.0)');
+    expect(runs.web.text()).toContain(NODE_LINK);
   });
 
   it('mcp: the tool is asked for with everything Antigravity sent, and its result arrives', () => {
@@ -72,7 +79,7 @@ describe('what each recording shows in the chat', () => {
   });
 
   it.each(['ask', 'ask-all'] as const)('%s: the question is readable in the reply', (name) => {
-    expect(runs[name].text()).toContain('Do you prefer red or blue?\n- [1] red\n- [2] blue');
+    expect(runs[name].text()).toContain(QUESTION);
   });
 
   it('ask-all: Antigravity\'s question arrives as an elicitation with its form', () => {
@@ -94,7 +101,7 @@ describe('what each recording shows in the chat', () => {
     const run = runs['plan-all'];
     expect(run.side).toContainEqual({ kind: 'mode', currentModeId: 'plan' });
     expect(run.cards().at(-1)).toMatchObject({ name: 'ExitPlanMode', input: { planFilePath: expect.stringMatching(/\/brain\/[0-9a-f-]{36}\/implementation_plan\.md$/) } });
-    expect(run.text()).toContain('No code changes have been made.');
+    expect(run.text()).toContain(NO_CHANGES);
   });
 
   it('mode-plan-reply: the plan is readable in the chat, asks for nothing, and an ordinary reply starts the work while the chat stays in Plan', () => {
@@ -103,7 +110,7 @@ describe('what each recording shows in the chat', () => {
     expect(plans).toHaveLength(1); // the walkthrough written afterwards is not a plan waiting for an answer
     expect(plans[0]).toMatchObject({ open: false, isError: false, input: { answerInChat: true, plan: expect.stringContaining('# Add `subtract` Function to `calc.py`') } });
     expect(run.asks.map((a) => a.toolName)).toEqual(['Bash']); // never an ask NAMED ExitPlanMode: that would draw Claude Code's own plan menu
-    expect(run.text()).toContain('reply to let me know if you approve');
+    expect(run.text()).toContain(APPROVE);
     expect(run.cards().some((c) => c.name === 'Edit')).toBe(true);
     const modes = run.side.flatMap((s) => (s.kind === 'config' && s.mode ? [s.mode] : []));
     expect(modes.at(-1)).toBe('plan');

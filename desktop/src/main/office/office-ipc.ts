@@ -23,7 +23,7 @@ import { answerBy, blankName, createBlank, describeFile, isOfficeKind, kindFor, 
 
 type Sessions = ReturnType<typeof createSessions>;
 
-// Matches preload.ts; tests/ipc-channels.test.ts pins them.
+// Matches preload.ts; tests/bridge-surface.test.ts pins them.
 const CHANNELS = [
   'office:status',
   'office:create',
