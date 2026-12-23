@@ -67,6 +67,9 @@
   <div id="root">
     <div id="boot" role="status" aria-label="Loading YouCoded"><div></div></div>
   </div>
+  <!-- Keep, right after #root: popups are appended to <body>, and without this each one turned #root from "last child"
+       into "not last", an extra restyle of a few hundred of the app's elements (tests/popups-restyle-guard.test.ts). -->
+  <div id="after-root" hidden></div>
   <script type="module" src="./index.tsx"></script>
 </body>
 </html>

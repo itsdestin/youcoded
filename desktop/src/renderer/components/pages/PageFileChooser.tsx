@@ -231,7 +231,8 @@ function ChooserBody({ page, mode, onChoose, onClose }: { page: PageSummary; mod
       {failed ? <div className="p-1"><ErrorState variant="inline" message={failed} onRetry={() => setTrail([...trail])} /></div>
         : entries === null ? <div className="p-3"><LoadingState what="files" /></div>
         : shown.length === 0 ? <div className="px-2 py-3 text-xs text-fg-muted">{query ? 'Nothing here matches.' : mode.kind === 'save' ? 'Nothing here yet. Your file will be the first.' : 'No files here that this page can open.'}</div>
-        : <div className="scroll-mask max-h-104 overflow-y-auto">{view === 'list' ? list : tiles}</div>}
+        // Shorter when saving: the name box under the list has to be in view without scrolling the popup.
+        : <div className={`scroll-mask ${mode.kind === 'save' ? 'max-h-56' : 'max-h-104'} overflow-y-auto`}>{view === 'list' ? list : tiles}</div>}
       {entries !== null && others > 0 && (
         <div className="px-2 pb-0.5 text-xs text-fg-muted">{others === 1 ? '1 other file is' : `${others} other files are`} not shown: this page works with {types.join(', ')} files.</div>
       )}

@@ -72,6 +72,16 @@ const UNSENDABLE_KEY_ANSWER = {
 // Connection probes fail fast rather than hang the Providers panel.
 const TEST_TIMEOUT_MS = 10_000;
 
+/** How many models a /models answer lists; null when the answer is not a model list at all. */
+async function modelCount(res: Response): Promise<number | null> {
+  const body: any = await res.json().catch(() => null); // benign: an unreadable body is not a model list
+  if (Array.isArray(body)) return body.length;
+  if (!body || typeof body !== 'object') return null;
+  if (Array.isArray(body.data)) return body.data.length;
+  // Ollama with nothing downloaded answers {"object":"list","data":null}.
+  return body.data === null || body.object === 'list' ? 0 : null;
+}
+
 interface ProvidersFile { v: 1; providers: ProviderConfig[]; }
 
 export class ProviderRegistry {
@@ -469,7 +479,9 @@ export class ProviderRegistry {
   }
 
   /** The cheapest real call per type. NEVER throws: the panel relies on { ok, message }. */
-  async testConnection(id: string, candidateKey?: string): Promise<{ ok: boolean; message: string; verdict?: 'verified' | 'rejected' | 'unchecked' }> {
+  async testConnection(id: string, candidateKey?: string): Promise<{ ok: boolean; message: string; verdict?: 'verified' | 'rejected' | 'unchecked';
+    /** Custom endpoints only, when it answered: how many models it lists (null = not a model list), or the HTTP status. */
+    models?: number | null; status?: number }> {
     // Everything, including the file read and injected engine calls, stays inside the try
     // so nothing throws past the contract.
     let p: ProviderConfig | undefined;
@@ -565,20 +577,27 @@ export class ProviderRegistry {
         if (usedKey && p?.secretRef) this.health?.recordCheck(p.secretRef, usedKey, verdict);
         return verdict;
       };
-      if (res.ok) return { ok: true, message: 'Connected.', ...(usedKey || typed ? { verdict: remember('verified') } : {}) };
+      if (res.ok) {
+        return { ok: true, message: 'Connected.', ...(usedKey || typed ? { verdict: remember('verified') } : {}),
+          ...(p.type === 'openai-compatible' ? { models: await modelCount(res) } : {}) };
+      }
+      // A custom address also reports its status, so setup can tell "something else answered" from "nothing did".
+      const answered = p.type === 'openai-compatible' ? { status: res.status } : {};
       // benign: a body that is not JSON is not Google's bad-key shape; the status message below covers it
       const badGoogleKey = p.type === 'google' && res.status === 400 && isGoogleBadKey(await res.json().catch(() => null));
       if (res.status === 401 || res.status === 403 || badGoogleKey) {
-        return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey || typed ? { verdict: remember('rejected') } : {}) };
+        return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey || typed ? { verdict: remember('rejected') } : {}), ...answered };
       }
-      if (res.status === 429 || res.status >= 500) {
-        return { ok: false, message: `${p.label} couldn't be checked just now (HTTP ${res.status}). Try again in a moment.` };
+      if (res.status === 408 || res.status === 429 || res.status >= 500) {
+        // Says nothing about the key, so setup keeps a typed or saved one (as when nothing answers). Not recorded.
+        return { ok: false, message: `${p.label} couldn't be checked just now (HTTP ${res.status}). Try again in a moment.`,
+          ...(usedKey || typed ? { verdict: 'unchecked' as const } : {}), ...answered };
       }
       // A mistyped path answers 404 too, so this must not read as connected.
       if (res.status === 404 && p.type === 'openai-compatible') {
-        return { ok: false, message: `${p.label} returned no model list (HTTP 404). Check the address.` };
+        return { ok: false, message: `${p.label} returned no model list (HTTP 404). Check the address.`, ...answered };
       }
-      return { ok: false, message: `The provider responded with HTTP ${res.status}.` };
+      return { ok: false, message: `The provider responded with HTTP ${res.status}.`, ...answered };
     } catch (e: any) {
       // Never throw. Only a check that sent a saved key counts as "unchecked"; recordCheck never
       // lets that overwrite a real answer.
