@@ -9,7 +9,7 @@ import WallpaperBackdrop from '../WallpaperBackdrop';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useArtifactSelector, useArtifactDispatch } from '../../state/ArtifactContext';
 import { useDismissTop, useEscClose } from '../../hooks/use-esc-close';
-import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
+import { useNarrowViewport, useShortViewport } from '../../hooks/use-narrow-viewport';
 import { onePaneLayout } from '../../device';
 import { isWorkbenchDocument, isWorkbenchMode, workbenchPageChat, workbenchScreenFrame } from '../../workbench-mode';
 import { ChatIcon } from '../Icons';
@@ -159,6 +159,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const pagesViewOpen = useArtifactSelector((s) => s.pagesViewOpen);
   const pageFocus = useArtifactSelector((s) => s.pageFocus);
   const narrow = useNarrowViewport();
+  const shortRail = useShortViewport();
   // WHY onePaneLayout, not width alone: a foldable's inner screen is wide but still a phone.
   const phoneLayout = onePaneLayout(narrow);
   const phonePlaces = usePhonePlaces();
@@ -834,6 +835,20 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   };
   const showChat = chatAvailable && chatOpen;
 
+  // On a short window (large text) these scroll with the list; pinned, they pushed the person's own pages out of view.
+  const railButtons = (
+    <div className={`flex flex-col gap-2 ${shortRail ? 'px-1 py-2' : 'p-3'}`}>
+      {/* The welcome card owns the primary action when the library is empty (G-4). */}
+      {/* WHY "Add a page" (approved): the same words and the same popup as the library's button. */}
+      {(ownPages.length > 0 || listOnTop) && <AddPageButton onCreate={onCreatePage}
+        render={(open) => <Button variant="primary" onClick={open} className="w-full justify-center rounded-full"><PlusGlyph />Add a page</Button>} />}
+      <Button variant="secondary" onClick={managePages} className="w-full justify-center rounded-full">
+        <PagesIcon className="w-3.5 h-3.5" />
+        Manage pages
+      </Button>
+    </div>
+  );
+
   return (
     // z-40: below the Settings drawer's click-outside backdrop, so Settings can be closed.
     // Kept-for-Office is invisible, NOT display:none (an editor laid out at zero size comes back
@@ -952,17 +967,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
                 ))}
               </RailGroup>
             ))}
+            {shortRail && railButtons}
           </div>
-          <div className="p-3 flex flex-col gap-2">
-            {/* The welcome card owns the primary action when the library is empty (G-4). */}
-            {/* WHY "Add a page" (approved): the same words and the same popup as the library's button. */}
-            {(ownPages.length > 0 || listOnTop) && <AddPageButton onCreate={onCreatePage}
-              render={(open) => <Button variant="primary" onClick={open} className="w-full justify-center rounded-full"><PlusGlyph />Add a page</Button>} />}
-            <Button variant="secondary" onClick={managePages} className="w-full justify-center rounded-full">
-              <PagesIcon className="w-3.5 h-3.5" />
-              Manage pages
-            </Button>
-          </div>
+          {!shortRail && railButtons}
           </>)}
         </aside>
         )}
