@@ -3,7 +3,6 @@
 import type { RuntimeKind } from './store/chain';
 import type { ChatStore } from './store';
 import { stoppedTurnEnd } from './store/file-messages';
-import { analyseLine } from './store/classify';
 import { writtenByYouCoded } from '../../shared/mesh-chat-kind';
 
 type Parsed = { type?: unknown; isMeta?: unknown; isSidechain?: unknown; isCompactSummary?: unknown; data?: { toolUseId?: unknown }; message?: { content?: unknown } };
@@ -96,22 +95,4 @@ export async function pointToKeep(store: Pick<ChatStore, 'read' | 'head' | 'repl
   // (looked for from the FINISHED part, not from the last message: the stopped turn's own prompt is what tells it from a marker left over from before)
   const stopped = await stoppedTurnEnd(store as ChatStore, local, finished, head, runtime);
   return Math.max(finished, await keepThroughLastPrompt(store, local, runtime), stopped === null ? 0 : stopped + 1);
-}
-
-/**
- * Has the copy gone on past its first `from` lines with real content: a message from the person, or a reply? Bookkeeping, turn-time lines and Claude Code's own placeholder do not count.
- * WHY: a seal says "this is the whole chat" only until the holder adds to it; a move that failed after sealing leaves the seal behind while the chat goes on (host-change.ts takeOver).
- */
-export async function carriedOn(store: Pick<ChatStore, 'read' | 'head'>, local: Buffer, from: number, runtime: RuntimeKind): Promise<boolean> {
-  const head = (await store.head(local)).lines;
-  for (let a = from; a < head; a += 256) {
-    const got = await store.read(local, 0, a, Math.min(head, a + 256));
-    if (got === 'evicted') return false;
-    for (const line of got) {
-      if (isRealUserPrompt(runtime, line)) return true;
-      const info = analyseLine(runtime, line);
-      if (info.kind === 'assistant' && (writtenByYouCoded(runtime) || !!info.model)) return true;
-    }
-  }
-  return false;
 }

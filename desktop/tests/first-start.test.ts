@@ -59,31 +59,22 @@ it('a chat closed while it was still starting on the target answers "started", s
 });
 
 describe('Continue here, once the window has started the chat', () => {
-  const rig = (up: boolean, online = true, givenBack = true) => {
-    const moveChatTo = vi.fn(async () => (givenBack ? { ok: true as const, notes: [] } : { ok: false as const, reason: 'error', notes: [] }));
-    bindMoveHost({ cameUp: async () => up } as never);
-    const ui = new MeshDevicesUi({ holdForContinue: async () => ({ refused: null, notes: [], held: null }), releaseContinue: () => {}, takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, placedSessionOf: () => null, hostStatus: () => ({ outcome: 'placed' }), removedHere: () => false, roster: { activeDevices: () => [] }, moveChatTo } as never);
-    (ui as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => [{ chatId: 'claude-code:abc', device: 'aa', deviceName: 'Desktop', isThisDevice: false, deviceOnline: online, cwd: null }];
+  const rig = (up: boolean) => {
+    const moveChatTo = vi.fn(async () => ({ ok: true as const }));
+    bindMoveHost({ cameUp: async () => up, startFailure: () => 'The program exited with code 1.' } as never);
+    const ui = new MeshDevicesUi({ takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, placedSessionOf: () => null, hostStatus: () => ({ outcome: 'placed' }), removedHere: () => false, roster: { activeDevices: () => [] }, moveChatTo } as never);
+    // the other device is off, so this one takes the chat over itself
+    (ui as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => [{ chatId: 'claude-code:abc', device: 'aa', deviceName: 'Desktop', isThisDevice: false, deviceOnline: false, cwd: null }];
     return { ui, moveChatTo };
   };
-  const after = async (t: ReturnType<typeof rig>) => { await t.ui.continueHere({ chatId: 'claude-code:abc' }); return t.ui.continueHere({ chatId: 'claude-code:abc', startedSession: 'abc' }); };
-  it('gives the chat back to the device it came from when it exited at once, and says it went back', async () => {
-    const t = rig(false);
-    expect(await after(t)).toEqual({ ok: false, failure: { reason: 'cannot-start', here: true, back: 'claude-code:abc' } });
-    expect(t.moveChatTo).toHaveBeenCalledWith('aa', 'claude-code:abc');
-  });
-  // WHY (review): the person read "it stays where it was" and "That device cannot start ..." when the chat had not gone back and this device had failed
-  it('says the chat stayed here when the give-back failed', async () => {
-    expect(await after(rig(false, true, false))).toEqual({ ok: false, failure: { reason: 'cannot-start', here: true, stayed: 'claude-code:abc' } });
+  it('a program that exited at once: the chat stays here with the real cause, and nothing is sent back by itself', async () => {
+    const t = rig(false); await t.ui.continueHere({ chatId: 'claude-code:abc' });
+    expect(await t.ui.continueHere({ chatId: 'claude-code:abc', startedSession: 'abc' })).toEqual({ ok: false, failure: { reason: 'cannot-start', here: true, stayed: 'claude-code:abc', detail: 'The program exited with code 1.' } });
+    expect(t.moveChatTo).not.toHaveBeenCalled();
   });
   it('does nothing when it is up', async () => {
     const t = rig(true); await t.ui.continueHere({ chatId: 'claude-code:abc' });
     expect(await t.ui.continueHere({ chatId: 'claude-code:abc', startedSession: 'abc' })).toEqual({ ok: true, sessionId: 'abc' });
-    expect(t.moveChatTo).not.toHaveBeenCalled();
-  });
-  it('keeps the chat here (it can be started again) when the other device is off', async () => {
-    const t = rig(false, false);
-    expect(await after(t)).toEqual({ ok: false, failure: { reason: 'cannot-start', here: true, stayed: 'claude-code:abc' } });
     expect(t.moveChatTo).not.toHaveBeenCalled();
   });
 });

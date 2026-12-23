@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { access } from 'node:fs/promises';
 // "Continue here", the data half (design 5.4 "Becoming host"): after this device took a chat over, give it a session the app's own runtime can resume, and make the lines it
 // writes from then on part of the mesh as THIS device's lines of the same chat.
 //
@@ -130,7 +130,7 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   // WHY the followed file first: the file named by the chat's own id can be an older one the session no longer writes, and
   // taking it for the chat left the running chat "still arriving" for good
   const working = d.working?.(chat);
-  const existing = prior ? prior.keptFile : working && existsSync(working) ? working : await findChatFile(d.fs, d.roots, chat);
+  const existing = prior ? prior.keptFile : working && await access(working).then(() => true, () => false /* benign: gone: the chat's own file is looked for */) ? working : await findChatFile(d.fs, d.roots, chat);
   let mode: 'none' | 'replace' | 'beside' = 'none';
   if (prior) mode = 'beside';
   else if (existing) {
