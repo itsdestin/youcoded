@@ -8,7 +8,7 @@ const MIN_GAP_MS = 100;
 
 interface Held { at: number; run: () => void }
 
-export class TerminalInputHold {
+class TerminalInputHold {
   private held = new Map<string, Held[]>();
 
   /** Start holding. Returns the release, or null while this chat's keys are still held or being replayed. */
