@@ -57,6 +57,22 @@ async function runImport() {
   fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
 }
 
+describe('dragging files onto the Files view', () => {
+  it('asks Move or Copy for the dropped files, then imports them', async () => {
+    setup([], async () => ({ ok: true }));
+    (window as any).claude.dialog.pathForFile = (f: File) => `/home/u/${f.name}`;
+    render(<Harness />);
+    const add = await screen.findByRole('button', { name: '+ Add file' });
+    const area = document.querySelector('[data-file-drop]')!;
+    const data = { types: ['Files'], files: [new File(['x'], 'a.pdf')] };
+    expect(fireEvent.dragOver(area, { dataTransfer: data })).toBe(false); // accepted
+    fireEvent.drop(area, { dataTransfer: data });
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
+    await vi.waitFor(() => expect((window as any).claude.artifacts.importFile).toHaveBeenCalledWith('/proj', '/home/u/a.pdf', '/proj', expect.anything()));
+    expect(add).toBeTruthy();
+  });
+});
+
 describe('Add file: result dialog', () => {
   it('a rejected file is its own line, and the other files still show their outcome', async () => {
     setup(['/home/u/a.txt', '/home/u/b.txt', '/home/u/c.txt'], async (_root, src) => {

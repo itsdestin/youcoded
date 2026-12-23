@@ -652,8 +652,29 @@ export function ProjectView(props: ProjectViewProps) {
     try { paths = await window.claude.dialog.openFile(e.currentTarget); }
     catch (err) { announceFailed('open the file picker', err); return; }
     if (!paths || paths.length === 0) return;
+    await offerImport(paths);
+  };
+  const offerImport = async (paths: string[]) => {
     const collisions = await computeImportCollisions(paths);
     setPendingImport({ sources: paths, collisions });
+  };
+
+  // Files dragged onto the Files view go through the same Move / Copy question as "+ Add file".
+  const takesDrops = tab === 'files' && !!activeProject && getCapabilities().projectWrites && featureWorks('add-project-files');
+  const dragFiles = (e: React.DragEvent) => {
+    if (!takesDrops || !e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+  const dropFiles = (e: React.DragEvent) => {
+    if (!takesDrops || !e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    const pathForFile = window.claude.dialog.pathForFile;
+    const dropped = Array.from(e.dataTransfer.files);
+    const paths = dropped.map((f) => pathForFile?.(f) ?? '').filter(Boolean);
+    // A picture dragged out of a web page is not a file on disk: say so rather than doing nothing.
+    if (paths.length < dropped.length) announceFailed('add a dropped item that is not a file on this computer');
+    if (paths.length) void offerImport(paths);
   };
 
   const runImport = async ({ mode, onCollision }: { mode: 'move' | 'copy'; onCollision: 'replace' | 'keep-both' | 'skip' }) => {
@@ -885,7 +906,8 @@ export function ProjectView(props: ProjectViewProps) {
 
           {/* Tab body, same max width. */}
           {/* On narrow it takes its natural height and the page scrolls. */}
-          <div className="flex-1 overflow-hidden min-h-0 w-full max-w-[1100px] mx-auto max-sm:flex-none max-sm:overflow-visible">
+          <div className="flex-1 overflow-hidden min-h-0 w-full max-w-[1100px] mx-auto max-sm:flex-none max-sm:overflow-visible"
+            data-file-drop onDragOver={dragFiles} onDrop={dropFiles}>
             {/* Each tab is marked once loaded. */}
             {activeProject && tab === 'files' && <ScreenMark name="projects/files" />}
             {activeProject && tab === 'conversations' && conversations && <ScreenMark name="projects/conversations" />}
