@@ -855,7 +855,7 @@ export class RemoteServer {
         // that is never removed.
         if (ws.readyState !== WebSocket.OPEN) return;
         if (verdict === 'busy') {
-          ws.send(JSON.stringify({ type: 'auth:failed', reason: 'too-many-attempts', retryAfterMs: 30_000 }));
+          ws.send(JSON.stringify({ type: 'auth:failed', reason: 'too-many-attempts', busy: true, retryAfterMs: 30_000 }));
           ws.close(4001, 'Busy');
           return;
         }

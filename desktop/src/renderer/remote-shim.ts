@@ -95,7 +95,8 @@ const MAX_RECONNECT_ATTEMPTS = 10;
 /** Why a sign-in failed, on the error connect() rejects with. Only `refused` is the computer's answer about
  * the saved key; the others say nothing, so the key must not be deleted for them. */
 export type SignInFailure =
-  | { kind: 'refused'; reason: string }
+  // busy: refused without the password being looked at.
+  | { kind: 'refused'; reason: string; busy?: boolean }
   | { kind: 'unreachable' | 'closed' | 'no-answer' };
 export type SavedKeySignInEvent =
   | { type: 'refused'; reason: string }
@@ -1223,7 +1224,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           // Forget the saved key only if it was the one tried and can never work.
           if (isToken && KEY_IS_DEAD.has(reason)) localStorage.removeItem('youcoded-remote-token');
           setConnectionState('disconnected');
-          reject(signInError(msg.reason || 'Authentication failed', { kind: 'refused', reason }));
+          reject(signInError(msg.reason || 'Authentication failed', { kind: 'refused', reason, ...(msg.busy === true ? { busy: true } : {}) }));
           socket.close();
         }
         return;
