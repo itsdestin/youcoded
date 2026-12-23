@@ -369,14 +369,18 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const draftOfRef = useRef(draftOf);
   draftOfRef.current = draftOf;
   useEffect(() => (compact ? undefined : offerMovingDraft((id) => draftOfRef.current(id), (id, words, files) => returnToDraftRef.current(id, words, files))), [compact]);
+  /** A draft about to be changed. For the chat on screen that is the box's own words as of this moment: two changes can land between
+   *  renders, and what the box shows may carry words still being heard, which must not be written in. */
+  const draftToChange = (id: string): { text: string; attachments: string[] } =>
+    id === sessionId ? { text: textValue.current, attachments: filesValue.current.map((a) => a.path) } : draftOf(id);
   // Through a ref: a send that fails later must write by where the person is NOW, not where they were at Send.
   const returnToDraftRef = useRef<InputBarHandle['returnToDraft']>(() => {});
-  returnToDraftRef.current = (id, words, files) => putDraft(id, joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftOf(id)));
+  returnToDraftRef.current = (id, words, files) => putDraft(id, joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftToChange(id)));
   // Words that were given back and have since gone after all (a skill started by "Try again") leave the box, or Enter
   // would run them twice. Only while they are still exactly what is there; files stay.
   const takeBackRef = useRef<(id: string, words: string) => void>(() => {});
   takeBackRef.current = (id, words) => {
-    const draft = draftOf(id);
+    const draft = draftToChange(id);
     if (draft.text === tokenizeComposeRefs(words)) putDraft(id, { text: '', attachments: draft.attachments });
   };
   useImperativeHandle(ref, () => ({
@@ -578,7 +582,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // A paste is saved in the background: by then another chat may be on screen, so it lands in its own chat's draft.
   // Through a ref, so a late caller reads where the person is now.
   const changeDraftRef = useRef<(id: string, change: (d: { text: string; attachments: string[] }) => { text: string; attachments: string[] }) => void>(() => {});
-  changeDraftRef.current = (id, change) => putDraft(id, change(draftOf(id)));
+  changeDraftRef.current = (id, change) => putDraft(id, change(draftToChange(id)));
   const longPaste = useLongPaste({
     sessionId,
     enabled: !minimal,
@@ -743,10 +747,13 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   useEffect(() => {
     const listener = (e: Event) => {
       const { sessionId: to, ref, path } = (e as CustomEvent<ComposeInsert>).detail ?? {};
-      // Two boxes can be on screen. A side box takes what names its own chat or was asked inside its chat area
-      // (compose-insert.ts); the main one takes everything else.
+      // Two boxes can be on screen. The one beside a page takes what names its own chat or was asked inside its chat
+      // area (compose-insert.ts); the main one takes everything else. The buddy's small box is its window's only one.
+      const besidePage = !!barRef.current?.closest('[data-page-chat]');
       const area = e.target instanceof Element ? e.target.closest('[data-chat-drop]') : null;
-      if (to ? compact && to !== activeSessionRef.current : area ? area !== barRef.current?.closest('[data-chat-drop]') : compact) return;
+      if (besidePage
+        ? (to ? to !== activeSessionRef.current : area !== barRef.current?.closest('[data-chat-drop]'))
+        : !to && area?.matches('[data-page-chat]')) return;
       // A sender that names its chat (the Browser panel, which reads the page first) may answer after the person
       // has switched: it goes into that chat's saved draft, never the one now on screen.
       if (to && to !== activeSessionRef.current) {
@@ -763,7 +770,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     };
     window.addEventListener(COMPOSE_INSERT, listener);
     return () => window.removeEventListener(COMPOSE_INSERT, listener);
-  }, [insertRefs, addFiles, view, minimal, compact]);
+  }, [insertRefs, addFiles, view, minimal]);
 
   // Comments mode's "Send to assistant" — ONE system with "Ask about this"
   // above (same ComposeRef/pill), but this one calls the composer's normal
@@ -1530,6 +1537,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             // picked slightly different break points — every subsequent line's
             // offset compounded, so the caret drift got worse the longer the
             // message. Both layers now use overflow-wrap: break-word.
+            data-chat={sessionId}
             className="input-bar-textarea scroll-mask-source scrollbar-none relative block w-full bg-transparent text-sm text-transparent placeholder-fg-muted outline-none disabled:opacity-50 resize-none leading-snug p-0 m-0 align-middle break-words"
           />
           </div>

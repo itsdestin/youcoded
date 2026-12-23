@@ -136,8 +136,9 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
       const replayed = scratch.get(action.sessionId)!;
       sealFoldedSources(replayed, sources.folded);
       const interrupted = action.reconcileInterrupted ? replayed.activeTurnToolIds : new Set(action.reconcileInterruptedToolIds ?? []);
+      // WHY not "while this was running": a call still waiting for a Yes looks the same in the record, and it never ran.
       const endedSess = interrupted.size
-        ? { ...replayed, ...endTurn({ ...replayed, activeTurnToolIds: interrupted }, 'Session was interrupted while this was running') }
+        ? { ...replayed, ...endTurn({ ...replayed, activeTurnToolIds: interrupted }, 'Session was interrupted before this finished, so it may not have run') }
         : replayed;
       // Background work launched before this Claude Code process died with it; a recorded end wins.
       const launchedBefore = action.reconcileInterrupted

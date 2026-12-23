@@ -60,6 +60,24 @@ describe('the approval screen', () => {
     expect(alert.className).toBe(shared);
   });
 
+  // After a wrong key the person removes the connection and connects again; the card offered the same key.
+  it('asks for a new key when the saved one was refused, and still lets them pick the saved one', () => {
+    render(<PageApproval page={page([{ id: 'w', kind: 'key', service: 'Weather Co', address: 'api.weather.example', access: 'lookup', placement: { in: 'query', name: 'k' }, savedKey: true, keyRefused: true, approved: false } as never])} onNotNow={() => {}} />);
+    expect(screen.getByText("Weather Co refused your saved key. You'll paste a new one next.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Use the saved key' }));
+    expect(screen.getByText('Uses your saved Weather Co key.')).toBeInTheDocument();
+  });
+
+  it('says a program changed when it was allowed before, instead of looking like the first time', () => {
+    const { unmount } = render(<PageApproval page={page([{ id: 'p', kind: 'program', file: 'list.mjs', approved: false, changed: true }])} onNotNow={() => {}} />);
+    expect(screen.getByText('This page changed')).toBeInTheDocument();
+    expect(screen.getByText('list.mjs changed since you allowed it.')).toBeInTheDocument();
+    unmount();
+    render(<PageApproval page={page([{ id: 'p', kind: 'program', file: 'list.mjs', approved: false }])} onNotNow={() => {}} />);
+    expect(screen.getByText('Before this page opens')).toBeInTheDocument();
+    expect(screen.queryByText(/changed since/)).toBeNull();
+  });
+
   it('says so when allowing failed, and does not pretend the page opened', async () => {
     const approve = vi.fn(async () => ({ ok: false, message: 'This computer has no keychain, so the key could not be stored.' }) as PageApproveResult);
     withBridge(approve);
