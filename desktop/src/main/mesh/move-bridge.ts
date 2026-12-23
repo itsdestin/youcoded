@@ -11,9 +11,6 @@ interface MoveStart {
   note?: string;
 }
 
-/** A message a person sent that was still waiting when the chat moved to another device: never delivered. */
-export interface UnsentMessage { id: string; text: string; attachments?: string[]; at: number; /** Claude Code queue only. */ queueId?: string }
-
 export interface MoveHostApp {
   /** Is a live session of this chat open on this device? */
   hasSession(chat: string): boolean;
@@ -35,10 +32,8 @@ export interface MoveHostApp {
   startFailure?(chat: string): string | undefined;
   /** Is a message waiting to be sent in the chat (queued behind a card or a pop-up)? */
   messageWaiting(chat: string): boolean;
-  /** The messages typed here that are still waiting their turn (words included), so a chat that moves away does not take them with it. */
-  waitingMessages?(chat: string): UnsentMessage[] | Promise<UnsentMessage[]>;
-  /** Ids among these that have since appeared in the chat after all. */
-  deliveredMessages?(sent: UnsentMessage[]): Promise<string[]>;
+  /** Mark the messages still waiting here "not sent", in the list that holds them, before the session ends (a built-in chat's session does this itself). */
+  holdWaiting?(chat: string): Promise<void>;
   /** The permission mode the chat's live session is in right now (the badge's name, or an assistant chat's), or null when unknown. The holder writes it with the seal (mesh/carried-mode.ts). */
   modeOf?(chat: string): string | null;
   /** The provider id the chat's live session runs on (assistant chats; null otherwise or when no session runs). */

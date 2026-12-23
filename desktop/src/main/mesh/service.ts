@@ -66,7 +66,7 @@ import { ChatMover, GROUP_MOVE, isMoveKind, type MoveOutcome, type MoveRefusal, 
 import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
 import { ChatProviderRecordDamaged, ChatProviderRecords } from './chat-provider-record';
-import { moveHost, type UnsentMessage } from './move-bridge';
+import { moveHost } from './move-bridge';
 import { activeMeshUi } from './active';
 import { stillPaired, WatchOpens } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
@@ -1378,9 +1378,6 @@ export class MeshService {
     if (!this.roster.activeDevices().some((d) => toHex(d.deviceId) === to)) { await this.#handOver?.forgetHanded(chat); return false; }
     return (await this.devicesOnline()).includes(to);
   }
-  /** Messages typed here that were never sent because the chat moved away, and "Discard" for one of them. No screen yet. */
-  unsentMessages(chat: string): Promise<UnsentMessage[]> { return this.#handOver?.unsent(chat) ?? Promise.resolve([]); }
-  discardUnsent(chat: string, id: string): Promise<void> { return this.#handOver?.discardUnsent(chat, id) ?? Promise.resolve(); }
   async mustContinue(chat: string): Promise<boolean> {
     if (!this.#hostChange || this.removedHere()) return false;
     const d = await this.hostChange.decision(chat);
