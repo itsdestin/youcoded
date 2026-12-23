@@ -352,7 +352,7 @@ describe('Add a device (code and QR together)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add a device' }));
     expect(await screen.findByText(CODE)).toBeInTheDocument();
     expect(names()).toContain('addOpen');
-    expect(screen.getByText(/A new code appears in \d+ minutes?\./)).toBeInTheDocument();
+    expect(screen.getByText(/Codes reset in [1-4]m\./)).toBeInTheDocument();
     expect(document.querySelector('svg[viewBox]')).not.toBeNull(); // the QR
   });
   it('a code that ran out is replaced on its own: no "stopped working", no button, the old one closed and a new one opened', async () => {
@@ -440,7 +440,7 @@ describe('Join your devices', () => {
     current = state([], { inSet: false, joining: { stage: 'number', number: '47 29' } });
     await openDevices();
     expect(screen.getByText('47 29')).toBeInTheDocument();
-    expect(screen.getByText(/Waiting for the other device to say yes/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pair' })).toBeDisabled(); // no name known: the button waits under its own word
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(names()).toContain('joinCancel'));
   });
@@ -470,7 +470,6 @@ describe('Join your devices', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pair' })); // the number first, then what each side holds
     expect(screen.getByText('212 chats, 4 projects')).toBeInTheDocument();
     expect(screen.getByText('630 chats, 9 projects')).toBeInTheDocument();
-    expect(screen.getByText(/Nothing is deleted/)).toBeInTheDocument();
     expect(screen.queryByText(/Together:|shows once|keeps both/)).toBeNull(); // Destin, devices built-screens deck, R-6, 2026-12-07
     fireEvent.click(screen.getByRole('button', { name: 'Combine everything' }));
     await waitFor(() => expect(calls).toContainEqual(['joinDecide', true, '47 29'])); // ONE tap, naming the number shown
@@ -491,22 +490,18 @@ describe('Join your devices', () => {
     current = state([DESKTOP], { hosting: { stage: 'waiting-agree', code: '', expiresAtMs: Date.now() + 60_000, who: { name: 'Phone', platform: 'android' }, number: '47 29' } });
     await openDevices();
     expect(await screen.findByLabelText('Matching number 47 29')).toBeTruthy();
-    expect(screen.getByText('Waiting for Phone to agree.')).toBeTruthy();
+    expect(screen.getByText('Pair this device?')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Waiting for Phone/ })).toBeDisabled();
   });
-  it('the wording follows the real counts: "Both sides" only when both hold something, and an uncounted side is never called empty', async () => {
-    const one = { together: [{ name: 'Desktop' }], theirs: { chats: 5, projects: 0 }, mine: { chats: 0, projects: 0 } };
-    current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine: one } });
+  it('a side that was not counted is asked about, never skipped', async () => {
+    const combine = { together: [{ name: 'Desktop' }], theirs: { chats: 5, projects: 0 }, mine: null };
+    current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine } });
     await openDevices();
     fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
-    expect(screen.queryByText(/Both sides/)).toBeNull();
-    expect(screen.getByText(/Only one side holds chats or projects/)).toBeInTheDocument();
-    cleanup(); forgetMeshAnswer();
-    current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine: { ...one, mine: null } } });
-    await openDevices();
-    fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
-    expect(screen.getByText('Combine your devices?')).toBeInTheDocument(); // not counted yet: asked, never skipped
+    expect(screen.getByText('Combine your devices?')).toBeInTheDocument();
     expect(calls.filter((c) => c[0] === 'joinDecide')).toHaveLength(0);
   });
+
 });
 
 describe('the device that is asked "Pair this device?"', () => {
@@ -556,7 +551,7 @@ describe('the device that is asked "Pair this device?"', () => {
   it('after the other person agrees, says the device was added; Done closes the invitation', async () => {
     current = state([DESKTOP, PHONE], { hosting: { stage: 'added', code: CODE, expiresAtMs: NOW + 1e5, who: { name: 'Tablet', platform: 'android' } } });
     await openDevices();
-    expect(screen.getByText('Tablet was added.')).toBeInTheDocument();
+    expect(screen.getByText('Tablet was paired.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(names()).toContain('addClose'));
   });
@@ -641,7 +636,6 @@ describe('the 30-day popup', () => {
     current = state([DESKTOP, dev('tablet', 'Tablet', 'android')], { stale });
     render(<MeshStaleOffer active />);
     expect(await screen.findByText('Not on for 34 days')).toBeInTheDocument();
-    expect(screen.getByText('Nothing is removed unless you say yes.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
     await waitFor(() => expect(calls).toContainEqual(['staleAnswer', 'tablet', false]));
     expect(screen.queryByText(/Not on for/)).toBeNull();
@@ -682,16 +676,21 @@ describe('a removal that stops half way', () => {
 });
 
 describe('Cancel is only offered while it is true', () => {
-  it('is gone from the joining device once its yes has been sent (Finishing), and from the host once it has said yes (waiting for the other)', async () => {
-    current = state([DESKTOP], { joining: { stage: 'adding', number: '47 29' } });
+  it('is dimmed on the joining device once it is finishing, and on the host once it has said yes; both keep the same window', async () => {
+    current = state([DESKTOP], { joining: { stage: 'adding', number: '47 29', hostName: 'Laptop', network: ['Laptop', 'Phone', 'Desktop'] } });
     await openDevices();
-    expect(screen.getByText('Finishing')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
-    cleanup();
-    current = state([DESKTOP, PHONE], { hosting: { stage: 'waiting-agree', code: '', expiresAtMs: NOW + 1e5, who: { name: 'Tablet', platform: 'android' } } });
+    const sameWindow = (who: string) => {
+      expect(screen.getByText('Pair this device?')).toBeInTheDocument();
+      expect(screen.getByLabelText('Matching number 47 29')).toBeInTheDocument();
+      expect(screen.getByText(/unify additional paired devices/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: new RegExp(`Waiting for ${who}`) })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    };
+    sameWindow('Laptop');
+    cleanup(); forgetMeshAnswer();
+    current = state([DESKTOP, PHONE], { hosting: { stage: 'waiting-agree', code: '', expiresAtMs: NOW + 1e5, who: { name: 'Tablet', platform: 'android' }, number: '47 29', network: ['Desktop', 'Phone', 'Tablet'] } });
     await openDevices();
-    expect(screen.getByText('Waiting for Tablet to agree.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    sameWindow('Tablet');
   });
 });
 
@@ -807,7 +806,7 @@ describe('the "added by" / "removed by" notice', () => {
     current = state([DESKTOP, PHONE]);
     noticesNow = [{ keys: ['laptop'], kind: 'added', names: ['Laptop'], by: 'Phone' }, { keys: ['removed:tablet'], kind: 'removed', names: ['Tablet', 'Home server'], by: 'Phone' }];
     render(<><FloatingNotices /><MeshNoticeGate /></>);
-    await waitFor(() => expect(shown()).toEqual(['Laptop was added by Phone.', 'Tablet and Home server were removed by Phone.']));
+    await waitFor(() => expect(shown()).toEqual(['Laptop was paired by Phone.', 'Tablet and Home server were removed by Phone.']));
     expect(calls).toEqual([['ackNotices', ['laptop']], ['ackNotices', ['removed:tablet']]]);
     expect(noticesNow).toEqual([]);
   });
@@ -825,7 +824,7 @@ describe('the "added by" / "removed by" notice', () => {
     expect(shown()).toEqual([]);
     noticesNow = [{ keys: ['laptop'], kind: 'added', names: ['Laptop'], by: 'Phone' }];
     pushNotice!(); pushNotice!();
-    await waitFor(() => expect(shown()).toEqual(['Laptop was added by Phone.']));
+    await waitFor(() => expect(shown()).toEqual(['Laptop was paired by Phone.']));
     await waitFor(() => expect(calls.filter((c) => c[0] === 'ackNotices')).toHaveLength(1));
   });
   it('a wrong clock is a notice that stays (shown once, not again every poke), and closes itself when the gap is gone', async () => {
@@ -912,7 +911,12 @@ describe('the super-host screens', () => {
     expect(screen.getByText(/^Not reachable since /)).toBeInTheDocument();
     expect(screen.queryByText(/Our server is holding your chats/)).toBeNull();
     cleanup();
-    current = state([ME, { ...HOLDER, online: false, unreachableMs: 60 * MIN }]);
+    // with cloud caching off the server holds nothing, so there is no box
+    current = state([ME, { ...HOLDER, online: false, unreachableMs: 60 * MIN }], { cloudCaching: false });
+    await openDevices();
+    expect(screen.queryByText(/Our server is holding your chats/)).toBeNull();
+    cleanup();
+    current = state([ME, { ...HOLDER, online: false, unreachableMs: 60 * MIN }], { cloudCaching: true });
     await openDevices();
     expect(screen.getByText(/Our server is holding your chats until the super-host is back/)).toBeInTheDocument();
   });

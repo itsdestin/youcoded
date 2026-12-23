@@ -30,7 +30,7 @@ import { SessionDetails } from './tags/SessionDetails';
 import { PinIcon } from './tags/PinIcon';
 import { TagChip } from './tags/TagChip';
 import { SyncProblemMark } from './mesh/SyncProblems';
-import { failureWords } from './mesh/mesh-words';
+import { failureWords, stuckWords } from './mesh/mesh-words';
 import { announce } from '../utils/announce';
 import { SessionCardTags, SessionCardMeta, CompleteToggle, SESSION_CARD_SURFACE_BASE } from './SessionCardDetails';
 import { TagGlyph } from './tags/glyphs';
@@ -1010,6 +1010,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     return [s, showPath, previewOn, previewOn && previewId === s.sessionId, registry.byId, !!namingApi(), opened ? renderStamp : null, ticked.has(s.sessionId), needsModel.has(s.sessionId)];
   };
 
+  const listOpen = useRef(open);
+  listOpen.current = open;
+
   // ── Mesh: Resume for a chat that runs on another device (owner decks chats / chats-3) ──
   // WHY the same button for every case: a chat whose device is on opens here to watch and type; a chat whose device is off, or that only an off device holds, shows ONE popup first (chats-3 O-1, D-2).
   // MESH-VERSIONS-SEAM: a chat with several versions shows nothing extra on its row or card yet (owner, chats-3 V-1: "need to come back to versions/forking, this is not yet final"); Resume opens the version the engine calls main. The Version box goes here when he decides it.
@@ -1021,7 +1024,15 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     const route = resumeRoute(f);
     if (!f || route === 'normal') return false;
     if (route === 'offline' || route === 'away') { setMeshPrompt({ kind: route, fact: f }); return true; }
-    const r = await (window as any).claude.mesh?.openChat(f.chatId);
+    const open = () => (window as any).claude.mesh?.openChat(f.chatId);
+    let r = await open();
+    // A chat whose messages are still coming is asked for again by itself, as the Continue here bar does; closing the list stops it.
+    if (meshOpenStep(r, !!wb) === 'checking') {
+      meshPress.current.stopped = true;
+      const mine = meshPress.current = { stopped: false };
+      r = await continueWhenArrived<any>(open, { notYet: (x) => meshOpenStep(x, !!wb) === 'checking', stopped: () => mine.stopped || !listOpen.current, waiting: () => announce(stuckWords.downloading, { durationMs: 3000 }) });
+      if (r === 'stopped') return true;
+    }
     // WHY the step comes from meshOpenStep: in Welcome back the row must be marked launched (like the bulk Resume does); closing did nothing there and the click looked dead.
     const step = meshOpenStep(r, !!wb);
     if (step === 'close-list') { onClose(); return true; }

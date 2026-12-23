@@ -69,7 +69,7 @@ export const COPY = {
   errNotAConversation: 'This file is a helper transcript, not a conversation',
   errOutsideRoots: 'Transcript is stored outside the folders YouCoded may read',
   // A chat the Mesh does not hold all of yet (the Resume preview's own two sentences).
-  meshArriving: 'You can read this chat once it arrives.',
+  meshArriving: 'Downloading messages...',
   meshAway: "This chat isn't on this device yet.",
   errReadPrefix: "Couldn't read this transcript: ",
   // The general error when chatsearch:read fails without a reason; never guess one. Used by first load and "Load older".

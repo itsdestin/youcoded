@@ -43,12 +43,12 @@ export function StuckStrip({ sessionId, stuck }: { sessionId: string; stuck: Cha
   if (stuck.kind === 'downloading') return wrap(<StatusStrip tone="busy">{S.downloading}</StatusStrip>);
   if (stuck.kind === 'signed-out') {
     const buttons = (
-      <span className={narrow ? 'flex gap-2 [&>button]:flex-1' : 'flex gap-2 shrink-0'}>
+      <span className={narrow ? 'flex flex-col gap-1.5 shrink-0' : 'flex gap-2 shrink-0'}>
         {from && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void sendBack()}>{S.sendBack(from.name)}</Button>}
         <Button size="sm" onClick={() => void startSignIn('claude')}>{S.signIn}</Button>
       </span>
     );
-    return wrap(<StatusStrip tone="warn" actionBelow={narrow} action={buttons}>{S.signedOut(deviceNoun())}</StatusStrip>);
+    return wrap(<StatusStrip tone="warn" action={buttons}>{S.signedOut(deviceNoun())}</StatusStrip>);
   }
   return wrap(
     <>

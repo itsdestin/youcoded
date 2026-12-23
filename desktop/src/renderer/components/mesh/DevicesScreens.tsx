@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { deviceNoun } from '../../platform';
 import { Button, Callout, OneJobCard, OneJobText, SectionLabel } from '../ui';
 import type { MeshAck, MeshBridge, MeshFailure, MeshHosting, MeshJoining, MeshState } from '../../../shared/mesh-devices-types';
-import { CountsBody, DeviceListBody, type DeviceCog, DirectRow, FailureNotice, NumberAskBody, NumberWaitBody, SwitchRow } from './DevicesViews';
+import { CountsBody, DeviceListBody, type DeviceCog, DirectRow, FailureNotice, NumberAskBody, SwitchRow } from './DevicesViews';
 import { clockWords, nothingToCombine, switchWords, W } from './mesh-words';
 
 export interface Screen { title: string; size: 'panel' | 'prompt'; body: ReactNode; destructive?: boolean; onBack?: () => void; footer?: ReactNode }
@@ -19,7 +19,9 @@ export function joiningScreen(p: {
 }): Screen {
   const { joining, busy } = p;
   const counting = joining.stage === 'combine' && p.step === 'counts' && !!joining.combine;
-  const title = counting ? W.combineTitle : joining.stage === 'combine' || joining.stage === 'confirm' ? W.askTitle : W.waitTitle;
+  const asking = joining.stage === 'combine' || joining.stage === 'confirm';
+  const waiting = (joining.stage === 'number' || joining.stage === 'adding') && !!joining.number;
+  const title = counting ? W.combineTitle : asking || waiting ? W.askTitle : W.joinTitle;
   const at = (body: ReactNode): Screen => ({ title, size: counting ? 'panel' : 'prompt', body });
   if (joining.stage === 'failed') return at(<FailureNotice failure={joining.failure ?? { reason: 'error' }} onReport={p.onReport} onRetry={p.onRetry} />);
   if (joining.stage === 'done') return at(<OneJobCard actions={<Button onClick={p.onDone}>{W.done}</Button>}><OneJobText><p>{W.joinedNote}</p></OneJobText></OneJobCard>);
@@ -29,7 +31,9 @@ export function joiningScreen(p: {
     return at(<NumberAskBody name={joining.hostName} number={joining.number ?? ''} network={joining.network} busy={busy}
       onAdd={() => (c && !nothingToCombine(c.mine, c.theirs) ? p.onCounts() : p.onYes())} onCancel={p.onNo} />);
   }
-  return at(<NumberWaitBody number={joining.number ?? null} onCancel={joining.stage === 'adding' ? undefined : p.onCancel} waiting={joining.stage === 'connecting' ? W.connecting : joining.stage === 'adding' ? W.finishing : W.waitUnder} />);
+  const cancel = joining.stage === 'adding' ? undefined : p.onCancel;
+  if (waiting) return at(<NumberAskBody name={joining.hostName} number={joining.number!} network={joining.network} onCancel={cancel} waiting />);
+  return at(<OneJobCard actions={cancel ? <Button variant="secondary" onClick={cancel}>{W.cancel}</Button> : null}><OneJobText><p>{joining.stage === 'adding' ? W.finishing : W.connecting}</p></OneJobText></OneJobCard>);
 }
 
 /** A device typed this device's code. */
@@ -47,8 +51,8 @@ export function hostingScreen(p: {
     return { title: W.askTitle, size: 'prompt', body: <NumberAskBody name={who} number={hosting.number ?? ''} network={hosting.network} busy={busy}
       onAdd={() => (c && !nothingToCombine(c.mine, c.theirs) ? p.onCounts() : p.onYes())} onCancel={p.onNo} /> };
   }
-  // WHY the number stays while waiting: the person at the new device is comparing against it right now
-  if (hosting.stage === 'waiting-agree') return { title: W.waitTitle, size: 'prompt', body: <NumberWaitBody number={hosting.number ?? null} waiting={W.waitAgree(who)} /> };
+  // WHY the same window while waiting: the person at the new device is comparing against it right now
+  if (hosting.stage === 'waiting-agree') return { title: W.askTitle, size: 'prompt', body: <NumberAskBody name={who} number={hosting.number ?? ''} network={hosting.network} waiting /> };
   if (hosting.stage === 'added') return { title: W.addTitle, size: 'prompt', body: <OneJobCard actions={<Button onClick={p.onDone}>{W.done}</Button>}><OneJobText><p>{W.addedNote(who)}</p></OneJobText></OneJobCard> };
   return { title: W.addTitle, size: 'prompt', body: <FailureNotice failure={{ reason: 'declined-here' }} onReport={p.onReport} onRetry={p.onDone} /> };
 }
@@ -75,7 +79,7 @@ export function listScreen(p: {
       {p.note && <Callout compact tone="info">{p.note}</Callout>}
       {s.inSet && s.direct?.available && <DirectRow enabled={s.direct.enabled} busy={p.directBusy} onToggle={p.onToggleDirect} />}
       {p.failure && <FailureNotice failure={p.failure} onReport={p.onReport} />}
-      <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} now={p.now} onRemove={(d) => p.onRemove(d.id)} {...(s.needsRepair ? { onRepair: p.onJoin } : {})} {...(cog ? { cog } : {})} {...(old ? { hereExtra: old } : {})} />
+      <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} caching={!!s.cloudCaching} now={p.now} onRemove={(d) => p.onRemove(d.id)} {...(s.needsRepair ? { onRepair: p.onJoin } : {})} {...(cog ? { cog } : {})} {...(old ? { hereExtra: old } : {})} />
       {cache && <section><SectionLabel className="mb-2">{switchWords.allDevices}</SectionLabel>{cache}</section>}
     </div>
   );

@@ -94,10 +94,13 @@ describe('the menu of devices', () => {
 });
 
 describe('moving a chat that runs here to another device', () => {
+  // the facts have arrived once the move button can be pressed
+  const ready = () => waitFor(() => expect(screen.getByRole('button', { name: 'Move to Phone' })).toBeEnabled());
   const pick = async () => { await openMenu('This computer'); fireEvent.click(row('Phone')); await screen.findByRole('dialog'); };
-  it('asks first: the popup names the move, says one plain sentence when nothing is lost, and Cancel changes nothing', async () => {
+  it('asks first: the popup names the move, has no sentence when nothing is lost, and Cancel changes nothing', async () => {
     await pick();
-    expect(await screen.findByText('The chat will continue on Phone.')).toBeInTheDocument();
+    await ready();
+    expect(screen.queryByText(/will continue/)).toBeNull();
     expect(screen.getAllByText('Move to Phone').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -108,8 +111,7 @@ describe('moving a chat that runs here to another device', () => {
     await pick();
     expect(await screen.findByText(/project's files are not shared/)).toBeInTheDocument();
     expect(screen.queryByText(/always allow/i)).toBeNull();
-    expect(screen.queryByText('The chat will continue on Phone.')).toBeNull();
-  });
+      });
   it('when the other device cannot take the chat it says so by name and offers only OK', async () => {
     moveFacts.mockResolvedValue(facts({ targetRefuses: 'project-missing' }));
     await pick();
@@ -119,7 +121,7 @@ describe('moving a chat that runs here to another device', () => {
   });
   it('the main button moves it, opens the chat on the other device, and only then closes this window\'s own copy', async () => {
     await pick();
-    await screen.findByText('The chat will continue on Phone.');
+    await ready();
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
     await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID));
     expect(moveChat).toHaveBeenCalledWith({ sessionId: SID, to: 'phone' });
@@ -129,7 +131,7 @@ describe('moving a chat that runs here to another device', () => {
   it('a refusal leaves this copy alone and shows the standard error with Try again, naming the reason', async () => {
     moveChat.mockResolvedValueOnce({ ok: false, failure: { reason: 'target-busy' } });
     await pick();
-    await screen.findByText('The chat will continue on Phone.');
+    await ready();
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
     expect(await screen.findByText(/busy with another chat/)).toBeInTheDocument();
     expect(destroy).not.toHaveBeenCalled();
@@ -140,7 +142,7 @@ describe('moving a chat that runs here to another device', () => {
   it('shows the busy state while the other device works', async () => {
     moveChat.mockImplementation(() => new Promise(() => undefined));
     await pick();
-    await screen.findByText('The chat will continue on Phone.');
+    await ready();
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
     expect(await screen.findByRole('button', { name: 'Moving to Phone…' })).toBeDisabled();
   });
@@ -148,7 +150,7 @@ describe('moving a chat that runs here to another device', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     openChat.mockResolvedValue({ ok: false, reason: 'runs-here' });
     await pick();
-    await screen.findByText('The chat will continue on Phone.');
+    await ready();
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(await screen.findByRole('button', { name: /Try again/ })).toBeInTheDocument();
@@ -206,7 +208,7 @@ describe('a reply being written makes the move wait (it does not block)', () => 
     busyThenFree();
     await openMenu('This computer');
     fireEvent.click(row('Phone')); await screen.findByRole('dialog');
-    await screen.findByText('The chat will continue on Phone.');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Move to Phone' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
     expect(await screen.findByText(WAITS)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull();

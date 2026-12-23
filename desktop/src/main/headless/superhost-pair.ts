@@ -11,8 +11,8 @@ import type { PairTarget } from './superhost-control';
 export const WHY_NOT_PAIRED: Record<string, string> = {
   closed: 'The other device closed that code. Make a new one there.',
   rejected: 'The other device did not accept that code. Check it and try again.',
-  declined: 'The other device did not add this device.',
-  'declined-here': 'You cancelled. Nothing was added.',
+  declined: 'The other device did not pair this device.',
+  'declined-here': 'You cancelled. Nothing was paired.',
   busy: 'The other device is busy with another pairing. Try again in a moment.',
   'meeting-ended': 'The other device ended the pairing before it finished.',
 };
@@ -33,8 +33,8 @@ export async function pairWithoutScreen(t: PairTarget, io: PairIo, o: { giveUpMs
   // WHY `alone`: a fresh box is already its own set of one, and typing a code joins it to the other device's set; only a box with other devices in its set is "already in a set"
   const first = await t.status();
   if (first.inSet && !first.alone) { io.print('This device is already in a set. Nothing to do.'); return 'already-in-a-set'; }
-  if (first.canPair === false) { io.print("This version of YouCoded can't pair devices yet: it has no relay server set up."); return 'failed'; }
-  io.print('On a device with a screen: open Devices, choose Add device, and keep that screen open.');
+  if (first.canPair === false) { io.print("This version of YouCoded can't pair devices yet."); return 'failed'; }
+  io.print('On a device with a screen: open Settings > Devices > Add a device, and keep that screen open.');
   let started = false;
   for (let i = 0; i < MAX_CODE_TRIES && !started; i++) {
     const code = await io.readLine('Type the code it shows: ');
@@ -54,13 +54,13 @@ export async function pairWithoutScreen(t: PairTarget, io: PairIo, o: { giveUpMs
     // WHY asked here too (owner's decision 2026-12-22): the new device also confirms the number, after the other device's person said yes
     if (s.stage === 'await-agree' && !asked) {
       asked = true;
-      const a = await io.readLine(`Did the other device show ${s.sas}? Type yes: `);
+      const a = await io.readLine(`Pair ${s.hostName ?? 'this device'}? It should show this number: ${s.sas}. Type yes: `);
       const yes = a?.trim().toLowerCase() === 'yes';
       await t.joinDecide(yes);
       if (!yes) { io.print('Cancelled.'); return 'cancelled'; }
     }
     if (s.done) { io.print('Added. This device now keeps your chats current.'); return 'paired'; }
-    if (s.failed) { io.print(WHY_NOT_PAIRED[s.failed] ?? 'Pairing did not finish.'); io.print('To try again, choose Add device on the other device, then run this again.'); return 'failed'; }
+    if (s.failed) { io.print(WHY_NOT_PAIRED[s.failed] ?? 'Pairing did not finish.'); io.print('To try again, choose Add a device on the other device, then run this again.'); return 'failed'; }
     if (waited >= limit) { io.print('Timed out waiting for approval. Start again.'); return 'failed'; }
     await io.sleep(poll); waited += poll;
   }

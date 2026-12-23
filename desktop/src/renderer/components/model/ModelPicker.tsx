@@ -219,6 +219,7 @@ export default function ModelPicker({
   triggerClassName,
   onClear,
   clearLabel = 'No selection',
+  hostLists,
 }: {
   value: ModelChoice | null;
   /** Closed-button text when nothing is picked, for hosts where that is itself a setting. */
@@ -264,16 +265,21 @@ export default function ModelPicker({
   /** When set, a `clearLabel` row is pinned first; picking it calls `onClear` and closes. */
   onClear?: () => void;
   clearLabel?: string;
+  /** Another device's models, for a chat it runs: shown whole, in place of everything this device has. */
+  hostLists?: { providers: ProviderRow[]; catalog: CatalogRow[] };
 }) {
   // WHY: the app's own engine can only be offered where this screen says `nativeSessions`
   // (over remote access, the computer's version decides); otherwise a pick silently does nothing.
   const includeNative = includeNativeWanted && (runsOn === 'host' || getCapabilities().nativeSessions);
   const nativeHiddenHere = includeNativeWanted && !includeNative;
-  const [providers, setProviders] = useState<ProviderRow[]>([]);
-  const [catalog, setCatalog] = useState<CatalogRow[]>([]);
+  const [ownProviders, setProviders] = useState<ProviderRow[]>([]);
+  const [ownCatalog, setCatalog] = useState<CatalogRow[]>([]);
+  const providers = hostLists?.providers ?? ownProviders;
+  const catalog = hostLists?.catalog ?? ownCatalog;
   // Live sign-in. Unknown counts as yes: the list must never invent a problem.
   const { status: claudeStatus } = useClaudeStatus();
-  const [loaded, setLoaded] = useState(false);
+  const [ownLoaded, setLoaded] = useState(false);
+  const loaded = !!hostLists || ownLoaded;
   const [open, setOpen] = useState(defaultOpen);
   const [search, setSearch] = useState('');
   const [filterOpen, setFilterOpen] = useState(false);
@@ -391,6 +397,7 @@ export default function ModelPicker({
     // The first fetch runs while closed (the trigger needs the model's name); after that only an
     // open, a finished download or a reconnect refetches. WHY staleLoadRef: a fetch cancelled by
     // closing the panel must be redone.
+    if (hostLists) return;
     if (everLoadedRef.current && !open && !reconnectReloadRef.current && !staleLoadRef.current) return;
     reconnectReloadRef.current = false;
     staleLoadRef.current = false;
@@ -567,7 +574,7 @@ export default function ModelPicker({
   );
 
   const q = search.trim().toLowerCase();
-  const searching = q.length > 0 || hideSearch;
+  const searching = q.length > 0 || hideSearch || !!hostLists;
 
   // `loaded` so an empty catalog mid-fetch does not fire the no-local-model tip.
   const hasLocal = entries.some((e) => e.local);

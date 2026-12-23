@@ -6,7 +6,7 @@ export type CopyFailureWords = { message: string; title?: undefined; explainer?:
 
 export function copyFailure(f: MeshFetchFailure | undefined, holderName?: string | null): CopyFailureWords {
   switch (f?.reason) {
-    case 'not-enough-space': return { message: C.noSpace };
+    case 'not-enough-space': return { message: C.noSpace(f.freeBytes) };
     // WHY its own sentence (owner: "must fail loudly and truthfully, not generically"): the engine names exactly this refusal, and nothing was copied
     case 'held-files': return { message: C.heldFiles };
     case 'holder-offline': return { message: C.holderOff(holderName ?? 'The other device') };

@@ -29,6 +29,7 @@ import type { MeshContinueResult, MeshDeviceRow, MeshFailure, MeshMoveFacts, Mes
 import { FailureNotice } from './DevicesViews';
 import ModelPicker from '../model/ModelPicker';
 import { failureWords, moveLines, moveWords as M, MOVE_WAITS_LINE, type MoveSituation, stuckWords } from './mesh-words';
+import { deviceNoun } from '../../platform';
 import { cancelPending, startPending, usePending, type PendingAttempt } from './pending-move';
 import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
@@ -305,16 +306,14 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
               onSelect={(c) => { if (c.runtime === 'claude') setModel(c.alias); }} />
           </OneJobText>
         ) : refuses ? (
-          <OneJobText><FailureLine failure={{ reason: refuses }} /></OneJobText>
+          <OneJobText><FailureLine failure={{ reason: refuses }} deviceName={toHere ? undefined : target.name} /></OneJobText>
         ) : step.kind === 'arriving' ? (
           <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>
         ) : step.kind === 'checking' ? (
           <OneJobText><p>{M.checking}</p></OneJobText>
-        ) : (
+        ) : lines.length === 0 ? null : (
           <OneJobText>
-            {lines.length === 0 ? <p>{M.none(toHere ? 'this device' : target.name)}</p> : (
-              <ul className="space-y-1.5" data-move-lines="">{lines.map((l) => <li key={l}>{l}</li>)}</ul>
-            )}
+            <ul className="space-y-1.5" data-move-lines="">{lines.map((l) => <li key={l}>{l}</li>)}</ul>
           </OneJobText>
         )}
       </OneJobCard>
@@ -345,8 +344,7 @@ export function SignInHere({ onClose, missing = false }: { onClose: () => void; 
         <Button variant="secondary" onClick={onClose}>{M.cancel}</Button>
       </>}>
         <OneJobText>
-          <p>{missing ? 'Claude Code is not installed' : M.signedOutHere}</p>
-          {missing && !error && <p>Install it to use Claude models.</p>}
+          <p>{missing ? 'Claude Code is not installed' : stuckWords.signedOut(deviceNoun())}</p>
           {error && <FieldError as="p" size="2xs">{error}</FieldError>}
         </OneJobText>
       </OneJobCard>
@@ -358,7 +356,8 @@ export function SignInHere({ onClose, missing = false }: { onClose: () => void; 
 const isWait = (f: MeshFailure): boolean => f.reason === 'reply-running' || f.reason === 'message-waiting';
 
 /** A named refusal as one plain sentence (no invented cause: the words come from `failureWords`). */
-function FailureLine({ failure }: { failure: MeshFailure }) {
-  const w = failureWords(failure);
+function FailureLine({ failure, deviceName }: { failure: MeshFailure; deviceName?: string }) {
+  // only the sign-in sentence names the device here: the others are true of either end
+  const w = failureWords(failure, failure.reason === 'signed-out' ? deviceName : undefined);
   return <FieldError as="p" size="2xs">{'message' in w ? w.message : 'This step did not finish.'}</FieldError>;
 }

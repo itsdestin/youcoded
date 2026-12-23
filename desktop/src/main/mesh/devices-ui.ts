@@ -75,6 +75,7 @@ export class MeshDevicesUi {
   /** The invitation this device is showing (its code), and the new device's identity once one typed it. */
   #hosting: { code: string; expiresAtMs: number; decided: 'yes' | 'no' | null; who?: { name: string; platform: string }; number?: string; combine?: MeshHosting['combine']; network?: string[] } | null = null;
   #joinStarted = false;
+  #joinNetwork?: string[];
   /** For each device a preview was made for: the devices it added, which are the only others a removal may name (review F5). */
   readonly #previews = new Map<string, Set<string>>();
   readonly #grace: { ms: number; longMs: number };
@@ -275,14 +276,15 @@ export class MeshDevicesUi {
     if (j.failed) return { stage: 'failed', failure: failureFromJoin(j.failed, j.refusal) };
     if (j.done) return { stage: 'done' };
     // the other device's name is only ever sent with the number the person compares
-    const shown = (sas: string | undefined) => (sas ? { number: sas, ...(j.hostName ? { hostName: nameBesideNumber(j.hostName) } : {}) } : {});
+    const shown = (sas: string | undefined) => (sas ? { number: sas, ...(this.#joinNetwork ? { network: this.#joinNetwork } : {}), ...(j.hostName ? { hostName: nameBesideNumber(j.hostName) } : {}) } : {});
     if (j.stage === 'merging' || j.stage === 'await-welcome') return { stage: 'adding', ...shown(j.sas) };
     const p = this.#svc.joinPrompt();
     if (p) {
       // `confirm`: only the number is compared (this device has no others, or neither side holds anything to talk about). `combine`: the lists are shown too.
       const none = (c: MeshHoldings | null): boolean => !!c && !c.chats && !c.projects;
       const stage = p.mine.devices.length <= 1 || (none(p.mine.counts) && none(p.host.counts)) ? 'confirm' : 'combine';
-      return { stage, ...shown(p.sas), combine: this.combineView(p.host, p.mine.counts), network: this.network([...p.host.devices, ...p.mine.devices]) };
+      this.#joinNetwork = this.network([...p.host.devices, ...p.mine.devices]);
+      return { stage, ...shown(p.sas), combine: this.combineView(p.host, p.mine.counts), network: this.#joinNetwork };
     }
     if (j.sas) return { stage: 'number', ...shown(j.sas) };
     return { stage: 'connecting' };
@@ -749,6 +751,7 @@ export class MeshDevicesUi {
   async join(code: string): Promise<MeshAck> {
     try {
       this.#joinStarted = true;
+      this.#joinNetwork = undefined;
       await this.#svc.joinWithCode(code);
       return { ok: true };
     } catch (e) {

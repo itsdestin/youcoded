@@ -10,7 +10,7 @@ import ModelSwitchPrompt, { switchFailureMessage, type ModelSwitchPromptState } 
 import type { NativeSwitchResult, SessionProvider } from '../../shared/types';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { reportFailure } from '../utils/report-failure';
-import { getWatchState } from '../state/watch-state';
+import { getWatchState, useWatchState } from '../state/watch-state';
 import { useAgySide } from '../state/agy-side-store';
 import { useNativeEffort } from '../hooks/useNativeSessionUsage';
 import { REASONING_LEVELS, type ChatEffort } from '../../shared/reasoning-types';
@@ -144,6 +144,13 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // early return) to keep hook order stable across provider values.
   const [catalog, setCatalog] = useState<Array<{ id: string; providerId: string; label: string; agy?: { current?: boolean; levels?: Array<{ value: string; name: string }>; defaultLevel?: string } }>>([]);
   const [nativeBinding, setNativeBinding] = useState<{ providerId: string; modelId: string } | null>(null);
+  // A chat another device runs: the models listed are that device's. Null until it has answered.
+  const watch = useWatchState(sessionId ?? '');
+  const onHost = (isNative || isAgy) && !!watch;
+  const [hostLists, setHostLists] = useState<{ providers: any[]; catalog: any[] } | null>(null);
+  // WHY closed, not shown: with that device off nothing here can be switched (the chip is dimmed; /model lands here too).
+  const hostOff = !!watch && watch.state === 'host-offline';
+  useEffect(() => { if (open && hostOff) onClose(); }, [open, hostOff, onClose]);
   // Inline error when a model swap (setBinding) fails — the popup stays open so
   // the user knows the swap did NOT take effect (don't close as if it succeeded).
   const [nativeError, setNativeError] = useState<string | null>(null);
@@ -185,12 +192,15 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     // Destin, watching deck W-13: full parity. A chat another device runs is switched on THAT device, so the list shown is the models that device has (its providers), never this device's own.
     if (sessionId && getWatchState(sessionId)) {
       let live = true;
+      setHostLists(null);
       void window.claude.mesh?.watchCall?.(sessionId, 'models:available').then((r) => {
-        if (!live) return;
-        const m = r.ok ? (r.result as { native?: Array<{ providerId: string; modelId: string; label: string }>; binding?: { providerId: string; modelId: string } | null } | null) : null;
-        // no answer = an empty list and no binding (the picker shows nothing to pick), never this device's list passed off as the other's
-        setCatalog((m?.native ?? []).map((x) => ({ id: x.modelId, providerId: x.providerId, label: x.label })));
+        // no answer = still loading (asked again when the connection changes), never this device's list passed off as the other's
+        if (!live || !r.ok) return;
+        const m = r.result as { native?: Array<{ providerId: string; modelId: string; label: string }>; providerLabels?: Record<string, string>; providerTypes?: Record<string, string>; binding?: { providerId: string; modelId: string } | null } | null;
+        const rows = (m?.native ?? []).map((x) => ({ id: x.modelId, providerId: x.providerId, label: x.label }));
+        setCatalog(rows);
         setNativeBinding(m?.binding ?? null);
+        setHostLists({ catalog: rows, providers: [...new Set(rows.map((x) => x.providerId))].map((id) => ({ id, label: m?.providerLabels?.[id] ?? id, type: m?.providerTypes?.[id] ?? '', ready: true })) });
       });
       return () => { live = false; };
     }
@@ -207,7 +217,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
       setNativeBinding(b && b.providerId && b.modelId ? { providerId: b.providerId, modelId: b.modelId } : null);
     }).catch(() => {});
     return () => { stale = true; };
-  }, [open, provider, sessionId, reload]);
+  }, [open, provider, sessionId, reload, watch?.state]);
 
   // Load persisted state when opening. We don't live-sync with external changes
   // (Claude Code doesn't broadcast these); the popup is the source of truth
@@ -512,7 +522,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
         style={{ ...menuPos, width: 'min(24rem, 92vw)' }}
       >
         <ScreenMark name="chat/model-picker" />
-        {!loaded ? (
+        {!loaded || (onHost && !hostLists) ? (
           <LoadingState what="models" />
         ) : (
           <>
@@ -529,7 +539,8 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
                 layout="flat"
                 pinSelectedToTop
                 hideSearch={!isNative}
-                onManageModels={openModelProviders}
+                onManageModels={onHost ? undefined : openModelProviders}
+                hostLists={onHost ? hostLists! : undefined}
               />
               {/* FieldError: the design guide's error line */}
               {nativeError && <FieldError as="p" className="mt-2">{nativeError}</FieldError>}

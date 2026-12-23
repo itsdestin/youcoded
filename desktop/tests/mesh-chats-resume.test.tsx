@@ -47,7 +47,7 @@ const resumeButton = () => screen.findByRole('button', { name: 'Resume session' 
 
 describe('what the preview says for a chat with nothing here to read', () => {
   it('speaks only for a chat that is not all here yet; every other chat is read in the preview', () => {
-    expect(meshPreviewWords(fact('a', { contents: 'arriving' }))).toBe('You can read this chat once it arrives.');
+    expect(meshPreviewWords(fact('a', { contents: 'arriving' }))).toBe('Downloading messages...');
     expect(meshPreviewWords(fact('a', { contents: 'away' }))).toBe("This chat isn't on this device yet.");
   });
 });
@@ -230,6 +230,14 @@ describe('Resume for a chat whose device is on', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(onResume).not.toHaveBeenCalled();
   });
+  it('a chat whose messages are still coming is asked for again by itself, then opens', async () => {
+    const openChat = vi.fn().mockResolvedValueOnce({ ok: false, reason: 'copy-not-here-yet' }).mockResolvedValue({ ok: true, sessionId: 'watched' });
+    const { onClose } = mount([row('a', 'live one', {})], { openChat });
+    await open('live one');
+    fireEvent.click(await resumeButton());
+    await waitFor(() => expect(onClose).toHaveBeenCalled(), { timeout: 4000 });
+    expect(openChat).toHaveBeenCalledTimes(2);
+  });
   it('a device that went off after the list was drawn gets the offline popup, not an error', async () => {
     mount([row('a', 'live one', {})], { openChat: vi.fn().mockResolvedValue({ ok: false, reason: 'device-offline' }) });
     await open('live one');
@@ -308,7 +316,7 @@ describe('Resume for a chat whose device is off', () => {
     await open('off one');
     fireEvent.click(await resumeButton());
     fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-    expect(await screen.findByText(/not signed in to Claude/)).toBeInTheDocument();
+    expect(await screen.findByText(/Claude isn’t signed in on this computer/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
     expect(mesh.continueHere).not.toHaveBeenCalled();
     expect(onResume).not.toHaveBeenCalled();
@@ -378,11 +386,11 @@ describe('the wide list’s preview of a chat still arriving', () => {
     const m = mount([arriving], { chats });
     (window as any).claude.chatsearch = { read };
     await open('coming chat');
-    expect(await screen.findByText('You can read this chat once it arrives.')).toBeInTheDocument();
+    expect(await screen.findByText('Downloading messages...')).toBeInTheDocument();
     expect(read).not.toHaveBeenCalled();
     chats.mockResolvedValue([{ ...arriving.mesh!, contents: 'here', bytesHere: 2 }]);
     await act(async () => { m.mesh.poke(); });
     await waitFor(() => expect(read).toHaveBeenCalled());
-    expect(screen.queryByText('You can read this chat once it arrives.')).toBeNull();
+    expect(screen.queryByText('Downloading messages...')).toBeNull();
   });
 });

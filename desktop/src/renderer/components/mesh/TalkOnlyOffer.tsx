@@ -84,7 +84,7 @@ function CopyConfirmCard({ facts, busy, waiting, error, onGo, onCancel, onRetry 
       {waiting && <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>}
       {/* WHY Try again on every notice here: the app's red notice always carries an action, and trying again (asking the engine once more) is the true one for a refusal this early */}
       {/* WHY not when the sizes are an estimate (U4): the engine does not refuse on an estimate, so neither does the card; the real size decides while copying */}
-      {!facts.enough && !facts.approx && <ErrorState message={CW.noSpace} onRetry={onRetry} />}
+      {!facts.enough && !facts.approx && <ErrorState message={CW.noSpace(facts.freeBytes)} onRetry={onRetry} />}
       {f && (f.message ? <ErrorState message={f.message} onRetry={onRetry} /> : <ErrorState title={f.title} explainer={f.explainer} onRetry={onRetry} />)}
     </OneJobCard>
   );

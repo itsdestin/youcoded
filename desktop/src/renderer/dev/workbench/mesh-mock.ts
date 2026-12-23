@@ -73,10 +73,12 @@ function meshVariant(v: string | null): MeshState {
     case 'add-waiting': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('waiting') });
     case 'asking': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '472918', network: NETWORK }) });
     case 'asking-combine': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '472918', network: NETWORK, combine: { ...combine, together: [{ name: 'Phone' }, { name: 'Laptop' }, { name: 'Home server' }] } }) });
-    case 'host-waiting': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('waiting-agree', { who: { name: 'Phone', platform: 'android' }, number: '472918' }) });
+    case 'host-waiting': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('waiting-agree', { who: { name: 'Phone', platform: 'android' }, number: '472918', network: NETWORK }) });
     case 'host-added': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('added', { who: { name: 'Phone', platform: 'android' } }) });
     case 'join-connecting': return base([], { inSet: false, ...joining({ stage: 'connecting' }) });
-    case 'join-number': return base([], { inSet: false, ...joining({ stage: 'number', number: '472918' }) });
+    case 'join-number': return base([], { inSet: false, ...joining({ stage: 'number', number: '472918', hostName: 'Laptop', network: NETWORK }) });
+    case 'join-adding': return base([], { inSet: false, ...joining({ stage: 'adding', number: '472918', hostName: 'Laptop', network: NETWORK }) });
+    case 'join-combine-one': return base([DESKTOP], joining({ stage: 'combine', number: '472918', hostName: 'Laptop', network: NETWORK, combine: { together: [{ name: 'Desktop' }, { name: 'Laptop' }], theirs: { chats: 630, projects: 9 }, mine: { chats: 0, projects: 0 } } }));
     case 'join-confirm': return base([], { inSet: false, ...joining({ stage: 'confirm', number: '472918', hostName: 'Laptop', network: NETWORK }) });
     // the engine as it is today: the joining device is not told the other one's name
     case 'join-unnamed': return base([], { inSet: false, ...joining({ stage: 'confirm', number: '472918', network: NETWORK }) });
@@ -189,7 +191,10 @@ export function createMeshMock(variant: string | null): MeshBridge {
     projectFiles: async (req: { folder: string }) => ({ ok: true as const, root: req.folder, files: bigNow ? [bigNow] : [] }),
     // WHY a fixed picture for `get`: a screen that opens the file must still show the arrow
     getProjectFile: async () => { if (bigNow && big !== 'get') bigNow = bigRow('downloading', bigNow.done); return { ok: !!bigNow }; },
-    unsent: async () => [],
+    // `?unsent=1`: messages typed here for a watched chat that left before they went
+    unsent: async () => (new URLSearchParams(location.search).get('unsent') !== '1' ? [] : ['Also add the total for October.', 'Then sort it by date.'].map((content, i) => ({ id: `u${i}`, content, text: content, attachments: [], timestamp: 0 }))),
+    // the models of the device running a watched assistant chat
+    watchCall: async () => ({ ok: true as const, result: { native: [['local', 'qwen', 'Qwen2.5 Coder 14B'], ['openrouter', 'qwen3', 'Qwen3 Coder'], ['openrouter', 'deepseek', 'DeepSeek V3']].map(([providerId, modelId, label]) => ({ providerId, modelId, label })), providerLabels: { local: 'Local Models', openrouter: 'OpenRouter' }, providerTypes: { local: 'local-engine', openrouter: 'openrouter' }, binding: { providerId: 'local', modelId: 'qwen' } } }),
     stopProjectFile: async () => { if (bigNow) bigNow = bigRow('not-here', bigNow.done); return { ok: !!bigNow }; },
     addOpen: async () => {
       if (flow) {
@@ -334,6 +339,7 @@ function seedWatch(phoneHere: boolean, scene: string): void {
   // `failed` keeps the off Laptop on purpose: the sentence names the same device the chip does.
   const hostDevice = scene === 'offline' || scene === 'failed' ? 'laptop' : there;
   const state = scene === 'live' ? 'live' : scene === 'update' ? 'update-needed' : scene === 'closed' || scene === 'busy' ? 'not-hosted' : scene === 'connecting' ? 'connecting' : 'host-offline';
-  applyWatchState({ sessionId: 'wb-1', hostDevice, version: 'aa', state });
+  // `?watchId=wb-2`: the assistant chat is the watched one
+  applyWatchState({ sessionId: new URLSearchParams(location.search).get('watchId') ?? 'wb-1', hostDevice, version: 'aa', state });
   if (scene === 'notsent') noteNotSent('wb-1', 'host-offline');
 }

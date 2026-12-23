@@ -7,6 +7,7 @@
 import type { MeshFailure, MeshHoldings } from '../../../shared/mesh-devices-types';
 import { deviceNoun } from '../../platform';
 import { formatBytes } from '../../../shared/format-bytes';
+import { formatFileSize } from '../../../shared/remote-file-limits';
 
 /** "Windows computer", "Mac computer"... from the roster's platform word. Unknown words are shown as they are (never guessed). */
 export function kindLabel(platform: string): string {
@@ -48,10 +49,6 @@ const holdsAny = (h: MeshHoldings | null): boolean => !h || h.chats > 0 || (h.pr
 export function nothingToCombine(mine: MeshHoldings | null, theirs: MeshHoldings | null): boolean {
   return !!mine && !!theirs && !holdsAny(mine) && !holdsAny(theirs);
 }
-/** The sentence under "Combine your devices?", true to the counts: "Both sides" only when both hold something. DRAFT for the one-sided sentence (not yet approved by Destin). */
-export function combineIntroFor(mine: MeshHoldings | null, theirs: MeshHoldings | null): string {
-  return holdsAny(mine) && holdsAny(theirs) ? W.combineIntro : W.combineIntroOneSide;
-}
 
 /** "Phone, Laptop and Tablet" (no "this device"). */
 function joinNames(names: string[]): string {
@@ -89,6 +86,8 @@ export const W = {
   renameSave: 'Save',
   makeTitle: 'Make super-host?',
   makeMove: (holder: string) => `${holder} is the super-host now. This moves the role here. ${holder} stays paired and keeps its copy.`,
+  // the first two lines of makeFirst say what the role can read and what passes through our server: shown whoever held it before
+  privacyLines: 2,
   makeFirst: ['This device reads everything in your set.', 'Messages sent while you are away from home pass through our server and are not kept.', 'This device keeps a full copy.'],
   notReachableSince: (when: string) => `Not reachable since ${when}`,
   holdingBox: 'Our server is holding your chats until the super-host is back. Check that it is on and online.',
@@ -98,22 +97,20 @@ export const W = {
   addDevice: 'Add a device',
   joinOther: 'Join another set of devices',
   remove: 'Remove',
-  listUnpaired: 'This device is not paired with any other yet. Pair it with a device you already use.',
+  listUnpaired: 'This device is not paired with any other yet.',
   listJoin: 'Join your devices',
 
   addTitle: 'Add a device',
-  addHow: 'On the new device, open YouCoded, go to Settings, then Devices, then Join. Scan this code.',
-  addTypeLabel: 'Or type this code on the new device',
-  // Destin, devices built-screens deck, R-3, 2026-12-07: a code that runs out is replaced on its own, so the one quiet line says when the code changes (no "stopped working" state).
-  addExpires: (minutes: number) => (minutes <= 1 ? 'A new code appears in under a minute.' : `A new code appears in ${minutes} minutes.`),
+  // Destin's words (simplification deck, round 10); the minutes are live.
+  addHow: (minutes: number) => `Open YouCoded, then Settings > Devices > Join. Scan or type the code below. Codes reset in ${minutes}m.`,
   addRenewing: 'a new code',
   addOpening: 'Making a code',
 
   joinTitle: 'Join your devices',
-  joinHow: 'On a device you already use, open Settings, then Devices, then Add a device. Point this camera at the code.',
+  joinHow: 'On a device you already use, open Settings > Devices > Add a device. Point this camera at the code.',
   joinTypeInstead: 'Type a code instead',
   joinTypeTitle: 'Type the code',
-  joinTypeHow: 'The code is on your other device, under Add a device.',
+  joinTypeHow: 'The code is on your other device, under Settings > Devices > Add a device.',
   joinCodeLabel: 'Code',
   joinCodePlaceholder: 'XXXX-XXXX-XXXX-XXXX-XXX',
   joinButton: 'Join',
@@ -125,18 +122,12 @@ export const W = {
   pairNetwork: 'This will unify additional paired devices into a network consisting of:',
   askAdd: 'Pair',
   cancel: 'Cancel',
-  waitTitle: 'Join your devices',
-  waitBody: 'Check that the other device shows this number.',
-  waitUnder: 'Waiting for the other device to say yes.',
   connecting: 'Connecting to the other device',
   finishing: 'Finishing',
-  waitAgree: (name: string) => `Waiting for ${name} to agree.`,
+  waitFor: (name: string) => `Waiting for ${name}`,
 
   // B-5, owner note: clearer about what happens on combining, still short.
   combineTitle: 'Combine your devices?',
-  combineIntro: 'Both sides already hold chats and projects. Combining puts them together. Nothing is deleted.',
-  /** DRAFT: used when only one side holds anything. */
-  combineIntroOneSide: 'Only one side holds chats or projects so far. Combining shares them with the other. Nothing is deleted.',
   combineThis: 'This device',
   combineOthers: 'Other devices',
   // Destin, devices built-screens deck, R-6, 2026-12-07: the lines under the two groups ("A chat on both shows once...", "Together: ...") are gone.
@@ -159,12 +150,11 @@ export const W = {
   // WHY the name moved into the sentence under the title: the longer title was cut off at phone width ("Tablet has not been on for 34 da…").
   staleTitle: (_name: string, days: number) => `Not on for ${days} days`,
   staleBody: (name: string, days: number) => `${name} has not been on for ${days} days. Remove it from your devices?`,
-  staleUnder: 'Nothing is removed unless you say yes.',
   staleRemove: (name: string) => `Remove ${name}`,
   staleKeep: 'Keep it',
 
   // "Laptop was added by Phone." / "Laptop and Tablet were removed by Phone." The floating notice that tells a person about a change they did not make on this device (draft wording; the owner edits it).
-  noticeAdded: (names: string[], by: string) => `${joinNames(names)} ${names.length === 1 ? 'was' : 'were'} added by ${by}.`,
+  noticeAdded: (names: string[], by: string) => `${joinNames(names)} ${names.length === 1 ? 'was' : 'were'} paired by ${by}.`,
   noticeRemoved: (names: string[], by: string) => `${joinNames(names)} ${names.length === 1 ? 'was' : 'were'} removed by ${by}.`,
 
   // (when the device that removed it is not one this device knows, there is no name to give and the sentence stops at "devices")
@@ -177,8 +167,8 @@ export const W = {
   dismiss: 'Dismiss',
   back: 'Back',
   done: 'Done',
-  joinedNote: 'This device joined your devices.',
-  addedNote: (name: string) => `${name} was added.`,
+  joinedNote: 'This device paired with your devices.',
+  addedNote: (name: string) => `${name} was paired.`,
 } as const;
 
 /**
@@ -205,7 +195,6 @@ export const watchWords = {
   continuing: 'Opening this chat on this device…',
   // Approved verbatim (questions-13 S-12), the one sentence for a chat whose contents are only on a device that is off. WHY it says what is wrong and what will fix it, not that the chat "is on" the device.
   storedOffline: (name: string) => `This chat is stored on ${name}, which is offline. It will open when ${name} is on.`,
-  continued: 'Now continuing on this device.',
   otherDevice: 'Another device',
 } as const;
 
@@ -248,15 +237,14 @@ export const copyWords = {
   waitingDetail: (deviceName: string) => `${deviceName} is off. This carries on by itself when it is back on.`,
   // DRAFT: a copy that is queued behind another one, or picked up again after the app restarted (no device is named yet)
   queued: 'Waiting for its turn',
-  queuedDetail: 'This copy starts by itself.',
   stop: 'Stop',
   // S-4, the owner's own sentence, all on one line, no loading bar
-  done: (projectName: string) => `${projectName} sync is complete. The assistant may now access this project's files`,
+  done: (projectName: string) => `${projectName} sync is complete. The assistant may now access this project's files.`,
   // S-4 "reply still running", approved slide
   doneLate: 'The assistant is still replying. Its files switch on when the reply ends.',
   // S-5
   stopped: (deviceName: string) => `Copy stopped. Nothing was kept. The project is still on ${deviceName}.`,
-  noSpace: 'There is not enough space on this device for the project. Nothing was copied.',
+  noSpace: (free?: number) => (free === undefined ? 'Not enough room.' : `Not enough room. ${formatFileSize(free)} free on this device.`),
   // DRAFT sentences for engine reasons the slides did not draw; each is true of exactly the reason it is shown for
   heldFiles: "This project has files that change how your assistant or editor works. They need your approval before they are copied, and that step is not available yet. Nothing was copied.",
   heldAfter: 'Some files that change how your assistant or editor works were not copied.',
@@ -349,12 +337,9 @@ export const moveWords = {
   working: (name: string) => `Moving to ${name}…`,
   workingHere: 'Continuing here…',
   checking: 'Checking…',
-  none: (name: string) => `The chat will continue on ${name}.`,
   cancel: 'Cancel',
   ok: 'OK',
   cannot: (name: string) => `${name} can't take this chat`,
-  /** DRAFT (not yet approved by Destin): shown when this device has no working Claude sign-in for the chat it is about to take over. */
-  signedOutHere: 'This device is not signed in to Claude, so it cannot take over this chat yet.',
   /** DRAFT: the button beside it. */
   signIn: 'Sign in',
 } as const;
@@ -413,12 +398,12 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'wrong-code': return { message: 'The other device did not accept that code. Check it and try again.' };
     case 'code-closed': return { message: 'The other device closed that code. Make a new one there.' };
     case 'busy': return { message: 'The other device is busy with another pairing. Try again in a moment.' };
-    case 'declined': return { message: 'The other device did not add this device.' };
-    case 'declined-here': return { message: 'You cancelled. Nothing was added.' };
+    case 'declined': return { message: 'The other device did not pair this device.' };
+    case 'declined-here': return { message: 'You cancelled. Nothing was paired.' };
     case 'meeting-ended': return { message: 'The other device ended the pairing before it finished.' };
     case 'cannot-reach': return { message: 'This device could not connect to start pairing.' };
     case 'too-many-devices': return { message: 'Together these would be more devices than one set can hold. Remove some first.' };
-    case 'same-set': return { message: 'These devices are already together.' };
+    case 'same-set': return { message: 'These devices are already paired.' };
     case 'refused-other': return { message: 'The other device could not combine these two sets.' };
     case 'question-changed': return { message: 'The question changed while you were looking. Check the new one.' };
     // Super-host refusals (phase 2). DRAFT wording for the wording pass: each says only what was checked.
@@ -437,12 +422,12 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'chat-unreachable': return { message: deviceName ? watchWords.storedOffline(deviceName) : 'This chat is only on devices that are off right now.' };
     case 'chat-too-big': return { message: 'This chat is too big to bring to this device.' };
     case 'chat-not-found': return { message: 'This device has no copy of this chat to continue.' };
-    case 'chat-arriving': return { message: 'The chat is still arriving here. Try again in a moment.' };
+    case 'chat-arriving': return { message: stuckWords.downloading };
     case 'already-here': return { message: 'This device already runs this chat.' };
     case 'reply-running': return { message: REPLY_RUNNING_LINE };
     case 'message-waiting': return { message: MESSAGE_WAITING_LINE };
     case 'model-missing': return { message: 'That device does not have this chat\'s model.' };
-    case 'signed-out': return { message: 'That device is not signed in for this chat.' };
+    case 'signed-out': return { message: `Claude isn’t signed in on ${deviceName ?? 'that device'}.` };
     // the Cloud providers card's own words
     case 'claude-missing': return { message: 'Claude Code is not installed' };
     // DRAFT wording: these name no device, because they are also said on the device that cannot run the chat
@@ -523,17 +508,16 @@ export const batteryWords = {
 /** This phone lost its Mesh key and must be paired again (design-2 S-2). All wording is DRAFT except the first line, which is Destin's. */
 export const repairWords = {
   box: 'Unavailable - please re-pair your device.',
-  detail: 'Your chats and projects on this phone are untouched.',
+  detail: 'Existing chats and projects remain on this device.',
   pairAgain: 'Pair again',
   later: 'Later',
   popupTitle: 'Pair this phone again',
-  popupBody: 'This phone was unpaired from your other devices, so it is not syncing. Your chats and projects here are untouched. Pair it again to start syncing.',
+  popupBody: 'You must pair it again to access new chats and files on your other devices. Existing chats and projects remain on this device.',
 } as const;
 
 /** "Restore deleted files" (design-2 S-3, phones). The title is Destin's; the rest is DRAFT. */
 export const trashWords = {
   title: 'Restore deleted files',
-  description: 'Files removed from your projects that this phone still holds',
   restore: 'Restore',
   restoreAll: 'Restore all',
   none: 'No deleted files to restore.',
