@@ -93,14 +93,32 @@ it('a theme folder removed while the app is open leaves the list, and the look f
   expect(view.result.current.theme).not.toBe('mine');
 });
 
-// A phone's readFile answers null for a file it cannot read, where the computer's rejects.
+// A phone is told "Theme not found" as an ordinary answer, and gets null when no answer came at all.
+const asPhone = () => {
+  (window as any).claude.theme.readFile = async (slug: string) =>
+    (installed.includes(slug) ? theme(slug) : { ok: false, error: 'Theme not found' });
+};
+
 it('a removed theme leaves the list on a phone too', async () => {
-  installed = ['mine', 'other'];
-  (window as any).claude.theme.readFile = async (slug: string) => (installed.includes(slug) ? theme(slug) : null);
+  installed = ['mine', 'other']; asPhone();
   storage.set('youcoded-theme', 'mine');
   const view = await mount();
   installed = ['mine'];
   await pushReload('other');
   await flush();
   expect(view.result.current.allThemes.some((t) => t.slug === 'other')).toBe(false);
+});
+
+it('a phone that loses the computer mid-reload removes nothing and changes no choice', async () => {
+  installed = ['mine']; asPhone();
+  storage.set('youcoded-theme', 'mine');
+  const view = await mount();
+  // What the phone's page does with a dropped connection: the read answers null, the list answers empty.
+  (window as any).claude.theme.readFile = async () => null;
+  (window as any).claude.theme.list = async () => [];
+  await pushReload('mine');
+  await flush();
+  expect(view.result.current.allThemes.some((t) => t.slug === 'mine')).toBe(true);
+  expect(view.result.current.theme).toBe('mine');
+  expect(themeWrites()).toEqual([]);
 });
