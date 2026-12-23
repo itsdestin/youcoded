@@ -17,6 +17,7 @@ import { isRemovedFromLists } from '../folders-service';
 import { getManagedRoots } from '../sync-spaces/service';
 import { listPastSessions } from '../session-browser';
 import { projectChatSlugs } from '../project-conversations';
+import { importedChatCount } from '../chat-import/run-import';
 
 const CLAUDE_DIR = path.join(os.homedir(), '.claude');
 
@@ -110,13 +111,16 @@ export async function listProjectsIndex(opts?: { withCounts?: boolean }): Promis
     let fileCount: number | undefined;
     let fileCountTruncated: boolean | undefined;
     let conversationCount: number | undefined;
+    let filesUncounted: boolean | undefined;
+    let imported: number | undefined;
     if (opts?.withCounts) {
+      imported = await importedChatCount(p.path);
       artifactCount = await countArtifacts(p.path);
       const allFiles = await countAllFiles(p.path);
       if (allFiles !== null) {
         fileCount = allFiles.count;
         fileCountTruncated = allFiles.truncated || undefined;
-      }
+      } else filesUncounted = true;
       conversationCount = 0;
       for (const slug of await projectChatSlugs(p.path)) conversationCount += convBySlug!.get(slug) ?? 0;
     } else {
@@ -139,6 +143,8 @@ export async function listProjectsIndex(opts?: { withCounts?: boolean }): Promis
       ...(fileCount !== undefined ? { fileCount } : {}),
       ...(fileCountTruncated ? { fileCountTruncated } : {}),
       ...(conversationCount !== undefined ? { conversationCount } : {}),
+      ...(filesUncounted ? { filesUncounted } : {}),
+      ...(imported ? { importedChatCount: imported } : {}),
     };
   }));
   return { ok: true, projects: computed };
