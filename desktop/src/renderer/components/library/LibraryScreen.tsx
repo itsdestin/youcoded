@@ -177,6 +177,7 @@ export default function LibraryScreen({
         key={isTheme ? `theme:${(item as any).slug}` : (item as SkillEntry).id}
         item={isTheme ? { kind: "theme", entry: item as any } : { kind: "skill", entry: item as SkillEntry }}
         installed={isTheme ? !!(item as any).installed : mp.installedSkills.some((s) => s.id === (item as SkillEntry).id || s.pluginName === (item as SkillEntry).id)}
+        updateAvailable={!!mp.updateAvailable[isTheme ? (item as any).slug : (item as SkillEntry).id]}
         onOpen={openLibraryEntry}
       />
     );

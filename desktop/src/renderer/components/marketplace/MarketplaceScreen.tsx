@@ -264,6 +264,12 @@ export default function MarketplaceScreen({
     return !parts || parts.includes(partRef(s) ?? '');
   };
 
+  // One answer for every list: a rail, the grid and search results showed different marks.
+  const marks = (item: Listed) => ({
+    installed: item.kind === "skill" ? isInstalled(item.entry) : !!item.entry.installed,
+    updateAvailable: !!mp.updateAvailable[item.kind === "skill" ? item.entry.id : item.entry.slug],
+  });
+
   const skillById = useMemo(() => {
     const m = new Map<string, SkillEntry>();
     for (const s of mp.skillEntries) m.set(s.id, s);
@@ -567,12 +573,7 @@ export default function MarketplaceScreen({
                     <MarketplaceCard
                       key={item.kind === "skill" ? item.entry.id : `theme:${item.entry.slug}`}
                       item={item}
-                      installed={item.kind === "skill" && installedIds.has(item.entry.id)}
-                      updateAvailable={
-                        item.kind === "skill"
-                          ? !!mp.updateAvailable[item.entry.id]
-                          : !!mp.updateAvailable[item.entry.slug]
-                      }
+                      {...marks(item)}
                       onOpen={openEntry}
                     />
                   ))}
@@ -587,8 +588,7 @@ export default function MarketplaceScreen({
                   <MarketplaceCard
                     key={item.entry.id}
                     item={item}
-                    installed={isInstalled(item.entry)}
-                    updateAvailable={!!mp.updateAvailable[item.entry.id]}
+                    {...marks(item)}
                     onOpen={openEntry}
                   />
                 ))}
@@ -598,9 +598,14 @@ export default function MarketplaceScreen({
             {/* Every skill, chunked: a fixed cap would hide part of the catalog. No content-visibility:auto,
                 its paint containment clips card glows. */}
             <section className="flex flex-col gap-2">
-              <h3 className="text-base font-medium text-fg px-1">Explore</h3>
+              {!registryEmpty && <h3 className="text-base font-medium text-fg px-1">Explore</h3>}
               {everything && <ShowEverything hidden={browse.hidden} everything onChange={setEverything} />}
-              {registryState ?? (
+              {registryState ?? (registryEmpty ? (
+                <EmptyState
+                  message="The marketplace has nothing to show right now."
+                  action={{ label: "Try again", onClick: () => { void mp.refresh(); } }}
+                />
+              ) : (
                 <MarketplaceGrid
                   sentinel={explore.hasMore && (
                     <div ref={explore.sentinelRef} className="col-span-full h-px" aria-hidden />
@@ -611,13 +616,12 @@ export default function MarketplaceScreen({
                     <MarketplaceCard
                       key={item.entry.id}
                       item={item}
-                      installed={isInstalled(item.entry)}
-                      updateAvailable={!!mp.updateAvailable[item.entry.id]}
+                      {...marks(item)}
                       onOpen={openEntry}
                     />
                   ))}
                 </MarketplaceGrid>
-              )}
+              ))}
               {!everything && !explore.hasMore && <ShowEverything hidden={browse.hidden} everything={false} onChange={setEverything} />}
             </section>
           </>
@@ -655,7 +659,7 @@ export default function MarketplaceScreen({
                     <MarketplaceCard
                       key={item.kind === "skill" ? item.entry.id : `theme:${item.entry.slug}`}
                       item={item}
-                      installed={item.kind === "skill" && isInstalled(item.entry)}
+                      {...marks(item)}
                       // A member row names its bundle; the tag opens the bundle's page.
                       pluginBadge={item.kind === "skill" ? item.pluginBadge : undefined}
                       onOpen={openEntry}

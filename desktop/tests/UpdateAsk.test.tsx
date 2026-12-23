@@ -33,7 +33,7 @@ describe('asking before an update', () => {
 
   it('says what the new version can do and waits for a yes', async () => {
     render(<><UpdateButton id="bold" kind="skill" /><UpdateAll /></>);
-    await screen.findByText(/2 need your OK/);
+    await screen.findByText(/Bold, Mine need your OK/);
     fireEvent.click(screen.getByText('Update'));
     expect(await screen.findByText('Connects to the internet')).toBeTruthy();
     fireEvent.click(screen.getByText('Keep mine'));
