@@ -41,6 +41,7 @@ import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/perso
 import { rewriteOlderPersonalHistory } from './personal-history';
 import { freeBytesNear } from './fetch-place';
 import { formatMbWhole } from '../../../shared/format-bytes';
+import { HereRecord } from './here';
 import { consolidateHistory, dirBytes, dropUnreadableRefs, materialize, link as linkQuarantine, shrinkQuarantine, packLoose, SHARED_ALTERNATE } from './store-share';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
@@ -199,6 +200,7 @@ export class MeshProject {
   private readonly hist: HistoryRepo;
   private readonly inbox: Inbox;
   private state: State = emptyState();
+  private readonly here: HereRecord;
   private loaded = false;
   private chain: Promise<unknown> = Promise.resolve();
   private readonly scanCache = new Map<string, Scan>();
@@ -227,7 +229,8 @@ export class MeshProject {
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
-    this.inner = o.gitTransport ?? new GitTransport({ oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null || this.keepOut?.(rel) === true,
+    this.here = new HereRecord(this.root, path.join(this.meshDir, 'here.json'));
+    this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null || this.keepOut?.(rel) === true,
       ...(o.projectId === PERSONAL_FILES_ID ? { extraIgnores: personalExcludeLines() } : {}) });
   }
 
@@ -326,6 +329,7 @@ export class MeshProject {
     const old = await olderGitHubHistory(this.root);
     if (!old || githubProjectId(old) !== this.o.projectId) return;
     await this.sgit.run(['fetch', '--quiet', '--no-tags', old.gitDir, '+refs/heads/main:refs/remotes/mesh/older']);
+    await this.seenByOlderSync(old.head);
     await this.sgit.run(['update-ref', 'refs/heads/main', old.head]);
     // WHY: the index then matches the history, so the next save records only what the folder changed since
     await this.sgit.run(['read-tree', old.head]);
@@ -344,9 +348,17 @@ export class MeshProject {
     await this.loadState();
     const start = await rewriteOlderPersonalHistory(old, this.sgit, root, path.join(this.meshDir, 'rewrite'));
     this.state.sharedBase = start.fromGitHub; await this.saveState();
+    await this.seenByOlderSync(start.head);
     await this.sgit.run(['update-ref', 'refs/heads/main', start.head]);
     await this.sgit.run(['read-tree', start.head]);
     this.log('continuing the history these files had on GitHub');
+  }
+
+  /** The older sync's last state here is proof those files were on this disk: one deleted since then must stay deleted. Recorded before `main` moves, so a stop half way does it again. */
+  private async seenByOlderSync(commit: string): Promise<void> {
+    await ensureDir(this.meshDir);
+    for (const p of (await this.entriesOf(commit)).keys()) await this.here.add(p, false);
+    await this.here.save();
   }
 
   private async seedSharedRoot(): Promise<void> {
@@ -398,6 +410,7 @@ export class MeshProject {
     const before = await this.head();
     // WHY first: a folder that is gone (an unmounted disk, a move, a failed unpack) must never become "every file deleted" in the history and then on every other device
     await this.guardRoot(before);
+    await this.observeHere(before);
     const braked = await this.massDeleteBrake(before);
     if (braked) return { oversize: [], braked };
     this.heldNow = 0; this.heldPaths = new Set();
@@ -407,10 +420,32 @@ export class MeshProject {
     await this.saveLeft(this.inner.lastLeftOut, this.state.held ?? {});
     const after = await this.head();
     if (after !== before) await this.syncView(before, after);
+    await this.observeHere(after);
     await this.noteOverLimit(r.oversize);
     return { commit: r.commit, oversize: r.oversize, held: this.heldNow };
   }
 
+  /** What of `head` is on disk now, remembered: the only evidence a later deletion can rest on (files/here.ts). */
+  private async observeHere(head: string | null): Promise<void> {
+    if (!head) return;
+    await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir));
+    await this.here.observe((await this.entriesOf(head)).keys());
+  }
+  /** Of the files this save would record as deleted, those that were not. One this device simply does not have is also put on the waiting list, so it is written again. */
+  private async notDeleted(paths: string[]): Promise<string[]> {
+    const keep: string[] = [];
+    for (const p of paths) if (!(await this.here.deleted(p))) keep.push(p);
+    const head = await this.head(); if (!keep.length || !head) return keep;
+    await this.loadState();
+    const never = await this.notOnDisk(head);
+    const held = { ...this.state.held };
+    for (const p of keep) {
+      if (held[p] || never.has(p) || this.neverHere(p) || await this.cannotTouch(p)) continue;
+      if (!(await this.lstatOrNull(path.join(this.root, p)))) held[p] = { base: '', why: 'unwritable' };
+    }
+    await this.saveHeld(held);
+    return keep;
+  }
   /** Was this path at or under a name the last save left out? Only for counting deletions; before writing or removing, blocked() asks the disk. */
   private leftOutHere(rel: string): boolean { return (this.state.leftOut ?? []).some((l) => rel === l.path || rel.startsWith(`${l.path}/`)); }
   /** What an incoming version never does in this folder: hidden duplicate copies, secrets, names this device does not write. */
@@ -434,6 +469,7 @@ export class MeshProject {
 
   private async moveAside(rel: string): Promise<string> {
     const copy = await this.freeCopyPath(rel);
+    await this.here.forget(rel);
     await fs.promises.rename(path.join(this.root, rel), path.join(this.root, copy));
     return copy;
   }
@@ -462,6 +498,7 @@ export class MeshProject {
         try { await fs.promises.rmdir(full); st = null; } catch (e) {
           if ((e as NodeJS.ErrnoException).code !== 'ENOTEMPTY') throw e;
           const copy = await this.freeCopyPath(rel); await this.writeBlob(copy, next.oid, next.mode); copies.push(copy);
+          await this.here.add(rel); await this.here.save();
           return 'kept';
         }
       }
@@ -646,9 +683,8 @@ export class MeshProject {
     await this.loadState();
     // (a file under a left-out name, or one still waiting to be written here, is not saved as deleted, so it does not count)
     const missing = (await this.sgit.run(['diff', '--name-only', '--diff-filter=D', '-z', head], { workTree: this.root })).out.split('\0').filter((p) => p && !this.leftOutHere(p));
-    // a file that only cannot be looked at just now is not a deleted one
-    const gone = (p: string): Promise<boolean> => fs.promises.lstat(path.join(this.root, p)).then(() => true, (e: NodeJS.ErrnoException) => e.code !== 'EACCES' && e.code !== 'EPERM');
-    const deleted = missing.length > 20 ? (await Promise.all(missing.map(gone))).filter(Boolean).length : missing.length;
+    let deleted = missing.length;
+    if (deleted > 20) { deleted = 0; for (const p of missing) if (await this.here.deleted(p)) deleted++; }
     if (deleted <= 20) { this.brake = null; return 0; }
     const total = await names(['ls-tree', '-r', '--name-only', '-z', head]);
     if (deleted * 2 <= total) { this.brake = null; return 0; }
@@ -731,6 +767,7 @@ export class MeshProject {
   private async removeFile(rel: string): Promise<'trashed' | 'held' | 'left'> {
     // WHY the system trash is skipped for five minutes after it timed out or failed once (review S3): each deletion would otherwise wait the full limit (10 s) inside this project's queue, so 100 deletions took about 17 minutes. The holding place is used straight away; one log line says so.
     const skip = this.now() < this.trashSkipUntil;
+    await this.here.forget(rel);
     const r = await removeToTrash(this.root, rel, { trash: skip ? undefined : this.o.trash, trashMs: this.o.trashMs, log: (m) => this.log(m), onTrashFailed: () => { if (!skip) { this.trashSkipUntil = this.now() + 5 * 60_000; this.log('the system trash is not working: removed files go to the holding place for five minutes'); } } });
     if (r === 'left') { this.noteAttention('trash-failed', rel); reportFailure({ what: 'move a file that another device deleted to the trash (it stays where it is)', cause: new Error(`trash-failed:${rel}`), where: 'mesh.files', scope: this.o.projectId }); }
     return r;
@@ -843,6 +880,7 @@ export class MeshProject {
     await this.sgit.run(['update-ref', 'refs/heads/main', to, from ?? '0000000000000000000000000000000000000000']);
     this.o.crash?.('apply:after-ref');
     await this.syncView(from, to);
+    await this.observeHere(to);
     await this.verifyFolder(new Set([...keptLocal, ...copies, ...Object.keys(held)]), new Set(hiddenCopies(new Map([...toEntries].map(([p, e]) => [p, e.oid])))));
     await fs.promises.rm(this.journalFile(), { force: true });
     if (keptLocal.length) this.emit({ type: 'kept-local', project: this.o.projectId, paths: keptLocal });
@@ -876,7 +914,7 @@ export class MeshProject {
     if (!b) return false;
     const { from, to } = JSON.parse(b.toString('utf8')) as { from: string | null; to: string };
     const head = await this.head();
-    if (head === to) { await fs.promises.rm(this.journalFile(), { force: true }); await this.syncView(from, to); return true; }
+    if (head === to) { await fs.promises.rm(this.journalFile(), { force: true }); await this.syncView(from, to); await this.observeHere(to); return true; }
     if (head !== from) { // neither where it started nor where it was going: someone else moved the branch; leave the folder alone and say so
       await fs.promises.rm(this.journalFile(), { force: true });
       this.emit({ type: 'blocked', project: this.o.projectId, why: 'an interrupted update found the history somewhere unexpected; it was dropped and will be redone from the latest copies' });

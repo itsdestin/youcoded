@@ -181,6 +181,8 @@ export class GitTransport implements SyncTransport {
   private readonly holdBack?: () => string[] | Promise<string[]>;
   /** Mesh project files only: a TRACKED file that grows past the size limit is recorded as leaving sync (a deletion in the history, the file stays on this device) instead of silently keeping its last smaller version in the history, which the other devices would present as current for ever. The GitHub path leaves this off. */
   private readonly oversizeLeavesSync: boolean;
+  /** Mesh project files only. Given the files this save would record as deleted, those that must KEEP their entry (files/here.ts). */
+  private readonly keepEntries?: (deleted: string[]) => Promise<string[]>;
   /** More lines for the private ignore list, beside DEFAULT_IGNORES (the Mesh leaves the app's own folders out of the Personal share). */
   private readonly extraIgnores: string[];
   /** Mesh project files only: links and nested repositories are kept out of the history, so they never stop everything else (the other devices refuse an update that holds one). `repositories`: the folders already
@@ -194,7 +196,7 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[]; unsafe?: (rel: string) => boolean }; takeBackFromMesh?: boolean }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; keepEntries?: (deleted: string[]) => Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[]; unsafe?: (rel: string) => boolean }; takeBackFromMesh?: boolean }) {
     this.leaveOut = opts.leaveOut;
     this.takeBack = opts.takeBackFromMesh === true;
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
@@ -202,6 +204,7 @@ export class GitTransport implements SyncTransport {
     // TEST-ONLY escape hatch: lets a test plant hooks / fault-injection config in the sync repo.
     // Production never sets it; it switches off BOTH the trust check and the safe overrides.
     this.holdBack = opts.holdBack;
+    this.keepEntries = opts.keepEntries;
     this.oversizeLeavesSync = opts.oversizeLeavesSync === true;
     this.extraIgnores = opts.extraIgnores ?? [];
     this.gitDirName = opts.gitDirName ?? 'sync.git';
@@ -882,7 +885,27 @@ export class GitTransport implements SyncTransport {
       const reset = await this.git(space, ['reset', '-q', '--', ...hold.slice(i, i + 200)]);
       this.assertLocalOk(space, 'reset', reset);
     }
+    await this.restoreNotDeleted(space);
     return add;
+  }
+
+  /** WHY last: whatever staged it, a deletion reaches the commit only if `keepEntries` lets it. The entry goes back exactly as the last commit had it. */
+  private async restoreNotDeleted(space: SyncSpace): Promise<void> {
+    if (!this.keepEntries || (await this.git(space, ['rev-parse', '-q', '--verify', 'HEAD'])).code !== 0) return;
+    const gone = await this.git(space, ['diff', '--cached', '--name-only', '--diff-filter=D', '--no-renames', '-z', 'HEAD']);
+    this.assertLocalOk(space, 'diff', gone);
+    const list = gone.stdout.split('\0').filter(Boolean);
+    if (!list.length) return;
+    const keep = new Set(await this.keepEntries(list));
+    if (!keep.size) return;
+    const tree = await this.git(space, ['ls-tree', '-r', '-z', 'HEAD']);
+    this.assertLocalOk(space, 'ls-tree', tree);
+    for (const rec of tree.stdout.split('\0')) {
+      const tab = rec.indexOf('\t'); const rel = rec.slice(tab + 1);
+      if (tab < 0 || !keep.has(rel)) continue;
+      const [mode, , oid] = rec.slice(0, tab).split(' ');
+      this.assertLocalOk(space, 'update-index', await this.git(space, ['update-index', '--add', '--replace', '--cacheinfo', `${mode},${oid},${rel}`]));
+    }
   }
 
   /** What `add -A` could not take because it cannot be read; null when it failed for any other reason (a full disk, say), which still stops the round. */
