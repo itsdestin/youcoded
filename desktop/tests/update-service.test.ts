@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   // Download tests (#183): a private userData folder, a scriptable download engine and release answer.
   userData: '/unused', installer: {} as Record<string, unknown>, httpStatus: 200, setBeta: vi.fn(),
   release: null as null | Record<string, unknown>,
+  log: vi.fn(),
   kind: 'deb' as string, reads: 0, cleanupGate: null as Promise<void> | null, cleanupCalls: 0, stageAppImage: vi.fn(), stageMacApp: vi.fn(), spawn: vi.fn(), httpHang: false,
 }));
 const DEFAULT_RELEASE = { manifest_url: 'https://github.com/manifest', signature_url: 'https://github.com/signature', tag: 'v2.0.0' };
@@ -42,6 +43,7 @@ vi.mock('../src/main/update-settings', () => ({ UpdateSettings: class {
   async setBetaChannel(v: unknown) { mocks.setBeta(v); }
   async setAutoInstall(v: unknown) { if (typeof v !== 'boolean') throw new TypeError('bad'); mocks.savedAutoInstall = v; }
 } }));
+vi.mock('../src/main/logger', () => ({ log: mocks.log }));
 vi.mock('../src/main/native-home', () => ({ NativeHome: class {} }));
 vi.mock('../src/main/linux-install-kind', () => ({ linuxInstallKind: () => mocks.kind, primeLinuxInstallKind: async () => {} }));
 vi.mock('../src/main/update-staging', async (importOriginal) => {
@@ -1099,5 +1101,32 @@ describe('update service beta channel', () => {
     vi.stubEnv('YOUCODED_HOST_OS', 'android');
     const android = (await import('../src/main/update-service')).getUpdateService();
     expect(android.betaChannelState()).toEqual({ betaChannel: null, effective: false });
+  });
+});
+
+// Card #238: a Mac that stayed on an old version left no evidence of what it had been offered.
+describe('update service log lines', () => {
+  beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); vi.useFakeTimers(); mocks.verify.mockResolvedValue(undefined); mocks.httpStatus = 200; mocks.installer = {}; mocks.release = { current: '1.0.0', latest: '2.0.0', update_available: true, tag: 'v2.0.0', manifest_url: 'https://github.com/manifest', signature_url: 'https://github.com/signature' }; });
+  afterEach(() => { vi.useRealTimers(); mocks.release = null; });
+
+  const lines = () => mocks.log.mock.calls.filter((c) => c[1] === 'update').map((c) => [c[2], c[3]]);
+
+  it('writes what a release check was offered, once until it changes', async () => {
+    const s = (await import('../src/main/update-service')).getUpdateService();
+    await s.fetchLatestRelease();
+    await s.fetchLatestRelease();
+    expect(lines().filter(([m]) => m === 'release check')).toEqual([['release check', { current: '1.0.0', channel: 'stable', latest: '2.0.0', available: true }]]);
+    mocks.release = { current: '1.0.0', latest: '2.1.0', update_available: true, tag: 'v2.1.0' };
+    await s.fetchLatestRelease();
+    expect(lines().filter(([m]) => m === 'release check')).toHaveLength(2);
+  });
+
+  it('writes how an install ended, with codes and versions only', async () => {
+    mocks.launch.mockResolvedValue({ success: false, error: 'install-failed', output: '/home/someone/secret folder' });
+    const s = (await import('../src/main/update-service')).getUpdateService();
+    await s.fetchLatestRelease();
+    await s.launch({ jobId: 'one', filePath: '/home/someone/package.deb' });
+    expect(lines()).toContainEqual(['install did not start', { version: '2.0.0', code: 'install-failed' }]);
+    expect(JSON.stringify(mocks.log.mock.calls)).not.toContain('someone');
   });
 });
