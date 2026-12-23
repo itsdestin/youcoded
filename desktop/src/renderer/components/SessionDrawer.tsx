@@ -41,6 +41,7 @@ import { useResolvedConversations } from '../hooks/useResolvedConversations';
 import { useTagRegistry } from '../hooks/useTagRegistry';
 import { usePreviewMeta } from '../hooks/usePreviewMeta';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
+import { useNarrowByRef } from '../hooks/use-container-narrow';
 import { resumeBlockedReason, requestResume } from './tool-views/SessionRefActions';
 import { TagGlyph } from './tags/glyphs';
 import { SessionCardTags, SessionCardMeta, CompleteToggle } from './SessionCardDetails';
@@ -56,6 +57,10 @@ import { PanelIcon as Ic, PanelIconButton as IconBtn } from './panel-icon-button
 import { ArtifactListItem, statusInfo, lastModifiedInSession, fileNameOf, baseName, extOf, formatSize } from './session-drawer/file-row';
 
 type SortKey = 'recent' | 'name';
+
+// Under this width the list (210px) leaves the file too thin to read, so the two take turns. The default 480px
+// panel keeps both.
+const ONE_PANE_BELOW_PX = 440;
 
 // Maps the rename IPC's error codes to user-facing copy. Falls back to a
 // generic message so an unexpected code still surfaces *something* rather than
@@ -276,6 +281,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
 
   // Multi-select type filter; EMPTY set = all types. Matches Project View.
   const [types, setTypes] = useState<ReadonlySet<FileTypeGroup>>(() => new Set());
+  const [searchQuery, setSearchQuery] = useState('');  // filter the artifact list
+  const searchQueryLower = searchQuery.trim().toLowerCase();
   // Orphans (files gone from disk) are folded into the same "deleted" state as explicit delete versions. The
   // verdict lives in a project-scoped shared cache that is never cleared before its replacement arrives, so the
   // list is settled on the first frame (hooks/useMissingArtifacts.ts).
@@ -301,6 +308,14 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     });
   }, [allArtifacts, showDeletedArtifacts, orphanIds, types]);
   const hiddenCount = allArtifacts.length - artifacts.length;
+  // Deleted files "Show deleted" would add to the list as it is filtered and searched now.
+  const hiddenDeletedCount = useMemo(() => {
+    if (showDeletedArtifacts) return 0;
+    const q = searchQueryLower;
+    return allArtifacts.filter((a) => (a.status === 'deleted' || orphanIds.has(a.id))
+      && (types.size === 0 || types.has(fileTypeGroup(a.path)))
+      && (!q || (a.path.split('/').pop() ?? a.path).toLowerCase().includes(q))).length;
+  }, [allArtifacts, showDeletedArtifacts, orphanIds, types, searchQueryLower]);
   // Look up the open document in the UNFILTERED list — toggling "Hide code" /
   // "Show deleted" while viewing a now-filtered-out file must not blank the
   // content pane (the file is still open; only the LIST hides it).
@@ -360,8 +375,10 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // clicking list rows.
   const contentRef = useRef<HTMLDivElement>(null);
   const asideRef = useRef<HTMLDivElement>(null);
+  const tightPanel = useNarrowByRef(asideRef, ONE_PANE_BELOW_PX);
+  // A phone already takes turns by CSS; a thin side panel does the same.
+  const oneAtATime = narrowViewport || tightPanel;
   const [findOpen, setFindOpen] = useState(false);     // Ctrl+F find-in-document
-  const [searchQuery, setSearchQuery] = useState('');  // filter the artifact list
   const [sortBy, setSortBy] = useState<SortKey>('recent');
 
   // Sort and visibility toggles sit behind ONE trigger (FileFilterPopover). Click-outside is owned HERE: the
@@ -606,15 +623,15 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
   // values and the two callbacks read through it, so a skipped row still fires the newest behaviour (the latest
   // handlers ref that SkillCard and ResumeBrowser's RowMemo use).
   const rowActions = useRef({
-    renaming, narrowViewport, activeArtifactId, guardUnsaved, dispatch,
+    renaming, oneAtATime, activeArtifactId, guardUnsaved, dispatch,
     sessionId, setListOpen, cancelRename, handleRemoveRecord,
   });
   rowActions.current = {
-    renaming, narrowViewport, activeArtifactId, guardUnsaved, dispatch,
+    renaming, oneAtATime, activeArtifactId, guardUnsaved, dispatch,
     sessionId, setListOpen, cancelRename, handleRemoveRecord,
   };
   const onSelectId = useCallback((id: string) => {
-    const { renaming, narrowViewport, activeArtifactId, guardUnsaved, dispatch, sessionId, setListOpen, cancelRename } = rowActions.current;
+    const { renaming, oneAtATime, activeArtifactId, guardUnsaved, dispatch, sessionId, setListOpen, cancelRename } = rowActions.current;
     // Preview-on-click: set the active artifact but KEEP the list open so the
     // user can click across artifacts to preview them. The list collapses
     // only when they engage the content pane (see the contentRef effect:
@@ -622,8 +639,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     // Cancel any in-progress rename first so its open field doesn't bleed
     // onto the newly-selected artifact.
     if (renameActiveRef.current || renaming) cancelRename();
-    // On a phone the list and the file take turns (drawer-body below), so a tap must SHOW the file.
-    const keepListOpen = !narrowViewport;
+    // Where the list and the file take turns (drawer-body below), a tap must SHOW the file.
+    const keepListOpen = !oneAtATime;
     // Re-selecting the open file never discards anything — skip the guard.
     if (id === activeArtifactId) { setListOpen(keepListOpen); return; }
     guardUnsaved(() => {
@@ -783,7 +800,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
         ) : (
           // onSelectId/onRemoveId are the SAME function on every row (rowActions above): an id-taking prop, not a
           // per-row closure, so ArtifactListItem's React.memo holds.
-          listedArtifacts.map((a) => (
+          <>
+          {listedArtifacts.map((a) => (
             <ArtifactListItem
               key={a.id}
               artifact={a}
@@ -794,7 +812,17 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
               onSelectId={onSelectId}
               onRemoveId={onRemoveId}
             />
-          ))
+          ))}
+          {hiddenDeletedCount > 0 && (
+            <div className="px-2 py-2">
+              <EmptyState
+                variant="inline"
+                message={`${hiddenDeletedCount} deleted`}
+                action={{ label: 'Show', onClick: () => setShowDeletedArtifacts(true) }}
+              />
+            </div>
+          )}
+          </>
         )}
       </div>
       {/* Referenced conversations. Title-only rows: anything after the title would truncate it. */}
@@ -923,8 +951,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
       {/* data-session-files-header, not border-b: the same tapered card-outline line as the file list's header and
           every shared popup (no full-width line in a popup or panel). */}
       <div data-session-files-header className="flex items-center gap-1 px-2 py-1.5 shrink-0">
-        {narrowViewport && active && !listOpen ? (
-          // A phone has no hover hint for a bare list glyph, so the way back is a labelled button.
+        {oneAtATime && active && !listOpen ? (
+          // Where the list is not beside the file, the way back is a labelled button.
           <Button variant="ghost" size="sm" className="shrink-0 px-1.5" onClick={() => setListOpen(true)} aria-label="Back to the file list">
             ‹ Files
           </Button>
@@ -1063,15 +1091,15 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
       <div className="drawer-body flex-1 flex min-h-0" data-list-open={showList ? 'true' : undefined}>
         <div
           className={`drawer-list shrink-0 overflow-hidden bg-well transition-[width] duration-200 flex flex-col ${
-            showList ? 'w-[210px] border-r border-edge' : 'w-0'
+            !showList ? 'w-0' : tightPanel ? 'w-full' : 'w-[210px] border-r border-edge'
           }`}
         >
           {/* keep the list mounted (width-collapsed) so toggling is instant */}
-          <div className="drawer-list-inner w-[210px] flex flex-col h-full">{listInner}</div>
+          <div className={`drawer-list-inner ${showList && tightPanel ? 'w-full' : 'w-[210px]'} flex flex-col h-full`}>{listInner}</div>
         </div>
         {/* Positioning parent for the find bar. contentRef is the INNER div so
             the find bar (a sibling) isn't itself walked by the search. */}
-        <div className="drawer-content flex-1 min-w-0 overflow-hidden relative flex flex-col">
+        <div className={`drawer-content ${showList && tightPanel ? 'hidden ' : ''}flex-1 min-w-0 overflow-hidden relative flex flex-col`}>
           {activePreview ? (
             // Preview replaces the whole content column (no find bar, metadata strip or git review on a
             // read-only transcript): the conversation over one tinted surface, the action card at the foot.
