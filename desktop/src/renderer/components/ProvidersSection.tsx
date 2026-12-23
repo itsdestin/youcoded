@@ -461,6 +461,15 @@ function ProviderForm({ initial, onDone, onCancel }: {
     setBusy(true);
     setError(null);
     try {
+      // Editing a direct service: try the new key BEFORE saving, so a wrong one can't overwrite a working key.
+      if (key && choice.kind === 'direct' && initial?.type === choice.type) {
+        const checked: any = await window.claude.providers.test(initial.id, key);
+        if (checked?.verdict === 'rejected') {
+          setError(checked.message);
+          setBusy(false);
+          return;
+        }
+      }
       const id = await safeProviders.upsert({
         ...(initial ? { id: initial.id } : {}),
         type: choice.kind === 'direct' ? choice.type : 'openai-compatible',

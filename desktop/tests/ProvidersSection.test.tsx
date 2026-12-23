@@ -118,3 +118,29 @@ describe('what Add provider saves', () => {
     expect(screen.getByRole('button', { name: 'Close Add provider' })).toBeDisabled();
   });
 });
+
+describe('editing a saved provider with a new key', () => {
+  it('keeps the working key when the new one is refused', async () => {
+    render(<ProvidersSection embedded="cloud" />);
+    const claude = bridge();
+    claude.test = vi.fn(async () => ({ ok: false, verdict: 'rejected', message: 'The API key was rejected — check it and try again.' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Edit/ }));
+    fireEvent.change(screen.getByLabelText(/API key/), { target: { value: 'sk-half' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('The API key was rejected — check it and try again.')).toBeInTheDocument();
+    expect(claude.test).toHaveBeenCalledWith('p-openai', 'sk-half');
+    expect(claude.setKey).not.toHaveBeenCalled();
+    expect(claude.upsert).not.toHaveBeenCalled();
+  });
+
+  it('saves a new key that could not be checked', async () => {
+    render(<ProvidersSection embedded="cloud" />);
+    const claude = bridge();
+    claude.upsert = vi.fn(async () => 'p-openai');
+    claude.test = vi.fn(async () => ({ ok: false, verdict: 'unchecked', message: "Couldn't reach My key." }));
+    fireEvent.click(await screen.findByRole('button', { name: /Edit/ }));
+    fireEvent.change(screen.getByLabelText(/API key/), { target: { value: 'sk-new' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(claude.setKey).toHaveBeenCalledWith('p-openai', 'sk-new'));
+  });
+});
