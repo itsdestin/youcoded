@@ -381,9 +381,18 @@ folders.rename#2 | invoke folders:rename {"folderPath":{"sessionId":"s","id":"i"
 folders.setDescription#0 | invoke folders:set-description {"folderPath":"<undefined>","description":"<undefined>"} | = | = | =
 folders.setDescription#1 | invoke folders:set-description {"folderPath":"s0","description":"s1"} | = | = | =
 folders.setDescription#2 | invoke folders:set-description {"folderPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"description":{"raw":true}} | = | = | =
+fs.list#0 | invoke fs:list {"dir":"<undefined>","foldersOnly":"<undefined>"} | = | = | =
+fs.list#1 | invoke fs:list {"dir":"s0","foldersOnly":"s1"} | = | = | =
+fs.list#2 | invoke fs:list {"dir":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"foldersOnly":{"raw":true}} | = | = | =
+fs.places#0 | invoke fs:places {"foldersOnly":"<undefined>"} | = | = | =
+fs.places#1 | invoke fs:places {"foldersOnly":"s0"} | = | = | =
+fs.places#2 | invoke fs:places {"foldersOnly":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 fs.readHead#0 | invoke fs:read-head {"filePath":"<undefined>","maxBytes":"<undefined>"} | = | = | =
 fs.readHead#1 | invoke fs:read-head {"filePath":"s0","maxBytes":"s1"} | = | = | =
 fs.readHead#2 | invoke fs:read-head {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"maxBytes":{"raw":true}} | = | = | =
+fs.search#0 | invoke fs:search {"query":"<undefined>","dir":"<undefined>","foldersOnly":"<undefined>"} | = | = | =
+fs.search#1 | invoke fs:search {"query":"s0","dir":"s1","foldersOnly":"s2"} | = | = | =
+fs.search#2 | invoke fs:search {"query":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"dir":{"raw":true},"foldersOnly":3} | = | = | =
 getFavorites | invoke favorites:get  | = | = | =
 getIncognito | invoke game:getIncognito  | = | = | =
 getPlatform | invoke platform:get  | = | = | =
@@ -566,9 +575,15 @@ mesh.restoreFromGithub | invoke mesh:restore-from-github {} | = | = | =
 mesh.setBatteryAskShown#0 | invoke mesh:battery-ask-shown-set {"shown":"<undefined>"} | = | = | =
 mesh.setBatteryAskShown#1 | invoke mesh:battery-ask-shown-set {"shown":"s0"} | = | = | =
 mesh.setBatteryAskShown#2 | invoke mesh:battery-ask-shown-set {"shown":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.setCloudCaching#0 | invoke mesh:set-cloud-caching {"on":"<undefined>"} | = | = | =
+mesh.setCloudCaching#1 | invoke mesh:set-cloud-caching {"on":"s0"} | = | = | =
+mesh.setCloudCaching#2 | invoke mesh:set-cloud-caching {"on":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 mesh.setDirectAskShown#0 | invoke mesh:direct-ask-shown-set {"shown":"<undefined>"} | = | = | =
 mesh.setDirectAskShown#1 | invoke mesh:direct-ask-shown-set {"shown":"s0"} | = | = | =
 mesh.setDirectAskShown#2 | invoke mesh:direct-ask-shown-set {"shown":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.setKeepOldChats#0 | invoke mesh:set-keep-old-chats {"on":"<undefined>"} | = | = | =
+mesh.setKeepOldChats#1 | invoke mesh:set-keep-old-chats {"on":"s0"} | = | = | =
+mesh.setKeepOldChats#2 | invoke mesh:set-keep-old-chats {"on":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 mesh.staleAnswer#0 | invoke mesh:stale-answer {"device":"<undefined>","remove":"<undefined>"} | = | = | =
 mesh.staleAnswer#1 | invoke mesh:stale-answer {"device":"s0","remove":"s1"} | = | = | =
 mesh.staleAnswer#2 | invoke mesh:stale-answer {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"remove":{"raw":true}} | = | = | =

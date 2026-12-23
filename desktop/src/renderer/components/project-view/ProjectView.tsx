@@ -2,12 +2,13 @@
 // Conversations, Instructions & memories) and their overlays. Renders nothing while closed.
 // z-40, the SCREEN layer shared with Marketplace and Library: screens sit BELOW every L1-L4
 // overlay, so a toast or context menu stays visible. Do not raise it; fix the overlay instead.
+import { useMeshPaired } from '../mesh/use-mesh-paired';
 import WallpaperBackdrop from '../WallpaperBackdrop';
 import { usePhoneLayout } from '../../hooks/use-phone-layout';
 import { canonicalize } from '../../../shared/artifacts/canonicalize';
 import { plainMessage, isUnsupportedHere } from '../../utils/ipc-error';
 import { announceFailed } from '../../utils/announce';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useMemo, useCallback, useEffect, useRef, useState } from 'react';
 import { useArtifactSelector, useArtifactDispatch } from '../../state/ArtifactContext';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { useOnRemoteReconnect } from '../../hooks/useOnRemoteReconnect';
@@ -70,7 +71,9 @@ function readStoredFileView(): FileViewMode {
 }
 import { Button, SearchFilterPill, ErrorState } from '../ui';
 import { ImportFileDialog } from './ImportFileDialog';
+import { originalFileName } from '../../../shared/upload-name';
 import { readStoredShowHidden, storeShowHidden } from './hidden-files';
+import { featureWorks } from '../../feature-gate';
 import { getCapabilities } from '../../platform';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { Tooltip } from '../ui';
@@ -267,7 +270,10 @@ export function ProjectView(props: ProjectViewProps) {
   const [removeError, setRemoveError] = useState<string | null>(null);
 
   // Per-project sync state for the hero and switcher.
-  const [syncStatus, setSyncStatus] = useState<SyncStatusData | null>(null);
+  const [hostSyncStatus, setSyncStatus] = useState<SyncStatusData | null>(null);
+  // paired devices: no "Sync is turned off" marks (sync-dot-state.ts). null = not answered yet, treated as paired so the false line never flashes
+  const paired = useMeshPaired();
+  const syncStatus = useMemo(() => (hostSyncStatus ? { ...hostSyncStatus, meshPaired: paired !== false } : null), [hostSyncStatus, paired]);
   // "Add a project" popup.
   const [addOpen, setAddOpen] = useState(false);
   // Turn-on-sync popup for the active project.
@@ -590,14 +596,14 @@ export function ProjectView(props: ProjectViewProps) {
     } catch { return []; }
     if (!existing) return [];
     return paths
-      .map((p) => p.replace(/\\/g, '/').split('/').pop() ?? p)
+      .map(originalFileName)
       .filter((name) => existing!.has(name));
   };
 
   // "+ Add file" brings the file INTO the folder being browsed.
-  const importFiles = async () => {
+  const importFiles = async (e: React.MouseEvent<HTMLElement>) => {
     if (!activeProject) return;
-    const paths: string[] = await window.claude.dialog.openFile();
+    const paths: string[] = await window.claude.dialog.openFile(e.currentTarget);
     if (!paths || paths.length === 0) return;
     const collisions = await computeImportCollisions(paths);
     setPendingImport({ sources: paths, collisions });
@@ -813,8 +819,8 @@ export function ProjectView(props: ProjectViewProps) {
                       />
                     )}
                   </SearchFilterPill>
-                  {/* Hidden where writes are refused (remote): a dead button reads as broken. */}
-                  {getCapabilities().projectWrites && (
+                  {/* Hidden where writes are refused (an older computer): a dead button reads as broken. */}
+                  {getCapabilities().projectWrites && featureWorks('add-project-files') && (
                     <Button
                       variant="secondary"
                       className="shrink-0"

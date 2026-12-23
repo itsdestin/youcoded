@@ -56,6 +56,10 @@ import { FrameReject, FrameWait, Link, RelayOff, type Carrier, type LinkFrame } 
 import { SendBudget } from './send-budget';
 import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
 import { listChats, readChatLines, type ChatRow, needsContinue } from './chat-read';
+import { isHelperHeader } from './side-files/helper-header';
+import { SideFiles, type SideChat, type SideResult, type SideStatus } from './side-files/sync';
+import { defaultProjectFolder, findChatFile, splitChatId, placeTranscript } from './transcript-place';
+import { oldChatsBytes } from './old-chats-size';
 import { ChatMover, GROUP_MOVE, isMoveKind, type MoveHold, type MoveOutcome, type MoveRefusal } from './move-chat';
 import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
@@ -67,14 +71,14 @@ import { ControlLog, CONTROL_KINDS } from './control';
 import { INTERNAL_PROJECT_IDS, PERSONAL_FILES_ID, PERSONAL_PAGES_ID } from './files/internal-projects';
 import { pickCarried } from './carried-mode';
 import { cleanedSetting } from './control/settings';
-import { isRecordKey, fieldFits, SETTING_FIELDS, type SettingValue } from './control/settings';
+import { isRecordKey, fieldFits, SETTING_FIELDS, SET_PREFS_KEY, type SettingValue } from './control/settings';
 import { HostChange } from './host-change';
 import { becomeHost, type BecomeHostResult, type BesideInfo } from './become-host';
 import { ChatFiles } from './chat-files';
 import { finishedThroughOf, messageLinesOf, queuedPromptsInStore } from './store/file-messages';
 import { foldedChats } from './chat-fold';
 import { realFs, type Fs } from './store/fsio';
-import { descendsFrom, defaultProjectFolder } from './transcript-place';
+import { descendsFrom } from './transcript-place';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
 import type { ImportSink, ImportOptions } from './switchover/import';
 import { readSessionTranscriptMeta } from '../session-browser';
@@ -89,11 +93,11 @@ import { RosterStore } from './roster-store';
 /** How long the relay keeps device-list frames for a device that is off (the relay's own CONTROL_FRAME_TTL_MS). */
 const RELAY_KEEPS_MS = 90 * 24 * 3_600_000;
 import { DeviceSeen } from './device-seen';
-import fs from 'fs';
+import fs, { existsSync, renameSync } from 'fs';
 import { analyseLine, replyEndStep, type ReplyState } from './store/classify';
 import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
-import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
+import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_HEADS, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
 import { MeshFilesTransport } from './files/transport';
 import { MeshProject } from './files/project';
@@ -223,7 +227,11 @@ export interface InboxItem { from: string; counter: number; text: string }
 /** One thing that happened to the set that this device did not do itself (see MeshService.deviceNotices). `key` is what acknowledging names; `by` is the signer's device id. */
 /** The control-log flag that says an open of a chat was closed by the person: `closed:<open token>`. */
 const CLOSED_PREFIX = 'closed:';
-export interface DeviceNotice { key: string; kind: 'added' | 'removed' | 'removed-here'; device: string; name: string; by: string; byName: string }
+export interface DeviceNotice {
+  key: string; kind: 'added' | 'removed' | 'removed-here' | 'followed'; device: string; name: string; by: string; byName: string;
+  /** `followed` only: the other devices now paired with this one, and the `added` keys this one notice stands for. */
+  names?: string[]; alsoAck?: string[];
+}
 export interface MeshStatus {
   deviceId: string;
   inSet: boolean;
@@ -271,6 +279,8 @@ export interface MeshStatus {
   leftInOldSet: { by: string; toSet: string } | null;
   /** Notes whose writer has since been removed, and the devices named in each that may have followed before they heard (data only). */
   removedInviters: Array<{ by: string; listed: string[] }>;
+  /** This device was the super-host and stopped because another device is: that device's id, until this one is made super-host again. */
+  superHostStoodDown: string | null;
   /** When this device last heard any other device, if longer ago than the relay keeps things: it may have to be paired again. */
   othersSilentSince: number | null;
   /** A removal statement the relay handed this device was refused: 'too-long' (more statements than any real history has) or 'does-not-check-out' (forged, cut down, reordered, or from a device not trusted at that point). Null when none. */
@@ -360,6 +370,8 @@ export class MeshService {
   #hostMeeting: { client: MeetingClient; gen: number; timer: NodeJS.Timeout } | null = null;
   #joinMeeting: MeetingClient | null = null;
   #joinState: { stage: string; sas?: string; done: boolean; failed?: string; offer?: MergeOffer; refusal?: { why: string; have: number; joining: number } } = { stage: 'none', done: false };
+  /** What the device being joined calls itself (the pairing exchange); shown beside the matching number. */
+  #joinHostName: string | undefined;
   /** Joining two sets (join-flow.ts). */
   readonly #join: JoinFlow;
   /** What this device holds, as last counted (the combine-or-cancel screen reads it). */
@@ -501,6 +513,8 @@ export class MeshService {
   #pathCarrier: PathCarrier | null = null;
   /** The owner's own switch: relay fallback OFF (never hold). Saved in <mesh>/relay-fallback.json. */
   #fallbackOff = false;
+  #stoodDown: string | null = null;
+  #saidLeft = false;
   #holdPolicy: HoldingPolicy | null = null;
   #holdWake: { cancel(): void } | null = null;
   readonly o: MeshServiceOptions;
@@ -526,8 +540,7 @@ export class MeshService {
       // WHY not optional and not wide: the news must reach the companions (a frame that is dropped when no secret is usable yet would lose it) and a removed device must not read it
       publish: async (entries) => {
         const l = this.#link; if (!l) throw new Error('not connected');
-        // WHY the relay's holding is switched on first: a set with a super-host has it off, and the devices that are off right now must find this waiting
-        await this.#base?.setHolding?.(true);
+        // (device-list frames are kept by the relay even with its holding switched off, and never take the super-host path: path-carrier.ts)
         await l.sendDurable({ group: GROUP_ROSTER, kind: KIND_ROSTER, body: rosterBody(entries), wide: false, optional: false });
       },
       caughtUp: async () => (await this.#link?.caughtUp(GROUP_ROSTER)) === true,
@@ -572,6 +585,8 @@ export class MeshService {
     // the owner's relay-fallback switch (absent file: not switched off); a damaged file is reported and treated as "not switched off"
     const fb = await readFileIfExists(path.join(this.dir, 'relay-fallback.json'));
     if (fb) { try { this.#fallbackOff = (JSON.parse(fb.toString('utf8')) as { off?: unknown }).off === true; } catch (cause) { reportFailure({ what: 'read the relay fallback setting (treated as not switched off)', cause, where: 'mesh.service' }); } }
+    const sd = await readFileIfExists(path.join(this.dir, 'stood-down.json'));
+    if (sd) { try { const to = (JSON.parse(sd.toString('utf8')) as { to?: unknown }).to; this.#stoodDown = typeof to === 'string' ? to : null; } catch (cause) { reportFailure({ what: 'read why this device stopped being the super-host (it is not said)', cause, where: 'mesh.service' }); } }
     // WHY inside the existing fences: a set of one makes keys, a roster entry and (through activate) the chat store; none of that may exist for a user who has not switched the mesh on AND the replicator, so the
     // option is honoured only with test mode and the replicator flag, exactly like the store itself
     if (!this.inSet() && this.o.setOfOne === true && this.o.replicator) await this.createSet();
@@ -601,6 +616,7 @@ export class MeshService {
     // the feed stops first: a copy of a chat file in flight finishes before the store closes
     this.#unregAliases?.(); this.#unregAliases = null; this.#unsubPublish?.(); this.#unsubTranscript?.(); this.#unsubStatus?.(); this.#unsubMeta?.(); this.#watching?.stop(); this.#handOver?.close(); this.#watchOpens?.close();
     await this.#feed?.stop().catch((cause) => reportFailure({ what: 'stop copying chat files when the mesh stops', cause, where: 'mesh.service' }));
+    await this.#side?.stop().catch((cause) => reportFailure({ what: 'stop fetching the work beside chats when the mesh stops', cause, where: 'mesh.service' }));
     // WHY before the store closes: a copy in progress is cancelled (and its half removed) and a prepared copy for another device is deleted, so nothing of them is left on disk
     for (const w of [...this.#projectWatchers.values()]) await w.stop(); this.#projectWatchers.clear();
     this.#fetcher?.suspendAll(); await this.#fetcher?.idle().catch((cause) => reportFailure({ what: 'finish cancelling a project copy when the mesh stops', cause, where: 'mesh.service' })); await this.#fetchHolder?.shutdown().catch((cause) => reportFailure({ what: 'remove a prepared project copy when the mesh stops', cause, where: 'mesh.service' }));
@@ -638,7 +654,7 @@ export class MeshService {
     // WHY checked after every wait (review): a stop() that arrives while this restart is running must stay a stop; setting `#stopped = false` below would bring a stopped service back to life
     if (this.#halted) return;
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#sharedProjects.clear(); this.#mover = null; this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#side = null; this.#sharedProjects.clear(); this.#mover = null; this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
     this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear(); this.#endOwed.clear(); this.#shut.clear();
@@ -664,6 +680,8 @@ export class MeshService {
 
   /** How many durable frames the link holds in memory waiting for a connection (a set of one keeps none). */
   outboxFrames(): number { return this.#link?.outboxSize() ?? 0; }
+  /** Messages and holds this device sent in the relay's current window (file pieces share it). */
+  sendWindow(): { messages: number; holds: number } { return this.#link?.budget.used() ?? { messages: 0, holds: 0 }; }
   /** A set of one opens NO relay connection (owner rule: a one-device person costs the relay nothing). It is asked for here, by "Add a device" and "Join" (and by an address learned late): the live parts restart on the real carrier.
    *  The offline stand-in kept nothing (see `standIn` in link.ts): the heal protocols (heads, requests, the feed's own re-offer) bring a new device up to date once it is paired. Returns once the relay is ready, or after a bounded wait
    *  (the caller then sees the ordinary not-ready state). With no relay address at all it does nothing: there is nothing to open, and nothing throws. Safe to call again and from two places at once. */
@@ -781,7 +799,7 @@ export class MeshService {
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
       this.#relay.on('ready', () => { this.#watchOpens?.wake(); this.nudgeProjectWatchers(); this.#files?.helloAll(); this.#rep?.hello(); this.announceControl(); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
-      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); this.#watchOpens?.wake(); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
+      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); this.#watchOpens?.wake(); this.#side?.changed(); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
     this.#core = new DeviceCore({ identity: this.id, setId, roster: this.roster, book: this.#book, takeoverMs: this.o.genTakeoverMs ?? 15_000 });
@@ -851,7 +869,7 @@ export class MeshService {
     if (!this.#offline) this.#relay?.start();
     // Heads are repeated now and then so that a frame the relay dropped, or an entry that never left its author, still reaches everyone.
     const armHeads = (): void => {
-      this.#headsTimer = this.#clock.setTimeout(() => { this.announceControl(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); if (!this.#stopped) armHeads(); }, this.o.headsEveryMs ?? 30_000);
+      this.#headsTimer = this.#clock.setTimeout(() => { this.bg('apply the cloud caching switch (it is tried again within half a minute)', this.applyCloudCaching()); this.announceControl(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); if (!this.#stopped) armHeads(); }, this.o.headsEveryMs ?? 30_000);
     };
     armHeads();
     // Whatever a previous run left half done is finished now (a killed backend between the steps of a pairing).
@@ -911,6 +929,7 @@ export class MeshService {
     if (!(this.superHostId() === self && this.#keeperOn)) {
       if (this.roster.superHostEntry()?.to !== self) await this.writeRoleStatement(this.id.deviceId);
       this.#keeperOn = true;
+      await this.#setStoodDown(null);
       await this.o.onSuperHostChange?.(true);
       this.o.log('super-host-on', {});
     }
@@ -946,7 +965,14 @@ export class MeshService {
     if (!e || e.to === toHex(this.id.deviceId)) return;
     this.#keeperOn = false;
     this.o.log('super-host-moved-away', {});
+    // WHY remembered on disk: the computer that stood down may be nobody's desk (two groups joined, or it was off), so the sentence must still be there when someone looks
+    if (e.to) this.bg('remember which device took over as super-host', this.#setStoodDown(e.to));
     this.bg('remember that this device is no longer the super-host', Promise.resolve(this.o.onSuperHostChange?.(false)));
+  }
+  async #setStoodDown(to: string | null): Promise<void> {
+    if (this.#stoodDown === to) return;
+    this.#stoodDown = to;
+    await writeFileDurable(path.join(this.dir, 'stood-down.json'), Buffer.from(JSON.stringify({ to })));
   }
   /** Rename THIS device. Names are cleaned like every other (control and look-alike characters removed); an empty name or one over 120 characters is refused by name, nothing written. */
   async renameThisDevice(name: string): Promise<{ ok: true; name: string } | { ok: false; reason: 'empty' | 'too-long' | 'not-in-set' }> {
@@ -1000,7 +1026,11 @@ export class MeshService {
       const core = this.#core;
       if (!core || this.#stopped) return;
       // A companion of a set that joined another one finds out here (a `moved` entry of its own set). NOT awaited: following it restarts this service, which waits for this very step to end.
-      this.bg('follow a device set that was joined to another (it is looked at again at the next change)', this.#join.maybeMove().then(() => undefined));
+      this.bg('follow a device set that was joined to another (it is looked at again at the next change)', this.#join.maybeMove().then(() => {
+        // WHY: being left behind changes no device list, so nothing else would tell this device's windows
+        const left = this.#join.leftBehind() !== null;
+        if (left !== this.#saidLeft) { this.#saidLeft = left; this.o.onRosterChange?.(); }
+      }));
       // WHY not stopped for good (convergence): a removal this roster shows can later turn out to have no effect (its signer was itself removed
       // at the same moment, see roster.ts VOID), so a device that sees itself removed only goes QUIET (no secrets made, nothing sent of its own,
       // no notes) and still reads and answers roster traffic; it resumes by itself if the removal is voided. A removal by the RELAY is final.
@@ -1033,7 +1063,7 @@ export class MeshService {
   #lastWaitingHeads = 0;
   private emit(out: Out[]): void {
     // optional: a frame that needs the current secret when none is held yet is dropped, not queued (it would block the bundle that creates that secret); heads and requests repeat
-    for (const o of out) void this.#link?.sendDurable({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to, wide: o.wide === true, optional: o.wide !== true }).catch((cause) => { if (!(this.#closedForGood && endOfService(cause))) reportFailure({ what: 'send a device-list frame (heads and requests repeat)', cause, where: 'mesh.roster' }); });
+    for (const o of out) void this.#link?.sendDurable({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to, wide: o.wide === true, optional: o.wide !== true, ...(o.kind === KIND_HEADS ? { replaces: `${KIND_HEADS}/${o.to ? toHex(o.to) : '*'}` } : {}) }).catch((cause) => { if (!(this.#closedForGood && endOfService(cause))) reportFailure({ what: 'send a device-list frame (heads and requests repeat)', cause, where: 'mesh.roster' }); });
   }
   private async persistBook(): Promise<void> {
     // WHY: while a set switch commits, the key file is being replaced; the old set's secrets (same generation numbers as the new set's) must never be merged into it
@@ -1081,7 +1111,7 @@ export class MeshService {
     const records = new ControlLog({
       store, identity: id, signKeyFor: (d) => this.roster.knownSignKeyFor(d), link, setId, now: this.o.now, log: this.quietWhenStopped,
       scope: { name: 'records', owns: isRecordKey },
-      onChange: (key) => this.tellRecordListeners(key),
+      onChange: (key) => { if (key === SET_PREFS_KEY) this.bg('apply the cloud caching switch (it is tried again within half a minute)', this.applyCloudCaching()); this.tellRecordListeners(key); },
     });
     this.#records = records;
     this.#hostChange = new HostChange({ ctl, roster: this.roster, rep: this.#rep, store, self: id.deviceId, log: this.quietWhenStopped, sleep: (ms) => new Promise<void>((res) => this.#clock.setTimeout(() => res(), ms)), now: () => this.#clock.now() });
@@ -1102,6 +1132,7 @@ export class MeshService {
       });
     }
     for (const c of this.#summaryOwed) { this.#summaryOwed.delete(c); this.bg('write the chat summary that was owed during a restart (written again after the next reply)', this.summaryIfHost(c)); }
+    this.startSideNow(link);
     this.#recovery = Promise.all((await ctl.chats()).map((c) => this.onControlChanged(c).catch((cause) => reportFailure({ what: 'apply a control change (host, duties; the next change applies it again)', cause, where: 'mesh.service' })))).then(() => undefined);
     await this.loadSettings();
     this.startStorageNow(link, store);
@@ -1140,6 +1171,7 @@ export class MeshService {
     const hc = this.#hostChange; if (!hc || this.#stopped) return;
     this.o.onChatsChange?.();
     const dec = await hc.decision(chat);
+    this.#side?.changed(chat);
     const mv = dec.versions[dec.main];
     // WHY a removed device stops here: it is in no Mesh any more, so nothing a paired device wrote may gate, end or place anything of its own.
     if (this.removedHere()) return;
@@ -1640,7 +1672,72 @@ export class MeshService {
     this.#providerNoted.add(chat);
     this.bg('record the provider an assistant chat runs on', this.#providers.set(chat, prov).catch((e) => { this.#providerNoted.delete(chat); throw e; }));
   }
+  /** The copy of the chat this device writes (its takeover child, else its own), or, when it wrote none, the longest it holds. */
+  private async ownCopy(chat: string): Promise<{ local: Buffer; lines: number } | null> {
+    const rep = this.#rep; const store = this.#repStore; if (!rep || !store) return null;
+    const child = await this.hostedChild(chat); let best: { local: Buffer; lines: number; mine: boolean } | null = null;
+    for (const w of child ? [child] : rep.versions()) {
+      const d = rep.describe(w); if (!d || d.chatId !== chat) continue;
+      let local: Buffer; try { local = await rep.localId(w); } catch { continue; /* benign: not set up here yet: it holds nothing to read */ }
+      const lines = (await store.head(local)).lines; const mine = d.writer.equals(this.id.deviceId);
+      if (lines && (!best || (mine && !best.mine) || (mine === best.mine && lines > best.lines))) best = { local, lines, mine };
+    }
+    return best;
+  }
+  /** WHY: the runtime's own clean-up deletes old chat files (Claude Code's `cleanupPeriodDays`); the store still holds every line. Before the app is asked to resume a chat that runs here, its
+   *  file is written back where it was, and the work beside it is copied back from the Mesh's own copy (side-files/sync.ts `placeHere`). */
+  /** One restore of a chat at a time (a resume and a move can ask together; both write the same staged file). */
+  readonly #restoring = new Map<string, Promise<void>>();
+  private restoreSweptFiles(chat: string, stop: () => boolean = () => false): Promise<void> {
+    this.#side?.starting(chat);
+    const run = (this.#restoring.get(chat) ?? Promise.resolve()).then(() => this.restoreNow(chat, stop));
+    this.#restoring.set(chat, run.catch(() => undefined /* benign: the caller gets the failure; this copy only keeps it from blocking the next */));
+    return run;
+  }
+  private async restoreNow(chat: string, stop: () => boolean): Promise<void> {
+    const rep = this.#rep; const store = this.#repStore; const roots = this.o.chatRoots; const parts = splitChatId(chat);
+    if (!rep || !store || !roots?.length || !parts || moveHost()?.hasSession(chat)) return;
+    const dec = await this.hostChange.decision(chat); const mv = dec.versions[dec.main];
+    if (!mv || mv.deleted || mv.host !== toHex(this.id.deviceId)) return;
+    const fs = this.o.chatFs ?? realFs;
+    const known = this.#chatFile.fileFor(chat) ?? this.#feed?.pathOf(chat) ?? null;
+    if (!(known && (await fs.exists(known))) && !(await findChatFile(fs, roots, chat))) {
+      const own = await this.ownCopy(chat); const root = roots.find((r) => r.runtime === parts.runtime);
+      const folder = own ? defaultProjectFolder(parts.runtime, (await store.summary(own.local)).cwd) : null;
+      const dest = known ?? (root && folder ? path.join(root.dir, folder, `${parts.id}.jsonl`) : null);
+      if (!own || !dest) return;
+      const { local, lines: total } = own;
+      // WHY written beside and swapped in here, in one tick: a file that appeared meanwhile (the program started, or another copy arrived) is never written over
+      const staged = path.join(path.dirname(dest), `.${path.basename(dest)}.yc-restore`);
+      await placeTranscript(fs, staged, async (write) => {
+        for (let from = 0; from < total; from += 2000) {
+          const got = await (store as import('./store').ChatStore).read(local, 0, from, Math.min(total, from + 2000));
+          if (got === 'evicted') throw new Error('the chat lines are not on this device (evicted)');
+          await write(Buffer.concat(got));
+        }
+      });
+      if (stop() || moveHost()?.hasSession(chat) || existsSync(dest)) { await fs.unlink(staged); return; }
+      renameSync(staged, dest);
+      this.o.log('swept-chat-restored', {});
+      await this.#feed?.rebind(chat);
+    }
+    await this.#side?.placeHere(chat, stop);
+  }
+  /** A message with attached files went into a chat of this device: keep copies for the other devices. */
+  attachmentCopy(recorded: string): Promise<string | null> { return this.#side?.attachment(recorded) ?? Promise.resolve(null); }
+  attachedElsewhere(chat: string): Promise<Array<{ name: string; file: string }>> { return this.#side?.attachedElsewhere(chat) ?? Promise.resolve([]); }
+  keepAttachments(chat: string, paths: string[]): Promise<void> { return this.#side?.attach(chat, paths) ?? Promise.resolve(); }
+  /** For the app's own resume (every door), before the program starts: give a chat that runs here its own file and the files beside it back. Local disk only, never longer than `limitMs`, never throws. */
+  async restoreBeforeStart(chat: string, limitMs = 2_000): Promise<void> {
+    const limit = AbortSignal.timeout(limitMs);
+    const late = new Promise<void>((done) => limit.addEventListener('abort', () => done(), { once: true }));
+    // WHY the limit is also asked before every write: past it the program is starting, and nothing may be written under it
+    await Promise.race([this.restoreSweptFiles(chat, () => limit.aborted).catch((cause) => reportFailure({ what: 'put a chat’s files back before resuming it (the resume goes on without)', cause, where: 'mesh.service' })), late]);
+  }
   private startChatHereUnchecked(chat: string): Promise<boolean> {
+    return this.restoreSweptFiles(chat).catch((cause) => reportFailure({ what: 'put back a chat file the clean-up deleted, before resuming it', cause, where: 'mesh.service' })).then(() => this.ensureSessionHere(chat));
+  }
+  private ensureSessionHere(chat: string): Promise<boolean> {
     return ensureRunning({
       app: () => moveHost(),
       factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: (await this.#modelChoices.get(c)) ?? row.model, provider: await this.#providers.get(c) } : null; },
@@ -1835,6 +1932,7 @@ export class MeshService {
           link: { sendLive: () => false },
         }),
         syncedFolders: () => [...this.#sharedProjects.keys()],
+        joinExisting: async (folder, projectId) => this.joinExisting(projectId, path.resolve(folder)),
         noteProblem: (folder, reason) => { this.heldAt(path.resolve(folder))?.project.noteAttention(reason); this.#tellAttention(); },
         registerSync: async (folder, projectId) => { await this.registerProject({ id: `project:${projectId}`, kind: 'project', root: path.resolve(folder) }, projectId); },
       },
@@ -2015,6 +2113,20 @@ export class MeshService {
     if (!r.ok) throw new Error(`resetup-refused:${r.reason}`);
     return { ok: true };
   }
+  /** The one way two histories that share nothing are combined (set up again, and "same project"): register, then join with no common base. */
+  private async joinExisting(id: string, folder: string): Promise<{ done(): Promise<boolean>; leave(): Promise<void> }> {
+    // the mark is written by the project's own start (for THIS id only; a mark naming another project is refused there)
+    // WHY the old running copy is dropped first: its picture of a lost history (caches, open files) must not be reused; the new start builds a fresh one from the files
+    if (this.heldAt(await realOrResolved(folder))) await this.unshareFolder(folder);
+    // WHY no watcher yet: the project must be told to join unrelated histories before any round can run and refuse a peer's tip as unrelated
+    const p = await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id, { watch: false });
+    await p.rejoinWithoutBase();
+    // WHY asked now (live run 7: the join took minutes): say hello and ask each device for its history, so the exchange starts at once instead of at the next timer
+    await p.hello(); await p.askPeersNow();
+    this.startWatcher(folder);
+    this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.nudge();
+    return { done: () => p.hasJoined(), leave: () => this.unshareFolder(folder) };
+  }
   private async resetupResult(id: string): Promise<ResetupResult> {
     const ids = this.#projectIds;
     if (!ids || !this.#files) return { ok: false, reason: 'not-running' };
@@ -2025,19 +2137,12 @@ export class MeshService {
       const r = await this.lookAt(id, folder);
       if (r === 'missing' || r === 'unreadable') return { ok: false as const, reason: 'folder-not-here' as const };
       if (r === 'other') return { ok: false as const, reason: 'folder-is-another-project' as const };
-      if (r === 'ok') return { ok: false as const, reason: 'not-needed' as const };
+      const running = r === 'ok' ? this.heldAt(await realOrResolved(folder))?.project : undefined;
+      // WHY a healthy folder can still need this: its history and another device's share nothing, and the person has answered "same project"
+      if (r === 'ok' && !(running && (await running.hasDiverged()))) return { ok: false as const, reason: 'not-needed' as const };
       try {
-        // the mark is written by the project's own start (for THIS id only; a mark naming another project was refused above)
-        // WHY no watcher yet: the project must be told to join unrelated histories before any round can run and refuse a peer's tip as unrelated
-        // WHY the old running copy is dropped first: its picture of the lost history (caches, open files) must not be reused; the new start builds a fresh one from the files
-        if (this.heldAt(await realOrResolved(folder))) await this.unshareFolder(folder);
-        const p = await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id, { watch: false });
-        await p.rejoinWithoutBase();
-        // WHY asked now (live run 7: the join took minutes): say hello with the new history and ask each device for its own, so the exchange starts at once instead of at the next timer
-        await p.hello(); await p.askPeersNow();
-        this.#absent.delete(id); p.clearAttention('project-root-gone'); this.#tellAttention();
-        this.startWatcher(folder);
-        this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.nudge();
+        await this.joinExisting(id, folder);
+        this.#absent.delete(id); this.heldAt(await realOrResolved(folder))?.project.clearAttention('project-root-gone'); this.#tellAttention();
         return { ok: true as const };
       } catch (cause) {
         reportFailure({ what: 'set a project up again after its history was lost', cause, where: 'mesh.service', scope: id });
@@ -2125,7 +2230,8 @@ export class MeshService {
     const real = path.resolve(folder); const held = this.heldAt(real); const key = this.foldKey(held?.folder ?? real);
     if (!held || this.#projectWatchers.has(key)) return;
     // WHY the app's folders are not watched in the Personal share: chats are written there all the time and none of it travels
-    const w = ProjectWatcher.start({ ...(held.id === PERSONAL_FILES_ID ? { ignoredDirs: new Set<string>(UNWATCHED_PERSONAL) } : {}), root: held.folder, pump: () => held.project.pump(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
+    if (held.id === PERSONAL_FILES_ID) for (const d of UNWATCHED_PERSONAL) held.project.unwatched.add(d);
+    const w = ProjectWatcher.start({ ignoredDirs: held.project.unwatched, root: held.folder, pump: () => held.project.pump(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
     // WHY: files still being written are kept out of the next commit (a half-written file must never be sent as the final one)
     held.project.setUnsettled(() => w.unsettled());
     this.#projectWatchers.set(key, w);
@@ -2300,9 +2406,9 @@ export class MeshService {
     return f.facts(chat);
   }
   /** Turn on sync for the chat's project on this device and fetch it first. Returns a job id now; progress, done and failed arrive through `onFetchEvent`. */
-  async fetchProject(chat: string): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
+  async fetchProject(chat: string, answer?: 'combine' | 'apart'): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
     const f = this.#fetcher; if (!f) return { ok: false, failure: { reason: 'off' } };
-    return f.start(chat);
+    return f.start(chat, answer);
   }
   cancelFetch(job: string): boolean { return this.#fetcher?.cancel(job) ?? false; }
   /** The copies going or waiting, each as its latest event; a copy waiting its turn after a restart is shown as waiting with its size. */
@@ -2315,6 +2421,8 @@ export class MeshService {
   /** Watch a chat that runs on another device: the proxy fills itself from the host and then streams. Stops at this proxy (no screen yet). Throws when watching is not running. */
   watchChat(hostDeviceHex: string, version: string): SessionProxy {
     if (!this.#watching) throw new Error('watching is not running (needs the replicator and a set)');
+    // opening a chat that runs elsewhere is when an old chat's (or, on a phone, any chat's) files are fetched
+    const chat = this.chatOfVersion(version); if (chat && this.#side) this.bg('fetch the work beside an opened chat (tried again when its device is on)', this.#side.opened(chat));
     return this.#watching.client.watch(hostDeviceHex, version);
   }
   /** Which chat a stored version (hex) belongs to, or null when this device knows no such version. Needed by "Continue here": the window names the VERSION it is watching, the takeover names the CHAT. */
@@ -2475,6 +2583,43 @@ export class MeshService {
     if (on && this.keepers().filter((h) => h !== toHex(this.id.deviceId)).length > 0) { this.reviewHolding(); return 'ok'; }
     return set(on);
   }
+  // ---------------------------------------------------------------- the two switches on the Devices screen
+  /** "Enable cloud caching?": the set's value, else what this device's own switch says (on). */
+  async cloudCaching(): Promise<boolean> { const v = (await this.settingsOf(SET_PREFS_KEY)).cloudCaching; return typeof v === 'boolean' ? v : !this.#fallbackOff; }
+  /** WHY written to the records log first: the switch is one for every device, and it must hold even when the relay is not connected right now. */
+  async setCloudCaching(on: boolean): Promise<void> { await this.setSetting(SET_PREFS_KEY, 'cloudCaching', on); await this.applyCloudCaching(); }
+  /** Make this device's relay-holding behaviour and the relay itself match the set's switch. Does nothing until someone has used the switch. */
+  private async applyCloudCaching(): Promise<void> {
+    const on = (await this.settingsOf(SET_PREFS_KEY)).cloudCaching;
+    if (typeof on !== 'boolean' || this.#stopped) return;
+    if (this.#fallbackOff === on) { this.#fallbackOff = !on; await writeFileDurable(path.join(this.dir, 'relay-fallback.json'), Buffer.from(JSON.stringify({ off: !on }))); }
+    const relay = this.#relay as RelayClient | null;
+    const base = this.#base;
+    if (relay ? relay.state !== 'ready' : !base?.connected) return; // the half-minute check applies it once connected
+    if ((relay ? relay.holding : base?.holding?.()) === on) return;
+    // WHY with a super-host the automation decides when to turn it back ON (holding-policy.ts): the relay stays off while the keeper is reachable
+    if (on && this.keepers().some((h) => h !== toHex(this.id.deviceId))) { this.reviewHolding(); return; }
+    if (relay) await relay.setHolding(on); else await base?.setHolding?.(on);
+  }
+  /** What this computer stores now for chats that only "Save old chats in full" keeps. Reads many files: never wait for it on a screen. */
+  async oldChatsBytes(): Promise<number> {
+    return oldChatsBytes(path.join(this.dir, 'side'), (await this.chats()).map((r) => ({ chat: r.chatId, lastMs: r.lastMessageMs ?? null })), this.#clock.now());
+  }
+  /** "Save old chats in full" (this computer only; DECISIONS round 2 Q-11): the saved choice, else on for the super-host and off elsewhere. */
+  async keepsOldChatsInFull(): Promise<boolean> {
+    const raw = await readFileIfExists(path.join(this.dir, 'keep-old-chats.json'));
+    if (raw) {
+      try { const v = (JSON.parse(raw.toString('utf8')) as { on?: unknown }).on; if (typeof v === 'boolean') return v; } catch (cause) { reportFailure({ what: 'read the "Save old chats in full" switch (the usual choice is used)', cause, where: 'mesh.service' }); }
+    }
+    return this.holdsRole();
+  }
+  async setKeepOldChats(on: boolean): Promise<void> {
+    await writeFileDurable(path.join(this.dir, 'keep-old-chats.json'), Buffer.from(JSON.stringify({ on })));
+    this.#side?.keepOldChanged(on);
+  }
+  /** This device's own name: what the set lists it as, else what it would pair as. */
+  selfName(): string { return this.roster.verified ? (this.roster.activeDevices().find((d) => d.deviceId.equals(this.id.deviceId))?.name ?? this.o.deviceName) : this.o.deviceName; }
+
   // ---------------------------------------------------------------- host changes (design 5.4, 2.1, 2.6, 2.7): engine actions, no screen yet
   private get hostChange(): HostChange { if (!this.#hostChange) throw new Error('the control log is not running'); return this.#hostChange; }
   /** Delete one version of a chat everywhere. The version is ALWAYS named by its stableId (chats()[i].logicalVersions[].stableId), the one being looked at. */
@@ -2576,7 +2721,18 @@ export class MeshService {
   /** Chat-list rows (design 6.5) for every chat this device holds, from the store and the replicator. Read only. */
   /** True while the chat store and replicator run (a device that just left its set, or has none, has no store running: its chat list is empty here, never an error). */
   chatsReady(): boolean { return !!this.#rep && !!this.#repStore; }
-  async chats(): Promise<ChatRow[]> { if (!this.chatsReady()) return []; const hc = this.#hostChange; const ctl = this.#ctl; return (await listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId })).filter((r) => !this.#foldedStrays.has(r.chatId) || this.#chatFile.has(r.chatId)); }
+  async chats(only?: string): Promise<ChatRow[]> { if (!this.chatsReady()) return []; const hc = this.#hostChange; const ctl = this.#ctl; return this.withoutHelperCopies((await listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }, only)).filter((r) => !this.#foldedStrays.has(r.chatId) || this.#chatFile.has(r.chatId))); }
+  /** WHY: earlier versions copied each helper of a YouCoded chat as a chat of its own. They are left out of the list by what their first line says (the same answer on every device that holds it); nothing is deleted. */
+  readonly #helperCopies = new Map<string, boolean>();
+  private async withoutHelperCopies(rows: ChatRow[]): Promise<ChatRow[]> {
+    for (const r of rows) {
+      const v = r.versions.find((x) => x.lines > 0);
+      if (r.runtime !== 'native' || this.#helperCopies.has(r.chatId) || !v) continue;
+      try { this.#helperCopies.set(r.chatId, isHelperHeader((await this.chatLines(v.version, 0, 1))[0])); }
+      catch { /* benign: the first line is not held here just now: listed, and asked again next time */ }
+    }
+    return rows.filter((r) => !this.#helperCopies.get(r.chatId));
+  }
   /** The chat list as a person sees it: `chats()` without the leftover copies of a moved chat (chat-fold.ts). Callers that decide things (moves, hosts) use `chats()`. */
   async chatList(): Promise<ChatRow[]> {
     const rows = await this.chats(); const rep = this.#rep; const hc = this.#hostChange; if (!rep) return rows;
@@ -2607,6 +2763,42 @@ export class MeshService {
     return out;
   }
 
+  // ---------------------------------------------------------------- a chat's side files: helpers' work, saved long results, to-do lists, plans (side-files/)
+  #side: SideFiles | null = null;
+  private startSideNow(link: Link): void {
+    const roots = this.o.chatRoots; if (!roots?.length) return;
+    link.follow(GROUP_FETCH);
+    const side = new SideFiles({
+      dir: path.join(this.dir, 'side'), roots, self: toHex(this.id.deviceId), link, clock: this.#clock, log: this.o.log,
+      isMember: (h) => this.isMember(h), online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; },
+      nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? null,
+      phone: /android|ios|iphone|ipad/i.test(this.o.platform), keepsOld: () => this.keepsOldChatsInFull(), superHost: () => this.superHostId(), chats: (only) => this.sideChats(only), running: (chat) => moveHost()?.hasSession(chat) ?? false,
+      fileFor: async (chat) => this.#chatFile.fileFor(chat) ?? (await findChatFile(this.o.chatFs ?? realFs, roots, chat)),
+      folderFor: async (chat) => { const p = splitChatId(chat); const copy = p ? await this.ownCopy(chat) : null; return p && copy && this.#repStore ? defaultProjectFolder(p.runtime, (await this.#repStore.summary(copy.local)).cwd) : null; },
+    });
+    this.#side = side;
+    this.bg('start fetching the work that is beside chats (tried at the next start)', side.start());
+  }
+  private async sideChats(only?: string[]): Promise<SideChat[]> {
+    const hc = this.#hostChange; const ctl = this.#ctl; if (!hc || !ctl) return [];
+    const out: SideChat[] = []; let n = 0;
+    // who has run each chat: the writers of its copies
+    const ran = new Map<string, Set<string>>(); const rep = this.#rep;
+    for (const w of rep?.versions() ?? []) { const d = rep!.describe(w); if (d && !d.writer.equals(this.id.deviceId)) (ran.get(d.chatId) ?? ran.set(d.chatId, new Set()).get(d.chatId)!).add(toHex(d.writer)); }
+    for (const chat of only ?? (await ctl.chats())) {
+      const dec = await hc.decision(chat); const sum = dec.control.summary; const main = dec.versions[dec.main];
+      // (a deleted chat can be restored, so what is kept of it here is left alone)
+      if (main && !main.deleted && !this.#helperCopies.get(chat)) out.push({ chat, host: dec.control.host ?? null, stamp: `${dec.control.host}:${sum?.lines ?? 0}:${sum?.replyEndLines ?? 0}`, lastUsedMs: sum?.lastLineAt ?? 0, before: [...(ran.get(chat) ?? [])] });
+      if (++n % 25 === 0) await new Promise<void>((r) => setImmediate(r));   // (thousands of chats: the thread is shared)
+    }
+    return out;
+  }
+  /** THE MOVE'S STEP (side-files/sync.ts `fetchSideFiles`): after the chat's file is placed here, before its program starts. `signal` = "go on without". */
+  async fetchSideFiles(chat: string, from: string, o?: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void }): Promise<SideResult> { return this.#side ? this.#side.fetchSideFiles(chat, from, o) : { ok: false, reason: 'error', missing: { files: 0, bytes: 0 } }; }
+  /** For a screen: is the work beside this chat here, and if not, which device has it. */
+  async sideStatus(chat: string): Promise<SideStatus | null> { return this.#side ? this.#side.status(chat) : null; }
+  async sideSweep(): Promise<void> { await this.#side?.sweep(); }
+
   // ---------------------------------------------------------------- incoming frames
   private async onFrame(f: LinkFrame): Promise<void> {
     // the replicator's own kinds (all start with `rep.`) belong to it; with no replicator running they are ignored like any unknown kind
@@ -2618,7 +2810,7 @@ export class MeshService {
     // project-files frames (`files.*`): the carrier of the project this device holds; ignored when project files are not running
     if (MeshFilesTransport.handles(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#files?.handleFrame(f); return; }
     // "copy this chat's project" frames (`fetch.*`, live): the answering side and the asking side; ignored when project files are not running
-    if (f.group === GROUP_FETCH && FETCH_KINDS.has(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#fetchHolder?.onFrame(f); this.#fetchClient?.onFrame(f); return; }
+    if (f.group === GROUP_FETCH && FETCH_KINDS.has(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#fetchHolder?.onFrame(f); this.#fetchClient?.onFrame(f); this.#side?.onFrame(f); return; }
     // control-log frames (`ctl.`) belong to the control log; with it not running they are ignored like any unknown kind
     if (CONTROL_KINDS.has(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#ctl?.onFrame(f); await this.#records?.onFrame(f); return; }
     // A verified frame from a device proves it exists and holds the set secret: a pairing it came out of is complete.
@@ -2899,8 +3091,8 @@ export class MeshService {
     } catch { /* benign: the relay did not answer in time; the screen shows what the same-wifi path knows and "last on" for the rest, and the 30-day offer waits (presenceOkSince is cleared below) */ }
     this.#presenceOkSince = ok ? (this.#presenceOkSince ?? this.now()) : null;
     on.delete(toHex(this.id.deviceId));
+    if (ok) this.seen.reachedRelay(RELAY_KEEPS_MS);
     for (const d of on) if (this.isMember(d)) this.seen.note(d);
-    if (ok) this.seen.setOwnUp();
     return [...on].filter((d) => this.isMember(d));
   }
   /** Since when the relay has been answering "who is on" (ms), or null. */
@@ -2964,6 +3156,7 @@ export class MeshService {
     if (!jn) return { out: [], stage: 'none', done: false };
     const out = jn.j.onMessage(bytes);
     const res = jn.j.result;
+    this.#joinHostName = jn.j.hostName;
     if (res && res.ok) {
       if (this.#merging) {
         // TWO SETS JOINING: nothing is adopted the ordinary way. The merge is made durable (prepared) here; delivering the news to the companions and committing follow in the background.
@@ -3032,6 +3225,7 @@ export class MeshService {
     await this.refreshHoldings();
     this.#joinMeeting?.close();
     this.#joinState = { stage: 'connecting', done: false };
+    this.#joinHostName = undefined;
     const first = this.joinStart({ room: utf8(meetingPart), code: secret });
     const client = new MeetingClient({ url: this.o.relayUrl, id: meetingIdFor(utf8(meetingPart)).toString('hex'), role: 'guest', log: this.o.log });
     this.#joinMeeting = client;
@@ -3068,8 +3262,8 @@ export class MeshService {
     if (await readFileIfExists(marker)) this.#k = await this.keys.update((k) => { k.identity = generateIdentity(); });
     await writeFileDurable(marker, Buffer.alloc(0));
   }
-  joinStatus(): { stage: string; sas?: string; done: boolean; failed?: string; offer?: MergeOffer; refusal?: { why: string; have: number; joining: number } } {
-    return { ...this.#joinState };
+  joinStatus(): { stage: string; sas?: string; hostName?: string; done: boolean; failed?: string; offer?: MergeOffer; refusal?: { why: string; have: number; joining: number } } {
+    return { ...this.#joinState, ...(this.#joinState.sas && this.#joinHostName ? { hostName: this.#joinHostName } : {}) };
   }
 
   private async publishRoster(entries: SignedEntry[]): Promise<void> {
@@ -3151,7 +3345,18 @@ export class MeshService {
       if (shown.has(key) || out.some((o) => o.key === key)) continue;
       out.push({ key, kind: e.kind === 'add' ? 'added' : 'removed', device, name: v.devices.get(device)?.name ?? device.slice(0, 8), by: f.signer, byName: v.devices.get(f.signer)?.name ?? f.signer.slice(0, 8) });
     }
-    return out;
+    return this.asFollowed(out, shown, v);
+  }
+  /** WHY one notice instead of several "added" ones for a device that FOLLOWED a join (nobody touched it): DECISIONS round 3 Q-14, a window with the names. */
+  private async asFollowed(out: DeviceNotice[], shown: ReadonlySet<string>, v: { devices: ReadonlyMap<string, { name: string }> }): Promise<DeviceNotice[]> {
+    const self = toHex(this.id.deviceId);
+    const followed = await this.#join.joined();
+    const flag = followed ? `followed:${followed.toSet}` : '';
+    if (!followed || shown.has(flag)) return out;
+    const names = this.roster.activeDevices().filter((d) => toHex(d.deviceId) !== self).map((d) => d.name);
+    if (names.length === 0) return out;
+    const alsoAck = out.filter((o) => o.kind === 'added').map((o) => o.key);
+    return [...out.filter((o) => o.kind !== 'added'), { key: flag, kind: 'followed', device: self, name: '', names, alsoAck, by: followed.by, byName: v.devices.get(followed.by)?.name ?? '' }];
   }
   /**
    * A removed device is handed, by the relay's refusal, the signed add and remove statements up to its own removal (removal-chain.ts). It is NEVER taken on the relay's word: the chain must check out with
@@ -3262,6 +3467,8 @@ export class MeshService {
     const last = Math.max(0, ...others.map((d) => this.seen.get(d) ?? this.seen.firstSeen(d)));
     return others.length > 0 && last > 0 && this.now() - last > RELAY_KEEPS_MS ? last : null;
   }
+  /** True when this device itself was away longer than the relay keeps things and has heard nobody since. */
+  disconnectedTooLong(): boolean { return this.seen.longGap && this.othersSilentSince() !== null; }
   /** Who moved this device into the set it is in, or null (data for the "devices joined" notice). */
   joinedBy(): ReturnType<JoinFlow['joined']> { return this.#join.joined(); }
 
@@ -3371,6 +3578,7 @@ export class MeshService {
       fallbackOff: this.#fallbackOff,
       leftInOldSet: this.#join.leftBehind(),
       removedInviters: this.#join.removedInviters(),
+      superHostStoodDown: this.#stoodDown,
       othersSilentSince: this.othersSilentSince(),
       removalNotBelieved: this.#removalRefused,
     };

@@ -26,13 +26,13 @@ function registerWorkspaceFolder(absPath: string, why: string): void {
 
 export const devChannels: MainChannelDef[] = [
   // The last N lines of the app log, redacted, for the bug-report flow.
-  defineChannel({ name: IPC.DEV_LOG_TAIL, kind: 'handle', remoteAllowed: false, handler: (maxLines) => readLogTail(typeof maxLines === 'number' ? maxLines : 200) }),
+  defineChannel({ name: IPC.DEV_LOG_TAIL, kind: 'handle', handler: (maxLines) => readLogTail(typeof maxLines === 'number' ? maxLines : 200) }),
   // Environment snapshot prepended to the log tail in the bug-report flow.
-  defineChannel({ name: IPC.DEV_DIAGNOSTICS, kind: 'handle', remoteAllowed: false, handler: () => gatherDiagnostics() }),
+  defineChannel({ name: IPC.DEV_DIAGNOSTICS, kind: 'handle', handler: () => gatherDiagnostics() }),
   // Shells out to `claude -p` for a structured summary; falls back gracefully.
-  defineChannel({ name: IPC.DEV_SUMMARIZE_ISSUE, kind: 'handle', remoteAllowed: false, handler: (args) => summarizeIssue(args) }),
+  defineChannel({ name: IPC.DEV_SUMMARIZE_ISSUE, kind: 'handle', handler: (args) => summarizeIssue(args) }),
   // GitHub when signed in, otherwise a prefilled browser URL.
-  defineChannel({ name: IPC.DEV_SUBMIT_ISSUE, kind: 'handle', remoteAllowed: false, handler: (args) => submitIssue(args) }),
+  defineChannel({ name: IPC.DEV_SUBMIT_ISSUE, kind: 'handle', handler: (args) => submitIssue(args) }),
   // Setup runs in main so closing the dialog cannot cancel it. A saved folder, NOT a sync space:
   // that would push this large tree to the user's backup unannounced.
   defineChannel({

@@ -8,14 +8,14 @@
 // the last preview for that device showed, and that every channel refuses a visiting browser (ipc/mesh.ts).
 import { toHex } from './crypto/bytes';
 import { deviceIdFor } from './crypto/identity';
-import { INVITE_LIFETIME_MS, type DeviceSummary } from './crypto/pairing';
+import { INVITE_LIFETIME_MS, nameBesideNumber, type DeviceSummary } from './crypto/pairing';
 import { MeshCryptoError } from './crypto/errors';
 import { JoinRefused } from './join-sets';
 import type { SessionProxy } from './watch/proxy';
 import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
-import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -48,7 +48,12 @@ export function failureFromJoin(failed: string, refusal?: { have: number; joinin
   if (failed === 'closed') return { reason: 'code-closed' };
   if (failed === 'busy') return { reason: 'busy' };
   if (failed === 'meeting-ended') return { reason: 'meeting-ended' };
-  if (failed.startsWith('refused:')) { const reason = refusalReason(failed.slice(8)); return reason === 'too-many-devices' && refusal ? { reason, detail: refusal.have + refusal.joining } : { reason }; }
+  if (failed.startsWith('refused:')) {
+    const why = failed.slice(8); const reason = refusalReason(why);
+    // WHY `forGood`: the same words ("remove some first") are untrue for the lifetime limit, where removing frees nothing; the screen needs to tell the two apart
+    if (why === 'too-many-keys') return { reason, forGood: true };
+    return reason === 'too-many-devices' && refusal ? { reason, detail: refusal.have + refusal.joining } : { reason };
+  }
   if (failed.startsWith('join-refused:')) return { reason: refusalReason(failed.slice(13)) };
   return { reason: 'error' };
 }
@@ -58,24 +63,44 @@ const OFFER_GRACE_MS = 10 * 60_000;
 const OFFER_LONG_GRACE_MS = 24 * 3600_000;
 export interface MeshDevicesUiOptions {
   now?: () => number; graceMs?: number; longGraceMs?: number;
+  /** Pokes the open windows to read the state again. */
+  changed?: () => void;
 }
 
 export class MeshDevicesUi {
   readonly #svc: MeshService;
   readonly #now: () => number;
   /** The invitation this device is showing (its code), and the new device's identity once one typed it. */
-  #hosting: { code: string; expiresAtMs: number; decided: 'yes' | 'no' | null; who?: { name: string; platform: string }; number?: string; combine?: MeshHosting['combine'] } | null = null;
+  #hosting: { code: string; expiresAtMs: number; decided: 'yes' | 'no' | null; who?: { name: string; platform: string }; number?: string; combine?: MeshHosting['combine']; network?: string[] } | null = null;
   #joinStarted = false;
   /** For each device a preview was made for: the devices it added, which are the only others a removal may name (review F5). */
   readonly #previews = new Map<string, Set<string>>();
   readonly #grace: { ms: number; longMs: number };
+  readonly #changed: (() => void) | undefined;
+  #oldSize: { at: number; bytes: number } = { at: -Infinity, bytes: 0 };
+  #measuring = false;
   constructor(svc: MeshService, o: MeshDevicesUiOptions = {}) {
     this.#svc = svc;
     this.#now = o.now ?? Date.now;
+    this.#changed = o.changed;
     this.#grace = { ms: o.graceMs ?? OFFER_GRACE_MS, longMs: o.longGraceMs ?? OFFER_LONG_GRACE_MS };
   }
 
   // ---------------------------------------------------------------- reading
+  /** The size last measured (absent: nothing stored, or not measured yet). Measures again in the background at most once a minute, so a screen never waits for it. */
+  private oldSize(): Pick<MeshState, 'keepOldChatsBytes'> {
+    if (!this.#measuring && this.#now() - this.#oldSize.at >= 60_000) {
+      this.#measuring = true;
+      void this.#svc.oldChatsBytes().then((bytes) => {
+        const differs = bytes !== this.#oldSize.bytes;
+        this.#oldSize = { at: this.#now(), bytes };
+        if (differs) this.#changed?.();
+      }).catch((cause) => { log('WARN', 'Mesh', 'old chats could not be measured', { why: String(cause).slice(0, 120) }); })
+        .finally(() => { this.#measuring = false; });
+    }
+    return this.#oldSize.bytes > 0 ? { keepOldChatsBytes: this.#oldSize.bytes } : {};
+  }
+
   /** Who added whom, from the signed roster (same reading as MeshService.deviceNotices). */
   private lineage(): Map<string, { by: string; at: number }> {
     const out = new Map<string, { by: string; at: number }>();
@@ -146,6 +171,22 @@ export class MeshDevicesUi {
     return k ? { clockSkew: { peer: k.peer, peerName: rows.find((r) => r.id === k.peer)?.name ?? null, seconds: k.seconds } } : {};
   }
 
+  /** What the engine knows about joined groups and super-hosts, with names where this device has them. */
+  private async groupFacts(): Promise<Partial<MeshState>> {
+    const svc = this.#svc;
+    const st = svc.status();
+    const known = svc.roster.verified?.devices;
+    const ref = (id: string): MeshDeviceRef => ({ id, name: known?.get(id)?.name ?? null });
+    const joined = await svc.joinedBy();
+    return {
+      ...(joined ? { joinedBy: ref(joined.by) } : {}),
+      ...(st.leftInOldSet ? { leftInOldSet: ref(st.leftInOldSet.by) } : {}),
+      ...(st.othersSilentSince !== null ? { othersSilentSince: st.othersSilentSince } : {}),
+      ...(st.removedInviters.length ? { removedInviters: st.removedInviters.map((x) => ({ by: ref(x.by), listed: x.listed.map(ref) })) } : {}),
+      ...(st.superHostStoodDown ? { superHostStoodDown: ref(st.superHostStoodDown) } : {}),
+    };
+  }
+
   async state(): Promise<MeshState> {
     const svc = this.#svc;
     const st = svc.status();
@@ -158,17 +199,40 @@ export class MeshDevicesUi {
       // WHY cleared here: a successful pairing is what ends "pair again" (key-loss.ts); the first state read that finds the device in a set drops the flag and the marker
       ...(inSet ? (clearNeedsRepairIfPaired(), {}) : needsRepairNow() ? { needsRepair: true } : {}),
       devices: inSet ? rows : [],
+      // WHY behind the same gate as the 30-day offer: at start-up nobody has been heard yet, and a device that is about to hear them must not be told to pair again
+      ...(inSet && svc.disconnectedTooLong() && this.offerGateOpen() ? { pairAgain: 'away' as const } : {}),
+      ...(inSet ? { cloudCaching: await svc.cloudCaching() } : {}),
+      // WHY absent on a phone: the switch is for computers only
+      ...(inSet && !rows.some((r) => r.isThis && r.platform === 'android') ? { keepOldChats: await svc.keepsOldChatsInFull(), ...this.oldSize() } : {}),
       hosting: this.hostingView(),
       joining: this.joiningView(),
       stale: inSet ? this.staleOffer(rows) : null,
       ...(inSet ? this.skewView(rows) : {}),
+      ...(inSet ? await this.groupFacts() : {}),
       direct: svc.directSetting(),
       ...(backupForState() ? { backup: backupForState() } : {}),   // WHY: a GitHub backup that stopped must be visible, not quiet
     };
   }
 
   private combineView(them: { devices: Array<Pick<DeviceSummary, 'name'>>; counts: MeshHoldings | null }, mine: MeshHoldings | null): NonNullable<MeshHosting['combine']> {
-    return { together: them.devices.map((d) => ({ name: d.name })), theirs: them.counts, mine };
+    return { together: them.devices.map((d) => ({ name: nameBesideNumber(d.name) })), theirs: them.counts, mine };
+  }
+
+  async setCloudCaching(on: boolean): Promise<MeshAck> {
+    if (!this.#svc.inSet()) return fail('off');
+    try { await this.#svc.setCloudCaching(on); return { ok: true }; } catch (cause) { log('WARN', 'Mesh', 'cloud caching switch failed', { why: String(cause).slice(0, 120) }); return fail('error'); }
+  }
+  async setKeepOldChats(on: boolean): Promise<MeshAck> {
+    try { await this.#svc.setKeepOldChats(on); return { ok: true }; } catch (cause) { log('WARN', 'Mesh', 'keep-old-chats switch failed', { why: String(cause).slice(0, 120) }); return fail('error'); }
+  }
+
+  /** Everyone who ends up together, one name per device. WHY by id: a device paired again is in both lists, and two devices may share a name. */
+  private network(theirs: Array<{ id: string; name: string }>, gone: ReadonlySet<string> = new Set()): string[] {
+    const self = this.#svc.status().deviceId;
+    const mine = this.#svc.roster.verified ? this.#svc.roster.activeDevices().map((d) => ({ id: toHex(d.deviceId), name: d.name })) : [];
+    const by = new Map<string, string>([[self, this.#svc.selfName()]]);
+    for (const d of [...mine, ...theirs]) if (!gone.has(d.id)) by.set(d.id, d.name);
+    return [...by.values()].map(nameBesideNumber).sort((a, b) => a.localeCompare(b));
   }
 
   private hostingView(): MeshHosting | null {
@@ -176,9 +240,12 @@ export class MeshDevicesUi {
     if (!h) return null;
     const prompt = this.#svc.pairingPrompt();
     if (prompt) {
-      h.who = { name: prompt.name, platform: prompt.platform };
+      h.who = { name: nameBesideNumber(prompt.name), platform: prompt.platform };
       h.number = prompt.sas;
       h.combine = prompt.joining ? this.combineView(prompt.joining, this.#svc.holdingCounts()) : undefined;
+      // WHY "prompt" stands for the joining device when it brings no set of its own: it has no signed id yet
+      const gone = new Set(prompt.joining?.willRemove.map((d) => d.id));
+      h.network = this.network(prompt.joining?.devices ?? [{ id: 'joining', name: prompt.name }], gone);
     }
     const last = this.#svc.pairingState().events.at(-1);
     let stage: MeshHosting['stage'];
@@ -190,7 +257,7 @@ export class MeshDevicesUi {
     else stage = 'waiting';
     // WHY the code is dropped once it has been used, declined or has run out (review F12): there is no reason to keep sending it
     const live = stage === 'waiting' || stage === 'asking';
-    return { stage, code: live ? h.code : '', expiresAtMs: h.expiresAtMs, ...(h.who ? { who: h.who } : {}), ...(h.number ? { number: h.number } : {}), ...(prompt ? { id: prompt.conn } : {}), ...(h.combine ? { combine: h.combine } : {}) };
+    return { stage, code: live ? h.code : '', expiresAtMs: h.expiresAtMs, ...(h.who ? { who: h.who } : {}), ...(h.number ? { number: h.number } : {}), ...(prompt ? { id: prompt.conn } : {}), ...(h.combine ? { combine: h.combine } : {}), ...(prompt?.joining?.willRemove.length ? { willRemove: prompt.joining.willRemove.map((d) => ({ name: nameBesideNumber(d.name), platform: d.platform })) } : {}) , ...(h.network ? { network: h.network } : {}) };
   }
 
   private joiningView(): MeshJoining | null {
@@ -198,15 +265,17 @@ export class MeshDevicesUi {
     const j = this.#svc.joinStatus();
     if (j.failed) return { stage: 'failed', failure: failureFromJoin(j.failed, j.refusal) };
     if (j.done) return { stage: 'done' };
-    if (j.stage === 'merging' || j.stage === 'await-welcome') return { stage: 'adding', ...(j.sas ? { number: j.sas } : {}) };
+    // the other device's name is only ever sent with the number the person compares
+    const shown = (sas: string | undefined) => (sas ? { number: sas, ...(j.hostName ? { hostName: nameBesideNumber(j.hostName) } : {}) } : {});
+    if (j.stage === 'merging' || j.stage === 'await-welcome') return { stage: 'adding', ...shown(j.sas) };
     const p = this.#svc.joinPrompt();
     if (p) {
       // `confirm`: only the number is compared (this device has no others, or neither side holds anything to talk about). `combine`: the lists are shown too.
       const none = (c: MeshHoldings | null): boolean => !!c && !c.chats && !c.projects;
       const stage = p.mine.devices.length <= 1 || (none(p.mine.counts) && none(p.host.counts)) ? 'confirm' : 'combine';
-      return { stage, ...(p.sas ? { number: p.sas } : {}), combine: this.combineView(p.host, p.mine.counts) };
+      return { stage, ...shown(p.sas), combine: this.combineView(p.host, p.mine.counts), network: this.network([...p.host.devices, ...p.mine.devices]) };
     }
-    if (j.sas) return { stage: 'number', number: j.sas };
+    if (j.sas) return { stage: 'number', ...shown(j.sas) };
     return { stage: 'connecting' };
   }
 
@@ -239,14 +308,14 @@ export class MeshDevicesUi {
     const groups = new Map<string, MeshNotice>();
     for (const n of await this.#svc.deviceNotices()) {
       const g = groups.get(`${n.kind}|${n.by}`);
-      if (g) { g.keys.push(n.key); g.names.push(n.name); } else groups.set(`${n.kind}|${n.by}`, { keys: [n.key], kind: n.kind, names: [n.name], by: n.byName });
+      if (g) { g.keys.push(n.key); g.names.push(n.name); } else groups.set(`${n.kind}|${n.by}`, { keys: [n.key, ...(n.alsoAck ?? [])], kind: n.kind, names: n.names ?? [n.name], by: n.byName });
     }
     return [...groups.values()];
   }
   /** The screen showed these. Only keys that are pending right now are written, so a screen cannot grow the file with arbitrary words. */
   async ackNotices(keys: unknown): Promise<MeshAck> {
     if (!Array.isArray(keys)) return fail('error');
-    const pending = new Set((await this.#svc.deviceNotices()).map((n) => n.key));
+    const pending = new Set((await this.#svc.deviceNotices()).flatMap((n) => [n.key, ...(n.alsoAck ?? [])]));
     const mine = [...new Set(keys.filter((k): k is string => typeof k === 'string' && pending.has(k)))];
     if (mine.length) await this.#svc.ackDeviceNotices(mine);
     return { ok: true };
@@ -271,6 +340,33 @@ export class MeshDevicesUi {
     const facts = chatFacts(await svc.chatList(), { self: svc.status().deviceId, online, names });
     const hide = new Map<string, string[]>(); for (const f of facts) hide.set(f.chatId, await svc.hideableLeftoversOf(f.chatId));   // (only the leftovers that hold nothing the chat lacks)
     return facts.map((f) => { const placed = svc.placedSessionOf(f.chatId); const withPlaced = placed && placed !== f.sessionId ? { ...f, placedAs: placed } : f; const left = hide.get(f.chatId) ?? []; const withLeft = left.length > 0 ? { ...withPlaced, leftovers: left } : withPlaced; return f.isThisDevice && !svc.hasChatFile(f.chatId) ? { ...withLeft, noFileHere: true as const } : withLeft; });
+  }
+  /**
+   * Which stored copy of a chat the Resume preview (and the phone's previous chats) should read, when not this device's own file.
+   * Null = the file: the Mesh does not know the chat, or it runs here and has one. A chat that runs elsewhere is read from the Mesh even
+   * when a file of it is here, since that file is from before it moved away. `waiting` = not all here yet: never show part as the whole.
+   * `copy` names one version (a second version's read-only screen will need that); it must be a copy of this chat.
+   */
+  /** Lines [from, to) of one stored copy, for that preview. */
+  readonly copyLines = (version: string, from: number, to: number): Promise<Buffer[]> => this.#svc.chatLines(version, from, to);
+  async previewSource(kind: MeshChatKind, conversationId: string, hasFile: boolean, copy?: string, olderPage = false): Promise<{ version: string; lines: number; project: string | null } | { waiting: 'arriving' | 'away' } | null> {
+    const svc = this.#svc;
+    if (!svc.inSet()) return null;
+    const chat = this.chatKeyFor(kind, conversationId);
+    const row = (await svc.chats(chat)).find((r) => r.chatId === chat);
+    if (!row) return null;
+    const self = svc.status().deviceId;
+    if (copy === undefined && hasFile && row.hostDevice === self) return null;
+    const version = copy !== undefined ? row.versions.find((v) => v.version === copy)
+      : row.versions.find((v) => v.version === row.mainVersion) ?? row.versions.find((v) => v.writer === row.hostDevice) ?? row.versions[0];
+    const online = new Set(await svc.devicesOnline());
+    const fact = chatFacts([{ ...row, deleted: false }], { self, online, names: new Map() })[0];
+    // a named copy that is still filling must not open as if it were whole (an older page continues one already shown)
+    if (copy !== undefined && !olderPage && version && version.behindBy > 0 && (version.state === 'pulling' || version.state === 'refilling')) return { waiting: version.heldBy.some((d) => online.has(d)) ? 'arriving' : 'away' };
+    if (copy === undefined && fact && fact.contents !== 'here') return { waiting: fact.contents };
+    // no lines of it here: nothing to read from the Mesh (a file, if there is one, is what there is)
+    if (!version || version.state === 'not-copied-yet' || version.lines === 0) return null;
+    return { version: version.version, lines: version.lines, project: row.project ? await svc.localProjectFolder(row.project) : null };
   }
   /**
    * Show a chat that runs on another device that is ON, in the window that asked (the app then selects it, like any chat it is told about). Named failure otherwise.
@@ -495,9 +591,9 @@ export class MeshDevicesUi {
     try { await svc.resetupProject(project); return { ok: true }; } catch (cause) { reportFailure({ what: 'set up sync again for a project', cause, where: 'mesh.resetupProject' }); return { ok: false, failure: { reason: 'error' } }; }
   }
   /** Turn on sync for the chat's project on this device and fetch it first. Answers a job id at once; the rest arrives as events (boot-hook.ts pushes them to the windows). */
-  async fetchProject(chatId: string): Promise<MeshFetchStartResult> {
+  async fetchProject(chatId: string, existing?: 'combine' | 'apart'): Promise<MeshFetchStartResult> {
     if (!this.#svc.inSet()) return { ok: false, failure: { reason: 'off' } };
-    return this.#svc.fetchProject(chatId);
+    return this.#svc.fetchProject(chatId, existing);
   }
   async cancelFetchProject(job: string): Promise<{ ok: boolean }> { return { ok: this.#svc.cancelFetch(job) }; }
 
@@ -659,6 +755,19 @@ export class MeshDevicesUi {
   /** Settings and personal records (tags, projects, notes) as the Mesh holds them; see MeshService.setSetting. The app's records bridge (mesh-records-bridge.ts) is the only caller. */
   /** The Mesh's id for the chat a (possibly placed, freshly named) conversation id belongs to. */
   chatKeyFor(kind: MeshChatKind, conversationId: string): string { return this.#svc.chatKeyFor(kind, conversationId); }
+  /** Never throws and nothing waits for it: a send is not slowed or failed by the copy. */
+  keepAttachments(kind: MeshChatKind, conversationId: string, paths: string[]): void {
+    void this.#svc.keepAttachments(this.chatKeyFor(kind, conversationId), paths).catch((cause) => reportFailure({ what: 'keep a copy of an attached file for the other devices (it is missing there)', cause, where: 'mesh.attachments' }));
+  }
+  attachmentCopy(recorded: string): Promise<string | null> { return this.#svc.attachmentCopy(recorded); }
+  /** Told to the assistant when a chat starts here with files that were attached on another device: the chat names them by that device's path. Undefined when there are none. */
+  async attachedNote(kind: MeshChatKind, conversationId: string): Promise<string | undefined> {
+    const files = await this.#svc.attachedElsewhere(this.chatKeyFor(kind, conversationId));
+    if (!files.length) return undefined;
+    return `Files attached to earlier messages in this chat on another device are on this computer at these paths (the paths in those messages do not exist here):\n${files.slice(-40).map((f) => `- ${f.name}: ${f.file}`).join('\n')}`;
+  }
+  /** The app's own resume, before the program starts: a chat that runs here gets its file and the work beside it back. Time-limited, never throws. */
+  restoreBeforeStart(kind: MeshChatKind, conversationId: string): Promise<void> { return this.#svc.restoreBeforeStart(this.chatKeyFor(kind, conversationId)); }
   /** The permission mode the chat had when it was taken over here, once (MeshService.carriedModeFor). */
   carriedMode(chat: string, peek?: boolean): ReturnType<MeshService['carriedModeFor']> { return this.#svc.carriedModeFor(chat, peek); }
   settingsOf(key: string): ReturnType<MeshService['settingsOf']> { return this.#svc.settingsOf(key); }

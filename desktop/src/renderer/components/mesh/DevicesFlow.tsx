@@ -12,11 +12,12 @@ import { BugReportPopup } from '../development/BugReportPopup';
 import { useScreenOpen } from '../../shoot-mode';
 import type { MeshAck, MeshFailure, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 import { CameraScan, canScan, codeFromScan } from './CameraScan';
-import { DirectAskBody, DirectRow, AddDeviceBody, CountsBody, DeviceListBody, type DeviceCog, FailureNotice, JoinScanBody, JoinTypeBody, NumberAskBody, MakeSuperHostBody, NumberWaitBody, RemoveBody, RenameBody, StaleBody } from './DevicesViews';
+import { DirectAskBody, AddDeviceBody, type DeviceCog, FailureNotice, JoinScanBody, JoinTypeBody, MakeSuperHostBody, RemoveBody, RenameBody, StaleBody } from './DevicesViews';
+import { ENGINE_STAGES, hostingScreen, joiningScreen, listScreen, type Screen } from './DevicesScreens';
 import { BatteryAsk } from './BatteryAsk';
-import { clockWords, directWords, nothingToCombine, W } from './mesh-words';
+import { directWords, W } from './mesh-words';
 import { OPEN_DEVICES_EVENT, takeOpenDevices, takeOpenJoin } from './open-devices';
-import { OneJobCard, OneJobText, Button, Callout } from '../ui';
+import { OneJobText } from '../ui';
 
 const POLL_MS = 1500;
 const ok: MeshAck = { ok: true };
@@ -100,29 +101,15 @@ export function MeshDevicesRow() {
 
 type View = 'list' | 'add' | 'join-scan' | 'join-type' | 'remove' | 'rename' | 'super-confirm';
 
-const DevicesDialogMemo = memoWhileClosed(DevicesDialog);
-function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; onClose: () => void; startJoin?: boolean }) {
-  const { state: s, refresh } = useMeshState(open);
-  const [view, setView] = useState<View>('list');
-  const [hostStep, setHostStep] = useState<'number' | 'counts'>('number');
-  const [typed, setTyped] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<MeshFailure | null>(null);
-  const [cameraOk, setCameraOk] = useState(true);
-  const [preview, setPreview] = useState<MeshRemovePreview | null>(null);
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
-  const [note, setNote] = useState<string | null>(null);
-  const [newName, setNewName] = useState('');
-  const [report, setReport] = useState(false);
-  // design-2 S-4/S-5: the same-wifi switch, and (Windows and Mac only) the small window shown before it is turned ON
+/** The same-wifi switch and, on Windows and Mac, the small window shown before it is turned ON. */
+function useDirectSwitch(s: MeshState | null, refresh: () => Promise<MeshState | null>) {
   const [directBusy, setDirectBusy] = useState(false);
   const [directAsk, setDirectAsk] = useState(false);
   const os = useCurrentPlatform();
   useScreenOpen('settings/devices-direct-ask', () => setDirectAsk(true)); // photo-only: `shoot` opens the window by name
-  const b = bridge();
   const setDirect = async (enabled: boolean) => {
     setDirectBusy(true);
-    try { await b?.directSet?.(enabled); } catch (cause) { console.warn("[mesh] couldn't change the same-wifi setting:", cause instanceof Error ? cause.message : cause); } finally { setDirectBusy(false); await refresh(); }
+    try { await bridge()?.directSet?.(enabled); } catch (cause) { console.warn("[mesh] couldn't change the same-wifi setting:", cause instanceof Error ? cause.message : cause); } finally { setDirectBusy(false); await refresh(); }
   };
   const toggleDirect = async () => {
     if (!s?.direct) return;
@@ -133,6 +120,57 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
     if (!s.direct.enabled && (name === 'win32' || name === 'darwin')) setDirectAsk(true);
     else void setDirect(!s.direct.enabled);
   };
+  return { directBusy, directAsk, setDirectAsk, setDirect, toggleDirect };
+}
+
+/** WHY: when the shown code's time runs out the engine reports stage 'closed'; this makes the next code at once. The engine's addOpen is enough: it shuts
+ *  the old meeting before opening the new one, so only one code is ever valid. Only while the Add screen is showing in a visible window; a failure stops it. */
+function useCodeRenewal({ showing, expired, state, run }: { showing: boolean; expired: boolean; state: MeshState | null; run: (fn: () => Promise<MeshAck>) => Promise<MeshAck | null> }) {
+  const renewing = useRef(false);
+  const stillOnAdd = useRef(false);
+  stillOnAdd.current = showing;
+  const renewCode = async () => {
+    if (renewing.current) return;
+    renewing.current = true;
+    try {
+      const r = await run(() => bridge()!.addOpen());
+      // The person left the Add screen while the new code was being made: close it again so no code stays open with nothing showing it.
+      if (r && r.ok && !stillOnAdd.current) void bridge()?.addClose();
+    } finally { renewing.current = false; }
+  };
+  const expiredHere = showing && expired;
+  useEffect(() => {
+    if (!expiredHere || (typeof document !== 'undefined' && document.hidden)) return;
+    void renewCode();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- renewCode is rebuilt each render; the guard is `renewing`, the trigger is the stage turning 'closed'
+  }, [expiredHere, state]);
+}
+
+/** This device's cog. WHY it is there even for one device: Rename works alone; "Make super-host" is offered once there are two and this one can hold the role (a phone cannot). */
+function deviceCog(s: MeshState | null, on: { rename: (current: string) => void; make: () => void; stop: () => void }): DeviceCog | undefined {
+  const me = s?.devices?.find((d) => d.isThis);
+  if (!me || s?.needsRepair) return undefined;
+  return { canMake: !!me.canBeSuperHost && (s?.devices?.length ?? 0) >= 2, holdsRole: !!me.superHost, onRename: () => on.rename(me.name), onMake: on.make, onStop: on.stop };
+}
+
+const DevicesDialogMemo = memoWhileClosed(DevicesDialog);
+function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; onClose: () => void; startJoin?: boolean }) {
+  const { state: s, refresh } = useMeshState(open);
+  const [view, setView] = useState<View>('list');
+  const [hostStep, setHostStep] = useState<'number' | 'counts'>('number');
+  // the joining device's own two steps: compare the number, then (only when there is something to combine) the counts
+  const [joinStep, setJoinStep] = useState<'number' | 'counts'>('number');
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<MeshFailure | null>(null);
+  const [cameraOk, setCameraOk] = useState(true);
+  const [preview, setPreview] = useState<MeshRemovePreview | null>(null);
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  const [note, setNote] = useState<string | null>(null);
+  const [newName, setNewName] = useState('');
+  const [report, setReport] = useState(false);
+  const b = bridge();
+  const { directBusy, directAsk, setDirectAsk, setDirect, toggleDirect } = useDirectSwitch(s, refresh);
 
   // WHY (review F15): an invitation still open in the engine when this popup opens at its list (a page reload lost the Add screen) is closed, so no code is left showing with no sign of it.
   const handledOpen = useRef(false);
@@ -147,13 +185,13 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   const close = () => {
     if (s?.hosting) void b?.addClose();
     if (s?.joining) void b?.joinCancel();
-    setView('list'); setHostStep('number'); setFailure(null); setPreview(null); setTicked(new Set()); setTyped(''); setNote(null);
+    setView('list'); setHostStep('number'); setJoinStep('number'); setFailure(null); setPreview(null); setTicked(new Set()); setTyped(''); setNote(null);
     onClose();
   };
   const toList = async () => {
     if (s?.hosting) await b?.addClose();
     if (s?.joining) await b?.joinCancel();
-    setView('list'); setHostStep('number'); setFailure(null); setPreview(null); setTicked(new Set());
+    setView('list'); setHostStep('number'); setJoinStep('number'); setFailure(null); setPreview(null); setTicked(new Set());
     await refresh();
   };
   /** Run one engine call with the busy flag; a refusal becomes the shown failure. */
@@ -168,7 +206,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
 
   // ---- the person's actions
   const openAdd = async () => { setNote(null); setView('add'); await run(() => b!.addOpen()); };
-  const openJoin = () => { setNote(null); setFailure(null); setCameraOk(canScan()); setView(canScan() ? 'join-scan' : 'join-type'); };
+  const openJoin = () => { setNote(null); setFailure(null); setJoinStep('number'); setCameraOk(canScan()); setView(canScan() ? 'join-scan' : 'join-type'); };
   // WHY: the "Pair again" window opens Devices already on the join screen, once per opening
   const joinedAtOpen = useRef(false);
   useEffect(() => {
@@ -206,138 +244,76 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   };
 
   // Super-host (phase 1: the screens; the three calls are stubs the engine answers in phase 2, so with no engine behind them nothing changes).
-  const thisRow = s?.devices?.find((d) => d.isThis);
   const holderRow = s?.devices?.find((d) => d.superHost);
-  const holdsRole = !!thisRow?.superHost;
-  // WHY the cog even for one device: Rename works alone; "Make super-host" is offered once there are two devices and this one can hold the role (a phone cannot).
-  const cog: DeviceCog | undefined = thisRow && !s?.needsRepair ? {
-    canMake: !!thisRow.canBeSuperHost && (s?.devices?.length ?? 0) >= 2, holdsRole,
-    onRename: () => { setNewName(thisRow.name); setFailure(null); setView('rename'); },
-    onMake: () => { setFailure(null); setView('super-confirm'); },
-    onStop: () => void run(async () => (await b?.removeSuperHost?.()) ?? ok),
-  } : undefined;
+  const cog = deviceCog(s, {
+    rename: (current) => { setNewName(current); setFailure(null); setView('rename'); },
+    make: () => { setFailure(null); setView('super-confirm'); },
+    stop: () => void run(async () => (await b?.removeSuperHost?.()) ?? ok),
+  });
   const doRename = async () => { const r = await run(async () => (await b?.renameDevice?.(newName.trim())) ?? ok); if (r?.ok) setView('list'); };
   const doMake = async () => { const r = await run(async () => (await b?.makeSuperHost?.()) ?? ok); if (r?.ok) setView('list'); };
   const hosting = s?.hosting ?? null;
   const joining = s?.joining ?? null;
-  // Destin, devices built-screens deck, R-3, 2026-12-07: when the shown code's time runs out the engine reports stage 'closed'; this makes the next code at once.
-  // WHY the engine's addOpen is enough: it shuts the old meeting before opening the new one (service.openPairingViaRelay), so only one code is ever valid.
-  // WHY only while the Add screen is showing: the effect below needs `open`, view 'add' and a visible window; no background loop exists. A failure stops it (no retry loop): the person presses Try again.
-  const renewing = useRef(false);
-  const stillOnAdd = useRef(false);
-  stillOnAdd.current = open && view === 'add';
-  const renewCode = async () => {
-    if (renewing.current) return;
-    renewing.current = true;
-    try {
-      const r = await run(() => b!.addOpen());
-      // The person left the Add screen while the new code was being made: close it again so no code stays open with nothing showing it.
-      if (r && r.ok && !stillOnAdd.current) void b?.addClose();
-    } finally { renewing.current = false; }
-  };
-  const expiredHere = open && view === 'add' && hosting?.stage === 'closed' && !failure && !busy;
-  useEffect(() => {
-    if (!expiredHere || (typeof document !== 'undefined' && document.hidden)) return;
-    void renewCode();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- renewCode is rebuilt each render; the guard is `renewing`, the trigger is the stage turning 'closed'
-  }, [expiredHere, s]);
+  useCodeRenewal({ showing: open && view === 'add', expired: hosting?.stage === 'closed' && !failure && !busy, state: s, run });
   const now = Date.now();
   const reportBox = <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Devices' }} />;
-  const nameOfWho = hosting?.who?.name ?? 'The new device';
 
   // ---- which screen: what the engine says is happening wins over the person's place in the list
-  let title: string = W.listTitle;
-  let size: 'panel' | 'prompt' = 'panel';
-  let destructive = false;
-  let onBack: (() => void) | undefined;
-  let footer: React.ReactNode;
-  let body: React.ReactNode;
-
+  const report_ = () => setReport(true);
+  const toPlace = () => { setFailure(null); setView('list'); };
+  let screen: Screen;
   if (!s) {
-    body = <OneJobText><p>Loading {W.loading}…</p></OneJobText>;
+    screen = { title: W.listTitle, size: 'panel', body: <OneJobText><p>Loading {W.loading}…</p></OneJobText> };
   } else if (joining) {
-    // This device is joining another set.
-    title = joining.stage === 'combine' ? W.combineTitle : joining.stage === 'confirm' ? W.askTitle : W.waitTitle;
-    size = joining.stage === 'combine' ? 'panel' : 'prompt';
-    if (joining.stage === 'failed') {
-      body = <FailureNotice failure={joining.failure ?? { reason: 'error' }} onReport={() => setReport(true)} onRetry={() => { void b?.joinCancel().then(() => { setFailure(null); setView(canScan() && cameraOk ? 'join-scan' : 'join-type'); return refresh(); }); }} />;
-    } else if (joining.stage === 'done') {
-      body = <OneJobCard actions={<Button onClick={() => { void b?.joinCancel().then(() => { setNote(W.joinedNote); setView('list'); return refresh(); }); }}>{W.done}</Button>}><OneJobText><p>{W.joinedNote}</p></OneJobText></OneJobCard>;
-    } else if (joining.stage === 'combine' && joining.combine) {
-      body = <CountsBody mine={joining.combine.mine} theirs={joining.combine.theirs} number={joining.number ?? ''} busy={busy}
-        onYes={() => void doCombine()} onCancel={() => void run(() => Promise.resolve(b!.joinDecide(false)))} />;
-    } else if (joining.stage === 'confirm') {
-      body = <NumberAskBody number={joining.number ?? ''} busy={busy} onAdd={() => void doCombine()} onCancel={() => void run(() => Promise.resolve(b!.joinDecide(false)))} />;
-    } else {
-      body = <NumberWaitBody number={joining.number ?? null} onCancel={joining.stage === 'adding' ? undefined : () => void toList()} waiting={joining.stage === 'connecting' ? W.connecting : joining.stage === 'adding' ? W.finishing : W.waitUnder} />;
-    }
-  } else if (hosting && (hosting.stage === 'asking' || hosting.stage === 'waiting-agree' || hosting.stage === 'added' || hosting.stage === 'declined')) {
-    // A device typed this device's code.
-    if (hosting.stage === 'asking' && hostStep === 'counts' && hosting.combine) {
-      title = W.combineTitle;
-      body = <CountsBody mine={hosting.combine.mine} theirs={hosting.combine.theirs} busy={busy}
-        onYes={() => void doAdd()} onCancel={() => void run(() => b!.addDecide(false))} />;
-    } else if (hosting.stage === 'asking') {
-      title = W.askTitle; size = 'prompt';
-      body = <NumberAskBody name={nameOfWho} number={hosting.number ?? ''} busy={busy}
-        onAdd={() => (hosting.combine && !nothingToCombine(hosting.combine.mine, hosting.combine.theirs) ? setHostStep('counts') : void doAdd())} onCancel={() => void run(() => b!.addDecide(false))} />;
-    } else if (hosting.stage === 'waiting-agree') {
-      title = W.waitTitle; size = 'prompt';
-      // WHY the number stays: the person at the new device is comparing against it right now
-      body = <NumberWaitBody number={hosting.number ?? null} waiting={W.waitAgree(nameOfWho)} />;
-    } else if (hosting.stage === 'added') {
-      title = W.addTitle; size = 'prompt';
-      body = <OneJobCard actions={<Button onClick={() => void toList()}>{W.done}</Button>}><OneJobText><p>{W.addedNote(nameOfWho)}</p></OneJobText></OneJobCard>;
-    } else {
-      title = W.addTitle; size = 'prompt';
-      body = <FailureNotice failure={{ reason: 'declined-here' }} onReport={() => setReport(true)} onRetry={() => void toList()} />;
-    }
+    screen = joiningScreen({
+      joining, step: joinStep, busy, onReport: report_,
+      onCounts: () => setJoinStep('counts'),
+      onYes: () => void doCombine(),
+      onNo: () => void run(() => Promise.resolve(b!.joinDecide(false))),
+      onRetry: () => { void b?.joinCancel().then(() => { setFailure(null); setView(canScan() && cameraOk ? 'join-scan' : 'join-type'); return refresh(); }); },
+      onDone: () => { void b?.joinCancel().then(() => { setNote(W.joinedNote); setView('list'); return refresh(); }); },
+      onCancel: () => void toList(),
+    });
+  } else if (hosting && ENGINE_STAGES.includes(hosting.stage)) {
+    screen = hostingScreen({
+      hosting, step: hostStep, busy, onReport: report_, onCounts: () => setHostStep('counts'),
+      onYes: () => void doAdd(), onNo: () => void run(() => b!.addDecide(false)), onDone: () => void toList(),
+    });
   } else if (view === 'remove' && preview) {
-    title = W.removeTitle(preview.device.name); destructive = true;
-    body = <RemoveBody preview={preview} ticked={ticked} busy={busy} failure={failure} onReport={() => setReport(true)}
+    screen = { title: W.removeTitle(preview.device.name), size: 'panel', destructive: true, body: <RemoveBody preview={preview} ticked={ticked} busy={busy} failure={failure} onReport={report_}
       onTick={(id, on) => setTicked((t) => { const n = new Set(t); if (on) n.add(id); else n.delete(id); return n; })}
-      onRemove={() => void doRemove()} onCancel={() => { setPreview(null); setTicked(new Set()); setFailure(null); setView('list'); }} />;
+      onRemove={() => void doRemove()} onCancel={() => { setPreview(null); setTicked(new Set()); toPlace(); }} /> };
   } else if (view === 'rename') {
-    title = W.renameTitle; size = 'prompt';
-    body = <RenameBody value={newName} onChange={setNewName} busy={busy} onSave={() => void doRename()} onCancel={() => setView('list')} />;
+    screen = { title: W.renameTitle, size: 'prompt', body: <RenameBody value={newName} onChange={setNewName} busy={busy} onSave={() => void doRename()} onCancel={() => setView('list')} /> };
   } else if (view === 'super-confirm') {
-    title = W.makeTitle; size = 'prompt';
-    body = <MakeSuperHostBody holder={holderRow?.name ?? null} busy={busy} onMake={() => void doMake()} onCancel={() => setView('list')} />;
+    screen = { title: W.makeTitle, size: 'prompt', body: <MakeSuperHostBody holder={holderRow?.name ?? null} busy={busy} onMake={() => void doMake()} onCancel={() => setView('list')} /> };
   } else if (view === 'add') {
-    title = W.addTitle; // WHY no back arrow: the chosen Add-a-device drawing has none; the ✕ closes the popup and the open code with it
-    body = hosting
+    // WHY no back arrow: the chosen Add-a-device drawing has none; the ✕ closes the popup and the open code with it
+    screen = { title: W.addTitle, size: 'panel', body: hosting
       ? (hosting.stage === 'closed' && failure
-        ? <FailureNotice failure={failure} onReport={() => setReport(true)} onRetry={() => void renewCode()} />
+        ? <FailureNotice failure={failure} onReport={report_} onRetry={() => void openAdd()} />
         : <AddDeviceBody hosting={hosting} now={now} />)
-      : failure ? <FailureNotice failure={failure} onReport={() => setReport(true)} onRetry={() => void openAdd()} /> : <OneJobText><p>{W.addOpening}…</p></OneJobText>;
+      : failure ? <FailureNotice failure={failure} onReport={report_} onRetry={() => void openAdd()} /> : <OneJobText><p>{W.addOpening}…</p></OneJobText> };
   } else if (view === 'join-scan') {
-    title = W.joinTitle; onBack = () => setView('list');
-    body = <JoinScanBody onType={() => setView('join-type')} camera={<CameraScan onCode={(raw) => void join(codeFromScan(raw))} onUnavailable={() => { setCameraOk(false); setView('join-type'); }} />} />;
+    screen = { title: W.joinTitle, size: 'panel', onBack: () => setView('list'),
+      body: <JoinScanBody onType={() => setView('join-type')} camera={<CameraScan onCode={(raw) => void join(codeFromScan(raw))} onUnavailable={() => { setCameraOk(false); setView('join-type'); }} />} /> };
   } else if (view === 'join-type') {
-    title = W.joinTypeTitle; onBack = () => setView(cameraOk ? 'join-scan' : 'list');
-    body = <JoinTypeBody value={typed} onChange={setTyped} busy={busy} failure={failure} onReport={() => setReport(true)} onJoin={() => void join(codeFromScan(typed))} />;
+    screen = { title: W.joinTypeTitle, size: 'panel', onBack: () => setView(cameraOk ? 'join-scan' : 'list'),
+      body: <JoinTypeBody value={typed} onChange={setTyped} busy={busy} failure={failure} onReport={report_} onJoin={() => void join(codeFromScan(typed))} /> };
   } else {
-    // the list
-    footer = s.inSet
-      ? <div className="space-y-2">{/* Destin, devices built-screens deck, R-2, 2026-12-07: Join is a real outlined button under the filled Add (the same pair Backup & sync uses), not a link-looking ghost. */}<Button className="w-full" onClick={() => void openAdd()}>{W.addDevice}</Button><Button variant="secondary" className="w-full" onClick={openJoin}>{W.joinOther}</Button></div>
-      : <Button className="w-full" onClick={openJoin}>{W.listJoin}</Button>;
-    body = (
-      <div className="space-y-3">
-        {/* design-2 S-6: the box at the top, only while the engine reports a clock gap; it goes the moment the gap is gone */}
-        {s.clockSkew && <Callout tone="warning" title={clockWords.title}>{clockWords.line(s.clockSkew)} {clockWords.fix}</Callout>}
-        {note && <Callout compact tone="info">{note}</Callout>}
-        {s.inSet && s.direct?.available && <DirectRow enabled={s.direct.enabled} busy={directBusy} onToggle={() => void toggleDirect()} />}
-        {failure && <FailureNotice failure={failure} onReport={() => setReport(true)} />}
-        <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} now={now} onRemove={(d) => void startRemove(d.id)} {...(s.needsRepair ? { onRepair: openJoin } : {})} {...(cog ? { cog } : {})} />
-      </div>
-    );
+    screen = listScreen({
+      s, now, busy, note, failure, cog, directBusy, onReport: report_, bridge: b, run,
+      onToggleDirect: () => void toggleDirect(), onRemove: (id) => void startRemove(id), onAdd: () => void openAdd(), onJoin: openJoin,
+    });
   }
+  const { title, size, destructive, onBack, footer } = screen;
+  let body = screen.body;
 
   // WHY a trailing notice for every engine-driven screen: a refused yes or no (a question that changed, a device that left the list) must be SAID where the person pressed it;
   // the list, typing and remove screens already draw their own copy of `failure`.
   // WHY: a refused rename or role move is said on its own window, where the person pressed it.
   if (s && failure && (view === 'rename' || view === 'super-confirm')) body = <div className="space-y-3">{body}<FailureNotice failure={failure} onReport={() => setReport(true)} /></div>;
-  const engineDriven = !!joining || (!!hosting && ['asking', 'waiting-agree', 'added', 'declined'].includes(hosting.stage));
+  const engineDriven = !!joining || (!!hosting && ENGINE_STAGES.includes(hosting.stage));
   if (s && failure && engineDriven && joining?.stage !== 'failed') body = <div className="space-y-3">{body}<FailureNotice failure={failure} onReport={() => setReport(true)} /></div>;
   return (
     <>

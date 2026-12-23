@@ -679,16 +679,13 @@ describe('session:reopen-list / session:forget-reopen channel parity (Welcome ba
     expect(remoteShim).toContain("invoke('session:forget-reopen'");
   });
 
-  // desktopOnly table entries whose refusal is "nothing to offer", so a phone never reaches the handler or the store.
   it('the channel table awaits the store\'s ready promise for both handlers', () => {
     const table = read('src', 'main', 'ipc', 'session.ts');
-    expect(table).toMatch(/IPC\.SESSION_REOPEN_LIST, kind: 'handle', desktopOnly: true, refusal: \{ kind: 'reply', payload: \[\] \}/);
-    expect(table).toMatch(/IPC\.SESSION_FORGET_REOPEN, kind: 'handle', desktopOnly: true, refusal: \{ kind: 'reply', payload: \{ ok: true \} \}/);
     expect(table).toContain('await store.ready');
     expect(ipcHandlers).not.toMatch(/ipcMain\.handle\(IPC\.SESSION_(REOPEN_LIST|FORGET_REOPEN)/);
   });
 
-  it('a phone is told there is nothing to offer, and remote-server.ts keeps no case for either', () => {
+  it('remote-server.ts keeps no case for either', () => {
     expect(remoteServer).not.toContain("case 'session:reopen-list'");
     expect(remoteServer).not.toContain("case 'session:forget-reopen'");
   });

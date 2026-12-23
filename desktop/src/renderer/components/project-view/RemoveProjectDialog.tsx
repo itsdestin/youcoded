@@ -8,6 +8,7 @@
 // (.youcoded/artifacts.json).
 import { useState } from 'react';
 import { Button, ConsentRow, Dialog, FieldError, OneJobCard, OneJobText } from '../ui';
+import { featureWorks } from '../../feature-gate';
 import { GithubBackupNote } from '../GithubBackupNote';
 
 type RemoveKind = 'folder' | 'synced' | 'missing';
@@ -79,10 +80,10 @@ export function RemoveProjectDialog({ name, kind, githubUrl, error, onConfirm, o
           </OneJobText>
           {kind === 'synced' && <GithubBackupNote url={githubUrl ?? null} />}
           {/* A tick before an action is the whole-line box. */}
-          <ConsentRow checked={alsoDeleteHistory} onChange={setAlsoDeleteHistory}>
+          {featureWorks('forget-project-files') && <ConsentRow checked={alsoDeleteHistory} onChange={setAlsoDeleteHistory}>
             Also delete YouCoded's file history for this project
             <span className="block text-3xs text-fg-muted">Which files the assistant made or changed here. Your files stay.</span>
-          </ConsentRow>
+          </ConsentRow>}
           {error && <FieldError>{error}</FieldError>}
         </OneJobCard>
       )}

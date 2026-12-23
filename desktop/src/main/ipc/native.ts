@@ -12,6 +12,7 @@ import { createHash } from 'crypto';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { controlled, forwarded, ifWatched, movingWords, watchFailureText } from './watched';
 import { promptBlocks } from '../agy/attachments';
+import { activeMeshUi } from '../mesh/active';
 import { noteMilestone } from '../analytics-service';
 import { deliverableImageMediaType } from '../harness/image-support';
 import type { ModelAttachment } from '../harness/busy-message-boundary';
@@ -124,7 +125,9 @@ async function sendToAgy(runtime: NonNullable<MainChannelCtx['runtime']>, sessio
     await previous;
     const prepared = await promptBlocks(files, runtime.imagePreparer);
     // Wrapped, not awaited: the caller waits for agy's answer, the chain does not.
-    return prepared.ok ? { answer: runtime.agy.send(sessionId, text, prepared.blocks) } : prepared;
+    if (!prepared.ok) return prepared;
+    if (files.length) activeMeshUi()?.keepAttachments('antigravity', sessionId, files);   // for the person's other devices (side-files)
+    return { answer: runtime.agy.send(sessionId, text, prepared.blocks, files) };
   };
   // A plain message with nothing ahead goes out at once.
   const handed = files.length || previous ? await chainSend(sessionId, handOver()) : { answer: runtime.agy.send(sessionId, text, []) };

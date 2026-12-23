@@ -1,3 +1,4 @@
+import { loadableThemeAddress } from './theme-file-address';
 import { contrastOfLuminance, mixRgb, parseHex, rgbLuminance, toHex } from './colour-math';
 import type { ThemeTokens, ThemeShape, ThemeFont, ThemeBackground, ThemeLayout, ThemeEffects, ThemeOverlay, ThemeDefinition, ChromeStyle } from './theme-types';
 // Dev-only `?chrome=` override; a no-op in production (workbench-mode.ts).
@@ -570,7 +571,7 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
     }
     // Sanitized at the point of use: hand-installed and synced themes skip the registry's
     // check. A clean stylesheet comes back byte-identical.
-    customEl.textContent = sanitizeCSS(theme.custom_css);
+    customEl.textContent = loadableThemeAddress(sanitizeCSS(theme.custom_css)); // after: the sanitizer refuses every http address
   } else if (customEl) {
     customEl.textContent = '';
   }

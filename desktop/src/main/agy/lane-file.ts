@@ -43,11 +43,6 @@ export function laneSettings(lines: readonly unknown[]): AgySettings {
   return out;
 }
 
-/** True once a later line says agy's conversation changed (a Clear, a fresh start): an older line 1's id is then finished with. */
-export function line1IdRetired(lines: readonly unknown[]): boolean {
-  return changeLines(lines).some((l) => l.newId === true);
-}
-
 /** The ids of messages the file says to leave out (agy refused them). */
 function ignoredUuids(lines: readonly unknown[]): Set<string> {
   const out = new Set<string>();

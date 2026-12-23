@@ -3,7 +3,7 @@
 import React from "react";
 import { Scrim, OverlayPanel } from "../overlays/Overlay";
 import { Button, CloseButton, FieldError } from "../ui";
-import { useAccount } from "../../state/account-context";
+import { signInFailureText, useAccount } from "../../state/account-context";
 import { useEscClose } from "../../hooks/use-esc-close";
 import { GitHubMark } from "./MarketplaceAuthChip";
 
@@ -62,7 +62,7 @@ export default function SignInPromptModal({ open, onClose, title, message }: Pro
             </p>
           )}
           {signInError && !signInPending && (
-            <FieldError as="p" className="text-center">Sign-in failed: {signInError}. Try again.</FieldError>
+            <FieldError as="p" className="text-center">{signInFailureText(signInError)}</FieldError>
           )}
         </div>
       </OverlayPanel>

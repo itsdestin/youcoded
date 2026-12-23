@@ -3,12 +3,16 @@
 //   Use existing → keep        → folders.add(path)
 //   Use existing → move+sync   → ImportProjectModal (consent + move)
 // New or existing is asked first; the sync decision is its own step with its consequence.
+import { useMeshPaired } from '../mesh/use-mesh-paired';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import ImportProjectModal from '../ImportProjectModal';
 // "this computer" reads wrong on a phone, hence deviceNoun.
-import { deviceNoun, getCapabilities } from '../../platform';
+import { deviceNoun, getCapabilities, isRemoteMode } from '../../platform';
 import { plainMessage } from '../../utils/ipc-error';
 import { Button, Callout, CARD_LEVEL_1, Dialog, FieldError, InputGroup } from '../ui';
+
+/** Over remote access the folder is on the computer being watched, not the device in hand. */
+const thisDevice = () => (isRemoteMode() ? 'your computer' : `this ${deviceNoun()}`);
 
 interface Props {
   onClose: () => void;
@@ -92,7 +96,8 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
   }, [step, onAdded]);
 
   // The shared notice box.
-  const syncOffNote = syncEnabled === false && (
+  const paired = useMeshPaired(); // paired devices sync without the GitHub switch: the line would be false
+  const syncOffNote = syncEnabled === false && paired === false && (
     <Callout tone="info">
       Sync is currently turned off. This project will start syncing once you turn on Sync in Settings.
     </Callout>
@@ -156,11 +161,10 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
               </InputGroup>
             </div>
 
-            {/* Only the computer's own window has a folder picker (a phone's silently gives nothing),
-                so hide the choice elsewhere. */}
-            {getCapabilities().openInOs && (
+            {/* A phone's own backend has no folder picker, so the choice is hidden there. */}
+            {getCapabilities().pickHostFiles && (
               <button onClick={() => void pickExisting()} disabled={busy} className={CHOICE}>
-                <div className="text-sm-tight font-semibold text-fg">Use a folder already on this {deviceNoun()}</div>
+                <div className="text-sm-tight font-semibold text-fg">Use a folder already on {thisDevice()}</div>
                 <div className="mt-0.5 text-xs text-fg-dim">Pick any folder — you'll choose whether it syncs next.</div>
               </button>
             )}
@@ -169,7 +173,7 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
           <>
             <button onClick={() => void keepInPlace()} disabled={busy} className={CHOICE}>
               <div className="text-sm-tight font-semibold text-fg">Keep it where it is</div>
-              <div className="mt-0.5 text-xs text-fg-dim">Only on this {deviceNoun()}. The folder doesn't move and nothing changes.</div>
+              <div className="mt-0.5 text-xs text-fg-dim">Only on {thisDevice()}. The folder doesn't move and nothing changes.</div>
             </button>
 
             <button

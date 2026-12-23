@@ -49,6 +49,35 @@ const send = (d: Dev, text: string) => d.link.sendDurable({ group: 'g', kind: 'n
 const settle = async (): Promise<void> => { await new Promise((r) => setTimeout(r, 30)); };
 
 describe('link: delivery', () => {
+  it('no lane can be starved: with every lane backed up, each gets a turn within four messages, and a late live one goes almost at once', async () => {
+    const { devs } = await world(['A', 'B']);
+    const hold = devs.A.carrier.hold.bind(devs.A.carrier);
+    let open!: () => void; const gate = new Promise<void>((r) => { open = r; });
+    devs.A.carrier.hold = async (...a: Parameters<typeof hold>) => { await gate; return hold(...a); };
+    const put = (lane: 'live' | 'names' | 'history', i: number) => devs.A.link.sendDurable({ group: 'g', kind: 'note', body: noteBody(`${lane} ${i}`), lane });
+    const all = [put('history', 0)];
+    for (let i = 1; i < 15; i++) all.push(put('history', i));
+    for (let i = 0; i < 15; i++) all.push(put('names', i));
+    for (let i = 0; i < 15; i++) all.push(put('live', i));
+    open();
+    await Promise.all(all); await settle();
+    const lanes = devs.B.got.map((t) => t.split(' ')[0]);
+    expect(lanes.length).toBe(45);
+    // while all three have something left, every four in a row carry all three
+    const last = Math.min(...['live', 'names', 'history'].map((l) => lanes.lastIndexOf(l)));
+    for (let i = 1; i + 4 <= last; i++) expect(new Set(lanes.slice(i, i + 4)).size, `from ${i}: ${lanes.slice(i, i + 4).join()}`).toBe(3);
+    expect(lanes.indexOf('live')).toBeLessThanOrEqual(2);
+  });
+  it('a newer announcement takes the place of an unsent one, so they do not pile up', async () => {
+    const { devs } = await world(['A', 'B']);
+    const first = send(devs.A, 'one'); // on its way already: kept
+    const say = (t: string) => devs.A.link.sendDurable({ group: 'g', kind: 'note', body: noteBody(t), replaces: 'news' });
+    const old = [say('a'), say('b')]; const last = say('c');
+    expect(devs.A.link.outboxSize()).toBeLessThanOrEqual(2);
+    await Promise.all([first, ...old, last]);
+    await settle();
+    expect(devs.B.got).toEqual(['one', 'c']);
+  });
   it('a sealed frame from A is received, verified and delivered once on B and C; A does not see its own', async () => {
     const { devs, hub } = await world(['A', 'B', 'C']);
     await send(devs.A, 'hello everyone');

@@ -3,7 +3,8 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useScreenOpen } from '../../shoot-mode';
 import { Button, CARD_LEVEL_1, Dialog, ErrorState } from '../ui';
-import { problemLine, problemWords as W } from './mesh-words';
+import { SameProjectCard } from './SameProjectCard';
+import { copyWords, problemLine, problemWords as W, sameProjectWords as SW } from './mesh-words';
 import { pathKey, refreshSyncProblems, useSyncProblems } from '../../state/sync-problems';
 import type { MeshSyncProblemProject } from '../../../shared/mesh-devices-types';
 
@@ -21,6 +22,8 @@ function distinctLines(p: MeshSyncProblemProject, deviceNames: ReadonlyMap<strin
   return out;
 }
 
+const DIVERGED = 'diverged';
+
 const Card = ({ p, canResetup, deviceNames, onSetUp }: { p: MeshSyncProblemProject; canResetup: boolean; deviceNames: ReadonlyMap<string, string>; onSetUp: (p: MeshSyncProblemProject) => void }) => {
   const lines = distinctLines(p, deviceNames);
   const stopped = lines.some((l) => l.stopped);
@@ -30,6 +33,8 @@ const Card = ({ p, canResetup, deviceNames, onSetUp }: { p: MeshSyncProblemProje
       {lines.map((l) => <div key={l.key} className="text-xs text-fg-2 leading-relaxed">{l.line}</div>)}
       {/* WHY only when the engine can do it (Q-5): a button for something that cannot happen would be a lie */}
       {stopped && canResetup && <Button size="sm" variant="secondary" onClick={() => onSetUp(p)}>{W.setUp}</Button>}
+      {/* the way out of "These copies have diverged": nothing is combined until the person answers */}
+      {p.items.some((i) => i.reason === DIVERGED) && canResetup && <Button size="sm" variant="secondary" onClick={() => onSetUp(p)}>{SW.title}</Button>}
     </div>
   );
 };
@@ -38,9 +43,10 @@ const Card = ({ p, canResetup, deviceNames, onSetUp }: { p: MeshSyncProblemProje
 export function SyncProblemsDialog({ open, onClose, only, startConfirm }: { open: boolean; onClose: () => void; only?: string; /** photo-only build: open straight on the set-up-again question */ startConfirm?: boolean }) {
   const { projects, canResetup, deviceNames } = useSyncProblems();
   const [shown, setShown] = useState(PROBLEM_CHUNK);
-  const [confirm, setConfirm] = useState<MeshSyncProblemProject | null>(() => (startConfirm ? projects.find((p) => p.items.some((i) => i.reason === STOPPED)) ?? null : null));
+  const [confirm, setConfirm] = useState<MeshSyncProblemProject | null>(() => (startConfirm ? projects.find((p) => p.items.some((i) => i.reason === STOPPED || i.reason === DIVERGED)) ?? null : null));
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const apart = confirm?.items.find((i) => i.reason === DIVERGED);
   const rows = useMemo(() => (only !== undefined ? projects.filter((p) => pathKey(p.folder) === only) : projects), [projects, only]);
   const go = useCallback(async () => {
     if (!confirm) return;
@@ -60,7 +66,14 @@ export function SyncProblemsDialog({ open, onClose, only, startConfirm }: { open
       </div>
     </Dialog>
       {/* WHY a second Dialog over the list and not a swap (shoot check, Escape closes only the top layer): the list stays open underneath, Escape or Cancel closes just the question */}
-      {confirm && (
+      {confirm && apart && (
+        <Dialog open onClose={() => setConfirm(null)} busy={busy} layer={3} size="panel" title={SW.title} screen="chat/resume/sync-problems-confirm">
+          {/* "No" changes nothing: both copies stay as they are, and the problem stays listed */}
+          <SameProjectCard name={confirm.name} device={(apart.device && deviceNames.get(apart.device)) || copyWords.anotherDevice} copying={false} busy={busy} onYes={() => void go()} onNo={() => setConfirm(null)}
+            error={failed ? { message: W.setUpFailed, onRetry: () => void go() } : undefined} />
+        </Dialog>
+      )}
+      {confirm && !apart && (
         <Dialog open onClose={() => setConfirm(null)} busy={busy} layer={3} size="panel" title={W.confirmTitle} screen="chat/resume/sync-problems-confirm"
           footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setConfirm(null)} disabled={busy}>Cancel</Button><Button onClick={() => void go()} disabled={busy}>{W.setUp}</Button></div>}>
           <div className="text-xs text-fg-2 leading-relaxed">{W.confirmBody(confirm.name)}</div>

@@ -14,11 +14,11 @@ async function fixture(opts: { inputBlock?: (id: string) => QueueInputBlock | nu
  const root = await mkdtemp(join(tmpdir(), 'queue-runtime-')); roots.push(root);
  const bridge = Object.assign(new EventEmitter(), { attachQueueTransport: vi.fn(), setQueueInitializer: vi.fn(), isReady: ():boolean => true, executeQueueClear: vi.fn(async () => ({ status: 'accepted', requestId: 'clear', claudeSessionId: 'new-conversation' })) });
  const manager = { getSession: () => ({ id: 's', cwd: root, provider: 'claude' }), sendInput: vi.fn((_id: string, _text: string) => true), queueWorkerCommand: vi.fn(async (_id: string, command: {type:string}) => ({ status: command.type==='queue-acquire'?'owned':['queue-release','queue-abandon'].includes(command.type)?'released':'revoked' })) };
- const publish = vi.fn(); const noteSend = vi.fn(); let safe = false;
- const runtime = new ClaudeQueueRuntime({ userDataRoot: () => root, bridge: bridge as any, manager: manager as any, inputSafe: () => safe, ...(opts.inputBlock ? { inputBlock: opts.inputBlock } : {}), working: opts.working ?? (() => false), boxDraft: opts.boxDraft ?? (() => ''), ...(opts.settleStopMs ? { settleStopMs: opts.settleStopMs } : {}), ...(opts.stoppedBeforeReply ? { stoppedBeforeReply: opts.stoppedBeforeReply } : {}), ...(opts.clearConfirmMs ? { clearConfirmMs: opts.clearConfirmMs } : {}), publish, noteSend });
+ const publish = vi.fn(); const noteSend = vi.fn(); const keepAttachments = vi.fn(); let safe = false;
+ const runtime = new ClaudeQueueRuntime({ keepAttachments, userDataRoot: () => root, bridge: bridge as any, manager: manager as any, inputSafe: () => safe, ...(opts.inputBlock ? { inputBlock: opts.inputBlock } : {}), working: opts.working ?? (() => false), boxDraft: opts.boxDraft ?? (() => ''), ...(opts.settleStopMs ? { settleStopMs: opts.settleStopMs } : {}), ...(opts.stoppedBeforeReply ? { stoppedBeforeReply: opts.stoppedBeforeReply } : {}), ...(opts.clearConfirmMs ? { clearConfirmMs: opts.clearConfirmMs } : {}), publish, noteSend });
  bridge.emit('native-ready', 's', 'inc'); bridge.emit('state', 's', { claudeSessionId: 'conversation', turnId: null });
  await vi.waitFor(async () => expect((await runtime.action('s', { kind: 'identity' })).status).toBe('identity'));
- return { root, bridge, manager, runtime, publish, noteSend, safe: () => { safe = true; }, setSafe: (v: boolean) => { safe = v; } };
+ return { root, bridge, manager, runtime, publish, noteSend, keepAttachments, safe: () => { safe = true; }, setSafe: (v: boolean) => { safe = v; } };
 }
 describe('instance-owned Claude queue runtime', () => {
  it('a message the strip does not list is still reported as not yet in the chat (a chat that moves away keeps it)', async () => {
@@ -28,6 +28,12 @@ describe('instance-owned Claude queue runtime', () => {
   expect(await f.runtime.unconfirmed('s')).toMatchObject([{id:'hidden',text:'hi'}]);
   expect(await f.runtime.delivered((await f.runtime.unconfirmed('s'))!)).toEqual([]);
   expect(await f.runtime.unconfirmed('other')).toBeNull();
+   await f.runtime.close();
+ });
+ it('hands an accepted message\'s files on, as the paths the chat will name, to be copied for the other devices', async () => {
+  const f=await fixture(); const identity=await f.runtime.action('s',{kind:'identity'}); if(identity.status!=='identity')throw Error('identity');
+  await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'p',originalText:'see',displayContent:'see',attachments:['/project/plan.pdf']}});
+  expect(f.keepAttachments).toHaveBeenCalledWith('s',['/project/plan.pdf']);
   await f.runtime.close();
  });
  it('shows a stalled idle send in the strip after a short while, and says when the terminal box is busy', async () => {

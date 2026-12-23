@@ -222,12 +222,13 @@ describe('inbound files are checked before anything is written (G-1 to G-14)', (
     expect(v.events.some((e) => e.type === 'refused' && e.issues.some((i) => i.code === 'too-big'))).toBe(true);
     expect(w.files('V')).toEqual(['a.txt']);
   }, 120_000);
-  it('names that collide where the file system folds case are refused (never overwritten)', async () => {
+  it('of names that collide where the file system folds case one is written and the rest of the update arrives (never overwritten)', async () => {
     const { v, evil, w } = await victim({ foldsNames: true });
-    evil.commit([{ path: 'Readme.md', content: 'one\n' }, { path: 'README.md', content: 'two\n' }], { keepHead: true });
+    evil.commit([{ path: 'Readme.md', content: 'one\n' }, { path: 'README.md', content: 'two\n' }, { path: 'ok.txt', content: 'fine\n' }], { keepHead: true });
     await evil.send(v, evil.bundle()); await v.project.pump();
-    expect(v.events.some((e) => e.type === 'refused' && e.issues.some((i) => i.code === 'collision'))).toBe(true);
-    expect(w.files('V')).toEqual(['a.txt']);
+    expect(v.events.some((e) => e.type === 'refused')).toBe(false);
+    expect(w.files('V')).toEqual(['README.md', 'a.txt', 'ok.txt']);
+    expect(w.read('V', 'README.md')).toBe('two\n');
   }, 120_000);
   it('after a refusal a later CLEAN tip from the same device is accepted', async () => {
     const { v, evil, w } = await victim();

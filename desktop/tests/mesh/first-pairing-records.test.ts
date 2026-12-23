@@ -38,7 +38,9 @@ const labels = async (s: Awaited<ReturnType<typeof app>>): Promise<string> => (a
 describe.each([['each a set of one already (the app\'s default)', true], ['neither in a device set yet', false]])('first pairing, %s', (_n, setOfOne) => {
   it('brings tags and Pages across both ways without a restart', async () => {
     W = await new JoinWorld().init();
-    const opts = { setOfOne, files: { env: { YOUCODED_MESH_FILES: '1' } } };
+    // WHY a slower heartbeat than the world's 600 ms (the app's is 30 s): that chatter alone is over the relay message allowance, and pieces of files yield to
+    // everything else (send-budget.ts tryBulk), so on a busy computer Pages could wait past any limit.
+    const opts = { setOfOne, headsEveryMs: 5_000, files: { env: { YOUCODED_MESH_FILES: '1' } } };
     await W.boot('A', opts); await W.boot('B', opts);
     const a = await app('A', W.get('A')); const b = await app('B', W.get('B'));
     if (setOfOne) await W.pair('A', 'B'); else await W.makeSet('A', 'B');

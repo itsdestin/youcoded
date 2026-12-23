@@ -137,7 +137,7 @@ vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
 budgetCpuPerTest();
 // "Reopening…" waits take the suite default, not a shorter explicit timeout.
 
-describe('App — the Welcome back screen only ever opens once, in the leader window, never remote or Android', () => {
+describe('App — the Welcome back screen only ever opens once, in the leader window or a remote screen, never Android', () => {
   it('asks once when the strip is empty and this window is the leader', async () => {
     await mountApp();
     expect(await screen.findByText('Welcome back', {}, { timeout: APPEAR_MS })).toBeInTheDocument();
@@ -154,12 +154,10 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
     expect(screen.queryByText('Welcome back')).not.toBeInTheDocument();
   });
 
-  it('skips in remote mode', async () => {
+  it('asks a remote screen too', async () => {
     setConnectionMode('remote');
     await mountApp();
-    await screen.findByLabelText('Settings');
-    await new Promise((r) => setTimeout(r, 1000));
-    expect(screen.queryByText('Welcome back')).not.toBeInTheDocument();
+    expect(await screen.findByText('Welcome back', {}, { timeout: APPEAR_MS })).toBeInTheDocument();
   });
 
   it('skips on Android', async () => {

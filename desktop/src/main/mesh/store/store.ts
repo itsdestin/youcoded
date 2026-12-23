@@ -12,12 +12,12 @@
 // THE HISTORY INVARIANT (restructure): a version folder is append-only in history. It never shortens and never changes a line; a takeover is forkVersion (a NEW folder), a damaged version is RETIRED (asides.ts).
 // Read the header of inventory.ts first: it holds the invariants, the file kinds and the limits.
 //
-// Honest limits (inventory.ts): (1) a fault that destroys the ONLY copy of some bytes (a body chunk, a control log, an extra) destroys them; the store never serves them wrong and always
+// Honest limits (inventory.ts): (1) a fault that destroys the ONLY copy of some bytes (a body chunk, a control log) destroys them; the store never serves them wrong and always
 // reports it so a peer's copy can heal it. (2) No line's body is ever dropped on purpose (every device keeps every chat), so a missing body is damage. (3) An append past the head is refused; nothing of it is kept. (4) A whole chat folder put back is REPORTED against the high-water record kept outside it (highwater.ts);
 // a rollback of the whole store root is undetectable. (5) Two faults are not promised, except that the store repairs every second copy it finds damaged AS IT LOADS.
 //
 // Layout (names computed from validated ids, never from peer strings): <root>/FORMAT, LOCK, highwater/<vhex>.hw, versions/<vhex>/ (meta.json+copy, index.bin, checkpoint.bin, marks.bin, summary.json,
-// scrub.json, retired.json, body-<startByte>.bin, torn/, healed/, replaced-index/), forks/<vhex>/ (a fork being built), aside/<vhex>-<n>/ and -q<n>/ (retired copies), extras/, extras-bad/, control/<sha256(chat)>/.
+// scrub.json, retired.json, body-<startByte>.bin, torn/, healed/, replaced-index/), forks/<vhex>/ (a fork being built), aside/<vhex>-<n>/ and -q<n>/ (retired copies), control/<sha256(chat)>/.
 //
 // Crash rules: 1. A line exists exactly when its index record is whole and CRC-correct AND its body is on disk. An append writes BODY, fsync, INDEX, fsync, CHECKPOINT slot, fsync, and only then
 // returns; the checkpoint is the independent record of what was acknowledged. 2. Whole-file replacements are temp file + fsync + rename + directory fsync; every NEW directory has its parent fsynced.
@@ -38,7 +38,6 @@ import { readCheckpoint, readCheckpointState, appendCheckpoint, writeCheckpoint,
 import { readSideFor, writeSideFor, keepBadSideFile, formatLine, parseFormat } from './sidefile';
 import { readMarksState, readPartial, setMarks } from './marks';
 import { checkRollback, noteHw, readHw, type HwEnv } from './highwater';
-import { Extras, bytesUnder } from './extras';
 import { asLine, isDiskFull } from './storeutil';
 import { chainStep, defaultChainSeeds, hex, unhex, versionTag, type ChainSeedFn, type RuntimeKind } from './chain';
 import { CLASSIFIER_VERSION, analyseLine, initialReplyState, type ReplyEndOptions } from './classify';
@@ -61,7 +60,6 @@ const MIB = 1024 * 1024;
 const SUMMARY_SAVE_EVERY = 2048;
 /** Longest version id the store accepts (see keyOf). */
 const MAX_VERSION_ID_BYTES = 64;
-const DEFAULT_MAX_EXTRAS = 4 * 1024 * MIB;
 const LOAD_SCRUB_RECORDS = 8192;
 const STEP_SCRUB_RECORDS = 65536;
 
@@ -73,11 +71,8 @@ export class ChatStore {
   private readonly now: () => number;
   private readonly chunkBytes: number;
   private readonly maxAppendBytes: number;
-  private readonly maxExtraBytes: number;
   private readonly scrubOnOpen: number;
   private readonly replyOpts: ReplyEndOptions;
-  private readonly maxExtrasBytes: number;
-  private readonly extras: Extras;
   /** Stamp written into every index header (M5): classifier version and the one reply-end option that changes records. */
   private readonly stamp: number;
   private readonly versions = new Map<string, VState>();
@@ -95,14 +90,11 @@ export class ChatStore {
     this.onLineTime = o.onLineTime;
     this.chunkBytes = o.chunkBytes ?? DEFAULT_CHUNK;
     this.maxAppendBytes = o.maxAppendBytes ?? 512 * MIB;
-    this.maxExtraBytes = o.maxExtraBytes ?? 256 * MIB;
     this.scrubOnOpen = o.scrubOnOpenBytes ?? 4 * MIB;
     this.replyOpts = o.replyEnd ?? {};
-    this.maxExtrasBytes = o.maxExtrasBytes ?? DEFAULT_MAX_EXTRAS;
     this.stamp = ((CLASSIFIER_VERSION << 1) | ((this.replyOpts.apiErrorsEndReplies ?? true) ? 1 : 0)) >>> 0;
     this.tools = new BodyTools(this.fs, this.replyOpts);
     this.asides = new Asides(this.fs, root, { forget: (k) => { this.versions.delete(k); } });
-    this.extras = new Extras(this.fs, this.tools, root, this.maxExtraBytes, this.maxExtrasBytes);
     this.control = new ControlStore(this.fs, nodePath.join(root, 'control'), { maxParked: o.maxParkedControl });
   }
 
@@ -127,7 +119,7 @@ export class ChatStore {
         if (p.kind === 'ok' && p.n !== 1) throw new StoreError('corrupt', 'unknown store format');
         if (p.kind === 'bad') { await keepBadSideFile(fs, fmt); await writeSide0(fs, fmt, formatLine(1)); }
       }
-      for (const d of ['versions', 'aside', 'retired', 'extras', 'control']) await mkdirDurable(fs, nodePath.join(root, d));
+      for (const d of ['versions', 'aside', 'retired', 'control']) await mkdirDurable(fs, nodePath.join(root, d));
       // WHY safe now: with the lock held no other process has temp files in flight (review C2: this sweep
       // used to delete a second process's in-flight temp files).
       await sweepTemps(fs, root);
@@ -1220,15 +1212,14 @@ export class ChatStore {
     });
   }
 
-  // ---- extras (extras.ts) ------------------------------------------------------------------------------
-  hasExtra(hash: string): Promise<boolean> { return this.guard(() => this.exclusive(() => this.extras.has(hash))); }
-  /** The extra's bytes, verified against their hash; a rotted one is set aside and reported `corrupt` once (N6). */
-  readExtra(hash: string): Promise<Buffer | null> { return this.guard(() => this.exclusive(() => this.extras.read(hash))); }
-  /** Store bytes under their SHA-256. A mismatch is refused: a peer cannot file bytes under a hash they do not have. */
-  putExtra(hash: string, bytes: Uint8Array): Promise<'stored' | 'present'> {
-    return this.guard(() => { this.extras.check(hash, bytes); return this.exclusive(() => this.extras.put(hash, bytes)); });
+  /** Bytes of every file under `path` (a file, or a folder walked recursively). */
+  private async bytesUnder(path: string): Promise<number> {
+    let names: string[];
+    try { names = await this.fs.readdir(path); } catch { return await this.tools.fileSize(path).catch(() => 0); }
+    let total = 0;
+    for (const n of names) total += await this.bytesUnder(nodePath.join(path, n));
+    return total;
   }
-  private bytesUnder(path: string): Promise<number> { return bytesUnder(this.fs, this.tools, path); }
 
   /** Disk used by one version's folder (its lines, index and anything kept beside them). The replicator derives its per-writer byte budget from this at start (review 6, finding 7), so a restart cannot reset it. */
   versionBytes(version: VersionId): Promise<number> {

@@ -1,6 +1,7 @@
 // The session picker's folder dropdown. It ONLY picks: add, import, rename and
 // remove live in Project View ("Manage projects…"); no per-row hover actions.
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { useMeshPaired } from './mesh/use-mesh-paired';
+import { useMemo, useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useEscClose } from '../hooks/use-esc-close';
@@ -47,7 +48,10 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
   // The last read failed. Shown only when there is no list to show (see the panel below).
   const [loadFailed, setLoadFailed] = useState(false);
   const [open, setOpen] = useState(false);
-  const [syncStatus, setSyncStatus] = useState<SyncStatusData | null>(null);
+  const [hostSyncStatus, setSyncStatus] = useState<SyncStatusData | null>(null);
+  // paired devices: no "Sync is turned off" marks (sync-dot-state.ts). null = not answered yet, treated as paired so the false line never flashes
+  const paired = useMeshPaired();
+  const syncStatus = useMemo(() => (hostSyncStatus ? { ...hostSyncStatus, meshPaired: paired !== false } : null), [hostSyncStatus, paired]);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   // The panel is portaled, so the outside-click check needs its own ref.

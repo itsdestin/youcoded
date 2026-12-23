@@ -2,6 +2,7 @@
 // browse-rows.ts); this hands the SAME shape to the same screens, with made-up devices and sizes, one state per `?mesh=chats...` switch:
 //   chats        the list: a chat on this computer, on a device that is on, still arriving, on a device that is off, only on a device that is off, and a long-named one
 //   chats-flow   the same, with the engine's side played for the saved click paths (the arriving chat finishes two asks after its starting numbers were shown; Continue here makes a chat this device's)
+//   chats-versions   the same list, one chat with three other versions
 //   chats-solo   no second device: rows exactly as today (no facts at all)
 // Nothing here is loaded by the real app.
 import type { PastSession } from '../../../shared/types';
@@ -27,6 +28,12 @@ const row = (id: string, name: string, project: string, agoMs: number, f: Partia
   mesh: fact(id, { title: name, cwd: `/home/destin/${project}`, lastUsedMs: FIXTURE_BASE - agoMs, transcriptHere: true, ...f }),
 });
 
+const VERSIONS = [
+  { version: 'bb', deviceName: 'Desktop', updatedMs: FIXTURE_BASE - 48 * H },
+  { version: 'cc', deviceName: 'Phone', updatedMs: FIXTURE_BASE - 96 * H },
+  { version: 'dd', deviceName: 'Living room Mac mini', updatedMs: FIXTURE_BASE - 200 * H },
+];
+
 /** The facts of the practice chats, as `mesh.chats()` answers them. `asks` counts how many times the arriving chat has been asked about (the flow variant moves it on). */
 let asks = 0;
 export function meshChatsPast(variant: string): PastSession[] {
@@ -37,7 +44,8 @@ export function meshChatsPast(variant: string): PastSession[] {
   const left = variant === 'chats-flow' ? Math.min(30_100_000, 12_400_000 + asks * 9_000_000) : 12_400_000;
   return [
     row('wb-mc-0', 'fix chat scroll stick', 'youcoded', 20 * 60_000, { isThisDevice: true, deviceName: 'Laptop', device: 'self' }, { tags: ['tag_bug'], lastUsedModel: claude('claude-opus-5') }),
-    row('wb-mc-1', 'theme contrast pass', 'wecoded-themes', 1 * H, {}),
+    // also continued differently on another device (the second-version button); `chats-versions` gives it three
+    row('wb-mc-1', 'theme contrast pass', 'wecoded-themes', 1 * H, { secondVersions: VERSIONS.slice(0, variant === 'chats-versions' ? 3 : 1) }),
     row('wb-mc-2', 'sync health primary system', 'notes', 2 * H, { contents: left >= 30_100_000 ? 'here' : 'arriving', bytesHere: left, bytesTotal: 30_100_000 }, { size: 30_100_000 }),
     row('wb-mc-3', 'ask-about-this reference UX', 'themes', 4 * H, { device: 'phone', deviceName: 'Phone', deviceOnline: false }, { tags: ['tag_idea', 'tag_work'] }),
     row('wb-mc-4', 'weekly budget review', 'finances', 6 * H, { device: 'phone', deviceName: 'Phone', deviceOnline: false, contents: 'away', heldOn: 'Phone', transcriptHere: false }, { size: 9 * MBS }),

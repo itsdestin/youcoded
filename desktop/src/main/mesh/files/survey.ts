@@ -8,7 +8,10 @@ import fs from 'fs';
 import path from 'path';
 import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES } from '../../sync-spaces/guards';
 import { CarrierGit } from './git-run';
-import { neverSyncRule, scanTree, type Issue, type TreeEntry } from './inbound';
+import { LOOK_MAX_ENTRIES, LOOK_MAX_MS } from './fetch-place';
+import { keynotesOnDisk } from './keynote';
+import { MAYBE_GENERATED, generatedAmong } from './generated';
+import { cannotTravel, neverSyncRule, scanTree, type Issue, type TreeEntry } from './inbound';
 import type { Stay } from './fetch-wire';
 
 export interface Survey {
@@ -24,19 +27,20 @@ export interface Survey {
 
 export async function surveyFolder(root: string, o: { workDir: string; signal?: AbortSignal; maxVisited?: number; budgetMs?: number; keep?: number; now?: () => number }): Promise<Survey> {
   const now = o.now ?? Date.now; const start = now();
-  const maxVisited = o.maxVisited ?? 200_000; const budget = o.budgetMs ?? 15_000; const keep = o.keep ?? 100;
+  const maxVisited = o.maxVisited ?? LOOK_MAX_ENTRIES; const budget = o.budgetMs ?? LOOK_MAX_MS; const keep = o.keep ?? 100;
   await fs.promises.mkdir(o.workDir, { recursive: true, mode: 0o700 });
   const gd = await fs.promises.mkdtemp(path.join(o.workDir, 'survey-'));
   try {
     const git = new CarrierGit({ gitDir: gd, cwd: o.workDir, timeoutMs: budget });
     await git.run(['init', '--bare', '-q']);
     await fs.promises.mkdir(path.join(gd, 'info'), { recursive: true });
-    await fs.promises.writeFile(path.join(gd, 'info', 'exclude'), DEFAULT_IGNORES.join('\n') + '\n');
+    await fs.promises.writeFile(path.join(gd, 'info', 'exclude'), [...DEFAULT_IGNORES, '!*.key', ...MAYBE_GENERATED.map((d) => `!${d}/`)].join('\n') + '\n');   // (which "*.key" is a secret is decided below, keynote.ts)
     const listed = await git.bytes(['ls-files', '--others', '--exclude-standard', '-z'], { workTree: root, signal: o.signal, ok: true, timeoutMs: budget });
     if (o.signal?.aborted) throw new Error('stopped');
     // a failed or cut-short listing is "too large to look at", never "nothing there"
     if (listed.code !== 0) return { files: 0, bytes: 0, stays: [], staysTotal: 0, cut: true, issues: [] };
     const names = listed.out.toString('utf8').split('\0').filter(Boolean);
+    const generated = await generatedAmong(root, names, async () => false);
     if (names.length > maxVisited) return { files: 0, bytes: 0, stays: [], staysTotal: 0, cut: true, issues: [] };
     const entries: TreeEntry[] = []; const stays: Stay[] = []; let staysTotal = 0; let files = 0; let bytes = 0;
     for (const rel of names) {
@@ -45,9 +49,9 @@ export async function surveyFolder(root: string, o: { workDir: string; signal?: 
       const st = await fs.promises.lstat(path.join(root, rel)).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; });
       if (!st) continue;   // it vanished while looking
       // a link, or a folder that is a repository of its own, is left out of what travels (the snapshot's rule): neither counts nor stops the copy
-      if (!st.isFile()) continue;
+      if (!st.isFile() || cannotTravel(rel) || generated.some((d) => rel.startsWith(`${d}/`))) continue;   // the snapshot leaves these out too
       // secrets never leave the folder; files over the cap stay behind too (staging unstages them): neither is part of the tree that is checked
-      if (neverSyncRule(rel)) { staysTotal++; if (stays.length < keep) stays.push({ path: rel, why: 'never-sync' }); continue; }
+      if (neverSyncRule(rel, await keynotesOnDisk(root, [rel]))) { staysTotal++; if (stays.length < keep) stays.push({ path: rel, why: 'never-sync' }); continue; }
       if (st.size > MAX_SYNC_FILE_BYTES) { staysTotal++; if (stays.length < keep) stays.push({ path: rel, why: 'over-cap' }); continue; }
       entries.push({ mode: (st.mode & 0o111) !== 0 ? '100755' : '100644', type: 'blob', oid: '', size: st.size, path: rel });
       files++; bytes += st.size;

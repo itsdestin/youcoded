@@ -1,7 +1,7 @@
 // The send budget of one relay connection: bulk pieces stop strictly below the line chat work waits for, so chat always has room however long a copy runs.
 import { describe, expect, it } from 'vitest';
 import { SendBudget } from '../../src/main/mesh/send-budget';
-import { RELAY_ACK_MAX, RELAY_BULK_MAX, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS } from '../../src/main/mesh/relay-limits';
+import { RELAY_ACK_MAX, RELAY_BULK_FLOOR, RELAY_BULK_MAX, RELAY_HOLD_FLOOR, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS } from '../../src/main/mesh/relay-limits';
 
 describe('the bulk cap', () => {
   it('is exactly 120 messages per window, below the chat line (150) and well below the relay\'s 300', () => {
@@ -56,5 +56,31 @@ describe('everything one connection sends, together', () => {
     }
     expect(peak).toBeLessThan(RELAY_MAX_MESSAGES);
     expect(peak).toBeLessThanOrEqual(RELAY_BULK_MAX + 30 + RELAY_ACK_MAX + 30);   // the arithmetic in relay-limits.ts: gated 150, answers 60, the rest well under 90
+  });
+
+  it('still sends a few file pieces per window while other messages never let up', () => {
+    let t = 0; const b = new SendBudget(() => t);
+    let pieces = 0; let peak = 0;
+    for (let i = 0; i < 6000; i++) { // one minute with 20 messages a second that are sent no matter what
+      t += 10; if (i % 5 === 0) { b.spend(); b.noteWrite(); }
+      if (b.tryBulk()) { b.noteWrite(); if (t > 20_000) pieces++; }
+      if (t > 20_000) peak = Math.max(peak, b.used().messages);
+    }
+    expect(pieces).toBeGreaterThanOrEqual(3 * RELAY_BULK_FLOOR);
+    expect(b.bulkRetryInMs()).toBeLessThanOrEqual(RELAY_RATE_WINDOW_MS);
+    expect(peak).toBeLessThanOrEqual(200 + RELAY_BULK_FLOOR);
+  });
+
+  it('still sends a few stored messages per window while live ones fill it', () => {
+    let t = 0; const b = new SendBudget(() => t);
+    let holds = 0;
+    for (let i = 0; i < 6000; i++) { // one minute with 20 live messages a second
+      t += 10; if (i % 5 === 0) { b.spend(); b.noteWrite(); }
+      if (b.tryHold()) { b.noteWrite(); if (t > 20_000) holds++; }
+    }
+    expect(holds).toBeGreaterThanOrEqual(3 * RELAY_HOLD_FLOOR);
+    expect(holds).toBeLessThanOrEqual(5 * RELAY_HOLD_FLOOR);
+    for (let i = 0; i < 20; i++) b.tryHold();
+    expect(b.retryInMs(true)).toBeLessThanOrEqual(RELAY_RATE_WINDOW_MS + 1);
   });
 });

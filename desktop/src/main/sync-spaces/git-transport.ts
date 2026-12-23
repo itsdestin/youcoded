@@ -160,6 +160,9 @@ export async function isUnreadable(full: string): Promise<boolean> {
   } catch (e: any) { return e?.code !== 'ENOENT' && e?.code !== 'ENOTDIR' && (CANNOT_HERE.has(e?.code) || e?.code === 'EIO'); }
 }
 
+/** What the Mesh keeps out of a save beside the ignore list. `generated`: of the not-yet-synced files, the folders a program made. */
+interface LeaveOut { repositories: () => string[]; unsafe?: (rel: string) => boolean; generated?: (untracked: string[], anythingSynced: (dir: string) => Promise<boolean>) => Promise<string[]> }
+
 export class GitTransport implements SyncTransport {
   private deviceName: string;
   private maxFileBytes: number;
@@ -176,16 +179,24 @@ export class GitTransport implements SyncTransport {
   private readonly gitDirName: string;
   /** The Mesh's history never leaves the device through git: a push (or a remote at all) is impossible whatever the repository's settings say. */
   private readonly neverPush: boolean;
-  private readonly isSecret: (rel: string) => boolean;
+  private readonly secretsAmong: (rels: string[]) => string[] | Promise<string[]>;
   /** Files that are still being written (the mesh project files carrier fills this in): they are left out of THIS commit and picked up by a later one. Default: none. */
   private readonly holdBack?: () => string[] | Promise<string[]>;
   /** Mesh project files only: a TRACKED file that grows past the size limit is recorded as leaving sync (a deletion in the history, the file stays on this device) instead of silently keeping its last smaller version in the history, which the other devices would present as current for ever. The GitHub path leaves this off. */
   private readonly oversizeLeavesSync: boolean;
+  /** Mesh project files only: about the most new file bytes one commit holds (see commitInSteps). Unset on the GitHub path: one commit, as before. */
+  private readonly commitBytes?: number;
+  /** Mesh only: more `-c` settings for every call (an old git's way of flushing to disk, mesh/files/git-run.ts). */
+  private readonly moreConfig: () => string[];
+  /** Mesh project files only. Given the files this save would record as deleted, those that must KEEP their entry (files/here.ts). */
+  private readonly keepEntries?: (deleted: string[]) => Promise<string[]>;
+  /** Mesh project files only: told the files a save is about to commit, BEFORE it commits any of them. */
+  private readonly seen?: (rels: string[]) => Promise<void>;
   /** More lines for the private ignore list, beside DEFAULT_IGNORES (the Mesh leaves the app's own folders out of the Personal share). */
   private readonly extraIgnores: string[];
   /** Mesh project files only: links and nested repositories are kept out of the history, so they never stop everything else (the other devices refuse an update that holds one). `repositories`: the folders already
    *  left out, which stay out while they are still repositories even once files arriving from another device put entries under them. The GitHub path leaves this off. */
-  private readonly leaveOut?: { repositories: () => string[] };
+  private readonly leaveOut?: LeaveOut;
   /** The two-way GitHub sync only: a folder the Mesh had taken over gets its older history back before this touches it. */
   private readonly takeBack: boolean;
   /** What the last push left out (only with `leaveOut`). */
@@ -194,15 +205,19 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[] }; takeBackFromMesh?: boolean }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; secretsAmong?: (rels: string[]) => string[] | Promise<string[]>; holdBack?: () => string[] | Promise<string[]>; keepEntries?: (deleted: string[]) => Promise<string[]>; seen?: (rels: string[]) => Promise<void>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: LeaveOut; takeBackFromMesh?: boolean; commitBytes?: number; moreConfig?: () => string[] }) {
     this.leaveOut = opts.leaveOut;
     this.takeBack = opts.takeBackFromMesh === true;
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
-    this.isSecret = opts.isSecret ?? isNeverSyncPath;
+    this.secretsAmong = opts.secretsAmong ?? ((rels) => rels.filter(isNeverSyncPath));
     // TEST-ONLY escape hatch: lets a test plant hooks / fault-injection config in the sync repo.
     // Production never sets it; it switches off BOTH the trust check and the safe overrides.
     this.holdBack = opts.holdBack;
+    this.keepEntries = opts.keepEntries;
+    this.seen = opts.seen;
     this.oversizeLeavesSync = opts.oversizeLeavesSync === true;
+    this.commitBytes = opts.commitBytes;
+    this.moreConfig = opts.moreConfig ?? (() => []);
     this.extraIgnores = opts.extraIgnores ?? [];
     this.gitDirName = opts.gitDirName ?? 'sync.git';
     this.neverPush = opts.neverPush === true;
@@ -283,14 +298,14 @@ export class GitTransport implements SyncTransport {
     if (r.tokenUsed && r.code !== 0 && classifyGitAuthFailure(r.stderr, true)) { try { this.onAuthRejected?.(); } catch { /* benign: dropping a remembered token must never fail a sync */ } }
   }
 
-  private async git(space: SyncSpace, args: string[]): Promise<ExecResult> {
+  private async git(space: SyncSpace, args: string[], extraEnv: Record<string, string> = {}): Promise<ExecResult> {
     // GIT_LITERAL_PATHSPECS: every path we pass is a real file name. Without it ":x" or
     // "f[1].md" is read as pathspec magic, and a reset can miss an over-cap file.
-    const baseEnv = { ...process.env, GIT_DIR: this.gitDir(space), GIT_WORK_TREE: space.root, GIT_LITERAL_PATHSPECS: '1', ...(this.leaveOut ? { LC_ALL: 'C' } : {}) };
+    const baseEnv = { ...process.env, GIT_DIR: this.gitDir(space), GIT_WORK_TREE: space.root, GIT_LITERAL_PATHSPECS: '1', ...(this.leaveOut ? { LC_ALL: 'C' } : {}), ...extraEnv };
     // Refuse a sync folder this app did not create BEFORE git reads anything from it.
     await this.ensureTrusted(space);
     const token = this.getAuthToken ? await this.getAuthToken().catch(() => null) : null;
-    const inv = credentialedGitInvocation([...this.safeOverrides, ...DURABLE_WRITES, ...args], baseEnv, token);
+    const inv = credentialedGitInvocation([...this.safeOverrides, ...DURABLE_WRITES, ...this.moreConfig(), ...args], baseEnv, token);
     try {
       // maxBuffer: Node's 1MB default KILLS the child, silently breaking history() and file
       // listings on big spaces.
@@ -435,6 +450,9 @@ export class GitTransport implements SyncTransport {
     this.assertLocalOk(space, 'diff', staged);
     let commit: string | undefined;
     if (staged.stdout.trim().length > 0) {
+      // WHY before the first commit: a stop between two commits must not leave a saved file with no proof it was here, or a person's later deletion of it would be undone
+      if (this.seen) await this.seen((await this.git(space, ['diff', '--cached', '--name-only', '--diff-filter=d', '--no-renames', '-z'])).stdout.split('\0').filter(Boolean));
+      if (this.commitBytes) await this.commitInSteps(space, message, this.commitBytes);
       const c = await this.git(space, ['commit', '-m', message]);
       // A benign failure here must be on the allowlist: a corrupt repo must not read as
       // "nothing to push".
@@ -496,6 +514,51 @@ export class GitTransport implements SyncTransport {
       return { pushed: retry.code === 0, contacted: retry.code === 0 || recovery.contacted === true, commit, oversize, updated: recovery.updated, conflictCopies: recovery.conflictCopies };
     }
     return { pushed: true, contacted: true, commit, oversize };
+  }
+
+  /**
+   * Commit all but the last part of what is staged, in commits of about `limit` bytes each; the caller's commit takes the rest. WHY: the
+   * Mesh sends history between devices a transfer at a time and can only stop between commits, so one commit holding a whole folder of
+   * photos would be an update too big to ever send (mesh/files/project.ts stepToward).
+   */
+  private async commitInSteps(space: SyncSpace, message: string, limit: number): Promise<void> {
+    const raw = (await this.git(space, ['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '-z'])).stdout.split('\0');
+    const staged: Array<{ rel: string; mode: string; oid: string }> = [];
+    for (let i = 0; i + 1 < raw.length; i += 2) { const [, mode, , oid] = raw[i].split(' '); staged.push({ rel: raw[i + 1], mode, oid }); }
+    const sizes = await mapLimit(staged, 16, async (f) => {
+      try { return (await fs.promises.lstat(path.join(space.root, f.rel))).size; } catch { return 0; /* a removal */ }
+    });
+    const steps: (typeof staged)[] = [[]];
+    let bytes = 0; let chars = 0;
+    for (let i = 0; i < staged.length; i++) {
+      // WHY removals wait for the last commit: a renamed file must not leave the other devices before its new name has reached them
+      if (/^0+$/.test(staged[i].oid)) continue;
+      // (names are passed on the command line, which Windows limits to about 32,000 characters)
+      if (steps[steps.length - 1].length && (bytes + sizes[i] > limit || chars + staged[i].rel.length > 16_000)) { steps.push([]); bytes = 0; chars = 0; }
+      steps[steps.length - 1].push(staged[i]); bytes += sizes[i]; chars += staged[i].rel.length + 80;
+    }
+    if (steps.length < 2) return;
+    // WHY a second index and not `git commit -- names`: that re-reads the folder, and would put back a file this save had just taken out
+    const env = { GIT_INDEX_FILE: path.join(this.gitDir(space), `youcoded-steps-${process.pid}`) };
+    const run = async (args: string[]): Promise<string> => {
+      const c = await this.git(space, args, env);
+      this.assertLocalOk(space, 'commit', c, isCommitBenign);
+      return c.stdout.trim();
+    };
+    try {
+      const head = await this.git(space, ['rev-parse', '-q', '--verify', 'HEAD']);
+      let parent = head.code === 0 ? head.stdout.trim() : '';
+      await run(['read-tree', parent || '--empty']);
+      for (const step of steps.slice(0, -1)) {
+        // (--replace: a name that was a file and is now a folder, or the reverse)
+        await run(['update-index', '--add', '--replace', ...step.flatMap((f) => ['--cacheinfo', `${f.mode},${f.oid},${f.rel}`])]);
+        const tree = await run(['write-tree']);
+        parent = await run(['commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', message]);
+        await run(['update-ref', 'HEAD', parent]);
+      }
+    } finally {
+      await fs.promises.rm(env.GIT_INDEX_FILE, { force: true });
+    }
   }
 
   /** Machine-readable lines for the commit message: the other devices read them to say which file stopped syncing and why ("file-over-limit: {path,size}"). */
@@ -870,7 +933,7 @@ export class GitTransport implements SyncTransport {
     }
     const staged = await this.git(space, ['diff', '--cached', '--name-only', '-z', '--no-renames']);
     this.assertLocalOk(space, 'diff', staged);
-    const secret = staged.stdout.split('\0').filter((rel) => rel && this.isSecret(rel));
+    const secret = await this.secretsAmong(staged.stdout.split('\0').filter(Boolean));
     if (secret.length) {
       const reset = await this.git(space, ['reset', '-q', '--', ...secret]);
       // Not lock-benign: a lost race here would let the secret into the commit.
@@ -882,7 +945,27 @@ export class GitTransport implements SyncTransport {
       const reset = await this.git(space, ['reset', '-q', '--', ...hold.slice(i, i + 200)]);
       this.assertLocalOk(space, 'reset', reset);
     }
+    await this.restoreNotDeleted(space);
     return add;
+  }
+
+  /** WHY last: whatever staged it, a deletion reaches the commit only if `keepEntries` lets it. The entry goes back exactly as the last commit had it. */
+  private async restoreNotDeleted(space: SyncSpace): Promise<void> {
+    if (!this.keepEntries || (await this.git(space, ['rev-parse', '-q', '--verify', 'HEAD'])).code !== 0) return;
+    const gone = await this.git(space, ['diff', '--cached', '--name-only', '--diff-filter=D', '--no-renames', '-z', 'HEAD']);
+    this.assertLocalOk(space, 'diff', gone);
+    const list = gone.stdout.split('\0').filter(Boolean);
+    if (!list.length) return;
+    const keep = new Set(await this.keepEntries(list));
+    if (!keep.size) return;
+    const tree = await this.git(space, ['ls-tree', '-r', '-z', 'HEAD']);
+    this.assertLocalOk(space, 'ls-tree', tree);
+    for (const rec of tree.stdout.split('\0')) {
+      const tab = rec.indexOf('\t'); const rel = rec.slice(tab + 1);
+      if (tab < 0 || !keep.has(rel)) continue;
+      const [mode, , oid] = rec.slice(0, tab).split(' ');
+      this.assertLocalOk(space, 'update-index', await this.git(space, ['update-index', '--add', '--replace', '--cacheinfo', `${mode},${oid},${rel}`]));
+    }
   }
 
   /** What `add -A` could not take because it cannot be read; null when it failed for any other reason (a full disk, say), which still stops the round. */
@@ -920,7 +1003,10 @@ export class GitTransport implements SyncTransport {
     const known: string[] = [];
     for (const dir of this.leaveOut!.repositories()) if (await fs.promises.lstat(path.join(space.root, dir, '.git')).then(() => true, () => false /* benign: no longer a repository */)) known.push(dir);
     const repos = [...new Set([...found, ...known])];
-    if (repos.length) await fs.promises.writeFile(file, [...base, ...repos.map((r) => `${excludeLineFor(r)}/`)].join('\n') + '\n');
+    const generated = (await this.leaveOut!.generated?.(others.stdout.split('\0').filter(Boolean), async (dir) => (await this.git(space, ['ls-files', '-z', '--', dir])).stdout !== '')) ?? [];
+    // WHY here and not after the add: git itself refuses some of these names ("git~1"), which fails the whole add; and the other devices refuse an update that holds one
+    const unsafe = others.stdout.split('\0').filter((p) => p && !p.endsWith('/') && this.leaveOut!.unsafe?.(p));
+    if (repos.length || unsafe.length || generated.length) await fs.promises.writeFile(file, [...base, ...[...repos, ...generated].map((r) => `${excludeLineFor(r)}/`), ...unsafe.map(excludeLineFor)].join('\n') + '\n');
     return repos;
   }
 

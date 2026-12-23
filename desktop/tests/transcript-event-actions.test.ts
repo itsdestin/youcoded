@@ -185,3 +185,8 @@ describe('eventToAction on events with a missing text or data bag', () => {
     });
   }
 });
+
+it('files recorded as attached (assistant and Antigravity chats) are drawn as chips, as the queue\'s are', () => {
+  const [action] = eventToAction({ type: 'user-message', sessionId: 's', uuid: 'u', timestamp: 1, data: { text: '', attachments: ['/tmp/up/shot.png'] } } as never, {} as never);
+  expect(action).toMatchObject({ type: 'TRANSCRIPT_USER_MESSAGE', attachedFiles: ['/tmp/up/shot.png'] });
+});

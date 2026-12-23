@@ -11,6 +11,7 @@
 import { Button, Dialog, FieldError, OneJobCard, OneJobText, ProgressBar } from './ui';
 import BrailleSpinner from './BrailleSpinner';
 import { MonitorIcon } from './mesh/MonitorIcon';
+import { COPY } from '../../shared/chatsearch-refs';
 import { deviceLabel, failureWords, watchWords } from './mesh/mesh-words';
 import { useEscClose } from '../hooks/use-esc-close';
 import { MB } from '../../shared/format-bytes';
@@ -56,16 +57,8 @@ export function resumeRoute(f: MeshChatFact | undefined): MeshResumeRoute {
   return f.deviceOnline && !f.needsContinue ? 'watch' : 'offline';
 }
 
-/**
- * What the preview says where the conversation would be, for a chat with nothing on this device to read.
- * WHY the offline line for a chat that cannot move yet (Antigravity): "Resume this chat to read it" would be untrue while its device is off, since Resume can only say it is offline.
- */
-export function meshPreviewWords(f: MeshChatFact): string {
-  if (f.contents === 'arriving') return 'You can read this chat once it arrives.';
-  if (f.contents === 'away') return "This chat isn't on this device yet.";
-  if (!f.isThisDevice && !f.deviceOnline && !canMove(f.runtime)) return watchWords.storedOffline(f.deviceName);
-  return 'Resume this chat to read it.';
-}
+/** What the preview says where the conversation would be, for a chat that is not all here yet (every other chat is read, from the Mesh when there is no file). */
+export const meshPreviewWords = (f: MeshChatFact): string => (f.contents === 'arriving' ? COPY.meshArriving : COPY.meshAway);
 
 /**
  * What the Resume screen does with the answer of `mesh.openChat` for a chat that runs on another device.
@@ -121,7 +114,8 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
       </>)}>
         <OneJobText>
           {away
-            ? <p>{watchWords.storedOffline(name)}</p>
+            // (a chat that cannot move yet but is read in the preview behind this is never told it "will open" later)
+            ? <p>{prompt.kind === 'offline' && fact.contents === 'here' ? `This chat runs on ${name}.` : watchWords.storedOffline(name)}</p>
             : why === 'removed' ? <p>The device this chat ran on was removed. Continuing here moves the chat to this device.</p>
             : why === 'unsettled' ? <p>This chat was continued on two devices at once. Continuing here moves it to this device, and anything different on another device stays as a second version.</p>
             : <p>This chat runs on {name}. Continuing here moves it to this device, and anything {name} has not sent yet shows up as a second version.</p>}

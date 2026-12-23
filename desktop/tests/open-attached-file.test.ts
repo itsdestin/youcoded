@@ -1,0 +1,46 @@
+// A file chip whose file lives on another of the person's devices: the copy this computer holds is opened with the system's opener, from a chat that moved here, a watched
+// chat and a saved chat being read. Without a copy, each looks as it did.
+import { describe, expect, it, vi } from 'vitest';
+import { openFilepath } from '../src/renderer/hooks/useOpenFilepath';
+import type { ArtifactState } from '../src/renderer/state/artifact-tracker';
+import type { ArtifactAction } from '../src/renderer/state/artifact-actions';
+
+const watched = vi.hoisted(() => ({ ids: new Set<string>() }));
+vi.mock('../src/renderer/state/watch-state', async (orig) => ({ ...(await orig<typeof import('../src/renderer/state/watch-state')>()), isWatchedChat: (id: string) => watched.ids.has(id) }));
+
+function setup(answer: object, cwd?: string) {
+  const openPath = vi.fn(async () => ''); const appendVersion = vi.fn();
+  (globalThis as any).window = { ...(globalThis as any).window, claude: { shell: { openPath }, artifacts: { resolvePath: vi.fn(async () => answer), appendVersion } } };
+  const dispatched: ArtifactAction[] = [];
+  const ctx = { state: { sessionArtifacts: {}, sessionCwd: cwd ? { s1: cwd } : {} } as unknown as ArtifactState, dispatch: (a: ArtifactAction) => dispatched.push(a) };
+  return { ctx, openPath, appendVersion, types: () => dispatched.map((a) => a.type) };
+}
+const copy = { ok: false, error: 'outside-project', copy: '/mesh/copy/shot.png', gone: true };
+
+describe('a file attached on another device', () => {
+  it('opens its copy in a chat that runs here, and records nothing', async () => {
+    const t = setup(copy, '/proj');
+    await openFilepath(t.ctx, 's1', '/tmp/other/shot.png');
+    expect(t.openPath).toHaveBeenCalledWith('/mesh/copy/shot.png');
+    expect(t.appendVersion).not.toHaveBeenCalled();
+    expect(t.types()).not.toContain('PILL_RESOLVE_FAILED');
+  });
+  it('opens its copy in a watched chat and in a saved chat with no folder', async () => {
+    for (const isWatched of [true, false]) {
+      watched.ids = new Set(isWatched ? ['s1'] : []);
+      const t = setup(copy);
+      await openFilepath(t.ctx, 's1', '/tmp/other/shot.png');
+      expect(t.openPath).toHaveBeenCalledWith('/mesh/copy/shot.png');
+      expect(t.types()).not.toContain('PILL_RESOLVE_FAILED');
+    }
+    watched.ids = new Set();
+  });
+  it('with no copy, a watched chat says what it said before', async () => {
+    watched.ids = new Set(['s1']);
+    const t = setup({ ok: false, error: 'bad-request' });
+    await openFilepath(t.ctx, 's1', '/tmp/other/shot.png');
+    expect(t.openPath).not.toHaveBeenCalled();
+    expect(t.types()).toEqual(['DRAWER_OPENED']);
+    watched.ids = new Set();
+  });
+});

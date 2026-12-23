@@ -87,7 +87,7 @@ async function runSequence(seed: number, o: { big?: boolean; crashOnly?: boolean
   const root1 = mkVer(V(1), CHAT, makeCanon(r, `s${seed}`, canonLen, big), null);
   const other = mkVer(V(2), CHAT2, makeCanon(rng(seed * 31 + 5), `o${seed}`, 80, true), null);
   const vers: Ver[] = [root1, other];
-  const ctlAcked: { chat: string; body: Buffer }[] = []; const extraAcked: Buffer[] = []; const extraWarned = new Set<string>();
+  const ctlAcked: { chat: string; body: Buffer }[] = [];
   const snaps: Map<string, Buffer>[] = [];
   const live = (): Ver[] => vers.filter((v) => !v.retired && v.pendingFrom === undefined && v !== other && !v.recopyOf);
   const byHex = (h: string): Ver | undefined => vers.find((v) => v.hex === h);
@@ -221,17 +221,13 @@ async function runSequence(seed: number, o: { big?: boolean; crashOnly?: boolean
       try { const rep = await s.verify(v.id); if (!rep.ok && !v.faulted) bad('verify-not-ok-without-any-fault', { tag, v: v.hex.slice(0, 4), rep }); } catch (e: any) { if (!v.faulted) bad('verify-threw-without-any-fault', { tag, code: e?.code }); }
       // a fault in another version's files must not change this one: a version nothing was dealt to is exactly what was written (checked above: no flags, no missing lines)
     }
-    // control log and extras: a lost acknowledged entry is REPORTED, a lost extra throws
+    // control log: a lost acknowledged entry is REPORTED
     for (const chat of new Set(ctlAcked.map((c) => c.chat))) {
       try {
         const got = await s.controlLog(chat); const dmg = await s.controlDamage(chat); const have = new Set(got.map((e) => e.id));
         for (const c of ctlAcked) if (c.chat === chat && !have.has(sha(c.body))) { if (dmg.length === 0) bad('control-entry-missing-no-damage-report', { tag }); else ev('control-entry-damaged-reported'); }
         for (const e of got) { const a = ctlAcked.find((c) => sha(c.body) === e.id); if (a && !Buffer.from(e.body).equals(a.body)) bad('control-WRONG-BYTES', { tag }); }
       } catch (e: any) { ev('control-throw-' + e?.code); if (e?.code !== 'damaged') bad('control-threw', { tag, code: e?.code }); }
-    }
-    for (const b of extraAcked) {
-      try { const g = await s.readExtra(sha(b)); if (g === null) { if (!extraWarned.has(sha(b))) bad('extra-absent-without-report', { tag }); } else if (!g.equals(b)) bad('WRONG-EXTRA-SERVED', { tag }); }
-      catch (e: any) { ev('extra-throw-' + e?.code); if (e?.code !== 'corrupt') bad('extra-threw-other', { tag, code: e?.code }); else extraWarned.add(sha(b)); }
     }
     await s.close().catch((e) => { bad('close-failed', { tag, msg: String(e?.message).slice(0, 150) }); });
   }
@@ -276,14 +272,11 @@ async function runSequence(seed: number, o: { big?: boolean; crashOnly?: boolean
         ev('retire-recopy'); log.push(`ep${n} retire ${v.hex.slice(0, 4)}`);
         v.retired = true; planRecopy(v);      // marked BEFORE the call: a crash inside it may already have retired the id
         v.retireMaybe = true; await s.setAsideDamaged(v.id); v.retireMaybe = false; v.storeRetired = true;
-      } else if (op < 0.95) {
+      } else {
         const cchat = r() < 0.3 ? CHAT2 : CHAT; const mine = ctlAcked.filter((c) => c.chat === cchat);
         const body = Buffer.from(`ctl-${seed}-${ctlAcked.length}-${Math.floor(r() * 1e9)}-${'q'.repeat(30 + Math.floor(r() * 80))}`);
         const seen = mine.length && r() < 0.8 ? [sha(mine[mine.length - 1].body)] : [];
         ev('control'); if (await s.appendControl({ id: sha(body), chat: cchat, seen, body }) === 'ok') ctlAcked.push({ chat: cchat, body });
-      } else {
-        const b = Buffer.from(`extra-${seed}-${extraAcked.length}-${'e'.repeat(40 + Math.floor(r() * 60))}`);
-        ev('extra'); await s.putExtra(sha(b), b); extraAcked.push(b);
       }
     } catch (e: any) {
       if (e instanceof InjectedCrash) throw e;
@@ -332,7 +325,7 @@ async function runSequence(seed: number, o: { big?: boolean; crashOnly?: boolean
     await check(`after ep${n}`);
   }
 
-  /** The version a file belongs to, or null (control, extras, FORMAT, LOCK). */
+  /** The version a file belongs to, or null (control, FORMAT, LOCK). */
   const ownerOf = (rel: string): Ver | null => { const m = /^(?:versions\/([0-9a-f]+)\/|aside\/([0-9a-f]+)-q?\d+\/|highwater\/([0-9a-f]+)\.hw$|forks\/([0-9a-f]+)\/|retired\/([0-9a-f]+)\.ret$)/.exec(rel); const h = m ? (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]) : undefined; return h ? byHex(h) ?? null : null; };
 
   function dealFaults(n: number, cleanClose: boolean): void {
@@ -374,7 +367,7 @@ async function runSequence(seed: number, o: { big?: boolean; crashOnly?: boolean
     const lastWitness = vers.filter((v) => v.retentionDone).map((v) => path.join(root, 'retired', `${v.hex}.ret`));
     const pool = walk(root).filter((p) => !p.endsWith('LOCK') && !lastWitness.includes(p));
     if (!pool.length) return;
-    const crit = pool.filter((p) => /index\.bin$|body-|checkpoint\.bin|log\.bin|anchor\.json|manifest\.bin|extras\/|retired\.json|marks\.bin|parked\/|highwater\//.test(p));
+    const crit = pool.filter((p) => /index\.bin$|body-|checkpoint\.bin|log\.bin|anchor\.json|retired\.json|marks\.bin|parked\/|highwater\//.test(p));
     const from = r() < 0.7 && crit.length ? crit : pool;
     const f = from[Math.floor(r() * from.length)]; const rel = path.relative(root, f);
     const b = fs.readFileSync(f); const pos = Math.floor(r() * Math.max(1, b.length));
@@ -435,7 +428,7 @@ const crashOnly = !!process.env.MESH_STORE_FUZZ_CRASHONLY;
  * a faulted version) at least 0.05%. (Measured rates are several times these; a run below them has lost a branch.)
  */
 function assertCoverage(ev: Record<string, number>, what: string, seeds: number): void {
-  const common = ['append', 'resend', 'fork-same', 'fork-diff', 'scrub', 'retire-recopy', 'extra', 'reopen'];
+  const common = ['append', 'resend', 'fork-same', 'fork-diff', 'scrub', 'retire-recopy', 'reopen'];
   const moderate = ['recopied', 'fork-found-complete', 'fault-family-index+ck+body', 'fault-family-whole-folder', ...FAULT_KINDS.map((k) => 'fault-' + k)];
   const rare = ['quarantined-by-store'];
   const need: [string, number][] = crashOnly

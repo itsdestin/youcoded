@@ -46,10 +46,9 @@ const open = async (name: string) => fireEvent.click((await screen.findAllByText
 const resumeButton = () => screen.findByRole('button', { name: 'Resume session' });
 
 describe('what the preview says for a chat with nothing here to read', () => {
-  it('never tells a person to resume an Antigravity chat whose device is off; the other kinds are unchanged', () => {
-    expect(meshPreviewWords(fact('a', { runtime: 'antigravity', deviceOnline: false }))).toBe('This chat is stored on Phone, which is offline. It will open when Phone is on.');
-    expect(meshPreviewWords(fact('a', { runtime: 'antigravity' }))).toBe('Resume this chat to read it.');   // its device is on: Resume opens it to watch
-    for (const runtime of ['claude-code', 'native'] as const) expect(meshPreviewWords(fact('a', { runtime, deviceOnline: false }))).toBe('Resume this chat to read it.');
+  it('speaks only for a chat that is not all here yet; every other chat is read in the preview', () => {
+    expect(meshPreviewWords(fact('a', { contents: 'arriving' }))).toBe('You can read this chat once it arrives.');
+    expect(meshPreviewWords(fact('a', { contents: 'away' }))).toBe("This chat isn't on this device yet.");
   });
 });
 

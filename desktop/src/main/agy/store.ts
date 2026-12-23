@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../atomic-write';
 import { nativeStoreSlug } from '../slug-encoding';
-import { AGY_IGNORE, AGY_SET, AGY_SETTINGS, laneEvents, laneSettings, line1IdRetired, olderLine1, type AgySettings } from './lane-file';
+import { AGY_IGNORE, AGY_SET, AGY_SETTINGS, laneEvents, laneSettings, olderLine1, type AgySettings } from './lane-file';
 import type { TranscriptEvent } from '../../shared/types';
 
 export const AGY_LANE_DIR = 'antigravity-sessions';
@@ -34,8 +34,11 @@ type HeaderPatch = Partial<Pick<AgySessionHeader, 'acpSessionId' | 'model' | 'ef
 
 export interface AgyStoreEntry extends AgySessionHeader { mtimeMs: number; sizeBytes: number; path: string }
 
-/** This device's record of a chat's agy conversation. `from` = the mark of the older line 1 it replaced (lane-file.ts), if any. */
-interface AgyIdRecord { acpSessionId: string | null; from?: string }
+/** This device's record of a chat's agy conversation. `made` = the chat was made on this device; `from` = the mark of the older
+ *  line 1 it replaced (lane-file.ts), if any. */
+interface AgyIdRecord { acpSessionId: string | null; made?: true; from?: string }
+/** In AGY_ID_DIR: the chats an older app made here have been recorded. */
+const OLDER_RECORDED = '.older-chats-recorded';
 
 /** Display-only events are never written. */
 function isDisplayOnly(event: TranscriptEvent): boolean {
@@ -128,9 +131,33 @@ export class AgyStore {
     const unsaved = this.unsavedIds.get(sessionId);
     if (unsaved) return unsaved;
     try {
-      const saved = JSON.parse(await fs.promises.readFile(this.idFile(sessionId), 'utf8')) as { acpSessionId?: unknown; from?: unknown };
-      return { acpSessionId: typeof saved.acpSessionId === 'string' ? saved.acpSessionId : null, ...(typeof saved.from === 'string' ? { from: saved.from } : {}) };
+      const saved = JSON.parse(await fs.promises.readFile(this.idFile(sessionId), 'utf8')) as { acpSessionId?: unknown; made?: unknown; from?: unknown };
+      return { acpSessionId: typeof saved.acpSessionId === 'string' ? saved.acpSessionId : null, ...(saved.made === true ? { made: true } : {}), ...(typeof saved.from === 'string' ? { from: saved.from } : {}) };
     } catch { return undefined; /* benign: no record (or an unreadable one): a resume then starts a new agy conversation from the saved copy */ }
+  }
+
+  private olderRecorded: Promise<void> | null = null;
+
+  /**
+   * Once per device: the older app recorded nothing beside its files, so the chats it made HERE are recorded now, while every file
+   * in the folder is still one of them. WHY before the Mesh starts (boot-hook.ts): a file that comes from another device later must
+   * never be recorded as made here. Writes id records only, never over one.
+   */
+  recordOlderChats(): Promise<void> {
+    return (this.olderRecorded ??= (async () => {
+      const done = path.join(this.idDir, OLDER_RECORDED);
+      if (await fs.promises.access(done).then(() => true, () => false)) return;
+      await fs.promises.mkdir(this.idDir, { recursive: true, mode: 0o700 });
+      for (const { file, sessionId } of await this.files()) {
+        const first = (await this.parse(file).catch(() => [] as unknown[] /* benign: an unreadable chat resumes from its saved copy */))[0];
+        const header = asHeader(first, sessionId);
+        const from = olderLine1(first);
+        if (!header || !from) continue;
+        await fs.promises.writeFile(this.idFile(sessionId), JSON.stringify({ acpSessionId: header.acpSessionId, made: true, from }), { flag: 'wx', mode: 0o600 })
+          .catch(() => undefined /* benign: already recorded, or unwritable: that chat resumes from its saved copy */);
+      }
+      await fs.promises.writeFile(done, '', { mode: 0o600 });
+    })().catch(() => { this.olderRecorded = null; /* benign: tried again at the next read; until then older ids are not believed */ }));
   }
 
   private async writeId(sessionId: string, value: AgyIdRecord): Promise<void> {
@@ -165,7 +192,7 @@ export class AgyStore {
       // Async: the main process never blocks.
       if (await fs.promises.access(file).then(() => true, () => false)) return;
       const { acpSessionId, ...line } = header;
-      if (acpSessionId) await this.writeId(header.sessionId, { acpSessionId });
+      await this.writeId(header.sessionId, { acpSessionId, made: true });
       await this.appendLines(file, [line]);
     });
   }
@@ -220,13 +247,14 @@ export class AgyStore {
         const header = await this.headerOf(lines, sessionId);
         if (!header) return false;
         const mark = olderLine1(lines[0]);
-        const newId = patch.acpSessionId !== undefined && patch.acpSessionId !== header.acpSessionId;
         // WHY the id first: stopping in between must forget a cleared conversation, never keep agy remembering it.
-        if (newId) await this.writeId(sessionId, { acpSessionId: patch.acpSessionId!, ...(mark ? { from: mark } : {}) }).catch((error) => { idFailure = error; });
+        if (patch.acpSessionId !== undefined && patch.acpSessionId !== header.acpSessionId) {
+          const made = (await this.readId(sessionId))?.made;
+          await this.writeId(sessionId, { acpSessionId: patch.acpSessionId, ...(made ? { made } : {}), ...(mark ? { from: mark } : {}) }).catch((error) => { idFailure = error; });
+        }
         const set: AgySettings = {};
         for (const key of AGY_SETTINGS) if (patch[key] !== undefined && patch[key] !== header[key]) set[key] = patch[key];
-        // (`newId` on an older file: its line 1 still names the old conversation, so the file itself says that one is finished with)
-        const change = Object.keys(set).length || (mark && newId) ? [{ type: AGY_SET, set, ...(mark ? { from: mark, ...(newId ? { newId: true } : {}) } : {}), at: Date.now() }] : [];
+        const change = Object.keys(set).length ? [{ type: AGY_SET, set, ...(mark ? { from: mark } : {}), at: Date.now() }] : [];
         await this.appendLines(file, [...(line ? [line] : []), ...change]);
         if (idFailure) throw idFailure;
         return true;
@@ -266,15 +294,19 @@ export class AgyStore {
     return this.headerOf(await this.readLines(this.pathFor(cwd, sessionId)), sessionId);
   }
 
-  /** Line 1, with the later changes and this device's agy conversation id applied. */
+  /**
+   * Line 1, with the later changes and this device's agy conversation id applied. The one place that id is decided: an id written
+   * on line 1 counts only on the device that made the chat (its record says `made`). Anywhere else, and wherever there is no
+   * record, a new conversation starts from the saved copy.
+   */
   private async headerOf(lines: unknown[], sessionId: string): Promise<AgySessionHeader | null> {
     const header = asHeader(lines[0], sessionId);
     if (!header) return null;
+    await this.recordOlderChats();
     const saved = await this.readId(sessionId);
     const mark = olderLine1(lines[0]);
-    // An older app's line 1 is newer than this device's record unless the record was made from that very line.
-    const acpSessionId = saved && (!mark || saved.from === mark) ? saved.acpSessionId
-      : mark && !line1IdRetired(lines) ? header.acpSessionId : null;
+    // An older app's line 1 is newer than the record unless the record was made from that very line.
+    const acpSessionId = mark && saved?.made && saved.from !== mark ? header.acpSessionId : saved?.acpSessionId ?? null;
     return { ...header, ...laneSettings(lines), acpSessionId };
   }
 

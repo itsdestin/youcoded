@@ -39,9 +39,9 @@ import { foldAt, plausibleAt } from '../control/clock';
 import { deviceIdFor, requireAgreeKey, setIdFor, signWith, verifySig, type DeviceIdentity } from './identity';
 import { MAX_KNOWN_KEYS, MAX_SET_DEVICES, ROSTER_MAX_PER_SIGNER } from './limits';
 
-// WHY 8192 (was 4096): a log has to be verifiable in one welcome message even when long; ancestry
+// WHY 16384 (was 8192: raised with the lifetime key limit, so 60 signers' whole allowance still fits): a log has to be verifiable in one welcome message even when long; ancestry
 // bookkeeping is n*n/8 bytes (8 MiB at the cap), still small.
-export const MAX_ROSTER_ENTRIES = 8192;
+export const MAX_ROSTER_ENTRIES = 16384;
 export const MAX_DEVICE_NAME = 40;
 const MAX_PLATFORM = 32;
 // WHY 64 (was 1024 at parse): `seen` names the CURRENT heads, never every id, so it stays small
@@ -225,11 +225,11 @@ export interface VerifiedRoster {
 
 // WHY QUOTAS (review finding 4): any member can write valid entries as fast as it can sign them (renames change nothing and are
 // nearly free), so the log needs a per-device ceiling that every device computes the same way from the log alone. 512 is far above
-// what a person produces (a handful of renames over years) and 16 devices x 512 stays under the 8192 hard cap.
+// what a person produces (a handful of renames over years) and 16 devices x 512 stays under the hard cap.
 // (Third review, finding 6: 512 became 256 so that MAX_KNOWN_KEYS signers can never fill the log; the relay uses the same number.)
 export const MAX_ENTRIES_PER_DEVICE = ROSTER_MAX_PER_SIGNER;
 export { MAX_KNOWN_KEYS, MAX_SET_DEVICES };
-// WHY RESERVE (finding 4, "8192-entry dead end"): when the log is nearly full, adds and renames are refused but a REMOVE is still
+// WHY RESERVE (finding 4, "full-log dead end"): when the log is nearly full, adds and renames are refused but a REMOVE is still
 // accepted, so a device that somehow fills the log can still be removed.
 export const ROSTER_REMOVE_RESERVE = 64;
 

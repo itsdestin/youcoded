@@ -59,7 +59,7 @@ import { CHANNEL_TABLE } from '../src/main/ipc/channel-table';
 import { __resetProjectWatchersForTest } from '../src/main/artifacts/project-watcher';
 
 const FAMILY = /^(artifacts|project|git|chatsearch|pages):/;
-const SINGLES = ['fs:read-head', 'file:upload'];
+const SINGLES = ['fs:read-head', 'fs:places', 'fs:list', 'fs:search', 'file:upload'];
 const inFamily = (name: string) => FAMILY.test(name) || SINGLES.includes(name);
 
 let server: RemoteServer;
@@ -115,8 +115,8 @@ afterAll(async () => {
 });
 beforeEach(() => { windowPushes.length = 0; phoneBroadcasts.length = 0; pagesOn = true; for (const fn of Object.values(pagesFake)) if (typeof fn === 'function' && 'mockClear' in fn) (fn as any).mockClear(); });
 
-describe('the computer\'s door ignores the two keys only the phone door sets', () => {
-  it('a window that sends maxBytes or trackedOnly gets the unlimited read the old desktop handlers gave', async () => {
+describe('the computer\'s door ignores the ceiling only the phone door sets', () => {
+  it('a window that sends maxBytes gets the unlimited read the old desktop handlers gave', async () => {
     const big = path.join(folder, 'big-desktop.txt');
     fs.writeFileSync(big, 'b'.repeat(1.5 * 1024 * 1024));
     // The phone's 1 MiB preview ceiling refuses this file; the computer never had one, even if a window sends a smaller number.
@@ -124,45 +124,40 @@ describe('the computer\'s door ignores the two keys only the phone door sets', (
     expect(viaWindow).not.toMatchObject({ error: 'too-large' });
     const bin = await overIpc('artifacts:read-binary', { absolutePath: big, maxBytes: 10 });
     expect(bin).not.toMatchObject({ error: 'too-large' });
-    // trackedOnly:true would refuse every path that is not on the folder's records; the window's lookup is not narrowed.
-    const resolved = await overIpc('artifacts:resolve-path', { projectRoot: folder, path: 'notes.md', trackedOnly: true });
-    expect(resolved).not.toMatchObject({ error: 'not-tracked' });
   });
 });
 
-describe('which of these a phone may call: exactly what it could before', () => {
+describe('which of these a phone may call', () => {
   const entries = CHANNEL_TABLE.filter((d) => inFamily(d.name));
   const phoneOpen = (d: (typeof entries)[number]) => !d.desktopOnly && d.remoteAllowed !== false;
 
-  it('the table holds all 59 channels of the group', () => {
-    expect(entries).toHaveLength(59); // 21 artifacts + 5 project + 2 chatsearch + 9 git + 20 pages (10 + 4 socket + 3 video + plaid + 2 program) + 2 singles
+  it('the table holds all 62 channels of the group', () => {
+    expect(entries).toHaveLength(62); // 21 artifacts + 5 project + 2 chatsearch + 9 git + 20 pages (10 + 4 socket + 3 video + plaid + 2 program) + 5 singles
   });
 
   it('exactly these are open to a phone; everything else is refused', () => {
     expect(entries.filter(phoneOpen).map((d) => d.name).sort()).toEqual([
-      'artifacts:check-existence', 'artifacts:download', 'artifacts:get', 'artifacts:list-all-files', 'artifacts:list-folder',
+      'artifacts:append-version', 'artifacts:check-existence', 'artifacts:download', 'artifacts:get', 'artifacts:import-file', 'artifacts:list-all-files', 'artifacts:list-folder',
       'artifacts:list-project', 'artifacts:list-projects-index', 'artifacts:list-session', 'artifacts:read-binary',
-      'artifacts:resolve-path', 'artifacts:search-content', 'artifacts:unwatch-project', 'artifacts:watch-project',
-      'chatsearch:read', 'chatsearch:resolve', 'file:upload', 'fs:read-head',
+      'artifacts:remove-record', 'artifacts:rename', 'artifacts:resolve-path', 'artifacts:save', 'artifacts:search-content', 'artifacts:unwatch-project', 'artifacts:watch-project',
+      'chatsearch:read', 'chatsearch:resolve', 'file:upload', 'fs:list', 'fs:places', 'fs:read-head', 'fs:search',
+      'git:commit', 'git:commit-file-diff', 'git:discard', 'git:file-review', 'git:file-status', 'git:stage', 'git:unstage', 'git:unwatch', 'git:watch',
       'pages:approve', 'pages:delete-saved-key', 'pages:fetch', 'pages:get', 'pages:list', 'pages:refresh',
       'pages:remove-connection', 'pages:saved-keys', 'pages:set-data', 'pages:set-pinned',
       // The live socket and camera video (HA-pages branch): open to a phone, each owned by the phone that opened it.
       'pages:socket-close', 'pages:socket-open', 'pages:socket-ping', 'pages:socket-send', 'pages:video-ping', 'pages:video-start', 'pages:video-stop',
-      'project:list-context', 'project:list-conversations', 'project:read-context-file', 'project:repo-info',
+      'project:list-context', 'project:list-conversations', 'project:read-context-file', 'project:repo-info', 'project:write-context-file',
     ]);
   });
 
-  it('a phone can read and Project-View, but never write, rename, import, commit or stage', () => {
+  it('a phone never deletes the record of a project or runs a program', () => {
     const refused = entries.filter((d) => !phoneOpen(d)).map((d) => d.name).sort();
     expect(refused).toEqual([
-      'artifacts:append-version', 'artifacts:delete-project', 'artifacts:exclude', 'artifacts:import-file', 'artifacts:include-external',
-      'artifacts:remove-record', 'artifacts:rename', 'artifacts:save',
-      'git:commit', 'git:commit-file-diff', 'git:discard', 'git:file-review', 'git:file-status', 'git:stage', 'git:unstage', 'git:unwatch', 'git:watch',
+      'artifacts:delete-project', 'artifacts:exclude', 'artifacts:include-external',
       // A bank sign-in opens a browser on the computer, so a phone never reaches Plaid.
       'pages:plaid',
       // A program runs with the computer account's full access, so a phone is refused.
       'pages:run-program', 'pages:stop-programs',
-      'project:write-context-file',
     ]);
   });
 
@@ -189,7 +184,7 @@ describe('which of these a phone may call: exactly what it could before', () => 
   });
 });
 
-describe('a saved edit, a rename and a git stage tell the computer\'s windows and never a phone (as before)', () => {
+describe('a saved edit and a git stage are announced', () => {
   it('a save through the computer\'s door answers with the new token and pushes artifacts:changed to windows only', async () => {
     const saved = await overIpc('artifacts:save', {
       projectRoot: folder, projectId: folder, projectName: 'fixture', artifactId: 'notes.md', content: 'edited\n', sessionId: 's1',
@@ -200,7 +195,7 @@ describe('a saved edit, a rename and a git stage tell the computer\'s windows an
     expect(phoneBroadcasts.filter((m) => m.type === 'artifacts:changed')).toEqual([]);
   });
 
-  it('git:stage through the computer\'s door stages and pushes git:changed to windows only; a phone is refused', async () => {
+  it('git:stage works through both doors, and each tells every screen', async () => {
     const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'yc-files-repo-')));
     try {
       execFileSync('git', ['init', '-q'], { cwd: repo });
@@ -210,14 +205,15 @@ describe('a saved edit, a rename and a git stage tell the computer\'s windows an
       const before = fs.readFileSync(foldersFile, 'utf8');
       fs.writeFileSync(foldersFile, JSON.stringify([...JSON.parse(before), { path: repo, nickname: 'repo', addedAt: Date.now() }]));
       try {
-        // A phone first: refused, and nothing was staged.
-        expect(await overRemote('git:stage', { projectRoot: repo, relPath: 'a.txt' })).toEqual(unsupported('git:stage'));
+        expect(await overRemote('git:stage', { projectRoot: repo, relPath: 'a.txt' })).toMatchObject({ ok: true });
+        expect(execFileSync('git', ['status', '--porcelain'], { cwd: repo }).toString()).toContain('A  a.txt');
+        expect(await overRemote('git:unstage', { projectRoot: repo, relPath: 'a.txt' })).toMatchObject({ ok: true });
         expect(execFileSync('git', ['status', '--porcelain'], { cwd: repo }).toString()).toContain('?? a.txt');
-        windowPushes.length = 0;
+        windowPushes.length = 0; phoneBroadcasts.length = 0;
         expect(await overIpc('git:stage', { projectRoot: repo, relPath: 'a.txt' })).toMatchObject({ ok: true });
         expect(execFileSync('git', ['status', '--porcelain'], { cwd: repo }).toString()).toContain('A  a.txt');
         expect(windowPushes.map(([c]) => c)).toEqual(['git:changed']);
-        expect(phoneBroadcasts.filter((m) => m.type === 'git:changed')).toEqual([]);
+        expect(phoneBroadcasts.filter((m) => m.type === 'git:changed')).toHaveLength(1);
         // An unknown folder is refused by the computer's own gate, as before.
         expect(await overIpc('git:stage', { projectRoot: outside, relPath: 'a.txt' })).toEqual({ ok: false, error: 'unknown-project-root' });
       } finally { fs.writeFileSync(foldersFile, before); }

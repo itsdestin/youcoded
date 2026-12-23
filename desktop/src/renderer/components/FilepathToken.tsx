@@ -1,4 +1,5 @@
 import { useArtifactSelectorOptional } from '../state/ArtifactContext';
+import { originalFileName } from '../../shared/upload-name';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
 import { Tooltip } from './ui';
 
@@ -52,7 +53,7 @@ export function FilepathToken({ path, sessionId, variant = 'pill', label }: Prop
   const sessionCwd = useArtifactSelectorOptional((s) => s.sessionCwd?.[sessionId]);
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
   // Basename inline; the full path is in the tooltip.
-  const name = path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? path;
+  const name = originalFileName(path.replace(/[\\/]+$/, '')) || path;
   const menuPath = resolveForMenu(path, sessionCwd);
 
   // Shared with DeliverablesCard.
