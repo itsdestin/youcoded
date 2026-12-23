@@ -3,6 +3,7 @@
 // (verified with the crypto library's RelayAuthVerifier), roster membership, per-sender numbering, held frames per group,
 // fetch-after, pass, doorbell, signed roster puts (signature and signer only; the Worker tests own the ancestry rules) with
 // close 4003, and a plain two-party meeting point. It is NOT a model of limits, hibernation or storage caps.
+import { MAX_CHAIN } from '../../src/main/mesh/removal-chain';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { AddressInfo } from 'net';
 import { RelayAuthVerifier, rosterStatementMessage, signRosterStatement } from '../../src/main/mesh/crypto/relay-auth';
@@ -168,7 +169,7 @@ export class FakeRelay {
         if (chain.length && this.removalMode === 'append-newer') chain = [...chain, ...all.slice(idx + 1), { kind: 'add', signer: chain[own]!.signer, target: 'ab'.repeat(16), targetKey: 'cd'.repeat(32), entry: 'ef'.repeat(32), seen: ['01'.repeat(32)], at: 1, sig: '00'.repeat(64) }];
         // a relay that moves the removal of its remover in front of the removal it is shown (the remover looks already removed)
         if (chain.length && this.removalMode === 'removed-signer') { const later = all.slice(idx + 1).find((x) => x.kind === 'remove' && x.target === chain[own]!.signer); if (later) chain = [...chain.slice(0, own), later, chain[own]!]; }
-        if (chain.length && this.removalMode === 'too-long') chain = [...chain, ...Array.from({ length: 70 }, () => ({ ...chain[own]! }))];
+        if (chain.length && this.removalMode === 'too-long') chain = [...chain, ...Array.from({ length: MAX_CHAIN }, () => ({ ...chain[own]! }))];
         const removal: { chain: Stmt[] } | undefined = chain.length && this.removalMode !== 'withhold' ? { chain } : undefined;
         this.send(c, { op: 'auth-result', r: 'removed', ...(removal ? { removal: true } : {}) }, removal ? Buffer.from(JSON.stringify(removal)) : undefined);
         return c.ws.close(CLOSE_DEVICE_REMOVED, 'removed');
