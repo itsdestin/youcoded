@@ -181,13 +181,13 @@ const PHONE_ONLY_BASENAMES = new Set([
   '.s3cfg', '.my.cnf', 'secring.gpg',
 ]);
 const PHONE_ONLY_EXTENSIONS = ['.kdb', '.kwl', '.jks', '.keystore', '.ppk', '.ovpn'];
-const PHONE_ONLY_SUBPATHS = [
-  '/.codex/auth.json', '/opencode/auth.json', '/share/kwalletd/', '/.wrangler/config/', '/huggingface/token', '/doctl/config.yaml',
-  '/netlify/config.json', '/sops/age/keys.txt',
+const PHONE_ONLY_FOLDERS = ['/share/kwalletd/', '/.wrangler/config/'];
+const PHONE_ONLY_FILES = [
+  '/.codex/auth.json', '/opencode/auth.json', '/.cache/huggingface/token', '/doctl/config.yaml', '/.config/netlify/config.json', '/sops/age/keys.txt',
 ];
 const PHONE_ONLY_PATTERNS = [
   // Password exports: `Chrome Passwords.csv`, `passwords (1).csv`, `bitwarden_export_2026.json`.
-  /(?:^|[ _-])passwords?(?: ?\(\d+\))?\.(?:csv|txt|json)$/, /^bitwarden[_-].*export.*\.(?:json|csv|zip)$/,
+  /(?:^password|(?:^|[ _-])passwords)(?: ?\(\d+\))?\.(?:csv|txt|json)$/, /^bitwarden[_-].*export.*\.(?:json|csv|zip)$/,
   /^secrets?\.(?:json|ya?ml|toml)$/, /^client_secret.*\.json$/, /^service[-_]account.*\.json$/,
   // Apple's sign-in keys; other .p8 files are not keys.
   /^(?:authkey|subscriptionkey)_.*\.p8$/,
@@ -215,7 +215,7 @@ export function isPhoneDeniedPath(canonical: string, home: string): boolean {
     if (APP_DATA_FOLDER.test(rel) && !APP_DATA_SHOWN.test(rel)) return true;
     if (PROGRAM_DATA.test(rel) && (BROWSER_CRED_BASENAMES.has(base) || parts.includes('local storage'))) return true;
   }
-  return PHONE_ONLY_SUBPATHS.some((sub) => c.includes(sub));
+  return PHONE_ONLY_FOLDERS.some((dir) => c.includes(dir)) || PHONE_ONLY_FILES.some((file) => c.endsWith(file));
 }
 
 /** ripgrep exclusions that spare a phone's search most refused files; read-service.ts judges every hit by the full list. */

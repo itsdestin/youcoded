@@ -28,6 +28,8 @@ const ROUTE_PREFIX = '/download/';
 const ROUTE = /^\/download\/([A-Za-z0-9_-]{43})(?:\/[^/]*)?$/;
 
 interface DownloadToken {
+  /** Minted for the Android app's own page, so the phone deny list does not apply. */
+  owner: boolean;
   token: string;
   deviceId: string;
   socketId: string;
@@ -221,7 +223,7 @@ export class RemoteDownloads {
     const token = randomBytes(TOKEN_BYTES).toString('base64url');
     const name = path.basename(realPath);
     this.tokens.set(token, {
-      token, deviceId: who.deviceId, socketId: who.socketId, realPath, name,
+      owner: req.owner === true, token, deviceId: who.deviceId, socketId: who.socketId, realPath, name,
       dev: st.dev, ino: st.ino, expiresAt: this.now() + DOWNLOAD_TOKEN_TTL_MS,
     });
     // The name is in the URL for Android's download manager, which names the file before seeing headers.
@@ -363,7 +365,7 @@ export class RemoteDownloads {
     if (st.dev !== entry.dev || st.ino !== entry.ino || !st.isFile()
         || realNow !== entry.realPath || (opened !== null && opened !== entry.realPath)
         || isSensitivePath(canonicalize(realNow, null))
-        || await isPhoneDeniedFile(realNow)) {
+        || (!entry.owner && await isPhoneDeniedFile(realNow))) {
       this.tokens.delete(token);     // a link that can never succeed again
       dropHandle();
       this.notFound(res);

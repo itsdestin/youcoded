@@ -141,6 +141,17 @@ afterAll(async () => {
 
 beforeEach(() => { revoked.clear(); });
 
+describe("the Android app's own page", () => {
+  it('gets its own key file through the link it was given; a paired screen gets no link', async () => {
+    fs.writeFileSync(path.join(root, 'own.pem'), 'MINE');
+    expect(await mint(path.join(root, 'own.pem'))).toMatchObject({ ok: false, error: 'kept-on-computer' });
+    const link = await mint(path.join(root, 'own.pem'), { owner: true });
+    const got = await fetch(link.url);
+    expect(got.status).toBe(200);
+    expect(await got.text()).toBe('MINE');
+  });
+});
+
 describe('minting a link', () => {
   it('answers ok with a relative /download/ url, the name and the size', async () => {
     const res: any = await downloads.mint({ absolutePath: path.join(root, 'notes.md') }, phone);
