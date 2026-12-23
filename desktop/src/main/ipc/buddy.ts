@@ -197,7 +197,10 @@ export const buddyChannels: MainChannelDef[] = [
       // A buddy button whose screen only the main window has. Renderer input: only known screens get through.
       const show = request?.show;
       if (show === 'resume' || show === 'providers' || show === 'local-models' || show === 'model' || show === 'terminal' || show === 'specialists' || show === 'agents' || show === 'assistants') {
-        win.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_SHOW', show, keyBox: request?.keyBox === true, sessionId: sid });
+        win.webContents.send(IPC.UI_ACTION_RECEIVED, {
+          type: '_BUDDY_SHOW', show, keyBox: request?.keyBox === true, sessionId: sid,
+          ...(typeof request?.assistant === 'string' ? { assistant: request.assistant } : {}),
+        });
       }
     },
   }),

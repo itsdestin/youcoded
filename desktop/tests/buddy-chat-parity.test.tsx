@@ -20,6 +20,7 @@ import { requestOpenRouterKeyBox } from '../src/renderer/openrouter-key-request'
 import { CLOSE_PROMPT_SUPPRESS_KEY } from '../src/renderer/components/CloseSessionPrompt';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 import { showOtherAgents } from '../src/renderer/components/linked-agents-nav';
+import { OPEN_ASSISTANTS_EVENT, requestAssistantEdit } from '../src/renderer/components/open-assistants';
 
 let send: ReturnType<typeof vi.fn>;
 let sendInput: ReturnType<typeof vi.fn>;
@@ -98,6 +99,15 @@ describe('a queued message in the buddy', () => {
 
     await act(async () => { await seen.chat.onSendQueuedNow('s1', 'q3'); });
     expect(queueSendNow).toHaveBeenCalledWith('s1', 'q3');
+  });
+});
+
+describe('"Edit <assistant>" in the buddy', () => {
+  it('tells the main window which assistant', async () => {
+    claudeStub({ provider: 'native' });
+    await openBuddy();
+    act(() => { requestAssistantEdit('Tutor'); window.dispatchEvent(new CustomEvent(OPEN_ASSISTANTS_EVENT)); });
+    expect((window as any).claude.buddy.openMain).toHaveBeenLastCalledWith({ show: 'assistants', assistant: 'Tutor' });
   });
 });
 
