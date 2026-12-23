@@ -454,6 +454,70 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     }
   });
 
+  /** Leaves the repo mid-merge: `side` and `main` changed the same lines. */
+  async function midMerge(side: () => Promise<void>, main: () => Promise<void>) {
+    sh(root, ['config', 'user.name', 'Test']);
+    sh(root, ['config', 'user.email', 't@t.t']);
+    sh(root, ['checkout', '-b', 'side']);
+    await side();
+    sh(root, ['add', '-A']);
+    sh(root, ['commit', '-m', 'side change']);
+    sh(root, ['checkout', 'main']);
+    await main();
+    sh(root, ['add', '-A']);
+    sh(root, ['commit', '-m', 'main change']);
+    try { sh(root, ['merge', 'side']); } catch { /* expected: conflict */ }
+  }
+  const put = (name: string, text: string | Buffer) => fs.promises.writeFile(path.join(root, name), text);
+
+  it('a conflict fixed by hand can be included and committed', async () => {
+    await put('b.txt', 'b\n');
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '-m', 'add b']);
+    await midMerge(
+      async () => { await put('a.txt', 'side\ntwo\n'); await put('b.txt', 'b side\n'); },
+      async () => { await put('a.txt', 'main\ntwo\n'); await put('b.txt', 'b main\n'); },
+    );
+    // Markers still in both files.
+    let r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.conflicted).toBe(true);
+    expect(r.unmerged).toEqual(['a.txt', 'b.txt']);
+
+    await put('a.txt', 'main and side\ntwo\n');
+    r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.conflicted).toBe(false);
+    // Resolved by hand but not yet included: git still refuses the commit.
+    expect(r.unmerged).toEqual(['a.txt', 'b.txt']);
+
+    expect((await gitStage(root, 'a.txt')).ok).toBe(true);
+    await put('b.txt', 'b both\n');
+    expect((await gitStage(root, 'b.txt')).ok).toBe(true);
+    r = await gitFileReview(root, 'a.txt');
+    expect(r.unmerged).toEqual([]);
+    expect(r.stagedCount).toBe(2);
+    expect((await gitCommit(root, 'merge side')).ok).toBe(true);
+  });
+
+  it('a merge resolved back to what was there before can still be committed', async () => {
+    await midMerge(() => put('a.txt', 'side\ntwo\n'), () => put('a.txt', 'main\ntwo\n'));
+    await put('a.txt', 'main\ntwo\n');
+    expect((await gitStage(root, 'a.txt')).ok).toBe(true);
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r).toMatchObject({ uncommitted: null, stagedCount: 0, unmerged: [], mergeReady: true });
+    expect((await gitCommit(root, 'merge side')).ok).toBe(true);
+    expect((await gitFileReview(root, 'a.txt')).mergeReady).toBe(false);
+  });
+
+  it.each([
+    ['deleted on one side', () => fs.promises.rm(path.join(root, 'a.txt')), () => put('a.txt', 'main\ntwo\n')],
+    ['a binary file', () => put('a.txt', Buffer.from([0, 1, 2])), () => put('a.txt', Buffer.from([0, 3, 4]))],
+  ])('a conflict with no markers to check (%s) stays conflicted', async (_n, side, main) => {
+    await midMerge(side as () => Promise<void>, main as () => Promise<void>);
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.conflicted).toBe(true);
+    expect(r.mergeReady).toBe(false);
+  });
+
   // Unmerged (`u`) porcelain lines must report as conflicted, never clean.
   it('fileStatus + fileReview: a mid-merge conflicted file reports conflicted, never clean', async () => {
     sh(root, ['checkout', '-b', 'side']);

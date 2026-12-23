@@ -3,7 +3,7 @@
 import fs from 'fs';
 import path from 'path';
 import { shell } from 'electron';
-import { execGit, resolveRepoRoot } from './git-exec';
+import { execGit, resolveRepoRoot, MAX_BUFFER } from './git-exec';
 import {
   parsePorcelainV2, parseNumstat, parseLogRecords, parseUnifiedDiff,
   countsFromHunks, synthesizeAddHunk,
@@ -78,6 +78,17 @@ async function worktreeAddCounts(abs: string): Promise<GitFileCounts> {
   return text === null ? { added: 0, removed: 0 } : countsFromHunks([synthesizeAddHunk(text)]);
 }
 
+// A both-changed file whose markers are gone was resolved by hand, so including it is safe. Anything that
+// cannot be checked (binary, oversized, unreadable) stays in conflict.
+async function resolvedByHand(abs: string): Promise<boolean> {
+  try {
+    const stat = await fs.promises.lstat(abs);
+    if (!stat.isFile() || stat.size > MAX_BUFFER) return false;
+    const bytes = await fs.promises.readFile(abs);
+    return !bytes.subarray(0, 8000).includes(0) && !/^(<<<<<<<|>>>>>>>)/m.test(bytes.toString('utf8'));
+  } catch { return false; }
+}
+
 // One run at a time per file: an answer costs three git processes, and spawning them blocks the main process.
 // Requests during a run share ONE follow-up, so a burst costs at most two runs and still sees every change.
 const fileStatusRuns = new Map<string, { running: Promise<GitFileStatusResult>; next?: Promise<GitFileStatusResult> }>();
@@ -142,6 +153,7 @@ export async function gitFileReview(
 ): Promise<GitFileReviewResult> {
   const base: Omit<GitFileReviewResult, 'ok' | 'error'> = {
     isRepo: false, branch: null, uncommitted: null, log: [], hasMore: false, stagedCount: 0,
+    unmerged: [], mergeReady: false,
   };
   const loc = await locate(projectRoot, relPath);
   if (loc === 'outside') return fail<GitFileReviewResult>(base, 'path-outside-project');
@@ -155,9 +167,14 @@ export async function gitFileReview(
   const parsed = parsePorcelainV2(status.stdout);
   const entry = parsed.files.find((f) => f.path === rel) ?? null;
   const stagedCount = parsed.files.filter((f) => f.staged).length;
+  const unmerged = parsed.files.filter((f) => f.kind === 'conflicted').map((f) => f.path);
+  // A merge resolved to what was already here has nothing staged, yet still needs its commit.
+  const mergeReady = stagedCount === 0 && unmerged.length === 0
+    && (await execGit(repoRoot, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'])).code === 0;
 
   let uncommitted: GitUncommitted | null = null;
   if (entry) {
+    const conflicted = entry.kind === 'conflicted' && !(entry.markers && await resolvedByHand(abs));
     // cat-file -e answers "does HEAD have a copy of this file?" — false for
     // untracked, staged-new AND unborn-HEAD repos, which all render as pure
     // additions (there is nothing to diff against).
@@ -167,13 +184,13 @@ export async function gitFileReview(
       const text = await readNewText(abs);
       const hunks = text === null ? [] : [synthesizeAddHunk(text)];
       const binary = text === null; // shown as the "no line diff" stub
-      uncommitted = { hunks, counts: countsFromHunks(hunks), staged: entry.staged, untracked: entry.untracked, inHead: false, binary, conflicted: entry.kind === 'conflicted' };
+      uncommitted = { hunks, counts: countsFromHunks(hunks), staged: entry.staged, untracked: entry.untracked, inHead: false, binary, conflicted };
     } else {
       const diff = await execGit(repoRoot, ['diff', 'HEAD', '--', rel]);
       // A diff too large to read is a "no line diff" stub: history and Revert must still be reachable.
       if (diff.code !== 0 && !diff.tooLarge) return fail<GitFileReviewResult>(base, errText(diff));
       const { hunks, binary } = diff.tooLarge ? { hunks: [], binary: true } : parseUnifiedDiff(diff.stdout);
-      uncommitted = { hunks, counts: countsFromHunks(hunks), staged: entry.staged, untracked: false, inHead: true, binary, conflicted: entry.kind === 'conflicted' };
+      uncommitted = { hunks, counts: countsFromHunks(hunks), staged: entry.staged, untracked: false, inHead: true, binary, conflicted };
     }
   }
 
@@ -197,7 +214,7 @@ export async function gitFileReview(
 
   return {
     ok: true, isRepo: true, branch: parsed.branch,
-    uncommitted, log: entries.slice(0, LOG_PAGE), hasMore, stagedCount,
+    uncommitted, log: entries.slice(0, LOG_PAGE), hasMore, stagedCount, unmerged, mergeReady,
   };
 }
 

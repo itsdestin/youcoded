@@ -10,6 +10,8 @@ export interface PorcelainEntry {
   kind: 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflicted';
   // Lets Discard restore a renamed file's old path; only set for rename/copy lines.
   origPath?: string;
+  /** Conflicted, and both sides have a version: git writes such a conflict into the file as markers. */
+  markers?: true;
 }
 
 // git status --porcelain=v2 -z --branch. NUL-delimited record shapes:
@@ -46,7 +48,8 @@ export function parsePorcelainV2(text: string): { branch: string | null; files: 
       // Unmerged lines have 10 fields before the path. staged:false on purpose: git
       // cannot commit them, so they must not inflate the staged count.
       const p = line.split(' ').slice(10).join(' ');
-      files.push({ path: p, staged: false, unstaged: true, untracked: false, kind: 'conflicted' });
+      const xy = line.slice(2, 4);
+      files.push({ path: p, staged: false, unstaged: true, untracked: false, kind: 'conflicted', ...(xy === 'UU' || xy === 'AA' ? { markers: true as const } : {}) });
     } else if (line.startsWith('? ')) {
       files.push({ path: line.slice(2), staged: false, unstaged: true, untracked: true, kind: 'untracked' });
     }

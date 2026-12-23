@@ -8,7 +8,7 @@ import { promisify } from 'util';
 const execFileP = promisify(execFile);
 
 const GIT_TIMEOUT_MS = 60_000;
-const MAX_BUFFER = 16 * 1024 * 1024; // large diffs; UnifiedDiff paginates client-side
+export const MAX_BUFFER = 16 * 1024 * 1024; // large diffs; UnifiedDiff paginates client-side
 
 export interface GitExecResult {
   code: number;

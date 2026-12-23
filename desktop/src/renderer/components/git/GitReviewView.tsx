@@ -49,6 +49,8 @@ const OP_FAILED: Record<OpKind, string> = {
 };
 // A computer git was never set up on: every commit fails, and Try again alone cannot help.
 const NO_GIT_IDENTITY = /Please tell me who you are|Author identity unknown|unable to auto-detect email address|empty ident name/;
+const unmergedNames = (files: string[]) =>
+  files.slice(0, 3).join(', ') + (files.length > 3 ? ` and ${files.length - 3} more` : '');
 const opSentence = (kind: OpKind, detail: string) => (kind === 'commit' && NO_GIT_IDENTITY.test(detail)
   ? 'Git doesn’t have your name and email yet. Ask the assistant to set them up, then try again.'
   : OP_FAILED[kind]);
@@ -199,7 +201,10 @@ export function GitReviewView({
   };
 
   const stagedCount = review?.stagedCount ?? 0;
-  const canCommit = !busy && stagedCount > 0 && message.trim().length > 0;
+  const unmerged = review?.unmerged ?? [];
+  const mergeReady = review?.mergeReady ?? false;
+  // git refuses any commit while a file is unmerged; a resolved merge commits even with nothing staged.
+  const canCommit = !busy && unmerged.length === 0 && (stagedCount > 0 || mergeReady) && message.trim().length > 0;
   const uncommitted = review?.uncommitted ?? null;
 
   // Named, so Try again runs exactly what the control runs, with the current message.
@@ -370,7 +375,7 @@ export function GitReviewView({
       </div>
 
       {/* A commit takes the whole index (repo-wide), and a clean file's review is read-only. */}
-      {uncommitted && (
+      {(uncommitted || mergeReady) && (
         <div className="shrink-0 border-t border-edge px-2 py-2 bg-inset">
           {/* One error slot, opError first. Retrying a failed revert asks again: it destroys. */}
           {opError ? (
@@ -381,7 +386,7 @@ export function GitReviewView({
                 onRetry={opError.kind === 'commit' ? () => void commitNow() : toggleInclude}
               />
             </div>
-          ) : externalError ? (
+          ) : externalError && uncommitted ? (
             <div className="mb-1">
               <GitFailure
                 sentence={uncommitted.inHead ? 'The changes couldn’t be reverted.' : 'The file couldn’t be moved to the trash.'}
@@ -405,10 +410,14 @@ export function GitReviewView({
             className="mt-1 w-full"
             onClick={() => void commitNow()}
           >
-            {`Commit ${stagedCount} staged file${stagedCount === 1 ? '' : 's'}`}
+            {mergeReady ? 'Commit the merge' : `Commit ${stagedCount} staged file${stagedCount === 1 ? '' : 's'}`}
           </Button>
           {/* Why the button is disabled. */}
-          {stagedCount === 0 && (
+          {unmerged.length > 0 ? (
+            <div className="mt-1 text-2xs text-fg-muted">
+              {`Commit is off until these conflicts are resolved and included: ${unmergedNames(unmerged)}.`}
+            </div>
+          ) : stagedCount === 0 && !mergeReady && (
             <div className="mt-1 text-2xs text-fg-muted">
               Tick “Include in commit” on a change above to choose what gets committed.
             </div>

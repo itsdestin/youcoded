@@ -19,7 +19,7 @@ const review: GitFileReviewResult = {
     { sha: 'a'.repeat(40), shortSha: 'aaaaaaa', subject: 'fix: first', authorDate: '2026-07-22T10:00:00Z', pathAtCommit: 'old-name.ts', counts: { added: 3, removed: 1 } },
     { sha: 'b'.repeat(40), shortSha: 'bbbbbbb', subject: 'feat: second', authorDate: '2026-07-21T10:00:00Z', pathAtCommit: 'src/f.ts', counts: null },
   ],
-  hasMore: false, stagedCount: 0,
+  hasMore: false, stagedCount: 0, unmerged: [], mergeReady: false,
 };
 
 function mountWith(overrides: Partial<typeof review> = {}, props: Partial<React.ComponentProps<typeof GitReviewView>> = {}) {
@@ -46,6 +46,22 @@ function mountWith(overrides: Partial<typeof review> = {}, props: Partial<React.
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('GitReviewView', () => {
+  it('keeps Commit off while any file is in conflict, and names the files', async () => {
+    mountWith({ stagedCount: 2, unmerged: ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'] });
+    await screen.findByText('Uncommitted changes');
+    fireEvent.change(screen.getByPlaceholderText('Commit message'), { target: { value: 'x' } });
+    expect(screen.getByRole('button', { name: 'Commit 2 staged files' })).toBeDisabled();
+    expect(screen.getByText('Commit is off until these conflicts are resolved and included: a.txt, b.txt, c.txt and 2 more.')).toBeInTheDocument();
+  });
+
+  it('offers the merge commit when nothing is left to include', async () => {
+    const git = mountWith({ uncommitted: null, mergeReady: true });
+    const button = await screen.findByRole('button', { name: 'Commit the merge' });
+    fireEvent.change(screen.getByPlaceholderText('Commit message'), { target: { value: 'merge' } });
+    fireEvent.click(button);
+    await waitFor(() => expect(git.commit).toHaveBeenCalledWith('/proj', 'merge', 'src/f.ts'));
+  });
+
   it('renders sub-header title, branch chip, uncommitted card first and expanded', async () => {
     mountWith();
     await waitFor(() => expect(screen.getByText('Uncommitted changes')).toBeInTheDocument());
