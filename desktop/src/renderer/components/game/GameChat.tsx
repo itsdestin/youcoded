@@ -10,10 +10,12 @@ interface Props {
 export default function GameChat({ connection }: Props) {
   const state = useGameState();
   const [text, setText] = useState('');
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    // Only the list scrolls: scrollIntoView would also push the whole window up.
+    const list = listRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
   }, [state.chatMessages]);
 
   const send = () => {
@@ -40,7 +42,7 @@ export default function GameChat({ connection }: Props) {
         <SectionLabel>Game chat</SectionLabel>
       </div>
 
-      <div className="scroll-mask flex-1 overflow-y-auto px-3 py-1.5 flex flex-col gap-1">
+      <div ref={listRef} className="scroll-mask scroll-smooth flex-1 overflow-y-auto px-3 py-1.5 flex flex-col gap-1">
         {state.chatMessages.length === 0 ? (
           <p className="text-xs text-fg-muted italic">No messages yet</p>
         ) : (
@@ -53,7 +55,6 @@ export default function GameChat({ connection }: Props) {
             </div>
           ))
         )}
-        <div ref={bottomRef} />
       </div>
 
       <div className="px-3 py-2 shrink-0">
