@@ -187,7 +187,8 @@ export function sessionRegistryReducer(state: SessionRegistryState, action: Sess
     case 'started': return changed(state, { started: include(state.started, action.ids) });
     case 'quiet': return changed(state, { quiet: include(state.quiet, [action.id]) });
     case 'moved': return { ...state, moved: new Map(state.moved).set(action.id, action.info) };
-    case 'ended': return { ...state, ended: new Map(state.ended).set(action.id, action.info) };
+    // Marked on the row too: the header's menu and drag read it there.
+    case 'ended': return { ...state, sessions: state.sessions.map((s) => (s.id === action.id ? { ...s, ended: true } : s)), ended: new Map(state.ended).set(action.id, action.info) };
     case 'remove': return changed(state, { ...drop(state, action.id), sessions: unlist(state.sessions, action.id), moved: without(state.moved, action.id), ended: without(state.ended, action.id) });
     case 'release': return changed(state, { ...drop(state, action.id, true), sessions: unlist(state.sessions, action.id) });
     case 'takenOver': return changed(state, drop(state, action.id));

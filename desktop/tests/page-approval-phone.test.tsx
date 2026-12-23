@@ -51,7 +51,25 @@ describe('a paired phone and a folder', () => {
 describe('a program this computer cannot run', () => {
   it('says why under the program, before Allow', () => {
     w.claude = {};
-    render(<PageApproval page={page([{ ...program, file: 'a.py', cannotRun: 'Python is not installed on this computer, so this program cannot run.' }])} onNotNow={() => {}} />);
-    expect(screen.getByText('Python is not installed on this computer, so this program cannot run.')).toBeInTheDocument();
+    render(<PageApproval page={page([{ ...program, file: 'a.py', cannotRun: 'Python was not found on this computer, so this program cannot run.' }])} onNotNow={() => {}} />);
+    expect(screen.getByText('Python was not found on this computer, so this program cannot run.')).toBeInTheDocument();
+  });
+});
+
+// Someone else's page cannot be drawn in the Android app (no wall), so its card must not collect a yes first.
+describe('the Android app and a page from someone else', () => {
+  it('says where it opens instead of offering Allow', () => {
+    w.__PLATFORM__ = 'android'; w.claude = { capabilities: { pageFiles: false } };
+    const chats = { id: 'c', kind: 'chats' as const, access: 'lookup' as const, scope: { all: true as const }, approved: false };
+    render(<PageApproval page={{ ...page([chats]), foreign: true }} onNotNow={() => {}} />);
+    expect(screen.queryByRole('button', { name: 'Allow and open' })).toBeNull();
+    expect(screen.getByRole('button', { name: /Finish on your computer/ })).toBeDisabled();
+    expect(screen.getByText('This page came from someone else. For now it can only be opened on your computer.')).toBeInTheDocument();
+  });
+  it('asks for no tick that could not be used', () => {
+    setConnectionMode('remote'); w.claude = { capabilities: { pageFiles: true, wall: true }, wall: { open: () => {} } };
+    render(<PageApproval page={{ ...page([program]), foreign: true }} onNotNow={() => {}} />);
+    expect(screen.getByText(/Nobody has reviewed this program/)).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).toBeNull();
   });
 });

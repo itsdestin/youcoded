@@ -61,10 +61,12 @@ import { flushOfficeComments } from './office/office-comments';
 import { refuseCloseForUnsaved, refuseQuitForUnsaved, watchUnsavedEdits } from './unsaved-quit';
 import { syncJournals } from './office/office-journal-sync';
 import { createCloseGate } from './window-close-gate';
-import { gatedQuit, onWillQuit, quitAfterTeardown, shutdownStep, requestInstallRestart, registerInstallExit, currentExitAction, takeUntrackForTeardown } from './app-restart';
+import { gatedQuit, onWillQuit, quitAfterTeardown, shutdownStep, requestInstallRestart, registerInstallExit, currentExitAction, takeUntrackForTeardown, reopenAfterExit } from './app-restart';
+import { builtAppUserData, handleSecondLaunch } from './single-instance';
 import { relaunchApp } from './linux-relaunch';
 import { createRestartToUpdate } from './update-restart';
 import { bindUpdateRestart } from './ipc/update';
+import { reportLaunchFailure } from './launch-failure';
 import { FirstRunManager, healBackupConfig, type FirstRunNativeDeps } from './first-run';
 import { bindFirstRunManager } from './ipc/first-run';
 // The ChatGPT account object is built in createWindow and shared with the IPC layer and both first-run paths.
@@ -76,6 +78,7 @@ import { stopSyncSpaces, setSyncSpacesWindowBroadcaster } from './sync-spaces/se
 import type { LeaseClient } from './conversations/lease-client';
 // Imported statically so the non-async quit path can call stopConversationStore() directly.
 import { stopConversationStore } from './conversations/service';
+import { getPagesService } from './pages/pages-service';
 import { getAutomationsService } from './automations/automations-service';
 import { stopChatsearchIndex } from './chatsearch-index/index-service';
 import { stopOutboxDrain, type OutboxBroadcast } from './chatsearch-index/outbox-drain';
@@ -173,6 +176,8 @@ const closeRequests = createCloseRequestManager({
   genId: () => randomUUID(),
 });
 const updatePromptTracker = createUpdatePromptTracker(closeRequests);
+// The window showing the Restart-to-update question, so a quit can withdraw it from that one.
+let updateAskedIn: number | null = null;
 // Built inside createWindow; the quit path and the post-window services read them.
 let conversationLeases: ReturnType<typeof createConversationLeases> | null = null;
 let leaseClient: LeaseClient | null = null;
@@ -238,16 +243,12 @@ remoteServer.onStatusChange((status) => {
 
 setSyncSpacesWindowBroadcaster(sendSyncEventToWindows); // module load: no sync event can precede it
 
-// A set YOUCODED_PROFILE (any value, so a typo cannot install hooks) marks a dev instance with its own userData.
-// Must run before app.whenReady().
-const DEV_PROFILE = process.env.YOUCODED_PROFILE;
-// Read BEFORE the override below: the built app's folder holds the machine identity, which a dev profile reads
-// rather than minting its own (device-identity.ts).
-const BUILT_APP_USER_DATA = app.getPath('userData');
-if (DEV_PROFILE) {
-  app.setPath('userData', path.join(app.getPath('appData'), `youcoded-${DEV_PROFILE}`));
-  app.setName(DEV_PROFILE === 'dev' ? 'YouCoded Dev' : `YouCoded Dev (${DEV_PROFILE})`);
-}
+// Opening the app again reaches this copy (single-instance.ts); a dev profile's own folder is already set there.
+app.on('second-instance', () => handleSecondLaunch({
+  closing: () => !!shuttingDown,
+  reopenAfterExit,
+  window: () => survivingMainWindow(mainWindow, windowRegistry, windowFromWcId),
+}));
 
 // Match the installer's AppUserModelID so the running app shares the pinned taskbar button; that button then wears
 // the shortcut's icon, so theme icons reach it through windows-taskbar-icon.ts. Before any window.
@@ -423,7 +424,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   // Installer launch check: did the main window render?
   if (isSmokeTest()) reportWhenRendered(mainWindow.webContents);
 
-  conversationLeases = createConversationLeases(app.getPath('userData'), BUILT_APP_USER_DATA);
+  conversationLeases = createConversationLeases(app.getPath('userData'), builtAppUserData());
   leaseClient = conversationLeases.leaseClient;
 
   // Built here, after the dev-profile userData override, never beside remoteServer: a dev instance would otherwise
@@ -551,10 +552,15 @@ function bindWindowPlumbing() {
   bindUpdateRestart(createRestartToUpdate({
     service: () => getUpdateService(),
     allSessionIds: () => windowRegistry.getWindowIds().flatMap((id) => windowRegistry.sessionsForWindow(id)),
-    ask: async (count) => {
-      // WHY pickLiveWindow: window 1 may be closed while another stays open; the dead reference hid the prompt.
-      const win = pickLiveWindow(null, mainWindow);
+    ask: async (count, from) => {
+      // The window whose button was pressed, or the question waits behind it. WHY pickLiveWindow: window 1 may be
+      // closed while another stays open; the dead reference hid the prompt.
+      const win = pickLiveWindow(from === undefined ? null : webContents.fromId(from), mainWindow);
       if (!win || !canDeliverToRenderer(win.webContents)) return { close: false };
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+      updateAskedIn = win.webContents.id;
       updatePromptTracker.shownIn(win.webContents.id);
       return closeRequests.request(UPDATE_REQUEST_KEY, count, (push) => sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]), { reason: 'update' });
     },
@@ -589,7 +595,7 @@ if (!app.isPackaged && process.env.YOUCODED_SOFTWARE_DRAWING === '1') {
 // Do NOT add --disable-features=EvictionThrottlesDraw for a transparent window: on native Wayland it freezes the
 // window on its first blank frame. A probe silently on XWayland shows the opposite.
 
-// The unhandledRejection listener above logs a bootstrap failure and keeps the app alive.
+let windowReady = false;
 void app.whenReady().then(async () => {
   perfMark('main:when-ready');
   // Drawing can fall back to the processor mid-run; every window is told so it can offer to reduce effects.
@@ -725,6 +731,7 @@ void app.whenReady().then(async () => {
   perfMark('main:create-window:start');
   const outboxBroadcast = createWindow(isFirstRun ? firstRunManager : undefined);
   perfMark('main:create-window:done');
+  windowReady = true;
   bindWindowPlumbing();
 
   const buddyManager = await startBuddy({
@@ -761,6 +768,9 @@ void app.whenReady().then(async () => {
   });
 
   perfMark('main:post-window:done');
+}).catch((err) => {
+  log('ERROR', 'main', 'launch failed', { error: err instanceof Error ? (err.stack ?? err.message) : String(err) });
+  return reportLaunchFailure(err, windowReady);
 });
 
 // The Browser: a conversation that ends closes its tabs (assistant-browser/browser-main.ts).
@@ -771,7 +781,8 @@ wireBrowserSessionCleanup(sessionManager);
 // A quit beats any close prompt still waiting: settle them as "keep tracked" synchronously, before any await.
 function settlePendingCloseRequests(): void {
   closeRequests.settleAll((windowId, requestId) => {
-    const win = windowId === UPDATE_REQUEST_KEY ? pickLiveWindow(null, mainWindow) : windowFromWcId(windowId); // the update prompt is shown in the main window
+    const win = windowId !== UPDATE_REQUEST_KEY ? windowFromWcId(windowId)
+      : pickLiveWindow(updateAskedIn === null ? null : webContents.fromId(updateAskedIn), mainWindow);
     if (win && !win.isDestroyed()) sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST_CANCELLED, [{ requestId }]);
   });
 }
@@ -790,6 +801,9 @@ async function runShutdown(): Promise<void> {
   // WHY first: from here on, an automation run whose program ends was cut off by the app closing, not failed,
   // so it stays resumable and is not recorded as failed (AutomationRunner.beginQuit).
   try { getAutomationsService()?.beginQuit(); } catch { /* benign: no automations service yet, so there is no run to protect */ }
+  // A page's helper programs run in their own process groups with their time limit held here: left alone they
+  // would outlive the app and have no limit.
+  try { getPagesService()?.stop(); } catch { /* benign: quitting */ }
   // Untrack only once the unsaved-files gate has passed, and before the flush below writes it.
   for (const sid of takeUntrackForTeardown()) welcomeBackStore?.untrack(sid);
   // The install's prepare step runs alongside the rest of teardown.

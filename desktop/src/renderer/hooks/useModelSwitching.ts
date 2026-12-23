@@ -73,16 +73,28 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
   // Shift+Tab (usePermissionCycling): a floating card beside the chat only counts with focus inside it.
   const popupOpen = usePopupOpen();
   useEffect(() => {
+    // One switch per press. Tracked here as well as e.repeat, which Linux does not reliably set.
+    let held = false;
     const handler = (e: KeyboardEvent) => {
-      // Shift+Space is ordinary typing in a text box.
+      // Shift+Space is ordinary typing in a text box; in a popup it must not change the model behind it (as Shift+Tab).
       if (isTypingTarget(e.target as Element) || popupOpen({ coveringOnly: true }) || (e.target as Element).closest?.('[role="dialog"]')) return;
       if (e.shiftKey && e.key === ' ') {
         e.preventDefault();
+        if (e.repeat || held) return;
+        held = true;
         cycleModelRef.current?.();
       }
     };
+    const released = (e: KeyboardEvent) => { if (e.key === ' ') held = false; };
+    const lostFocus = () => { held = false; };
     window.addEventListener('keydown', handler, true);
-    return () => window.removeEventListener('keydown', handler, true);
+    window.addEventListener('keyup', released, true);
+    window.addEventListener('blur', lostFocus);
+    return () => {
+      window.removeEventListener('keydown', handler, true);
+      window.removeEventListener('keyup', released, true);
+      window.removeEventListener('blur', lostFocus);
+    };
   }, [popupOpen]);
 
   // Verify against the transcript.

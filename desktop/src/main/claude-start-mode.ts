@@ -46,14 +46,17 @@ export async function refreshUserDefaultMode(): Promise<void> {
 let rememberedSystemPrompt = '';
 /** The box's own limit. Windows refuses a command line much past this. */
 const SYSTEM_PROMPT_MAX = 20_000;
+const WINDOWS_APPEND_MAX = 28_000;
 
-/** The one --append-system-prompt value: the app's own note, then the person's box. Empty when there is neither. */
-export function appendedSystemPrompt(appNote: string | undefined): string {
+/** The one --append-system-prompt value: the app's own notes (a page chat's opening note first), then the person's
+ *  box. Empty when there is none. */
+export function appendedSystemPrompt(...appNotes: Array<string | undefined>): string {
   // Windows re-joins arguments into one command line, and an npm-installed claude.cmd cuts it at a line
   // break or mangles a double quote: no break anywhere, the one between the two parts included.
   const win = process.platform === 'win32';
-  const mine = win ? rememberedSystemPrompt.replace(/\r?\n/g, ' ').replace(/"/g, "'") : rememberedSystemPrompt;
-  return [appNote, mine].filter(Boolean).join(win ? ' ' : '\n\n');
+  const all = [...appNotes, rememberedSystemPrompt].filter(Boolean).join(win ? ' ' : '\n\n');
+  // A page's note and the box together can pass what a Windows command line holds, and the chat would not start.
+  return win ? all.replace(/\r?\n/g, ' ').replace(/"/g, "'").slice(0, WINDOWS_APPEND_MAX) : all;
 }
 
 export async function refreshUserSystemPrompt(): Promise<void> {

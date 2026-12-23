@@ -676,6 +676,17 @@ describe('organizing', () => {
       expect((window as any).claude.session.setFlag).toHaveBeenCalledWith('cc-1', 'complete', true);
     });
 
+    it('says so when a change is refused, instead of silently undoing the tick', async () => {
+      (window as any).claude.session.setFlag = vi.fn().mockResolvedValue({ ok: false, error: 'could not be saved' });
+      const notices: string[] = [];
+      const hear = (e: Event) => notices.push((e as CustomEvent).detail.message);
+      window.addEventListener('youcoded:notice', hear);
+      mount();
+      fireEvent.click(await screen.findByRole('button', { name: 'Mark CC Chat complete' }));
+      await waitFor(() => expect(notices).toEqual(["Couldn't save this change."]));
+      window.removeEventListener('youcoded:notice', hear);
+    });
+
     it('offers to undo once complete', async () => {
       mockWindowClaude([row({ flags: { complete: true } })]);
       mount();

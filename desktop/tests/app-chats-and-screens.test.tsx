@@ -25,6 +25,7 @@ vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
 
 import { mountBusyApp, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
 import { setConnectionMode } from '../src/renderer/platform';
+import { REMOTE_REFRESH_EVENT } from '../src/renderer/remote-events';
 import { flushRecoveryDrafts, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
 import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { ReplyAttention } from '../src/main/reply-attention';
@@ -279,6 +280,44 @@ describe('App: each chat keeps its own values', () => {
     await resume();
     expect(active()).toBe(resumed);
     expect((await openIds()).length).toBe(count);
+  });
+
+  it('a resume that fails says why', async () => {
+    let fail = false;
+    await mount(2, (claude) => {
+      const session = claude.session;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'create' ? (...a: any[]) => (fail ? Promise.reject(new Error('This conversation could not be resumed — its saved data is missing.')) : session.create(...a)) : session[k]),
+      });
+    });
+    savedConversation('saved talk');
+    fail = true;
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: { claudeSessionId: 'saved-1', projectSlug: 'p', projectPath: '/home/destin/p' } }));
+    });
+    await app.wait(1000);
+    expect(document.body.textContent).toContain('Couldn\'t resume this conversation: This conversation could not be resumed — its saved data is missing.');
+  });
+
+  it('a resumed chat whose messages cannot be read says so instead of looking new, and Try again reads them', async () => {
+    let fail = false;
+    let opens = 0;
+    await mount(2, (claude) => {
+      const session = claude.session;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'open' ? (...a: any[]) => { if (!fail) return session.open(...a); opens++; return Promise.reject(new Error('read failed')); } : session[k]),
+      });
+    });
+    savedConversation('saved talk');
+    fail = true;
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: { claudeSessionId: 'saved-1', projectSlug: 'p', projectPath: '/home/destin/p' } }));
+    });
+    await app.wait(3000);
+    expect(document.body.textContent).toContain('Couldn\'t load this conversation\'s messages.');
+    const asks = opens;
+    await click(button('Try again'), 'Try again');
+    expect(opens).toBe(asks + 1);
   });
 
   it('with no chat left, the welcome screen starts one and it takes the screen', async () => {
@@ -584,6 +623,24 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     await announce('shell-1', { provider: 'shell', shellName: 'fish' });
     await app.emit('sessionDestroyed', 'shell-1', 1);
     expect(await openIds()).not.toContain('shell-1');
+  });
+
+  it('a crashed chat stays even when the computer later answers that it is gone', async () => {
+    let gone = '';
+    await mount(2, (claude) => {
+      const session = claude.session;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'open' ? (req: any) => (req.sessionId === 'born-dead'
+          ? (gone ? Promise.resolve({ ok: false, gone: true, error: 'not open' }) : Promise.reject(new Error('not yet')))
+          : session.open(req)) : session[k]),
+      });
+    });
+    await announce('born-dead', { awaitingStart: true });
+    await app.emit('sessionDestroyed', 'born-dead', 1);
+    gone = 'born-dead';
+    await announce('phone-1'); // the list changes, so histories are asked for again
+    await go('born-dead');
+    expect(document.body.textContent).toContain('Session ended unexpectedly.');
   });
 });
 
@@ -906,5 +963,49 @@ describe('App: what the computer reported after the window opened', () => {
     await announce('new-1', { awaitingStart: true });
     await app.emit('hookEvent', { type: 'SessionStart', sessionId: 'new-1', payload: {} });
     expect(told).toEqual(['new-1']);
+  });
+});
+
+describe('App: an ended chat the computer says is gone', () => {
+  // The computer answers 'gone' for a chat that has ended; asking for its history again must not take the tab away.
+  it('stays after the chat list changes or the screen is refreshed, even if its history never loaded', async () => {
+    const ended = new Set<string>();
+    await mount(3, (claude) => {
+      const session = claude.session;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k !== 'open' ? session[k] : async (req: { sessionId: string }) => {
+          if (req.sessionId !== 'broken-1') return session.open(req);
+          if (ended.has(req.sessionId)) return { ok: false, gone: true, error: 'not open' };
+          throw new Error('not ready yet');
+        }),
+      });
+    });
+    await announce('broken-1', { awaitingStart: true });
+    ended.add('broken-1');
+    await app.emit('sessionDestroyed', 'broken-1', 1);
+    await announce('later-1');
+    await app.wait(500);
+    await act(async () => { window.dispatchEvent(new Event(REMOTE_REFRESH_EVENT)); });
+    await app.wait(500);
+    expect(await openIds()).toContain('broken-1');
+  });
+
+  // The answer to a request already on its way can still arrive after the chat ended.
+  it('stays when a history request made before it ended answers that it is gone', async () => {
+    let answer: (() => void) | undefined;
+    await mount(3, (claude) => {
+      const session = claude.session;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k !== 'open' ? session[k] : (req: { sessionId: string }) => (req.sessionId !== 'broken-1'
+          ? session.open(req)
+          : new Promise((resolve) => { answer = () => resolve({ ok: false, gone: true, error: 'not open' }); }))),
+      });
+    });
+    await announce('broken-1', { awaitingStart: true });
+    await app.emit('sessionDestroyed', 'broken-1', 1);
+    expect(answer).toBeDefined();
+    await act(async () => { answer!(); });
+    await app.wait(500);
+    expect(await openIds()).toContain('broken-1');
   });
 });
