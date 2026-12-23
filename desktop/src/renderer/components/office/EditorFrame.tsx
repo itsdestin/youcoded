@@ -13,8 +13,8 @@ import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } f
 import { EmptyState, ErrorState, LoadingState } from '../ui';
 import type { OfficeBridge, OfficeFile, OfficeSaveCopyResult } from '../../../shared/office-types';
 import { OFFICE_MODE_MESSAGE, OFFICE_THEME_MESSAGE, editorFontLinks, readOfficeTheme, watchOfficeTheme } from './office-theme';
-import { claimOfficeToken, clearNote, markChanged, markFailed, markNote, markSaved, markSaving, markUnchanged, mergeDuplicateTab, noteCloseFailedWhileHidden, noteCopying, noteRecoverOffer, onCommentsRequest, openCopyBeside, onDocumentReplaced, registerFlush, releaseOfficeToken, saveStateFor } from './office-store';
-import type { FlushResult } from './office-store';
+import { claimOfficeToken, clearNote, markChanged, markFailed, markNote, markSaved, markSaving, markUnchanged, mergeDuplicateTab, noteCloseFailedWhileHidden, noteCopying, noteRecoverOffer, onCommentsRequest, openCopyBeside, onDocumentReplaced, registerFlush, releaseOfficeToken, returnOfficeToken, saveStateFor, endInline, revealInline } from './office-store';
+import type { FlushResult, TokenHolder } from './office-store';
 import { ScreenMark } from '../../shoot-mode';
 import { useDismissTop } from '../../hooks/use-esc-close';
 import { plainMessage } from '../../utils/ipc-error';
@@ -34,6 +34,8 @@ export interface EditorFrameHandle {
   saveCopy(): Promise<OfficeSaveCopyResult>;
   /** "Close without saving" was confirmed: forget the unsaved changes so a close lets go. */
   discard(): Promise<void>;
+  /** "Close and keep changes for later": true once the recovery copy holds them and a close lets go. */
+  keepForLater(): Promise<boolean>;
     /** The strip's answer to edits kept for a file that changed since. */
   answerRecoverOffer(recover: boolean): Promise<void>;
 }
@@ -50,6 +52,8 @@ export const autosaveDelay = (handOverMs: number) =>
 const CLOSE_SAVE_WAIT_MS = 5_000;
 /** An asked-for save with no save_file by now failed: the editor can give up without telling us. */
 const REQUESTED_SAVE_LIMIT_MS = 60_000;
+const READ_ONLY = 'This file is read-only. Changes can be saved as a copy.';
+
 /** A failed save retries after these pauses, then STOPS and tells the person: a read-only file or
  *  full disk fails every time, each try is a whole save, and a quiet loop hides unsaved work. */
 export const SAVE_RETRY_DELAYS_MS = [10_000, 30_000, 60_000];
@@ -74,6 +78,8 @@ const REPLACED_WHILE_EDITING = 'This file was restored while you had unsaved cha
 /** The editor replayed changes a crash (or a window closed before its save) kept from it. */
 const RECOVERED = "Recovered changes that hadn't been saved.";
 const RECOVERED_OVER_CHANGE = "Recovered changes that hadn't been saved. The file had changed since; that version is in Versions.";
+/** A file panel's editor has no Versions button. */
+const RECOVERED_OVER_CHANGE_SLIM = "Recovered changes that hadn't been saved. The file had changed since; open it in Office to see Versions.";
 /** Said when the cause is not known, so it comes with Report bug and Diagnose. */
 const COULD_NOT_OPEN = "Office couldn't open this file.";
 
@@ -113,6 +119,11 @@ interface EditorFrameProps {
   onCloseFailed?: (message: string) => void;
   /** "Save a copy…" landed: the host moves this slot to the copy (same tab / same in-place slot). */
   onSwitchTo?: (copyPath: string, folder: string) => void;
+  /** Slim mode: another editor already has this file, so leave edit mode. `inOffice`: an Office
+   *  tab has it (now in front), so show the Office page. */
+  onGiveWay?: (inOffice: boolean) => void;
+  /** Whether the document is drawn (false while opening, or when it could not be). */
+  onOpenChange?: (open: boolean) => void;
 }
 
 // `bytes`: the frame can take raw bytes back for open_file / recovery_load (add-on that sets it).
@@ -130,7 +141,7 @@ const isSaveCmd = (cmd: string) => cmd === 'save_file';
 const isSaveAsCmd = (cmd: string) => cmd === 'save_dialog' || cmd === 'save_file_as';
 
 export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(function EditorFrame(
-  { file, hidden = false, slim = false, onCommandState, screen, closing = false, onClosed, onCloseFailed, onSwitchTo }, handleRef,
+  { file, hidden = false, slim = false, onCommandState, screen, closing = false, onClosed, onCloseFailed, onSwitchTo, onGiveWay, onOpenChange }, handleRef,
 ) {
   const ref = useRef<HTMLIFrameElement>(null);
   // 'unavailable': this host refuses Office outright (remote, phone) — a fact, not a failure.
@@ -168,6 +179,11 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   closeFailedCb.current = onCloseFailed;
   const switchToCb = useRef(onSwitchTo);
   switchToCb.current = onSwitchTo;
+  const giveWayCb = useRef(onGiveWay);
+  giveWayCb.current = onGiveWay;
+  const openChangeCb = useRef(onOpenChange);
+  openChangeCb.current = onOpenChange;
+  useEffect(() => { openChangeCb.current?.(phase === 'open'); }, [phase]);
   const hiddenRef = useRef(hidden);
   hiddenRef.current = hidden;
   const copyingRef = useRef(copying);
@@ -411,6 +427,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     const b = officeBridge();
     let gone = false;
     let token: string | null = null;
+    const mine: TokenHolder = { path: file.path, ...(slim ? { panel: { flush: () => flushRef.current() } } : {}) };
+    let takingFrom: TokenHolder | null = null; // a panel editor still saving before this frame takes over
     const failWith = (message: string) => { if (!gone) { setFailure(message); setPhase('failed'); } };
     if (parked) return;
     openErrorRef.current = '';
@@ -420,15 +438,38 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     b.open(file.path).then((r) => {
       if (!r.ok) { failWith(r.message); return; }
       if (gone) { void b.close(r.token).catch(() => {}); return; }
-      // Another tab already shows this file under another spelling (link, capitals): two editors
-      // would overwrite each other, so give back this share and bring that tab forward.
-      const keep = claimOfficeToken(r.token, file.path);
-      if (keep) { void b.close(r.token).catch(() => {}); mergeDuplicateTab(file.path, keep); return; }
+      // Another editor may already show this file under another spelling (see claimOfficeToken):
+      // two editors would overwrite each other.
+      const load = () => {
+        replacedRef.current = false;
+        // Edits kept from last time for a file that changed since: offered on the strip.
+        noteRecoverOffer(file.path, r.recoverOffer === true);
+        if (r.readOnly) markNote(file.path, READ_ONLY, { stay: true });
+        else if (saveStateFor(file.path).note === READ_ONLY) clearNote(file.path); // made writable since
+        setOpened({ token: r.token, origin: r.origin });
+      };
+      // Give back this share. An Office tab keeps the file: bring it forward.
+      const giveWay = (keep: string | null) => {
+        if (token) { releaseOfficeToken(token, mine); token = null; }
+        void b.close(r.token).catch(() => {}); // benign: a share main still holds is dropped with the window.
+        mergeDuplicateTab(file.path, keep);
+        giveWayCb.current?.(keep !== null);
+      };
+      const other = claimOfficeToken(r.token, mine);
+      if (other && !other.panel) { giveWay(other.path); return; }
       token = r.token;
-      replacedRef.current = false;
-      // Edits kept from last time for a file that changed since: offered on the strip.
-      noteRecoverOffer(file.path, r.recoverOffer === true);
-      setOpened({ token: r.token, origin: r.origin });
+      if (!other?.panel) { load(); return; }
+      // A file panel's editor has it: save its typing, end it, then load here.
+      takingFrom = other;
+      void other.panel.flush().then((saved) => {
+        if (gone) return;
+        takingFrom = null;
+        if (saved.ok) { endInline(other.path); load(); return; }
+        // It cannot save: it stays, shown with its reason and actions.
+        returnOfficeToken(r.token, other);
+        giveWay(null);
+        revealInline(other.path);
+      });
     }, (e: unknown) => {
       // Remote and phone refuse Office outright: a known fact, so a plain notice with no Retry
       // rather than "couldn't open", which would blame the file.
@@ -441,8 +482,14 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if (s.timer) { clearTimeout(s.timer); s.timer = 0; }
       if (s.requestTimer) { clearTimeout(s.requestTimer); s.requestTimer = 0; }
       if (retry.current.timer) { clearTimeout(retry.current.timer); retry.current.timer = 0; }
-      if (token) { releaseOfficeToken(token, file.path); void b.close(token).catch(() => {}); }
+      mine.gone = true;
+      if (token) {
+        // Closed mid-takeover: the panel editor still has the document, so it stays registered.
+        if (takingFrom && !takingFrom.gone) returnOfficeToken(token, takingFrom); else releaseOfficeToken(token, mine);
+        void b.close(token).catch(() => {});
+      }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- slim is fixed per frame
   }, [file.path, attempt, parked]);
 
   // Registered so Done and the header Office icon can wait for the last save, and so the quit
@@ -609,6 +656,19 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       }
     },
     discard: () => discardRef.current(),
+    keepForLater: async () => {
+      const b = officeBridge();
+      const t = openedRef.current?.token;
+      if (!b || !t) return false;
+      await journalRef.current(); // the newest typing into the recovery copy
+      const found = await b.invoke(t, 'recovery_candidates', {}).catch((cause: unknown) => { reportFailure({ what: 'check the recovery copy', cause, where: 'EditorFrame.keepForLater', show: 'log-only' }); return null; });
+      // A copy a write failed on (a full disk) is missing edits: keeping "it" would lose them.
+      if (!Array.isArray(found) || found.length === 0 || (found as Array<{ partial?: boolean }>).some((c) => c.partial)) return false;
+      replacedRef.current = true; // nothing more from this editor
+      discardPending();
+      markUnchanged(file.path);
+      return true;
+    },
     answerRecoverOffer: async (recover) => {
       const b = officeBridge();
       const t = openedRef.current?.token;
@@ -616,9 +676,16 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if (!b || !t) return;
       // Logged, never shown: the offer simply comes back next open.
       if (!recover) { await b.invoke(t, 'recovery_discard_held', {}).catch((cause: unknown) => reportFailure({ what: 'clear the kept changes', cause, where: 'EditorFrame.answerRecoverOffer', show: 'log-only' })); return; }
+      // Typing done since the open is not in the kept changes: save it first (it stays as a version). A failed save
+      // shows its own strip, and the offer stays.
+      if (!(await flushRef.current()).ok) { noteRecoverOffer(file.path, true); return; }
       // The kept edits become this document's journal; reopening the editor replays them.
       const ok = await b.invoke(t, 'recovery_accept_held', {}).catch(() => false);
-      if (ok !== true) { markNote(file.path, "Office couldn't recover the unsaved changes.", { failed: true }); return; }
+      if (ok !== true) {
+        noteRecoverOffer(file.path, true);
+        markNote(file.path, "Office couldn't recover the unsaved changes.", { failed: true });
+        return;
+      }
       discardPending();
       replacedRef.current = true;
       setPhase('starting');
@@ -765,7 +832,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         if (m.cmd === 'save_file_as' || (m.cmd === 'save_dialog' && result === null)) saveAsEnded();
         // The editor marks the document modified too, so autosave writes the recovered changes.
         if (m.cmd === 'recovery_load' && mountedRef.current) {
-          markNote(file.path, (result as { outsideChange?: unknown } | null)?.outsideChange === true ? RECOVERED_OVER_CHANGE : RECOVERED);
+          markNote(file.path, (result as { outsideChange?: unknown } | null)?.outsideChange === true ? (slim ? RECOVERED_OVER_CHANGE_SLIM : RECOVERED_OVER_CHANGE) : RECOVERED);
         }
         if (m.cmd === 'save_file_as' && mountedRef.current) {
           const r = result as { name?: unknown; folder?: unknown; file?: OfficeFile } | null;

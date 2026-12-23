@@ -1,7 +1,7 @@
 // The office:* channels. Main re-checks everything: an invoke needs an allow-listed command and a token for a document
 // the ASKING window opened. ipcMain is passed in for tests.
 import { randomBytes } from 'node:crypto';
-import { promises as fsp } from 'node:fs';
+import { constants as fsc, promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { types as utilTypes } from 'node:util';
 import { OFFICE_MAX_BYTES, type OfficeFile, type OfficeOpen, type OfficeSaveCopyResult, type OfficeStatus, type OfficeVersion } from '../../shared/office-types';
@@ -141,6 +141,12 @@ const errorKind = (e: unknown) => ({
 let activePruner: PruneScheduler | null = null;
 
 const PICTURE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'ico', 'tif', 'tiff', 'webp']);
+/** The editor's picture filter offers TIFF, which cannot be drawn (office-pictures.ts), and "All files": either way
+ *  the person could pick something and get nothing. TIFF stays in PICTURE_EXTS, or picturesOnly would refuse Insert
+ *  Picture altogether. */
+function drawableOnly(filters: unknown): unknown {
+  return (filters as Array<{ extensions: string[] }>).map((f) => ({ ...f, extensions: f.extensions.filter((e) => !/^(tiff?|\*)$/i.test(e)) })).filter((f) => f.extensions.length > 0);
+}
 /** True for Insert → Picture, false for the editor's own Open. */
 function picturesOnly(raw: unknown): boolean {
   if (!Array.isArray(raw)) return false;
@@ -181,13 +187,15 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
 
   // Both run in the document's queue; a failure is only logged.
   async function onOpened(s: OfficeSession): Promise<void> {
-    if (await versions.snapshot(deps.userData, s.path, 'opened', await fsp.readFile(s.path))) pruner?.request();
+    const bytes = await fsp.readFile(s.path);
+    // An empty file has nothing to restore.
+    if (bytes.length > 0 && await versions.snapshot(deps.userData, s.path, 'opened', bytes)) pruner?.request();
   }
   // Asked before reading the previous file (up to 200 MB).
   const snapshotDue = (s: OfficeSession) => Date.now() - s.lastSnapshotAt > AUTOSAVE_SNAPSHOT_MS;
   async function onSaved(s: OfficeSession, before: Buffer | null, changedOutside = false): Promise<void> {
     // before = the file just before this save. An outside change is kept regardless of pace.
-    if (!before || (!changedOutside && !snapshotDue(s))) return;
+    if (!before?.length || (!changedOutside && !snapshotDue(s))) return;
     try {
       if (await versions.snapshot(deps.userData, s.path, 'autosave', before)) pruner?.request();
     } finally {
@@ -304,7 +312,9 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     if (kind) void recent.add(deps.userData, describeFile(realPath, kind, new Date())).catch((e) => log('WARN', 'Office', 'adding to Recent failed', errorKind(e)));
     // Edits kept for a file changed outside: offered, never replayed on their own.
     const recoverOffer = await offerRecovery(realPath).catch((e) => { log('WARN', 'Office', 'checking for kept edits failed', errorKind(e)); return false; });
-    return { ok: true, token: session.token, origin: `${SCHEME}://${session.token}`, ...(recoverOffer ? { recoverOffer: true } : {}) };
+    // Said before anything is typed; saving refuses it anyway (office-commands.ts).
+    const readOnly = await fsp.access(realPath, fsc.W_OK).then(() => false, () => true);
+    return { ok: true, token: session.token, origin: `${SCHEME}://${session.token}`, ...(recoverOffer ? { recoverOffer: true } : {}), ...(readOnly ? { readOnly: true } : {}) };
   }
 
   async function invoke(sender: OfficeSender, token: unknown, cmd: unknown, args: unknown): Promise<unknown> {
@@ -340,7 +350,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     let paths: string[] | null;
     try {
       const pick = deps.pickEditorFiles ?? (await import('./office-dialogs')).pickEditorFiles;
-      paths = await pick(sender, { multiple, filters: a.filters });
+      paths = await pick(sender, { multiple, filters: drawableOnly(a.filters) });
     } catch (e) {
       // The frame sees a cancel; dialog errors can name folders.
       log('WARN', 'Office', 'editor file dialog failed', errorKind(e));

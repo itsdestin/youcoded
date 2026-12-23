@@ -220,6 +220,8 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
     // Claude/PTY sessions only; playReply ignores control bytes ('\r', '\x1b').
     canSend: () => true,
     sendInput: (sessionId: string, text: string) => startReply(sessionId, text, true),
+    // "Save as document": the computer's window saves it itself. `?fail=session.exportDocument` draws the failure.
+    exportDocument: async () => ({ ok: true as const, saved: true as const, fileName: 'Chat.md' }),
     // Titles for the session codes in the sample cross-session messages (main/peer-sessions.ts).
     // The row's buttons move its own state, as the computer would (main/limit-resume.ts).
     limitResume: async (sessionId: string, action: 'arm' | 'cancel' | 'continue') => {

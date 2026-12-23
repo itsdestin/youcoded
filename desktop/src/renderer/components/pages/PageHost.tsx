@@ -110,6 +110,8 @@ interface PageHostProps {
   onCreatePage: () => void;
   /** Current project folder, for Office's "In <project>" list and new files. */
   projectRoot?: string | null;
+  /** The chat behind has a message box, so Office can offer "Ask about this". */
+  canAskAboutFiles?: boolean;
   /** App opens the new-session window; false = already open. Absent = refused. */
   onStartSession?: (req: PageStartSessionRequest) => boolean;
   /** Page settings' Edit in chat, the same as the library's (step 1 review). */
@@ -138,7 +140,7 @@ const PAGE_CHAT_FLOAT_WIDTH = 340;
 /** How long a page's further "Open this website?" asks are ignored after a Cancel. */
 const OPEN_QUIET_MS = 30_000;
 
-export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onCreatePage, projectRoot = null, onStartSession, onEditPage, sessions, chatPermission }: PageHostProps) {
+export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onCreatePage, projectRoot = null, onStartSession, onEditPage, sessions, chatPermission, canAskAboutFiles = false }: PageHostProps) {
   const dispatch = useArtifactDispatch();
   const open = useArtifactSelector((s) => s.pageViewOpen);
   const pageId = useArtifactSelector((s) => s.openPageId);
@@ -290,14 +292,16 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const emptyPages = pageId === null && load.state === 'idle' && loaded && !failed && ownPages.length === 0;
   const asideShown = open && !pageFocus && (!emptyPages || pages.some((p) => p.home.kind === 'builtin'));
   // Both panes are full width and slide together; absolute positioning would ignore the padding.
-  const listOnTop = phoneLayout && asideShown && !emptyPages && (pageId === null || phoneListOpen);
+  // WHY automations count: a phone shows either the list or the welcome card, and the list is the only way to
+  // Automations, so someone with automations but no pages of their own gets the list.
+  const automationJobs = useAutomations().jobs;
+  const listOnTop = phoneLayout && asideShown && (!emptyPages || automationJobs.length > 0) && (pageId === null || phoneListOpen);
   const phoneSlide = listOnTop || !asideShown ? 'translateX(0)' : 'translateX(calc(-100% - var(--frame-edge, 10px)))';
   const frameRef = useRef<HTMLIFrameElement>(null);
   // What the frame holds, to tell an outside change from the echo of its own save.
   const frameDataRef = useRef<string>('null');
   // WHY a ref beside the value: the message handler below must read the newest list without being rebuilt
   // (rebuilding it flushes the page's waiting save).
-  const automationJobs = useAutomations().jobs;
   const automationJobsRef = useRef(automationJobs);
   automationJobsRef.current = automationJobs;
   // Put back, as one step:
@@ -826,7 +830,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           <div className="p-3 flex flex-col gap-2">
             {/* The welcome card owns the primary action when the library is empty (G-4). */}
             {/* WHY "Add a page" (approved): the same words and the same popup as the library's button. */}
-            {ownPages.length > 0 && <AddPageButton onCreate={onCreatePage}
+            {(ownPages.length > 0 || listOnTop) && <AddPageButton onCreate={onCreatePage}
               render={(open) => <Button variant="primary" onClick={open} className="w-full justify-center rounded-full"><PlusGlyph />Add a page</Button>} />}
             <Button variant="secondary" onClick={managePages} className="w-full justify-center rounded-full">
               <PagesIcon className="w-3.5 h-3.5" />
@@ -843,7 +847,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {/* First, so its place in the tree never changes (see officeKept). */}
           {(isOffice || officeKept) && (
             <div className={`absolute inset-0 ${open && isOffice ? '' : 'invisible pointer-events-none'}`} aria-hidden={open && isOffice ? undefined : true} inert={!(open && isOffice)}>
-              <OfficeView projectRoot={projectRoot} visible={open && isOffice} />
+              <OfficeView projectRoot={projectRoot} visible={open && isOffice} onAsked={canAskAboutFiles ? backToChat : undefined} />
             </div>
           )}
           {open && isAutomations && (

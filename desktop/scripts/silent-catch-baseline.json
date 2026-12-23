@@ -1237,7 +1237,7 @@
     "<top-level>": 1
   },
   "renderer/components/artifact-views/ActiveArtifactView.tsx": {
-    "<top-level>": 3
+    "<top-level>": 2
   },
   "renderer/components/artifact-views/CodeEditorView.tsx": {
     "CodeEditorView": 1
@@ -1327,7 +1327,7 @@
     "useAvailabilityData": 1
   },
   "renderer/components/office/EditorFrame.tsx": {
-    "<top-level>": 3,
+    "<top-level>": 2,
     "canSaveCopy": 1,
     "answerRecoverOffer": 1
   },

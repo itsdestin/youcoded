@@ -24,7 +24,7 @@ import type {
 import type { SessionInfo, TranscriptEvent } from './types';
 import type { MarketplaceChannelTypes, SkillsBridge, MarketplaceBridge, FirstRunBridge } from './marketplace-channel-types';
 import type { SyncChannelTypes } from './sync-channel-types';
-import type { SessionChannelTypes } from './session-channel-types';
+import type { SessionChannelTypes, ChatExportRequest, ChatExportResult } from './session-channel-types';
 import type { ConversationQueueChannelTypes, ConversationQueueBridge } from './conversation-queue-channel-types';
 import type { NativeChannelTypes } from './native-channel-types';
 import type { LinkedAgentsChannelTypes, LinkedAgentsBridge } from './linked-agents';
@@ -313,6 +313,8 @@ export const IPC = {
   CROSS_WINDOW_CURSOR: 'session:cross-window-cursor',
   // The most recent PAGE_TURNS turns of history, or the page before a cursor. A screen fills through SESSION_OPEN.
   TRANSCRIPT_PAGE: 'transcript:page',
+  // "Save as document": the whole chat as a Markdown file.
+  SESSION_EXPORT_DOCUMENT: 'session:export-document',
   // Appearance sync across peer windows: main applies it to the OTHER renderers without re-broadcasting.
   APPEARANCE_BROADCAST: 'appearance:broadcast',
   APPEARANCE_SYNC: 'appearance:sync',
@@ -609,6 +611,7 @@ export const IPC = {
   AUTOMATIONS_RUN_NOW: 'automations:run-now',
   AUTOMATIONS_ANSWER: 'automations:answer',
   AUTOMATIONS_REMOVE: 'automations:remove',
+  AUTOMATIONS_TRANSCRIPT: 'automations:transcript',
   AUTOMATIONS_CHANGED: 'automations:changed',
   AUTOMATIONS_PROPOSED: 'automations:proposed', // push: a draft the assistant proposed, for the check popup
   AUTOMATIONS_PAGE_START: 'automations:page-start', // a page's own button or event
@@ -1055,6 +1058,7 @@ interface SessionBridge {
   terminalPrograms(): Promise<Array<{ id: string; name: string }>>;
   reopenList(): Promise<ReopenEntry[]>;
   forgetReopen(ids: string[]): Promise<{ ok: boolean }>;
+  exportDocument(request: ChatExportRequest): Promise<ChatExportResult>;
 }
 
 /** window.claude.on — the push subscriptions both bridges must implement.
@@ -1187,14 +1191,15 @@ interface ClaudeApi {
   firstRun: FirstRunBridge;
   on: BridgeListeners;
   dialog: {
-    openFile: () => Promise<string[]>;
+    /** `onUploading`: called by a phone or browser once files are picked, before they are sent up. */
+    openFile: (onUploading?: () => void) => Promise<string[]>;
     /** Desktop only: a dropped file's on-disk path (Electron removed File.path). Absent on remote/Android. */
     pathForFile?: (file: File) => string;
     /** Remote pages only (no pathForFile there): send a dropped File to the computer. Null = refused, already announced. */
     uploadFile?: (file: File) => Promise<string | null>;
     openFolder: () => Promise<string | null>;
     openSound: () => Promise<string | null>;
-    saveClipboardImage: (pasted?: File) => Promise<string | null | undefined>;   // path | null = tried, got nothing (reported) | undefined = nothing to attach (SILENT). `pasted` = the picture from the paste event: only remote/phone uses it (desktop reads its own clipboard)
+    saveClipboardImage: (pasted?: File, onUploading?: () => void) => Promise<string | null | undefined>;   // path | null = tried, got nothing (reported) | undefined = nothing to attach (SILENT). `pasted` = the picture from the paste event: only remote/phone uses it (desktop reads its own clipboard)
   };
   shell: {
     showItemInFolder: (filePath: string) => Promise<void>;

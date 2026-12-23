@@ -65,7 +65,7 @@ export default function LinkedAgentsSection() {
         ) : (
           <>
             {agents.length === 0 && (
-              <p className="px-1 text-2xs text-fg-muted">None found. OpenCode, Hermes, Gemini CLI, Codex (codex-acp) and Pi (pi-acp) show up here once installed.</p>
+              <p className="px-1 text-2xs text-fg-muted">None found. OpenCode, Hermes, Gemini CLI, Codex and Pi show up here once installed.</p>
             )}
             {agents.map((a) => (
               <SettingRow
@@ -73,7 +73,10 @@ export default function LinkedAgentsSection() {
                 variant="item"
                 title={a.name}
                 truncateTitle
-                description={a.found ? <span className="font-mono break-all">{a.command}</span> : <>Not found on this computer: <span className="font-mono break-all">{a.command}</span></>}
+                // WHY the command only for one the person added: "opencode acp" meant nothing on the built-in list.
+                description={a.custom
+                  ? <>{a.found ? null : 'Not found on this computer: '}<span className="font-mono break-all">{a.command}</span></>
+                  : a.found ? 'Installed on this computer' : 'Not found on this computer'}
                 accessory={a.custom ? (
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => void write(() => window.claude.linkedAgents.remove(a.id))}>Remove</Button>
                 ) : undefined}
