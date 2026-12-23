@@ -20,7 +20,9 @@ export function startsWord(text: string, i: number): boolean {
 
 /** Where the lower-case `term` begins a word in `text`: the first place it is a whole word, else the first place. */
 export function findWord(text: string, term: string): { at: number; whole: boolean } | null {
-  const lower = text.toLowerCase();
+  // İ is the one letter that grows when lower-cased, which would shift every position after it.
+  const lower = text.replace(/\u0130/g, 'i').toLowerCase();
+  term = term.replace(/i\u0307/g, 'i');
   let first: { at: number; whole: boolean } | null = null;
   for (let at = lower.indexOf(term); at >= 0; at = lower.indexOf(term, at + 1)) {
     if (!startsWord(text, at)) continue;
