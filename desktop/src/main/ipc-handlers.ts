@@ -37,6 +37,7 @@ import { bindAppearance, settleThemeDefault } from './ipc/appearance';
 import { bindWindow } from './ipc/window';
 import { bindShell } from './ipc/shell';
 import { bindApp } from './ipc/app';
+import { bindDev } from './ipc/dev';
 import { bindUi } from './ipc/ui';
 import { bindIntegrations } from './ipc/integrations';
 import { bindBuddy } from './ipc/buddy';
@@ -86,7 +87,7 @@ import { getGithubClient } from './github-client';
 import { log } from './logger';
 import { attachStartupDialogLog } from './startup-dialog-log';
 // Analytics opt-out, the saved-folder store, and the description length cap shared with the synced project registry.
-import { setPermissionOverridesSink } from './prefs-service';
+import { setPermissionOverridesSink, readDefaults } from './prefs-service';
 import { withResumeModel } from './conversations/resume-model';
 import type { SessionInfo } from '../shared/types';
 import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/session-capabilities';
@@ -976,6 +977,20 @@ export function registerIpcHandlers(
     // try/caught inside createHolderTakeover), so void is safe.
     leaseWiring.setHolderTakeover((sid, from, transferNonce) => { void holderTakeover(sid, from, transferNonce); });
   }
+
+  // Ticket rewording without Claude Code: the default model, else an open chat's, else the one that names chats.
+  // Never a provider the person has not picked for something; `onlyDefault` stops at the first of the three.
+  bindDev({
+    ownModel: async (prompt, onlyDefault) => {
+      const start = (await readDefaults()).startModel;
+      // Only a default from the person's own providers carries one; only the app's own chats have a binding.
+      const chosen = start && 'providerId' in start ? { providerId: start.providerId, modelId: start.modelId } : null;
+      const binding = chosen ?? (onlyDefault ? null
+        : sessionManager.listSessions().map((s) => runtime.nativeHost.getBinding(s.id)).reverse().find((b) => !!b)
+          ?? runtime.namingSettings.read().model);
+      return binding ? runtime.generateOnce(binding, prompt, 30_000) : null;
+    },
+  });
 
   // A window reports its sessions' attention state and presence.
   bindApp({
