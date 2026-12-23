@@ -39,6 +39,8 @@ const PAGES: Record<string, string> = {
   '/person': `<!doctype html><title>Person</title><button id="b" style="position:absolute;left:20px;top:20px;width:120px;height:40px" onclick="this.textContent='clicked'">Press me</button>
     <input id="t" style="position:absolute;left:20px;top:100px;width:200px" aria-label="Note">
     <p id="p" style="position:absolute;left:20px;top:200px;margin:0;font:20px monospace;white-space:nowrap">alpha beta gamma</p>`,
+  '/secrets': `<!doctype html><title>Secrets</title><p id="p">public words</p><input id="pw" type="password" value="hunter2">
+    <input id="card" autocomplete="cc-number" value="4111111111111111"><input id="mask" style="-webkit-text-security:disc" value="s3cret"><input id="name" value="Sam Reader">`,
   '/tabs': `<!doctype html><title>Tabs</title><a id="n" href="/results" target="_blank" rel="noopener" style="position:absolute;left:20px;top:20px">Open results in a new tab</a>
     <a id="s" href="/person" style="position:absolute;left:20px;top:80px">Go to person</a>`,
   '/slow': `<!doctype html><title>Slow</title><p id="x">waiting</p><script>setTimeout(()=>{document.getElementById('x').textContent='READY NOW'},800)</script>`,
@@ -582,6 +584,26 @@ describe('Browser, live', () => {
       service.unwatch('s-wide');
     }
   }, 60_000);
+
+  live()('"Ask about this" reads the highlight and takes a picture, never a password or card box', async () => {
+    await openForPerson(env, 's-ask', `${base}/secrets`);
+    const page = service.pages('s-ask')[0];
+    await page.waitForSelector('#name');
+    expect(await service.personPageQuote('s-ask')).toEqual({ url: `${base}/secrets`, text: '' });
+    for (const box of ['#pw', '#card', '#mask']) {
+      await page.locator(box).selectText();
+      expect((await service.personPageQuote('s-ask')).text, box).toBe('');
+    }
+    await page.locator('#name').selectText();
+    expect((await service.personPageQuote('s-ask')).text).toBe('Sam Reader');
+    await page.locator('#p').selectText();
+    expect((await service.personPageQuote('s-ask')).text).toBe('public words');
+    const shot = await service.personPagePicture('s-ask');
+    expect(path.basename(shot.path!)).toMatch(/^page-127\.0\.0\.1_\d+-\d+\.jpg$/);
+    expect(jpegWidth(fs.readFileSync(shot.path!))).toBeGreaterThan(0);
+    // A chat with no tab has nothing to read.
+    await expect(service.personPageQuote('s-nothing')).rejects.toThrow('No page is open.');
+  });
 
   live()('the person can open an address, click and type in the page themselves', async () => {
     const r = await openForPerson(env, 's-person', `${base}/person`);

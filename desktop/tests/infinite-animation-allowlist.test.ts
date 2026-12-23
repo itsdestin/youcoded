@@ -190,3 +190,45 @@ describe('every infinite animation is stepped, or in SMOOTH_OK with a reason', (
     }
   });
 });
+
+// An endless animation of anything but these is redrawn by the page's own thread on EVERY screen frame, steps() or
+// not (measured: a stepped box-shadow glow, 60 style recalcs/s and ~5% of a core; the same glow as an opacity fade, 0).
+const COMPOSITED = new Set(['opacity', 'transform', 'translate', 'rotate', 'scale']);
+const PAINTED_OK: Record<string, string> = {
+  'voice-pulse': 'workbench-only compare of a mic style that does not ship (VoiceButton.tsx)',
+};
+
+/** name → properties of every `@keyframes` block (brace-matched: keyframe steps nest one level). */
+function keyframeProps(css: string): Map<string, string[]> {
+  const code = css.replace(/\/\*[\s\S]*?\*\//g, ' ');
+  const out = new Map<string, string[]>();
+  for (const m of code.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)[^{}]*\}/g)) {
+    out.set(m[1], [...m[2].matchAll(/[{;]\s*([a-z-]+)\s*:/g)].map((p) => p[1]).filter((p) => p !== 'animation-timing-function'));
+  }
+  return out;
+}
+
+describe('an endless animation only moves or fades', () => {
+  const sheets = walk(join(RENDERER, 'styles'), /\.css$/).map((f) => readFileSync(f, 'utf8'));
+  const sources = [...sheets, ...walk(RENDERER, /\.tsx$/).map((f) => readStripped(f))].join('\n');
+  const frames = keyframeProps(sheets.join('\n'));
+  // Both spellings of "this keyframe runs forever": the CSS shorthand and Tailwind's animate-[name_…_infinite].
+  const endless = [...frames.keys()].filter((n) =>
+    new RegExp(`animation[^;\\n]*(?<![\\w-])${n}(?![\\w-])[^;\\n]*infinite|animate-\\[${n}_[^\\]]*infinite`).test(sources));
+
+  it('sees the known endless animations (non-vacuity)', () => {
+    expect(endless).toEqual(expect.arrayContaining(['breathe', 'version-glow', 'stop-glow']));
+    expect(frames.get('breathe')).toContain('opacity');
+  });
+
+  it('animates only opacity and transforms, or is excused by name', () => {
+    const offenders = endless
+      .filter((n) => !(n in PAINTED_OK) && frames.get(n)!.some((p) => !COMPOSITED.has(p)))
+      .map((n) => `${n}: ${frames.get(n)!.join(', ')}`);
+    expect(offenders, 'draw the look on a ::before/::after layer and animate its opacity or transform instead').toEqual([]);
+  });
+
+  it('keeps PAINTED_OK current', () => {
+    for (const n of Object.keys(PAINTED_OK)) expect(endless, `${n} no longer needs excusing`).toContain(n);
+  });
+});

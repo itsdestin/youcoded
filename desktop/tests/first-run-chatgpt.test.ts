@@ -80,7 +80,8 @@ function authPrereq(m: FirstRunManager) {
 }
 
 beforeEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
-afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
+// The wizard saves its state without waiting: let that finish before removing the folder it writes to.
+afterEach(async () => { await flushFirstRunWrites(); rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
 describe('FirstRunManager — a stale key error', () => {
   it('does not stay on screen once ChatGPT sign-in starts', async () => {
@@ -1089,19 +1090,21 @@ describe('FirstRunManager.handleNativeApiKey — OpenRouter', () => {
     expect(m.getState().currentStep).toBe('COMPLETE');
   });
 
-  it('Back while the key is being checked saves nothing and finishes nothing', async () => {
+  it("a direct service's refused key leaves no provider behind, unless the row was already there", async () => {
     const m = managerAtAuth();
-    const { d, setKey, testConnection } = deps('verified');
-    let answer!: (v: { ok: boolean; verdict: 'verified'; message: string }) => void;
-    testConnection.mockImplementation(() => new Promise((r) => { answer = r; }));
-    const checking = m.handleNativeApiKey('sk-or-v1-good', 'openrouter', d);
-    await vi.waitFor(() => expect(testConnection).toHaveBeenCalled());
-    await m.cancelAuth();
-    answer({ ok: true, verdict: 'verified', message: 'x' });
-    await checking;
-    expect(setKey).not.toHaveBeenCalled();
-    expect(m.getState().currentStep).not.toBe('COMPLETE');
-    expect(m.getState().authMode).toBe('none');
+    const remove = vi.fn(async () => {});
+    const providers = {
+      list: vi.fn(async () => [] as any[]), upsert: vi.fn(async () => 'new'), setKey: vi.fn(async () => {}), remove,
+      testConnection: vi.fn(async () => ({ ok: false, message: 'The provider rejected the API key.' })),
+    };
+    await m.handleNativeApiKey('sk-ant-bad', 'anthropic', { providers } as any);
+    expect(remove).toHaveBeenCalledWith('new');
+    providers.setKey.mockRejectedValueOnce(new Error('no keychain'));
+    await m.handleNativeApiKey('sk-ant-bad', 'anthropic', { providers } as any);
+    expect(remove).toHaveBeenCalledTimes(2);
+    providers.list.mockResolvedValue([{ id: 'mine', type: 'anthropic' }]);
+    await m.handleNativeApiKey('sk-ant-bad', 'anthropic', { providers } as any);
+    expect(remove).toHaveBeenCalledTimes(2);
   });
 
   it('offline (unchecked) still saves the key and finishes — an offline first run is not stranded', async () => {

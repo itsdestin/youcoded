@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Button, Select, TextInput } from '../ui';
-import { StatusStrip } from '../ui/StatusStrip';
 import { KEY_SERVICES, KEY_SERVICE_LABEL, recogniseKey, type KeyService } from './recognise-key';
 
 /** "Use an API key" as its own setup page: any supported key, on YouCoded's own assistant. */
@@ -8,8 +7,9 @@ import { KEY_SERVICES, KEY_SERVICE_LABEL, recogniseKey, type KeyService } from '
 const PILL = 'px-6 py-3 rounded-full font-semibold text-base w-full';
 
 export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit: (key: string, service: KeyService) => void | Promise<void> }) {
-  const [checking, setChecking] = useState(false);
   const [apiKey, setApiKey] = useState('');
+  // The check takes up to ~10 s; without this people press again. Back stays usable: it drops the check.
+  const [checking, setChecking] = useState(false);
   // The key prefix names the service; ask only when it cannot.
   const [pickedService, setPickedService] = useState<KeyService>('openai');
   const recognised = recogniseKey(apiKey);
@@ -18,12 +18,8 @@ export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit
   const submit = async () => {
     if (!keyService || checking) return;
     setChecking(true);
-    try { await onSubmit(apiKey, keyService); }
-    finally { setChecking(false); }
-  };
-  const back = () => {
-    if (checking) window.claude.firstRun.cancelAuth?.();
-    onBack();
+    // A refusal is main's to word (lastError); this only ends the wait.
+    try { await onSubmit(apiKey, keyService); } finally { setChecking(false); }
   };
 
   return (
@@ -43,7 +39,7 @@ export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit
         placeholder="Paste your API key"
         value={apiKey}
         onChange={(e) => setApiKey(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submit(); }}
       />
       {recognised && (
         <p className="text-xs text-fg-dim text-center">{KEY_SERVICE_LABEL[recognised]} key</p>
@@ -61,13 +57,11 @@ export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit
         </div>
       )}
 
-      {checking && <StatusStrip tone="busy" className="w-full">Checking your key…</StatusStrip>}
-
       <div className="flex flex-col items-stretch gap-3 w-full">
         <Button variant="secondary" onClick={() => void submit()} disabled={!keyService || checking} className={PILL}>
-          Verify &amp; Continue
+          {checking ? 'Checking…' : 'Verify & Continue'}
         </Button>
-        <Button variant="secondary" onClick={back} className={PILL}>
+        <Button variant="secondary" onClick={onBack} className={PILL}>
           Back to sign-in
         </Button>
       </div>

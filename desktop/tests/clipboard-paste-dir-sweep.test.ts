@@ -16,12 +16,12 @@ describe('clipboard:save-image fallback folder', () => {
   it('reuses the fresh folder and sweeps it', async () => {
     // Use a private scratch temp area so the real one is never touched.
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'paste-sweep-test-'));
-    // WHY: spy on os.tmpdir itself, not TMPDIR — Windows reads TEMP/TMP, so an env override would leave the real
-    // temp folder in play there.
-    vi.spyOn(os, 'tmpdir').mockReturnValue(scratch);
+    // WHY: spy on os.homedir itself, not HOME — Windows reads USERPROFILE.
+    vi.spyOn(os, 'homedir').mockReturnValue(scratch);
     vi.resetModules();
     const { shellChannels, cleanupClipboardTemp } = await import('../src/main/ipc/shell');
-    const usual = path.join(os.tmpdir(), 'claude-desktop-attachments');
+    const usual = path.join(scratch, '.cache', 'youcoded', 'pastes');
+    fs.mkdirSync(path.dirname(usual), { recursive: true });
     // Squat the usual name with a plain file so it can never be a private folder.
     fs.writeFileSync(usual, 'x');
     vi.spyOn(globalThis, 'setInterval').mockReturnValue(0 as any);
@@ -33,12 +33,13 @@ describe('clipboard:save-image fallback folder', () => {
       expect(fs.readFileSync(a).equals(redrawn)).toBe(true);
       expect(path.dirname(a)).toBe(path.dirname(b));
       expect(path.dirname(a)).not.toBe(usual);
-      const age = (file: string, ms: number) => fs.utimesSync(file, new Date(Date.now() - ms), new Date(Date.now() - ms));
-      // A picture pasted into a message that is still being written must not disappear under it.
-      age(a, 2 * 3600_000);
+      // Hours later the picture may still be in an unsent message; after a week it goes.
+      const hoursAgo = new Date(Date.now() - 20 * 3600_000);
+      fs.utimesSync(a, hoursAgo, hoursAgo);
       await cleanupClipboardTemp();
       expect(fs.existsSync(a)).toBe(true);
-      age(a, 8 * 24 * 3600_000);
+      const old = new Date(Date.now() - 8 * 24 * 3600_000);
+      fs.utimesSync(a, old, old);
       await cleanupClipboardTemp();
       expect(fs.existsSync(a)).toBe(false);
       fs.rmSync(path.dirname(a), { recursive: true, force: true });

@@ -28,6 +28,8 @@ export type SelectProps = {
   menuClassName?: string;
   /** Draw at POPOVER_Z, ONLY for a host in the z-9000 band, or the menu lands behind it. */
   escapeHost?: boolean;
+  /** On a `bg-inset` card, where the default field fill is invisible: the model picker's fill. */
+  onCard?: boolean;
 };
 
 export function Select({
@@ -40,6 +42,7 @@ export function Select({
   className = '',
   menuClassName = '',
   escapeHost = false,
+  onCard = false,
   'aria-label': ariaLabel,
 }: SelectProps) {
   const [open, setOpen] = useState(false);
@@ -210,7 +213,7 @@ export function Select({
         onClick={() => setOpen((v) => !v)}
         onKeyDown={onKeyDown}
         // The caller's classes merge over the trigger's defaults, or `w-full` beats `w-32`.
-        className={fieldClasses(size, mergeClasses(`flex items-center justify-between gap-2 w-full text-left ${FIELD_TRIGGER_STATES}`, className))}
+        className={fieldClasses(size, mergeClasses(`flex items-center justify-between gap-2 w-full text-left ${FIELD_TRIGGER_STATES}${onCard ? ' bg-well border-edge' : ''}`, className))}
       >
         <span className={`truncate ${selected ? '' : 'text-fg-muted'}`}>
           {selected?.label ?? placeholder}

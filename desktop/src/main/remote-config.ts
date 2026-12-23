@@ -1,6 +1,8 @@
 import fs from 'fs';
+import { access, realpath, stat } from 'fs/promises';
+import path from 'path';
 import bcrypt from 'bcryptjs';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { REMOTE_SERVER_DEFAULT_PORT } from '../shared/ports';
 import { remoteConfigPath } from './remote-paths';
@@ -26,6 +28,62 @@ export interface TailscaleDetection {
   ip: string | null;
   hostname: string | null;
   url: string | null;
+  /** Sent while not installed: whether the app has an installer to run here (not on Linux, or a Mac without Homebrew). */
+  canInstall?: boolean;
+}
+
+/** `tailscale up` run once: what it printed, and the sign-in link if it gave one. */
+function runSignIn(cmd: string, args: string[], waitMs: number): Promise<{ url: string | null; code: number | null; output: string }> {
+  return new Promise((resolve) => {
+    let output = '';
+    let settled = false;
+    const done = (url: string | null, code: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ url, code, output });
+    };
+    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const onData = (data: Buffer) => {
+      output += data.toString();
+      const match = output.match(/https:\/\/[^\s]+(?=\s)/);
+      if (match) done(match[0], null);
+    };
+    child.stdout?.on('data', onData);
+    child.stderr?.on('data', onData);
+    child.on('error', (err: Error) => { output += String(err); done(null, -1); });
+    child.on('close', (code: number) => done(null, code));
+    // No link and still running: it may already be signed in.
+    const timer = setTimeout(() => done(null, 0), waitMs);
+  });
+}
+
+// What may be run as administrator is looked for only here, never on PATH: the app puts the person's own writable
+// folders (~/.local/bin and others) ahead of /usr/bin, and anything there could pose as Tailscale.
+const ADMIN_TAILSCALE_PATHS = ['/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale', '/snap/bin/tailscale'];
+const PKEXEC = '/usr/bin/pkexec';
+
+/** True when only the administrator can change `file`: it and every folder above it. */
+async function onlyAdminCanChange(file: string): Promise<boolean> {
+  for (let p = file; ; p = path.posix.dirname(p)) {
+    const st = await stat(p);
+    if (st.uid !== 0 || (st.mode & 0o022) !== 0) return false;
+    if (path.posix.dirname(p) === p) return true;
+  }
+}
+
+/** pkexec's arguments for `tailscale up`, or null when no installed copy is safe to run that way. */
+async function adminTailscaleUp(): Promise<string[] | null> {
+  for (const found of ADMIN_TAILSCALE_PATHS) {
+    try {
+      const target = await realpath(found);
+      // The folder it was found in (who can repoint it) and the file it leads to, which is what runs.
+      if (!(await onlyAdminCanChange(path.posix.dirname(found))) || !(await onlyAdminCanChange(target))) continue;
+      // A snap's command is a link to snap itself, which has to be told which program.
+      return path.posix.basename(target) === 'snap' ? [target, 'run', 'tailscale', 'up'] : [target, 'up'];
+    } catch { /* benign: not installed there */ }
+  }
+  return null;
 }
 
 /** Tailscale's own BackendState values, mapped to the three states a user can act on. */
@@ -154,6 +212,19 @@ export class RemoteConfig {
     this.save();
   }
 
+  /** Homebrew's `brew`, or null: a stock Mac has none. */
+  private static async findBrew(): Promise<string | null> {
+    for (const p of ['/opt/homebrew/bin/brew', '/usr/local/bin/brew']) {
+      try { await access(p); return p; } catch { /* benign: not there */ }
+    }
+    return null;
+  }
+
+  /** Whether installTailscale() has anything to run here. */
+  private static async canInstallTailscale(): Promise<boolean> {
+    return process.platform === 'win32' || (process.platform === 'darwin' && (await RemoteConfig.findBrew()) !== null);
+  }
+
   /** Resolve the Tailscale CLI binary path across platforms. */
   static resolveTailscalePath(): string {
     let tsPath = 'tailscale';
@@ -190,7 +261,7 @@ export class RemoteConfig {
     } else {
       try { await execFileAsync(tsPath, ['version']); installed = true; } catch {}
     }
-    if (!installed) return notInstalled;
+    if (!installed) return { ...notInstalled, canInstall: await RemoteConfig.canInstallTailscale() };
 
     // Step 2: connection state. `status --json` fails while the service is stopped.
     let connected = false;
@@ -226,11 +297,9 @@ export class RemoteConfig {
     };
   }
 
-  /** Install Tailscale silently. Windows: winget, macOS: brew, Linux: manual. */
-  static async installTailscale(): Promise<{ success: boolean; error?: string }> {
-    const { execFile } = require('child_process');
-    const { promisify } = require('util');
-    const execFileAsync = promisify(execFile);
+  /** Install Tailscale silently: Windows by winget, a Mac by Homebrew. Elsewhere the screen sends people to the download page. */
+  static async installTailscale(): Promise<{ success: boolean; error?: string; details?: string }> {
+    const unable = { success: false, error: "YouCoded can't install Tailscale on this computer." };
 
     try {
       if (process.platform === 'win32') {
@@ -245,10 +314,10 @@ export class RemoteConfig {
           ['install', 'Tailscale.Tailscale', '--silent', '--accept-package-agreements', '--accept-source-agreements'],
           { timeout: 300000 },
         );
-      } else if (process.platform === 'darwin') {
-        await execFileAsync('brew', ['install', '--cask', 'tailscale'], { timeout: 300000 });
       } else {
-        return { success: false, error: 'linux-manual' };
+        const brew = process.platform === 'darwin' ? await RemoteConfig.findBrew() : null;
+        if (!brew) return unable;
+        await execFileAsync(brew, ['install', '--cask', 'tailscale'], { timeout: 300000 });
       }
 
       // Verify installation
@@ -257,55 +326,31 @@ export class RemoteConfig {
         return { success: false, error: 'Tailscale not found after install. You may need to restart the app.' };
       }
       return { success: true };
-    } catch (err) {
-      return { success: false, error: String(err) };
+    } catch (err: any) {
+      return { success: false, error: "Tailscale couldn't be installed.", details: String(err?.stderr || err) };
     }
   }
 
   /** Start Tailscale authentication by running `tailscale up`. Returns the auth URL if found. */
-  static async startTailscaleAuth(): Promise<{ url: string | null; error?: string }> {
-    const { spawn } = require('child_process');
+  static async startTailscaleAuth(): Promise<{ url: string | null; error?: string; details?: string }> {
     const tsPath = RemoteConfig.resolveTailscalePath();
+    let result = await runSignIn(tsPath, ['up'], 10_000);
+    // Linux lets only root (or a named operator) run `up`. pkexec shows the system's own password box for this
+    // one run; nothing about the computer's permissions is changed.
+    const refused = process.platform === 'linux' && result.code !== 0 && !result.url
+      && /access denied|use 'sudo|must be (run as )?root/i.test(result.output);
+    // Not tsPath: see ADMIN_TAILSCALE_PATHS.
+    const admin = refused ? await adminTailscaleUp() : null;
+    // Long enough to type a password.
+    if (admin) result = await runSignIn(PKEXEC, admin, 120_000);
 
-    return new Promise((resolve) => {
-      let authUrl: string | null = null;
-      let settled = false;
-
-      const child = spawn(tsPath, ['up'], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-      });
-
-      const onData = (data: Buffer) => {
-        const text = data.toString();
-        const match = text.match(/https:\/\/[^\s]+/);
-        if (match && !settled) {
-          authUrl = match[0];
-          settled = true;
-          resolve({ url: authUrl });
-        }
-      };
-
-      child.stdout?.on('data', onData);
-      child.stderr?.on('data', onData);
-
-      child.on('error', (err: Error) => {
-        if (!settled) { settled = true; resolve({ url: null, error: String(err) }); }
-      });
-
-      child.on('close', (code: number) => {
-        if (!settled) {
-          settled = true;
-          // Exit code 0 with no URL means already authenticated
-          if (code === 0) resolve({ url: null });
-          else resolve({ url: null, error: `tailscale up exited with code ${code}` });
-        }
-      });
-
-      // If no URL appears after 10s, resolve anyway (may already be authed)
-      setTimeout(() => {
-        if (!settled) { settled = true; resolve({ url: null }); }
-      }, 10000);
-    });
+    if (result.url || result.code === 0) return { url: result.url };
+    // 126 and 127 are pkexec's "dismissed" and "not authorised"; -1 is pkexec missing.
+    const noPermission = refused && (!admin || result.code === 126 || result.code === 127 || result.code === -1);
+    return {
+      url: null,
+      error: noPermission ? 'Tailscale needs an administrator password to sign in on this computer.' : "Tailscale couldn't sign in.",
+      details: result.output,
+    };
   }
 }

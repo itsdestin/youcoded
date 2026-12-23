@@ -1,12 +1,12 @@
 // Opening things on the computer, its pickers and the clipboard. The computer's own windows only.
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { clipboard, dialog, nativeImage, shell, type BrowserWindow } from 'electron';
 import { safeOpenExternal, openPathSafely } from '../safe-open';
 import { IPC } from '../../shared/backend-contract';
 import { runPictureAction } from '../picture-actions';
 import { privateTempDirOrFresh } from '../private-temp-dir';
+import { pasteDir, ATTACHMENT_MAX_AGE_MS } from '../upload-store';
 import { imageToPng } from '../png-encode';
 import { defineChannel, type MainChannelDef, type MainChannelCtx } from './channel-def';
 import { pickLiveWindow } from '../live-window';
@@ -16,12 +16,9 @@ export function bindShell(deps: { getMainWindow: () => BrowserWindow | null }): 
 // The asking window, not getMainWindow(): window 1 may be closed, which makes the dialog throw.
 const parent = (ctx?: MainChannelCtx) => pickLiveWindow(ctx?.sender, getMainWindow()) as BrowserWindow;
 
-// Long enough for a message left half-written: an hour deleted pictures that had not been sent yet.
-const CLIPBOARD_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-const clipboardTmpDir = path.join(os.tmpdir(), 'claude-desktop-attachments');
 let clipboardCleanupScheduled = false;
 // The folder actually in use, so the hourly sweep cleans it and later pastes reuse it.
-let clipboardActiveDir = clipboardTmpDir;
+let clipboardActiveDir = pasteDir();
 
 export async function cleanupClipboardTemp(): Promise<void> {
   try {
@@ -32,7 +29,7 @@ export async function cleanupClipboardTemp(): Promise<void> {
       if (!file.startsWith('paste-')) continue;
       try {
         const stat = await fs.promises.stat(path.join(dir, file));
-        if (now - stat.mtimeMs > CLIPBOARD_MAX_AGE_MS) await fs.promises.unlink(path.join(dir, file));
+        if (now - stat.mtimeMs > ATTACHMENT_MAX_AGE_MS) await fs.promises.unlink(path.join(dir, file));
       } catch { /* a file that vanished is fine */ }
     }
   } catch { /* no folder yet */ }
@@ -90,13 +87,14 @@ export const shellChannels: MainChannelDef[] = [
       // hidden extras such as location.
       const png = await imageToPng(img);
       // Owner-only folder.
-      const pasteDir = await privateTempDirOrFresh(clipboardActiveDir);
-      clipboardActiveDir = pasteDir;
+      const dir = await privateTempDirOrFresh(clipboardActiveDir);
+      clipboardActiveDir = dir;
       if (!clipboardCleanupScheduled) {
         clipboardCleanupScheduled = true;
+        void cleanupClipboardTemp(); // the folder outlives restarts, so last week's pictures go now
         setInterval(cleanupClipboardTemp, 3600_000);
       }
-      const filePath = path.join(pasteDir, `paste-${Date.now()}.png`);
+      const filePath = path.join(dir, `paste-${Date.now()}.png`);
       await fs.promises.writeFile(filePath, png, { mode: 0o600 });
       return filePath;
     },

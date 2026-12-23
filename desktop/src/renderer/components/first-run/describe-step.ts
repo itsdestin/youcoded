@@ -54,6 +54,8 @@ export function describeStep(state: FirstRunState, isMac: boolean = onMac()): { 
 }
 
 export function stoppedSentence(state: FirstRunState): string {
+  if (state.stopReason === 'offline') return 'No internet connection. Connect, then try again.';
+  if (state.stopReason === 'disk') return 'Not enough free space. Free up about 500 MB, then try again.';
   const failed = state.prerequisites.find((p) => p.status === 'failed');
   if (failed?.name === 'auth') return "Signing in didn't finish.";
   if (failed) return `${failed.displayName} couldn't be installed.`;

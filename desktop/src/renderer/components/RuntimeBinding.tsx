@@ -51,8 +51,8 @@ export function usePreset({ active, cwd }: { active: boolean; cwd: string }): {
 // Runtime selector and native binding logic, shared by both new-session forms (SessionStrip
 // dropdown and welcome screen) so they cannot drift. The parent owns `runtime`.
 
-// 'antigravity' runs Antigravity's own agent; the form carries no binding for it.
-export type Runtime = 'claude' | 'native' | 'antigravity';
+// 'antigravity' runs Antigravity's own agent; the form carries no binding for it. 'shell' is a plain terminal.
+export type Runtime = 'claude' | 'native' | 'antigravity' | 'shell';
 export interface Binding { providerId: string; modelId: string }
 
 interface ProviderRow { id: string; type: string; label: string; ready: boolean }
@@ -155,6 +155,15 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
   useEffect(() => {
     const off = window.claude?.models?.onDownloadProgress?.((p: { state?: string }) => {
       if (p?.state === 'done') setDownloaded((n) => n + 1);
+    });
+    return () => { off?.(); };
+  }, []);
+  // And after the model runner installs: the local provider is not ready until then (setup installs it in the background).
+  const runnerInstalled = useRef(false);
+  useEffect(() => {
+    const off = window.claude?.engine?.onStatusChanged?.((s: { installed?: boolean }) => {
+      if (s?.installed && !runnerInstalled.current) setDownloaded((n) => n + 1);
+      runnerInstalled.current = !!s?.installed;
     });
     return () => { off?.(); };
   }, []);

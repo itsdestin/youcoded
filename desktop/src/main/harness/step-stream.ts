@@ -26,10 +26,9 @@ export class StreamStallError extends Error {
     super(
       phase === 'prefill'
         ? `The model didn't begin responding within ${secs} seconds while reading a `
-          + `${promptTokens.toLocaleString()}-token prompt. Local models process long prompts slowly; `
-          + `a shorter prompt (read less of the file, or use Grep) will start faster.`
-        : `The model stopped responding — no data received for ${secs} seconds. `
-          + `The provider may be stalled; send your message again to retry.`,
+          + `${promptTokens.toLocaleString()}-token request. Long requests take longer to start, `
+          + `so a shorter one may work.`
+        : `The model stopped responding — no data received for ${secs} seconds.`,
     );
     this.name = 'StreamStallError';
   }

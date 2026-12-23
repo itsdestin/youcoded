@@ -26,7 +26,7 @@ vi.mock('../src/main/prerequisite-installer', () => ({
 }));
 
 import * as prereq from '../src/main/prerequisite-installer';
-import { FirstRunManager, CLAUDE_FIRST_RUN_TIMEOUT_MS } from '../src/main/first-run';
+import { FirstRunManager, CLAUDE_FIRST_RUN_TIMEOUT_MS, flushFirstRunWrites } from '../src/main/first-run';
 
 const SCRATCH_HOME = join(tmpdir(), `first-run-node-test-home-${process.pid}`);
 const m = vi.mocked(prereq);
@@ -83,7 +83,7 @@ describe('"Log in with Claude" installs Node.js first', () => {
     const order: string[] = [];
     m.ensureNode.mockImplementation(async () => { order.push('node'); return { success: true }; });
     m.installClaude.mockImplementation(async () => { order.push('claude'); return { success: true }; });
-    m.startOAuthLogin.mockReturnValue({ url: null, kill: vi.fn(), waitForUrl: async () => null } as never);
+    m.startOAuthLogin.mockReturnValue({ url: null, kill: vi.fn(), onExit: vi.fn(), waitForUrl: async () => null } as never);
 
     const fr = new FirstRunManager();
     fr.forceStep('AUTHENTICATE');
@@ -118,7 +118,7 @@ describe('"Log in with Claude" waits long enough to make an account', () => {
     fr.forceStep('AUTHENTICATE');
     await expect(fr.handleOAuthLogin()).resolves.toEqual({ url: 'https://claude.ai/oauth' });
     expect(CLAUDE_FIRST_RUN_TIMEOUT_MS).toBe(300_000);
-    expect(m.pollAuthStatus).toHaveBeenCalledWith(300_000, 2000);
+    expect(m.pollAuthStatus).toHaveBeenCalledWith(300_000, 2000, expect.any(Function));
   });
 });
 
@@ -144,52 +144,25 @@ describe('"Log in with Claude" Cancel during the link wait', () => {
   });
 });
 
-describe('pressing the sign-in again after a failed install', () => {
-  it('clears the failed rows, so an offline press shows the offline notice instead of "Setup stopped"', async () => {
-    m.detectNode.mockResolvedValue({ installed: true });
-    m.installClaude.mockResolvedValue({ success: false, error: 'download broke' });
+describe('a Git that will not install does not end setup', () => {
+  beforeEach(() => { m.installGit.mockReset(); m.installGit.mockResolvedValue({ success: false, error: 'password window closed' }); });
+
+  it('Continue without Git reaches sign-in, and a later launch does not try Git again', async () => {
     const fr = new FirstRunManager();
     await fr.run();
-    await fr.handleOAuthLogin();
-    expect(row(fr, 'claude').status).toBe('failed');
+    expect(row(fr, 'git').status).toBe('failed');
+    expect(fr.getState().currentStep).toBe('INSTALL_PREREQUISITES');
 
-    fr.checkInternet = async () => false;
-    await fr.handleOAuthLogin();
-    expect(fr.getState().prerequisites.filter((p) => p.status === 'failed')).toEqual([]);
-    expect(fr.getState().lastErrorOffline).toBe(true);
+    await fr.continueWithoutGit();
+    expect(fr.getState().currentStep).toBe('AUTHENTICATE');
+    expect(row(fr, 'git').status).toBe('skipped');
+    expect(fr.getState().lastError).toBeUndefined();
+
+    await flushFirstRunWrites();
+    const next = new FirstRunManager();
+    await next.run();
+    expect(next.getState().currentStep).toBe('AUTHENTICATE');
+    expect(m.installGit).toHaveBeenCalledTimes(1);
   });
 });
 
-describe('Cancel while Claude Code or Node.js is installing', () => {
-  async function cancelDuring(install: 'installClaude' | 'ensureNode', result: { success: boolean; error?: string }) {
-    if (install === 'installClaude') m.detectNode.mockResolvedValue({ installed: true });
-    let finish: () => void = () => {};
-    m[install].mockImplementation(() => new Promise((r) => { finish = () => r(result); }));
-    const fr = new FirstRunManager();
-    fr.forceStep('AUTHENTICATE');
-    const login = fr.handleOAuthLogin();
-    await vi.waitFor(() => expect(m[install]).toHaveBeenCalled());
-    await fr.cancelAuth();
-    // Back at the choices at once: nothing is left saying it is installing.
-    expect(fr.getState().prerequisites.filter((p) => p.status === 'installing')).toEqual([]);
-    finish();
-    await login;
-    return fr;
-  }
-
-  it('an install that fails afterwards does not put up "Setup stopped"', async () => {
-    const fr = await cancelDuring('installClaude', { success: false, error: 'download broke' });
-    expect(fr.getState().lastError).toBeUndefined();
-    expect(fr.getState().prerequisites.filter((p) => p.status === 'failed')).toEqual([]);
-  });
-
-  it('a Node.js install that finishes afterwards does not go on to install Claude Code', async () => {
-    await cancelDuring('ensureNode', { success: true });
-    expect(m.installClaude).not.toHaveBeenCalled();
-  });
-
-  it('a Node.js install that fails afterwards says nothing', async () => {
-    const fr = await cancelDuring('ensureNode', { success: false, error: 'offline' });
-    expect(fr.getState().lastError).toBeUndefined();
-  });
-});

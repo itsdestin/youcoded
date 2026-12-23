@@ -73,6 +73,7 @@ function ClaudeInstallCard({ install, onCancel }: { install: NonNullable<FirstRu
       <p className="text-sm text-fg flex items-center gap-2"><BrailleSpinner size="sm" />{title}</p>
       <ProgressBar percent={pct} eased />
       <p className="text-xs text-fg-muted">{detail}You will be asked to sign in shortly.</p>
+      {/* A stalled download must not hold the person here: the other ways in are behind this. */}
       <Button variant="ghost" className="self-center" onClick={onCancel}>Cancel</Button>
     </div>
   );
@@ -90,15 +91,10 @@ function AuthScreen({
   onApiKey,
   onCancel,
   offline,
-  lastWay,
-  onPicked,
 }: {
   authMode: FirstRunState['authMode'];
   /** The last sign-in found no internet: the login buttons give way to the notice. */
   offline?: boolean;
-  /** The way last pressed (held by the view, so "Setup stopped" can repeat it too). */
-  lastWay: WayIn | null;
-  onPicked: (w: WayIn) => void;
   onOAuth: () => void;
   onChatGpt: () => void;
   onOpenRouter: () => void;
@@ -116,6 +112,8 @@ function AuthScreen({
   const agyInstall = useAgyInstall();
   const [localOpen, setLocalOpen] = useState(authMode === 'local');
   const [keyOpen, setKeyOpen] = useState(authMode === 'apikey');
+  // The way last pressed, so the offline notice's Try again repeats that sign-in.
+  const [lastWay, setLastWay] = useState<WayIn | null>(null);
   // The tool install fills the first 30% of the bar, the download the rest; nothing ticks on a
   // timer, so a frozen install looks frozen. The waiting line keeps the card around it.
   const card = 'brand-card w-full p-6 flex flex-col items-center gap-4';
@@ -155,7 +153,7 @@ function AuthScreen({
   if (keyOpen) {
     return (
       <div className={card}>
-        <ApiKeySetup onBack={() => setKeyOpen(false)} onSubmit={onApiKey} />
+        <ApiKeySetup onBack={() => { setKeyOpen(false); onCancel(); }} onSubmit={onApiKey} />
       </div>
     );
   }
@@ -174,7 +172,7 @@ function AuthScreen({
   }
 
   const pick = (w: WayIn) => {
-    onPicked(w);
+    setLastWay(w);
     if (w === 'claude') onOAuth();
     else if (w === 'chatgpt') onChatGpt();
     else if (w === 'openrouter') onOpenRouter();
@@ -200,7 +198,7 @@ function AuthScreen({
 
 /** A failed step: a plain sentence and Retry; the raw message (URLs, tool names) is folded
  *  under "Show details", never the headline. */
-function SetupStopped({ sentence, detail, busy, onRetry }: { sentence: string; detail: string; busy: boolean; onRetry: () => void }) {
+function SetupStopped({ sentence, detail, busy, onRetry, onWithoutGit }: { sentence: string; detail: string; busy: boolean; onRetry: () => void; onWithoutGit?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <section className="brand-card w-full p-6 flex flex-col gap-5" role="alert">
@@ -216,6 +214,7 @@ function SetupStopped({ sentence, detail, busy, onRetry }: { sentence: string; d
       <Button variant="primary" size="lg" className="brand-primary w-full" onClick={onRetry} disabled={busy}>
         {busy ? 'Trying again…' : 'Try again'}
       </Button>
+      {onWithoutGit && <Button variant="secondary" size="lg" className="w-full -mt-2" onClick={onWithoutGit} disabled={busy}>Continue without Git</Button>}
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="self-center text-sm text-fg-muted hover:text-fg transition-colors">
         {open ? 'Hide details' : 'Show details'}
       </button>
@@ -240,7 +239,8 @@ function CompletionCard() {
 
 
 interface FirstRunViewProps {
-  onComplete: () => void;
+  /** `reopened`: an existing install signing in again, not a new one. */
+  onComplete: (reopened?: boolean) => void;
 }
 
 export default function FirstRunView({ onComplete }: FirstRunViewProps) {
@@ -276,7 +276,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
   useEffect(() => {
     if (!state) return;
     if (state.currentStep === 'LAUNCH_WIZARD' || state.currentStep === 'COMPLETE') {
-      const timer = setTimeout(onComplete, 1500);
+      const timer = setTimeout(() => onComplete(!!state.reopened), 1500);
       return () => clearTimeout(timer);
     }
   }, [state?.currentStep]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -296,19 +296,10 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
     (p) => p.status === 'installing' || p.status === 'checking',
   );
 
-  // The way last pressed, so a "Try again" repeats that sign-in.
-  const [lastWay, setLastWay] = useState<WayIn | null>(null);
-
   const handleRetry = useCallback(() => {
-    if (busy || !state) return;
-    // Claude Code and (before sign-in) Node are installed by the Claude sign-in itself, so re-running setup would
-    // skip them and only flash back to the choices.
-    const failed = state.prerequisites.find((p) => p.status === 'failed')?.name;
-    if (failed === 'claude' || (failed === 'node' && !state.authComplete) || (failed === 'auth' && lastWay === 'claude')) {
-      window.claude.firstRun.startAuth('oauth');
-    } else if (failed === 'auth' && lastWay === 'chatgpt') window.claude.firstRun.startAuth('chatgpt');
-    else window.claude.firstRun.retry();
-  }, [busy, state, lastWay]);
+    if (busy) return;
+    window.claude.firstRun.retry();
+  }, [busy]);
 
   const handleOAuth = useCallback(() => {
     window.claude.firstRun.startAuth('oauth');
@@ -330,6 +321,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
     window.claude.firstRun.startAuth('antigravity');
   }, []);
 
+  // Returned so the key page can show it is checking.
   const handleApiKey = useCallback((key: string, service: KeyService) => window.claude.firstRun.submitApiKey(key, service), []);
 
   const launching =
@@ -380,8 +372,6 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
                 onApiKey={handleApiKey}
                 onCancel={handleCancelAuth}
                 offline={!!state.lastErrorOffline}
-                lastWay={lastWay}
-                onPicked={setLastWay}
                 claudeInstalling={state.prerequisites.some((p) => p.name === 'claude' && p.status === 'installing')}
                 claudeInstall={state.claudeInstall}
               />
@@ -393,6 +383,8 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
               detail={state.lastError}
               busy={busy}
               onRetry={handleRetry}
+              onWithoutGit={state.prerequisites.some((p) => p.name === 'git' && p.status === 'failed')
+                ? () => { void window.claude.firstRun.continueWithoutGit(); } : undefined}
             />}
             {/* An offline sign-in shows its notice in SignInChoices instead. */}
             {state?.lastError && !stopped && !state.lastErrorOffline && (

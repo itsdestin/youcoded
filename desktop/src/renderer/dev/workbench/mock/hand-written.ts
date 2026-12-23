@@ -37,15 +37,19 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'search.list', 'search.test', 'search.setKey', 'search.removeKey',
   // Settings → Performance (`?gpus=2` shows it) — real channels, a fixture machine here.
   'performance.get', 'performance.set',
+  // Settings → Notifications (`?alerts=unsupported|failed`).
+  'alerts.get', 'alerts.set', 'alerts.test',
   'native.killShell', 'on.shellEvent', 'on.agySideUpdate',
   // The password card, reviewable with no sudo or socket.
   'native.submitAdminPassword',
   // So the context panel has file text without a filesystem.
   'native.sessionContextText', 'native.onSessionContext',
-  'fs.readHead',
+  'fs.readHead', 'fs.findFiles', 'fs.savePastedText',
   // Specialists, served as fixtures.
   'specialists.list', 'specialists.getDelegatedModels', 'specialists.setDelegatedModel',
   'specialists.steer', 'specialists.interrupt', 'on.specialistEvent',
+  'linkedAgents.list', 'linkedAgents.setEnabled', 'linkedAgents.add', 'linkedAgents.remove',
+  'specialists.read', 'specialists.save', 'specialists.delete',
   // Voice prompting.
   'voice.status', 'voice.download', 'voice.start', 'voice.stop', 'voice.cancel', 'voice.onEvent',
   'voice.sendAudio', 'voice.micAccess',
@@ -62,11 +66,11 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'theme.list', 'theme.readFile', 'theme.onReload',
   'firstRun.getState',
   'firstRun.localSetup', 'firstRun.localDownload',
-  'firstRun.resumeLocalDownload', 'firstRun.connectLocalApp', 'claudeCode.install',
+  'firstRun.resumeLocalDownload', 'firstRun.connectLocalApp', 'firstRun.continueWithoutGit', 'claudeCode.install',
   'artifacts.listProjectsIndex', 'artifacts.listSession', 'artifacts.listProject',
   'artifacts.listAllFiles', 'artifacts.listFolder', 'artifacts.get', 'artifacts.checkExistence',
   'artifacts.searchContent', 'artifacts.watchProject', 'artifacts.unwatchProject',
-  'artifacts.readBinary', 'artifacts.save',
+  'artifacts.readBinary', 'artifacts.save', 'artifacts.versions', 'artifacts.restoreVersion',
   'syncSpaces.status', 'syncSpaces.syncNow', 'syncSpaces.stopProject', 'syncSpaces.removeProject',
   'syncSpaces.renameProject', 'syncSpaces.setProjectDescription',
   'syncSpaces.listDevices', 'syncSpaces.renameDevice', 'syncSpaces.removeDevice',
@@ -94,6 +98,12 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'pages.list', 'pages.get', 'pages.setPinned', 'pages.setData', 'pages.onChanged',
   // Pages connections.
   'pages.approve', 'pages.removeConnection', 'pages.refresh', 'pages.savedKeys', 'pages.deleteSavedKey',
+  // "Open this website?" and Page settings' site list.
+  'pages.openWebsite', 'pages.forgetOpenSite',
+  // Delete page, and the page's assistant (practice versions).
+  'pages.deletePage', 'pages.assistantChats', 'pages.versions', 'pages.restoreVersion',
+  // A page's files, over a practice home.
+  'pages.files', 'pages.chooseFolder', 'pages.setFolder', 'pages.forgetFile', 'pages.listFolder',
   // Office: files and versions without the add-on or a disk.
   'office.status', 'office.create', 'office.pick', 'office.open', 'office.invoke', 'office.close',
   'office.versions', 'office.restore', 'office.saveCopy',

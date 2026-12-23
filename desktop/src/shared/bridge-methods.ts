@@ -56,6 +56,7 @@ export function bridgeMethods(wire: BridgeWire) {
       setNote: (sessionId: string, note: string) => call('session:set-note', { sessionId, note }),
       getMeta: (sessionId: string): Promise<SessionMetaResult> => call('session:get-meta', { sessionId }),
       // Welcome back: conversation ids open at the last shutdown. Only the computer's own window shows that screen.
+      terminalPrograms: (): Promise<Array<{ id: string; name: string }>> => call('session:terminal-programs'),
       reopenList: (): Promise<ReopenEntry[]> => call('session:reopen-list'),
       forgetReopen: (ids: string[]): Promise<{ ok: boolean }> => call('session:forget-reopen', { ids }),
     },
@@ -290,6 +291,13 @@ export function bridgeMethods(wire: BridgeWire) {
       checkMyChrome: () => call('browser:check-my-chrome'),
       open: (req: Req<'browser:open'>) => call('browser:open', req),
       selection: (sessionId: string) => call('browser:selection', { sessionId }),
+      capture: (sessionId: string, picture: boolean) => call('browser:capture', { sessionId, picture }),
+    },
+    // Computer alerts (Settings → Notifications). Screens offer them only when capabilities.systemAlerts.
+    alerts: {
+      get: () => call('alerts:get'),
+      set: (patch: Req<'alerts:set'>) => call('alerts:set', patch),
+      test: () => call('alerts:test'),
     },
     performance: {
       get: (): Promise<PerformanceConfigSnapshot> => call('performance:get-config'),
@@ -321,6 +329,8 @@ export function bridgeMethods(wire: BridgeWire) {
       setContextPreferences: (patch: Req<'native:set-context-preferences'>['patch']) => call('native:set-context-preferences', { patch }),
       getStepGuard: () => call('native:get-step-guard'),
       setStepGuard: (value: number | null) => call('native:set-step-guard', { value }),
+      getSpendPause: () => call('native:get-spend-pause'),
+      setSpendPause: (value: number | null) => call('native:set-spend-pause', { value }),
       sessionsList: () => call('native:sessions-list'),
       // The card's Stop button; {ok, reason} ends "Stopping…". Not gated on `supported`: a phone stops a command
       // running on the computer.
@@ -367,6 +377,8 @@ export function bridgeMethods(wire: BridgeWire) {
     },
     fs: {
       readHead: (filePath: string, maxBytes?: number) => call('fs:read-head', { filePath, maxBytes }),
+      findFiles: (folder: string, query: string) => call('fs:find-files', { folder, query }),
+      savePastedText: (text: string) => call('fs:save-pasted-text', { text }),
     },
     arcade: {
       status: () => call('arcade:status'),
@@ -387,6 +399,15 @@ export function bridgeMethods(wire: BridgeWire) {
       setDelegatedModel: (tier: 'budget' | 'frontier', binding: { providerId: string; modelId: string } | null) => call('specialists:delegated-set', { tier, binding }),
       steer: (sessionId: string, childId: string, text: string) => call('specialists:steer', { sessionId, childId, text }),
       interrupt: (sessionId: string, childId: string) => call('specialists:interrupt', { sessionId, childId }),
+      read: (id: string, cwd?: string) => call('specialists:read', { id, cwd }),
+      save: (request: Req<'specialists:save'>) => call('specialists:save', request),
+      delete: (id: string, cwd?: string) => call('specialists:delete', { id, cwd }),
+    },
+    linkedAgents: {
+      list: () => call('linked-agents:list'),
+      setEnabled: (id: string, enabled: boolean) => call('linked-agents:set-enabled', { id, enabled }),
+      add: (name: string, command: string) => call('linked-agents:add', { name, command }),
+      remove: (id: string) => call('linked-agents:remove', { id }),
     },
     engine: {
       status: (): Promise<unknown> => call('engine:status'),
@@ -444,6 +465,9 @@ export function bridgeMethods(wire: BridgeWire) {
       get: (projectRoot: string, artifactId: string, opts?: { full?: boolean }) => call('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
       // opts: { baseMtimeMs?, confirmed? } — concurrency token + confirm-tier ack
       save: (projectRoot: string, projectId: string, projectName: string, artifactId: string, content: string, sessionId: string, opts?: { baseMtimeMs?: number; confirmed?: boolean }) => call('artifacts:save', { projectRoot, projectId, projectName, artifactId, content, sessionId, ...opts }),
+      // Earlier versions of a file the assistant changed; a restore is a write, so a paired phone is refused it.
+      versions: (projectRoot: string, artifactId: string) => call('artifacts:versions', { projectRoot, artifactId }),
+      restoreVersion: (projectRoot: string, artifactId: string, versionId: string, confirmed?: boolean) => call('artifacts:restore-version', { projectRoot, artifactId, versionId, confirmed }),
       // The renderer tracker calls this on Write/Edit/MultiEdit events to fill the central index.
       appendVersion: (projectRoot: string, sessionId: string, args: Req<'artifacts:append-version'>['args']) => call('artifacts:append-version', { projectRoot, sessionId, args }),
       // Copy or move a picked file INTO the project folder (artifacts/import-file.ts has the path rules).

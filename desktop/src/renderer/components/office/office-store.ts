@@ -119,6 +119,11 @@ export function revealInline(path: string): boolean {
   return true;
 }
 
+/** Whether a file panel's in-place editor has this file. */
+export function heldInline(path: string): boolean {
+  return inlineHolders.has(path);
+}
+
 /** Save the file's unsaved changes, if an editor has it open. */
 export function flushOffice(path: string): Promise<FlushResult> {
   return flushers.get(path)?.() ?? Promise.resolve({ ok: true });
@@ -195,7 +200,8 @@ export function openDoc(file: OfficeFile): void {
   const holder = inlineHolders.get(file.path);
   if (holder) {
     void flushOffice(file.path).then((r) => {
-      if (!r.ok) return;
+      // The panel's editor cannot save: show it, with its reason and actions, rather than ignoring the click.
+      if (!r.ok) { revealInline(file.path); return; }
       if (inlineHolders.get(file.path) === holder) holder();
       showDoc(file);
     });
@@ -332,16 +338,17 @@ export function showVersions(file: OfficeFile | null): void {
   set({ ...state, versionsFor: file });
 }
 
-// A restore replaced a file: main pushes office:changed {path, token} and the holder reopens. One
-// subscription fanned out by token — hidden editors hold no listener, and the path may be a link.
-const reloaders = new Map<string, Set<() => void>>();
+// A file was replaced (a restore, or a change outside Office): main pushes office:changed {path, token, outside?} and
+// the holder decides whether to reopen. One subscription fanned out by token — the path may be a link.
+type Reload = (outside: boolean) => void;
+const reloaders = new Map<string, Set<Reload>>();
 let changedSubscribed = false;
 /** Run `reload` when main replaces the file behind `token`. Returns the unsubscribe. */
-export function onDocumentReplaced(token: string, reload: () => void): () => void {
+export function onDocumentReplaced(token: string, reload: Reload): () => void {
   const office = typeof window === 'undefined' ? undefined : window.claude?.office;
   if (!changedSubscribed && office?.onChanged) {
     changedSubscribed = true;
-    office.onChanged((p) => { reloaders.get(p?.token)?.forEach((r) => r()); });
+    office.onChanged((p) => { reloaders.get(p?.token)?.forEach((r) => r(p.outside === true)); });
   }
   const group = reloaders.get(token) ?? new Set();
   group.add(reload);
@@ -377,8 +384,10 @@ export interface OfficeSaveState {
   message?: string;
   /** After "Save a copy…": the folder the copy went to (its name only, never a full path). */
   copiedTo?: string;
-    /** After Save As / Export: where the separate file went, or why not. Shown briefly. */
+    /** After Save As / Export: where the separate file went (shown briefly), or why not. */
   note?: string;
+  /** The note is a failure: it stays until dismissed or the next export or print (OfficeNote). */
+  noteFailed?: boolean;
     /** A restore replaced the file under unsaved typing: only Save a copy… or Close without
    *  saving — a Retry would undo the restore. */
   keptAfterRestore?: boolean;
@@ -389,7 +398,7 @@ let saves: Record<string, OfficeSaveState> = {};
 const saveListeners = new Set<() => void>();
 function setSave(path: string, next: OfficeSaveState) {
   // A Save As note outlives the save states around it; only its timer or a new note replaces it.
-  if (!('note' in next) && saves[path]?.note) next = { ...next, note: saves[path].note };
+  if (!('note' in next) && saves[path]?.note) next = { ...next, note: saves[path].note, noteFailed: saves[path].noteFailed };
   // An identical state tells nobody, or every keystroke's "modified" would redraw the readers.
   if (sameSave(saves[path], next)) return;
   saves = { ...saves, [path]: next };
@@ -433,13 +442,16 @@ export function markCopied(path: string, folder: string): void {
   setTimeout(() => { if (copiedSeq[path] === seq && saves[path]?.copiedTo === folder && saves[path]?.phase === 'saved') setSave(path, { phase: 'saved', savedAt: saves[path]?.savedAt }); }, COPIED_NOTE_MS);
 }
 const COPIED_NOTE_MS = 8_000;
-/** Save As wrote (or failed) a separate file: say so briefly; the document itself is not saved. */
+/** Save As wrote (or failed) a separate file: say so; the document itself is not saved. A failure does not fade. */
 const noteSeq: Record<string, number> = {};
-export function markNote(path: string, note: string): void {
+export function markNote(path: string, note: string, opts: { failed?: boolean } = {}): void {
   // Numbered so an earlier note's timer cannot clear a later one.
   const seq = (noteSeq[path] = (noteSeq[path] ?? 0) + 1);
-  setSave(path, { ...saveStateFor(path), note });
-  setTimeout(() => { if (noteSeq[path] === seq && saves[path]?.note) setSave(path, { ...saves[path], note: undefined }); }, COPIED_NOTE_MS);
+  setSave(path, { ...saveStateFor(path), note, noteFailed: opts.failed });
+  if (!opts.failed) setTimeout(() => { if (noteSeq[path] === seq) clearNote(path); }, COPIED_NOTE_MS);
+}
+export function clearNote(path: string): void {
+  if (saves[path]?.note) setSave(path, { ...saves[path], note: undefined, noteFailed: undefined });
 }
 /** The editor says nothing is unsaved after all (see EditorFrame): back to the last save. */
 export function markUnchanged(path: string): void {

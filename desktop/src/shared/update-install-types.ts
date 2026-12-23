@@ -12,13 +12,13 @@ export type UpdateInstallErrorCode =
   | 'install-timeout'       // Still running after ten minutes: outcome unknown, not safe to retry
   | 'remote-unsupported'    // attempted from a remote-browser session
   | 'network-failed'        // download failed mid-stream
-  | 'check-unreachable'     // GitHub could not be asked about the release; the download is kept
   | 'disk-full'             // ENOSPC during write
   | 'url-rejected'          // failed HTTPS / domain allowlist check
   | 'busy'                  // another download or installer launch is already active
   | 'verify-failed'         // manifest/hash/size/version mismatch — corrupt download, retry once
   | 'older-than-installed'  // a validly signed release older than one this computer already ran — not retried
   | 'signature-invalid'     // manifest signature didn't verify — do NOT retry, do NOT offer browser
+  | 'unconfirmed'           // the release's signed file couldn't be fetched: nothing checked, the download is kept
   | 'not-supported';        // Android stub's universal error
 
 export interface UpdateDownloadResult {
