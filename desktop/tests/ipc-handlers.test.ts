@@ -1156,6 +1156,15 @@ describe('session:create Claude Code resume names the pill', () => {
   };
   const record = (id: string) => path.join(tmpConvRoot, 'claude', `${id}.json`);
 
+  // Nothing is saved for a terminal, so the Close prompt must not offer a note, tags, Pin or Complete.
+  it('tells the screen a terminal cannot be noted or tagged', async () => {
+    const { handler } = setup({
+      getSession: vi.fn(() => ({ id: 'desktop-cc-1', name: 'fish', cwd: tmpHome, status: 'active', provider: 'shell' })),
+    });
+    expect(await handler('session:get-meta')({ sender: { id: 1 } }, { sessionId: 'desktop-cc-1' }))
+      .toMatchObject({ supported: false, unsupportedReason: "Terminals aren't saved, so they can't have notes or tags." });
+  });
+
   it('saves a crashed chat\'s note on its conversation', async () => {
     const ask = await crash({ resumeSessionId: CONV });
     expect(await ask('session:set-note', { note: 'why it died' })).toEqual({ ok: true });

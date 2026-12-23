@@ -499,6 +499,8 @@ const sessionEntries: MainChannelDef[] = [
       const store = getConversationStore();
       const resolved = ops().storeIdOf(sessionId);
       if (resolved === null) return { tags: [], note: '', supported: false, unsupportedReason: "This session ended before anything was saved, so it can't be tagged." };
+      // The writes above skip a terminal and still answer ok, so what was typed would be dropped without a word.
+      if (ops().sessionManager.getSession(sessionId)?.provider === 'shell') return { tags: [], note: '', supported: false, unsupportedReason: "Terminals aren't saved, so they can't have notes or tags." };
       // `unreadable` is not "none": a blank would become the baseline for a note write and lose the
       // real note. An absent record is a real "none".
       if (!store) return { tags: [], note: '', supported: true, unreadable: "conversation storage isn't available" };
