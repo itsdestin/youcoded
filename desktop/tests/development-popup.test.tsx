@@ -254,6 +254,8 @@ describe('a ticket written from a browser or paired phone', () => {
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'It shuts the window.' } });
     expect(screen.queryByRole('switch', { name: 'Include recent logs' })).toBeNull();
+    // It always finishes in GitHub from here, so there is nothing for the attachments switch to choose.
+    expect(screen.queryByRole('switch', { name: 'Finish with attachments in GitHub' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     expect(screen.queryByText('Optional AI help')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Continue in GitHub' }));
@@ -265,6 +267,15 @@ describe('a ticket written from a browser or paired phone', () => {
     expect(url.searchParams.get('body')).toContain('It shuts the window.');
     expect(url.searchParams.get('body')).toContain('It broke');
     await screen.findByText('Finish in GitHub');
+    expect(screen.queryByText(/Attach your screenshots/)).toBeNull();
     expect(refused).not.toHaveBeenCalled();
+  });
+
+  // The review step's only extra for "Diagnose" is AI help, which is refused here.
+  it('starts "Diagnose" on the draft, where there is something to fill in', () => {
+    Object.assign(window, { claude: { dev: {}, shell: {} } });
+    render(<BugReportPopup open onClose={() => {}} context={{ surface: 'Chat', error: 'It broke', diagnose: true }} />);
+    expect(screen.getByLabelText('Title')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to draft' })).toBeNull();
   });
 });

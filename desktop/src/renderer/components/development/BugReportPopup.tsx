@@ -41,7 +41,11 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
   useEscClose(open && !contributing, onClose);
   // Closing or going back must not discard the draft.
   const [kind, setKind] = useState<'bug' | 'feature'>('bug');
-  const [phase, setPhase] = useState<Phase>(context?.diagnose ? 'review' : 'draft');
+  // A browser or paired phone is refused sending, logs and rewording: there the ticket is finished in GitHub.
+  const here = featureWorks('report-a-bug');
+  // "Diagnose" opens on review for its AI help; where that is refused, review would be empty, so: the draft.
+  const toReview = !!context?.diagnose && here;
+  const [phase, setPhase] = useState<Phase>(toReview ? 'review' : 'draft');
   const [title, setTitle] = useState('');
   // Never pre-filled: where it happened and the error travel as the "The error you saw" choice instead.
   const [description, setDescription] = useState('');
@@ -61,8 +65,6 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
   const [aiNote, setAiNote] = useState('');
   const [openPiece, setOpenPiece] = useState<string | null>(null);
   const review = phase === 'review';
-  // A browser or paired phone is refused sending, logs and rewording: there the ticket is finished in GitHub.
-  const here = featureWorks('report-a-bug');
   const narrow = useNarrowViewport();
   // Only for wording a failed send: "no network" is said only when the computer reports none.
   const online = networkOnlineNow();
@@ -70,7 +72,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
   // An effect, not only useState's first value: callers keep this popup mounted and open it by handing
   // it a context, after the initial values have run.
   useEffect(() => {
-    if (context?.diagnose) { setPhase('review'); setAiInfo(true); }
+    if (context?.diagnose && featureWorks('report-a-bug')) { setPhase('review'); setAiInfo(true); }
   }, [context]);
 
   // Callers keep this mounted, so closing has to put it back itself: a finished ticket starts over, an unsent
@@ -217,7 +219,8 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
     </div>
   </section>;
 
-  const includeCard = <section>
+  // Away from the computer only the error choice is left; with none, there is no card to show.
+  const includeCard = (here || hasErrorDetails) && <section>
     <SectionLabel className="mb-2">Include with ticket</SectionLabel>
     <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
       {hasErrorDetails && tick({
@@ -230,7 +233,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
         hint: 'The app’s last 200 lines of activity, posted publicly. Passwords and keys it recognizes are hidden, but it can miss some, so read them and remove anything private before sending.',
       })}
       {logsError && <Callout tone="warning">{logsError}</Callout>}
-      {tick({
+      {here && tick({
         title: 'Screenshots or files', label: 'Finish with attachments in GitHub', checked: attachments, onChange: setAttachments,
         hint: 'You finish the ticket in your browser and attach them there.',
       })}
@@ -357,7 +360,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
       {phase === 'opened' && <>
         {summaryCard({ tone: 'info', text: 'Finish in GitHub' }, <>
           {/* The attachment route: nothing is submitted here. */}
-          <p>It’s open in your browser with everything you wrote. Attach your screenshots or files there, then submit it.</p>
+          <p>It’s open in your browser with everything you wrote. {here ? 'Attach your screenshots or files there, then submit it.' : 'Submit it there.'}</p>
           {/* The prefilled link has a length limit; say when it cut. */}
           {truncated && <p>It was too long for a browser link, so part of the details was left out. Paste anything missing before you submit.</p>}
         </>)}
