@@ -6,7 +6,7 @@ import { queueEditStorage } from './queue-transfer-storage';
 import { RESTORE_UNSENT_EVENT } from './submit-outgoing';
 import { nativeQueuedDraft } from '../components/native-send';
 import { raiseNotice } from './raise-notice';
-import { QUEUE_ACTION_UNSURE, QUEUE_TOO_LATE } from '../utils/notice-words';
+import { QUEUE_ACTION_UNSURE, QUEUE_EDIT_DONE, QUEUE_EDIT_UNSURE, QUEUE_TOO_LATE } from '../utils/notice-words';
 import { refusedWhileDisconnected } from './not-connected';
 import { buildOutgoingMessage } from '../components/outgoing-message';
 import { newSendId, KEPT_ID_PREFIX } from './send-ids';
@@ -68,7 +68,7 @@ export function createConversationQueueActions(o: Options) {
    const epoch=(item as {sendEpoch?:string}|undefined)?.sendEpoch;
    const outcome=await edits.edit(sid,id,epoch);
    if(outcome==='edited')return;
-   if(outcome==='unknown')o.toast({message:'Edit transfer was not confirmed. Your draft and host copy have been kept.',durationMs:15000,actions:[{label:'Try again',onClick:()=>{void edits.edit(sid,id,epoch).then(r=>o.toast(r==='edited'?'Edit transfer confirmed.':'Edit is still unconfirmed; review the draft and queue.'));}}]});
+   if(outcome==='unknown')o.toast({message:QUEUE_EDIT_UNSURE,durationMs:15000,actions:[{label:'Try again',onClick:()=>{void edits.edit(sid,id,epoch).then(r=>o.toast(r==='edited'?QUEUE_EDIT_DONE:QUEUE_EDIT_UNSURE));}}]});
    else o.toast(outcome==='draft-busy'||outcome==='draft-changed'?'Your draft changed. It was not overwritten.':'The queued message could not be edited.');
   },
   sendNow: async (sid: string,id: string) => {

@@ -4,6 +4,7 @@ import { createConversationQueueActions } from '../src/renderer/state/conversati
 import { clearChatNotice, getChatNotice } from '../src/renderer/state/chat-notice-store';
 import { QUEUE_ACTION_UNSURE } from '../src/renderer/utils/notice-words';
 import type { QueuedItem } from '../src/shared/session-live-types';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
 // Edit on a message waiting behind a running reply, in a chat on YouCoded's own engine.
 describe('native queued message — Edit puts it back in the message box', () => {
@@ -102,6 +103,24 @@ describe('Claude Code queued message — an action the computer does not confirm
     expect(getChatNotice('s9')?.text).toBe(QUEUE_ACTION_UNSURE);
     expect(getChatNotice('s9')?.text).not.toMatch(/epoch|queue root/i);
     expect(warn).toHaveBeenCalledWith('[queue-action] not confirmed:', expect.objectContaining({ message: 'Stale send epoch 7 (queue root mismatch)' }));
+  });
+});
+
+describe('Claude Code queued message — an Edit nobody confirmed', () => {
+  afterEach(() => { delete (window as any).claude; window.localStorage?.clear(); vi.restoreAllMocks(); });
+
+  it('says in plain words what to check, and offers Try again', async () => {
+    Object.defineProperty(window, 'localStorage', { value: queueBrowserStorage(), configurable: true });
+    (window as any).claude = { session: { queue: { action: vi.fn(async () => { throw new Error('timed out'); }) } } };
+    const toast = vi.fn();
+    const a = createConversationQueueActions({ provider: () => 'claude', composer: () => ({ queueDraftSnapshot: () => ({ sessionId: 's8', revision: 0, empty: true }) } as never), session: () => ({ queuedMessages: [{ queueId: 'q1', content: 'x', timestamp: 1, sendEpoch: 'e' }] } as never), dispatch: vi.fn(), toast });
+    await a.edit('s8', 'q1', 'x');
+    const shown = toast.mock.calls[0][0] as { message: string; actions: { label: string; onClick: () => void }[] };
+    expect(shown.message).toBe("Can't tell if your queued message moved to the box. Check the box and the waiting list before sending.");
+    expect(shown.actions[0].label).toBe('Try again');
+    shown.actions[0].onClick();
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledTimes(2));
+    expect(toast.mock.calls[1][0]).toBe(shown.message);
   });
 });
 
