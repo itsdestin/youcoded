@@ -1,5 +1,8 @@
 // A rename is stored under the conversation's id and painted under the desktop id; a Claude runtime model is refused.
 import { describe, it, expect, vi } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 const setName = vi.hoisted(() => vi.fn(async (_p: string, _id: string, name: string) => ({ ok: true, name })));
 vi.mock('../src/main/conversations/service', () => ({
@@ -11,9 +14,11 @@ import { createSessionNamingOps } from '../src/main/session-naming-ops';
 describe('createSessionNamingOps', () => {
   const invalidate = vi.fn();
   const onRenamed = vi.fn();
+  const topicDir = fs.mkdtempSync(path.join(os.tmpdir(), 'naming-ops-'));
   const ops = createSessionNamingOps({
+    topicDir,
     runtime: { sessionNamer: { invalidate }, queueTitle: (_k: string, run: () => unknown) => run() } as any,
-    storeIdOf: (id: string) => ({ desk: 'claude-id', lost: null, term: 'term' } as Record<string, string | null>)[id] ?? null,
+    storeIdOf: (id: string) => ({ desk: 'claude-id', lost: null, term: 'term', 'a/../b': 'a/../b' } as Record<string, string | null>)[id] ?? null,
     isShell: (id: string) => id === 'term',
     onRenamed,
   });
@@ -23,6 +28,18 @@ describe('createSessionNamingOps', () => {
     expect(setName).toHaveBeenCalledWith('claude', 'claude-id', 'Biology');
     expect(onRenamed).toHaveBeenCalledWith('desk', 'Biology');
     expect(invalidate.mock.calls).toEqual([['desk'], ['claude-id']]);
+  });
+
+  // Claude Code's terminal status line reads this file, so a typed name has to reach it.
+  it('writes the typed name to Claude Code’s topic file', async () => {
+    await ops.rename('desk', 'Chemistry');
+    expect(fs.readFileSync(path.join(topicDir, 'topic-claude-id'), 'utf8')).toBe('Chemistry\n');
+  });
+
+  it('writes no file for an id that is not a plain name', async () => {
+    const before = fs.readdirSync(topicDir);
+    await ops.rename('a/../b', 'Chemistry');
+    expect(fs.readdirSync(topicDir)).toEqual(before);
   });
 
   it('saves nothing for a chat that ended before it was saved', async () => {

@@ -104,6 +104,14 @@ describe('openRouterTurnFetch (a refused chat turn)', () => {
     expect(describeProviderError(err)).toBe("OpenRouter didn't accept your API key.");
   });
 
+  it('402 for credit held by requests still running is a busy 429, so the turn waits and retries', async () => {
+    const onRejected = vi.fn(() => 'openrouter-key-rejected' as const);
+    const body = { error: { code: 402, message: 'Too many requests in flight.', metadata: { limit_source: 'openrouter_in_flight_budget' } } };
+    const res = await openRouterTurnFetch(base(json(402, body)), onRejected)('u');
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual(body);
+  });
+
   it('402 and 403 are about this request — they never mark the key rejected', async () => {
     const onRejected = vi.fn(() => 'openrouter-key-rejected' as const);
     const credit = await openRouterTurnFetch(base(json(402, {})), onRejected)('u').catch((e) => e);

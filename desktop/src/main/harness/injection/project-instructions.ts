@@ -2,6 +2,8 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { fitProjectInstructions } from './injection-budget';
+import { expandImports, importRoots } from './instruction-imports';
+import type { ProjectInstructionSummary, SkippedImport } from '../../../shared/project-instruction-summary';
 
 export interface ProjectInstructionFile {
   path: string;
@@ -19,6 +21,37 @@ export interface ProjectInstructionFile {
   scope?: 'user';
   /** The every-project file is there but could not be read (error code); nothing of it was sent. */
   unreadable?: string;
+  /** This file was pulled in by an `@` line in that one. */
+  importedBy?: string;
+  /** `@` lines in this file that were left out, and why. */
+  skippedImports?: SkippedImport[];
+}
+
+/** The file a chat's folders end on: what the older one-file summary and a bare "open" mean. */
+export function nearestInstructionFile(files: readonly ProjectInstructionFile[]): ProjectInstructionFile | undefined {
+  return files.filter((f) => !f.importedBy).at(-1);
+}
+
+/** The pop-up's record of what was captured: paths and flags, never bodies. The every-project file is told
+ *  apart here because it belongs to the Global tab. */
+export function instructionSummaries(captured: readonly ProjectInstructionFile[]) {
+  const summary = (f: ProjectInstructionFile): ProjectInstructionSummary => ({
+    path: f.path, truncated: f.truncated, note: f.note ?? null,
+    ...(f.notUsed ? { notUsed: f.notUsed } : {}),
+    ...(f.importedBy ? { importedBy: f.importedBy } : {}),
+    ...(f.skippedImports?.length ? { skippedImports: f.skippedImports } : {}),
+  });
+  const files = captured.filter((f) => f.scope !== 'user');
+  const mine = captured.filter((f) => f.scope === 'user');
+  const own = mine[0];
+  const nearest = nearestInstructionFile(files);
+  return {
+    projectInstructions: nearest ? { path: nearest.path, truncated: nearest.truncated, note: nearest.note ?? null } : null,
+    projectInstructionFiles: files.map(summary),
+    userInstructions: own ? { path: own.path, truncated: own.truncated, note: own.note ?? null, ...(own.unreadable ? { unreadable: true } : {}) } : null,
+    // A list only when there is more than the one file to show.
+    ...(mine.length > 1 || own?.skippedImports?.length ? { globalInstructionFiles: mine.map(summary) } : {}),
+  };
 }
 
 /** The every-project instructions file, shared with Claude Code. */
@@ -63,7 +96,10 @@ export async function prepareProjectInstructions(cwd: string, budgetTokens: numb
     if (parent === dir) break;
     dir = parent;
   }
-  const sources: Array<{ path: string; name: string; full: string; notUsed?: string; scope?: 'user' }> = [];
+  type Source = Pick<ProjectInstructionFile, 'path' | 'name' | 'full' | 'notUsed' | 'scope' | 'importedBy' | 'skippedImports'>;
+  const chain: Source[] = [];
+  // A folder's unused CLAUDE.md, by real path: an import may bring it in after all.
+  const unused = new Map<Source, string>();
   const seen = new Set<string>();
   // Shown in the pop-up but sending nothing: an unreadable every-project file. An empty one counts as none.
   const silent: ProjectInstructionFile[] = [];
@@ -75,7 +111,7 @@ export async function prepareProjectInstructions(cwd: string, budgetTokens: numb
       const full = await fs.readFile(file, 'utf8');
       // A home-folder CLAUDE.md that links here must not load a second time.
       seen.add(await fs.realpath(file).catch(() => file));
-      if (full.trim()) sources.push({ ...own, full });
+      if (full.trim()) chain.push({ ...own, full });
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? 'unknown';
       if (code !== 'ENOENT') silent.push({ ...own, full: '', text: '', truncated: false, unreadable: code });
@@ -99,36 +135,66 @@ export async function prepareProjectInstructions(cwd: string, budgetTokens: numb
         // One file per folder, so record the ignored one.
         const other = name === 'AGENTS.md' ? path.join(folder, 'CLAUDE.md') : null;
         const otherExists = other ? await fs.access(other).then(() => true, () => false) : false;
-        sources.push({ path: file, name, full, ...(otherExists ? { notUsed: 'CLAUDE.md' } : {}) });
+        const source: Source = { path: file, name, full, ...(otherExists ? { notUsed: 'CLAUDE.md' } : {}) };
+        chain.push(source);
+        if (otherExists) unused.set(source, await fs.realpath(other!).catch(() => other!));
         seen.add(identity);
       }
       break;
     }
   }
+  // `@` imports, after every chain file is marked seen so none is sent twice. Each follows the file that
+  // asked, as Claude Code lays them out.
+  const sources: Source[] = [];
+  const families: Source[][] = [];
+  for (const source of chain) {
+    const user = source.scope === 'user';
+    const { files, skipped } = await expandImports(source, { trusted: user, roots: user ? [] : await importRoots(cwd, source.path), seen });
+    if (skipped.length) source.skippedImports = skipped;
+    const family = [source, ...files.map((f): Source => ({
+      path: f.path, name: path.basename(f.path), full: f.full, importedBy: f.importedBy,
+      ...(user ? { scope: 'user' as const } : {}),
+      ...(f.skipped.length ? { skippedImports: f.skipped } : {}),
+    }))];
+    families.push(family);
+    sources.push(...family);
+  }
+  for (const [source, other] of unused) if (seen.has(other)) delete source.notUsed;
   // Count every byte of the final text; no empty per-file wrappers.
   const budget = Math.max(0, Math.floor(budgetTokens * 4));
   const sole = sources.filter(s => s.scope !== 'user').length === 1;
-  const wrappers = sources.reduce((n, s) => n + `${openTag(s, sole)}\n\n${closeTag(s)}`.length, 0)
-    + Math.max(0, sources.length - 1) * 2;
+  const wrapper = (s: Source) => `${openTag(s, sole)}\n\n${closeTag(s)}`.length + 2;
   const notices = sources.map(s => `[Read ${s.path}: shortened.]`);
   const omitted = (text: string | null): ProjectInstructionFile[] => [...silent, ...sources.map((source, i) => ({
     ...source, text: i === 0 ? (text ?? '') : '', truncated: true,
     note: LEFT_OUT,
     ...(i === 0 && text ? { unwrapped: true } : {}),
   }))];
-  if (wrappers + notices.reduce((n, s) => n + s.length, 0) > budget) {
-    const detailed = `[Project instructions omitted. Read ${sources.map(s => s.path).join(', ')}.]`;
+  // Nearest folder gets space first, broader ones get what is left (the owner's choice), and within one the
+  // file itself comes before what it imports.
+  const order = [...families].reverse().flat().map((s) => sources.indexOf(s));
+  const overhead = (i: number) => wrapper(sources[i]) + notices[i].length;
+  // The files the chat's folders name must all be announceable; imports join while there is room.
+  let needed = chain.reduce((n, s) => n + overhead(sources.indexOf(s)), -2);
+  const kept = order.filter((i) => {
+    if (!sources[i].importedBy) return true;
+    if (needed + overhead(i) > budget) return false;
+    needed += overhead(i);
+    return true;
+  });
+  if (needed > budget) {
+    const detailed = `[Project instructions omitted. Read ${chain.map(s => s.path).join(', ')}.]`;
     const brief = '[Project instructions omitted.]';
     return omitted(detailed.length <= budget ? detailed : brief.length <= budget ? brief : null);
   }
-  // Nearest file gets space first, broader ones get what is left (the owner's
-  // choice). Waiting files keep their one-line "Read <path>" notice. Output order
-  // stays broad to narrow.
-  let remaining = budget - wrappers;
-  const fittedFiles: ProjectInstructionFile[] = new Array(sources.length);
-  for (let index = sources.length - 1; index >= 0; index--) {
+  // Waiting files keep their one-line "Read <path>" notice. Output order stays broad to narrow.
+  let remaining = budget - kept.reduce((n, i) => n + wrapper(sources[i]), -2);
+  // An import with no room for even its notice is left out, and the pop-up says so.
+  const fittedFiles: ProjectInstructionFile[] = sources.map((source) => ({ ...source, text: '', truncated: true, note: LEFT_OUT }));
+  for (let at = 0; at < kept.length; at++) {
+    const index = kept[at];
     const source = sources[index];
-    const reserved = notices.slice(0, index).reduce((n, s) => n + s.length, 0);
+    const reserved = kept.slice(at + 1).reduce((n, i) => n + notices[i].length, 0);
     const share = Math.max(notices[index].length, remaining - reserved);
     const fitted = fitProjectInstructions(source.full, Math.floor(share / 4), source.path);
     const text = fitted.text.length <= share ? fitted.text : notices[index];

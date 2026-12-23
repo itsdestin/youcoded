@@ -29,6 +29,8 @@ export class ChatModelSettings {
     nativeHome: NativeHome | undefined,
     private readonly isLive: (sessionId: string) => boolean,
     private readonly lookup: (binding: ModelBinding) => Promise<ReasoningFacts | null>,
+    /** The chat's model popup is out of date. */
+    private readonly onChoicesChanged: (sessionId: string) => void = () => {},
   ) {
     this.contextSizes = nativeHome ? new ContextSizeStore(nativeHome) : undefined;
     this.efforts = nativeHome ? new EffortStore(nativeHome) : undefined;
@@ -79,6 +81,15 @@ export class ChatModelSettings {
     return {
       factsFor: (binding) => this.loadReasoningFacts(binding),
       chatEffort: () => this.effortOf(ownerId),
+      onLevelsLearned: (binding, levels) => {
+        const key = `${binding.providerId}\u0000${binding.modelId}`;
+        const facts = this.reasoningFacts.get(key);
+        if (!facts) return;
+        // Held until restart, for every chat on this model: offering a level that was refused and would be
+        // swapped for another says something untrue about what is sent.
+        this.reasoningFacts.set(key, { ...facts, levels });
+        this.onChoicesChanged(ownerId);
+      },
     };
   }
 

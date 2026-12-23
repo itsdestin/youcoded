@@ -32,7 +32,7 @@ import { readOnlyChecksFor } from './tools/readonly-guard';
 import { getShell } from './tools/bash';
 import { rulesForMode, sameRule, isCrossProjectRule, CROSS_PROJECT_SLUG, DESTRUCTIVE_DENY_LIST, type NativePermissionMode, type PermissionDecision, type PermissionRule, type WorkingPermissionMode } from '../../shared/permission-types';
 import { assembleSystemPrompt, assembleSystemPromptParts, gitSnapshotAsync } from './prompt-assembly';
-import { everyProjectInstructionsPath, prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
+import { everyProjectInstructionsPath, instructionSummaries, nearestInstructionFile, prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
 import { refusedTools, resolveProfile, effectiveContextForModel, IMAGE_LIMITS_DEFAULT, type CapabilityProfile, type ProfileProviderType, type ImageLimits } from './capability-profile';
 import { deviceTools } from './tools';
 import type { ToolServices, SpecialistReservation, SpecialistSpawnOpts, SpecialistManageOutcome, SpecialistResumeOutcome } from './tools/types';
@@ -49,6 +49,7 @@ import { HOSTED_MAX_CONCURRENT_SPECIALISTS, SPECIALIST_SPAWN_BUDGET_PER_SESSION 
 import { DelegationLedger, type DelegationRecord } from './specialists/delegation-ledger';
 import { LinkedAgents } from '../acp/linked-agents';
 import { LinkedRuns } from '../acp/linked-run';
+import { LinkedOrphans, LINKED_GROUPS_DIR } from '../acp/linked-orphans';
 import { DelegatedModels, delegatedModelsView, type DelegatedTier } from './specialists/delegated-models';
 import type { NativeHome } from '../native-home';
 import { PermissionModeStore, PlanReturnMemory, parseSavedMode, type SavedPermissionMode } from './permission-mode-store';
@@ -283,6 +284,7 @@ export class NativeSessionHost extends EventEmitter {
   /** Outside agents (main/acp). Undefined without a NativeHome: nothing can be switched on. */
   readonly linkedAgents?: LinkedAgents;
   private readonly linkedRuns: LinkedRuns;
+  private readonly linkedOrphans?: LinkedOrphans;
 
   /** A local engine's ceiling comes from its real slot count. No live parent falls back to the conservative hosted
    *  number. */
@@ -474,7 +476,9 @@ export class NativeSessionHost extends EventEmitter {
     this.assistants = nativeHome ? new AssistantStore(nativeHome) : undefined;
     this.delegatedModels = nativeHome ? new DelegatedModels(nativeHome) : undefined;
     this.linkedAgents = nativeHome ? new LinkedAgents(nativeHome) : undefined;
+    this.linkedOrphans = nativeHome ? new LinkedOrphans(path.join(nativeHome.root, LINKED_GROUPS_DIR)) : undefined;
     this.linkedRuns = new LinkedRuns({
+      groups: this.linkedOrphans,
       ask: (req) => this.broker.ask(req),
       cancelAsks: (raisedBy) => this.broker.cancelSession(raisedBy),
       emit: (event) => this.emit('transcript-event', event),
@@ -482,7 +486,10 @@ export class NativeSessionHost extends EventEmitter {
       resolve: (command) => this.linkedAgents?.resolve(command) ?? Promise.resolve(null),
     });
     this.modeStore = nativeHome ? new PermissionModeStore(nativeHome) : undefined;
-    this.settings = new ChatModelSettings(nativeHome, (sessionId) => this.live.has(sessionId), reasoningFactsLookup);
+    this.settings = new ChatModelSettings(nativeHome, (sessionId) => this.live.has(sessionId), reasoningFactsLookup, (sessionId) => {
+      const entry = this.live.get(sessionId);
+      if (entry) this.republishWindow(sessionId, entry);
+    });
     this.continuation = continuation;
     this.history = new ChatHistory({ store: this.store, continuation, get: (sessionId) => this.live.get(sessionId), notSaved: (sessionId, entry, error) => this.noteNotSaved(sessionId, entry, error) });
     this.deliveries = new ParentDeliveries({
@@ -884,6 +891,9 @@ export class NativeSessionHost extends EventEmitter {
     };
   }
 
+  /** At launch: ends outside agents a crashed run of the app left behind. */
+  sweepLinkedOrphans(): Promise<number[]> { return this.linkedOrphans?.sweepStale() ?? Promise.resolve([]); }
+
   /** Ends the turn before its agent: ending only the agent hands the turn a result, and it asks the model again
    *  while the chat is closing. */
   private async stopLinkedRuns(sessionId?: string): Promise<void> {
@@ -1036,10 +1046,6 @@ export class NativeSessionHost extends EventEmitter {
   private buildSessionContext(entry: LiveEntry): SessionContext {
     const session = entry.session;
     const inv = session.contextInventory();
-    const captured = entry.projectInstructionFiles ?? [];
-    // The every-project file is told apart here: it belongs to the pop-up's Global tab.
-    const files = captured.filter((f) => f.scope !== 'user');
-    const own = captured.find((f) => f.scope === 'user');
     const ruleFiles = inv.ruleFiles.map((r) => ({
       name: path.basename(r.path), path: r.path, scope: 'project' as const,
       when: r.globs.length === 1 ? r.globs[0] : `${r.globs[0]} +${r.globs.length - 1} more`,
@@ -1058,11 +1064,7 @@ export class NativeSessionHost extends EventEmitter {
       systemPrompt: inv.systemPrompt,
       // Project instructions have their own tab.
       systemPromptSections: inv.promptParts.filter((p) => p.id !== 'project'),
-      projectInstructions: files.length
-        ? { path: files[files.length - 1].path, truncated: files[files.length - 1].truncated, note: files[files.length - 1].note ?? null }
-        : null,
-      projectInstructionFiles: files.map(f => ({ path: f.path, truncated: f.truncated, note: f.note ?? null, ...(f.notUsed ? { notUsed: f.notUsed } : {}) })),
-      userInstructions: own ? { path: own.path, truncated: own.truncated, note: own.note ?? null, ...(own.unreadable ? { unreadable: true } : {}) } : null,
+      ...instructionSummaries(entry.projectInstructionFiles ?? []),
       userInstructionsPath: everyProjectInstructionsPath(),
       ...(ruleFiles.length ? { ruleFiles } : {}),
       ...(helperFiles.length ? { helperFiles } : {}),
@@ -1087,16 +1089,17 @@ export class NativeSessionHost extends EventEmitter {
     this.emit('session-context', { sessionId, context: entry.sessionContext });
   }
 
-  /** After a model switch, re-pushes the record with the new name and window. Everything else describes what was given
-   *  at start. */
+  /** After a model switch, re-pushes the record with the new name, window and notification sentence. Everything else
+   *  describes what was given at start. */
   private republishWindow(sessionId: string, entry: LiveEntry): void {
     const prev = entry.sessionContext;
     if (!prev) return;
     const noTools = entry.session.profileSnapshot.supportsTools ? undefined : true as const;
-    const next: SessionContext = { ...prev, noTools, modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens, contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
+    const next: SessionContext = { ...prev, noTools, systemPromptSections: entry.session.contextInventory().promptParts.filter((p) => p.id !== 'project'), modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens, contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
     if (next.noTools === prev.noTools && next.modelLabel === prev.modelLabel && next.contextWindowTokens === prev.contextWindowTokens
       && JSON.stringify(next.contextSize) === JSON.stringify(prev.contextSize)
-      && JSON.stringify(next.effort) === JSON.stringify(prev.effort)) return;
+      && JSON.stringify(next.effort) === JSON.stringify(prev.effort)
+      && JSON.stringify(next.systemPromptSections) === JSON.stringify(prev.systemPromptSections)) return;
     entry.sessionContext = next;
     this.emit('session-context', { sessionId, context: next });
   }
@@ -1109,7 +1112,7 @@ export class NativeSessionHost extends EventEmitter {
     if (kind === 'project' || kind === 'user') {
       const files = (entry.projectInstructionFiles ?? []).filter((f) => (f.scope === 'user') === (kind === 'user'));
       // `id` only selects from the captured list; it is never read as a path.
-      const found = id && kind === 'project' ? files.find(f => f.path === id) : files[files.length - 1];
+      const found = id ? files.find(f => f.path === id) : nearestInstructionFile(files);
       if (!found) return { error: 'not-found' };
       if (found.unreadable) return { error: 'unreadable' };
       return { path: found.path, text: found.text, full: found.full, truncated: found.truncated };

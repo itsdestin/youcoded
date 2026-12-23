@@ -14,11 +14,12 @@ import BrailleSpinner from './BrailleSpinner';
 import { PlanWindows, type PlanUsage } from './plan-windows';
 import { invalidateProviderTypeCache } from '../hooks/use-provider-type';
 import { getCapabilities } from '../platform';
-import { startSignIn, cancelSignIn, markSignedIn, resetSignIn, forgetSignInTrouble, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
+import { startSignIn, cancelSignIn, releaseSignIn, useSignInReleased, markSignedIn, resetSignIn, forgetSignInTrouble, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
 import { recheckExpiredSignIns } from '../hooks/useExpiredSignIns';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { useUsageAccounts } from './usage/usage-live';
 import { ChatGptExtras, UsageLine } from './usage/ChatGptExtras';
+import { useUnsavedText } from './assistant-settings/unsaved-text';
 
 // The provider cards of Settings → Assistant settings; assistant-settings/ gives each its own page.
 
@@ -204,6 +205,13 @@ export function ClaudeCodeBlock({
     line = <span className="inline-flex items-center gap-1.5"><BrailleSpinner size="sm" />Waiting for the browser…</span>;
     detail = null;
   }
+  // A slow sign-in check reads 'unknown' and nothing re-asks by itself: read again on coming back.
+  const unknown = status?.state === 'unknown';
+  useEffect(() => {
+    if (!unknown) return;
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [unknown, refresh]);
   const claudeUsage = useClaudePlanUsage();
   const [signOutOpen, setSignOutOpen] = useState(false);
   // photo-only build: the mock defaults to signed-in, so Sign out is reachable.
@@ -253,6 +261,9 @@ export function ClaudeCodeBlock({
             {/* Last, so the filled button sits at the right. */}
             {status?.state === 'signed-out' && canSignIn && signInPhase === 'idle' && (
               <Button size="sm" onClick={() => void startSignIn('claude')}>Sign in</Button>
+            )}
+            {unknown && signInPhase === 'idle' && (
+              <Button variant="secondary" size="sm" onClick={refresh}>Check again</Button>
             )}
             {status?.state === 'not-installed' && !installError && (
               <Button variant="secondary" size="sm" onClick={installClaudeCode} disabled={installing}>
@@ -317,15 +328,21 @@ export function ChatGptBlock() {
 
   const refresh = useCallback(async () => {
     try { setStatus(await chatGptApi().status()); }
-    catch (e) { setNote(e instanceof Error ? e.message : 'Could not read the ChatGPT sign-in state.'); }
+    catch (e) { setNote(plainMessage(e, 'Could not read the ChatGPT sign-in state.')); }
   }, []);
   // Read on mount and on every step of the shared sign-in (here or in chat).
   // Gated: a switched-off build must not call this IPC (plan-windows-other.test).
   useEffect(() => { if (!supported) return; void refresh(); }, [refresh, supported, signInPhase]);
 
   // Main's round starts a moment after the press, so the shared phase counts too.
-  const waiting = status?.state === 'waiting'
-    || ((signInPhase === 'checking' || signInPhase === 'waiting') && status?.state !== 'signed-in' && status?.state !== 'blocked');
+  const released = useSignInReleased('chatgpt');
+  const roundOpen = status?.state === 'waiting';
+  const waiting = !released && (roundOpen
+    || ((signInPhase === 'checking' || signInPhase === 'waiting') && status?.state !== 'signed-in' && status?.state !== 'blocked'));
+  // What the card draws: a round the person came back from reads as not signed in.
+  const view: ChatGptAccountStatus | null = released && roundOpen ? { state: 'signed-out' } : status;
+  // It can still finish in the browser; then the chat's card hears of it too.
+  useEffect(() => { if (released && status?.state === 'signed-in') markSignedIn('chatgpt'); }, [released, status?.state]);
 
   // A state change alters which provider rows exist; drop the cached copy
   // (hooks/use-provider-type.ts) so new sessions get plan chips. First read skipped.
@@ -338,13 +355,14 @@ export function ChatGptBlock() {
 
   // Poll while the browser is open: nothing else reports completion.
   useEffect(() => {
-    if (!waiting) return;
+    if (!waiting && !roundOpen) return;
     const t = setInterval(() => { void refresh(); }, 1000);
     return () => clearInterval(t);
-  }, [waiting, refresh]);
+  }, [waiting, roundOpen, refresh]);
 
-  // Backing out in the browser sends nothing, so on return to the app cancel a sign-in that
-  // hasn't landed. The 8s floor and 2.5s grace protect a quick alt-tab.
+  // Backing out in the browser sends nothing, so on return to the app stop waiting on a sign-in that
+  // hasn't landed. Not cancelled: the person may only have come to fetch a password or a code, and
+  // cancelling closes the browser's way back. The 8s floor and 2.5s grace protect a quick alt-tab.
   useEffect(() => {
     if (!waiting) return;
     const since = Date.now();
@@ -355,8 +373,8 @@ export function ChatGptBlock() {
       grace = setTimeout(async () => {
         try {
           const now = await chatGptApi().status();
-          // The store's cancel, or the chat's card would keep spinning.
-          if (now.state === 'waiting') cancelSignIn('chatgpt');
+          // The shared store's, or the chat's card would keep spinning.
+          if (now.state === 'waiting') releaseSignIn('chatgpt');
         } catch { /* the 1s poll shows the truth */ }
         void refresh();
       }, 2500);
@@ -376,11 +394,13 @@ export function ChatGptBlock() {
     try {
       const ok = await verb();
       if (!ok) setNote(failText);
+      // Sign out is the only verb here: a kept 'signed-in' outcome would leave the card with no Sign in button.
+      else resetSignIn('chatgpt');
       await refresh();
       // A sign-out can leave the same state but still change main's rows.
       invalidateProviderTypeCache();
     } catch (e) {
-      setNote(e instanceof Error ? e.message : failText);
+      setNote(plainMessage(e, failText));
     } finally {
       setBusy(false);
     }
@@ -390,24 +410,24 @@ export function ChatGptBlock() {
   let line: React.ReactNode = 'Checking…';
   let detail: { text: React.ReactNode; tone?: 'muted' | 'bad' } | null = null;
   // The official sign-in route can't read plan name or usage.
-  const official = status?.state === 'signed-in' && status.route === 'official';
-  if (status?.state === 'signed-in') {
+  const official = view?.state === 'signed-in' && view.route === 'official';
+  if (view?.state === 'signed-in') {
     // Email and plan on separate lines: together they wrap beside the button.
-    line = `Signed in as ${status.email}`;
+    line = `Signed in as ${view.email}`;
     // Official route: no plan line and nothing in its place.
-    detail = official ? null : { text: chatGptPlanLabel(status.plan) };
-  } else if (status?.state === 'blocked') {
+    detail = official ? null : { text: chatGptPlanLabel(view.plan) };
+  } else if (view?.state === 'blocked') {
     // OpenAI's words verbatim.
-    line = `Signed in as ${status.email}`;
-    detail = { text: status.reason, tone: 'bad' };
-  } else if (status?.state === 'signed-out' && status.expired) {
+    line = `Signed in as ${view.email}`;
+    detail = { text: view.reason, tone: 'bad' };
+  } else if (view?.state === 'signed-out' && view.expired) {
     // Refused renewal reads as expired, not never signed in.
     line = 'Sign-in expired';
-  } else if (status?.state === 'signed-out' && status.reauth) {
+  } else if (view?.state === 'signed-out' && view.reauth) {
     // A sign-in made the old way is asked for once more.
     line = 'Sign in again';
     detail = { text: 'ChatGPT sign-in has changed. Sign in once more to keep using your plan here.' };
-  } else if (status?.state === 'signed-out') {
+  } else if (view?.state === 'signed-out') {
     line = 'Not signed in';
     detail = { text: "Your plan's models, in YouCoded's assistant." };
   }
@@ -423,14 +443,14 @@ export function ChatGptBlock() {
     <Button variant="secondary" size="sm" onClick={() => cancelSignIn('chatgpt')}>
       Cancel
     </Button>
-  ) : status?.state === 'signed-in' || status?.state === 'blocked' ? (
+  ) : view?.state === 'signed-in' || view?.state === 'blocked' ? (
     <Button variant="secondary" size="sm" disabled={busy}
       onClick={() => void run(() => chatGptApi().signOut(), 'Could not sign out.')}>
       Sign out
     </Button>
-  ) : canSignIn && !(status?.state === 'signed-out' && status.expired) && signInPhase === 'idle' ? (
+  ) : canSignIn && !(view?.state === 'signed-out' && view.expired) && signInPhase === 'idle' ? (
     // The shared flow checks the connection before opening the browser.
-    <Button size="sm" disabled={busy || !status} onClick={() => void startSignIn('chatgpt')}>
+    <Button size="sm" disabled={busy || !view} onClick={() => void startSignIn('chatgpt')}>
       Sign in with ChatGPT
     </Button>
   ) : null;
@@ -477,19 +497,19 @@ export function ChatGptBlock() {
         }}
         status={line}
         // Blocked: reason and Sign out in one danger box.
-        detail={note ? { text: note, tone: 'bad' } : status?.state === 'blocked' ? null : detail}
+        detail={note ? { text: note, tone: 'bad' } : view?.state === 'blocked' ? null : detail}
         // No button inside the box (it doubled its height); Sign out stays at the top.
-        notice={status?.state === 'blocked' && !note ? { tone: 'danger', text: status.reason }
-          : signInNotice('chatgpt', signIn, status?.state === 'signed-out' && status.expired === true, canSignIn, 'Your ChatGPT sign-in has expired.')
-            ?? (status?.state === 'signed-out' && !canSignIn ? { tone: 'warning', text: 'To connect ChatGPT, sign in on the host device.' } : null)}
+        notice={view?.state === 'blocked' && !note ? { tone: 'danger', text: view.reason }
+          : signInNotice('chatgpt', signIn, view?.state === 'signed-out' && view.expired === true, canSignIn, 'Your ChatGPT sign-in has expired.')
+            ?? (view?.state === 'signed-out' && !canSignIn ? { tone: 'warning', text: 'To connect ChatGPT, sign in on the host device.' } : null)}
         // My account stays; Manage usage lives only on the limit message.
-        account={status?.state === 'signed-in' || status?.state === 'blocked' ? 'https://chatgpt.com/#settings/Account' : undefined}
+        account={view?.state === 'signed-in' || view?.state === 'blocked' ? 'https://chatgpt.com/#settings/Account' : undefined}
         action={action}
       >
         {/* No bars on the official route; an empty component would leave a blank strip. */}
-        {status?.state === 'signed-in' && !official && (
+        {view?.state === 'signed-in' && !official && (
           <div className="space-y-2">
-            <PlanWindows usage={status.usage} />
+            <PlanWindows usage={view.usage} />
             <ChatGptExtras extras={extras} />
           </div>
         )}
@@ -779,6 +799,9 @@ function ConnectOpenRouterModal({
   const [keyDraft, setKeyDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null);
+  // Cancel, Escape and the close button all unmount this: a check still running then must not save.
+  const closed = useRef(false);
+  useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
 
   const save = async () => {
     const value = keyDraft.trim();
@@ -788,6 +811,7 @@ function ConnectOpenRouterModal({
     try {
       // Check BEFORE saving, so a mistyped replacement can't overwrite a working key.
       const res: any = await window.claude.providers.test(providerId, value);
+      if (closed.current) return;
       if (res?.verdict === 'rejected') {
         setNote({ tone: 'bad', text: res?.message ?? "OpenRouter didn't accept this key." });
         return;
@@ -805,7 +829,7 @@ function ConnectOpenRouterModal({
         setNote({ tone: 'bad', text: res?.message ?? "Saved, but OpenRouter couldn't be reached to check it." });
       }
     } catch (e) {
-      setNote({ tone: 'bad', text: e instanceof Error ? e.message : 'Could not save the key.' });
+      setNote({ tone: 'bad', text: plainMessage(e, 'Could not save the key.') });
     } finally {
       setBusy(false);
     }
@@ -941,6 +965,7 @@ export function SearchProvidersBlock() {
   const [editing, setEditing] = useState<SearchBackendId | null>(null);
   // In-flight key text: cleared on save/cancel, never logged, persisted only via search.setKey.
   const [draft, setDraft] = useState('');
+  useUnsavedText(editing !== null && !!draft.trim());
   const [testMsg, setTestMsg] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [busy, setBusy] = useState(false);
 
@@ -950,6 +975,11 @@ export function SearchProvidersBlock() {
     .then((r: Array<{ id: SearchBackendId; label: string; hasKey: boolean }>) => { setRows(r); setLoadError(null); })
     .catch((e: unknown) => setLoadError(plainMessage(e, 'the list did not come back'))), []);
   useEffect(() => { void refresh(); }, [refresh]);
+
+  // Counts saves; Cancel and unmount move it on, so a check they abandoned never saves its key.
+  const attempt = useRef(0);
+  useEffect(() => () => { attempt.current++; }, []);
+  const cancelEdit = () => { attempt.current++; setBusy(false); setEditing(null); setDraft(''); };
 
   const openEditor = (id: SearchBackendId) => {
     setEditing(id);
@@ -962,9 +992,11 @@ export function SearchProvidersBlock() {
     const key = draft.trim();
     if (!key) return;
     setBusy(true);
+    const mine = ++attempt.current;
     try {
       // The invoke (and setKey) can reject, so catch. Save only if the test passed.
       const res = await window.claude.search.test(id, key) as { ok: boolean; message: string };
+      if (attempt.current !== mine) return;
       if (!res.ok) {
         setTestMsg((m) => ({ ...m, [id]: { ok: false, text: res.message } }));
         return; // keep the input open with the rejection message
@@ -976,9 +1008,10 @@ export function SearchProvidersBlock() {
       setEditing(null);
       void refresh();
     } catch (e) {
-      setTestMsg((m) => ({ ...m, [id]: { ok: false, text: e instanceof Error ? e.message : "Couldn't reach the search service." } }));
+      if (attempt.current !== mine) return;
+      setTestMsg((m) => ({ ...m, [id]: { ok: false, text: plainMessage(e, "Couldn't reach the search service.") } }));
     } finally {
-      setBusy(false);
+      if (attempt.current === mine) setBusy(false);
     }
   };
 
@@ -989,7 +1022,7 @@ export function SearchProvidersBlock() {
       setTestMsg((m) => { const n = { ...m }; delete n[id]; return n; });
       void refresh();
     } catch (e) {
-      setTestMsg((m) => ({ ...m, [id]: { ok: false, text: e instanceof Error ? e.message : "Couldn't reach the search service." } }));
+      setTestMsg((m) => ({ ...m, [id]: { ok: false, text: plainMessage(e, "Couldn't reach the search service.") } }));
     } finally {
       setBusy(false);
     }
@@ -1063,7 +1096,7 @@ export function SearchProvidersBlock() {
                     >
                       Get a free key
                     </button>
-                    <Button variant="secondary" size="sm" onClick={() => { setEditing(null); setDraft(''); }}>
+                    <Button variant="secondary" size="sm" onClick={cancelEdit}>
                       Cancel
                     </Button>
                   </div>
