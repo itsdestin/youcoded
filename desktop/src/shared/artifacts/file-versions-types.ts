@@ -3,8 +3,9 @@ export interface FileVersion {
   id: string;
   /** When this content was replaced (ISO). */
   at: string;
-  /** 'assistant': kept just before a Write or Edit. 'before-restore': the content a Restore replaced. */
-  reason: 'assistant' | 'before-restore';
+  /** 'assistant': kept just before a Write or Edit. 'before-restore': the content a Restore replaced.
+   *  'deleted': the file as it was when a command deleted it. */
+  reason: 'assistant' | 'before-restore' | 'deleted';
   bytes: number;
   /** Over the per-file cap: the change is listed, but there is no copy to restore. */
   tooLarge?: boolean;
