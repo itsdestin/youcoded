@@ -1536,6 +1536,8 @@ function AppInner() {
     else showRoutineToast({ message: text, durationMs: o.durationMs });
   }, []);
   // True only for an acknowledged launch; aborted/failed/stale/model-picker replies keep modal/row UI open.
+  // Which tab each conversation last opened in (a resume of one that is already open answers with that same tab).
+  const resumedTabRef = useRef(new Map<string, string>());
   const handleResumeSession = useCallback(async (claudeSessionId: string, projectSlug: string, projectPath: string, resumeModel?: string, resumeDangerous?: boolean, launchInNewWindow?: boolean, provider?: string, nativeBinding?: ModelBinding & { effort?: string }, savedName?: string, recovering = false, askedAt?: ScreenPlace): Promise<boolean> => {
     const cwd = projectPath;
 
@@ -1619,6 +1621,7 @@ function AppInner() {
       if (info) adoptCreatedSession(info, recovering, takeScreen);
       // A message sent from a past chat's tab on the phone goes out through this chat's box once it is ready (state/past-chat-reader.ts).
       if (info) claimFirstMessage(claudeSessionId, info.id);
+      if (info) resumedTabRef.current.set(claudeSessionId, info.id);
       // "Try again" on the notice can open a built-in chat while its model picker is still up; the picker has nothing left to ask.
       if (info) setPendingNativeResume((p) => (p?.claudeSessionId === claudeSessionId ? null : p));
       return info;
@@ -1815,7 +1818,10 @@ function AppInner() {
       // a resume that did not start leaves the watched tab (and its box) as it was: nothing stays kept
       const unkeep = () => { if (kept) { switchStashRef.current.delete(chat); clearRecoveryDraft(`composer:switch:${chat}`); } };
       void handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, undefined, undefined, d.provider).then((started) => {
-        if (started && d.replaceSessionId) void window.claude.session.destroy(d.replaceSessionId); else unkeep();
+        // WHY the tab is kept when the resume answered with it: the conversation already runs there, and closing it would close the only view of the chat
+        const same = resumedTabRef.current.get(d.claudeSessionId!) === d.replaceSessionId;
+        if (started && d.replaceSessionId && !same) void window.claude.session.destroy(d.replaceSessionId); else unkeep();
+        if (same) carriedWords = null;
         // WHY noted: if the program exits at once, the new tab goes and the carried words would go with it (mesh/confirm-started.ts puts them back)
         if (started && carriedWords) noteCarried(d.claudeSessionId!, carriedWords);
         d.onResult?.(started);
