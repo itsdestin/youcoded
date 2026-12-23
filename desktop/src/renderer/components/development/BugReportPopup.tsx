@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { memoWhileClosed } from '../memo-while-closed';
-import { versionLine } from '../../app-version';
+import { APP_VERSION, versionLine } from '../../app-version';
+import { featureWorks } from '../../feature-gate';
+import { buildIssueBody, buildPrefillUrl } from '../../../shared/issue-link';
 import { plainMessage } from '../../utils/ipc-error';
 import { Button, Callout, CARD_LEVEL_1, Dialog, FoldRow, LoadingState, Pill, SectionLabel, SegmentedTabs, SettingRow, Textarea, TextInput, Toggle } from '../ui';
 import type { PillTone } from '../ui/Pill';
@@ -59,6 +61,8 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
   const [aiNote, setAiNote] = useState('');
   const [openPiece, setOpenPiece] = useState<string | null>(null);
   const review = phase === 'review';
+  // A browser or paired phone is refused sending, logs and rewording: there the ticket is finished in GitHub.
+  const here = featureWorks('report-a-bug');
   const narrow = useNarrowViewport();
   // Only for wording a failed send: "no network" is said only when the computer reports none.
   const online = networkOnlineNow();
@@ -137,6 +141,16 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
       // Assembled here, not typed into the box: the draft stays the user's words, and only what they
       // reviewed under Error details is attached. The main process adds the version line itself.
       const evidence = errorOn ? `${description}\n\n---\n**Error details:**\n${errorDetails}` : description;
+      if (!here) {
+        const body = buildIssueBody({ kind, summary: '', description: evidence, version: APP_VERSION || 'unknown', platform: 'browser', os: navigator.userAgent });
+        const link = buildPrefillUrl({ title, body, label: kind === 'bug' ? 'bug' : 'enhancement' });
+        setTruncated(link.includes('truncated%5D'));
+        setUrl(link);
+        // Nothing may be awaited before this, or the browser blocks the new tab.
+        await window.claude.shell.openExternal(link);
+        setPhase('opened');
+        return;
+      }
       const r = await window.claude.dev.submitIssue({
         kind, title, description: evidence,
         log: kind === 'bug' && logs ? logText : undefined,
@@ -168,7 +182,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
 
 
   const missing = !title.trim() || !description.trim();
-  const sendLabel = attachments ? 'Continue in GitHub' : 'Submit public ticket';
+  const sendLabel = attachments || !here ? 'Continue in GitHub' : 'Submit public ticket';
   const backToDraft = () => { setError(''); setPhase('draft'); };
   const toggle = (id: string) => (on: boolean) => setOpenPiece(on ? id : null);
 
@@ -210,7 +224,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
         title: 'The error you saw', label: 'Include error details', checked: includeContext, onChange: setIncludeContext,
         hint: context?.error ? `Adds where it happened (${context.surface ?? 'this screen'}) and the error message.` : `Adds where it happened (${context?.surface}).`,
       })}
-      {isBug && tick({
+      {here && isBug && tick({
         title: 'Recent logs', label: 'Include recent logs', checked: logs, onChange: chooseLogs,
         // The app hides known key and password shapes but cannot catch everything, and the ticket is public.
         hint: 'The app’s last 200 lines of activity, posted publicly. Passwords and keys it recognizes are hidden, but it can miss some, so read them and remove anything private before sending.',
@@ -326,7 +340,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
       {review && <>
         {summaryCard()}
         {sentWithIt}
-        {aiHelp}
+        {here && aiHelp}
       </>}
 
       {/* Only a box under the label: the ticket card and a second "sending" card read as two things. */}

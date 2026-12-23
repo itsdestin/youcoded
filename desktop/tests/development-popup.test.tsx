@@ -6,6 +6,7 @@ import '@testing-library/jest-dom/vitest';
 import { HelpPopup } from '../src/renderer/components/HelpPopup';
 import { BugReportPopup } from '../src/renderer/components/development/BugReportPopup';
 import { ContributePopup } from '../src/renderer/components/development/ContributePopup';
+import { setConnectionMode } from '../src/renderer/platform';
 
 // WHY: createPortal renders into document.body — cleanup after each test prevents
 // DOM accumulation that causes "multiple elements found" errors in subsequent tests.
@@ -237,5 +238,33 @@ describe('the ticket form on its next open', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     expect(screen.queryByText(/Your ticket wasn’t sent/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Submit public ticket' })).toBeInTheDocument();
+  });
+});
+
+// The computer refuses ticket sending, log reading and rewording to a browser or paired phone.
+describe('a ticket written from a browser or paired phone', () => {
+  beforeEach(() => setConnectionMode('remote'));
+  afterEach(() => setConnectionMode('local'));
+
+  it('opens a filled-in GitHub issue from this device instead of sending, and offers nothing that is refused', async () => {
+    const refused = vi.fn().mockRejectedValue(new Error('remote-unsupported: dev:submit-issue'));
+    const openExternal = vi.fn().mockResolvedValue(undefined);
+    Object.assign(window, { claude: { dev: { submitIssue: refused, logTail: refused }, shell: { openExternal } } });
+    render(<BugReportPopup open onClose={() => {}} context={{ surface: 'Chat', error: 'It broke' }} />);
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'It shuts the window.' } });
+    expect(screen.queryByRole('switch', { name: 'Include recent logs' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    expect(screen.queryByText('Optional AI help')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue in GitHub' }));
+    // Called in the click itself: a browser blocks a tab opened after a wait.
+    expect(openExternal).toHaveBeenCalledTimes(1);
+    const url = new URL(openExternal.mock.calls[0][0]);
+    expect(url.pathname).toBe('/itsdestin/youcoded/issues/new');
+    expect(url.searchParams.get('title')).toBe('The menu closes');
+    expect(url.searchParams.get('body')).toContain('It shuts the window.');
+    expect(url.searchParams.get('body')).toContain('It broke');
+    await screen.findByText('Finish in GitHub');
+    expect(refused).not.toHaveBeenCalled();
   });
 });
