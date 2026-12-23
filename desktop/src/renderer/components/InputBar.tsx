@@ -1030,8 +1030,38 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     }
   }, [addFiles]);
 
+  // Files handed over by a drop or a paste.
+  const attachFiles = useCallback((files: File[]) => {
+    // WHY: Electron removed File.path, so on desktop a file's path comes from the preload's webUtils bridge
+    // (dialog.pathForFile). A remote page has no such bridge and no paths: it uploads, below.
+    const pathForFile = window.claude?.dialog?.pathForFile;
+    const paths = files
+      .map((f) => (pathForFile ? pathForFile(f) : (f as any).path) as string)
+      .filter(Boolean);
+    if (paths.length > 0) { addFiles(paths); return; }
+    // A browser gives no path: upload instead. Each file goes to the chat it was dropped on, even if another is shown by then.
+    const upload = window.claude?.dialog?.uploadFile;
+    if (!upload) return;
+    void (async () => {
+      for (const file of files) {
+        const uploaded = await upload(file);
+        if (!uploaded) continue;
+        if (activeSessionRef.current === sessionId) addFiles([uploaded]);
+        else returnToDraftRef.current(sessionId, '', [uploaded]);
+      }
+    })();
+  }, [addFiles, sessionId]);
+
   const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
-    if (!e.clipboardData || !isImageOnlyClipboard(e.clipboardData)) return;
+    if (!e.clipboardData) return;
+    // A copied file (file manager) attaches like a dropped one. A screenshot has no path and takes the picture route.
+    const files = Array.from(e.clipboardData.files ?? []);
+    const pathForFile = window.claude?.dialog?.pathForFile;
+    const onDisk = !!pathForFile && files.some((f) => pathForFile(f));
+    // A browser gets no paths, so it uploads; never in place of words (a spreadsheet copy carries a picture too).
+    const upload = !pathForFile && files.some((f) => !f.type.startsWith('image/')) && !e.clipboardData.getData('text/plain');
+    if (onDisk || upload) { e.preventDefault(); attachFiles(files); return; }
+    if (!isImageOnlyClipboard(e.clipboardData)) return;
     e.preventDefault();
     // A phone cannot reach the desktop clipboard, so take the picture from the paste itself, before the
     // first await (the browser empties clipboardData once the event ends). Desktop ignores it.
@@ -1042,7 +1072,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if (saved) addFiles([saved]); else if (saved !== undefined) announceFailed('attach the pasted image');
       // undefined = nothing to attach (phone without a readable picture, or an upload that already announced its refusal): silent.
     } catch (err) { announceFailed('attach the pasted image', err); }
-  }, [addFiles]);
+  }, [addFiles, attachFiles]);
 
   // WHY (decisions "Applied from earlier rules"): a file dragged in gets the session-tab drop
   // highlight. Only drags carrying Files light it (a session pill carries none); the depth
@@ -1067,26 +1097,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     e.preventDefault();
     fileDragDepth.current = 0;
     setFileDragOver(false);
-    // WHY: Electron removed File.path, so on desktop a dropped file's path comes from the preload's
-    // webUtils bridge (dialog.pathForFile). A remote page has no such bridge and no paths: it uploads, below.
-    const pathForFile = window.claude?.dialog?.pathForFile;
-    const files = Array.from(e.dataTransfer?.files ?? []);
-    const paths = files
-      .map((f) => (pathForFile ? pathForFile(f) : (f as any).path) as string)
-      .filter(Boolean);
-    if (paths.length > 0) { addFiles(paths); return; }
-    // A browser gives no path: upload instead. Each file goes to the chat it was dropped on, even if another is shown by then.
-    const upload = window.claude?.dialog?.uploadFile;
-    if (!upload) return;
-    void (async () => {
-      for (const file of files) {
-        const uploaded = await upload(file);
-        if (!uploaded) continue;
-        if (activeSessionRef.current === sessionId) addFiles([uploaded]);
-        else returnToDraftRef.current(sessionId, '', [uploaded]);
-      }
-    })();
-  }, [addFiles, sessionId]);
+    attachFiles(Array.from(e.dataTransfer?.files ?? []));
+  }, [attachFiles]);
 
   const handleDragOver = useCallback((e: DragEvent) => {
     if (carriesFiles(e)) e.preventDefault();
