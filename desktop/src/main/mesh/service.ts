@@ -1721,6 +1721,16 @@ export class MeshService {
         if (askedHere) this.#owedTabs.set(chat, { windowId, sessionId });
         else this.bg('show a moved chat where it runs now', this.#watchOpens!.open(chat, windowId, sessionId));
       },
+      offer: async (chat) => {
+        const row = (await this.chats()).find((r) => r.chatId === chat);
+        // assistant chats only: a Claude Code chat's models are the same names on every device
+        if (!row || !byKind(row.runtime, { 'claude-code': false, native: true, antigravity: false })) return undefined;
+        const offer = await moveHost()?.offer?.();
+        if (!offer?.catalog.length) return undefined;
+        // WHY cut to fit: the answer is one small message; a very long list loses its tail, never the whole offer
+        while (JSON.stringify(offer).length > 24_000) offer.catalog.length = Math.floor(offer.catalog.length * 0.8);
+        return JSON.stringify(offer);
+      },
       ready: async (chat, fin, wish) => {
         const row = (await this.chats()).find((r) => r.chatId === chat);
         if (!row || row.deleted) return 'chat-not-found';

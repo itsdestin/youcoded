@@ -68,8 +68,8 @@ export const MESH: readonly ScreenEntry[] = [
   ...moveFrom('commands', { session: 'wb-1', more: { seed: 'bubbles-background-cc' } }),
   ...moveFrom('project', { quiet: true, more: { move: 'notshared' } }),
   ...moveFrom('model', { quiet: true, more: { move: 'model' } }),
-  // an assistant chat's model cannot be picked from here (its providers belong to one device): the plain refusal with OK
-  ...moveFrom('model-native', { quiet: true, more: { move: 'model-native' } }),
+  // an assistant chat whose model the other device lacks: the model chooser with THAT device's models
+  ...moveFrom('model-native', { quiet: true, more: { move: 'model-native' } }).map((e) => ({ ...e, mark: 'chat/resume/pick-model' })),
   ...moveFrom('refuses', { quiet: true, more: { move: 'refuses' } }),
   ...moveFrom('busy', { quiet: true, more: { move: 'busy' }, confirm: true }),
   ...moveFrom('failed', { quiet: true, more: { move: 'failed' }, confirm: true }),

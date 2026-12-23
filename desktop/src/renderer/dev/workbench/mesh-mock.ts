@@ -286,7 +286,8 @@ export function createMeshMock(variant: string | null): MeshBridge {
       const m = new URLSearchParams(location.search).get('move');
       const to = all().find((d) => d.id === req.to);
       if (m === 'busy-facts') return new Promise(() => undefined);
-      const facts: MeshMoveFacts = { chatId: 'claude-code:wb-1', targetName: to?.name ?? 'Phone', chatIsHere: watchParam === 'local', projectNotShared: m === 'notshared' || m === 'both', targetRefuses: m === 'refuses' ? 'project-missing' : m === 'model' || m === 'model-native' ? 'model-missing' : null, replyRunning: false, runtime: m === 'model-native' ? 'native' : 'claude-code' };
+      const facts: MeshMoveFacts = { chatId: 'claude-code:wb-1', targetName: to?.name ?? 'Phone', chatIsHere: watchParam === 'local', projectNotShared: m === 'notshared' || m === 'both', targetRefuses: m === 'refuses' ? 'project-missing' : m === 'model' || m === 'model-native' ? 'model-missing' : null, replyRunning: false, runtime: m === 'model-native' ? 'native' : 'claude-code',
+        ...(m === 'model-native' && watchParam === 'local' ? { targetModels: { providers: [{ id: 'openrouter', label: 'OpenRouter', type: 'openrouter', ready: true as const }], catalog: [{ id: 'qwen/qwen3-coder', providerId: 'openrouter', label: 'Qwen3 Coder' }, { id: 'z-ai/glm-4.6', providerId: 'openrouter', label: 'GLM 4.6' }] } } : {}) };
       return { ok: true, facts };
     },
     moveChat: async () => {

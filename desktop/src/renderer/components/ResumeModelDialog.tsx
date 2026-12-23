@@ -5,12 +5,15 @@ import { Button, Dialog } from './ui';
 import ModelPicker from './model/ModelPicker';
 import type { ModelBinding } from '../../shared/provider-types';
 
-export function ResumeModelDialog({ binding, onBinding, onCancel, onResume, onManageModels }: {
+export function ResumeModelDialog({ binding, onBinding, onCancel, onResume, onManageModels, hostLists }: {
   binding: ModelBinding | null;
   onBinding: (binding: ModelBinding) => void;
   onCancel: () => void;
   onResume: (binding: ModelBinding) => Promise<void>;
-  onManageModels: () => void;
+  /** Absent with `hostLists`: the other device's providers are not managed from here. */
+  onManageModels?: () => void;
+  /** Another device's models, for a chat about to run there. */
+  hostLists?: React.ComponentProps<typeof ModelPicker>['hostLists'];
 }) {
   const [resuming, setResuming] = useState(false);
   return (
@@ -26,6 +29,7 @@ export function ResumeModelDialog({ binding, onBinding, onCancel, onResume, onMa
         onSelect={(c) => { if (c.runtime === 'native') onBinding({ providerId: c.providerId, modelId: c.modelId }); }}
         includeClaude={false}
         onManageModels={onManageModels}
+        {...(hostLists ? { hostLists, runsOn: 'host' as const } : {})}
       />
       <div className="flex justify-end gap-2">
         <Button

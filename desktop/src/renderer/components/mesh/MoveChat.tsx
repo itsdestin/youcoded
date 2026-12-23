@@ -165,7 +165,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   if (step.kind === 'ask' && step.facts?.replyRunning) situation.replyRunning = true;
 
   const deps = useCallback((model?: string): FollowMoveDeps => ({
-    moveChat: () => bridge()!.moveChat({ ...req(target.id), ...(model ? { model } : {}) }),
+    moveChat: () => bridge()!.moveChat({ ...req(target.id), ...(model ? { model } : {}), ...(picked.current ? { binding: picked.current } : {}) }),
     openChat: (chatId) => bridge()!.openChat(chatId),
     // A chat that ran here ends here, cleanly, before the window shows the other device's copy; a chat watched from a third device just closes its watch (ipc/session.ts).
     carryDraft: (to) => { window.dispatchEvent(new CustomEvent('youcoded:carry-draft', { detail: { from: sessionId, to } })); },
@@ -184,6 +184,9 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     },
     onDone: onClose,
   }), [req, target.id, sessionId, onClose]);
+
+  // the assistant model picked from the other device's list, for a move away
+  const picked = useRef<ModelBinding | undefined>(undefined);
 
   // WHY these two end in 'retry' for a reply or message still going: the running device said "not yet", which is not a failure but a wait (pending-move.ts)
   const stopWaiting = useRef(false);
@@ -235,7 +238,9 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const waitingNow = !!situation.replyRunning || !!situation.messageWaiting;
   const [model, setModel] = useState<string | null>(null);
   const [binding, setBinding] = useState<ModelBinding | null>(null);
+  const [chosen, setChosen] = useState(false);
   const confirm = (): void => {
+    picked.current = toHere ? undefined : binding ?? undefined;
     const go = attempt(model ?? undefined, binding ?? undefined);
     // WHY a refusal at the very moment of the move also becomes a wait: a reply can start between the popup and the tap
     if (waitingNow) { startPending(sessionId, go); return; }
@@ -253,7 +258,8 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   // WHY a sign-in stop here only for a chat coming to THIS device (DECISIONS §4: missing sign-in is a stop-and-ask case): the person is offered signing in instead of a takeover that would stall
   const signInHere = toHere && (asked === 'signed-out' || asked === 'claude-missing');
   // WHY the sign-in case is taken out of `refuses`: it has its own words and its own buttons below, so the plain refusal branches never see it
-  const refuses = signInHere ? null : asked;
+  // a model picked from the other device's list answers its refusal: the popup is then the ordinary move
+  const refuses = signInHere || (chosen && !toHere) ? null : asked;
   // WHY only a Claude Code chat: its models are the same four names on every device, so a pick made here means the same there. An assistant chat's models belong to providers set up on one device (their ids differ per device), so a pick made here could not be honoured there.
   const pickModel = refuses === 'model-missing' && step.kind === 'ask' && !!step.facts && byKind(step.facts.runtime, { 'claude-code': true, native: false, antigravity: false });
   const lines = step.kind === 'ask' ? moveLines(situation) : [];
@@ -276,6 +282,11 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   if (toHere && refuses === 'model-missing' && step.kind === 'ask' && !!step.facts && byKind(step.facts.runtime, { 'claude-code': false, native: true, antigravity: false })) {
     return <ResumeModelDialog binding={binding} onBinding={setBinding} onCancel={onClose} onResume={async () => { confirm(); }}
       onManageModels={() => { onClose(); window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); }} />;
+  }
+  // the same chooser with the OTHER device's models, before anything moves there
+  const theirs = !toHere && refuses === 'model-missing' && step.kind === 'ask' ? step.facts?.targetModels : undefined;
+  if (theirs && !chosen) {
+    return <ResumeModelDialog binding={binding} onBinding={setBinding} hostLists={theirs} onCancel={onClose} onResume={async () => { setChosen(true); }} />;
   }
   if (signInHere) return <SignInHere onClose={onClose} missing={asked === 'claude-missing'} />;
   return (

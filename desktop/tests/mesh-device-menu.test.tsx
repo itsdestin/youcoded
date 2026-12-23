@@ -260,13 +260,22 @@ describe('the other device lacks the chat\'s model', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
     await waitFor(() => expect(moveChat).toHaveBeenCalledWith({ sessionId: SID, to: 'phone', model: 'sonnet' }));
   });
-  it('an assistant chat has no picker (its models belong to one device\'s providers): the plain refusal with OK', async () => {
+  it('an assistant chat with no list from the other device: the plain refusal with OK', async () => {
     moveFacts.mockResolvedValue(facts({ targetRefuses: 'model-missing', runtime: 'native' }));
     await openMenu('This computer');
     fireEvent.click(row('Phone')); await screen.findByRole('dialog');
     expect(await screen.findByText(/does not have this chat's model/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Choose a model…' })).toBeNull();
     expect(screen.getByRole('button', { name: 'OK' })).toBeInTheDocument();
+  });
+  it('an assistant chat picks from the other device\'s own models before anything moves; Cancel moves nothing', async () => {
+    const targetModels = { providers: [{ id: 'p2', label: 'Theirs', type: 'openai', ready: true }], catalog: [{ id: 'm2', providerId: 'p2', label: 'Their Model' }] };
+    moveFacts.mockResolvedValue(facts({ targetRefuses: 'model-missing', runtime: 'native', targetModels }));
+    await openMenu('This computer');
+    fireEvent.click(row('Phone'));
+    expect(await screen.findByText('Choose a model to resume with')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(moveChat).not.toHaveBeenCalled();
   });
 });
 

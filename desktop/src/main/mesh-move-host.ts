@@ -103,6 +103,13 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       return null;
     },
     signInRefusal,
+    async offer() {
+      const m = await d.modelsFor('native');
+      return {
+        providers: [...new Set(m.native.map((x) => x.providerId))].map((id) => ({ id, label: m.providerLabels[id] ?? id, type: m.providerTypes?.[id] ?? '', ready: true as const })),
+        catalog: m.native.map((x) => ({ id: x.modelId, providerId: x.providerId, label: x.label })),
+      };
+    },
     async nativeBinding(model, provider) {
       const r = resolveChatModel(await d.modelsFor('native'), 'native', model, provider);
       return r.ok ? r.binding ?? null : null;

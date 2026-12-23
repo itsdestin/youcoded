@@ -37,6 +37,12 @@ describe('moveFacts', () => {
     expect(await ui({ out: { ok: false, reason: 'reply-running', notes: [] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { replyRunning: true, targetRefuses: null } });
     expect(await ui({ out: { ok: false, reason: 'project-missing', notes: [] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { targetRefuses: 'project-missing' } });
   });
+  it('passes on the other device\'s models, and reads them strictly', async () => {
+    const offer = { providers: [{ id: 'p2', label: 'Theirs', type: 'openai', ready: true }], catalog: [{ id: 'm2', providerId: 'p2', label: 'Their Model' }, { id: 3 }] };
+    const out = (detail: string) => ({ ok: false as const, reason: 'model-missing', notes: [], detail });
+    expect(await ui({ out: out(JSON.stringify(offer)) }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { targetModels: { catalog: [{ id: 'm2', providerId: 'p2', label: 'Their Model' }] } } });
+    expect(((await ui({ out: out('not a list') }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })) as { facts: object }).facts).not.toHaveProperty('targetModels');
+  });
   it('says which kind of chat it is (the model picker is offered for Claude Code chats only)', async () => {
     expect(await ui().ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { runtime: 'claude-code' } });
   });
@@ -59,14 +65,16 @@ describe('moveChat', () => {
   it('asks the device to take the chat over and says ok', async () => {
     const t = ui();
     expect(await t.ui.moveChat({ version: 'ab12', to: DESK })).toEqual({ ok: true, chatId: 'claude-code:abc' });
-    expect(t.moveChatTo).toHaveBeenCalledWith(DESK, 'claude-code:abc', false, undefined);
+    expect(t.moveChatTo).toHaveBeenCalledWith(DESK, 'claude-code:abc', false, undefined, {});
   });
   it('carries the model the person picked (a plain alias only) to the engine', async () => {
     const t = ui();
     await t.ui.moveChat({ chatId: 'claude-code:abc', to: DESK, model: 'opus[1m]' });
-    expect(t.moveChatTo).toHaveBeenLastCalledWith(DESK, 'claude-code:abc', false, 'opus[1m]');
+    expect(t.moveChatTo).toHaveBeenLastCalledWith(DESK, 'claude-code:abc', false, 'opus[1m]', {});
     await t.ui.moveChat({ chatId: 'claude-code:abc', to: DESK, model: 'x; rm -rf /' });
-    expect(t.moveChatTo).toHaveBeenLastCalledWith(DESK, 'claude-code:abc', false, undefined);
+    expect(t.moveChatTo).toHaveBeenLastCalledWith(DESK, 'claude-code:abc', false, undefined, {});
+    await t.ui.moveChat({ chatId: 'claude-code:abc', to: DESK, binding: { providerId: 'p2', modelId: 'qwen/m2' } });
+    expect(t.moveChatTo).toHaveBeenLastCalledWith(DESK, 'claude-code:abc', false, 'qwen/m2', { provider: 'p2' });
   });
   it('refuses, asking nobody, for: this device, a device that is off, an unknown device, an unknown chat', async () => {
     const t = ui();

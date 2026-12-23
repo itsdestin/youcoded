@@ -1,6 +1,6 @@
 // The seam between the Mesh's "run it there" code and the app's own sessions (the move-chat twin of watch/app-bridge.ts, which another builder is editing, so this lives beside it, not in it).
 // Only functions. The app binds them once (main/mesh-move-host.ts, from ipc-handlers.ts); the Mesh asks. With nothing bound every answer is the safe one: nothing is running, nothing can be started.
-import type { MeshUnsentRow } from '../../shared/mesh-devices-types';
+import type { MeshModelOffer, MeshUnsentRow } from '../../shared/mesh-devices-types';
 import { type MeshChatKind } from '../../shared/mesh-chat-kind';
 /** Why this device cannot run a chat of that kind at all: no working sign-in, no program, or a notice nobody accepted here. */
 export type SignInRefusal = 'signed-out' | 'claude-missing' | 'agy-missing' | 'agy-signed-out' | 'agy-notice';
@@ -23,6 +23,8 @@ export interface MoveHostApp {
   endSession(chat: string): Promise<{ windowId: number | null; /** the session that ended (the window's old tab) */ sessionId?: string }>;
   /** Could this device start the chat by itself? Reads only: null = yes. WHY here and not in the Mesh: only the app knows which providers are signed in and which models are installed. */
   canStart(a: MoveStart): Promise<StartRefusal | null>;
+  /** This device's own models, told to a device whose chat this one refused for lack of its model. */
+  offer?(): Promise<MeshModelOffer>;
   /** This device's binding for exactly this assistant model on this provider, or null when it does not have it. */
   nativeBinding?(model: string, provider: string): Promise<{ providerId: string; modelId: string } | null>;
   /** Only the sign-in part of canStart: can the chat's program run on this device at all (assistant chats carry their own sign-in: null)? The one question every takeover asks. */
