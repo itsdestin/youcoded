@@ -28,9 +28,12 @@ export class SecretsStore {
 
   /** Throws a user-showable message without a keychain; there is no plaintext fallback. */
   async assertAvailable(): Promise<void> {
-    if (!await this.crypto.isEncryptionAvailable()) {
-      throw new Error(SECRET_STORAGE_UNAVAILABLE_MESSAGE);
-    }
+    if (!await this.crypto.isEncryptionAvailable()) throw new Error(this.unavailableMessage());
+  }
+
+  /** What to tell a person after the keychain answered "no". */
+  unavailableMessage(): string {
+    return this.crypto.unavailableReason?.() ?? SECRET_STORAGE_UNAVAILABLE_MESSAGE;
   }
 
   // Only a missing file means "no keys". A read error throws (keys must not look deleted), and a

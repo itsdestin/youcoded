@@ -516,7 +516,7 @@ export class ChatGptAuth {
     // Check the keychain BEFORE opening a browser. Ask the store: a direct Electron probe can keep Linux's
     // "unavailable at startup" after the wallet unlocks.
     if (this.isEncryptionAvailable) {
-      if (!await this.isEncryptionAvailable()) throw new Error(CHATGPT_KEYCHAIN_UNAVAILABLE_MESSAGE);
+      if (!await this.isEncryptionAvailable()) throw new Error(this.secrets.unavailableMessage());
     } else {
       await this.secrets.assertAvailable();
     }
