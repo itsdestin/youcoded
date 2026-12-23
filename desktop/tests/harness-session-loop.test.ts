@@ -1402,6 +1402,71 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(JSON.stringify(session.acceptedHistory())).toContain('HALF_ANSWER');
   });
 
+  const halfThenFail = () => stream(...textChunks('t', 'HALF_ANSWER'),
+    { type: 'error', error: Object.assign(new Error('temporary'), { statusCode: 503 }) });
+  const expectHalfKept = (session: HarnessSession, events: any[]) => {
+    expect(events.filter(e => looseData(e).dropPart?.partIds.includes('t'))).toHaveLength(0);
+    expect(JSON.stringify((session as any).history).split('HALF_ANSWER')).toHaveLength(2);
+    expect(JSON.stringify(session.acceptedHistory())).toContain('HALF_ANSWER');
+  };
+
+  it('keeps the half-written answer when the retry only thinks and then fails', async () => {
+    const model = scriptedModel([
+      halfThenFail(),
+      stream(...reasoningChunks('r', 'hmm'), { type: 'error', error: new Error('replacement failed') }),
+    ]);
+    const session = new HarnessSession(makeOpts({ retryDelays: [1] }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(events.some(e => e.type === 'session-error')).toBe(true);
+    expectHalfKept(session, events);
+  });
+
+  it.each([
+    ['only thinks', [...reasoningChunks('r', 'hmm')]],
+    ['writes nothing', []],
+    ['writes only blank space', [...textChunks('t', '  \n')]],
+  ])('keeps the half-written answer when the retry %s and ends, twice', async (_name, chunks) => {
+    const empty = () => stream(...chunks, finishChunk('stop'));
+    const model = scriptedModel([halfThenFail(), empty(), empty()]);
+    const session = new HarnessSession(makeOpts({ retryDelays: [1] }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(events.find(e => e.type === 'turn-complete')!.data.stopReason).toBe('empty_response');
+    expectHalfKept(session, events);
+  });
+
+  it('replaces the half-written answer once a retry thinks and then writes, thinking first', async () => {
+    const model = scriptedModel([
+      halfThenFail(),
+      stream(...reasoningChunks('r', 'NEW_THOUGHT'), ...textChunks('t', 'WHOLE_ANSWER'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ retryDelays: [1] }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    const at = (f: (e: any) => boolean) => events.findIndex(f);
+    const drop = at(e => looseData(e).dropPart);
+    const thought = at(e => looseData(e).text === 'NEW_THOUGHT');
+    const answer = at(e => e.type === 'assistant-text' && e.data.text === 'WHOLE_ANSWER');
+    expect(drop).toBeGreaterThanOrEqual(0);
+    expect(thought).toBeGreaterThan(drop);
+    expect(answer).toBeGreaterThan(thought);
+    expect(JSON.stringify((session as any).history)).not.toContain('HALF_ANSWER');
+  });
+
+  it('replaces the half-written answer when the retry goes straight to a tool call', async () => {
+    const model = scriptedModel([
+      halfThenFail(),
+      stream(toolCallChunk('c1', 'Read', { file_path: 'a' }), finishChunk('tool-calls')),
+      stream(...textChunks('done', 'DONE'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ retryDelays: [1], tools: [fakeTool('Read')] }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(events.filter(e => looseData(e).dropPart)).toHaveLength(1);
+    expect(JSON.stringify((session as any).history)).not.toContain('HALF_ANSWER');
+  });
+
   it("a closed service's card names it as the person added it", async () => {
     const refused = Object.assign(new Error('fetch failed'), { url: 'http://192.168.1.5:1234/v1', cause: { code: 'ECONNREFUSED' } });
     const model = scriptedModel([stream({ type: 'error', error: refused })]);
