@@ -156,3 +156,19 @@ describe('files that are not here, as the person handles them', () => {
     await until(w, () => has(w, 'B', 'v.mp4', v));
   }, 900_000);
 });
+
+it('a stop just after the fetched file took its name: it counts as arrived, is not fetched again and is never a deletion', async () => {
+  const w = await world(['A', 'B'], false); const v = big();
+  fs.writeFileSync(file(w, 'A', 'v.mp4'), v); await sync(w);
+  let stopped = false;
+  await w.device('B', { crash: (p) => { if (p === 'large:after-place' && !stopped) { stopped = true; throw new Error('stopped here'); } } });
+  await sync(w);
+  await w.devs.get('B')!.transport.large.get('p1', 'v.mp4');
+  await until(w, () => stopped);
+  w.devs.get('B')!.transport.large.stop();
+  await w.device('B'); await sync(w);
+  expect(has(w, 'B', 'v.mp4', v)).toBe(true); expect(has(w, 'A', 'v.mp4', v)).toBe(true);
+  await w.devs.get('B')!.transport.large.refresh('p1');
+  expect(w.devs.get('B')!.transport.large.rows('p1').rows).toEqual([]);
+  expect(w.files('A')).toEqual(w.files('B'));
+}, 900_000);
