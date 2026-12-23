@@ -113,7 +113,7 @@ export default function LinkedAgentsSection() {
                 // WHY the command only for one the person added: "opencode acp" meant nothing on the built-in list.
                 description={a.custom
                   ? <>{a.found ? null : 'Not found on this computer: '}<span className="font-mono break-all">{a.command}</span></>
-                  : a.needs ? <>Needs one more piece. Run this in a terminal: <span className="font-mono break-all select-all">{a.needs.install}</span></>
+                  : a.needs ? <>Needs one more piece. Run this in a terminal: <span className="block font-mono break-words select-all">{a.needs.install}</span></>
                   : a.found ? 'Installed on this computer' : 'Not found on this computer'}
                 accessory={a.custom ? (
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => void write(() => window.claude.linkedAgents.remove(a.id))}>Remove</Button>
