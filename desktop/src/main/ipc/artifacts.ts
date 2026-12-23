@@ -20,6 +20,7 @@ import { sweepStaleTmp, renameReplacing } from '../artifacts/cas-write';
 import { watchProject, unwatchProject, dropSubscriber, noteOwnWrite, invalidateSidecarIdCache } from '../artifacts/project-watcher';
 import { authorizeArtifactWrite } from '../artifacts/write-authorization';
 import { importFile } from '../artifacts/import-file';
+import { moveFileComments } from '../doc-comments/doc-comments-store';
 import { noteProjectActive } from '../artifacts/sidecar-cleanup';
 import {
   listSessionFiles, listProjectFiles, listAllFiles, listFolder, readArtifactText, readArtifactBytes,
@@ -353,9 +354,11 @@ export const artifactsChannels: MainChannelDef[] = [
       invalidateSidecarIdCache(projectRoot); // watcher path-to-id map is stale
       if (result.ok) {
         invalidateDiscoveryCache(projectRoot); // or the project's file list keeps the old name
-        // Its earlier versions are kept by path, so they move with it.
+        // Its earlier versions and comments are kept by path, so they move with it.
         if (result.newPath && before.ok) {
-          await getFileVersions()?.move(before.fullPath, path.join(path.dirname(before.fullPath), path.basename(result.newPath)));
+          const renamed = path.join(path.dirname(before.fullPath), path.basename(result.newPath));
+          await getFileVersions()?.move(before.fullPath, renamed);
+          if (renamed !== before.fullPath) await moveFileComments({ from: before.fullPath, to: renamed });
         }
         sendChanged(ctx, { projectRoot, artifactId, kind: 'rename', by: 'user' });
       }
@@ -458,12 +461,19 @@ export const artifactsChannels: MainChannelDef[] = [
   // the names the dialog showed the user.
   defineChannel({
     name: IPC.ARTIFACTS_IMPORT_FILE, kind: 'handle', remoteAllowed: false,
-    handler: ({ projectRoot, sourcePath, destDir, opts }) => importFile({
-      projectRoot, sourcePath, destDir,
-      mode: opts.mode,
-      onCollision: opts.onCollision,
-      disclosedCollisions: opts.disclosedCollisions,
-    }),
+    handler: async ({ projectRoot, sourcePath, destDir, opts }) => {
+      const result = await importFile({
+        projectRoot, sourcePath, destDir,
+        mode: opts.mode,
+        onCollision: opts.onCollision,
+        disclosedCollisions: opts.disclosedCollisions,
+      });
+      // A moved file takes its comments; a copy leaves them with the original.
+      if (result?.ok && !result.skipped && opts.mode === 'move') {
+        await moveFileComments({ from: sourcePath, to: path.join(projectRoot, result.relPath), intoProject: projectRoot });
+      }
+      return result;
+    },
   }),
 
   // Pins a file into the tracked set. No renderer calls it; existing sidecars still carry pins.
