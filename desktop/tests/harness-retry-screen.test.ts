@@ -10,8 +10,10 @@ const failure = Object.assign(new Error('temporary'), { statusCode: 503 });
 const args = toolInputChunks('c1', 'Read', '{"file_path":"a"}');
 const call = toolCallChunk('c1', 'Read', { file_path: 'a' });
 
-async function run(...scripts: any[][]) {
-  const model = scriptedModel([stream(...textChunks('t', 'HALF_ANSWER'), { type: 'error', error: failure }), ...scripts]);
+const halfAnswer = textChunks('t', 'HALF_ANSWER');
+
+async function run(first: any[], ...scripts: any[][]) {
+  const model = scriptedModel([stream(...first, { type: 'error', error: failure }), ...scripts]);
   const session = new HarnessSession(makeOpts({ retryDelays: [1], tools: [fakeTool('Read')] }), async () => model as any);
   const sid = (session as any).opts.sessionId;
   let state = chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: sid });
@@ -31,13 +33,18 @@ describe('a retry that goes to a tool replaces the half-written answer on screen
     ['thinks first', [...reasoningChunks('r', 'NEW_THOUGHT'), ...args, call], ['NEW_THOUGHT', 'tool-group', 'DONE']],
     ['does not think', [...args, call], ['tool-group', 'DONE']],
   ])('when the arguments stream in and it %s', async (_name, chunks, expected) => {
-    const { shown } = await run(stream(...chunks, finishChunk('tool-calls')), done);
+    const { shown } = await run(halfAnswer, stream(...chunks, finishChunk('tool-calls')), done);
     expect(shown).toEqual(expected);
   });
 
   it('keeps the half-written answer, with no card, when the retry fails while writing the call', async () => {
-    const { shown, cards } = await run(stream(...args, { type: 'error', error: failure }));
+    const { shown, cards } = await run(halfAnswer, stream(...args, { type: 'error', error: failure }));
     expect(shown).toEqual(['HALF_ANSWER']);
     expect(cards).toEqual([]);
+  });
+
+  it('removes abandoned thinking too, when the failed attempt wrote no words', async () => {
+    const { shown } = await run(reasoningChunks('r0', 'OLD_THOUGHT'), stream(...args, call, finishChunk('tool-calls')), done);
+    expect(shown).toEqual(['tool-group', 'DONE']);
   });
 });

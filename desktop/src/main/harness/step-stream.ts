@@ -259,8 +259,10 @@ export class StepStreams {
     };
     // A card shown ahead of the old words would block their removal, so it waits with the rest.
     const showPreparing = (toolPreparing: NonNullable<DataOf<'assistant-thinking'>['toolPreparing']>) => {
-      if (holding) this.deps.emit('assistant-thinking', {});   // still alive
-      show(() => this.deps.emit('assistant-thinking', { toolPreparing }));
+      const emit = () => { this.deps.emit('assistant-thinking', { toolPreparing }); };
+      if (!holding) { req.replace(); emit(); return; }
+      this.deps.emit('assistant-thinking', {});   // still alive
+      if (!toolPreparing.chars) held.push(emit);   // a held progress count is stale by release
     };
     // Only a retry erases an attempt, on every surface.
     const retractAttempt = () => {
