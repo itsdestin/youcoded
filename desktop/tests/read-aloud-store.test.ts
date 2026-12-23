@@ -31,6 +31,7 @@ function setup(st: TtsStatus, speak?: (req: any) => Promise<TtsSpeakResult>, opt
   const bridge: TtsBridge = {
     status: vi.fn(async () => st),
     download: vi.fn(async () => ({ ok: true })),
+    cancelDownload: vi.fn(async () => ({ ok: true })),
     speak: vi.fn(speak ?? (async () => ({ ok: true as const, via: 'builtin' as const }))),
     stop: vi.fn(async () => ({ ok: true as const })),
     ack: vi.fn(),
@@ -92,6 +93,19 @@ describe('the read-aloud store', () => {
     expect(t.bridge.download).toHaveBeenCalled();
     expect(t.bridge.speak).toHaveBeenCalled();
     expect(t.store.get().phase).toBe('reading');
+  });
+
+  it('Cancel on the download card stops the download itself and reads nothing', async () => {
+    const t = setup(status({ basic: { state: 'needs-download', sizeMb: 65 } }));
+    let done!: (r: { ok: boolean }) => void;
+    (t.bridge.download as any).mockImplementation(() => new Promise((res) => { done = res; }));
+    await t.store.start('m1', 'One.');
+    const running = t.store.download();
+    t.store.cancelDownload();
+    done({ ok: true }); await running;
+    expect(t.bridge.cancelDownload).toHaveBeenCalledWith('en');
+    expect(t.store.get().phase).toBe('idle');
+    expect(t.bridge.speak).not.toHaveBeenCalled();
   });
 
   it('Not now drops the offer and reads nothing', async () => {
@@ -230,6 +244,46 @@ describe('the read-aloud store', () => {
     expect((t.bridge.speak as any).mock.calls.map((c: any) => c[0].tier)).toEqual(['cloud', 'cloud']); // every paid part says it is paid
     t.played[0].onEnd(); t.played[1].onEnd();
     expect(t.store.get().phase).toBe('idle');
+  });
+
+  it('a next cloud part that fails waits for the one playing to be heard before saying so', async () => {
+    const answers: TtsSpeakResult[] = [
+      { ok: true, via: 'cloud', audio: { mime: 'audio/wav', base64: 'AAAA' }, from: 0, to: 0, done: false, voiceLabel: 'Kore' },
+      { ok: false, error: 'Google is busy.', kind: 'failed' },
+    ];
+    const t = setup(status({ cloud: { ready: true, makerLabel: 'x', service: 'Google', voice: 'Kore' } }), async () => answers.shift()!, { prefs: { mode: 'cloud' } });
+    await t.store.start('m1', 'One. Two.', 's1');
+    await vi.waitFor(() => expect(t.played).toHaveLength(1));
+    t.played[0].onNearEnd!();
+    await vi.waitFor(() => expect(t.bridge.speak).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.store.get().phase).toBe('reading');
+    t.played[0].onEnd();
+    await vi.waitFor(() => expect(t.store.get().phase).toBe('failed'));
+    expect(t.store.get().error).toBe('Google is busy.');
+  });
+
+  it('Try again after a failed cloud part asks only for what was not heard', async () => {
+    const part = (n: number): TtsSpeakResult => ({ ok: true, via: 'cloud', audio: { mime: 'audio/wav', base64: 'AAAA' }, from: n, to: n, done: false, voiceLabel: 'Kore' });
+    const failure: TtsSpeakResult = { ok: false, error: 'Google is busy.', kind: 'failed' };
+    const answers = [part(0), failure, part(0), failure, part(0), part(0)];
+    const t = setup(status({ cloud: { ready: true, makerLabel: 'x', service: 'Google', voice: 'Kore' } }), async () => answers.shift()!, { prefs: { mode: 'cloud' } });
+    const sent = () => (t.bridge.speak as any).mock.calls.map((c: any) => c[0].sentences);
+    const hearOneThenFail = async (n: number) => {
+      await vi.waitFor(() => expect(t.played).toHaveLength(n));
+      t.played[n - 1].onNearEnd!(); t.played[n - 1].onEnd();
+      await vi.waitFor(() => expect(t.store.get().phase).toBe('failed'));
+    };
+    await t.store.start('m1', 'One. Two. Three.', 's1');
+    await hearOneThenFail(1);
+    await t.store.retry();
+    await hearOneThenFail(2);
+    expect(sent().at(-1)).toEqual(['Two.', 'Three.']);
+    await t.store.retry();
+    await vi.waitFor(() => expect(t.played).toHaveLength(3));
+    expect(sent().at(-1)).toEqual(['Three.']);
+    await t.store.start('m1', 'One. Two. Three.', 's1'); // asked for afresh from the menu: the whole message
+    expect(sent().at(-1)).toEqual(['One.', 'Two.', 'Three.']);
   });
 
   it('a cloud voice that is not connected says so instead of reading', async () => {

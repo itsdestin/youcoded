@@ -18,7 +18,12 @@ export function untilLabel(resetsAt: number, now: number): string {
 
 /** A chat stopped on a plan limit: one quiet line to continue at the reset. Same recipe as KeepGoingRow.
  *  The computer holds the timer (main/limit-resume.ts); this draws its state on every screen. */
-export function LimitResumeRow({ sessionId, visible }: { sessionId: string; visible: boolean }) {
+export function LimitResumeRow({ sessionId, visible, underLimitCard = false }: {
+  sessionId: string;
+  visible: boolean;
+  /** The limit's own card is on screen just above, so this line must not announce the limit a second time. */
+  underLimitCard?: boolean;
+}) {
   const view = useLimitResume(sessionId);
   const [, setMinute] = useState(0);
   const phase = view?.phase;
@@ -54,7 +59,7 @@ export function LimitResumeRow({ sessionId, visible }: { sessionId: string; visi
     <ChatNoticeShell className="flex flex-wrap items-center gap-x-3 gap-y-2">
       {view.phase === 'offer' && (
         <>
-          <span className="text-sm text-fg-2">Usage limit reached.</span>
+          {!underLimitCard && <span className="text-sm text-fg-2">Usage limit reached.</span>}
           <Button size="sm" onClick={() => act('arm')}>Continue when it resets ({untilLabel(view.resetsAt, Date.now())})</Button>
         </>
       )}

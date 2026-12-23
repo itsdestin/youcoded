@@ -1,6 +1,7 @@
 // The one text box with a send arrow inside it, for replies and new comments (panel draft and
 // floating box), so caret, text and arrow line up identically in all three.
-import React from 'react';
+import React, { useRef, useState } from 'react';
+import { useEscInField } from '../../hooks/use-esc-close';
 import { Button } from '../ui/Button';
 import { InputGroup } from '../ui/InputGroup';
 import { FIELD_SIZE, FIELD_TEXT } from '../ui/field';
@@ -30,6 +31,10 @@ interface Props {
 export function CommentComposer({
   value, onChange, onSubmit, onEscape, onFocus, onBlur, placeholder, ariaLabel, sendLabel, textRef, keepFocusOnSend, className = '',
 }: Props) {
+  const fieldRef = useRef<HTMLTextAreaElement | null>(null);
+  const [focused, setFocused] = useState(false);
+  // With no Escape of its own the box is just left, keeping what was typed.
+  useEscInField(focused, () => (onEscape ? onEscape() : fieldRef.current?.blur()));
   return (
     // The caller's spacing goes on a plain wrapper: design lint can't check a
     // className built at runtime on a primitive, so InputGroup's stays static.
@@ -47,8 +52,8 @@ export function CommentComposer({
           if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSubmit(); }
           else if (e.key === 'Escape' && onEscape) { e.preventDefault(); onEscape(); }
         }}
-        onFocus={onFocus}
-        onBlur={onBlur}
+        onFocus={(e) => { fieldRef.current = e.target; setFocused(true); onFocus?.(); }}
+        onBlur={() => { setFocused(false); onBlur?.(); }}
         // Bare (the wrapper has the border), same tokens as InputGroup.Field. data-edit-menu: our
         // cut/copy/paste menu (Electron has none). scroll-mask fades overflow past the cap.
         className={`scroll-mask flex-1 min-w-0 bg-transparent border-0 outline-none resize-none leading-snug ${FIELD_TEXT} ${FIELD_SIZE.sm}`}
