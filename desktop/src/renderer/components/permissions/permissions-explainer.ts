@@ -21,10 +21,10 @@ export const PERMISSIONS_EXPLAINER_SECTIONS: ExplainerSection[] = [
     ],
   },
   {
-    // "Preset" is the label on the new-session form.
-    heading: 'Presets',
+    // WHY not "Presets": the person makes their own now, and Settings calls them assistants.
+    heading: 'Assistants',
     paragraphs: [
-      'When you start a conversation you pick a preset, which decides the starting mode.',
+      'When you start a conversation you pick an assistant, which decides the starting mode.',
     ],
     bullets: [
       { term: 'Assistant', text: 'starts cautious and asks about most things.' },

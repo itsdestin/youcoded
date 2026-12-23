@@ -12,8 +12,8 @@ import { resetMediaJobs, setMediaJobs } from '../src/renderer/state/media-jobs-s
 import { formatMediaLine } from '../src/shared/media-outcome';
 import type { ToolCallState } from '../src/shared/types';
 
-const platform = vi.hoisted(() => ({ openInOs: true }));
-vi.mock('../src/renderer/platform', () => ({ getCapabilities: () => ({ openInOs: platform.openInOs }), isAndroid: () => false, isRemoteMode: () => false, getPlatform: () => 'desktop' }));
+const platform = vi.hoisted(() => ({ openInOs: true, phoneApp: false }));
+vi.mock('../src/renderer/platform', () => ({ getCapabilities: () => ({ openInOs: platform.openInOs }), isAndroid: () => platform.phoneApp, isRemoteMode: () => false, getPlatform: () => 'desktop' }));
 
 const MID = 'm_a1b2c3d4e5f60718';
 const CH = 'ch_0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9';
@@ -24,7 +24,7 @@ let media: any;
 const draw = () => render(<MediaResults tools={[tool()]} sessionId="s1" />);
 
 beforeEach(() => {
-  platform.openInOs = true; resetMediaJobs(); clearMediaCache();
+  platform.openInOs = true; platform.phoneApp = false; resetMediaJobs(); clearMediaCache();
   (URL as any).createObjectURL = vi.fn(() => 'blob:video-0'); (URL as any).revokeObjectURL = vi.fn();
   media = {
     info: vi.fn().mockResolvedValue(doneInfo), read: vi.fn().mockResolvedValue({ ok: true, mime: 'video/mp4', base64: 'AAAA', sizeBytes: 3 }),
@@ -74,6 +74,13 @@ describe('while it is being made', () => {
     draw();
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     expect(media.stopVideo).toHaveBeenCalledWith('s1', MID);
+  });
+  it('once the service has finished it, says it is being saved and offers no Stop (the video is made and paid for)', () => {
+    setMediaJobs('s1', [{ mediaId: MID, state: 'making', saving: true }]);
+    draw();
+    expect(screen.getByText('Saving your video')).toBeInTheDocument();
+    expect(screen.getByText(/It is made\. You can keep chatting\./)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
   it('a chat opened after a restart has no fact yet: media:info saying "making" still draws the making line', async () => {
     media.info.mockResolvedValue({ ok: true, info: { mediaId: MID, kind: 'video', name: '', jobState: 'making', onThisComputer: false } });
@@ -168,5 +175,30 @@ describe('a video that did not arrive', () => {
     draw();
     expect(screen.getByText(/made and paid for, but it could not be saved/)).toBeInTheDocument();
     expect(screen.queryByText(/May have been charged/)).toBeNull();
+  });
+});
+
+describe('a finished video in a browser connected to the computer', () => {
+  beforeEach(() => { platform.openInOs = false; });
+  it('can be saved: Save downloads the bytes the page already has', async () => {
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { expect(this.download).toBe('ocean-loop.mp4'); expect(this.href).toBe('blob:video-0'); });
+    draw();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(clicked).toHaveBeenCalledTimes(1));
+    expect(media.saveAs).not.toHaveBeenCalled();
+    clicked.mockRestore();
+  });
+  // The app's WebView ignores a page-made download (WebViewUrlRouterTest), so the button would do nothing.
+  it('in the phone app there is no Save button that does nothing', async () => {
+    platform.phoneApp = true;
+    draw();
+    expect(await screen.findByText('ocean-loop.mp4')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+  it('too large to send, it says where it can be watched and offers no Save', async () => {
+    media.read.mockResolvedValue({ ok: false, error: 'This file is too large to send.' });
+    draw();
+    expect(await screen.findByText(/watch it on the computer/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 });

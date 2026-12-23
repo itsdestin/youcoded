@@ -19,7 +19,7 @@ import { parseRunNote } from './automation-sessions';
 import type { AutomationOutcome, AutomationSummary } from '../../shared/automation-types';
 
 /** What is saved for an automation: its settings, without the parts worked out fresh each time it is listed. */
-export type StoredAutomation = Omit<AutomationSummary, 'runsToday' | 'usage' | 'lastRun' | 'waiting' | 'next'>;
+export type StoredAutomation = Omit<AutomationSummary, 'runsToday' | 'usage' | 'lastRun' | 'waiting' | 'next' | 'going'>;
 
 /** One run as saved: the same facts the run list shows, with real times instead of worded ones. */
 export interface StoredRun {
@@ -262,6 +262,8 @@ export class AutomationStore {
       await fs.rm(`${noteFile}.allowed`, { force: true });
       // Its conversation goes with it.
       await fs.rm(path.join(this.runsDir(jobId), `${old.n.slice(0, -'.json'.length)}.jsonl`), { force: true });
+      await fs.rm(path.join(this.runsDir(jobId), `${old.n.slice(0, -'.json'.length)}.jsonl.ran`), { force: true });
+      await fs.rm(path.join(this.runsDir(jobId), `${old.n.slice(0, -'.json'.length)}.claude.jsonl`), { force: true });
     }
   }
 }

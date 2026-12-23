@@ -207,7 +207,7 @@ export default function ReadAloudVoice() {
   };
   let line: React.ReactNode;
   if (sampleHere && reading.phase === 'downloading') {
-    line = <div className="space-y-1"><ProgressBar percent={reading.percent} showLabel aria-label="Voice download" /><p className="text-2xs text-fg-muted">Getting the voice ready. It plays a sample when it is done.</p></div>;
+    line = <div className="space-y-1"><ProgressBar percent={reading.percent} showLabel aria-label="Voice download" /><p className="text-2xs text-fg-muted">Getting the voice ready. It plays a sample when it is done.</p><div className="flex justify-end"><Button variant="secondary" size="sm" onClick={() => store.cancelDownload()}>Cancel</Button></div></div>;
   } else if (sampleHere && reading.phase === 'offer' && reading.downloadFailed) {
     line = <ErrorState message="The voice download didn't finish." details={reading.error ?? undefined} onRetry={() => { void store.download().then(() => loadStatus()); }} />;
   } else if (sampleFailed) {
