@@ -1247,10 +1247,8 @@
     "useAttention": 3
   },
   "renderer/components/browser/BrowserPanel.tsx": {
-    "stop": 1,
-    "<top-level>": 1,
     "load": 1,
-    "BrowserPanel": 2
+    "ChatBrowserPanel": 2
   },
   "renderer/components/buddy/BuddyMascot.tsx": {
     "BuddyMascot": 2,
@@ -1367,9 +1365,6 @@
   "renderer/components/terminal-hidden-size.ts": {
     "saveTerminalBottomInset": 1,
     "saveProgramSize": 1
-  },
-  "renderer/components/terminal-key-handler.ts": {
-    "createTerminalKeyHandler": 1
   },
   "renderer/components/terminal-webgl.ts": {
     "releaseWebgl": 1,
