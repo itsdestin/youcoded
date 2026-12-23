@@ -15,7 +15,7 @@ export interface DesktopServices {
   sendToPhones(message: { type: string; payload: unknown }): void;
   /** Folders of every open session (the document-comment folder gate). */
   sessionRoots(): string[];
-  sessionManager: CreateSessionDeps['sessionManager'] & { getSession(id: string): { cwd: string } | undefined };
+  sessionManager: CreateSessionDeps['sessionManager'] & { getSession(id: string): { cwd: string } | undefined; ensureClaudeCode(): Promise<void> };
 }
 /** The calling window's web contents, desktop door only. */
 interface DesktopSender { id: number; isDestroyed?(): boolean; send?(channel: string, ...args: any[]): void; once?(event: string, listener: () => void): unknown; on?(event: string, listener: (...args: any[]) => void): unknown }
