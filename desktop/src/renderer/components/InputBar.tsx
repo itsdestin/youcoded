@@ -29,6 +29,7 @@ import { getNativeStartup } from '../state/native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
 import { useComposerVoice } from './composer/use-composer-voice';
 import { useComposerRecording } from '../recording/useComposerRecording';
+import { stripWrittenCopies } from '../recording/copy';
 import { RecordingStrip } from '../recording/RecordingStrip';
 import type { DrawerKey } from '../state/drawer-filter-store';
 import { usePopupOpen } from '../hooks/use-esc-close';
@@ -873,7 +874,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           // A failed ack must not silently lose the draft (the file's own invariant: a refused send keeps the draft). `send()` already ran
           // setText('')/setAttachments([]) right after this function returned `true`, so restore what was in the textarea (pre-sanitize, keeps
           // newlines) and the original files — but only if nothing new was typed or attached meanwhile (never clobber newer input).
-          setText((cur) => (cur.trim() ? cur : effectiveMessage));
+          // Without the written copy a recording added: it is added again on the next Send.
+          setText((cur) => (cur.trim() ? cur : stripWrittenCopies(effectiveMessage)));
           setAttachments((cur) => (cur.length > 0 ? cur : files));
         })();
         return true;
