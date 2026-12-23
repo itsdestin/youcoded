@@ -213,6 +213,15 @@ describe('a paused cloud reading survives any pause length', () => {
     expect(ledger.view(S).charges.length).toBe(2);
     expect(sound).toHaveBeenCalledTimes(2);
   });
+  it('a pause of an hour still resumes: the place is not forgotten on the clock', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    reader = make({ idleMs: 1000 });
+    const sentences = long(40);
+    const first: any = await reader.speak(req({ sentences }), settings());
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    await vi.waitFor(() => expect(ledger.view(S).charges.map((c) => c.state)).toEqual(['settled']));
+    expect(await reader.speak(req({ sentences, from: first.to + 1 }), settings())).toMatchObject({ ok: true, from: first.to + 1 });
+  });
   it('a Play that is declined at the limit card can be tried again: the place is kept until a resume really starts', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     reader = make({ idleMs: 1000 });

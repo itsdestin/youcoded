@@ -63,6 +63,9 @@ export type SpecialistResumeOutcome =
 // Structural, so tests inject fakes and tools never import the implementations.
 export interface ToolServices {
   search?: { search(query: string, signal: AbortSignal): Promise<{ results: Array<{ title: string; url: string; snippet?: string }>; source: string }> };
+  /** Keeps the content a Write or Edit is about to replace (artifacts/file-versions.ts). Never rejects.
+   *  Desktop and the phone app; absent in tests and evals. */
+  fileVersions?: { keep(absPath: string, before: Buffer, sessionId: string): Promise<void> };
   /** Picture preparation (image-prepare.ts), called before Read promises an
    *  over-limit image. Absent in tests; the reader's pixel gate still holds. */
   images?: ImagePreparerLike;

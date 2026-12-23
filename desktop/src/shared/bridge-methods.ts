@@ -356,6 +356,18 @@ export function bridgeMethods(wire: BridgeWire) {
       refreshCatalog: () => call('provider:refresh-catalog'),
       agySkillsStatus: () => call('provider:agy-skills-status'),
     },
+    mcp: {
+      list: () => call('mcp:list'),
+      // A first run may download the program, so both waits outlast the ordinary one.
+      check: (id: string) => call('mcp:check', { id }, { timeoutMs: 60_000 }),
+      save: (input: Req<'mcp:save'>) => call('mcp:save', input),
+      setEnabled: (id: string, enabled: boolean) => call('mcp:set-enabled', { id, enabled }),
+      remove: (id: string) => call('mcp:remove', { id }),
+      signIn: (id: string) => call('mcp:sign-in', { id }, { timeoutMs: 2 * 60_000 }),
+      cancelSignIn: () => call('mcp:cancel-sign-in'),
+      signOut: (id: string) => call('mcp:sign-out', { id }),
+      signInStatus: () => call('mcp:sign-in-status'),
+    },
     antigravity: {
       status: (opts?: { refresh?: boolean }): Promise<AgyAccountStatus> => call('antigravity:status', opts),
       // Google's own installer (main/agy/install.ts); a failure is answered, never thrown.
@@ -469,6 +481,9 @@ export function bridgeMethods(wire: BridgeWire) {
       get: (projectRoot: string, artifactId: string, opts?: { full?: boolean }) => call('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
       // opts: { baseMtimeMs?, confirmed? } — concurrency token + confirm-tier ack
       save: (projectRoot: string, projectId: string, projectName: string, artifactId: string, content: string, sessionId: string, opts?: { baseMtimeMs?: number; confirmed?: boolean }) => call('artifacts:save', { projectRoot, projectId, projectName, artifactId, content, sessionId, ...opts }),
+      // Earlier versions of a file the assistant changed; a restore is a write, so a paired phone is refused it.
+      versions: (projectRoot: string, artifactId: string) => call('artifacts:versions', { projectRoot, artifactId }),
+      restoreVersion: (projectRoot: string, artifactId: string, versionId: string, confirmed?: boolean) => call('artifacts:restore-version', { projectRoot, artifactId, versionId, confirmed }),
       // The renderer tracker calls this on Write/Edit/MultiEdit events to fill the central index.
       appendVersion: (projectRoot: string, sessionId: string, args: Req<'artifacts:append-version'>['args']) => call('artifacts:append-version', { projectRoot, sessionId, args }),
       // Copy or move a picked file INTO the project folder (artifacts/import-file.ts has the path rules).

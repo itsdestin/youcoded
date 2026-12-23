@@ -114,6 +114,9 @@ artifacts.rename#2 | invoke artifacts:rename {"projectRoot":{"sessionId":"s","id
 artifacts.resolvePath#0 | invoke artifacts:resolve-path {"projectRoot":"<undefined>","path":"<undefined>","sessionId":"<undefined>"} | = | = | =
 artifacts.resolvePath#1 | invoke artifacts:resolve-path {"projectRoot":"s0","path":"s1","sessionId":"s2"} | = | = | =
 artifacts.resolvePath#2 | invoke artifacts:resolve-path {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true},"sessionId":3} | = | = | =
+artifacts.restoreVersion#0 | invoke artifacts:restore-version {"projectRoot":"<undefined>","artifactId":"<undefined>","versionId":"<undefined>","confirmed":"<undefined>"} | = | = | =
+artifacts.restoreVersion#1 | invoke artifacts:restore-version {"projectRoot":"s0","artifactId":"s1","versionId":"s2","confirmed":"s3"} | = | = | =
+artifacts.restoreVersion#2 | invoke artifacts:restore-version {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true},"versionId":3,"confirmed":true} | = | = | =
 artifacts.save#0 | invoke artifacts:save {"projectRoot":"<undefined>","projectId":"<undefined>","projectName":"<undefined>","artifactId":"<undefined>","content":"<undefined>","sessionId":"<undefined>"} | = | = | =
 artifacts.save#1 | invoke artifacts:save {"projectRoot":"s0","projectId":"s1","projectName":"s2","artifactId":"s3","content":"<undefined>","sessionId":"<undefined>"} | = | = | =
 artifacts.save#2 | invoke artifacts:save {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"projectId":{"raw":true},"projectName":3,"artifactId":true,"content":"<undefined>","sessionId":"<undefined>"} | = | = | =
@@ -123,6 +126,9 @@ artifacts.searchContent#2 | invoke artifacts:search-content {"projectRoot":{"ses
 artifacts.unwatchProject#0 | invoke artifacts:unwatch-project {"projectRoot":"<undefined>"} | = | = | =
 artifacts.unwatchProject#1 | invoke artifacts:unwatch-project {"projectRoot":"s0"} | = | = | =
 artifacts.unwatchProject#2 | invoke artifacts:unwatch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+artifacts.versions#0 | invoke artifacts:versions {"projectRoot":"<undefined>","artifactId":"<undefined>"} | = | = | =
+artifacts.versions#1 | invoke artifacts:versions {"projectRoot":"s0","artifactId":"s1"} | = | = | =
+artifacts.versions#2 | invoke artifacts:versions {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true}} | = | = | =
 artifacts.watchProject#0 | invoke artifacts:watch-project {"projectRoot":"<undefined>"} | = | = | =
 artifacts.watchProject#1 | invoke artifacts:watch-project {"projectRoot":"s0"} | = | = | =
 artifacts.watchProject#2 | invoke artifacts:watch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
@@ -508,6 +514,27 @@ marketplaceApi.reportItem#2 | invoke marketplace:report-item {"sessionId":"s","i
 marketplaceApi.thumb#0 | invoke marketplace:thumb  | = | = | =
 marketplaceApi.thumb#1 | invoke marketplace:thumb "s0" | = | = | =
 marketplaceApi.thumb#2 | invoke marketplace:thumb {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mcp.cancelSignIn | invoke mcp:cancel-sign-in  | = | = | =
+mcp.check#0 | invoke mcp:check {"id":"<undefined>"} | = | = | =
+mcp.check#1 | invoke mcp:check {"id":"s0"} | = | = | =
+mcp.check#2 | invoke mcp:check {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mcp.list | invoke mcp:list  | = | = | =
+mcp.remove#0 | invoke mcp:remove {"id":"<undefined>"} | = | = | =
+mcp.remove#1 | invoke mcp:remove {"id":"s0"} | = | = | =
+mcp.remove#2 | invoke mcp:remove {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mcp.save#0 | invoke mcp:save  | = | = | =
+mcp.save#1 | invoke mcp:save "s0" | = | = | =
+mcp.save#2 | invoke mcp:save {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mcp.setEnabled#0 | invoke mcp:set-enabled {"id":"<undefined>","enabled":"<undefined>"} | = | = | =
+mcp.setEnabled#1 | invoke mcp:set-enabled {"id":"s0","enabled":"s1"} | = | = | =
+mcp.setEnabled#2 | invoke mcp:set-enabled {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"enabled":{"raw":true}} | = | = | =
+mcp.signIn#0 | invoke mcp:sign-in {"id":"<undefined>"} | = | = | =
+mcp.signIn#1 | invoke mcp:sign-in {"id":"s0"} | = | = | =
+mcp.signIn#2 | invoke mcp:sign-in {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mcp.signInStatus | invoke mcp:sign-in-status  | = | = | =
+mcp.signOut#0 | invoke mcp:sign-out {"id":"<undefined>"} | = | = | =
+mcp.signOut#1 | invoke mcp:sign-out {"id":"s0"} | = | = | =
+mcp.signOut#2 | invoke mcp:sign-out {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 media.answer#0 | invoke media:answer  | = | = | =
 media.answer#1 | invoke media:answer "s0" | = | = | =
 media.answer#2 | invoke media:answer {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =

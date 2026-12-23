@@ -24,7 +24,7 @@ import { describeChatsearchCall } from '../../shared/chatsearch-refs';
 import { AgyAskDetails, isAgyAsk, isAgyHelperAsk } from './tool-views/AgyAskDetails';
 import { endedTag } from '../utils/tool-outcome';
 import { appToolDisplay } from '../utils/app-tool-words';
-import { PlanApprovalCard } from './PlanApprovalCard';
+import { PlanApprovalCard, NativePlanCard } from './PlanApprovalCard';
 import { ExpiredApprovalActions } from './ExpiredApprovalActions';
 import { shellEndKind } from '../state/native-run-facts';
 import { siteKeyFor } from '../../shared/site-key';
@@ -294,6 +294,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         const isAskUser = tool.toolName === 'AskUserQuestion' && isValidQuestions(tool.input);
         // ExitPlanMode is Claude Code's own plan menu; PlanApprovalCard renders the rows it is actually showing.
         const isPlanApproval = tool.toolName === 'ExitPlanMode';
+        // Our own engine's asks carry a mode and a 'native-' id; there is no terminal menu to read.
+        const nativePlan = isPlanApproval && (tool.permissionMode !== undefined || !!tool.requestId?.startsWith('native-'));
         // A KEPT card (hook socket died, requestId cleared) whose Claude Code menu may still be live. The plan
         // card needs no socket (it types into the menu), so it keeps working; other kept cards get
         // ExpiredApprovalActions. `expired` is only set on the Claude Code hook path.
@@ -304,7 +306,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             dispatch(action);
             window.claude?.remote?.broadcastAction?.(action);
           };
-          return isPlanApproval && sessionId
+          return isPlanApproval && !nativePlan && sessionId
             ? <PlanApprovalCard sessionId={sessionId} onAnswered={settle} />
             : <ExpiredApprovalActions sessionId={sessionId} toolName={tool.toolName} input={tool.input as Record<string, unknown> | undefined} cwd={sessionCwd} onDismiss={settle} />;
         }
@@ -339,6 +341,14 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             key={tool.requestId} // WHY: indexes belong to this pending request, never the next one.
             tool={tool}
             requestId={tool.requestId}
+            onResponded={onRespondedCb}
+            onFailed={onFailedCb}
+          />
+        ) : nativePlan ? (
+          <NativePlanCard
+            key={tool.requestId}
+            requestId={tool.requestId}
+            returnMode={tool.permissionMode}
             onResponded={onRespondedCb}
             onFailed={onFailedCb}
           />

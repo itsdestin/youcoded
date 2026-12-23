@@ -113,6 +113,19 @@ describe('edit and save guards', () => {
       expect(big.ref.current!.isEditable).toBe(false);
     });
 
+    // Earlier versions is for text the assistant can rewrite; on a picture it would only ever be empty.
+    it('offers Earlier versions for a text file, not for a picture or an unreadable binary', () => {
+      (window as any).claude.capabilities = { projectWrites: true };
+      const offered = (overrides: object) => {
+        const onEditStateChange = vi.fn();
+        mountView({ onEditStateChange, ...overrides }).utils.unmount();
+        return onEditStateChange.mock.calls.at(-1)![0].versions;
+      };
+      expect(offered({})).toBe(true);
+      expect(offered({ artifact: { id: 'a3', kind: 'internal', path: 'photo.png' } as any, content: null })).toBe(false);
+      expect(offered({ artifact: { id: 'a4', kind: 'internal', path: 'blob.dat' } as any, content: null, contentInfo: { binary: true } })).toBe(false);
+    });
+
     // A file served as a PREFIX offers no Edit: saving would write the prefix over the whole file.
     it('a file served as a prefix offers no Edit and refuses to save', async () => {
       const { ref } = mountView({

@@ -47,7 +47,7 @@ const CATALOG: CatalogSection[] = [
     title: 'Failures & status variants',
     description: 'Failed, approval-gated, and background execution states.',
     kind: 'tools',
-    names: ['edit-outside-full-auto', 'bash-push-full-auto', 'bash-awaiting-approval', 'bash-awaiting-approval-denylisted', 'bash-background-running', 'bash-background-finished', 'bash-background-failed', 'bash-background-stopped', 'bash-background-detached', 'bash-failed'],
+    names: ['plan-awaiting-approval', 'edit-outside-full-auto', 'bash-push-full-auto', 'bash-awaiting-approval', 'bash-awaiting-approval-denylisted', 'bash-background-running', 'bash-background-finished', 'bash-background-failed', 'bash-background-stopped', 'bash-background-detached', 'bash-failed'],
   },
   {
     // The approval card for a sudo command, then the password card on the running command.
