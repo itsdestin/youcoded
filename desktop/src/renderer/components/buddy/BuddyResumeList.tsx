@@ -8,7 +8,6 @@ import { AgyNoticeDeclined, createWithAgyNotice } from '../../state/agy-notice';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { isClaudeCode } from '../../../shared/session-capabilities';
 import { RESUMING_CLAUDE, RESUMING_NATIVE } from '../../../shared/session-title';
-import { plainMessage } from '../../utils/ipc-error';
 
 interface PastSession {
   sessionId: string;
@@ -132,8 +131,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
       if (!info) { setResuming(null); return; }
       onResumed(info.id);
     } catch (e) {
-      // The engine's own reason, when it gave one; the Resume button is the retry.
-      if (!(e instanceof AgyNoticeDeclined)) setError(`Couldn't resume this conversation. ${plainMessage(e, '')}`.trim());
+      if (!(e instanceof AgyNoticeDeclined)) setError("Couldn't resume this conversation.");
       setResuming(null);
     }
   }, [rowChoice, askTakeover, onResumed]);
