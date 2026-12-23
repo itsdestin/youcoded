@@ -149,39 +149,68 @@ describe('AgyStore', () => {
     expect(extractNativeUserTurns(before, 'a', 1, true, ignoredInText(before)).turns).toEqual([]);
   });
 
+  // An older app kept agy's conversation id on line 1, and rewrote line 1 for every change it made.
   const oldFile = (store: AgyStore, id = 'a') => {
     const file = store.pathFor('/work/proj', id);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `${JSON.stringify({ ...header(id), title: 'Old' })}\n${JSON.stringify(says('kept'))}\n`);
     return file;
   };
+  const olderAppWrites = (file: string, patch: Record<string, unknown>) => {
+    const [first, ...rest] = fs.readFileSync(file, 'utf8').split('\n');
+    fs.writeFileSync(file, [JSON.stringify({ acpSessionId: null, ...JSON.parse(first), ...patch }), ...rest].join('\n'));
+  };
+  const reopened = (file: string) => new AgyStore(path.resolve(file, '../../../..'));
 
-  it('opens a file from before this change as it was, and moves agy’s id out of it without losing anything', async () => {
+  it('a file from an older app is only ever added to, whatever changes, and a later start still reads it right', async () => {
     const store = fresh();
     const file = oldFile(store);
+    const original = fs.readFileSync(file, 'utf8');
     expect(await store.readHeader('/work/proj', 'a')).toMatchObject({ acpSessionId: 'ACP-1', title: 'Old' });
-    expect(fs.readFileSync(file, 'utf8')).toContain('ACP-1'); // reading changes nothing
-    expect(await store.convertAll()).toEqual({ failed: 0 });
-    expect(fs.readFileSync(file, 'utf8')).not.toContain('acpSessionId');
-    expect(await store.readHeader('/work/proj', 'a')).toMatchObject({ acpSessionId: 'ACP-1', title: 'Old', cwd: '/work/proj' });
-    expect(await typesOnDisk(store)).toEqual(['kept']);
-    const once = fs.readFileSync(file, 'utf8');
-    await store.convertAll();
-    expect(fs.readFileSync(file, 'utf8')).toBe(once);
+    await store.append('/work/proj', says('more'));
+    await store.updateHeader('/work/proj', 'a', { title: 'New name' });
+    await store.updateHeader('/work/proj', 'a', { mode: 'plan' });
+    expect(fs.readFileSync(file, 'utf8').startsWith(original)).toBe(true);
+    expect(await reopened(file).readHeader('/work/proj', 'a')).toMatchObject({ acpSessionId: 'ACP-1', title: 'New name', mode: 'plan' });
   });
 
-  it('a conversion that stops before the new file is in place leaves the old one whole, and the next one finishes', async () => {
+  it('messages are saved to an older file even when nothing but adding to it works (disk nearly full, rename refused)', async () => {
     const store = fresh();
-    const file = oldFile(store);
-    const before = fs.readFileSync(file, 'utf8');
+    oldFile(store);
+    const refuse = async () => { throw Object.assign(new Error('no space left'), { code: 'ENOSPC' }); };
+    const spies = [vi.spyOn(fs.promises, 'writeFile').mockImplementation(refuse), vi.spyOn(fs.promises, 'rename').mockImplementation(refuse)];
+    try { await store.append('/work/proj', says('while full')); } finally { spies.forEach((x) => x.mockRestore()); }
+    expect(await typesOnDisk(store)).toEqual(['kept', 'while full']);
+  });
+
+  it('after an older app has been used again, its choices win: Auto does not come back and a cleared conversation is not resumed', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    const file = store.pathFor('/work/proj', 'a');
+    await store.updateHeader('/work/proj', 'a', { mode: 'auto', title: 'Before' });
+    olderAppWrites(file, { mode: 'default', acpSessionId: 'ACP-AFTER-CLEAR' });
+    expect(await reopened(file).readHeader('/work/proj', 'a')).toMatchObject({ mode: 'default', acpSessionId: 'ACP-AFTER-CLEAR' });
+    // ...and what is chosen after upgrading again wins over that
+    const again = reopened(file);
+    await again.updateHeader('/work/proj', 'a', { mode: 'plan', acpSessionId: 'ACP-3' });
+    expect(await reopened(file).readHeader('/work/proj', 'a')).toMatchObject({ mode: 'plan', acpSessionId: 'ACP-3' });
+    // an older app that cleared and had no new conversation yet: none is resumed, and with no mode on line 1 it is Default
+    olderAppWrites(file, { mode: undefined, acpSessionId: null });
+    const after = await reopened(file).readHeader('/work/proj', 'a');
+    expect(after?.acpSessionId).toBeNull();
+    expect(after?.mode).toBeUndefined();
+    expect((await reopened(file).list())[0]).toMatchObject({ acpSessionId: null });
+  });
+
+  it.each([['a new file', false], ['an older file', true]])('a Clear whose conversation id cannot be saved is not undone by a restart (%s)', async (_name, older) => {
+    const store = fresh();
+    if (older) oldFile(store); else await store.create(header('a'));
+    const file = store.pathFor('/work/proj', 'a');
     const real = fs.promises.rename;
-    const spy = vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => { if (String(to) === file) throw Object.assign(new Error('no space left'), { code: 'ENOSPC' }); return real(from, to); });
-    expect(await store.convertAll()).toEqual({ failed: 1 });
-    spy.mockRestore();
-    expect(fs.readFileSync(file, 'utf8')).toBe(before);
-    expect(fs.readdirSync(path.dirname(file))).toEqual(['a.jsonl']);
-    expect(await store.convertAll()).toEqual({ failed: 0 });
-    expect(await store.readHeader('/work/proj', 'a')).toMatchObject({ acpSessionId: 'ACP-1' });
+    const spy = vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => { if (String(to).includes('antigravity-ids')) throw Object.assign(new Error('no space left'), { code: 'ENOSPC' }); return real(from, to); });
+    try { await expect(store.updateHeader('/work/proj', 'a', { acpSessionId: null }, ev('context-clear', {}))).rejects.toThrow('no space left'); }
+    finally { spy.mockRestore(); }
+    expect((await reopened(file).readHeader('/work/proj', 'a'))?.acpSessionId).toBeNull();
   });
 
   it('merges streamed text of one part into one line, in screen order', async () => {
@@ -271,26 +300,17 @@ describe('AgyStore', () => {
     } finally { write.mockRestore(); process.off('unhandledRejection', onUnhandled); }
   });
 
-  it('a header change or a retract keeps a line another copy of the app appended meanwhile', async () => {
-    for (const change of ['header', 'retract'] as const) {
-      const store = fresh();
-      await store.create(header('a'));
-      const mine = ev('user-message', { text: 'mine' });
-      await store.append('/work/proj', mine);
-      const file = store.pathFor('/work/proj', 'a');
-      const realRead = fs.promises.readFile;
-      // The other copy appends right after this copy read the file, before it renames its rewrite over it.
-      const read = vi.spyOn(fs.promises, 'readFile').mockImplementationOnce(async (...args: Parameters<typeof fs.promises.readFile>) => {
-        const raw = await realRead(...args);
-        fs.appendFileSync(file, JSON.stringify(ev('user-message', { text: 'from the other copy' })) + '\n');
-        return raw;
-      });
-      try {
-        if (change === 'header') expect(await store.updateHeader('/work/proj', 'a', { title: 'T' })).toBe(true);
-        else expect(await store.retract('/work/proj', 'a', mine.uuid)).toBe(true);
-      } finally { read.mockRestore(); }
-      const texts = (await store.readEvents('/work/proj', 'a')).map((e) => (e.data as { text?: string }).text);
-      expect(texts).toEqual(change === 'header' ? ['mine', 'from the other copy'] : ['from the other copy']);
+  // A second copy of the app shares ~/.youcoded: with nothing rewritten, neither can erase the other's lines.
+  it('two copies writing the same chat at once keep every line, older file or new', async () => {
+    for (const older of [false, true]) {
+      const one = fresh();
+      if (older) oldFile(one); else await one.create(header('a'));
+      const two = reopened(one.pathFor('/work/proj', 'a'));
+      const words = Array.from({ length: 12 }, (_, i) => `m${i}`);
+      await Promise.all(words.map((w, i) => (i % 2 ? one : two).append('/work/proj', says(w))).concat(
+        one.updateHeader('/work/proj', 'a', { title: 'T' }) as Promise<never>, two.updateHeader('/work/proj', 'a', { mode: 'plan' }) as Promise<never>));
+      expect(await typesOnDisk(two)).toEqual(expect.arrayContaining(words));
+      expect(await two.readHeader('/work/proj', 'a')).toMatchObject({ title: 'T', mode: 'plan' });
     }
   });
 

@@ -2,6 +2,7 @@
 // transcript:read-meta), one table entry each, served to the computer's windows and to a phone.
 //
 // Bodies that need registerIpcHandlers' private state stay there and arrive through bindSessionOps.
+import { meshKindOf } from '../../shared/mesh-chat-kind';
 import { noteFolderUsed } from '../folders-service';
 import fs from 'fs';
 import os from 'os';
@@ -183,7 +184,7 @@ async function meshChatFor(sessionId: string): Promise<string | null> {
   if (!chat) {
     const id = ops().sessionIdMap.get(sessionId) || sessionId;
     // WHY through the alias (2026-12-19): a chat placed beside an older file runs under a fresh id; the chat is the one the placed file names
-    const candidate = ui.chatKeyFor(ops().nativeHost.isNativeSessionId(id) ? 'native' : 'claude-code', id);
+    const candidate = ui.chatKeyFor(meshKindOf(await sessionProviderFor(id)), id);
     // benign: if the Mesh cannot say whether it knows the chat, the change stays on this device exactly as before this check existed
     chat = (await ui.knowsChat(candidate).catch(() => false)) ? candidate : null;
   }
