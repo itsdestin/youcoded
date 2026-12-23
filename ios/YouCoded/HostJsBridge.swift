@@ -33,6 +33,8 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
 
     private var voice: VoiceRecognizer?
     private var phoneVoice: PhoneVoice?
+    private var pendingSession: String?
+    private let io = DispatchQueue(label: "com.youcoded.host-bridge", qos: .userInitiated)
 
     private func speaking() -> PhoneVoice {
         if let phoneVoice { return phoneVoice }
@@ -40,8 +42,6 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
         phoneVoice = made
         return made
     }
-    private var pendingSession: String?
-    private let io = DispatchQueue(label: "com.youcoded.host-bridge", qos: .userInitiated)
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         // Only the app's own page, in the main frame. (The object is injected into the main frame only, and the

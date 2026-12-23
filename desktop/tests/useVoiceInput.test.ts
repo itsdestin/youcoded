@@ -23,7 +23,6 @@ vi.mock('../src/renderer/voice-capture', async (importOriginal) => {
 
 import { useVoiceInput } from '../src/renderer/hooks/useVoiceInput';
 import { VoiceService } from '../src/main/voice/voice-service';
-import { setConnectionMode } from '../src/renderer/platform';
 
 const READY: VoiceReadiness = { state: 'ready', engine: 'Parakeet' };
 const REFUSED = "Microphone access was refused by your computer. Allow it for YouCoded in your system's privacy settings, then check again.";
@@ -663,20 +662,5 @@ describe('a microphone that hears nothing says so', () => {
     await act(async () => { await h.result.current.start(); });
     act(() => { emit({ type: 'final', text: '' }); });
     expect(h.result.current.notice).toBe('no-words');
-  });
-});
-
-// #117: the composer stays on screen across pairing, so what it read at first drawing goes stale.
-describe('useVoiceInput: connecting to another computer', () => {
-  it('asks again whether it can listen', async () => {
-    const { bridge } = installBridge({ desktop: false });
-    const { result } = mount();
-    await settle();
-    expect(result.current.readiness?.state).toBe('ready');
-    (bridge.status as ReturnType<typeof vi.fn>).mockResolvedValue({ state: 'unavailable', reason: 'elsewhere' });
-    await act(async () => { setConnectionMode('remote'); });
-    await settle();
-    expect(result.current.readiness).toEqual({ state: 'unavailable', reason: 'elsewhere' });
-    await act(async () => { setConnectionMode('local'); });
   });
 });

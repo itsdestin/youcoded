@@ -731,9 +731,11 @@ export class SessionRecords {
     const total = pty.base + pty.length;
     let from = pty.base;
     let reset = false;
-    if (have && have.epoch === rec.epoch && typeof have.units === 'number' && have.units >= pty.base && have.units <= total) from = have.units;
-    else reset = !!have && typeof have.epoch === 'string';
-    const continuing = !reset && !!have && have.units === from && have.epoch === rec.epoch;
+    let continuing = false;
+    if (have && have.epoch === rec.epoch && typeof have.units === 'number' && have.units >= pty.base && have.units <= total) {
+      from = have.units;
+      continuing = true;
+    } else reset = !!have && typeof have.epoch === 'string';
     let skip = from - pty.base;
     const parts: string[] = [];
     for (const chunk of pty.chunks) {
@@ -744,7 +746,7 @@ export class SessionRecords {
     let data = parts.join('');
     // Once trimmed, the window can start inside a colour or title code, whose tail a screen drawing from here would
     // print as text. Start at the next line or code instead; `offset` moves with it, so positions stay true.
-    if (!continuing && from > 0 && from === pty.base) {
+    if (!continuing && from > 0) {
       const at = data.slice(0, PTY_HEAD_SEARCH_UNITS).search(/[\n\x1b]/);
       if (at >= 0) {
         const cut = data[at] === '\n' ? at + 1 : at;

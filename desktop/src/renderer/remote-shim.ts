@@ -926,9 +926,6 @@ function handleMessage(data: string | ArrayBuffer, generation: number): void {
     return;
   }
 
-  // Voice events are this phone's own (they arrive from the app, not the socket): a computer's never reach the box.
-  if (type === 'voice:event' && targetUrl) return;
-
   // Note the session's position, then dispatch. A terminal frame for a session not yet opened is dropped.
   if (type === 'pty:output' && !openedHere.has(payload?.sessionId) && !ptyEarly.has(payload?.sessionId)) return;
   const held = typeof payload?.sessionId === 'string' ? parked.get(payload.sessionId) : undefined;
@@ -2146,8 +2143,8 @@ export function installShim(): void {
       save: (_phrases: string[]): Promise<void> => Promise.reject(new Error('Custom voice vocabulary is only available on the desktop.')),
     },
     voice: {
-      // Listening is refused once pointed at a desktop: pairing mid-session only sets `targetUrl`, and the composer
-      // already holds this bridge. Turning the mic OFF is never refused, or one left open by pairing stays open.
+      // Listening is refused once pointed at a desktop (pairing mid-session only sets `targetUrl`). Turning the mic
+      // OFF never is: a box still listening as the phone connects cancels on its way out, after `targetUrl` is set.
       status: (): Promise<VoiceReadiness> =>
         targetUrl
           // Resolve, don't reject: the composer shows the sentence on its card.
@@ -2161,8 +2158,8 @@ export function installShim(): void {
         targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:start'),
       stop: (): Promise<void> => invokeAndroidHost('voice:stop'),
       cancel: (): Promise<void> => invokeAndroidHost('voice:cancel'),
-      // Always subscribed: a box first drawn while paired must still hear the phone after Disconnect.
       onEvent: (cb: (e: unknown) => void) => {
+        if (targetUrl) return () => {};
         const handler: Callback = (payload: any) => cb(payload);
         addListener('voice:event', handler);
         return () => removeListener('voice:event', handler);
