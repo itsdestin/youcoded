@@ -1142,7 +1142,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
           )}
           <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleReveal}>
             <FolderIcon size={13} />
-            Reveal
+            Show in folder
           </button>
         </>
       )}

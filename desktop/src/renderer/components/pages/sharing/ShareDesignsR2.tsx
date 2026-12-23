@@ -228,7 +228,7 @@ export function ListingDetails({ facts, onClose, screen, layer }: { facts: Listi
       </DetailActions> : undefined} />
   );
   const sections = [
-    ...(facts.description ? [{ id: 'does', label: 'What it does', node: <><p className="text-sm text-fg-2">{facts.description}</p>{facts.forkedFrom && <p className="text-xs text-fg-dim mt-2">Originally forked from: <span className="text-fg-2">{facts.forkedFrom}</span></p>}</> }] : []),
+    ...(facts.description ? [{ id: 'does', label: 'What it does', node: <><p className="text-sm text-fg-2">{facts.description}</p>{facts.forkedFrom && <p className="text-xs text-fg-dim mt-2">Copied from: <span className="text-fg-2">{facts.forkedFrom}</span></p>}</> }] : []),
     ...(facts.can.length ? [{ id: 'can', label: 'What this can do', side: true, node: (
       <div className="flex flex-col gap-2" data-share-candoo>
         {facts.can.map((c) => { const d = describeConnection(c); return <SettingRow key={c.id} variant="item" icon={icon(c.kind === 'program' ? 'shell' : 'network')} title={d.what} description={d.limit} />; })}

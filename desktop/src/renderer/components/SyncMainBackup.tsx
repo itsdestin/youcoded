@@ -436,7 +436,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
                     {projects.map((s: any) => (
                       <li key={s.id} className="flex items-center justify-between gap-2 px-1 py-1">
                         <span className="text-xs text-fg-2 truncate">{s.displayName || s.id.replace('project:', '')}</span>
-                        <span className="text-3xs text-fg-muted shrink-0">{s.remote ? 'connected' : 'local only'}</span>
+                        <span className="text-3xs text-fg-muted shrink-0">{s.remote ? 'connected' : 'only on this computer'}</span>
                       </li>
                     ))}
                   </ul>

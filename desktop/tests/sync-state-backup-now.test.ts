@@ -95,7 +95,7 @@ describe('forceSync ("Back up all now")', () => {
   it('with no backups switched on at all, keeps its earlier plain answer', async () => {
     writeBackends([{ ...drive, syncEnabled: false }]);
     push.mockResolvedValue({ success: true, errors: 0, backends: [] });
-    expect(await state.forceSync()).toMatchObject({ success: true, output: 'No backends configured' });
+    expect(await state.forceSync()).toMatchObject({ success: true, output: 'No backups are set up' });
   });
 
   it('on a phone leaves Drive out of the conversations copy', async () => {

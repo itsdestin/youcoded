@@ -77,7 +77,7 @@ describe('HarnessSession', () => {
   it('does not replace tool inventory under an active model turn', () => {
     const session = new HarnessSession(opts, async () => mockModel(TEXT_FINISH) as any);
     (session as any).abort = new AbortController();
-    expect(() => session.setMcpServers([])).toThrow('turn');
+    expect(() => session.setMcpServers([])).toThrow('reply is being written');
     expect((session as any).opts.mcpServers).toBeUndefined();
   });
 

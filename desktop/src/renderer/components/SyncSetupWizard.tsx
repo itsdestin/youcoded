@@ -564,7 +564,7 @@ function PrereqCheckStep({
         {needsRclone && !checking && (
           <div className="pt-1 space-y-2">
             <p className="text-2xs text-fg-muted">
-              YouCoded needs a small helper tool to connect to Google Drive. Installing it usually takes about a minute.
+              YouCoded needs a small extra program to connect to Google Drive. Installing it usually takes about a minute.
             </p>
             {/* Hidden once install failed: the error box has Try again. */}
             {!installError && (

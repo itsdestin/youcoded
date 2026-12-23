@@ -98,8 +98,8 @@ export const THOUGHT_BUT_NO_ANSWER_TEXT =
   'You thought about this but did not write a reply. Answer now, or make the tool call you need.';
 
 export function helperCutOffNote(stopReason: string): string | null {
-  if (stopReason === 'max_tokens') return '\n\n[This helper was cut off at its reply length limit, so its report above may be incomplete.]';
-  if (stopReason === 'thinking_exhausted') return '\n\n[This helper used up its whole reply allowance thinking, so its report above may be missing or incomplete.]';
+  if (stopReason === 'max_tokens') return '\n\n[This specialist was cut off at its reply length limit, so its report above may be incomplete.]';
+  if (stopReason === 'thinking_exhausted') return '\n\n[This specialist used up its whole reply allowance thinking, so its report above may be missing or incomplete.]';
   return null;
 }
 

@@ -125,10 +125,10 @@ describe('setup checks this computer at the end', () => {
     expect(fake.remote.authTailscale).toHaveBeenCalled();
     expect(fake.remote.installTailscale).not.toHaveBeenCalled();
     expect(fake.remote.getStatus.mock.calls.length).toBeGreaterThan(1);
-    expect(screen.getByText(`This computer is listening at ${address}.`)).toBeTruthy();
+    expect(screen.getByText(`This computer is ready for connections at ${address}.`)).toBeTruthy();
     // It stays, and the ready-state button does not paint over the answer.
     await tick(5000);
-    expect(screen.getByText(`This computer is listening at ${address}.`)).toBeTruthy();
+    expect(screen.getByText(`This computer is ready for connections at ${address}.`)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Set up remote access' })).toBeNull();
   });
 
@@ -142,7 +142,7 @@ describe('setup checks this computer at the end', () => {
     await tick(10);
     expect(fake.remote.installTailscale).toHaveBeenCalled();
     expect(fake.remote.authTailscale).toHaveBeenCalled();
-    expect(screen.getByText(`This computer is listening at ${address}.`)).toBeTruthy();
+    expect(screen.getByText(`This computer is ready for connections at ${address}.`)).toBeTruthy();
   });
 
   it('a refused sign-in is shown, not walked past', async () => {
@@ -151,7 +151,7 @@ describe('setup checks this computer at the end', () => {
     await click('Sign in');
     await tick(10);
     expect(screen.getByText('login refused')).toBeTruthy();
-    expect(screen.queryByText(/is listening/)).toBeNull();
+    expect(screen.queryByText(/ready for connections/)).toBeNull();
     expect(fake.remote.getStatus).toHaveBeenCalledTimes(1);
   });
 });
@@ -218,6 +218,6 @@ describe('when the settings cannot be read', () => {
     expect(screen.getByText('Couldn’t read the remote access settings.')).toBeTruthy();
     await click('Try again');
     expect(screen.queryByText('Couldn’t read the remote access settings.')).toBeNull();
-    expect(screen.getByRole('switch', { name: 'Remote access server enabled' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('switch', { name: 'Remote access on' }).getAttribute('aria-checked')).toBe('true');
   });
 });

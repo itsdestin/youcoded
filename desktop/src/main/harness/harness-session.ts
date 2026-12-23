@@ -640,7 +640,7 @@ export class HarnessSession extends EventEmitter {
 
   /** Never change the tool set under a running turn. */
   setMcpServers(servers: ReadyServer[] | undefined): void {
-    if (this.abort) throw new Error('Tool connections cannot change during a model turn.');
+    if (this.abort) throw new Error('Connections can’t be changed while a reply is being written.');
     if (this.opts.mcpServers === servers) return;
     // The host reseeds before opening its send gate.
     this.stripOpenAIContinuation();

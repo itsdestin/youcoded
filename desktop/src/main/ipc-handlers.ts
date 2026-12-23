@@ -517,7 +517,7 @@ export function registerIpcHandlers(
               } else if (folder) {
                 // Folder is here but its transcript isn't — the record synced ahead
                 // of the bytes (a peer created it; this device hasn't pulled it yet).
-                refusal = "This conversation hasn't synced to this device yet — its transcript isn't here.";
+                refusal = "This conversation hasn't synced to this device yet — its messages aren't here.";
               } else {
                 // The project folder itself isn't present on this device.
                 refusal = `This conversation's project folder ('${rec.projectName}') isn't on this device.`;
@@ -576,7 +576,7 @@ export function registerIpcHandlers(
         if (!opts.resumeSessionId && leaseWiring && leasesEnabled()) {
           const acquired = await leaseWiring.client.acquire(info.id).catch(() => null);
           if (acquired?.ok === false) {
-            throw new Error('Another device holds this conversation.');
+            throw new Error('This chat is open on another device.');
           }
         }
         checkWindow();
@@ -593,7 +593,7 @@ export function registerIpcHandlers(
         } catch (cleanupError) {
           resumeAdmission.protect(opts.resumeSessionId ?? info.id);
           log('ERROR', 'IPC', 'native teardown after startup failure failed', { sessionId: info.id, error: String(cleanupError) });
-          throw new Error(`Native startup failed (${String(e)}); teardown failed (${String(cleanupError)}).`);
+          throw new Error(`This chat couldn’t start (${String(e)}), and it couldn’t be shut down cleanly (${String(cleanupError)}).`);
         } finally { nativeStarting.delete(info.id); nativeExited.delete(info.id); }
         sessionIdMap.delete(info.id);
         // endSession, not releaseSession: no phone should keep watching a session that never started.

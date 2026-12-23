@@ -187,7 +187,7 @@ export default function MarketplaceScreen({
     const s = item.state;
     if (s.error) return { text: 'Error', tone: 'err' };
     if (s.connected) return { text: 'Connected', tone: 'ok' };
-    if (s.installed) return { text: 'Needs auth', tone: 'warn' };
+    if (s.installed) return { text: 'Needs sign-in', tone: 'warn' };
     return { text: 'Not installed', tone: 'neutral' };
   };
 

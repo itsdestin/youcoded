@@ -117,7 +117,7 @@ export async function checkDeviceSocketAccess(
   catch { return no(refuse('bad-url', 'That page asked for an address the app could not read.')); }
   const scheme = httpUrl.protocol;
   if (scheme === 'ws:' || scheme === 'wss:') httpUrl = new URL(httpUrl.toString().replace(/^ws/, 'http'));
-  else if (scheme !== 'http:' && scheme !== 'https:') return no(refuse('bad-url', 'A socket exchange needs a ws:// or http:// address.'));
+  else if (scheme !== 'http:' && scheme !== 'https:') return no(refuse('bad-url', 'This page needs a ws:// or http:// address to talk to that device.'));
 
   // Two device lines can share an address with different hello, key and deny list, so honour the id.
   const connection = ctx.connections.find((c) => (connectionId === undefined || c.id === connectionId) && covers(c, httpUrl));

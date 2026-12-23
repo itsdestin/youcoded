@@ -122,7 +122,7 @@ export class AcpStdioClient extends EventEmitter {
     this.child.once('error', (error) => { void this.spawnFailed(options.cwd, error); });
     // 'exit' can fire before the last stdout bytes; the wait is capped because a grandchild may hold the pipe open.
     this.child.once('exit', (code, signal) => {
-      const done = () => this.finish(code, signal, this.makeError(`${this.name} ACP exited (${code ?? signal ?? 'unknown'})`, 'exited', this.stderr, code ?? signal ?? null));
+      const done = () => this.finish(code, signal, this.makeError(`${this.name} closed unexpectedly (exit code ${code ?? signal ?? 'unknown'})`, 'exited', this.stderr, code ?? signal ?? null));
       if (this.child.stdout.destroyed || this.child.stdout.readableEnded) { done(); return; }
       const timer = setTimeout(done, EXIT_DRAIN_MS);
       (timer as { unref?: () => void }).unref?.();
@@ -143,7 +143,7 @@ export class AcpStdioClient extends EventEmitter {
 
   /** `timeoutMs` is for startup calls only (a silent agent leaves the caller "starting" forever); a turn can run as long as the work does. */
   request<T = unknown>(method: string, params: unknown = {}, timeoutMs?: number): Promise<T> {
-    if (!this.running || !this.child.stdin.writable) return Promise.reject(this.makeError(`${this.name} ACP process is not running`, 'not-running', this.stderr, null));
+    if (!this.running || !this.child.stdin.writable) return Promise.reject(this.makeError(`${this.name} is not running`, 'not-running', this.stderr, null));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -152,7 +152,7 @@ export class AcpStdioClient extends EventEmitter {
         timer = setTimeout(() => {
           if (!this.pending.delete(id)) return;
           // Say only what was observed; the cause is unknown.
-          reject(this.makeError(`${this.name} did not answer ${method} in ${Math.round((timeoutMs ?? 0) / 1000)} s`, 'timed-out', this.stderr, null));
+          reject(this.makeError(`${this.name} did not answer within ${Math.round((timeoutMs ?? 0) / 1000)} seconds`, 'timed-out', this.stderr, null));
         }, timeoutMs);
         (timer as { unref?: () => void }).unref?.();
       };

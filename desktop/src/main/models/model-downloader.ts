@@ -157,7 +157,7 @@ export class ModelDownloader {
           const actual = await sha256Hex(partialPath);
           if (actual !== expected) {
             await fs.promises.rm(partialPath, { force: true });
-            throw new Error(`${fileName} failed its integrity check — the download was corrupted. Please try again.`);
+            throw new Error(`${fileName} arrived damaged, so it was not used. Please try again.`);
           }
         }
         // Pause pressed during the check: nothing is published; Resume finds the part-file whole.
@@ -189,7 +189,7 @@ export class ModelDownloader {
             const actual = await sha256Hex(partialPath);
             if (actual !== vision.sha256) {
               await fs.promises.rm(partialPath, { force: true });
-              throw new Error(`${fileName} failed its integrity check — the download was corrupted. Please try again.`);
+              throw new Error(`${fileName} arrived damaged, so it was not used. Please try again.`);
             }
           }
           if (entry.abort.signal.aborted) throw new Error('paused');

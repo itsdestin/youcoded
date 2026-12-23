@@ -46,13 +46,13 @@ export function quantDescription(quant: string): string {
   // Strip the leading float so f16-q8_0 reads as Q8_0.
   const q = quant.replace(/^UD-/i, '').replace(/^(BF16|F16|F32)-(?=.)/i, '').toUpperCase();
   if (/^MXFP4/.test(q)) return 'Native 4-bit — the format this model ships in, recommended';
-  if (/^(F16|F32|BF16)$/.test(q)) return 'Original precision — largest download, no quality loss';
-  if (/^Q8/.test(q)) return 'Highest quality quantization — near-original output';
+  if (/^(F16|F32|BF16)$/.test(q)) return 'Full original quality — largest download';
+  if (/^Q8/.test(q)) return 'Highest quality of the smaller downloads';
   if (/^Q6/.test(q)) return 'Very high quality — slightly smaller than Q8';
   if (/^Q5/.test(q)) return 'High quality — a good step down in size';
   // Case-insensitive: publisher casing is kept.
   if (/^Q4/.test(q)) return /^UD-/i.test(quant)
-    ? 'Recommended — unsloth dynamic quant, best quality for the size'
+    ? 'Recommended — Unsloth’s version, best quality for the size'
     : 'Recommended balance of quality and size';
   // IQ4 starts with "I" and would otherwise read as the smallest.
   if (/^IQ4/.test(q)) return 'Good quality — tightly packed 4-bit, a little smaller than Q4';

@@ -14,7 +14,7 @@ describe('chat message Find corpus', () => {
   it('indexes each side of a compaction using the same stable row keys as the rendered chunks', () => {
     const turn: AssistantTurn = { id: 'reply', model: null, usage: null, stopReason: null, anthropicRequestId: null, segments: [
       { type: 'text', content: 'before needle', messageId: 'before' },
-      { type: 'system-marker', marker: { id: 'cut', timestamp: 10, label: 'Conversation compacted', variant: 'compact' } },
+      { type: 'system-marker', marker: { id: 'cut', timestamp: 10, label: 'Conversation summarized', variant: 'compact' } },
       { type: 'text', content: 'after needle', messageId: 'after' },
     ] };
     const rows = extractMessageFindRows([{ kind: 'assistant-turn', turnId: 'reply' }], new Map([['reply', turn]]));

@@ -160,7 +160,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
       />
       <FoldRow
         title="Advanced"
-        description={advanced ? undefined : 'Graphics-chip layers, extra engine flags'}
+        description={advanced ? undefined : 'Graphics chip use, extra engine settings'}
         open={advanced}
         onToggle={setAdvanced}
       >
@@ -192,8 +192,8 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
           />
           <div className={`${CARD_LEVEL_1} px-3 py-2`}>
             <p className="text-xs text-fg font-medium flex items-center gap-1">
-              Extra engine flags
-              <AnchorTip label="About extra engine flags" title="Extra engine flags" widthClass="w-72">
+              Extra engine settings
+              <AnchorTip label="About extra engine settings" title="Extra engine settings" widthClass="w-72">
                 Anything else the llama.cpp engine accepts on its command line, passed
                 through as written when this model loads. A mistyped flag stops the model
                 from loading — the engine&rsquo;s own message then appears at the top of
@@ -202,7 +202,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
             </p>
             <TextInput
               id={`flags-${modelId}`}
-              aria-label="Extra engine flags"
+              aria-label="Extra engine settings"
               size="sm"
               placeholder="e.g. --temp 0.6 --repeat-penalty 1.1"
               value={flagsDraft}

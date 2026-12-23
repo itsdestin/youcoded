@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Settings → Local models: "Add as endpoint" for Ollama / LM Studio found on this computer.
+// Settings → Local models: "Add" for Ollama / LM Studio found on this computer.
 import '@testing-library/jest-dom/vitest';
 import { it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen } from '@testing-library/react';
@@ -29,7 +29,7 @@ it('adding once shows the provider below, without a second click or a reopen', a
   };
   render(<LocalModelsBlock />);
   fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
-  const add = await screen.findByRole('button', { name: 'Add as endpoint' });
+  const add = await screen.findByRole('button', { name: 'Add' });
   fireEvent.click(add);
   fireEvent.click(add);
   expect(upsert).toHaveBeenCalledTimes(1);
@@ -41,7 +41,7 @@ it('adding once shows the provider below, without a second click or a reopen', a
   // Removed below: detecting again offers it again.
   rows.length = 0;
   fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
-  expect(await screen.findByRole('button', { name: 'Add as endpoint' })).toBeEnabled();
+  expect(await screen.findByRole('button', { name: 'Add' })).toBeEnabled();
   expect(screen.queryByText('Added — manage it below.')).toBeNull();
 });
 
@@ -57,9 +57,9 @@ it('a failed re-check after adding keeps the row, marked added', async () => {
   };
   render(<LocalModelsBlock />);
   fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Add as endpoint' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
   expect(await screen.findByText('Added — manage it below.')).toBeInTheDocument();
   await vi.waitFor(() => expect(detectEndpoints).toHaveBeenCalledTimes(2));
   expect(screen.queryByText('No other local model apps found running.')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Add as endpoint' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
 });

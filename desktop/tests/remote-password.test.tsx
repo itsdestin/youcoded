@@ -188,7 +188,7 @@ describe('Connect to Desktop password', () => {
     render(<ConnectToDesktopButton />);
     await click(screen.getByRole('button', { name: /Connect to Desktop/ }));
     await click(screen.getByRole('button', { name: 'Enter manually' }));
-    await type(screen.getByLabelText('Host / IP'), '100.1.2.3');
+    await type(screen.getByLabelText('Computer’s address'), '100.1.2.3');
     const box = () => screen.getByLabelText('Remote access password') as HTMLInputElement;
     await type(box(), 'Correct Horse ');
     expect(box().type).toBe('password');

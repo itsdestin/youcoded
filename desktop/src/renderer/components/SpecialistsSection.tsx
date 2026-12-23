@@ -29,14 +29,14 @@ function basename(p: string): string {
 }
 
 export const SPECIALISTS_EXPLAINER_INTRO =
-  'Specialists are helpers your assistant can hire for a piece of work — a search, a review, an edit — while it keeps talking to you. Each one runs on its own with only the tools its job needs.';
+  'Specialists are other workers your assistant can hire for a piece of work — a search, a review, an edit — while it keeps talking to you. Each one runs on its own with only the tools its job needs.';
 
 export const SPECIALISTS_EXPLAINER_SECTIONS: ExplainerSection[] = [
   {
-    heading: 'The two model tiers',
+    heading: 'The two model choices',
     paragraphs: [
-      'When your assistant hires a helper it can ask for the Budget model (fast and efficient for searching and reading) or the Frontier model (stronger for code reviews and judgment calls). If a tier is not set, YouCoded chooses a reviewed model that matches the conversation’s provider.',
-      'A model you choose here overrides the automatic choice for every provider. If the reviewed model is unavailable, the helper does not start and its card brings you back here. The assistant may name a specific model only when you ask it to.',
+      'When your assistant hires a specialist it can ask for the Budget model (fast and efficient for searching and reading) or the Frontier model (stronger for code reviews and judgment calls). If one is not set, YouCoded chooses a reviewed model that matches the conversation’s provider.',
+      'A model you choose here overrides the automatic choice for every provider. If the reviewed model is unavailable, the specialist does not start and its card brings you back here. The assistant may name a specific model only when you ask it to.',
     ],
   },
   {
@@ -51,7 +51,7 @@ export const SPECIALISTS_EXPLAINER_SECTIONS: ExplainerSection[] = [
     heading: 'Read-only vs can edit',
     paragraphs: [
       // Deleting is separate because a read-only helper cannot delete.
-      "A read-only helper can look at files and search the web, but can't change anything or run commands. A helper that can edit is limited to the folder it was hired for. Either way, secrets and anything outside that folder still ask you — and for helpers that can edit, so does deleting things. Approving a hire is what grants this; the card in the chat says exactly what before you say yes.",
+      "A read-only specialist can look at files and search the web, but can't change anything or run commands. A specialist that can edit is limited to the folder it was hired for. Either way, secrets and anything outside that folder still ask you — and for specialists that can edit, so does deleting things. Approving a hire is what grants this; the card in the chat says exactly what before you say yes.",
     ],
   },
 ];
@@ -194,11 +194,11 @@ export default function SpecialistsSection({ cwd }: {
       {/* ── 1. Models for specialists ─────────────────────────────────────── */}
       {/* -mt-2: the heading's own intro sits 8px under it. */}
       <p className="-mt-2 text-2xs text-fg-dim leading-relaxed">
-        Your assistant may utilize “specialists” to help it accomplish some tasks. This menu allows you to configure which specialists your assistant has access to. Click the (i) above for additional information.
+        Your assistant can use “specialists” to help with some tasks. Choose here which ones it can use. Press the (i) above to learn more.
       </p>
 
       <div>
-        <SectionLabel className="mb-2">Specialist intelligence tiers</SectionLabel>
+        <SectionLabel className="mb-2">Specialist models</SectionLabel>
         <div className={CARD_LEVEL_1}>
           {tierLoadError ? (
             <div className="p-2.5">

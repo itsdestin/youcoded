@@ -93,12 +93,12 @@ const COPY: Record<Props['state'], string> = {
   'session-died': 'Session ended unexpectedly.',
   // 'error' is native-runtime only; the provider's detailed message rides the 'session-error' event, so this
   // copy stays generic.
-  'error': 'The model provider returned an error — this turn has ended.',
+  'error': 'The model provider returned an error, so this reply stopped.',
   // Deliberately non-committal: a hung upstream and a dead socket are
   // indistinguishable from inside the app and always will be, so the copy
   // states the observation and pairs it with two actions rather than guessing
   // a cause (docs/error-message-standards.md).
-  'stalled': 'Provider may have stalled',
+  'stalled': 'The model provider may have stopped responding',
 };
 
 // A native session has no Terminal view, so the Claude Code pointer above would be wrong. No button: a

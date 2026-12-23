@@ -78,9 +78,9 @@ export async function runNativeSlashAction(
   if (unknown) return false;
 
   // Can't-do-now refusals go to the chat's strip.
-  if (result.reason === 'turn-in-flight') { raiseBusy(sessionId, 'compact-busy', busyWith('compact'), { getSession, stop: () => stopTurn(sessionId) }); return false; }
+  if (result.reason === 'turn-in-flight') { raiseBusy(sessionId, 'compact-busy', busyWith('summarize'), { getSession, stop: () => stopTurn(sessionId) }); return false; }
   if (result.reason === 'nothing-to-compact') { raiseNotice(sessionId, 'warn', 'compact-nothing', nothingToCompact ?? NOTHING_TO_COMPACT); return false; }
-  if (result.reason === 'not-live') { raiseNotRunning(sessionId, 'compact-not-live', notRunning('compact'), getSession); return false; }
+  if (result.reason === 'not-live') { raiseNotRunning(sessionId, 'compact-not-live', notRunning('summarize'), getSession); return false; }
   // The command is already in the chat, so its failure shows there as a card.
   const why = (COMPACT_KNOWN_WHY as Record<string, true>)[result.reason] ? (result.reason as 'summary-failed' | 'interrupted') : undefined;
   dispatch({ type: 'CONTROL_FAILURE_CARD', sessionId, op: 'compact', ...(why ? { why } : {}), ...(!why && result.detail ? { detail: result.detail } : {}) });

@@ -304,7 +304,7 @@ describe('a question beside the other card rules', () => {
 });
 
 describe('a tool with a plain name asked about without arguments', () => {
-  it.each([['swarm', 'Run a group of helpers', 'Delete old branches with 4 helpers'], ['run_workflow', 'Run a workflow', 'Publish the site']])('%s keeps what Antigravity says about it', async (name, heading, title) => {
+  it.each([['swarm', 'Run a group of specialists', 'Delete old branches with 4 helpers'], ['run_workflow', 'Run a workflow', 'Publish the site']])('%s keeps what Antigravity says about it', async (name, heading, title) => {
     const card = await new Chat().ask(1, { sessionId: 's', toolCall: call({ name, kind: 'other', title, rawInput: {} }), options: [] });
     expect(card).toMatchObject({ toolName: heading, input: { title } });
     expect(draw(card)).toContain(title);
@@ -529,14 +529,14 @@ describe('helpers, check-backs and background tasks', () => {
   it('as recorded: each reads as a plain line', async () => {
     const chat = await played('many-tools');
     const line = (name: string) => { const text = draw(chat.named(name)[0]); cleanup(); return text; };
-    expect(line('Check on helpers')).toBe('Check on helpers');
+    expect(line('Check on specialists')).toBe('Check on specialists');
     expect(line('ScheduleWakeup')).toContain('Checking back in 30 s· Check on image-generator subagent');
     expect(line('TaskOutput')).toContain('Checked on a background task');
     expect(chat.cards().map((c) => c.toolName)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(manage_|schedule)/)]));
   });
 
   it('one with nothing inside has no arrow and does not open; with a result it does', async () => {
-    const card = (await played('many-tools')).named('Check on helpers')[0];
+    const card = (await played('many-tools')).named('Check on specialists')[0];
     const closed = render(<ChatProvider><ToolCard tool={{ ...card, response: '' }} sessionId={S} /></ChatProvider>).container;
     expect(closed.querySelector('button')).toBeNull();
     expect(screen.queryByTestId('tool-card-chevron')).toBeNull();
@@ -561,12 +561,12 @@ describe('helpers, check-backs and background tasks', () => {
 
   // Not recorded: other shapes of these, and any call of `swarm` and `run_workflow`.
   it.each([
-    ['manage_subagents', { Action: 'kill', Id: 'x' }, 'Manage helpers'],
-    ['manage_subagents', { Action: 'list', All: true }, 'Manage helpers'],
+    ['manage_subagents', { Action: 'kill', Id: 'x' }, 'Manage specialists'],
+    ['manage_subagents', { Action: 'list', All: true }, 'Manage specialists'],
     ['schedule', { CronExpression: '0 9 * * *', Prompt: 'look' }, 'Schedule a check-back'],
     ['schedule', { DurationSeconds: 30, Prompt: 'look', Repeat: 5 }, 'Schedule a check-back'],
     ['manage_task', { Action: 'status', TaskId: 't', Tail: 5 }, 'Manage a background task'],
-    ['swarm', { Goal: 'x', Members: 3 }, 'Run a group of helpers'],
+    ['swarm', { Goal: 'x', Members: 3 }, 'Run a group of specialists'],
     ['run_workflow', { Script: 'x' }, 'Run a workflow'],
   ])('%s %j: a plain heading and everything it was given', async (name, rawInput, heading) => {
     const card = await new Chat().ask(1, { sessionId: 's', toolCall: call({ name, kind: 'other', rawInput }), options: [] });

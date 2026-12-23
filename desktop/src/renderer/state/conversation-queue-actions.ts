@@ -72,7 +72,7 @@ export function createConversationQueueActions(o: Options) {
    const epoch=(item as {sendEpoch?:string}|undefined)?.sendEpoch;
    const outcome=await edits.edit(sid,id,epoch);
    if(outcome==='edited')return;
-   if(outcome==='unknown')o.toast({message:'Edit transfer was not confirmed. Your draft and host copy have been kept.',durationMs:15000,actions:[{label:'Try again',onClick:()=>{void edits.edit(sid,id,epoch).then(r=>o.toast(r==='edited'?'Edit transfer confirmed.':'Edit is still unconfirmed; review the draft and queue.'));}}]});
+   if(outcome==='unknown')o.toast({message:'Couldn’t confirm the message moved back for editing. Your draft and the copy on your computer are both kept.',durationMs:15000,actions:[{label:'Try again',onClick:()=>{void edits.edit(sid,id,epoch).then(r=>o.toast(r==='edited'?'The message is ready to edit.':'Still couldn’t confirm. Check your message box and the waiting messages.'));}}]});
    else o.toast(outcome==='draft-busy'?DRAFT_IN_THE_WAY:outcome==='draft-changed'?'Your draft changed. It was not overwritten.':'The queued message could not be edited.');
   },
   sendNow: async (sid: string,id: string) => {

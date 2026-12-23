@@ -48,7 +48,7 @@ describe('Compact and Clear in an Antigravity chat', () => {
   it('the context popup offers both, and each reaches the computer, never agy as a message and never a terminal', async () => {
     const box = await mount();
     await openContext();
-    fireEvent.click(await screen.findByRole('button', { name: 'Compact' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Summarize' }));
     await waitFor(() => expect(box.compact).toHaveBeenCalledWith(AGY_ID, undefined));
     await openContext();
     fireEvent.click(await screen.findByRole('button', { name: 'Clear and start over' }));
@@ -130,6 +130,6 @@ describe('Compact and Clear in an Antigravity chat', () => {
     const box = await mount();
     box.compact.mockResolvedValue({ ok: false, reason: 'nothing-to-compact' });
     type('/compact');
-    expect(await screen.findByText(/Nothing to compact yet/)).toBeInTheDocument();
+    expect(await screen.findByText(/Nothing to summarize yet/)).toBeInTheDocument();
   });
 });

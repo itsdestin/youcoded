@@ -15,7 +15,7 @@ export default function CompactingCard({ startedAt }: Props) {
       <div className="flex items-center gap-3 bg-inset border border-edge-dim rounded-2xl rounded-bl-sm px-4 py-3 text-fg-2">
         <div className="w-3 h-3 rounded-full bg-accent animate-pulse" />
         <div>
-          <div className="text-sm font-medium">Compacting conversation…</div>
+          <div className="text-sm font-medium">Summarizing the conversation…</div>
           <div className="text-xs text-fg-muted">
             Summarizing earlier messages to free up context · {elapsed}s
           </div>

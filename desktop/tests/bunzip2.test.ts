@@ -39,7 +39,7 @@ describe.skipIf(!hasBzip2)('bunzip2File', () => {
   });
   it('refuses a file that is not bzip2, and a damaged one', async () => {
     const junk = path.join(tmp, 'junk.bz2'); fs.writeFileSync(junk, 'not a bzip2 file at all');
-    await expect(readAll(junk)).rejects.toThrow(/not a bzip2/);
+    await expect(readAll(junk)).rejects.toThrow(/not in the expected format/);
     const good = fs.readFileSync(pack('dmg', Buffer.from('hello world '.repeat(3000))));
     good[Math.floor(good.length / 2)] ^= 0x55;
     const bad = path.join(tmp, 'bad.bz2'); fs.writeFileSync(bad, good);

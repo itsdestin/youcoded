@@ -83,7 +83,7 @@ function TurnMetadataStrip({ turn }: { turn: AssistantTurn }) {
   const u = turn.usage;
   // A raw count, not a percentage: runtimes disagree on whether inputTokens includes cached reads.
   return (
-    <Tooltip text="Per-turn metadata from transcript">
+    <Tooltip text="Model and token counts for this reply">
       <div
         data-no-read /* Read aloud skips this model/token strip. */
         className="text-3xs text-fg-muted mt-1 pl-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono select-text"

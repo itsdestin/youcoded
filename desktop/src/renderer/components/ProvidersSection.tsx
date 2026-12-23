@@ -390,7 +390,7 @@ function ServiceModels({ service }: { service: ServiceEntry }) {
             <p className="text-xs text-fg">{m.label}</p>
             <div className="mt-1 flex gap-1 overflow-x-auto scroll-mask-x">
               {m.contextLength ? <Chip>{contextWord(m.contextLength)} context</Chip> : null}
-              {m.priceIn != null && m.priceOut != null ? <Chip>{usd(m.priceIn)} in · {usd(m.priceOut)} out per 1M</Chip> : null}
+              {m.priceIn != null && m.priceOut != null ? <Chip>{usd(m.priceIn)} in · {usd(m.priceOut)} out per million tokens</Chip> : null}
               {m.tools === false ? <Chip>No tools</Chip> : null}
             </div>
           </div>

@@ -7,8 +7,8 @@ import { AGY_UPDATE_HELP_PAGE } from '../hooks/useAgyInstall';
 
 // YouCoded's optional plugin inside Antigravity: one more header button on the Antigravity card.
 
-const DOES = 'It shows what sub-agents are doing and what web searches found.';
-const WITHOUT = "Chats work without it. They just don't show sub-agent steps or web search results.";
+const DOES = 'It shows what specialists are doing and what web searches found.';
+const WITHOUT = "Chats work without it. They just don't show specialists' steps or web search results.";
 
 const api = (): {
   pluginStatus: () => Promise<AgyReporterStatus | null>;

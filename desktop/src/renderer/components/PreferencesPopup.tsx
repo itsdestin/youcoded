@@ -52,10 +52,10 @@ const DEFAULTS: PrefsState = {
 };
 
 const PERMISSION_LABELS: Record<PermissionDefault, { label: string; desc: string }> = {
-  default: { label: 'Default', desc: 'Ask before each tool use' },
-  acceptEdits: { label: 'Accept edits', desc: 'Auto-approve file edits' },
-  plan: { label: 'Plan', desc: 'Plan-only mode, no execution' },
-  bypassPermissions: { label: 'Bypass', desc: 'Skip all permission prompts (risky)' },
+  default: { label: 'Default', desc: 'Ask before each action' },
+  acceptEdits: { label: 'Accept edits', desc: 'Change files without asking' },
+  plan: { label: 'Plan', desc: 'Only plans; changes and runs nothing' },
+  bypassPermissions: { label: 'Bypass', desc: 'Never ask before acting (risky)' },
 };
 
 function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props) {
@@ -301,8 +301,8 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
               />
               {notice('showTurnDuration')}
               <ToggleRow
-                label="Show per-turn metadata"
-                desc="Display model, token usage, and cache hits below each assistant response. Helpful for debugging long sessions or comparing model efficiency. Off by default."
+                label="Show details under each reply"
+                desc="Shows the model used and how much text it read and wrote (tokens), including what was reused, under each reply. Helpful for long sessions or comparing models. Off by default."
                 checked={showTurnMetadata}
                 onChange={(v) => setShowTurnMetadata(v)}
               />

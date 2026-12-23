@@ -7,7 +7,7 @@ export function timingLabel(f: ContextFile): string {
     case 'always': return 'Always';
     case 'always-everywhere': return 'Always · everywhere';
     case 'conditional': return f.glob ? `When editing ${f.glob}` : 'Conditional';
-    case 'on-recall': return 'On recall';
+    case 'on-recall': return 'When relevant';
     case 'index': return 'Index';
     default: return '';
   }

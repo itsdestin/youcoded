@@ -30,14 +30,14 @@ describe('the Office page', () => {
   it("says Office isn't included when this build has no Office, with nothing to retry", async () => {
     withOffice({ status: async () => ({ ...READY, available: false }) });
     const { findByText, queryByRole } = render(<OfficeView />);
-    expect(await findByText("Office isn't included in this build.")).toBeTruthy();
+    expect(await findByText("This copy of YouCoded doesn't include Office.")).toBeTruthy();
     expect(queryByRole('button', { name: /try again/i })).toBeNull();
   });
 
   it('says the same when the host refuses Office (the remote browser, the phone)', async () => {
     withOffice({ status: () => Promise.reject(new Error('remote-unsupported: office:status')) });
     const { findByText, queryByRole } = render(<OfficeView />);
-    expect(await findByText("Office isn't included in this build.")).toBeTruthy();
+    expect(await findByText("This copy of YouCoded doesn't include Office.")).toBeTruthy();
     expect(queryByRole('button', { name: /try again/i })).toBeNull();
   });
 

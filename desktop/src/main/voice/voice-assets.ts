@@ -622,7 +622,7 @@ function requireLayout(dir: string, requiredRelPaths: string[], what: string): v
   for (const rel of requiredRelPaths) {
     if (!fs.existsSync(path.join(dir, rel))) {
       throw new Error(
-        `The ${what} archive did not contain ${rel} — the pinned layout in voice-pin.ts is stale.`,
+        `The ${what} archive did not contain ${rel} — this version of YouCoded expects a file that is not there.`,
       );
     }
   }

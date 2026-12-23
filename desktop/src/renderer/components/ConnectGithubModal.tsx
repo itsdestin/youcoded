@@ -18,7 +18,7 @@ const ERROR_COPY: Record<ConnectError, string> = {
   network: "Couldn't reach GitHub — check your connection.",
   refused: "GitHub didn't accept the request.",
   cancelled: 'Connection was cancelled — try again.',
-  'login-failed': 'Signed in to GitHub but saving the credential failed — try again.',
+  'login-failed': 'Signed in to GitHub, but the sign-in couldn’t be saved — try again.',
   unknown: "Couldn't connect to GitHub.",
 };
 
@@ -294,7 +294,7 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
                 <p className="text-2xs text-fg-muted leading-relaxed">
                   Approving gives YouCoded the same access GitHub's own command-line
                   tool uses: it can read and write the repositories your account can.
-                  YouCoded only uses it for your private sync repos, publishing, and
+                  YouCoded only uses it for your private sync folders on GitHub, publishing, and
                   bug reports.
                 </p>
               </>

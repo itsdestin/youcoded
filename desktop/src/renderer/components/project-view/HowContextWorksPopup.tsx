@@ -187,7 +187,7 @@ const CLAUDE_PAGE: TopicPageData = {
 const AGENTS_PAGE: TopicPageData = {
   Icon: DocIcon,
   heading: 'AGENTS.md',
-  tag: 'The cross-tool instruction standard.',
+  tag: 'Instructions that other AI tools read too.',
   facts: [
     ['Scope', 'Project'],
     ['When it loads', 'Every conversation'],
@@ -195,7 +195,7 @@ const AGENTS_PAGE: TopicPageData = {
   ],
   secs: [
     ['What it is', 'The same idea as CLAUDE.md, but the shared open standard other AI coding tools read too — opencode, Codex, Cursor, and more.'],
-    ['When to use it', 'Put cross-tool instructions here so every tool behaves consistently. Claude reads it alongside CLAUDE.md.'],
+    ['When to use it', 'Put instructions meant for every AI tool here so they all behave the same way. Claude reads it alongside CLAUDE.md.'],
   ],
   example: [
     '# AGENTS.md',
@@ -218,7 +218,7 @@ const RULES_PAGE: TopicPageData = {
     ['Lives at', '.claude/rules/'],
   ],
   secs: [
-    ['What it is', 'Focused instruction files that apply conditionally. Each can target a path — for example, “only when editing files under app/**”.'],
+    ['What it is', 'Short instruction files that apply only sometimes. Each can be tied to certain files — for example, “only when editing files under app/**”.'],
     ['Why they help', 'They keep your always-on instructions short while deep guidance stays on tap exactly when it’s needed.'],
   ],
   // The globs: frontmatter is what makes a rule conditional — keep it in the example.
@@ -246,7 +246,7 @@ const MEMORY_PAGE: TopicPageData = {
   // Memory is project-scoped, stored at the assistant's discretion and recalled through the
   // MEMORY.md index loaded each conversation — not a user search.
   secs: [
-    ['What it is', 'Short notes Claude saves so it doesn’t re-learn things each time — your preferences, decisions you’ve made, and recurring gotchas. One fact per file.'],
+    ['What it is', 'Short notes Claude saves so it doesn’t re-learn things each time — your preferences, decisions you’ve made, and problems that keep coming up. One fact per file.'],
     ['How Claude saves them', 'Claude decides what’s worth keeping — usually something durable it couldn’t just re-read from your code or history. You don’t have to ask; it writes the note and lists it in an index (MEMORY.md).'],
     ['How Claude recalls them', 'It doesn’t search on demand. The index loads at the start of every conversation, and the notes that look relevant to what you’re doing are pulled into context automatically.'],
     ['Where they live', 'Saved with this project — not shared globally. What Claude learns here stays here.'],

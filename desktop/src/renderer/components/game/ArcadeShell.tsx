@@ -49,7 +49,7 @@ interface Props {
  *  account-gated Worker endpoints). A failed read never stops the game but is not silent: every failure except
  *  signed out (401) and "no arcade bridge" is reported through `serverError` / `boardError` with Try again,
  *  or a signed-in player reads a false "Play a round…" / "Sign in to rank it". */
-const failureOf = (e: unknown) => (e instanceof Error && e.message ? e.message : 'the scores service did not answer');
+const failureOf = (e: unknown) => (e instanceof Error && e.message ? e.message : 'the scores server didn’t answer');
 
 function useArcadeData(game: GameDefinition | null, signedIn: boolean) {
   /** Server bests keyed by game id. `null` while we have not answered yet,

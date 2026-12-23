@@ -116,7 +116,7 @@ export function WorkflowStop({ sessionId, name }: { sessionId: string | undefine
       )}
       {phase === 'asking' ? (
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <span className="text-xs text-fg-dim mr-auto">Stop the workflow? Helpers still working end now; finished results are kept.</span>
+          <span className="text-xs text-fg-dim mr-auto">Stop the workflow? Specialists still working end now; finished results are kept.</span>
           <Button variant="ghost" size="sm" onClick={() => setPhase('idle')}>Keep it running</Button>
           <Button variant="danger" size="sm" onClick={() => { void stop(); }}>Stop it</Button>
         </div>

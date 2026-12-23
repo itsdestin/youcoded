@@ -162,7 +162,7 @@ describe('loadClaudeCodeDefinition', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.warnings).toContain(
-      '1 tool this file asked for isn’t available to helpers here and was removed: mcp__foo__bar',
+      '1 tool this file asked for isn’t available to specialists here and was removed: mcp__foo__bar',
     );
   });
 
@@ -173,7 +173,7 @@ describe('loadClaudeCodeDefinition', () => {
     if (!result.ok) return;
     expect(result.value.definition.allowedTools).toEqual(['Read']);
     expect(result.value.warnings).toContain(
-      '2 tools this file asked for aren’t available to helpers here and were removed: NotebookEdit, mcp__foo__bar',
+      '2 tools this file asked for aren’t available to specialists here and were removed: NotebookEdit, mcp__foo__bar',
     );
   });
 
@@ -273,7 +273,7 @@ describe('loadClaudeCodeDefinition', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.warnings).toContain(
-      'permissionMode is ignored — helpers ask through the assistant, and approving the hire is the grant',
+      'permissionMode is ignored — specialists ask through the assistant, and approving the hire is the permission',
     );
   });
 
@@ -282,7 +282,7 @@ describe('loadClaudeCodeDefinition', () => {
     const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.value.warnings).toContain('hooks/skills in this file don’t run for helpers');
+    expect(result.value.warnings).toContain('hooks/skills in this file don’t run for specialists');
   });
 
   it('cc: color/memory ignored silently', () => {

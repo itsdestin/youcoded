@@ -227,7 +227,7 @@ fun QrScannerOverlay(
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        "Scan Desktop QR Code",
+                        "Scan your computer’s QR code",
                         fontSize = 16.sp,
                         fontFamily = CascadiaMono,
                         color = Color.White,
@@ -244,7 +244,7 @@ fun QrScannerOverlay(
 
                 // Footer hint
                 Text(
-                    "Point camera at the QR code in Desktop Settings",
+                    "Point the camera at the QR code in YouCoded’s settings on your computer",
                     fontSize = 12.sp,
                     fontFamily = CascadiaMono,
                     color = Color.White.copy(alpha = 0.7f),

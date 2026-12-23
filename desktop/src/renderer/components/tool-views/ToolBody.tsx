@@ -1248,7 +1248,7 @@ function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
     return (
       <div className="space-y-2">
         <div className="text-sm text-fg-2">
-          Claude wants to run a workflow{helperCount > 0 ? `: ${helperCount} ${helperCount === 1 ? 'helper' : 'helpers'} in ${run.steps.length} ${run.steps.length === 1 ? 'step' : 'steps'}` : ''}.
+          Claude wants to run a workflow{helperCount > 0 ? `: ${helperCount} ${helperCount === 1 ? 'specialist' : 'specialists'} in ${run.steps.length} ${run.steps.length === 1 ? 'step' : 'steps'}` : ''}.
         </div>
         {run.description && <div className="text-sm text-fg-dim">{run.description}</div>}
         {run.steps.length > 0 && <WorkflowStepsList steps={run.steps} parallelNote />}
@@ -1277,7 +1277,7 @@ function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
         // Claude Code's own words for how it ended, when it gave any; a stop it reported no words for says so plainly.
         // WHY stopped first: Claude Code's own summary for a stop reads 'Task "X" was stopped by the user';
         // the approved card says what happened to the helpers' work instead.
-        : run.state === 'stopped' ? <div className="text-xs text-fg-muted">Stopped. Helpers that had finished kept their results.</div>
+        : run.state === 'stopped' ? <div className="text-xs text-fg-muted">Stopped. Specialists that had finished kept their results.</div>
         : bg?.summary ? <div className="text-xs text-fg-muted">{bg.summary}</div>
         : null)}
       {/* After the end, the steps stay one click away (only when this screen saw them run). */}
@@ -1350,7 +1350,7 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
     if (tool.preparing) {
       return (
         <div className="px-3 py-2 text-xs text-fg-muted">
-          {`Still preparing tool call… ${(tool.preparingChars ?? 0).toLocaleString()} characters so far`}
+          {`Still getting this step ready… ${(tool.preparingChars ?? 0).toLocaleString()} characters so far`}
         </div>
       );
     }

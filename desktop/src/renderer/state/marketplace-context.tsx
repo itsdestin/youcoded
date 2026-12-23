@@ -282,7 +282,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       loadedAt.current = Date.now();
     } catch (err: any) {
       if (gen !== fetchGeneration.current) return;
-      setError(err?.message || 'Failed to load marketplace data');
+      setError(err?.message || 'The marketplace couldn’t be loaded.');
     } finally {
       if (gen === fetchGeneration.current) setLoading(false);
     }

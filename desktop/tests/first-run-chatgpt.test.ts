@@ -1028,7 +1028,7 @@ describe('Cloud providers — the Claude Code card reads the live sign-in', () =
     stubSettings({ state: 'signed-in', apiKey: true });
     render(React.createElement(ClaudeCodeBlock, { onCloseParent: vi.fn() }));
     expect(await screen.findByText('Connected with an Anthropic API key')).toBeTruthy();
-    expect(screen.getByText('Billed per token — no plan limits.')).toBeTruthy();
+    expect(screen.getByText('You pay for what you use — no plan limits.')).toBeTruthy();
   });
 
   it('reports a missing binary as missing, never as signed out', async () => {

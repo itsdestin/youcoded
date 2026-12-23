@@ -51,7 +51,7 @@ describe('when a command cannot run', () => {
 
   it('a Claude-Code-only command says it is not available here', async () => {
     const notice = await answer({ ok: false, reason: 'not-a-skill', detail: 'claude-code-only' });
-    expect(notice?.text).toBe("/x isn't available in YouCoded-runtime sessions yet.");
+    expect(notice?.text).toBe("/x doesn't work in chats with YouCoded\'s own assistant yet.");
   });
 });
 

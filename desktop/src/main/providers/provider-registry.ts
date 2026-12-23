@@ -158,7 +158,7 @@ export class ProviderRegistry {
       const existing = file.providers.find((p) => p.id === id);
       // Input crosses IPC, so the TS types guarantee nothing at runtime.
       if (!existing && (!input.type || !input.label)) {
-        throw new Error('A new provider needs at least a type and a label.');
+        throw new Error('A new provider needs a type and a name.');
       }
       // Callable by the renderer and a paired phone, and the saved key is sent to the row's baseUrl. So
       // secretRef never comes from the caller, built-ins keep their address, and moving a row to a
@@ -331,7 +331,7 @@ export class ProviderRegistry {
     switch (p.type) {
       case 'local-engine': {
         if (!this.localEngine) {
-          throw new Error('Local models are not available yet — the local engine ships in a later update.');
+          throw new Error('Local models are not available yet. They arrive in a later update.');
         }
         // Boots the engine on demand; its trackedFetch keeps the idle timer honest.
         const base = await this.localEngine.ensureRunning();
@@ -405,7 +405,7 @@ export class ProviderRegistry {
         })(binding.modelId));
       }
       case 'openai-compatible': {
-        if (!p.baseUrl) throw notSetUp(`${p.label} has no endpoint URL configured.`);
+        if (!p.baseUrl) throw notSetUp(`${p.label} has no web address set.`);
         // Key optional: Ollama / LM Studio run keyless; a hosted endpoint may have one.
         const apiKey = await this.keyFor(p);
         // includeUsage: as for local-engine. metadataExtractor: DeepSeek-shaped cache hits sit outside the
@@ -483,7 +483,7 @@ export class ProviderRegistry {
       }
       default:
         // Reachable only from a corrupt providers.json.
-        throw new Error(`${p.label} has an unknown type and cannot be used.`);
+        throw new Error(`${p.label} is a kind of provider this version of YouCoded does not know, so it cannot be used.`);
     }
   }
 
@@ -561,7 +561,7 @@ export class ProviderRegistry {
           return { ok: r.ok, message: r.message, verdict: r.verdict };
         }
         case 'openai-compatible': {
-          if (!p.baseUrl) return { ok: false, message: `${p.label} has no endpoint URL configured.` };
+          if (!p.baseUrl) return { ok: false, message: `${p.label} has no web address set.` };
           // A saved key that cannot be read back must say so, not probe without it into a confusing 401.
           let key: string | undefined;
           if (p.secretRef) {

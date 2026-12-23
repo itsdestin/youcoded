@@ -143,7 +143,7 @@ export function GitReviewView({
       .then((d: { ok: boolean; hunks: StructuredPatchHunk[]; error?: string }) => {
         if (!aliveRef.current) return;
         // ok:false is a failure, not "no changes".
-        if (!d.ok) { setCommitDiffs((m) => new Map(m).set(sha, { error: d.error ?? 'git show failed' })); return; }
+        if (!d.ok) { setCommitDiffs((m) => new Map(m).set(sha, { error: d.error ?? 'Couldn’t load this commit’s changes.' })); return; }
         setCommitDiffs((m) => new Map(m).set(sha, d.hunks.length > 0 ? d.hunks : 'empty'));
       })
       .catch((e: unknown) => {
@@ -282,7 +282,7 @@ export function GitReviewView({
             )}
           >
             {uncommitted.binary ? (
-              <div className="text-2xs text-fg-muted py-1">Binary or oversized file — no line diff.</div>
+              <div className="text-2xs text-fg-muted py-1">This file isn’t plain text or is too big, so line-by-line changes can’t be shown.</div>
             ) : (
               // The only scroll box for the diff (UnifiedDiff renders `fill`). No
               // `overscroll-contain`: it made a dead zone for the timeline's wheel scroll.

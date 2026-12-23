@@ -97,7 +97,7 @@ export default function LinkedAgentsSection() {
               <form className="space-y-2 px-1" onSubmit={(e) => { e.preventDefault(); void add(); }}>
                 <TextInput aria-label="Name" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
                 <TextInput aria-label="Command" placeholder="Command that starts it, e.g. my-agent acp" value={command} onChange={(e) => setCommand(e.target.value)} />
-                <p className="text-3xs text-fg-muted">For any agent that speaks the Agent Client Protocol. It is added switched off.</p>
+                <p className="text-3xs text-fg-muted">For any agent that supports the Agent Client Protocol (ACP). It is added switched off.</p>
                 <div className="flex justify-end gap-1">
                   <Button size="sm" variant="ghost" type="button" onClick={() => { setAdding(false); setWriteError(null); }}>Cancel</Button>
                   <Button size="sm" variant="primary" type="submit" disabled={busy || !name.trim() || !command.trim()}>Add</Button>

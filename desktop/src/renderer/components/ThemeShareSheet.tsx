@@ -77,7 +77,7 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
       if (result?.prUrl && result?.prNumber) {
         setPublishState({ kind: 'in-review', prNumber: result.prNumber, prUrl: result.prUrl });
       } else {
-        setPublishError('Publish completed but no PR info returned. Check GitHub.');
+        setPublishError('Your theme was sent, but GitHub didn’t return a link. Check GitHub.');
       }
     } catch (err: any) {
       setPublishError(plainMessage(err, 'Failed to publish'));
@@ -131,7 +131,7 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
 
         <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
         <p className="text-2xs text-fg-2 leading-relaxed">
-          This will create a pull request to the{' '}
+          This will send your theme as a request (a “pull request”) to the{' '}
           <span className="text-fg-2 font-medium">wecoded-themes</span>{' '}
           repository on GitHub. Your theme will be reviewed and, if approved, added to the marketplace for all users.
           {previewPath && ' A preview image will be included in the submission.'}
@@ -182,7 +182,7 @@ function renderPublishButton(args: {
 
   if (state.kind === 'in-review') {
     return (
-      <Tooltip text="Your submission is awaiting review. You'll see ✓ Published here once it's merged.">
+      <Tooltip text="Your submission is awaiting review. You'll see ✓ Published here once it's approved.">
         <a
           href={state.prUrl}
           target="_blank"
@@ -190,7 +190,7 @@ function renderPublishButton(args: {
           onClick={(e) => { e.preventDefault(); openExternal(state.prUrl); }}
           className="block w-full py-2.5 text-xs font-medium rounded-lg border border-edge text-fg-muted text-center cursor-pointer hover:text-fg hover:border-edge-bright transition-colors"
         >
-          Pull request open · #{state.prNumber} ↗
+          Waiting for review · #{state.prNumber} ↗
         </a>
       </Tooltip>
     );

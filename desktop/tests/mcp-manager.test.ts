@@ -276,7 +276,7 @@ describe('McpManager', () => {
     expect(lease.servers.map(s => s.id)).toEqual(['good']);
     expect(lease.unavailableServers).toEqual([
       { id: 'bad', label: 'Broken', error: '[redacted] [redacted] [redacted] [redacted] [redacted]' },
-      { id: 'setup', label: 'Setup', error: 'Setup needs setup — missing secret(s): API_KEY.' },
+      { id: 'setup', label: 'Setup', error: 'Setup needs setup — missing: API_KEY.' },
       { id: 'args', label: 'Arguments', error: '[redacted]' },
     ]);
     await lease.release();

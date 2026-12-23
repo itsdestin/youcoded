@@ -202,7 +202,7 @@ describe('the plugin on the Settings card', () => {
     await show();
     await press('Remove plugin', headerButtons());
     const confirm = screen.getByRole('dialog', { name: 'Remove the YouCoded plugin' });
-    expect(confirm).toHaveTextContent('It shows what sub-agents are doing and what web searches found.');
+    expect(confirm).toHaveTextContent('It shows what specialists are doing and what web searches found.');
     expect(confirm).toHaveTextContent('Chats work without it.');
     expect(removePlugin).not.toHaveBeenCalled();
     await press('Remove', confirm);
@@ -223,7 +223,7 @@ describe('the plugin on the Settings card', () => {
   it('the (i) says what the plugin does and whether it is there', async () => {
     await show();
     await press('About Antigravity');
-    expect(document.body).toHaveTextContent('It shows what sub-agents are doing and what web searches found.');
+    expect(document.body).toHaveTextContent('It shows what specialists are doing and what web searches found.');
     expect(document.body).toHaveTextContent('The YouCoded plugin is added.');
   });
 

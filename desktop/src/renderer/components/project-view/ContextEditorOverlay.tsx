@@ -245,7 +245,7 @@ export function ContextEditorOverlay({ project, file, onClose, startEditing = fa
       {getCapabilities().openInOs && (
         <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleReveal}>
           <FolderIcon size={13} />
-          Reveal
+          Show in folder
         </button>
       )}
       <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleCopyPath}>

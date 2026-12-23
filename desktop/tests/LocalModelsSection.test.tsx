@@ -412,10 +412,10 @@ describe('fields main computes', () => {
       // the flags as the cause — an unreadable file and a machine out of memory
       // arrive in exactly the same field.
       await openSettings({ ...SETTINGS, lastLoadError: "error: option '--tempp' not recognized in preset 'x'" });
-      expect(screen.getByLabelText('Extra engine flags')).toBeTruthy();
+      expect(screen.getByLabelText('Extra engine settings')).toBeTruthy();
       cleanup();
       await openSettings(SETTINGS);
-      expect(screen.queryByLabelText('Extra engine flags')).toBeNull();
+      expect(screen.queryByLabelText('Extra engine settings')).toBeNull();
     });
 
     it('R26: shows no load-error card when the model has not failed', async () => {
@@ -570,7 +570,7 @@ describe('fields main computes', () => {
       // The slow save first: a flag, which main validates by running the binary.
       // The flags box lives behind Advanced.
       await act(async () => { fireEvent.click(screen.getByText('Advanced')); });
-      const flags = screen.getByLabelText('Extra engine flags');
+      const flags = screen.getByLabelText('Extra engine settings');
       await act(async () => { fireEvent.change(flags, { target: { value: '--temp 0.6' } }); fireEvent.blur(flags); });
       // Then the fast one, which answers straight away.
       await act(async () => { fireEvent.click(screen.getByLabelText('Keep loaded')); });
@@ -588,7 +588,7 @@ describe('fields main computes', () => {
       const { saves } = deferredModels({ ...SETTINGS, extraFlags: '' });
       await openDialog();
       await act(async () => { fireEvent.click(screen.getByText('Advanced')); });
-      const flags = screen.getByLabelText('Extra engine flags');
+      const flags = screen.getByLabelText('Extra engine settings');
       await act(async () => { fireEvent.change(flags, { target: { value: '--tempp 0.6' } }); fireEvent.blur(flags); });
       const box = screen.getByLabelText('Context length for this model');
       await act(async () => { fireEvent.change(box, { target: { value: '999999' } }); fireEvent.blur(box); });
@@ -606,7 +606,7 @@ describe('fields main computes', () => {
       const { saves } = deferredModels({ ...SETTINGS, extraFlags: '' });
       await openDialog();
       await act(async () => { fireEvent.click(screen.getByText('Advanced')); });
-      const flags = screen.getByLabelText('Extra engine flags');
+      const flags = screen.getByLabelText('Extra engine settings');
       await act(async () => { fireEvent.change(flags, { target: { value: '--a' } }); fireEvent.blur(flags); });
       await act(async () => { fireEvent.click(screen.getByLabelText('Keep loaded')); });
       await act(async () => { saves[0].reject(new Error('Disk is full.')); await Promise.resolve(); });

@@ -65,7 +65,7 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
       // benign: the row already says Added
       await window.claude.models.detectEndpoints().then((next) => setHits(next as DetectedEndpoint[]), () => {});
     } catch (e) {
-      setAddError((prev) => ({ ...prev, [hit.baseUrl]: plainMessage(e, 'Could not add this endpoint.') }));
+      setAddError((prev) => ({ ...prev, [hit.baseUrl]: plainMessage(e, 'Could not add this app.') }));
     } finally {
       setAdding((prev) => ({ ...prev, [hit.baseUrl]: false }));
     }
@@ -110,7 +110,7 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
                     </div>
                     {!isAdded && (
                       <Button size="sm" onClick={() => void addEndpoint(hit)} disabled={adding[hit.baseUrl]} className="shrink-0">
-                        Add as endpoint
+                        Add
                       </Button>
                     )}
                   </div>

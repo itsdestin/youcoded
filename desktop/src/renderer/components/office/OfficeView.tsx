@@ -268,7 +268,7 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
 
   if (load.state === 'failed') return <div className="p-6 max-w-xl mx-auto"><ErrorState message="Office could not be started." onRetry={onRetry} /></div>;
   // Specific and certain, and no Retry: nothing the person can do here changes it.
-  if (load.state === 'unavailable') return <div className="p-6 max-w-xl mx-auto"><EmptyState message="Office isn't included in this build." /></div>;
+  if (load.state === 'unavailable') return <div className="p-6 max-w-xl mx-auto"><EmptyState message="This copy of YouCoded doesn't include Office." /></div>;
   // Home is drawn while Recent loads: New and "Browse files" need no list.
   const recent = load.state === 'ready' ? load.status.recent : null;
   const projectFiles = (project?.files ?? []).filter((f) => !recent?.some((r) => r.path === f.path));

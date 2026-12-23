@@ -167,7 +167,7 @@ export class McpRegistry {
       // One locked key must not reject every server; a later resolve retries it.
       return {
         ...entry, missingSecrets,
-        credentialError: error instanceof Error ? error.message : 'Could not read saved MCP credentials. Try again.',
+        credentialError: error instanceof Error ? error.message : 'Could not read the saved sign-in details for this connection. Try again.',
       };
     }
   }

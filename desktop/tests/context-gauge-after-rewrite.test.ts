@@ -122,7 +122,7 @@ describe('the compaction marker can finally say what it freed', () => {
       beforeContextTokens: 80_000, afterContextTokens: 12_000,
     });
     const marker = sess(state).timeline.find((e: any) => e.kind === 'system-marker') as any;
-    expect(marker.marker.label).toBe('Compacted · freed 68,000 tokens');
+    expect(marker.marker.label).toBe('Summarized · freed 68,000 tokens');
   });
 
   it('auto compaction keeps an active native turn and its running tool alive, with one marker on replay', () => {
@@ -185,7 +185,7 @@ describe('the compaction marker can finally say what it freed', () => {
     vi.unstubAllGlobals();
   });
 
-  it('a Stop during native /compact cancels the card instead of "Compaction may have failed"', async () => {
+  it('a Stop during native /compact cancels the card instead of "Summarizing may have failed"', async () => {
     const { runNativeSlashAction } = await import('../src/renderer/state/native-slash-actions');
     const dispatch = vi.fn();
     (globalThis as any).window = { claude: { native: { compact: async () => ({ ok: false, reason: 'interrupted' }) } } };
@@ -234,7 +234,7 @@ describe('the compaction marker can finally say what it freed', () => {
       type: 'COMPACTION_COMPLETE', sessionId: SESSION, markerId: 'm2', afterContextTokens: 20_000,
     });
     const marker = sess(state).timeline.find((e: any) => e.kind === 'system-marker') as any;
-    expect(marker.marker.label).toBe('Compacted · freed 30,000 tokens');
+    expect(marker.marker.label).toBe('Summarized · freed 30,000 tokens');
   });
 });
 

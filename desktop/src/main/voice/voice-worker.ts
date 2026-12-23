@@ -169,7 +169,7 @@ export function loadSherpa(
     return req(wrapper) as SherpaModule;
   } catch (err) {
     throw new Error(
-      `The speech engine loaded but its JavaScript half could not be read from ${wrapper}: ${err instanceof Error ? err.message : String(err)}`,
+      `The speech engine loaded but part of it could not be read from ${wrapper}: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
 }

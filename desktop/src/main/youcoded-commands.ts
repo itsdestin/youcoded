@@ -3,15 +3,15 @@
 import type { CommandEntry } from '../shared/types';
 
 export const YOUCODED_COMMANDS: CommandEntry[] = [
-  { name: '/compact', description: 'Compact conversation with native spinner card', source: 'youcoded', clickable: true, runsIn: 'both' },
-  { name: '/clear',   description: 'Clear conversation timeline with native marker', source: 'youcoded', clickable: true, runsIn: 'both', aliases: ['/reset', '/new'] },
-  { name: '/model',   description: 'Open native model picker',                        source: 'youcoded', clickable: true, runsIn: 'both' },
-  { name: '/fast',    description: 'Toggle fast mode',                                source: 'youcoded', clickable: true, runsIn: 'both' },
-  { name: '/effort',  description: 'Open effort-level picker',                        source: 'youcoded', clickable: true, runsIn: 'both' },
-  { name: '/copy',    description: 'Copy assistant response to clipboard',            source: 'youcoded', clickable: true, runsIn: 'both' },
-  { name: '/resume',  description: 'Open native Resume Browser',                      source: 'youcoded', clickable: true, runsIn: 'both' },
-  { name: '/config',  description: 'Open Preferences popup',                          source: 'youcoded', clickable: true, runsIn: 'both', aliases: ['/settings'] },
-  { name: '/cost',    description: 'Show native Usage card',                          source: 'youcoded', clickable: true, runsIn: 'both', aliases: ['/usage'] },
+  { name: '/compact', description: 'Summarize the chat to free up room', source: 'youcoded', clickable: true, runsIn: 'both' },
+  { name: '/clear',   description: 'Clear the chat and start fresh', source: 'youcoded', clickable: true, runsIn: 'both', aliases: ['/reset', '/new'] },
+  { name: '/model',   description: 'Choose a model',                        source: 'youcoded', clickable: true, runsIn: 'both' },
+  { name: '/fast',    description: 'Turn fast mode on or off',                                source: 'youcoded', clickable: true, runsIn: 'both' },
+  { name: '/effort',  description: 'Choose how hard it thinks',                        source: 'youcoded', clickable: true, runsIn: 'both' },
+  { name: '/copy',    description: 'Copy the last reply',            source: 'youcoded', clickable: true, runsIn: 'both' },
+  { name: '/resume',  description: 'Open a past chat',                      source: 'youcoded', clickable: true, runsIn: 'both' },
+  { name: '/config',  description: 'Open Preferences',                          source: 'youcoded', clickable: true, runsIn: 'both', aliases: ['/settings'] },
+  { name: '/cost',    description: 'Show your usage',                          source: 'youcoded', clickable: true, runsIn: 'both', aliases: ['/usage'] },
 ];
 
 // One searchable row per alias, inheriting from its command.

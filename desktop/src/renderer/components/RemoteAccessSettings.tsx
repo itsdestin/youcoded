@@ -20,14 +20,14 @@ const REMOTE_ACCESS_EXPLAINER: { intro: string; sections: ExplainerSection[] } =
     {
       heading: 'What is Tailscale?',
       paragraphs: [
-        "Tailscale is a free, secure tunnel that connects your devices like they're on the same WiFi, even when they're far apart. We use it because it's much safer than opening your computer to the open internet.",
+        "Tailscale is a free app that makes a private, secure link between your devices, like they're on the same WiFi, even when they're far apart. We use it because it's much safer than opening your computer to the open internet.",
         'You install it once on your main computer (that\'s what the "Set up remote access" button does), then sign in with Google or GitHub. After that, you can scan a QR code on your phone to connect.',
       ],
     },
     {
       heading: 'What the settings do',
       bullets: [
-        { term: 'Enabled', text: 'Turns the remote server on or off. When off, no other device can connect to this computer.' },
+        { term: 'Enabled', text: 'Turns remote access on or off. When off, no other device can connect to this computer.' },
         { term: 'Password', text: "A short word or phrase you'll type on your phone or tablet to prove it's really you. Required by default." },
         { term: 'Keep awake', text: "Stops your computer from going to sleep so it stays ready to respond. Set to a few hours during a session, or 'Off' to let it sleep normally." },
       ],
@@ -132,7 +132,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
             : 'Connected'
           : tailscale?.installed
             ? 'Tailscale not connected'
-            : 'Enabled · No Tailscale';
+            : 'On · Tailscale not installed';
 
   // Tailscale is named in the subtitle only when fully connected, to avoid "Tailscale not connected · Tailscale".
   const subtitle = isFullyConnected ? `${statusText} · Tailscale` : statusText;
@@ -225,7 +225,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                           variant="item"
                           title="Enabled"
                           onClick={hostOnly ? undefined : onToggleEnabled}
-                          control={<Toggle enabled={!!config?.enabled} onToggle={onToggleEnabled} disabled={hostOnly} label="Remote access server enabled" />}
+                          control={<Toggle enabled={!!config?.enabled} onToggle={onToggleEnabled} disabled={hostOnly} label="Remote access on" />}
                         />
                         {hostOnly && (
                           <p className="text-2xs text-fg-muted">Change these on the computer itself.</p>

@@ -339,7 +339,7 @@
         "user: one",
         "assistant: text(answer one) [stop=end_turn]",
         "user: compact please",
-        "marker: Compacted · freed 90 tokens"
+        "marker: Summarized · freed 90 tokens"
       ],
       "thinking": false,
       "attention": "ok",
@@ -352,7 +352,7 @@
         "user: one",
         "assistant: text(answer one) [stop=end_turn]",
         "user: compact please",
-        "marker: Compacted · freed 90 tokens"
+        "marker: Summarized · freed 90 tokens"
       ],
       "thinking": false,
       "attention": "ok",

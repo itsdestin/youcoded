@@ -200,7 +200,7 @@ describe('CommandDrawer — a built-in (YouCoded-runtime) chat', () => {
     // browse mode would show both; here the empty search lists everything
     const journal = screen.getByText('journal').closest('[role="button"]') as HTMLElement;
     expect(journal.getAttribute('aria-disabled')).toBe('true');
-    expect(journal.textContent).toContain('Not available in YouCoded-runtime sessions yet.');
+    expect(journal.textContent).toContain("Not available with YouCoded's own assistant yet.");
     fireEvent.click(journal);
     expect(onSelect).not.toHaveBeenCalled();
     const civic = screen.getByText('civic').closest('[role="button"]') as HTMLElement;

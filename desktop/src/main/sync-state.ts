@@ -687,12 +687,12 @@ export async function forceSync(): Promise<{
     }
     return {
       success: result.success && spacesOk,
-      output: result.backends.join(', ') || 'No backends configured',
+      output: result.backends.join(', ') || 'No backups are set up',
       // Shown to the user as the reason: plain words, no ids.
       error: result.errors > 0 || !spacesOk ? "Some backups didn't finish." : '',
     };
   } catch (e: any) {
-    return { success: false, output: '', error: e.message || 'SyncService push failed' };
+    return { success: false, output: '', error: e.message || 'The backup failed' };
   }
 }
 
@@ -726,7 +726,7 @@ export async function pushBackend(id: string): Promise<{
       error: result.errors > 0 || !spacesOk ? "Some files didn't upload." : '',
     };
   } catch (e: any) {
-    return { success: false, error: e.message || `Push to ${id} failed` };
+    return { success: false, error: e.message || `Backup to ${id} failed` };
   }
 }
 

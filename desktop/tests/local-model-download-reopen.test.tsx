@@ -172,7 +172,7 @@ describe('typed settings are not lost', () => {
     render(<EscCloseProvider><Host /></EscCloseProvider>);
     await waitFor(() => expect(screen.getByText('Advanced')).toBeTruthy());
     fireEvent.click(screen.getByText('Advanced'));
-    const box = screen.getByLabelText('Extra engine flags');
+    const box = screen.getByLabelText('Extra engine settings');
     fireEvent.change(box, { target: { value: '--tmep 1' } });
     await act(async () => { fireEvent.keyDown(box, { key: 'Escape' }); });
     expect(screen.getByText('closed')).toBeTruthy();

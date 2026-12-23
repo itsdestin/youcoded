@@ -51,7 +51,7 @@ function subtitleOf(r: WorkflowRunView): string {
   const helpers = r.steps.flatMap((s) => s.helpers);
   const done = helpers.filter((h) => h.state === 'done').length;
   const head = r.description ?? r.name ?? 'Workflow';
-  return helpers.length ? `${head} · ${done} of ${helpers.length} helpers finished` : head;
+  return helpers.length ? `${head} · ${done} of ${helpers.length} specialists finished` : head;
 }
 
 function WorkflowPopup({ runs, sessionId, onClose }: { runs: WorkflowRunView[]; sessionId?: string; onClose: () => void }) {

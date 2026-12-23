@@ -320,7 +320,7 @@ describe.each([
 
   it('opens the file explorer when the path is clicked', () => {
     renderHero();
-    fireEvent.click(getByHint(document.body, 'Open in File Explorer'));
+    fireEvent.click(getByHint(document.body, 'Show in folder'));
     expect((window as any).claude.shell.openPath).toHaveBeenCalledWith('/home/d/proj');
   });
 

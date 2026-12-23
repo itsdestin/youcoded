@@ -75,7 +75,7 @@ describe('restoring recorded compaction boundaries', () => {
   it('keeps a newly discovered boundary after an overlapping user-only predecessor', async () => {
     const events = [e(ev('user-message', { text: 'before' }, { uuid: 'user-only' })),
       e(ev('compact-summary', { summary: 'saved', contextUsedAfter: 100 }, { uuid: 'user-only-cut' }))];
-    expect(await reopen(events, { recordHas: [events[0]] })).toEqual(['user: before', 'marker: Conversation compacted']);
+    expect(await reopen(events, { recordHas: [events[0]] })).toEqual(['user: before', 'marker: Conversation summarized']);
   });
 
   it('restores a genuine CC compaction proven by its command echo, not a synthetic resume summary', async () => {
@@ -88,7 +88,7 @@ describe('restoring recorded compaction boundaries', () => {
       e(ev('user-message', { text: 'next' }, { uuid: 'cc-next' })),
     ];
     expect(await reopen(events, { recordHas: [events[0], events[1], events[2], events[5]] }))
-      .toEqual(['user: question', 'assistant: text(answer) [stop=end_turn]', 'marker: Conversation compacted', 'user: next']);
+      .toEqual(['user: question', 'assistant: text(answer) [stop=end_turn]', 'marker: Conversation summarized', 'user: next']);
     const withoutCommand = events.filter(event => event.uuid !== 'cc-command');
     expect((await reopen(withoutCommand, { recordHas: [] })).filter(row => row.startsWith('marker:'))).toEqual([]);
   });
@@ -103,7 +103,7 @@ describe('restoring recorded compaction boundaries', () => {
     ];
     const tl = await reopen(events, { recordHas: [events[4]] });
     expect(tl).toEqual(['user: old question', 'assistant: text(old reply) [stop=end_turn]',
-      'marker: Conversation compacted', 'user: new question']);
+      'marker: Conversation summarized', 'user: new question']);
   });
 
   it('restores a manual summary on a newly joined screen without a pending spinner', async () => {
@@ -112,7 +112,7 @@ describe('restoring recorded compaction boundaries', () => {
       e(ev('compact-summary', { summary: 'Manual summary', contextUsedAfter: 100 }, { uuid: 'manual-summary' })),
       e(ev('user-message', { text: 'after' }, { uuid: 'manual-next' })),
     ];
-    expect(await reopen(events)).toEqual(['user: before', 'marker: Conversation compacted', 'user: after']);
+    expect(await reopen(events)).toEqual(['user: before', 'marker: Conversation summarized', 'user: after']);
   });
 
   it.each(['page-first', 'live-first'])('deduplicates summary markers and accounting across overlap (%s)', (order) => {
@@ -126,7 +126,7 @@ describe('restoring recorded compaction boundaries', () => {
     const session = state.get(SID)!;
     expect(session.timeline.filter(entry => entry.kind === 'system-marker')).toEqual([
       { kind: 'system-marker', marker: { id: 'compact-done-overlap-summary', timestamp: summary.timestamp,
-        label: 'Conversation compacted', variant: 'compact', summary: 'Saved summary' } },
+        label: 'Conversation summarized', variant: 'compact', summary: 'Saved summary' } },
     ]);
     expect(session.totals.inputTokens).toBe(500);
     expect(session.totals.outputTokens).toBe(20);

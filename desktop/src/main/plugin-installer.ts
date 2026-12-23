@@ -278,10 +278,10 @@ const readCachedPluginVersion = readPluginVersion;
 /** Puts exactly `commit`'s copy of `sourceRef` in the cache, verified before any file is used. A commit
  *  already on disk needs no network. */
 export async function materializePinnedSource(cacheRepo: string, commit: string, sourceRef: string, sourceMarketplace = 'youcoded'): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (!/^[0-9a-f]{40}$/.test(commit)) return { ok: false, error: 'Invalid pinned commit' };
+  if (!/^[0-9a-f]{40}$/.test(commit)) return { ok: false, error: 'This plugin’s listing names a version that can’t be read, so it was not installed.' };
   const sourceDir = path.join(cacheRepo, sourceRef);
   if (!isContainedIn(sourceDir, cacheRepo) || path.resolve(sourceDir) === path.resolve(cacheRepo)) {
-    return { ok: false, error: 'Invalid source ref (path traversal blocked)' };
+    return { ok: false, error: 'This plugin points to files outside its own folder, so it was blocked.' };
   }
   const cacheExists = await fs.promises.access(cacheRepo).then(() => true, () => false);
   if (!cacheExists) {
@@ -322,7 +322,7 @@ export async function readPinMarker(dir: string): Promise<string | null> {
 async function installFromLocal(id: string, sourceRef: string, sourceMarketplace: string | undefined, expectedVersion: string | undefined, commit: string | undefined, targetDir: string): Promise<InstallResult> {
   // A built-in takes folder and repo from the pin, never from the fetched index.
   const pin = isBundledPlugin(id) ? getBundledPin(id) : undefined;
-  if (isBundledPlugin(id) && !pin) return { status: 'failed', error: 'This app build has no pinned version for this built-in plugin.' };
+  if (isBundledPlugin(id) && !pin) return { status: 'failed', error: 'This version of YouCoded has no approved version of this built-in plugin.' };
   if (pin) { sourceRef = pin.sourceRef; sourceMarketplace = 'youcoded'; }
   const cacheRepo = path.join(CACHE_DIR, getCacheRepoName(sourceMarketplace));
   const repoUrl = getMarketplaceRepo(sourceMarketplace);
@@ -341,7 +341,7 @@ async function installFromLocal(id: string, sourceRef: string, sourceMarketplace
   if (!fs.existsSync(cacheRepo)) {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
     const { ok, output } = await runGit('clone', '--depth', '1', '--branch', marketplaceBranch, repoUrl, cacheRepo);
-    if (!ok) return { status: 'failed', error: `Failed to clone marketplace repo: ${output.slice(0, 200)}` };
+    if (!ok) return { status: 'failed', error: `Couldn’t download the marketplace: ${output.slice(0, 200)}` };
     setCacheTimestamp(cacheRepo);
   } else if (!pin) {
     shouldRefresh = Date.now() - getCacheTimestamp(cacheRepo) > CACHE_REFRESH_MS;
@@ -375,13 +375,13 @@ async function copyLocalSource(targetDir: string, cacheRepo: string, sourceRef: 
   const sourceDir = path.join(cacheRepo, sourceRef);
   // sourceRef must not leave the cache, by path or by link.
   if (!isContainedIn(sourceDir, cacheRepo)) {
-    return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
+    return { status: 'failed', error: 'This plugin points to files outside its own folder, so it was blocked.' };
   }
   if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
-    return { status: 'failed', error: `Source not found in cache: ${sourceRef}` };
+    return { status: 'failed', error: `The plugin’s files were not found in the downloaded marketplace: ${sourceRef}` };
   }
   if (!(await isRealPathContainedIn(sourceDir, cacheRepo))) {
-    return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
+    return { status: 'failed', error: 'This plugin points to files outside its own folder, so it was blocked.' };
   }
 
   if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
@@ -508,7 +508,7 @@ async function upgradeFromLocal(id: string, sourceRef: string, sourceMarketplace
   if (!SAFE_ID_RE.test(id)) return { status: 'failed', error: 'Invalid plugin id' };
   // Built-ins only ever move to the commit this app was built with.
   const pin = isBundledPlugin(id) ? getBundledPin(id) : undefined;
-  if (isBundledPlugin(id) && !pin) return { status: 'failed', error: 'This app build has no pinned version for this built-in plugin.' };
+  if (isBundledPlugin(id) && !pin) return { status: 'failed', error: 'This version of YouCoded has no approved version of this built-in plugin.' };
   if (pin) { sourceRef = pin.sourceRef; sourceMarketplace = 'youcoded'; }
   const cacheRepo = path.join(CACHE_DIR, getCacheRepoName(sourceMarketplace));
   // Third-party: the scanned commit or no update.
@@ -527,9 +527,9 @@ async function upgradeFromLocal(id: string, sourceRef: string, sourceMarketplace
   }
   const sourceDir = path.join(cacheRepo, sourceRef);
   // sourceRef must not leave the cache, by path or by link.
-  if (!isContainedIn(sourceDir, cacheRepo)) return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
-  if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) return { status: 'failed', error: `Source not found in cache: ${sourceRef}` };
-  if (!(await isRealPathContainedIn(sourceDir, cacheRepo))) return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
+  if (!isContainedIn(sourceDir, cacheRepo)) return { status: 'failed', error: 'This plugin points to files outside its own folder, so it was blocked.' };
+  if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) return { status: 'failed', error: `The plugin’s files were not found in the downloaded marketplace: ${sourceRef}` };
+  if (!(await isRealPathContainedIn(sourceDir, cacheRepo))) return { status: 'failed', error: 'This plugin points to files outside its own folder, so it was blocked.' };
   fs.mkdirSync(pluginsRoot(), { recursive: true });
   const targetDir = path.join(pluginsRoot(), id);
   const staging = stagingDir(id);
@@ -608,7 +608,7 @@ function gitError(step: string, output: string): string {
 async function installFromUrl(id: string, url: string, commit?: string, targetOverride?: string): Promise<InstallResult> {
   // HTTPS only: other git transports are refused.
   if (!url.startsWith('https://')) {
-    return { status: 'failed', error: 'Only HTTPS git URLs are supported' };
+    return { status: 'failed', error: 'Plugins can only be downloaded from https:// web addresses.' };
   }
   // targetOverride is the upgrade's staging folder.
   const targetDir = targetOverride ?? path.join(pluginsRoot(), id);
@@ -627,10 +627,10 @@ async function installFromUrl(id: string, url: string, commit?: string, targetOv
 }
 
 async function installFromGitSubdir(id: string, repoUrl: string, subdir: string, commit?: string, targetOverride?: string): Promise<InstallResult> {
-  if (!subdir) return { status: 'failed', error: 'Missing sourceSubdir for git-subdir source' };
+  if (!subdir) return { status: 'failed', error: 'This plugin’s listing doesn’t say which folder to install.' };
   // HTTPS only.
   if (!repoUrl.startsWith('https://')) {
-    return { status: 'failed', error: 'Only HTTPS git URLs are supported' };
+    return { status: 'failed', error: 'Plugins can only be downloaded from https:// web addresses.' };
   }
 
   const tmpDir = path.join(os.tmpdir(), `plugin-staging-${id}-${Date.now()}`);
@@ -651,11 +651,11 @@ async function installFromGitSubdir(id: string, repoUrl: string, subdir: string,
 
     const sourceDir = path.join(tmpDir, subdir);
     // Never copy from outside the checkout, by path or by link.
-    if (!isContainedIn(sourceDir, tmpDir)) return { status: 'failed', error: 'Invalid plugin subdirectory' };
+    if (!isContainedIn(sourceDir, tmpDir)) return { status: 'failed', error: 'This plugin’s listing names a folder that isn’t allowed.' };
     if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
       return { status: 'failed', error: `Subdirectory not found after checkout: ${subdir}` };
     }
-    if (!(await isRealPathContainedIn(sourceDir, tmpDir))) return { status: 'failed', error: 'Invalid plugin subdirectory' };
+    if (!(await isRealPathContainedIn(sourceDir, tmpDir))) return { status: 'failed', error: 'This plugin’s listing names a folder that isn’t allowed.' };
 
     const targetDir = targetOverride ?? path.join(pluginsRoot(), id);
     if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
@@ -714,7 +714,7 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
         result = await installFromGitSubdir(id, sourceRef, entry.sourceSubdir || '', entry.sourceCommit, staging);
         break;
       default:
-        result = { status: 'failed', error: `Unknown source type: ${sourceType}` };
+        result = { status: 'failed', error: `This version of YouCoded can’t install this kind of plugin (${sourceType}).` };
     }
 
     // A half-written folder with a plugin.json would read as "installed" on every retry.

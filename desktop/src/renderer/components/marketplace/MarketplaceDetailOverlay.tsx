@@ -284,7 +284,7 @@ function SkillDetail({
           size="lg"
           onClick={() => entry.repoUrl && openUrl(entry.repoUrl)}
           disabled={!entry.repoUrl}
-          title={entry.repoUrl ? undefined : 'This listing does not say where its source lives.'}
+          title={entry.repoUrl ? undefined : 'This listing doesn’t say where its code is kept.'}
         >
           Open source
         </Button>
@@ -334,8 +334,8 @@ function SkillDetail({
       {/* Say why there is no Install button. */}
       {!installed && !installable && (
         <Callout tone="info">
-          This {kindWord} isn't installable from here yet. What this can do lists how it runs
-          (as a package or a remote service); add it from the source page.
+          This {kindWord} isn't installable from here yet. “What this can do” shows how it runs
+          (as a downloaded program or an online service); add it from its maker’s page.
         </Callout>
       )}
       {!installed && installable && !busy && installError && <InstallFailed name={entry.displayName} message={installError} onRetry={onInstall} />}
@@ -432,8 +432,8 @@ function ComponentsList({ components, member, onOpen }: {
     { label: "Specialists", kind: "agent" as const, items: components.agents },
   ]).filter((g) => g.items.length > 0);
   const plain: Array<[string, string]> = [];
-  if (components.hooks.length) plain.push(["Hooks", components.hooks.join(", ")]);
-  else if (components.hasHooksManifest) plain.push(["Hooks", "Set up by its hooks file"]);
+  if (components.hooks.length) plain.push(["Automatic actions", components.hooks.join(", ")]);
+  else if (components.hasHooksManifest) plain.push(["Hooks", "Listed in its automatic-actions file"]);
   if (components.mcpServers.length) plain.push(["Connections", components.mcpServers.join(", ")]);
   else if (components.hasMcpConfig) plain.push(["Connections", "Set up by its connections file"]);
 
@@ -487,7 +487,7 @@ function SourceRows({ entry }: { entry: SkillEntry }) {
         <SettingRow
           variant="item"
           title="Checked version"
-          description="The files we checked are pinned to this version."
+          description="You get exactly the version of the files we checked."
           value={catalog.sourceCommit}
         />
       )}

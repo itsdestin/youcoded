@@ -75,7 +75,7 @@ const TOOL_BLURBS: Record<string, string> = {
   TodoWrite: 'Keeps a checklist of what it is working on.',
   WebFetch: 'Opens a web page and reads it.',
   WebSearch: 'Searches the web.',
-  Task: 'Hands a piece of work to a helper that works on its own.',
+  Task: 'Hands a piece of work to a specialist that works on its own.',
   Skill: 'Loads a set of step-by-step instructions you have installed.',
   AskUserQuestion: 'Stops and asks you a question when it needs a decision.',
   ExitPlanMode: 'Shows you its plan to approve before it changes anything.',
@@ -329,7 +329,7 @@ function splitTools(tools: readonly string[]): { builtIn: string[]; addOns: Arra
 
 /** "1 skill · 2 rules files · 1 add-on" — what an enabled plugin brings, in the Overview's own count words (undefined = nothing). */
 function pluginContents(pl: { skills: string[]; rules: string[]; mcpServers: string[]; hooks: string[] }): string | undefined {
-  return [countWord(pl.skills.length, 'skill'), countWord(pl.rules.length, 'rules file'), countWord(pl.mcpServers.length, 'add-on'), countWord(pl.hooks.length, 'hook')]
+  return [countWord(pl.skills.length, 'skill'), countWord(pl.rules.length, 'rules file'), countWord(pl.mcpServers.length, 'connection'), countWord(pl.hooks.length, 'hook')]
     .filter(Boolean).join(' · ') || undefined;
 }
 
@@ -529,7 +529,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                     />
                   )}
                   {dropped.map((d) => (
-                    <SettingRow key={d} variant="item" icon={<Dot ok={false} />} title={`${d} add-on`} description="Not attached — its tools can’t be used in this chat" onClick={() => setTab('global')} />
+                    <SettingRow key={d} variant="item" icon={<Dot ok={false} />} title={`${d} connection`} description="Not attached — its tools can’t be used in this chat" onClick={() => setTab('global')} />
                   ))}
                 </div>
               </section>
@@ -685,7 +685,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                     </FoldRow>
                   )}
                   {addOns.map((a) => (
-                    <FoldRow key={a.name} title={`${a.name} add-on`} description={countWord(a.tools.length, 'tool') ?? undefined}>
+                    <FoldRow key={a.name} title={`${a.name} connection`} description={countWord(a.tools.length, 'tool') ?? undefined}>
                       <ul className="space-y-1">
                         {a.tools.map((t) => <li key={t} className="text-2xs text-fg-2 break-words">{t}</li>)}
                       </ul>
@@ -700,7 +700,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                     <SettingRow
                       key={`${sv.source}:${sv.plugin ?? ''}:${sv.name}`}
                       variant="item"
-                      title={`${sv.name} add-on`}
+                      title={`${sv.name} connection`}
                       description={!sv.enabled ? 'Off' : sv.source === 'plugin' ? `From the “${sv.plugin}” plugin` : undefined}
                     />
                   ))}

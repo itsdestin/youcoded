@@ -761,7 +761,7 @@ export function ProjectView(props: ProjectViewProps) {
               indexFailed ? (
                 <ErrorState variant="inline" message="Couldn't load your projects." onRetry={() => setIndexTry((n) => n + 1)} />
               ) : (
-                <div className="text-sm text-fg-muted">Select a project to view its artifacts.</div>
+                <div className="text-sm text-fg-muted">Select a project to see its files.</div>
               )
             )}
 

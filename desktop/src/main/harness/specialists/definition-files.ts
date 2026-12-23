@@ -351,7 +351,7 @@ export function loadClaudeCodeDefinition(
     if (hadMultiEdit) warnings.push('MultiEdit was removed — Edit covers it');
     if (unavailable.length > 0) {
       warnings.push(
-        `${unavailable.length} ${toolWord(unavailable.length)} this file asked for ${agree(unavailable.length, 'isn’t', 'aren’t')} available to helpers here and ${agree(unavailable.length, 'was', 'were')} removed: ${unavailable.join(', ')}`,
+        `${unavailable.length} ${toolWord(unavailable.length)} this file asked for ${agree(unavailable.length, 'isn’t', 'aren’t')} available to specialists here and ${agree(unavailable.length, 'was', 'were')} removed: ${unavailable.join(', ')}`,
       );
     }
 
@@ -377,11 +377,11 @@ export function loadClaudeCodeDefinition(
   // --- ignored/warned-about fields ---
   // Warn on permissionMode, so `bypassPermissions` does not look respected.
   if (data.permissionMode !== undefined) {
-    warnings.push('permissionMode is ignored — helpers ask through the assistant, and approving the hire is the grant');
+    warnings.push('permissionMode is ignored — specialists ask through the assistant, and approving the hire is the permission');
   }
   // color/memory are cosmetic: ignored silently.
   if (data.hooks !== undefined || data.skills !== undefined) {
-    warnings.push('hooks/skills in this file don’t run for helpers');
+    warnings.push('hooks/skills in this file don’t run for specialists');
   }
 
   // --- description cap ---
@@ -413,7 +413,7 @@ export const STARTER_FILE_NAME = 'example.md';
 
 export const STARTER_FILE_CONTENTS = `---
 name: Example Specialist
-description: A short, one-line summary of what this helper is for. The assistant reads this to decide when to hire it — keep it under 300 characters.
+description: A short, one-line summary of what this specialist is for. The assistant reads this to decide when to hire it — keep it under 300 characters.
 tools: [Read, Glob, Grep]
 model: parent
 reportBudgetTokens: 2000
@@ -424,10 +424,10 @@ author: you
 This is an example specialist file. Edit it to make your own, or delete it — it's just a starting point.
 
 What each field above does:
-- name: the display name shown when this helper is hired.
+- name: the display name shown when this specialist is hired.
 - description: the one-line summary the assistant reads to decide when to hire this helper.
 - tools: what this helper is allowed to use. Options are Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch, TodoWrite. Leave this out entirely and the helper gets read-only access (Read, Glob, Grep) — no editing files, no running commands.
-- model: which model tier runs this helper. "parent" uses the same model as your main assistant, "budget" uses your configured cheaper model, "frontier" uses your configured stronger model.
+- model: which model tier runs this specialist. "parent" uses the same model as your main assistant, "budget" uses your configured cheaper model, "frontier" uses your configured stronger model.
 - reportBudgetTokens: roughly how long this helper's final report is allowed to be.
 - id, version, author: optional bookkeeping fields, safe to leave as-is or remove.
 

@@ -92,7 +92,7 @@ function makeTable(lengths: Uint8Array, alphaSize: number): HuffTable {
 interface Block { data: Buffer; crc: number }
 function decodeBlock(bits: Bits, level: number): Block {
   const blockCrc = bits.bits(32);
-  if (bits.bit()) throw new Error('This voice file uses a bzip2 option (randomised blocks) the app does not read.');
+  if (bits.bit()) throw new Error('This voice file is packed in a way the app cannot read.');
   const origPtr = bits.bits(24);
   // 16-bit map of used 16-value groups, then a map per group.
   const inUse16 = bits.bits(16);
@@ -232,10 +232,10 @@ export async function* bunzip2File(file: string): AsyncGenerator<Buffer> {
       if (streams > 0 && bits.atEnd()) return;
       if (bits.bits(8) !== 0x42 || bits.bits(8) !== 0x5a || bits.bits(8) !== 0x68) {
         if (streams > 0) return; // trailing bytes are ignored, as bzip2 does
-        throw new Error('This is not a bzip2 file.');
+        throw new Error('This voice file is not in the expected format.');
       }
       const level = bits.bits(8) - 0x30;
-      if (level < 1 || level > 9) throw new Error('This is not a bzip2 file.');
+      if (level < 1 || level > 9) throw new Error('This voice file is not in the expected format.');
       let combined = 0;
       for (;;) {
         await bits.ensure(MAX_BLOCK_BYTES);

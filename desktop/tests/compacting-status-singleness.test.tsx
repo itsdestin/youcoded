@@ -73,7 +73,7 @@ describe('one status per compaction', () => {
     mocks.state.compactionPending = { startedAt: Date.now(), beforeContextTokens: null };
     mocks.state.timeline = [{ kind: 'compacting', id: 'c1', startedAt: Date.now() }];
     renderChat();
-    expect(screen.getByText(/Compacting conversation/)).toBeTruthy();
+    expect(screen.getByText(/Summarizing the conversation/)).toBeTruthy();
     expect(screen.queryByTestId('thinking-indicator')).toBeNull();
   });
 
@@ -90,6 +90,6 @@ describe('one status per compaction', () => {
   it('still shows the thinking indicator on an ordinary turn', () => {
     // Guards against "fixing" this by suppressing the indicator everywhere.
     expect(renderChat().container.querySelector('[data-testid="thinking-indicator"]')).toBeTruthy();
-    expect(screen.queryByText(/Compacting conversation/)).toBeNull();
+    expect(screen.queryByText(/Summarizing the conversation/)).toBeNull();
   });
 });

@@ -265,12 +265,12 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
       const after = action.afterContextTokens;
       let label: string;
       if (action.aborted) {
-        label = 'Compaction may have failed';
+        label = 'Summarizing may have failed';
       } else if (before != null && after != null && before > after) {
         const freed = before - after;
-        label = `${action.ccTrigger === 'auto' ? 'Compacted automatically' : 'Compacted'} · freed ${freed.toLocaleString()} tokens`;
+        label = `${action.ccTrigger === 'auto' ? 'Summarized automatically' : 'Summarized'} · freed ${freed.toLocaleString()} tokens`;
       } else {
-        label = action.ccTrigger === 'auto' ? 'Compacted automatically' : 'Conversation compacted';
+        label = action.ccTrigger === 'auto' ? 'Summarized automatically' : 'Conversation summarized';
       }
       const marker: SystemMarker = {
         id: action.markerId, timestamp: action.timestamp ?? Date.now(), label,

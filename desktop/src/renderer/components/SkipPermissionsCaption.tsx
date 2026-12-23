@@ -6,7 +6,7 @@
 export function SkipPermissionsCaption() {
   return (
     <p className="text-3xs text-fg-muted m-0">
-      Your assistant will execute tools without asking for approval.
+      Your assistant will run commands, change files and use its other tools without asking you first.
     </p>
   );
 }

@@ -92,7 +92,7 @@ export async function unpackTarBz2(archive: string, destDir: string): Promise<{ 
       longName = null;
       pending = pending.subarray(BLOCK);
       if (type === '5') { await fsp.mkdir(safeJoin(destDir, name), { recursive: true }); continue; }
-      if (type !== '0' && type !== '\0') throw new Error(`${label} contains "${name}", which is a kind of entry this app does not unpack (tar type "${type}"). The download was not installed.`);
+      if (type !== '0' && type !== '\0') throw new Error(`${label} contains "${name}", which is a kind of entry this app does not unpack. The download was not installed.`);
       total += size;
       if (total > MAX_UNPACKED_BYTES) throw new Error(`${label} would unpack to more than this app allows. The download was not installed.`);
       const target = safeJoin(destDir, name);

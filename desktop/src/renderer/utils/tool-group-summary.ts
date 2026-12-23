@@ -82,8 +82,8 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     active: (n) => (n === 1 ? 'asking another agent' : `asking other agents ${n} times`),
   },
   Agent: {
-    done: (n) => (n === 1 ? 'ran a sub-agent' : `ran ${n} sub-agents`),
-    active: (n) => (n === 1 ? 'running a sub-agent' : `running ${n} sub-agents`),
+    done: (n) => (n === 1 ? 'ran a specialist' : `ran ${n} sub-agents`),
+    active: (n) => (n === 1 ? 'running a specialist' : `running ${n} sub-agents`),
   },
   // Managing helpers and background work: a status check or note must not read as a hire.
   'specialist-check': {
@@ -108,8 +108,8 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     active: (n) => (n === 1 ? 'stopping a specialist' : `stopping ${n} specialists`),
   },
   'helper-message': {
-    done: (n) => (n === 1 ? 'sent a note to a sub-agent' : `sent ${n} notes to sub-agents`),
-    active: (n) => (n === 1 ? 'sending a note to a sub-agent' : `sending ${n} notes to sub-agents`),
+    done: (n) => (n === 1 ? 'sent a note to a specialist' : `sent ${n} notes to specialists`),
+    active: (n) => (n === 1 ? 'sending a note to a specialist' : `sending ${n} notes to specialists`),
   },
   'session-message': {
     done: (n) => (n === 1 ? 'messaged another session' : `sent ${n} messages to other sessions`),
@@ -128,8 +128,8 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     active: (n) => (n === 1 ? 'stopping a background task' : `stopping ${n} background tasks`),
   },
   Monitor: {
-    done: (n) => (n === 1 ? 'ran a watcher' : `ran ${n} watchers`),
-    active: (n) => (n === 1 ? 'running a watcher' : `running ${n} watchers`),
+    done: (n) => (n === 1 ? 'watched for something' : `ran ${n} watchers`),
+    active: (n) => (n === 1 ? 'watching for something' : `running ${n} watchers`),
   },
   ScheduleWakeup: {
     done: () => 'set a time to check back',

@@ -190,7 +190,7 @@ export function parseWorkflowScript(script: string | undefined): WorkflowPlan {
     const label = fieldValue(opts, 'label');
     const phase = fieldValue(opts, 'phase');
     const helper: PlannedHelper = {
-      label: label?.value || (task && !task.templated ? task.value.replace(/\s+/g, ' ').trim().slice(0, 40) : 'helper'),
+      label: label?.value || (task && !task.templated ? task.value.replace(/\s+/g, ' ').trim().slice(0, 40) : 'specialist'),
       ...(task && !task.templated ? { task: task.value.replace(/\s+/g, ' ').trim().slice(0, 160) } : {}),
       ...(label?.templated ? { templated: true } : {}),
     };

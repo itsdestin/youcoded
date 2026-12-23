@@ -229,7 +229,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         {/* Specialists 1c: a routed child ask that could NOT nest under its
             Task card still says who is asking, so it never reads as the
             parent's own request. */}
-        {tool.specialist && tool.status === 'awaiting-approval' ? `${tool.specialist.title} wants to: ` : isAgyHelperAsk(tool) ? 'A helper wants to: ' : ''}
+        {tool.specialist && tool.status === 'awaiting-approval' ? `${tool.specialist.title} wants to: ` : isAgyHelperAsk(tool) ? 'A specialist wants to: ' : ''}
         {display.label}
       </span>
       {display.detail && (
@@ -412,9 +412,9 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             alwaysAllowNote={tool.toolName === 'Task' && !tool.input?.task_id && hireDefinition
               // Reviewed wording.
               ? (hireDefinition.grantScope === 'user'
-                  ? "Always allow covers this helper in every project. If its file changes, you'll be asked again."
+                  ? "Always allow covers this specialist in every project. If its file changes, you'll be asked again."
                   : hireDefinition.grantScope === 'project'
-                    ? `Always allow covers this helper in ${grantFolderName(tool.input?.work_dir, sessionCwd)} only, because it is defined inside the project. If its file changes, you'll be asked again.`
+                    ? `Always allow covers this specialist in ${grantFolderName(tool.input?.work_dir, sessionCwd)} only, because it is defined inside the project. If its file changes, you'll be asked again.`
                     : undefined)
               : undefined}
             // A non-tool ask has no tool record or phone pending-answer to update: its `answer` is the whole round trip.

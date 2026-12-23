@@ -109,7 +109,7 @@ export function friendlyToolDisplay(
   if (tool.preparing) {
     return {
       label: tool.toolName,
-      detail: `preparing… ${(tool.preparingChars ?? 0).toLocaleString()} chars`,
+      detail: `preparing… ${(tool.preparingChars ?? 0).toLocaleString()} characters`,
     };
   }
   const { toolName, input } = tool;
@@ -319,7 +319,7 @@ export function friendlyToolDisplay(
       const bg = tool.ccBackground
         ? (tool.ccBackground.status === 'running' && input.run_in_background ? ' ⟳' : '')
         : (input.run_in_background ? ' ⟳' : '');
-      const label = desc ? `Agent: ${desc}` : 'Running Sub-Agent';
+      const label = desc ? `Agent: ${desc}` : 'Running a specialist';
       const subagentType = asString(input.subagent_type);
       const detail = subagentType ? `· ${subagentType}` : '';
       return { label: label + bg, detail };

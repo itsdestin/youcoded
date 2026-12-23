@@ -348,7 +348,7 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
     fireEvent.change(textarea, { target: { value: 'keep this message' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     await waitFor(() => expect(textarea.value).toBe('keep this message'));
-    expect(onToast).toHaveBeenCalledWith('Conversation is compacting. Wait for it to finish, then send your message.');
+    expect(onToast).toHaveBeenCalledWith('The conversation is being summarized. Wait for it to finish, then send your message.');
   });
 
   it('a message Antigravity refused for want of a sign-in is back in the box with its picture and file, and the notice says why', async () => {

@@ -185,7 +185,7 @@ describe('Enter submits setup’s two text fields', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use a local model' }));
     fireEvent.click(screen.getByRole('button', { name: 'Use an app on this computer' }));
     await act(async () => {});
-    const box = screen.getByLabelText('Enter the address for your local endpoint');
+    const box = screen.getByLabelText('Enter the app’s address');
     fireEvent.change(box, { target: { value: 'http://localhost:11434' } });
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(connectLocalApp).toHaveBeenCalledWith('http://localhost:11434', 'http://localhost:11434');

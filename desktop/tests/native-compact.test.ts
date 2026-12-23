@@ -533,7 +533,7 @@ describe('native /compact focus propagation', () => {
     expect(fake.emit).not.toHaveBeenCalled();
   });
 
-  // 'failed' draws the permanent "Compaction may have failed" line, wrong when nothing was tried.
+  // 'failed' draws the permanent "Summarizing may have failed" line, wrong when nothing was tried.
   it.each(['interrupted', 'summary-failed', 'nothing-to-compact', 'turn-in-flight'])('ends only the operation it started on %s', async reason => {
     const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, aboutToSend: (NativeSessionHost.prototype as any).aboutToSend, emit: vi.fn(), live: new Map([['s', { inFlight: false, queue: [], session: { compactNow: async () => ({ ok: false, reason }) } }]]), deliveries: { hasWaiting: () => false, kickIdle: vi.fn() } };
     await NativeSessionHost.prototype.compact.call(fake as any, 's');

@@ -110,7 +110,7 @@ export class PartyClient {
         // WHY three: the library waits longer between each try, so this is a few seconds of "still
         // cannot get in", not a single hiccup. Stopping here is what ends the endless "Joining…".
         if (!this.closedByUs && !everOpened && ++passFailures >= 3) end(ROOM_PASS_FAILED_MESSAGE);
-        throw new Error(res?.message || 'Could not get a pass for this room.');
+        throw new Error(res?.message || 'Couldn’t join this game.');
       }
       passFailures = 0;
       roomName = typeof res.value.username === 'string' ? res.value.username : null;

@@ -6,44 +6,42 @@ import { Button, Callout, CARD_LEVEL_1, Dialog, FoldRow, SectionLabel, Toggle, S
 
 const PERFORMANCE_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
   intro:
-    "Your laptop has more than one graphics processor (GPU). YouCoded uses " +
+    "Your laptop has more than one graphics chip (GPU). YouCoded uses " +
     "the more powerful one by default for smoother chat, terminal scrolling, " +
     "and theme effects. If your laptop runs hot or your battery drains " +
     "faster than you'd like, you can switch to power-saving mode here — but " +
-    "most performance issues actually trace back to GPU choice, so try this " +
+    "most slowness comes down to which graphics chip is used, so try this " +
     "before reaching for other settings.",
   sections: [
     {
-      heading: 'Why YouCoded uses the discrete GPU',
+      heading: 'Why YouCoded uses the faster graphics chip',
       paragraphs: [
-        "Integrated GPUs share system memory and thermal budget with your CPU. " +
-        "When the integrated GPU works hard, your CPU slows down too — they're " +
-        "physically the same chip and they share the cooling system. So a slow " +
-        "GPU often shows up as both slow rendering AND a slow CPU.",
-        "YouCoded also runs more concurrent visual work than most apps: each " +
+        "The power-saving graphics chip is part of your main processor: they share memory and cooling. " +
+        "When it works hard, everything else slows down too. So weak graphics " +
+        "often shows up as both a choppy screen AND a slow computer.",
+        "YouCoded also draws more at once than most apps: each " +
         "chat session has its own terminal, themes can include animated " +
         "wallpapers and blur effects, and the chat history scrolls smoothly. " +
-        "On a laptop with a discrete GPU, that work belongs on the discrete " +
-        "card — it has its own memory and cooling and won't compete with " +
+        "If your laptop has a separate, faster graphics chip, that work belongs " +
+        "there — it has its own memory and cooling and won't compete with " +
         "everything else your device is doing.",
       ],
     },
     {
       heading: 'Other places to look for power savings',
       bullets: [
-        { term: 'Themes', text: "Pick a theme without glassmorphism / blur, or enable Reduced effects in Appearance — biggest GPU savings after this toggle." },
+        { term: 'Themes', text: "Pick a theme without see-through or blurred panels, or turn on Reduce visual effects in Appearance — the biggest savings after this switch." },
         { term: 'Close unused sessions', text: 'Each session uses memory and a terminal, even when idle.' },
         { term: 'Windows', text: 'Settings → System → Display → Graphics → add YouCoded.exe → set "High performance" or "Power saving" per app. The OS setting overrides this toggle.' },
         { term: 'macOS', text: 'Apple Silicon switches automatically. On Intel Macs, System Settings → Battery → "Automatic graphics switching" controls this globally.' },
-        { term: 'Linux (NVIDIA Optimus)', text: "Use prime-run or set __NV_PRIME_RENDER_OFFLOAD=1 when launching YouCoded. Chromium's switch alone doesn't reach the NVIDIA driver." },
+        { term: 'Linux (NVIDIA Optimus)', text: "Use prime-run or set __NV_PRIME_RENDER_OFFLOAD=1 when launching YouCoded. The switch on this screen alone doesn't reach NVIDIA's graphics software." },
       ],
     },
     {
       heading: 'Why a restart is needed',
       paragraphs: [
-        "Graphics binding is set when YouCoded launches. Toggling at runtime " +
-        "would require throwing away the current GPU context and reinitializing " +
-        "every window, which Electron doesn't support. Restart is the clean path.",
+        "YouCoded picks its graphics chip when it starts. It can't switch while " +
+        "it is running, so the change takes effect after a restart.",
       ],
     },
   ],
@@ -105,7 +103,7 @@ export default function PerformancePopup({
               />
               {notice('power', 'mt-2')}
               <p className="text-3xs text-fg-muted leading-relaxed">
-                Use the integrated GPU instead of the discrete one. Saves battery, but UI animations may stutter.
+                Use the power-saving graphics chip instead of the faster one. Saves battery, but animations may stutter.
                 {gpuList.length > 0 && <><br />Detected: {gpuList.join(', ')}</>}
               </p>
               </div>

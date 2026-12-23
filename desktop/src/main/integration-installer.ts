@@ -95,7 +95,7 @@ export class IntegrationInstaller {
     // Refuse to install a planned ("Coming soon") entry even if the UI is
     // out of sync — avoids a corrupted manifest that claims it's installed.
     if (entry.status !== "available") {
-      return this.recordFailure(slug, `Integration is not available: status=${entry.status}`);
+      return this.recordFailure(slug, `This integration is not available yet (${entry.status}).`);
     }
 
     // Display names: this message can reach the screen.
@@ -198,7 +198,7 @@ export class IntegrationInstaller {
 
     const cmd = entry.setup.postInstallCommand;
     if (!cmd) {
-      return { ...current, error: `${slug} has no connect flow` };
+      return { ...current, error: `${slug} has no sign-in step` };
     }
 
     // Clears the old error; whether the setup command succeeds is not visible here.

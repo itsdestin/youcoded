@@ -54,6 +54,6 @@ describe('runGuardedDiscard', () => {
     const setError = vi.fn();
     // window.claude?.git?.discard?.(…) evaluates to undefined when the API is absent.
     await runGuardedDiscard(() => undefined, { current: 0 }, setError);
-    expect(setError).toHaveBeenCalledWith('git discard failed');
+    expect(setError).toHaveBeenCalledWith('The changes couldn’t be reverted.');
   });
 });

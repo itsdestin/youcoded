@@ -313,7 +313,7 @@ export function ProjectHero({
 
         {/* Path and owner/name are both click targets. */}
         <div className="flex items-center gap-2 mt-1.5 min-w-0">
-          <Tooltip text={canOpenInOs ? 'Open in File Explorer' : project.path}>
+          <Tooltip text={canOpenInOs ? 'Show in folder' : project.path}>
             <button
               type="button"
               onClick={canOpenInOs ? () => openFile(project.path, 'open the folder') : undefined}

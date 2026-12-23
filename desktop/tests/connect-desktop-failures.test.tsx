@@ -39,11 +39,11 @@ describe('Connect to Desktop when connecting fails', () => {
     connectToHost.mockRejectedValue(signInError('invalid-credentials', { kind: 'refused', reason: 'invalid-credentials' }));
     open();
     await tapSaved();
-    await screen.findByText('Invalid password');
+    await screen.findByText('Wrong password.');
     expect(screen.queryByText(/invalid-credentials/)).toBeNull();
     expect(screen.queryByText('Try again')).toBeNull();
     expect((screen.getByLabelText('Device name') as HTMLInputElement).value).toBe('Home PC');
-    expect((screen.getByLabelText('Host / IP') as HTMLInputElement).value).toBe('100.64.0.71');
+    expect((screen.getByLabelText('Computer’s address') as HTMLInputElement).value).toBe('100.64.0.71');
     expect(document.activeElement).toBe(screen.getByLabelText('Remote access password'));
   });
 
@@ -58,7 +58,7 @@ describe('Connect to Desktop when connecting fails', () => {
   it('will not save a computer without a password', async () => {
     open([]);
     fireEvent.click(await screen.findByText('Enter manually'));
-    fireEvent.change(screen.getByLabelText('Host / IP'), { target: { value: '100.64.0.9' } });
+    fireEvent.change(screen.getByLabelText('Computer’s address'), { target: { value: '100.64.0.9' } });
     const save = screen.getByText('Save & Connect').closest('button') as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText('Remote access password'), { target: { value: 'pw' } });
@@ -70,7 +70,7 @@ describe('Connect to Desktop typed addresses', () => {
   const enter = async (text: string) => {
     open([]);
     fireEvent.click(await screen.findByText('Enter manually'));
-    const host = screen.getByLabelText('Host / IP') as HTMLInputElement;
+    const host = screen.getByLabelText('Computer’s address') as HTMLInputElement;
     fireEvent.change(host, { target: { value: text } });
     fireEvent.change(screen.getByLabelText('Remote access password'), { target: { value: 'pw' } });
     return host;

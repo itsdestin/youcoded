@@ -95,7 +95,7 @@ describe('Claude Code summary correlation', () => {
     h.live.noteTranscript(S, annotated);
     expect(h.records.isCompacting(S)).toBe(false);
     t += COMPACT_IDLE_LIMIT_MS * 2; timers.splice(0).forEach(fn => fn());
-    expect(h.lives().filter(e => e.kind === 'compact-end')).toEqual([]); // no "Compaction may have failed" afterwards
+    expect(h.lives().filter(e => e.kind === 'compact-end')).toEqual([]); // no "Summarizing may have failed" afterwards
   });
 
   it('does not publish a second CC start that could replace a running operation', () => {
