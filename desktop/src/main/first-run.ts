@@ -49,7 +49,7 @@ export interface FirstRunNativeDeps {
     upsert(input: { type: any; label: string; baseUrl?: string; enabled: boolean }): Promise<string>;
     setKey(id: string, key: string): Promise<void>;
     remove(id: string): Promise<void>;
-    testConnection(id: string, candidateKey?: string): Promise<{ ok: boolean; message: string; verdict?: 'verified' | 'rejected' | 'unchecked' }>;
+    testConnection(id: string, candidateKey?: string): Promise<{ ok: boolean; message: string; verdict?: 'verified' | 'rejected' | 'unchecked'; models?: number | null }>;
   };
   engine: { installed(): boolean; install(): Promise<unknown> };
   models: {
@@ -671,6 +671,13 @@ export class FirstRunManager extends EventEmitter {
         if (created) await deps.providers.remove(id).catch(() => { /* best effort */ });
         this.noteSetupFailure('localnoanswer');
         return { ok: false, message: `Couldn't connect to ${label}: ${check.message}` };
+      }
+      // An app with nothing downloaded still answers; finishing there leaves setup with nothing to talk to.
+      if (check.models === 0 || check.models === null) {
+        if (created) await deps.providers.remove(id).catch(() => { /* best effort */ });
+        this.noteSetupFailure('localnomodels');
+        const app = label === 'Local endpoint' ? null : label;
+        return { ok: false, message: `${app ?? 'The app at that address'} is running but has no models. Download one in ${app ?? 'it'}, then connect again.` };
       }
       log('INFO', 'first-run', 'Connected to a local model app', { label });
       this.finishNativeSetup({ authMode: 'local', setupProvider: id });

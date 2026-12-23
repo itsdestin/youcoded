@@ -26,6 +26,7 @@ import {
   isRecommendedOpenRouterModel,
 } from '../../../shared/recommended-models';
 import { matchesQuery } from '../../../shared/text-match';
+import { isLocalEndpoint } from '../../../shared/provider-types';
 // WHY: search can match 300+ rows, so the list draws through the shared reveal window.
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useScrollFade } from '../../hooks/useScrollFade';
@@ -543,10 +544,13 @@ export default function ModelPicker({
 
   const anyPickable = useMemo(() => entries.some((e) => !e.unavailable), [entries]);
   /** A provider is ready but returned no models (offline setup). */
-  const keySavedNoModels = useMemo(
-    () => includeNative && providers.some((p) => p.ready && p.type !== 'local-engine' && !catalog.some((c) => c.providerId === p.id)),
+  const emptyProviders = useMemo(
+    () => (includeNative ? providers.filter((p) => p.ready && p.type !== 'local-engine' && !catalog.some((c) => c.providerId === p.id)) : []),
     [providers, catalog, includeNative],
   );
+  const keySavedNoModels = emptyProviders.length > 0;
+  /** Set when every one of them is a model app on this computer: being online has nothing to do with it. */
+  const emptyLocalApp = emptyProviders.every((p) => p.type === 'openai-compatible' && isLocalEndpoint(p.baseUrl)) ? emptyProviders[0] : undefined;
 
   /** Ready or not, so the filter chips can reach a greyed source. */
   const listedProviders = useMemo(
@@ -841,7 +845,11 @@ export default function ModelPicker({
                   {/* A ready provider with no models (offline setup): the key is saved, the list needs the internet. */}
                   {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && keySavedNoModels && (
                     <div className="px-4 py-4 text-center space-y-2.5">
-                      <p className="text-xs text-fg-muted leading-relaxed">Your provider is saved, but its list of models could not be loaded. Models load when you are back online.</p>
+                      <p className="text-xs text-fg-muted leading-relaxed">
+                        {emptyLocalApp
+                          ? `No models from ${emptyLocalApp.label}. Check that it is running and has a model downloaded.`
+                          : 'Your provider is saved, but its list of models could not be loaded. Models load when you are back online.'}
+                      </p>
                       <Button variant="secondary" size="sm" onClick={() => setReload((n) => n + 1)}>Try again</Button>
                     </div>
                   )}
