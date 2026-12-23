@@ -344,4 +344,33 @@ describe('delete this version', () => {
       for (const n of ['A', 'B', 'C']) expect((await row(n))!.versions.map((v) => v.version), n).toEqual([(await row('B'))!.mainVersion]);
     }, 600_000);
   }
+
+  // both take over while cut off, each sees its own line as the chat, and a delete is pressed as soon as the other one shows up
+  it('two devices that briefly disagree about which is the chat never delete the one that wins', async () => {
+    const roots = await world(['A', 'B', 'C'], { B: { projectIsHere: async () => true }, C: { projectIsHere: async () => true } });
+    fs.writeFileSync(fileIn(W.devs.A.home), Buffer.concat(MAIN)); await W.devs.A.svc.chatFeedPoke();
+    await W.until(async () => (await Promise.all(['B', 'C'].map(async (n) => (await row(n))?.lines))).every((l) => l === 8), 'B and C hold it', 90_000);
+    for (const n of ['A', 'B', 'C']) W.devs[n].carrier.setOnline(false);
+    for (const n of ['B', 'C']) {
+      await W.devs[n].svc.takeOver(CHAT, { reason: 'host-offline' });
+      const dir = W.devs[n].claudeDir;
+      const mine = (): string | undefined => fs.readdirSync(dir, { recursive: true }).map(String).find((f) => f.endsWith('.jsonl') && fs.readFileSync(path.join(dir, f), 'utf8').includes('main four'));
+      await W.until(() => !!mine(), `${n} has a file`, 60_000, 500);
+      fs.appendFileSync(path.join(dir, mine()!), Buffer.concat(turn(`only-${n}`, `words from ${n}`)));
+      await W.devs[n].svc.chatFeedPoke();
+    }
+    for (const n of ['B', 'C', 'A']) W.devs[n].carrier.setOnline(true);
+    let pressed = 0;
+    await W.until(async () => {
+      for (const n of ['B', 'C']) {
+        const r = await row(n); const other = r?.versions.find((v) => v.version !== r.mainVersion && v.lines > 8);
+        if (!pressed && other && (await W.devs[n].svc.deleteVersion(CHAT, other.version)).ok) pressed++;
+      }
+      return pressed > 0;
+    }, 'a second version was offered and deleted', 120_000, 100);
+    await W.elapse(240_000);
+    const views = await Promise.all(['A', 'B', 'C'].map(async (n) => { const r = (await row(n))!; return { main: r.mainVersion, text: r.mainVersion ? await versionText(n, r.mainVersion) : '' }; }));
+    expect(new Set(views.map((v) => v.main)).size, 'all agree which is the chat').toBe(1);
+    for (const v of views) { expect(v.text).toContain('main four'); expect(v.text).toMatch(/words from [BC]/); }
+  }, 600_000);
 });
