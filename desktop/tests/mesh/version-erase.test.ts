@@ -347,7 +347,7 @@ describe('delete this version', () => {
 
   // both take over while cut off, each sees its own line as the chat, and a delete is pressed as soon as the other one shows up
   it('two devices that briefly disagree about which is the chat never delete the one that wins', async () => {
-    const roots = await world(['A', 'B', 'C'], { B: { projectIsHere: async () => true }, C: { projectIsHere: async () => true } });
+    await world(['A', 'B', 'C'], { B: { projectIsHere: async () => true }, C: { projectIsHere: async () => true } });
     fs.writeFileSync(fileIn(W.devs.A.home), Buffer.concat(MAIN)); await W.devs.A.svc.chatFeedPoke();
     await W.until(async () => (await Promise.all(['B', 'C'].map(async (n) => (await row(n))?.lines))).every((l) => l === 8), 'B and C hold it', 90_000);
     for (const n of ['A', 'B', 'C']) W.devs[n].carrier.setOnline(false);
