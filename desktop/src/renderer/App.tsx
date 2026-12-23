@@ -150,7 +150,7 @@ import { markScreensReady, useScreensReady } from './state/screens-ready';
 import { announce } from './utils/announce';
 import FloatingNotices from './components/FloatingNotices';
 import { showRoutineToast, showNeedsYou, closeNeedsYou } from './state/floating-notices';
-import { plainMessage } from './utils/ipc-error';
+import { plainMessage, withReason } from './utils/ipc-error';
 import type { ScreenNoticeData } from './components/ScreenNotice';
 import { BugReportPopup } from './components/development/BugReportPopup';
 import { AgyStartError } from './components/AgyStartError';
@@ -945,7 +945,7 @@ function AppInner() {
     // WHY: session:created may precede the attempt's admitted reply. Its
     // unlocated first page must not consume the receiver's one locator read.
     // A phone fills only what it watches (useRemoteWatch fills the one on screen when it is chosen); every other conversation is not sent to it.
-    if (!pendingRef.current?.active && !isRemoteMode()) for (const s of sessions) if (!String(s.id).startsWith('pending-handoff:') && unansweredRef.current.get(s.id)?.shown !== false) void loadFirstPage(s.id);
+    if (!pendingRef.current?.active && !isRemoteMode()) for (const s of sessions) if (!String(s.id).startsWith('pending-handoff:') && unansweredRef.current.get(s.id)?.shown !== false) void loadFirstPage(s.id, s.resumeSessionId ? { resumed: true } : undefined);
   }, [sessions, sessionListLoaded, loadFirstPage, firstPages]);
 
   // A window that reloaded while a past chat was reopening: the message that was waiting goes back ahead of that chat's unsent draft, and when
@@ -1405,7 +1405,7 @@ function AppInner() {
     // shared/session-create-args.ts adjusts what a native or Claude chat needs. The screen changes on the tap, not on the answer.
     setStartingSession(true);
     setStartFailed(null);
-    const startArgs: typeof startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset];
+    const startArgs: typeof startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset, initialInput];
     startArgsRef.current = startArgs;
     let info: any;
     try {
@@ -1608,7 +1608,8 @@ function AppInner() {
         raiseResumeNotice(text, { tone: 'error', stay: true, ...(action ? { retry: action.onClick, retryLabel: action.label } : {}) });
         return true;
       } }, claudeSessionId);
-      else raiseResumeNotice("Couldn't resume this conversation.", { tone: 'error', stay: true, retry: () => again() });
+      // The reason when there is one (not synced yet, folder not here ...): without it "Try again" may be pressed forever.
+      else raiseResumeNotice(withReason('resume this conversation', err), { tone: 'error', stay: true, retry: () => again() });
       return null;
     }).then((info) => {
       // The ONE end of every reopening, whatever was reopened and from where. Not opened: the past chat has its words back.
@@ -1643,7 +1644,7 @@ function AppInner() {
         window.claude?.detach?.openDetached?.({ sessionId: nativeSession.id });
       }
       // Hydrate the chat view from disk — the most recent page only.
-      void loadFirstPage(nativeSession.id);
+      void loadFirstPage(nativeSession.id, { resumed: true });
       return true;
     }
 
@@ -1668,7 +1669,7 @@ function AppInner() {
       if (launchInNewWindow && !agySession.reused) {
         window.claude?.detach?.openDetached?.({ sessionId: agySession.id });
       }
-      void loadFirstPage(agySession.id);
+      void loadFirstPage(agySession.id, { resumed: true });
       return true;
     }
 
@@ -2041,7 +2042,7 @@ function AppInner() {
   const openOpenTasksPopup = useCallback(() => setOpenTasksPopupOpen(true), []);
   const openTasksCounts = useMemo(() => sessionId ? { running: openTasks.counts.running, pending: openTasks.counts.pending } : undefined, [sessionId, openTasks.counts.running, openTasks.counts.pending]);
   // Stable references on purpose — see the hook for what an inline arrow costs.
-  const chatViewProps = useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions });
+  const chatViewProps = useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, firstPages });
   // Chat view only: after the user's own switch the message box takes focus (hook explains).
   const noteUserSwitch = useFocusComposerAfterSwitch(sessionId, currentViewMode, () => inputBarRef.current?.focusAfterSwitch());
   const handleSelectSession = useCallback((id: string) => {
