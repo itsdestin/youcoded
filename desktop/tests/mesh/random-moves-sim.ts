@@ -478,6 +478,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (muted) dev[muted].carrier.passFilter = null;
       const ok = !(r instanceof Error) && (r as { ok?: boolean }).ok === true;
       if (ok) await moved(by, owner);
+      // (where the start failed, the tab is the red box with Try again / Send back, which this stand-in does not draw)
+      if (!(r instanceof Error) && (r as { reason?: string }).reason === 'cannot-start' && !app[to].open) app[to].wants = false;
       // (a holder that is switched off cannot be asked: its chat may be moved, and its waiting message is kept there as "not sent": move-follow.test.ts)
       if (ok && holder && holder !== to && online(holder) && waited && app[holder].waiting) breaksNow('moved-with-a-message-waiting', `${to} took the chat while a message was still waiting on ${holder}`);
       // a hand-over made by a device that knew of the last "Continue here" replaces it
@@ -586,7 +588,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
           if (!r || r instanceof Error || dead.size) return;
           // (a device whose program will not end gives nothing away: "Continue here" elsewhere is refused until it does)
           const stuck = r.failure?.reason === 'error' && live().some((x) => app[x].fault === 'old-stuck');
-          if (!r.ok) { if (!stuck && !WAITS.includes(r.failure?.reason ?? '')) breaksNow('way-fails', `"Continue here" on ${d}: ${JSON.stringify(r)}`); if (was) app[d].open = true; return; }
+          if (!r.ok) { if (!stuck && !WAITS.includes(r.failure?.reason ?? '')) breaksNow('way-fails', `"Continue here" on ${d}: ${JSON.stringify(r)}`); if (was) { app[d].open = true; told = null; /* it had it open before the press: nothing was promised about that */ } return; }
           await W.elapse(3_000, 1_000);
           if (online(d) && (!app[d].open || held(d))) breaksNow('way-fails', `"Continue here" on ${d} said it worked, but it takes no message`);
         }
