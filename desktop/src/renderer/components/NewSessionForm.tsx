@@ -11,7 +11,7 @@ import { useFirstTimeGate, type FirstTimeGateOptions } from './FirstTimeWarning'
 import { isSmallModel } from './first-time-warnings';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
 import { claudeUnavailableReason } from '../../shared/claude-account-types';
-import { RECOMMENDED_OPENROUTER_MODELS, chatgptPlanFamily } from '../../shared/recommended-models';
+import { startingModel } from '../../shared/automation-model';
 import {
   NativeExtras, defaultRuntime, loadLastBinding, persistLastBinding, useNativeBinding, usePreset,
   type Binding, type PresetId, type Runtime,
@@ -24,6 +24,8 @@ import { useDownloadingModels } from './model/useDownloadingModels';
 import { useAgySetUp } from '../hooks/useAgySetUp';
 import { useEscStackDepth } from '../hooks/use-esc-close';
 import { useOnWindowFocus } from '../hooks/useOnWindowFocus';
+
+export { startingModel };
 
 /** The saved defaults a form opens on. */
 export interface NewSessionStart {
@@ -41,18 +43,6 @@ export interface NewSessionPick {
   skipPermissions: boolean;
   /** Claude alias, Antigravity's model id (undefined = its default), or a terminal's program (undefined = none). */
   model: string | undefined;
-}
-
-/** A model to open on when the person has named none. Never just the catalog's first row, which can be a costly one:
- *  the last one used, then one with no per-use charge (ChatGPT plan, this computer), then the curated picks. */
-export function startingModel(providers: ProviderRow[], catalog: CatalogRow[], last: Binding | null): CatalogRow | undefined {
-  const type = new Map(providers.filter((p) => p.ready).map((p) => [p.id, p.type]));
-  const usable = catalog.filter((m) => type.has(m.providerId));
-  return usable.find((m) => m.providerId === last?.providerId && m.id === last?.modelId)
-    ?? usable.find((m) => type.get(m.providerId) === 'chatgpt' && chatgptPlanFamily(m.id))
-    ?? usable.find((m) => type.get(m.providerId) === 'local-engine')
-    ?? RECOMMENDED_OPENROUTER_MODELS.map((id) => usable.find((m) => m.id === id && type.get(m.providerId) === 'openrouter')).find(Boolean)
-    ?? usable[0];
 }
 
 /** With nothing chosen the form opens on Claude Code. Where that cannot answer (signed out, not installed, or no

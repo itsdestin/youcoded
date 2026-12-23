@@ -19,8 +19,10 @@ import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
 import { ChipRow } from '../marketplace/FactChips';
 import { PageGlyph } from '../pages/page-icons';
 import { usePages } from '../pages/use-pages';
-import { DEFAULT_AUTOMATION_MODEL } from '../../../shared/propose-automation';
+import { DEFAULT_AUTOMATION_MODEL, type ProposalContext } from '../../../shared/propose-automation';
 import { LimitInput, TimeInput } from './CheckedInput';
+import { useClaudeInstall } from '../../hooks/useClaudeInstall';
+import { CLAUDE_CODE_OUTDATED } from '../../../shared/automation-types';
 import { announceFailed } from '../../utils/announce';
 import { automationsBridge, publishAutomations } from './use-automations';
 import { OUTCOME, dollarWords, scheduleWords, tokenWords } from './automation-words';
@@ -35,12 +37,12 @@ const SERVICE_EVENTS = ['An email arrives in Gmail', 'A file appears in a folder
 /** The most runs in one day: a few usual numbers, or type your own (the Step guard's control). */
 const RUN_CAPS = [{ value: '', label: 'No limit' }, ...[5, 10, 20, 50, 100].map((n) => ({ value: String(n), label: `${n} runs` }))];
 
-export function blankAutomation(): AutomationSummary {
+export function blankAutomation(start: ProposalContext['model'] = DEFAULT_AUTOMATION_MODEL): AutomationSummary {
   return {
     id: `job-new-${Date.now()}`, name: '', instruction: '',
     links: [], start: { kind: 'schedule', every: 'day', at: '9:00' },
     // WHY runsOn from the start: the name alone runs nothing; a new automation must be able to run as created.
-    model: DEFAULT_AUTOMATION_MODEL.name, runsOn: DEFAULT_AUTOMATION_MODEL.runsOn, subscription: DEFAULT_AUTOMATION_MODEL.subscription, tools: [],
+    model: start.name, runsOn: start.runsOn, subscription: start.subscription, tools: [],
     whenAsk: 'wait', waitHours: null, noAnswer: 'skip', late: 'run', overlap: 'skip-new',
     unlisted: { sites: 'never', commands: 'never' },
     devices: [{ id: 'here', name: 'This computer', here: true, runs: true }],
@@ -428,7 +430,7 @@ function Runs({ runs, onOpen }: { runs: AutomationRun[] | null; onOpen: (r: Auto
   return (
     // One box per run (A-runs: "each day should probably be its own clearly divided subcard").
     <div className="flex flex-col gap-2">
-      {runs.map((r) => (
+      {runs.map((r, i) => (
         <div key={r.id} className={`${CARD_LEVEL_1} p-3 flex flex-col gap-1.5`} data-automation-run={r.id}>
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium text-fg">{r.when}</span>
@@ -441,11 +443,22 @@ function Runs({ runs, onOpen }: { runs: AutomationRun[] | null; onOpen: (r: Auto
             <div className="min-w-0 flex-1 text-xs text-fg-2">{r.summary}</div>
             {r.tokens > 0 && <Button variant="secondary" size="sm" className="shrink-0" onClick={() => onOpen(r)}>Open conversation</Button>}
           </div>
+          {/* The newest run only (they are listed newest first): an older one's trouble may be long fixed. */}
+          {i === 0 && r.summary === CLAUDE_CODE_OUTDATED && <UpdateClaudeCode />}
           {r.skipped?.map((s) => <Callout key={s} tone="warning" compact>{s}</Callout>)}
         </div>
       ))}
     </div>
   );
+}
+
+/** The fix for a run an older Claude Code could not do: the installer the Claude card uses brings it up to date. */
+function UpdateClaudeCode() {
+  const [finished, setFinished] = useState(false);
+  const { installing, error, install } = useClaudeInstall(() => setFinished(true));
+  if (error) return <ErrorState variant="inline" message={error.message} details={error.details} onRetry={() => void install()} />;
+  if (finished) return <div className="text-xs text-fg-muted">Update finished. Run this automation again to check it.</div>;
+  return <Button size="sm" className="self-end" disabled={installing} onClick={() => void install()}>{installing ? 'Updating…' : 'Update Claude Code'}</Button>;
 }
 
 /** What starts the job, as its icon: a clock, a bolt for an event, the page's own glyph for a button. */

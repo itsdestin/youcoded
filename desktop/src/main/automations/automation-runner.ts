@@ -103,6 +103,9 @@ export class RunStopped extends Error {
   constructor(message: string) { super(message); this.name = 'RunStopped'; }
 }
 
+/** A failure whose message is already a whole sentence for the run list (the screen may offer a fix for it). */
+export class PlainRunFailure extends Error {}
+
 export interface RunnerOpts {
   store: AutomationStore;
   /** The engine for an automation, chosen by its model. */
@@ -214,7 +217,7 @@ export class AutomationRunner {
       (r) => this.finish(liveRun, liveRun.skipped.length > 0 ? 'skipped' : r.news ? 'news' : 'done', r.startedOver ? `Started over after YouCoded was closed. ${r.summary}` : r.summary),
       (err) => (err instanceof RunStopped
         ? this.finish(liveRun, 'stopped', err.message)
-        : this.finish(liveRun, 'failed', `Stopped with an error: ${err instanceof Error ? err.message : String(err)}`)),
+        : this.finish(liveRun, 'failed', err instanceof PlainRunFailure ? err.message : `Stopped with an error: ${err instanceof Error ? err.message : String(err)}`)),
     );
     this.opts.onChanged();
   }

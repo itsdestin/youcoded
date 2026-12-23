@@ -54,7 +54,7 @@ export interface SharingDeps {
   sharer: () => ScanContext;
   dialogs: { showOpen(sender: unknown, o: { multiple: boolean; types?: string[] }): Promise<string[] | null>; showSave(sender: unknown, o: { suggestedName: string; types?: string[] }): Promise<string | null> };
   saveAutomationDraft?: (draft: AutomationSummary) => Promise<void>;
-  automationModel: () => ProposalContext['model'];
+  automationModel: () => ProposalContext['model'] | Promise<ProposalContext['model']>;
   /** The marketplace's pages catalog (task 22). Absent until it exists: listings are then "not in the marketplace". */
   lookupListing?: (id: string) => Promise<ListingRow | null>;
   /** How many people added a public listing (task 22's catalog). Absent until it exists: the answer then carries null, never a made-up number. */
