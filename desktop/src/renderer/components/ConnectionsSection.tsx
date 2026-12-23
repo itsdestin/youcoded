@@ -353,7 +353,7 @@ function ConnectionForm({ initial, startProgram, programsAllowed, onCancel, onSa
       setKey(found.key ?? '');
     }
     setError(null);
-    setFilled(`Filled in from what you pasted. Check it, then press Add.${found.more ? ` It listed ${found.more + 1}; this is the first, so add the others one at a time.` : ''}`);
+    setFilled(`Filled in for you. Check it, then press Add.${found.more ? ` It listed ${found.more + 1}; this is the first, so add the others one at a time.` : ''}`);
   };
   const onPaste = (e: React.ClipboardEvent) => {
     const text = e.clipboardData.getData('text/plain');

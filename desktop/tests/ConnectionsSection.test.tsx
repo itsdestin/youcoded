@@ -54,9 +54,9 @@ describe('ConnectionsSection', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add connection' }));
     const paste = (text: string) => fireEvent.paste(screen.getByLabelText('Name (optional)'), { clipboardData: { getData: () => text } });
     expect(paste('Docker Hub')).toBe(true); // not taken over: the browser pastes it as words
-    expect(screen.queryByText(/Filled in from what you pasted/)).toBeNull();
+    expect(screen.queryByText(/Filled in for you/)).toBeNull();
     expect(paste('{"mcpServers":{"files":{"command":"npx","args":["-y","@ex/files"]}}}')).toBe(false);
-    expect(screen.getByText(/Filled in from what you pasted/)).toBeTruthy();
+    expect(screen.getByText(/Filled in for you/)).toBeTruthy();
   });
 
   it('offers Try again when the list cannot load', async () => {
