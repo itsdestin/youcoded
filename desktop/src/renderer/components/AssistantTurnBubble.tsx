@@ -12,6 +12,8 @@ import ToolCard, { StackedSkillsCard } from './ToolCard';
 import { DeliverablesCard, FilesGlyph, isMadeDocument, isSentFilesTool, isSentLinksTool, SENT_FILES_TOOL } from './DeliverablesCard';
 import { isSendUserLinkToolName } from '../../shared/send-user-link';
 import { isNotifyUserToolName } from '../../shared/notify-user';
+import { isProposeAutomationTool } from '../../shared/propose-automation';
+import { AutomationDraftButton } from './automations/AutomationDraftButton';
 import { MediaResults, drawsAsMediaResult } from './media/MediaResults';
 import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, StoppedIcon, EndedIcon } from './Icons';
 import BrailleSpinner from './BrailleSpinner';
@@ -501,6 +503,11 @@ const ReplyBlock = React.memo(function ReplyBlock({ bubble, sentFiles, media, to
         slim={toolMode === 'slim'}
       />
     )}
+    {/* Outside the tool group, which folds away. A previewed past chat acts on nothing. */}
+    {!sessionId.startsWith('preview:') && bubble.toolGroupIds.flatMap((g) => toolGroups.get(g)?.toolIds ?? []).map((id) => {
+      const t = toolCalls.get(id);
+      return t && t.status === 'complete' && isProposeAutomationTool(t.toolName) ? <AutomationDraftButton key={id} tool={t} /> : null;
+    })}
     {media.length > 0 && <MediaResults tools={media} sessionId={sessionId} />}
     {sentFiles.length > 0 && (
       <DeliverablesCard tools={sentFiles} sessionId={sessionId} />
