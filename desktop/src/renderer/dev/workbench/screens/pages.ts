@@ -157,7 +157,7 @@ const R4: readonly ScreenEntry[] = [
   r4('marketplace/detail/r4-plugin-a', 'marketplace'), r4('marketplace/detail/r4-plugin-a-phone', 'marketplace', true),
   r4('pages/library/r4-plugin-b', 'pages'), r4('pages/library/r4-plugin-b-phone', 'pages', true),
   r4('pages/library/r4-plugin-add', 'pages'), r4('pages/library/r4-plugin-add-phone', 'pages', true),
-  r4('pages/library/settings/r4-notes-line', 'pages', false, { pagesSettings: 'page-money' }),
+  { ...r4('pages/library/settings/r4-notes-line', 'pages', false, { pagesSettings: 'page-money' }), sameAs: { name: 'pages/library/settings#notes', why: 'allowed notes are the start state of Page settings' } },
   r4('pages/library/settings/r4-notes-line-phone', 'pages', true, { pagesSettings: 'page-money' }),
 ];
 
