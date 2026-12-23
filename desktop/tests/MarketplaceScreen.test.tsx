@@ -29,6 +29,7 @@ vi.mock('../src/renderer/components/marketplace/InstallFavoriteCorner', async (i
 });
 
 import MarketplaceScreen from '../src/renderer/components/marketplace/MarketplaceScreen';
+import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import { MarketplaceProvider } from '../src/renderer/state/marketplace-context';
 import { MarketplaceStatsProvider } from '../src/renderer/state/marketplace-stats-context';
 import { AccountProvider } from '../src/renderer/state/account-context';
@@ -232,5 +233,46 @@ describe('MarketplaceScreen', () => {
 
     expect(renders.corner).toBe(first);
     expect(cards(container)).toBe(8);
+  });
+});
+
+describe('Escape on the marketplace', () => {
+  beforeEach(() => { declareViewport(false); setupWindowClaude(); vi.spyOn(console, 'warn').mockImplementation(() => {}); installFiringIntersectionObserver(); });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  const mount = async (onExit: () => void, initialTypeChip?: 'theme') => {
+    await act(async () => {
+      render(
+        <EscCloseProvider><AccountProvider pollIntervalMs={10}><SkillProvider><MarketplaceProvider><MarketplaceStatsProvider>
+          <ArtifactProvider value={{ state: initialArtifactState, dispatch: () => {} }}>
+            <MarketplaceScreen onExit={onExit} settingsOpen={false} onToggleSettings={() => {}} initialTypeChip={initialTypeChip} />
+          </ArtifactProvider>
+        </MarketplaceStatsProvider></MarketplaceProvider></SkillProvider></AccountProvider></EscCloseProvider>,
+      );
+    });
+  };
+  const search = () => document.querySelector('input[aria-label="Search the marketplace"]') as HTMLInputElement;
+  const escape = () => act(() => { fireEvent.keyDown(window, { key: 'Escape' }); });
+
+  it('clears a typed search first, and leaves on the next press', async () => {
+    const onExit = vi.fn();
+    await mount(onExit);
+    fireEvent.change(search(), { target: { value: 'skill' } });
+    await escape();
+    expect(search().value).toBe('');
+    expect(onExit).not.toHaveBeenCalled();
+    await escape();
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves at once from the kind the screen was opened on, and returns to it after a search', async () => {
+    const onExit = vi.fn();
+    await mount(onExit, 'theme');
+    fireEvent.change(search(), { target: { value: 'x' } });
+    await escape();
+    expect(search().value).toBe('');
+    expect(onExit).not.toHaveBeenCalled();
+    await escape();
+    expect(onExit).toHaveBeenCalledTimes(1);
   });
 });

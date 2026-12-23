@@ -156,6 +156,7 @@ export default function MarketplaceScreen({
   // The post-install command is shown to copy, and "Open new setup session" puts it in a new chat's message box unsent:
   // typing it into a starting terminal raced the CLI's boot and left blank sessions.
   const [setupHint, setSetupHint] = useState<{ slug: string; displayName: string; command: string } | null>(null);
+  const [hintDismissed, setHintDismissed] = useState(false);
 
   // Opens once, then tells the parent to clear its state.
   useEffect(() => {
@@ -213,6 +214,11 @@ export default function MarketplaceScreen({
     initialInput: command,
   });
 
+  const showSetupHint = (item: IntegrationCardItem, command: string) => {
+    setHintDismissed(false);
+    setSetupHint({ slug: item.slug, displayName: item.displayName, command });
+  };
+
   const installIntegration = async (item: IntegrationCardItem) => {
     if (item.status !== "available") return;
     let result: any;
@@ -220,9 +226,7 @@ export default function MarketplaceScreen({
     catch (e) { announceFailed(`install ${item.displayName}`, e); return; }
     // A refused install is recorded by main and shows on the detail page after the re-read.
     if ((await refreshIntegrations()) === null) announceFailed('refresh the integrations list');
-    if (result?.postInstallCommand) {
-      setSetupHint({ slug: item.slug, displayName: item.displayName, command: result.postInstallCommand });
-    }
+    if (result?.postInstallCommand) showSetupHint(item, result.postInstallCommand);
   };
 
   const connectIntegration = async (item: IntegrationCardItem) => {
@@ -232,7 +236,11 @@ export default function MarketplaceScreen({
     // Main does not record a refused connect, so it is said here.
     if (result?.error) announceFailed(`connect ${item.displayName}`, result.error);
     if ((await refreshIntegrations()) === null) announceFailed('refresh the integrations list');
-    if (result?.postInstallCommand) openSetupChat(item.displayName, result.postInstallCommand);
+    if (result?.postInstallCommand) {
+      // The new-chat box can be closed without using it, so the page keeps the command too.
+      showSetupHint(item, result.postInstallCommand);
+      openSetupChat(item.displayName, result.postInstallCommand);
+    }
   };
 
   const uninstallIntegration = async (item: IntegrationCardItem) => {
@@ -245,6 +253,10 @@ export default function MarketplaceScreen({
 
   // ESC and Android back exit. An open detail overlay registers later, so it closes first.
   useEscClose(true, onExit);
+  // A search or picked filter is one layer above the screen: the first press clears it. The kind the screen
+  // was opened on is where clearing returns, so it is never a press of its own.
+  const restFilter = { ...emptyFilter(), type: filter.type === initialTypeChip ? initialTypeChip ?? null : null };
+  useEscClose(isActive(filter) && JSON.stringify(filter) !== JSON.stringify(restFilter), () => setFilter(restFilter));
 
   const mode: "discovery" | "search" = isActive(filter) ? "search" : "discovery";
   // Installed entries may be bare plugin ids or namespaced skills ("plugin:skill" with
@@ -715,10 +727,16 @@ export default function MarketplaceScreen({
         // Same platform check as the card, so button, tooltip and pill agree.
         const blocked = !!(currentPlatform && integrationDetail.platforms && integrationDetail.platforms.length > 0 && !integrationDetail.platforms.includes(currentPlatform as any));
         const blockedName = blocked && integrationDetail.platforms ? platformDisplayName(integrationDetail.platforms[0]) : null;
+        // Read from the entry, not only from the last Install or Connect: the command must survive closing the page.
+        const { slug, displayName, state, setup, status } = integrationDetail;
+        const pending = !blocked && status === 'available' && state.installed && !state.connected ? setup.postInstallCommand : undefined;
+        const hint = hintDismissed ? null
+          : setupHint?.slug === slug ? setupHint
+          : pending ? { slug, displayName, command: pending } : null;
         return (
           <IntegrationDetailOverlay
             item={integrationDetail}
-            onClose={() => { setSetupHint(null); setIntegrationDetail(null); }}
+            onClose={() => { setSetupHint(null); setHintDismissed(false); setIntegrationDetail(null); }}
             onInstall={async () => {
               await installIntegration(integrationDetail);
               // Stay open: the setup-hint banner shows here.
@@ -733,10 +751,10 @@ export default function MarketplaceScreen({
             iconUrl={integrationDetail.iconUrl ? `${INTEGRATION_ICON_BASE}/${integrationDetail.iconUrl}` : undefined}
             platformBlocked={blocked}
             platformBlockedName={blockedName}
-            setupHint={setupHint?.slug === integrationDetail.slug ? setupHint : null}
-            onDismissSetupHint={() => setSetupHint(null)}
+            setupHint={hint}
+            onDismissSetupHint={() => setHintDismissed(true)}
             onOpenSetupSession={() => {
-              if (setupHint) openSetupChat(integrationDetail.displayName, setupHint.command);
+              if (hint) openSetupChat(displayName, hint.command);
             }}
           />
         );
