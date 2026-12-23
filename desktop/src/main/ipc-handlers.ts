@@ -1324,6 +1324,7 @@ export function registerIpcHandlers(
 
   const naming = createSessionNamingOps({
     runtime, storeIdOf,
+    isShell: (id) => sessionManager.getSession(id)?.provider === 'shell',
     onRenamed: (desktopId, name) => {
       sendForSession(desktopId, IPC.SESSION_RENAMED, [desktopId, name]);
       broadcastRename(desktopId, name);
