@@ -10,7 +10,7 @@ import { Broken, describeStep, EXPECTED, kindOf, run, sequence, shorten, tagDevi
 // and the name leaves EXPECTED and this list together.
 type Move = Extract<Step, { k: 'move' }>;
 const move = (by: number, to: number, fault: Move['fault'] = null): Step => ({ k: 'move', by, to, fault, settle: true });
-const step = (k: 'say' | 'begin' | 'close' | 'stopped' | 'queue' | 'offline' | 'online' | 'continue' | 'remove' | 'bare', d = -1, settle = true): Step => ({ k, d, settle });
+const step = (k: 'say' | 'begin' | 'close' | 'stopped' | 'queue' | 'offline' | 'online' | 'continue' | 'remove' | 'bare' | 'probe', d = -1, settle = true): Step => ({ k, d, settle });
 const seq = (devices: number, steps: Step[], skew?: number[]): Sequence => ({ seed: 0, devices, steps, skew });
 const KEPT: Array<[string, Sequence]> = [
   ['removing the device that runs a chat keeps what was moved to it', seq(3, [move(-1, 1), step('say'), step('remove', 1)])],
@@ -52,7 +52,7 @@ vi.mock('../../src/main/mesh/crypto/curves', async (original) => {
 beforeEach(async () => { const { promises } = await import('./sim-fs'); vi.spyOn(fs, 'promises', 'get').mockReturnValue(promises as never); tagDevices(); });
 afterEach(() => { vi.restoreAllMocks(); });
 
-const SHORT = [30002, 501, 3, 11];
+const SHORT = [30002, 501, 3, 11, 800083, 800113, 800159];
 const env = process.env;
 const seeds = env.MESH_SIM_SEED ? [Number(env.MESH_SIM_SEED)] : env.MESH_SIM_COUNT ? Array.from({ length: Number(env.MESH_SIM_COUNT) }, (_, i) => Number(env.MESH_SIM_FROM ?? 0) + i) : SHORT;
 const say = (line: string): void => { if (env.MESH_SIM_OUT) fs.appendFileSync(env.MESH_SIM_OUT, `${line}\n`); else process.stdout.write(`${line}\n`); };

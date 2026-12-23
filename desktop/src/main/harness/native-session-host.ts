@@ -359,6 +359,16 @@ export class NativeSessionHost extends EventEmitter {
     return (this.live.get(sessionId)?.queue ?? []).map(item);
   }
 
+  /** May this session take no message now (a chat moved away, or waiting for "Continue here")? Set by create-runtime.
+   *  A waiting message then stays in the queue, not sent. */
+  holdsDelivery: (sessionId: string) => boolean = () => false;
+
+  /** The next queued message that may be sent, taken off the queue. An unready head blocks; its readiness restarts the pass. */
+  private nextQueued(sessionId: string, entry: LiveEntry): LiveEntry['queue'][number] | undefined {
+    if (entry.quiescing || entry.queue[0]?.ready === false || this.holdsDelivery(sessionId)) return undefined;
+    return entry.queue.shift();
+  }
+
   /** Many paths change the queue; only a real change is published. */
   private lastQueueAnnounced = new Map<string, string>();
   private announceQueue(sessionId: string): void {
@@ -1406,8 +1416,8 @@ export class NativeSessionHost extends EventEmitter {
     { id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore: () => void } | undefined {
     const entry = this.live.get(sessionId);
     if (!entry || !this.entryReady(entry) || entry.session !== session || entry.parentSessionId || !entry.inFlight ||
-        entry.quiescing || entry.compacting || entry.queue[0]?.ready === false) return;
-    const item = entry.queue.shift();
+        entry.compacting) return;
+    const item = this.nextQueued(sessionId, entry);
     if (!item) return;
     this.announceQueue(sessionId);
     return { ...item, restore: () => {
@@ -1418,7 +1428,7 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Never bypasses an unready head. */
   private kickReadyQueue(sessionId: string, entry: LiveEntry): void {
-    if (!this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting || !entry.queue[0] || entry.queue[0].ready === false) return;
+    if (!this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting || !entry.queue[0] || entry.queue[0].ready === false || this.holdsDelivery(sessionId)) return;
     this.startTurns(sessionId, entry, IDLE_PASS);
   }
 
@@ -1465,8 +1475,7 @@ export class NativeSessionHost extends EventEmitter {
             await this.refreshLocalSlots(sessionId, entry);
             if (this.live.get(sessionId) !== entry) return;
           }
-          // An unready head blocks; its readiness restarts the pass.
-          next = entry.quiescing || entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
+          next = this.nextQueued(sessionId, entry);
           if (next !== undefined) this.announceQueue(sessionId); // it is being sent now, no longer waiting
         }
         // Stop parks reports, never submitted messages.
@@ -1475,7 +1484,7 @@ export class NativeSessionHost extends EventEmitter {
         if (this.live.get(sessionId) !== entry || entry.quiescing) return;
         // Revisit only for new arrivals, so a failing report cannot spin.
         if (!entry.holdDeliveries && entry.deliveryVersion !== drainedVersion) continue;
-        next = entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
+        next = this.nextQueued(sessionId, entry);
         if (next === undefined) break;
         this.announceQueue(sessionId);
       }

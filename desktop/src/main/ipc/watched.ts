@@ -47,5 +47,14 @@ export function meshMoveHold(sessionId: string): string | null {
   return chat ? (activeMeshUi()?.sendHeld(chat) ?? null) : null;
 }
 
+let askContinue: ((sessionId: string, chatId: string) => void) | null = null;
+/** The app says how a window is asked "Continue this chat here?" (ipc-handlers.ts). */
+export const onClosedChatInput = (ask: (sessionId: string, chatId: string) => void): void => { askContinue = ask; };
+/** Something was typed into a chat that is closed here: it is refused, and this is the way out. */
+export function askToContinue(sessionId: unknown): void {
+  const chat = typeof sessionId === 'string' ? meshHost()?.chatIdForSession(sessionId) : null;
+  if (chat) askContinue?.(sessionId as string, chat);
+}
+
 /** The one sentence every refused entry says (text, where there is some, stays where the person typed it). WHY no device named for '': the chat is not on its way anywhere. */
 export const movingWords = (to: string): string => (to ? `Moving this chat to ${to}. Try again in a moment.` : CHAT_COULDNT_TAKE_MESSAGE);

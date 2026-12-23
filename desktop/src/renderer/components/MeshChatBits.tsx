@@ -93,7 +93,8 @@ function continueFailure(failure: MeshFailure, name: string): string {
   return 'message' in w ? w.message : 'Could not continue this chat here. Try again.';
 }
 
-export type MeshPrompt = { kind: 'offline' | 'away'; fact: MeshChatFact; busy?: boolean; failure?: string };
+/** `ask`: raised from a chat that is open here and takes nothing, so the title is the question itself whatever the reason. */
+export type MeshPrompt = { kind: 'offline' | 'away'; fact: MeshChatFact; busy?: boolean; failure?: string; ask?: boolean };
 
 /**
  * The popup for a chat whose device is off. The shared one-job card, the same shape as Switch model and "Remove backup?": the words, buttons stacked full width, the main one on top.
@@ -111,7 +112,7 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
   // Words awaiting the owner's approval: "<name> is offline" would be false for these two.
   const why = away ? undefined : fact.needsContinue;
   return (
-    <Dialog open onClose={onClose} layer={3} size="panel" title={why ? 'Continue this chat here?' : `${name} is offline`} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
+    <Dialog open onClose={onClose} layer={3} size="panel" title={why || (prompt.ask && !away) ? 'Continue this chat here?' : `${name} is offline`} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
       <OneJobCard actions={away ? (
         <Button variant="primary" onClick={onClose}>OK</Button>
       ) : (<>

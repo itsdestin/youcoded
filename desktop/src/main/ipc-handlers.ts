@@ -65,6 +65,7 @@ import { formatAgyError } from '../shared/agy-errors';
 import { bindSessionOps } from './ipc/session';
 import { subscribeClaudeControlReceipts } from './claude-control-receipts';
 import { wireClaudeQueues } from './claude-queue-wiring';
+import { onClosedChatInput } from './ipc/watched';
 import { bindThemeMarketplace } from './ipc/theme-marketplace';
 import { bindFirstRunNative } from './ipc/first-run';
 import type { OutboxBroadcast } from './chatsearch-index/outbox-drain';
@@ -288,6 +289,7 @@ export function registerIpcHandlers(
   });
   claudeQueues = wireClaudeQueues(sessionManager,runtime.records,screens,publish,()=>app.getPath('userData'));
   runtime.records.onScreenNeedChange((id) => screens.refresh(id));
+  onClosedChatInput((sessionId, chatId) => publish(sessionId, IPC.SESSION_LIVE, { sessionId, kind: 'mesh-needs-continue', chatId }));
   // Phone terminal replay keeps at most 4M units while remote is on; the host screen/input gate always receives every live chunk.
   sessionManager.setChunkNoter((id, data) => (remoteServer?.isRunning() ? runtime.records.notePty(id, data) : null));
 

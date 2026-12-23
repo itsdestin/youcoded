@@ -26,6 +26,8 @@ export type SessionLiveBody =
   | { kind: 'model-switch'; id: string; label: string; /** when the host drew it (ms), so a replay shows the time it happened, not the time of the fill */ at?: number }
   /** Claude Code refused the model switch the host announced: take that divider back. */
   | { kind: 'model-switch-retract'; id: string }
+  /** Something was typed into a chat that may take nothing until "Continue here": the window shows that question. */
+  | { kind: 'mesh-needs-continue'; chatId: string }
   /** The "Conversation cleared" divider (Claude Code: SessionStart hook; native: `context-clear`). */
   | { kind: 'clear'; id: string; /** when it happened (ms); see model-switch */ at?: number }
   /** A compaction began: draw the spinner. The "Compacted" note itself comes from the transcript's own compaction line. */

@@ -31,6 +31,15 @@ describe('the copy an entry names', () => {
     const later = copy(['q edited', 'a', 'last', 'more'], { generation: 1 });
     expect((await copyFor(store, 'c', 't', takeoverOf(child), [child, later]))?.id).toBe(later.id);
   });
+  it('a bookkeeping row at the end of the line does not let an older rewrite in', async () => {
+    const child = copy(['q', 'last'], { token: 'host:t' });
+    const mode = Buffer.from('{"type":"mode","mode":"normal"}\n');
+    data.get(child.local.toString('hex'))!.push(mode);
+    const named = { ...child, lines: 3, hash: chain(data.get(child.local.toString('hex'))!) };
+    const old = copy(words('old', 9), { generation: 1 });
+    data.get(old.local.toString('hex'))![4] = mode;
+    expect((await copyFor(store, 'c', 't', takeoverOf(named), [named, old]))?.id).toBe(named.id);
+  });
   it('the next rewrite of the device\'s own file is later, whatever it kept', async () => {
     const one = copy(['q', 'a'], { generation: 1 });
     const two = copy(words('new', 5), { generation: 2 });

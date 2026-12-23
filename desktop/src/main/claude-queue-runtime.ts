@@ -17,6 +17,8 @@ interface Options {
  bridge: ClaudeControlBridge;
  manager: Pick<SessionManager, 'getSession' | 'sendInput' | 'queueWorkerCommand'>;
  inputSafe(sessionId: string): boolean;
+ /** True when this chat may take no message (MeshService.sendHeld): a waiting one is then held, not delivered. */
+ muted?(sessionId: string): boolean;
  /** Why inputSafe is false (SessionScreens.queueInputBlock), for Send now's note; absent = say nothing. */
  inputBlock?(sessionId: string): QueueInputBlock | null;
  waitInputSafe?(sessionId: string, deadline: number): Promise<boolean>;
@@ -113,7 +115,7 @@ export class ClaudeQueueRuntime {
  }
  private get(): Promise<{ queue: ClaudeQueue; transport: ClaudeQueueTransport }> {
   this.service ??= (async () => {
-   const queue = new ClaudeQueue({ storage: new ClaudeQueueStore(this.options.userDataRoot()), ready: (root, input) => [...this.bindings].some(([id,b]) => b.queueId === root && b.incarnation === input.incarnation && !b.transitioning && this.options.inputSafe(id)), publish: r => {
+   const queue = new ClaudeQueue({ storage: new ClaudeQueueStore(this.options.userDataRoot()), muted: (root, input) => [...this.bindings].some(([id,b]) => b.queueId === root && b.incarnation === input.incarnation && !!this.options.muted?.(id)), ready: (root, input) => [...this.bindings].some(([id,b]) => b.queueId === root && b.incarnation === input.incarnation && !b.transitioning && this.options.inputSafe(id)), publish: r => {
     for (const [id,b] of this.bindings) if (b.queueId === r.queueId) this.publish(id,r);
    } });
    const transport = new ClaudeQueueTransport({ queue, worker: (id,c) => this.options.manager.queueWorkerCommand(id,c), inputSafe: id => this.options.inputSafe(id), waitInputSafe: this.options.waitInputSafe,

@@ -38,7 +38,7 @@ const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?
  * Resume a chat that is this device's now, through the app's own resume (App.tsx handleResumeSession, the call the Resume list makes), under the id the engine gave,
  * with the chat's own last model. `replace` is the watched copy; App closes it once the local chat is up. Resolves to whether the local chat started.
  */
-function resumeHere(claudeSessionId: string, t: MeshResumeTarget, replace?: string): Promise<boolean> {
+export function resumeHere(claudeSessionId: string, t: MeshResumeTarget, replace?: string): Promise<boolean> {
   return new Promise((resolve) => {
     window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: {
       claudeSessionId, projectSlug: t.projectSlug, projectPath: t.projectPath, provider: t.provider,

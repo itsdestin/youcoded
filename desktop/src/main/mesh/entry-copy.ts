@@ -132,23 +132,31 @@ export async function copyFor(store: Store, chatId: string, entryId: string, ent
   // the device's own file is read into one rewrite after another, so a higher number is later
   if (found.writer === host && found.token === null && rewrite.generation > found.generation) return rewrite;
   // otherwise: it was made from a file that already had the line, so it has the line's last row
-  return point.lines === 0 || (await hasRow(store, rewrite, found, point.lines - 1)) ? rewrite : found;
+  return (await hasLastRow(store, rewrite, found, point.lines)) ? rewrite : found;
 }
 
 const rows = new WeakMap<object, Map<string, boolean>>();
-/** Is row `at` of copy `from` anywhere in `copy`? Searched from the end, where it usually is. */
-async function hasRow(store: Store, copy: StoredCopy, from: StoredCopy, at: number): Promise<boolean> {
+/** Is the last conversation row of `from`'s first `lines` lines anywhere in `copy`? Bookkeeping rows (a "mode" row and the
+ *  like) are passed over: an old file holds identical ones. Searched from the end, where it usually is. */
+async function hasLastRow(store: Store, copy: StoredCopy, from: StoredCopy, lines: number): Promise<boolean> {
+  if (lines === 0) return true;
   const m = rows.get(store) ?? (rows.set(store, new Map()), rows.get(store) as Map<string, boolean>);
-  const key = `${copy.local.toString('hex')}|${copy.hash}|${from.local.toString('hex')}|${from.hash}|${at}`;
+  const key = `${copy.local.toString('hex')}|${copy.hash}|${from.local.toString('hex')}|${from.hash}|${lines}`;
   const have = m.get(key);
   if (have !== undefined) return have;
-  const want = await store.read(from.local, 0, at, at + 1);
-  if (want === 'evicted' || !want[0]) return false;
+  let want: Buffer | undefined;
+  for (let end = lines; end > 0 && !want; end -= 32) {
+    const batch = await store.read(from.local, 0, Math.max(0, end - 32), end);
+    if (batch === 'evicted') return false;
+    want = [...batch].reverse().find((l) => countsForCombine(l));
+  }
+  if (!want) return false;
+  const row = want;
   let found = false;
   for (let end = copy.lines; end > 0 && !found; end -= 512) {
     const batch = await store.read(copy.local, 0, Math.max(0, end - 512), end);
     if (batch === 'evicted') return false;
-    found = batch.some((l) => l.equals(want[0]));
+    found = batch.some((l) => l.equals(row));
   }
   m.set(key, found);
   return found;

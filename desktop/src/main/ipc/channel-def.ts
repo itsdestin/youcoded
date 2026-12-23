@@ -6,7 +6,8 @@ import type { RemoteNativeRuntime } from '../create-runtime';
 import type { CreateSessionDeps } from '../dev-tools';
 import type { PageSocketEvent } from '../../shared/pages-types';
 import type { PushResult } from '../pages/page-live-socket';
-import { meshMoveHold } from './watched';
+import { askToContinue, meshMoveHold } from './watched';
+import { IPC } from '../../shared/backend-contract';
 
 /** Filled by the DESKTOP door only, so only a `desktopOnly` entry may use it. */
 export interface DesktopServices {
@@ -89,7 +90,10 @@ export function defineChannel<N extends keyof ChannelTypes>(def: TypedChannelDef
     // a fire-and-forget entry never hands its forwarded promise to a door, which would make the phone door wait for the other device
     if (sent !== undefined) return entry.kind === 'on' ? undefined : sent;
     const to = hold && (hold.when?.(payload) ?? true) ? meshMoveHold(payload?.sessionId) : null;
-    return to !== null ? hold!.answer(to, payload) : run(payload, ctx);
+    if (to === null) return run(payload, ctx);
+    // WHY only Enter in the terminal: each letter typed there is its own call
+    if (to === '' && (entry.name !== IPC.SESSION_INPUT || /[\r\n]/.test((payload as { text: string }).text))) askToContinue(payload?.sessionId);
+    return hold!.answer(to, payload);
   };
   return { ...entry, handler };
 }

@@ -5,6 +5,7 @@ import { findChannel } from '../../src/main/ipc/channel-table';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
 import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 import { bindSessionOps } from '../../src/main/ipc/session';
+import { onClosedChatInput } from '../../src/main/ipc/watched';
 
 const sendInput = vi.fn(() => false);
 
@@ -49,6 +50,19 @@ describe('every entry that feeds the session of a chat being moved away refuses 
     expect(sendInput).not.toHaveBeenCalled();
     def.handler({ sessionId: 's1', text: '\x1b' } as never, {} as never);     // a lone Escape (a stop) still goes through
     expect(sendInput).toHaveBeenCalledWith('s1', '\x1b');
+  });
+  it('typing into a chat that is closed here asks "Continue this chat here?": Enter in the terminal and a sent message, not single letters, not a chat on its way elsewhere', async () => {
+    hold(true); const asked: string[] = []; onClosedChatInput((s, c) => asked.push(`${s} ${c}`)); const h = nativeHost();
+    const input = findChannel('session:input')!;
+    input.handler({ sessionId: 's1', text: 'ls\r' } as never, {} as never);
+    expect(asked, 'being moved: it has its own words').toEqual([]);
+    setActiveMeshUi({ sendHeld: () => '' } as never);
+    input.handler({ sessionId: 's1', text: 'l' } as never, {} as never);
+    expect(asked).toEqual([]);
+    input.handler({ sessionId: 's1', text: '\r' } as never, {} as never);
+    await call('native:compact', { sessionId: 's1' }, h);
+    expect(asked).toEqual(['s1 claude-code:abc', 's1 claude-code:abc']);
+    expect(sendInput).not.toHaveBeenCalled();
   });
   // two-computer run 19, chunk B: a late message pressed as the move starts. Answered loudly in both states, never as accepted; the renderer then gives the words back (tests/mesh-late-send-after-move.test.tsx).
   it('a queued send is refused with "retryable" and the device name while held, and once the session has ended it is answered as not taken, never as queued', async () => {

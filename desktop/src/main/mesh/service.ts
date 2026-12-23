@@ -1141,8 +1141,16 @@ export class MeshService {
     this.o.onChatsChange?.();
     const dec = await hc.decision(chat);
     const mv = dec.versions[dec.main];
-    this.noteHostRow(chat, mv && typeof mv.host === 'string' && mv.host !== 'pending' ? mv.host : null, mv?.hostEntry ?? null);
-    if (needsContinue(mv) || (typeof mv?.host === 'string' && mv.host !== toHex(this.id.deviceId))) this.#shut.add(chat); else this.#shut.delete(chat);
+    // WHY a removed device stops here: it is in no Mesh any more, so nothing a paired device wrote may gate, end or place anything of its own.
+    if (this.removedHere()) return;
+    // WHY claims alone gate nothing: a claim is the app's own note (two devices that imported the same old chat each wrote one). Only a person's
+    // move or "Continue here" takes a chat away from a session that is open.
+    const moved = dec.takeover !== 'none';
+    this.noteHostRow(chat, mv && typeof mv.host === 'string' && mv.host !== 'pending' ? mv.host : null, mv?.hostEntry ?? null, moved);
+    // WHY unchanged while pending: copies still being compared are no verdict; the chat keeps working where it is open
+    if (!mv?.pending) {
+      if (moved && (needsContinue(mv) || (typeof mv?.host === 'string' && mv.host !== toHex(this.id.deviceId)))) this.#shut.add(chat); else this.#shut.delete(chat);
+    }
     await hc.duties(chat);
     await this.placeIfHost(chat);
     // The person closed this chat on some device: a signed `closed:<open>` flag from a paired device (nothing else can write one) names WHICH OPEN of the chat was closed. WHY the open is named: a device ends only the open
@@ -1284,6 +1292,7 @@ export class MeshService {
    * WHY: a device lost or removed before that entry reached anyone otherwise blocked the chat for ever ("still checking"). While it is off, the log decides, as for any chat whose host is off.
    */
   async #newsPending(chat: string): Promise<boolean> {
+    if (this.removedHere()) return false;
     const to = this.#handOver?.handedTo(chat);
     if (!to) return false;
     if (!this.roster.activeDevices().some((d) => toHex(d.deviceId) === to)) { await this.#handOver?.forgetHanded(chat); return false; }
@@ -1293,13 +1302,13 @@ export class MeshService {
   unsentMessages(chat: string): Promise<UnsentMessage[]> { return this.#handOver?.unsent(chat) ?? Promise.resolve([]); }
   discardUnsent(chat: string, id: string): Promise<void> { return this.#handOver?.discardUnsent(chat, id) ?? Promise.resolve(); }
   async mustContinue(chat: string): Promise<boolean> {
-    if (!this.#hostChange) return false;
+    if (!this.#hostChange || this.removedHere()) return false;
     const d = await this.hostChange.decision(chat);
     return !!needsContinue(d.versions[d.main]);
   }
   /** THE start gate's question (mesh move rebuild, step 2): the device this chat is on when that is not this one; null = a start here is fine (also: Mesh off, unknown chat, nobody's). */
   async runsElsewhere(chat: string): Promise<string | null> {
-    if (!this.#hostChange) return null;
+    if (!this.#hostChange || this.removedHere()) return null;
     if (await this.#newsPending(chat)) return this.#handOver!.handedTo(chat);
     const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host;
     return typeof h === 'string' && h !== 'pending' && h !== toHex(this.id.deviceId) ? h : null;
@@ -1310,7 +1319,7 @@ export class MeshService {
   shownHere(chat: string, sessionId: string): void { this.#watchOpens?.shownHere(chat, sessionId); }
   /** The person closed a tab (open-watch.ts). */
   tabClosed(sessionId: string): void { this.#watchOpens?.tabClosed(sessionId); }
-  private noteHostRow(chat: string, host: string | null, hostEntry: string | null): void {
+  private noteHostRow(chat: string, host: string | null, hostEntry: string | null, moved: boolean): void {
     const mine = host === toHex(this.id.deviceId) ? hostEntry : null;
     const before = this.#hostEntries.get(chat) ?? null;
     this.#hostEntries.set(chat, mine);
@@ -1323,7 +1332,7 @@ export class MeshService {
     // WHY remembered until ANOTHER device is named (found by the random moves test): while two takeovers are being settled the log can name no host for a moment. Ending the session only on a direct
     // "me" to "someone else" step left this device running a chat that had moved away (a "Continue here" made while offline, after the chat had moved elsewhere).
     if (mine) this.#endOwed.delete(chat); else if (before) this.#endOwed.add(chat);
-    if (!mine && host && this.#endOwed.delete(chat)) this.bg('end the session of a chat that moved to another device', this.#handOver?.learned(chat, host) ?? Promise.resolve());
+    if (moved && !mine && host && this.#endOwed.delete(chat)) this.bg('end the session of a chat that moved to another device', this.#handOver?.learned(chat, host) ?? Promise.resolve());
   }
   private async loadSettings(): Promise<void> {
     const raw = await readFileIfExists(path.join(this.dir, 'mesh-settings.json'));
@@ -1366,7 +1375,7 @@ export class MeshService {
     const rep = this.#rep; if (!rep) return;
   }
   /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host, and (design 2.7) chat-body-on-no-device-that-is-on. A device never hosts a chat it cannot read (host-change.ts refuses until the lines are here). */
-  async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string }; finalWaitMs?: number }): Promise<string> {
+  async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string }; finalWaitMs?: number; neverStarted?: boolean }): Promise<string> {
     // WHY counted: the quiet update must never restart in the middle of a takeover (super-host-update.ts asks moveInProgress())
     this.#takeOvers++;
     try { await this.#endStaleSession(chat); return await this.#takeOverInner(chat, o); } finally { this.#takeOvers--; }
@@ -1376,7 +1385,7 @@ export class MeshService {
   async #endStaleSession(chat: string): Promise<void> { if (this.#handOver?.stuck(chat)) await moveHost()!.endSession(chat); }
   /** Is a chat being moved, taken over or started here right now? The quiet update waits for this to be false. */
   moveInProgress(): boolean { return this.#takeOvers > 0 || this.#starting.size > 0 || this.#initiated.size > 0; }
-  async #takeOverInner(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string }; finalWaitMs?: number }): Promise<string> {
+  async #takeOverInner(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string }; finalWaitMs?: number; neverStarted?: boolean }): Promise<string> {
     // WHY here, the one door every takeover passes (the strip, the Resume popup, the chip menu, "Continue without project files", a move asked for by another device): a device with no working Claude sign-in took the chat over and left it stalled at Claude's theme chooser. Refused before anything is written, so the chat stays where it was.
     const row = (await this.chats()).find((r) => r.chatId === chat);
     const signIn = row ? await moveHost()?.signInRefusal?.(row.runtime) : null;
@@ -1499,8 +1508,8 @@ export class MeshService {
       onMoved: async (chat, target) => { await this.#handOver?.learned(chat, target, { record: true }); },
       port: {
         // WHY the same call "Continue here" makes, with the same named refusals: nothing about taking a chat over is decided anywhere else.
-        takeOver: async (chat, final) => {
-          try { await this.takeOver(chat, { reason: 'chip', knowing: true, ...(final ? { final } : {}) }); } catch (e) {
+        takeOver: async (chat, final, neverStarted) => {
+          try { await this.takeOver(chat, { reason: 'chip', knowing: true, ...(final ? { final } : {}), ...(neverStarted ? { neverStarted } : {}) }); } catch (e) {
             const m = e instanceof Error ? e.message : '';
             // already this device's (a repeat after a restart, or a second request): the chat IS here, which is what was asked
             if (m.startsWith('already-host')) return { ok: true };
@@ -1636,7 +1645,7 @@ export class MeshService {
       app: () => moveHost(),
       factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: (await this.#modelChoices.get(c)) ?? row.model, provider: await this.#providers.get(c) } : null; },
       // WHY a chat this device handed away is not "mine" even while its own log copy still says so: the session would come back right after the hand-over
-      stillMine: async (c) => { if (await this.#newsPending(c)) return false; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
+      stillMine: async (c) => { if (this.removedHere()) return true; if (await this.#newsPending(c)) return false; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       // WHY (talk-only engine) the project folder decides how the chat starts, here and nowhere else:
       //  - project here, log says talk-only: the chat is back where its files are: tell the assistant, then `talk-only off`;
       //  - project missing and asked (or the log already says talk-only, e.g. after a restart): talk-only, note naming the device;
@@ -1718,7 +1727,7 @@ export class MeshService {
   }
   releaseContinue(chat: string, held: MoveHold | null): void { this.#mover?.letGo(chat, held); }
   /** May a session of `chat` open here take a message? null = yes; a device's name = no, it is being moved there; '' = no. Every send path asks, and answers loudly with the text kept. */
-  sendHeld(chat: string): string | null { return this.#mover?.sendHeld(chat) ?? (this.#shut.has(chat) ? '' : null); }
+  sendHeld(chat: string): string | null { return this.removedHere() ? null : this.#mover?.sendHeld(chat) ?? (this.#shut.has(chat) ? '' : null); }
   /** Ask `deviceHex` to take `chat` over (or, with `check`, only whether it could). */
   async moveChatTo(deviceHex: string, chat: string, check = false, model?: string): Promise<MoveOutcome> {
     if (!this.#mover) return { ok: false, reason: 'error', notes: [] };

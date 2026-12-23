@@ -17,7 +17,7 @@ function memory() {
   };
   return { store, records };
 }
-async function fixture(options: { maxItems?: number; maxTombstones?: number; maxCheckouts?: number; ready?: () => boolean } = {}) {
+async function fixture(options: { maxItems?: number; maxTombstones?: number; maxCheckouts?: number; ready?: () => boolean; muted?: () => boolean } = {}) {
   const m = memory(); const publish = vi.fn();
   const q = new ClaudeQueue({ storage: m.store, publish, ready: () => true, ...options });
   await q.restore(); const id = await q.bind(alias, 'live-one');
@@ -31,6 +31,20 @@ const claim = (q: ClaudeQueue, id: string, boundaryId = 'batch-one', incarnation
   const key = incarnation + ':' + boundaryId; if (!map.has(key)) map.set(key, map.size + 1);
   return q.claim(id, { boundaryId, boundarySeq: map.get(key)!, incarnation, alias, wireHash: 'a'.repeat(64) });
 };
+
+describe('a chat that may take no message (moved to another device, or waiting for "Continue here")', () => {
+  it('does not get a waiting one when the reply ends: it stays listed, held, until Send now', async () => {
+    let muted = true;
+    const { q, id } = await fixture({ muted: () => muted });
+    const w = await enqueue(q, id, payload('waiting'));
+    expect(await claim(q, id)).toBeNull();
+    expect(q.snapshot(id).items).toMatchObject([{ status: 'waiting', held: true }]);
+    muted = false;
+    expect(await claim(q, id, 'two'), 'never goes out by itself').toBeNull();
+    await q.prioritize(id, w.item.queueItemId, 'live-one');
+    expect((await claim(q, id, 'three'))!.item.sendId).toBe('waiting');
+  });
+});
 
 describe('a message a Stop caught stays held until the person sends that very one', () => {
   const stopped = async () => {

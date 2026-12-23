@@ -21,6 +21,9 @@
 //   dishonest                    "moved" means it runs there; a refusal starts nothing there
 //   refused-but-owner-changed    and leaves the owner as it was
 //   never-settles / refused-for-ever / hung
+//   no-way / way-fails           on every device a typed message is accepted, or the app offers "Continue here", which works, and then it is
+//   muted-at-pairing             two devices that already had the chat are never muted while it is first compared
+//   out-but-gated                a device removed from the Mesh, or that left it, uses its own chat as if it had none, also after a restart
 //   clock:<name>                 (the test file) wrong clocks change nothing: the same steps pass with right clocks
 //
 // WHAT IS STOOD IN: file operations answer at once (sim-fs.ts) and signatures are a cheap stand-in (the test file); both are exercised by their own tests and neither decides anything about a move.
@@ -52,18 +55,20 @@ export type Step =
   | { k: 'say' | 'unanswered' | 'stopped' | 'begin' | 'tool' | 'finish' | 'queue' | 'close' | 'open' | 'offline' | 'online' | 'restart'; d: number; settle: boolean }
   | { k: 'move'; by: number; to: number; fault: Fault | null; settle: boolean }
   // 'bare': TIED TO TODAY. A move whose answer named no copy, so the taker goes by the log's seal alone. Not drawn at random (no weight); written into a sequence by hand.
-  | { k: 'continue' | 'remove' | 'bare' | 'lose'; d: number; settle: boolean }
+  // 'probe': type on a device; where the app refuses, take the way it offers, then type.
+  | { k: 'continue' | 'remove' | 'bare' | 'lose' | 'probe'; d: number; settle: boolean }
   // 'lag': what this device sends arrives late and out of order (0 = on time again). 'kill': its app dies just before its n-th write to disk from now, and is started again after that step.
   | { k: 'lag'; d: number; ms: number; settle: boolean }
   | { k: 'kill'; d: number; after: number; settle: boolean }
   | { k: 'wait'; d: number; settle: boolean };
 /** `skew`: how wrong each device's clock is, in ms (all 0: right clocks). */
-export interface Sequence { seed: number; devices: number; steps: Step[]; skew?: number[] }
+/** `both`: B already had the chat before pairing (the same lines, fewer or more). */
+export interface Sequence { seed: number; devices: number; steps: Step[]; skew?: number[]; both?: 'same' | 'less' | 'more' }
 const SKEWS = [0, 0, 90_000, -90_000, 3 * 3_600_000, -3 * 3_600_000, 2 * 86_400_000, -2 * 86_400_000];
 
 // mulberry32: the same numbers from the same seed on every machine
 const rng = (seed: number): (() => number) => { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
-const WEIGHTS: Array<[Step['k'], number]> = [['say', 18], ['unanswered', 4], ['stopped', 4], ['begin', 4], ['tool', 3], ['finish', 6], ['close', 5], ['open', 5], ['move', 18], ['continue', 9], ['offline', 8], ['online', 9], ['restart', 2], ['remove', 1], ['wait', 4], ['lag', 3], ['kill', 3], ['lose', 1], ['queue', 3]];
+const WEIGHTS: Array<[Step['k'], number]> = [['say', 18], ['unanswered', 4], ['stopped', 4], ['begin', 4], ['tool', 3], ['finish', 6], ['close', 5], ['open', 5], ['move', 18], ['continue', 9], ['probe', 9], ['offline', 8], ['online', 9], ['restart', 2], ['remove', 1], ['wait', 4], ['lag', 3], ['kill', 3], ['lose', 1], ['queue', 3]];
 /** `focus`: only these kinds of step, and more of the moves failing: to look hard at one area. */
 export function sequence(seed: number, focus?: string[], steps = 16): Sequence {
   const r = rng(seed); const n = (m: number): number => Math.floor(r() * m);
@@ -88,7 +93,8 @@ export function sequence(seed: number, focus?: string[], steps = 16): Sequence {
   }
   // half the sequences have wrong clocks
   const skew = r() < 0.5 ? Array.from({ length: devices }, () => SKEWS[n(SKEWS.length)]) : undefined;
-  return { seed, devices, steps: out, skew };
+  const both = !focus && r() < 0.3 ? (['same', 'less', 'more'] as const)[n(3)] : undefined;
+  return { seed, devices, steps: out, skew, both };
 }
 const whom = (i: number): string => (i < 0 ? 'the running device' : NAMES[i]);
 export const describeStep = (s: Step): string => (s.k === 'move' ? `move to ${NAMES[s.to]} asked on ${whom(s.by)}${s.fault ? ` (fails: ${s.fault})` : ''}` : `${s.k} ${s.k === 'wait' ? '' : whom(s.d)}${s.k === 'kill' ? ` before write ${s.after}` : s.k === 'lag' ? ` by ${s.ms} ms` : ''}`) + (s.settle ? '' : ' [no wait]');
@@ -234,7 +240,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     return done ? (out as T | Error) : new Error('the app was killed');
   };
   /** What the app asks before it sends: is this chat held there (being moved away)? A held message is refused and stays in the box, so it was never sent. */
-  const held = (d: string): boolean => !!dev[d].svc.sendHeld?.(CHAT);
+  const held = (d: string): boolean => dev[d].svc.sendHeld(CHAT) !== null;   // '' is a refusal too
   const append = async (d: string, lines: Buffer[]): Promise<void> => { fs.appendFileSync(app[d].file!, Buffer.concat(lines)); await as(d, () => dev[d].svc.chatFeedPoke()); };
   const lagged = new Set<string>();
   const lag = (d: string, ms: number): void => {
@@ -285,7 +291,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       // (a program started before the chat went elsewhere and came back does not know the turns written there)
       if (app[d].open && host === d && app[d].file) { const has = new Set(marksOf(fs.readFileSync(app[d].file!, 'utf8'))); const miss = [...main].filter((m) => !has.has(m)); if (miss.length) breaksNow('runs-an-old-copy', `${d} runs the chat from a file without ${miss.join('')}: ${shown}`); }
       // (a session that WILL not end cannot be helped: what is promised then is that nothing is taken and it takes no new messages)
-      if (app[d].open && host && host !== d && app[d].fault === 'old-stuck' && !dev[d].svc.sendHeld?.(CHAT)) breaksNow('stuck-session-takes-messages', `${d} cannot end its old session and still lets messages into it`);
+      if (app[d].open && host && host !== d && app[d].fault === 'old-stuck' && !held(d)) breaksNow('stuck-session-takes-messages', `${d} cannot end its old session and still lets messages into it`);
       if (app[d].open && host && host !== d && app[d].fault !== 'old-stuck') breaksNow('runs-what-it-does-not-own', `${d} runs the chat, its list says ${host} owns it`);
       if (claim && live().includes(claim.on) && host !== claim.on) breaksNow('continue-beaten', `"Continue here" on ${claim.on} was undone: ${d} shows ${host ?? 'nobody'}`);
     }
@@ -326,7 +332,22 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       Object.assign(app[d], { open: false, replying: false }); runs[d] = (runs[d] ?? 0) + 1; await boot(d); wasOff = true;
     }
   };
-  const step = async (s: Step): Promise<void> => {
+  /** A removed device goes on with its own chat as if it had no Mesh: at once, after a restart, and (`leave`) after leaving. */
+  const outOfMesh = async (d: string, leave: boolean): Promise<void> => {
+    const free = async (when: string): Promise<void> => {
+      if (held(d)) breaksNow('out-but-gated', `${d}, ${when}, takes no message`);
+      if ((await as(d, () => dev[d].svc.mustContinue(CHAT))) || (await as(d, () => dev[d].svc.runsElsewhere(CHAT)))) breaksNow('out-but-gated', `${d}, ${when}, may not start its own chat`);
+    };
+    dev[d].carrier.setOnline(true);
+    try { await W.until(() => dev[d].svc.removedHere(), `${d} learns it was removed`, 300_000, 1_000); } catch { throw new Broken('hung', `${d} never learned it was removed`); }
+    await W.quiet(); await free('removed');
+    if (leave) { await drive(d, `${d} leaves`, () => dev[d].svc.forgetRemovedSet()); await W.quiet(); await free('having left'); }
+    await W.stop(d); runs[d] = (runs[d] ?? 0) + 1; await boot(d); await W.elapse(3_000, 1_000); await free('restarted');
+  };
+  let lastPress: { ok?: boolean; failure?: { reason: string } } | Error | null = null;
+  /** Refusals of "Continue here" that name something the person can wait for. */
+  const WAITS = ['chat-unreachable', 'reply-running', 'message-waiting', 'chat-checking', 'no-answer', 'chat-arriving', 'chat-moved-first', 'chat-too-big'];
+  const step = async (s: Step, offered = false): Promise<void> => {
     const at = (i: number): string => (i < 0 ? live().find((x) => app[x].open) ?? live()[0] : live()[i % live().length]);
     if (s.k === 'move') {
       const by = at(s.by); const to = at(s.to);
@@ -361,7 +382,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         if (!writer || app[writer].replying || held(writer)) return;
         app[writer].waiting = false;
         const num = ++n; const p = note(writer, 'p', num);
-        if (s.k === 'say') { const r = note(writer, 'r', num); if (num % 3 === 0) unclosed.add(r); return append(writer, [prompt(writer, p), answer(writer, r, 'end_turn'), ...(num % 3 === 0 ? [] : [cc.turnDuration()])]); }
+        if (s.k === 'say') { const r = note(writer, 'r', num); if (num % 3 === 0) unclosed.add(r).add(p); return append(writer, [prompt(writer, p), answer(writer, r, 'end_turn'), ...(num % 3 === 0 ? [] : [cc.turnDuration()])]); }
         if (s.k === 'unanswered') return append(writer, [prompt(writer, p)]);
         if (s.k === 'stopped') return append(writer, [prompt(writer, p), answer(writer, `half${num}`, null), cc.interrupt()]);
         app[writer].replying = true; pending[writer] = num;
@@ -397,7 +418,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       }
       case 'continue': {
         // (the screens offer it only for a chat on another device, or on none)
-        if ((await hostOf(d)) === d) return step({ k: 'open', d: s.d, settle: s.settle });
+        if (!offered && (await hostOf(d)) === d) return step({ k: 'open', d: s.d, settle: s.settle });
         const wasOpen = app[d].open; const owner = await hostOf(d); const saw = new Set(marksOf(await mainOf(d)));
         // what each writer's own screen held as the chat before the press: a connected presser must have been looking at it too
         const had = new Set<string>();
@@ -410,6 +431,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         });
         trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r).slice(0, 120)}`);
         const ok = !(r instanceof Error) && (r as { ok?: boolean }).ok === true;
+        lastPress = r as typeof lastPress;
         // two "Continue here"s by devices that did not know of each other: either may win
         if (ok) claim = !claim || claim.aware.has(d) ? { on: d, aware: new Set([d]) } : null;
         // a press may change the main chat only to what its person was looking at: anything it did not show may go to a second version, the rest must stay
@@ -420,6 +442,26 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
           inMain.delete(m);
         }
         told = dead.size || (r instanceof Error) ? null : { what: `Continue here on ${d}`, on: d, ok, wasOpen, owner, run: runOf(d) };
+        return;
+      }
+      case 'probe': {
+        const was = app[d].open;
+        const gated = was ? held(d) : (await as(d, () => dev[d].svc.mustContinue(CHAT))) || !!(await as(d, () => dev[d].svc.runsElsewhere(CHAT)));
+        // (a session that will not end, or a move of the chat still under way, says so itself)
+        if (gated && app[d].fault !== 'old-stuck' && !dev[d].svc.sendHeld(CHAT)?.length) {
+          if (!(await as(d, () => new MeshDevicesUi(dev[d].svc).chatFacts()))?.some((f) => f.chatId === CHAT)) breaksNow('no-way', `${d} takes no message and has nothing to ask about`);
+          // the window restarts the chat in its tab
+          Object.assign(app[d], { open: false, replying: false }); lastPress = null;
+          await step({ k: 'continue', d: s.d, settle: s.settle }, true);
+          // (a line still being held back can refuse the first press with no more than "could not": pressed again once it is good)
+          if (lagged.size && !dead.size && !(lastPress as { ok?: boolean } | null)?.ok) { await settle(); await step({ k: 'continue', d: s.d, settle: s.settle }, true); }
+          const r = lastPress as { ok?: boolean; failure?: { reason: string } } | Error | null;
+          if (!r || r instanceof Error || dead.size) return;
+          if (!r.ok) { if (!WAITS.includes(r.failure?.reason ?? '')) breaksNow('way-fails', `"Continue here" on ${d}: ${JSON.stringify(r)}`); if (was) app[d].open = true; return; }
+          await W.elapse(3_000, 1_000);
+          if (online(d) && (!app[d].open || held(d))) breaksNow('way-fails', `"Continue here" on ${d} said it worked, but it takes no message`);
+        }
+        if (app[d].open && !held(d)) await step({ k: 'say', d: s.d, settle: s.settle });
         return;
       }
       case 'offline': if (online(d) && live().filter(online).length > 1) { dev[d].carrier.setOnline(false); cut = true; } return;
@@ -434,9 +476,11 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         const by = live().find((x) => x !== d && online(x));
         if (!by || live().length < 3 || removed.size) return;
         await drive(by, `remove ${d}`, () => dev[by].svc.removeDevice(idOf(d)));
-        cut = true; removed.add(d); Object.assign(app[d], { open: false, replying: false });
+        cut = true; removed.add(d);
         // what only the removed device ever held goes with it
         gone(d);
+        await outOfMesh(d, s.settle);
+        Object.assign(app[d], { open: false, replying: false });
         await dev[d].svc.stop(); dev[d].carrier.setOnline(false);
         return;
       }
@@ -466,15 +510,29 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       return true;
     };
     for (const d of names) { app[d] = { open: false, replying: false, file: null, fault: null }; await boot(d); }
+    const fileOn = (d: string): string => { const dir = path.join(dev[d].claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true }); return path.join(dir, `${SESSION}.jsonl`); };
+    const seed = (d: string): void => { app[d] = { open: true, replying: false, file: fileOn(d), fault: null }; };
+    const turn = (num: number): Buffer => Buffer.concat([prompt('A', note('A', 'p', num)), answer('A', note('A', 'r', num), 'end_turn'), cc.turnDuration()]);
+    if (seq.both) {
+      // the chat was on both computers before the Mesh: each has its own file and has it open
+      seed('A'); seed('B');
+      // (B's extra turn when it holds MORE is not one of the chat's promised lines: today it stays a second version beside A's shorter copy)
+      const one = turn(1); const two = seq.both === 'same' ? Buffer.alloc(0) : turn(2); n = 2;
+      if (seq.both === 'more') written.splice(-2);
+      fs.writeFileSync(app.A.file!, seq.both === 'less' ? Buffer.concat([one, two]) : one);
+      fs.writeFileSync(app.B.file!, seq.both === 'more' ? Buffer.concat([one, two]) : one);
+    }
     await as('A', () => dev.A.svc.createSet());
-    for (const d of names.slice(1)) await pair('A', d);
-    await W.until(() => names.every((d) => dev[d].svc.status().rosterCount >= names.length + 1), 'all know all', 90_000, 250);
-    const dir = path.join(dev.A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
-    app.A = { open: true, replying: false, file: path.join(dir, `${SESSION}.jsonl`), fault: null };
-    fs.writeFileSync(app.A.file!, Buffer.alloc(0));
-    n = 1; await append('A', [prompt('A', note('A', 'p', 1)), answer('A', note('A', 'r', 1), 'end_turn'), cc.turnDuration()]);
-    await W.until(async () => { for (const d of names) if ((await mainOf(d)) !== '«p1»«r1»') return false; return true; }, 'everyone holds the chat', 60_000, 250);
-    await settle();
+    const notMuted = (): void => { if (seq.both) for (const d of ['A', 'B']) if (held(d)) throw new Broken('muted-at-pairing', `${d} takes no message while the two copies are first compared`); };
+    for (const d of names.slice(1)) { await pair('A', d); notMuted(); }
+    await W.until(() => { notMuted(); return names.every((d) => dev[d].svc.status().rosterCount >= names.length + 1); }, 'all know all', 90_000, 250);
+    if (!seq.both) { seed('A'); fs.writeFileSync(app.A.file!, Buffer.alloc(0)); n = 1; await append('A', [turn(1)]); }
+    else for (const d of ['A', 'B']) await as(d, () => dev[d].svc.chatFeedPoke());
+    const start = seq.both === 'less' ? '«p1»«r1»«p2»«r2»' : '«p1»«r1»';
+    await W.until(async () => { notMuted(); for (const d of names) if ((await mainOf(d)) !== start) return false; return true; }, 'everyone holds the chat', 90_000, 250);
+    await settle(); notMuted();
+    // (from here on one program: the person closes the copy on the device the chat did not end up on)
+    for (const d of names) if (app[d].open && (await hostOf(d)) !== d) app[d].open = false;
 
     for (const [i, s] of seq.steps.entries()) {
       trace?.(`${i + 1}. ${describeStep(s)}`);
@@ -517,6 +575,10 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (held(to)) breaksNow('refused-for-ever', `all online and quiet, but ${to}, which runs the chat, still refuses messages`);
       await step({ k: 'say', d: live().indexOf(to), settle: true });
       await settle(); if (broke) throw broke; trace?.(`--- said on ${to}`); await show(); await check(true);
+    }
+    // and on every device a message can be typed, by the way the app offers where it is not taken at once
+    for (const d of live()) {
+      trace?.(`--- probe ${d}`); exited = null; told = null; claim = null; inMain.clear(); await step({ k: 'probe', d: live().indexOf(d), settle: true }); await settle(); if (broke) throw broke; await show();
     }
     return hit;
   } catch (e) {

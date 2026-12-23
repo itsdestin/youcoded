@@ -21,7 +21,7 @@ import { useChatFeeds } from './hooks/useChatFeeds';
 import { useArtifactFeeds } from './hooks/useArtifactFeeds';
 import { arriving, matchModelAlias, matchPermissionMode, PERMISSION_MODES } from './state/session-registry';
 import { noteSkipChoice, takeSkipChoice } from './state/skip-choice';
-import { MeshStaleGate } from './components/mesh/mesh-gate';
+import { MeshContinueAskGate, MeshStaleGate } from './components/mesh/mesh-gate';
 import { guardDirtyEditor, guardProjectEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
@@ -2810,6 +2810,7 @@ function AppInner() {
           onNoticeDismiss={() => setResumeNotice(null)}
         />
       )}
+      <MeshContinueAskGate />
       <ResumeBrowser
         crashName="Past conversations" wanted={resumeRequested} crashClose={() => setResumeRequested(false)}
         load={screensReady || resumeRequested}

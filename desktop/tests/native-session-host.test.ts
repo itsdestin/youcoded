@@ -2129,6 +2129,15 @@ describe('NativeSessionHost', () => {
       expect(host.send('ghost', 'x')).toEqual({ status: 'failed', reason: 'not-live' });
     });
 
+    it('a waiting message is not sent while the chat may take none (moved, or waiting for "Continue here")', async () => {
+      host.send(id, 'first');
+      host.send(id, 'second');
+      host.holdsDelivery = () => true;
+      await waitForTurnComplete(host, 1);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(host.queuedMessagesFor(id).map((q) => q.content)).toEqual(['second']);
+    });
+
     // Waiting messages are announced as the host's queue, the whole queue per change, so every screen can draw and
     // cancel them.
     it('announces the queue on every change: a message waits, is cancelled, is sent next', async () => {
