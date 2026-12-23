@@ -2,9 +2,10 @@
 // names, notes and Pages without a restart.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JoinWorld, until } from './join-world';
 import { cc } from './support/store/fixtures';
+import { MeshProject } from '../../src/main/mesh/files/project';
 import { startRecordsBridge, type RecordsMesh } from '../../src/main/mesh-records-bridge';
 import { createTagRegistry } from '../../src/main/conversations/tag-registry';
 import { createConversationStore } from '../../src/main/conversations/conversation-store';
@@ -54,6 +55,31 @@ describe.each([['each a set of one already (the app\'s default)', true], ['neith
     await until(() => fs.existsSync(path.join(b.personal, 'file-A.txt')) && fs.existsSync(path.join(a.personal, 'file-B.txt')), 'own files in Personal cross', 90_000);
   }, 240_000);
 });
+
+// Forced: the new device's share of the person's own files is still starting when it moves into the other device's set.
+it('the person\'s own files still cross when sharing them was still starting while the devices paired', async () => {
+  W = await new JoinWorld().init();
+  const opts = { setOfOne: true, headsEveryMs: 5_000, files: { env: { YOUCODED_MESH_FILES: '1' } } };
+  await W.boot('A', opts); await W.boot('B', opts);
+  const a = await app('A', W.get('A'));
+  const bDir = W.devs.get('B')!.dir;
+  let release!: () => void; const paired = new Promise<void>((r) => { release = r; });
+  const real = MeshProject.prototype.init; let held = false;
+  const spy = vi.spyOn(MeshProject.prototype, 'init').mockImplementation(async function (this: MeshProject) {
+    const mine = !held && this.o.projectId === 'personal-files' && this.o.space.root.includes(path.basename(bDir));
+    if (mine) held = true;
+    await real.call(this);
+    if (mine) await paired;
+  });
+  try {
+    const starting = app('B', W.get('B'));
+    await until(() => held, 'B is sharing its own files', 60_000);
+    await W.pair('A', 'B');
+    release();
+    const b = await starting;
+    await until(() => fs.existsSync(path.join(b.personal, 'file-A.txt')) && fs.existsSync(path.join(a.personal, 'file-B.txt')), 'own files in Personal cross', 90_000);
+  } finally { release(); spy.mockRestore(); }
+}, 240_000);
 
 // The bridge gives up on a folder (quietly, until the next start) when project files are not running at the moment it is told a set began. It was told
 // before they were started, so whether Pages and the person's own files crossed after a first pairing depended on which side won a race.
