@@ -8,6 +8,9 @@ import { readAloud } from '../src/renderer/components/read-aloud/instance';
 import { FilepathToken } from '../src/renderer/components/FilepathToken';
 import { speakableFromElement } from '../src/renderer/components/read-aloud/speakable';
 import { useIsReading } from '../src/renderer/components/read-aloud/ReadAloudChip';
+import { ReplyCopyButton } from '../src/renderer/components/ReplyCopyButton';
+import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
+import { fireEvent } from '@testing-library/react';
 
 beforeEach(() => {
   (window as any).claude = { tts: {
@@ -115,5 +118,24 @@ describe('a message that is not being read', () => {
     await act(async () => { readAloud().showFrozen('mine', 's1'); });
     expect(screen.getByText('reading')).toBeTruthy();
     await act(async () => { await readAloud().stop(); });
+  });
+});
+
+describe('without a mouse', () => {
+  it('Escape stops the voice', async () => {
+    (window as any).claude.tts.status = async () => ({ settings: { mode: null }, basic: { state: 'ready' }, defaultTier: 'basic', cloud: { ready: false, reason: 'x' }, makers: [] });
+    render(<EscCloseProvider><ReadAloudHost sessionId="s1" visible /></EscCloseProvider>);
+    await act(async () => { await readAloud().start('k1', 'Hello there.', 's1'); });
+    expect(readAloud().get().phase).toBe('reading');
+    await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }); });
+    await waitFor(() => expect(readAloud().get().phase).toBe('idle'));
+  });
+
+  it('a reply has a Read aloud button a keyboard can reach', async () => {
+    const start = vi.spyOn(readAloud(), 'start').mockResolvedValue(undefined);
+    render(<div data-read-key="turn:1" data-read-session="s1"><p>Hello there.</p><ReplyCopyButton segments={[]} /></div>);
+    fireEvent.click(screen.getByRole('button', { name: 'Read aloud' }));
+    expect(start).toHaveBeenCalledWith('turn:1', expect.stringContaining('Hello there.'), 's1');
+    start.mockRestore();
   });
 });
