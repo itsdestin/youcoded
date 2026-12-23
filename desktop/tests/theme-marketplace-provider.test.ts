@@ -254,4 +254,39 @@ describe('installTheme checks every file before writing any', () => {
     expect((await p.updateTheme('check-me')).ok).toBe(false);
     expect(recorded).toHaveLength(0);
   });
+
+  // Plugin uninstall keeps edited work as a copy; themes must too.
+  it('keeps a copy of a theme edited here when it is uninstalled, and none of an untouched one', async () => {
+    const records: Record<string, any> = {};
+    const store = {
+      recordPackageInstall: (id: string, pkg: any) => { records[id] = pkg; },
+      getPackage: (id: string) => records[id],
+      removePackage: (id: string) => { delete records[id]; },
+    };
+    const p = await setup({ [`${ORIGIN}/manifest.json`]: manifest, [`${ORIGIN}/assets/a.svg`]: svg });
+    const { marketplaceHome } = await import('../src/main/plugin-files');
+    const kept = () => {
+      const at = path.join(marketplaceHome(), 'previous');
+      return fs.existsSync(at) ? fs.readdirSync(at).filter((n) => n.startsWith('theme-check-me-')).map((n) => path.join(at, n)) : [];
+    };
+    for (const old of kept()) fs.rmSync(old, { recursive: true, force: true });
+    (p as any).configStore = store;
+    await p.installTheme('check-me');
+    expect((await p.uninstallTheme('check-me')).status).toBe('uninstalled');
+    expect(kept()).toHaveLength(0);
+
+    await p.installTheme('check-me');
+    fs.writeFileSync(path.join(dir, 'assets', 'a.svg'), 'MINE');
+    expect((await p.uninstallTheme('check-me')).status).toBe('uninstalled');
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(kept()).toHaveLength(1);
+    expect(fs.readFileSync(path.join(kept()[0], 'assets', 'a.svg'), 'utf8')).toBe('MINE');
+    fs.rmSync(kept()[0], { recursive: true, force: true });
+  });
+
+  it('asks about an edited theme by its name, not its folder name', async () => {
+    const p = await setup({ [`${ORIGIN}/manifest.json`]: manifest, [`${ORIGIN}/assets/a.svg`]: svg });
+    (p as any).configStore = { getPackage: () => ({ filesHash: 'something else' }), recordPackageInstall: () => {} };
+    expect(await p.updateTheme('check-me')).toMatchObject({ ok: false, needsOk: { id: 'check-me', name: 'Check Me' } });
+  });
 });

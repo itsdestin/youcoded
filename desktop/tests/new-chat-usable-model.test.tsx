@@ -44,7 +44,10 @@ describe('the preselected model on a new chat', () => {
     const { result } = form();
     act(() => result.current.load({ cwd: '/w', startModel: { runtime: 'claude', alias: 'opus[1m]' } }));
     await new Promise((r) => setTimeout(r, 30)); // settle (negative assertion): nothing may swap it
-    expect(result.current.modelChoice).toEqual({ runtime: 'claude', alias: 'opus[1m]' });
+    expect([result.current.runtime, result.current.model]).toEqual(['claude', 'opus[1m]']);
+    // It cannot start, so it shows as nothing chosen with Create off (assistant-settings deck P-2, P-3).
+    expect(result.current.modelChoice).toBeNull();
+    expect(result.current.createBlocked).toBe(true);
   });
 });
 

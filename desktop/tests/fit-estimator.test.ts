@@ -484,6 +484,13 @@ describe('checkMemoryForLoad (create-time guard)', () => {
     expect(v.headline).not.toMatch(/vision/);
   });
 
+  it('says nothing when the model fits on a separate graphics chip, however little system memory is free', () => {
+    const v = checkMemoryForLoad(inputs({
+      modelBytes: 9 * GB, kvBytes: 4 * GB, availableBytes: 5 * GB, poolBytes: 24 * GB, poolIsGpu: true, poolIsDedicatedVram: true,
+    }));
+    expect(v.verdict).toBe('ok');
+  });
+
   it('BLOCKS a model past the pool AND the memory available', () => {
     const v = checkMemoryForLoad(inputs({ modelBytes: 200 * GB, availableBytes: 32 * GB, poolBytes: 80 * GB }));
     expect(v.verdict).toBe('too-large');
