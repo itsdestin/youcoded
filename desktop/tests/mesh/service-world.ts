@@ -19,7 +19,8 @@ export class Virtual implements Clock {
   #timers: Array<{ at: number; fn: () => void; dead: boolean }> = [];
   now(): number { return this.#t; }
   setTimeout(fn: () => void, ms: number): { cancel(): void } {
-    const t = { at: this.#t + ms, fn, dead: false };
+    // whole milliseconds, as a real timer and Date.now() are: a fractional "now" cannot be written into a signed entry
+    const t = { at: this.#t + Math.ceil(ms), fn, dead: false };
     this.#timers.push(t);
     return { cancel: () => { t.dead = true; } };
   }

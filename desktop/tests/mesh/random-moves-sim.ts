@@ -453,8 +453,6 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
           // the window restarts the chat in its tab
           Object.assign(app[d], { open: false, replying: false }); lastPress = null;
           await step({ k: 'continue', d: s.d, settle: s.settle }, true);
-          // (a line still being held back can refuse the first press with no more than "could not": pressed again once it is good)
-          if (lagged.size && !dead.size && !(lastPress as { ok?: boolean } | null)?.ok) { await settle(); await step({ k: 'continue', d: s.d, settle: s.settle }, true); }
           const r = lastPress as { ok?: boolean; failure?: { reason: string } } | Error | null;
           if (!r || r instanceof Error || dead.size) return;
           if (!r.ok) { if (!WAITS.includes(r.failure?.reason ?? '')) breaksNow('way-fails', `"Continue here" on ${d}: ${JSON.stringify(r)}`); if (was) app[d].open = true; return; }
