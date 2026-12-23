@@ -11,6 +11,15 @@ import type { ClaudeControlRequest, ClaudeControlResult } from './claude-control
 /** What a session-meta write answers: `ok:false` carries the reason a screen can show. */
 type SessionWriteResult = { ok: true } | { ok: false; error: string };
 
+/** "Save as document" (main/chat-export.ts). `provider`/`projectSlug` only matter for a chat that is not open. */
+export interface ChatExportRequest { sessionId: string; title: string; provider?: string; projectSlug?: string }
+/** `saved: true`: the computer's window wrote the file itself. `saved: false`: the asking screen saves `markdown`. */
+export type ChatExportResult =
+  | { ok: true; saved: true; fileName: string }
+  | { ok: true; saved: false; fileName: string; markdown: string }
+  | { ok: false; canceled: true }
+  | { ok: false; error: string };
+
 /** The naming preference as the Assistant settings screen reads it. */
 interface SessionNamingPreference {
   mode: unknown;
@@ -37,6 +46,7 @@ export interface SessionChannelTypes {
   // includeOpen: also list the chats open right now, marked `open` (a page's chat list).
   'session:browse': { request: { includeOpen?: boolean } | void; response: PastSession[] };
   'transcript:page': { request: TranscriptPageRequest; response: TranscriptPageResult };
+  'session:export-document': { request: ChatExportRequest; response: ChatExportResult };
   // The one way a screen is filled: see main/session-open.ts.
   'session:open': { request: OpenRequest; response: OpenReply };
   // `session:open` starts a watch; there is no separate "watch" call, which would deliver events with no history.

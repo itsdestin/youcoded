@@ -32,7 +32,7 @@ export interface TtsServiceDeps {
   fileSet: VoiceFileSet;
   /** Downloads another language still needs; asked each time. */
   pack(lang: Exclude<BasicLang, 'en'>): { sets: VoiceFileSet[]; sizeMb: number };
-  assets: { fileSetInstalled(set: VoiceFileSet): boolean; removeFileSet(set: VoiceFileSet): Promise<void>; installFileSet(set: VoiceFileSet, on: (p: VoiceAssetProgress) => void): Promise<void> };
+  assets: { fileSetInstalled(set: VoiceFileSet): boolean; removeFileSet(set: VoiceFileSet): Promise<void>; installFileSet(set: VoiceFileSet, on: (p: VoiceAssetProgress) => void, signal?: AbortSignal): Promise<void> };
   spawnWorker(): TtsWorkerHandle;
   deliver(windowId: number, e: TtsEvent): void;
   isWindowAlive(windowId: number): boolean;
@@ -50,7 +50,7 @@ export class TtsService {
   /** `made` = sounds sent, `played` = sounds the page finished. */
   private reading: { readId: string; windowId: number; made: number; played: number } | null = null;
   /** One per language. */
-  private downloads = new Map<BasicLang, { state: Extract<TtsVoiceState, { state: 'downloading' | 'unpacking' }>; done: Promise<{ ok: boolean; error?: string }>; waiting: Set<number> }>();
+  private downloads = new Map<BasicLang, { state: Extract<TtsVoiceState, { state: 'downloading' | 'unpacking' }>; done: Promise<{ ok: boolean; error?: string }>; waiting: Set<number>; stop: AbortController }>();
   // Unsettled speaks, and last sign of life.
   private outstanding = 0;
   private lifeAt = 0;
@@ -86,24 +86,32 @@ export class TtsService {
     const push = () => { for (const w of waiting) if (this.d.isWindowAlive(w)) this.d.deliver(w, { type: 'readiness', lang, state: this.voiceState(lang) }); };
     const { sets } = this.needs(lang);
     const total = sets.reduce((n, x) => n + setBytes(x), 0);
-    const entry = { state: { state: 'downloading', percent: 0 } as Extract<TtsVoiceState, { state: 'downloading' | 'unpacking' }>, done: Promise.resolve({ ok: true } as { ok: boolean; error?: string }), waiting };
+    const entry = { state: { state: 'downloading', percent: 0 } as Extract<TtsVoiceState, { state: 'downloading' | 'unpacking' }>, done: Promise.resolve({ ok: true } as { ok: boolean; error?: string }), waiting, stop: new AbortController() };
     this.downloads.set(lang, entry);
     push();
     const run = async () => {
       let before = 0;
       for (const x of sets) {
         await this.d.assets.installFileSet(x, (p) => {
+          if (entry.stop.signal.aborted) return;
           // One bar across all sets, never going backwards.
           if (p.phase === 'downloading') entry.state = { state: 'downloading', percent: sets.length === 1 ? p.percent : Math.round(((before + (setBytes(x) * p.percent) / 100) / total) * 100) };
           else if (p.phase === 'unpacking' && x === sets[sets.length - 1]) entry.state = { state: 'unpacking' };
           push();
-        });
+        }, entry.stop.signal);
         before += setBytes(x);
       }
     };
-    entry.done = run().then(() => ({ ok: true }), (e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
+    // Cancel is not a failure.
+    entry.done = run().then(() => ({ ok: true }), (e: unknown) => (entry.stop.signal.aborted ? { ok: true } : { ok: false, error: e instanceof Error ? e.message : String(e) }))
       .then((r) => { this.downloads.delete(lang); this.installedCache.clear(); push(); return r; });
     return entry.done;
+  }
+
+  cancelDownload(lang: BasicLang): { ok: boolean } {
+    const x = this.downloads.get(lang);
+    if (x?.state.state === 'downloading') x.stop.abort();
+    return { ok: true };
   }
 
   async speak(windowId: number, req: TtsSpeakRequest): Promise<TtsSpeakResult> {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ReadAloudChip, useIsReading } from './read-aloud/ReadAloudChip';
+import { ReplyCopyButton, replyText } from './ReplyCopyButton';
 import { AssistantTurn, abnormalStopReason } from '../state/chat-types';
 import { ToolCallState, ToolGroupState, SessionProvider } from '../../shared/types';
 import { assistantName } from '../utils/assistant-name';
@@ -48,6 +49,8 @@ function stopReasonCopy(reason: string, provider: SessionProvider | undefined, s
     max_tokens: `Response truncated — ${name} hit the output token limit.`,
     stop_sequence: 'Response stopped at a configured stop sequence.',
     refusal: `${name} declined to respond.`,
+    // The provider flagged its own reply as failed, with no reason given.
+    error: 'The answer stopped partway.',
     pause_turn: 'Extended thinking paused mid-turn.',
     interrupted: 'Interrupted.',
     // A dismissed question otherwise looks the same as a session that silently died.
@@ -394,6 +397,9 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
     && (toolMode !== 'hidden' || !!(bubble.text || bubble.plan || bubble.reasoning)));
   if (shown.length === 0 && turnSkills.length > 0 && toolMode !== 'hidden') shown = withFiles.slice(-1);
 
+  // The copy button waits for the reply to finish; a reply of tool work only has no words to copy.
+  const copyable = React.useMemo(() => !streaming && replyText(segments) !== '', [segments, streaming]);
+
   // A turn with zero bubbles but an abnormal stopReason still gets a footer row, without a bubble shell.
   if (shown.length === 0) {
     if (!abnormalStopReason(turn.stopReason)) return null;
@@ -427,6 +433,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
         const toolsOnly = hasTools && !hasContent && !hasReasoning;
         const reasoningOnly = hasReasoning && !hasContent && !hasTools;
         const isLastBubble = i === shown.length - 1;
+        const showCopy = isLastBubble && copyable;
         const extras = (<>
           {hasTools && (
             <ToolGroupInline
@@ -482,10 +489,12 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
               {isLastBubble && showTurnMetadata && <TurnMetadataStrip turn={turn} />}
               {isLastBubble && abnormalStopReason(turn.stopReason) && <StopReasonFooter reason={turn.stopReason!} provider={provider} spentUsd={turn.usage?.spendPausedUsd} />}
               {showTimestamps && isLastBubble && turn.timestamp && (
-                <div data-no-read /* Read aloud skips the time. */ className="bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none">
+                // The time steps left of the copy button, which sits in the corner.
+                <div data-no-read /* Read aloud skips the time. */ className={`bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none${showCopy ? ' pr-4' : ''}`}>
                   {formatBubbleTime(turn.timestamp)}
                 </div>
               )}
+              {showCopy && <ReplyCopyButton segments={segments} />}
             </ReadAloudShell>
           </div>
         );

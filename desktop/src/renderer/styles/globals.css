@@ -1096,7 +1096,17 @@ html[data-term-layout="phone"] {
   .touch-reveal {
     opacity: 1 !important;
   }
+
+  /* The same, but quiet: a control that is on every message (a reply's copy button) must not shout. */
+  .touch-faint {
+    opacity: 0.55 !important;
+  }
 }
+
+/* A reply's copy button sits in its bubble's corner and shows under the pointer. Styled from here so the bubble
+   keeps exactly a reply's own classes, which notice cards share (tests/chat-notice-bubbles.test.tsx). */
+.assistant-bubble:has(> [data-reply-copy]) { position: relative; }
+.assistant-bubble:hover > [data-reply-copy] { opacity: 1; }
 
 /* Hover lift only behind (hover: hover): a tap leaves :hover stuck on Android. transform, not `scale`, which the
    transition would not animate. */
@@ -1713,6 +1723,12 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   /* Set --bottom-chrome-total too, on the SAME element: inherited from :root it resolves against the inline 0px and the
      bottom strip never paints. */
   --bottom-chrome-total: calc(var(--frame-edge) + var(--vvp-offset, 0px));
+}
+/* Terminal view, the inert bottom bar: its 0px height is NOT published (useChromeMeasurements), so what sits at the
+   bottom of a computer's terminal view takes its zero here: the side pane's frame and the guide's bubble. */
+html[data-term-layout="computer"] .terminal-panel-shell,
+html[data-term-layout="computer"][data-view-mode="terminal"] [data-guide-bubble] {
+  --bottom-chrome-height: 0px;
 }
 /* Welcome screen: same donut with a bottom band as tall as the header (--top-chrome-height, not -bottom). Both vars here
    for the same substitution reason. */

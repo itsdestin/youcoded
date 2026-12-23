@@ -250,3 +250,28 @@ describe('attachment paths do not become the title', () => {
     expect(basicNameFrom('/tmp/a/one.png')).toBe('One.png');
   });
 });
+
+// Titles are made on the app's main thread from the WHOLE first message. The patterns behind them take quadratic
+// time on a long run with no spaces (30,000 characters froze the app for 10 s), so only the opening is read.
+describe('titles from a huge pasted message', () => {
+  const run = 'a1'.repeat(15_000);
+
+  it('reads only the opening of the message', () => {
+    expect(shortenPathTokens(run).length).toBeLessThanOrEqual(2000);
+  });
+
+  it('still finds the words when a long blank stretch comes first', () => {
+    expect(basicNameFrom(`${'\n'.repeat(5000)}fix the login page`)).toBe('Fix the login page');
+  });
+
+  // Generous bound: the old code needed several seconds for each of these, the fixed one milliseconds.
+  it.each([
+    ['letters and digits', run],
+    ['a long slash-led run', `/${run}`],
+    ['a row of commas', `x${','.repeat(10_000)}x`],
+  ])('titles %s without stalling', (_name, text) => {
+    const started = performance.now();
+    basicNameFrom(text);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
