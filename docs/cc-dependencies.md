@@ -568,6 +568,13 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Break symptom:** the workflow card shows "Starting…" forever or no steps; Stop says it couldn't find the workflow or Claude Code didn't react.
 - **Review trigger:** CC CHANGELOG entries touching dynamic workflows, `/workflows`, or the workflow journal / summary files.
 
+### Saved connection keys handed over at use (Desktop)
+
+- **What:** a tool connection's saved key or value is never written into `~/.claude.json`. `connection-key-handout.ts` serves it over a private socket; the entry `mcp-reconciler.ts` writes starts a small script instead (a program connection), or names it as `headersHelper` (a web connection).
+- **Depends on (checked 2026-12-22, CC 2.1.353 and 2.1.356):** CC running `headersHelper` for a user-scope server in `~/.claude.json`, reading its stdout as a JSON object of headers, and putting the server's name in its `CLAUDE_CODE_MCP_SERVER_NAME`. Pinned by `tests/mcp-key-handout.test.ts` (our side only). The saved token and script are on the secret-file list (`credential-paths.ts`).
+- **If it changes:** keyed web connections fail to connect in Claude Code chats; program connections and the app's own assistant are unaffected.
+- **Review trigger:** CC CHANGELOG entries touching `headersHelper` or MCP server configuration.
+
 ### Claude Code in "the box" on an iPhone (iPhone)
 - **Files:** `ios/runtime/box/` (`bridge.ts`, `register.ts`, `node-pty-box.ts`, `page/host-worker.mjs`), `desktop/src/main/claude-box.ts`.
 - **Depends on (measured 2026-12-10, CC 2.1.345, linux-arm64-musl):** (1) Claude Code will not run a command without `bash` or `zsh` (the box installs bash); (2) with `BROWSER` set, `claude auth login` runs that program with its automatic sign-in address, whose `redirect_uri` is `http://localhost:<port>/callback`, and listens on that port itself; (3) `claude auth status` prints JSON with `loggedIn` and exits 1 when signed out; (4) Anthropic publishes a musl arm64 build at `downloads.claude.ai/claude-code-releases/<version>/linux-arm64-musl/claude.zst` (fetched by the engine's own `claude` installer).

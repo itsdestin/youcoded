@@ -611,6 +611,7 @@ export const IPC = {
   AUTOMATIONS_RUN_NOW: 'automations:run-now',
   AUTOMATIONS_ANSWER: 'automations:answer',
   AUTOMATIONS_REMOVE: 'automations:remove',
+  AUTOMATIONS_TRANSCRIPT: 'automations:transcript',
   AUTOMATIONS_CHANGED: 'automations:changed',
   AUTOMATIONS_PROPOSED: 'automations:proposed', // push: a draft the assistant proposed, for the check popup
   AUTOMATIONS_PAGE_START: 'automations:page-start', // a page's own button or event
@@ -1190,14 +1191,15 @@ interface ClaudeApi {
   firstRun: FirstRunBridge;
   on: BridgeListeners;
   dialog: {
-    openFile: () => Promise<string[]>;
+    /** `onUploading`: called by a phone or browser once files are picked, before they are sent up. */
+    openFile: (onUploading?: () => void) => Promise<string[]>;
     /** Desktop only: a dropped file's on-disk path (Electron removed File.path). Absent on remote/Android. */
     pathForFile?: (file: File) => string;
     /** Remote pages only (no pathForFile there): send a dropped File to the computer. Null = refused, already announced. */
     uploadFile?: (file: File) => Promise<string | null>;
     openFolder: () => Promise<string | null>;
     openSound: () => Promise<string | null>;
-    saveClipboardImage: (pasted?: File) => Promise<string | null | undefined>;   // path | null = tried, got nothing (reported) | undefined = nothing to attach (SILENT). `pasted` = the picture from the paste event: only remote/phone uses it (desktop reads its own clipboard)
+    saveClipboardImage: (pasted?: File, onUploading?: () => void) => Promise<string | null | undefined>;   // path | null = tried, got nothing (reported) | undefined = nothing to attach (SILENT). `pasted` = the picture from the paste event: only remote/phone uses it (desktop reads its own clipboard)
   };
   shell: {
     showItemInFolder: (filePath: string) => Promise<void>;

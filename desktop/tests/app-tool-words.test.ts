@@ -77,3 +77,19 @@ describe('cards of YouCoded\'s own tools, in every chat type', () => {
     expect(buildToolGroupHeadline([tool('mcp__youcoded-doc-comments-evil (not YouCoded)__MoveComment', {}), tool('Bash', { command: 'ls' })])).not.toMatch(/comments/);
   });
 });
+
+describe('the card for drafting an automation', () => {
+  const card = (toolName: string, status: ToolCallState['status']) => friendlyToolDisplay({ toolUseId: 't', toolName, input: { name: 'Morning note' }, status } as ToolCallState);
+
+  it('says what happened in words, in both kinds of chat', () => {
+    for (const name of ['ProposeAutomation', 'mcp__youcoded-pages-4cd5f4f7__ProposeAutomation', 'mcp__youcoded-pages__ProposeAutomation']) {
+      expect(card(name, 'complete')).toEqual({ label: 'Drafted an automation', detail: '· Morning note' });
+      expect(card(name, 'failed').label).toBe("Didn't draft an automation");
+    }
+  });
+
+  it('the group headline says it too', () => {
+    const headline = buildToolGroupHeadline([{ toolUseId: 't', toolName: 'ProposeAutomation', input: {}, status: 'complete' } as ToolCallState]);
+    expect(JSON.stringify(headline)).toContain('rafted an automation');
+  });
+});

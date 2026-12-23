@@ -285,14 +285,14 @@ export class SessionManager extends EventEmitter {
     if (!PROVIDER_CAPS[provider].launchable) {
       throw new Error(`SessionManager: the ${provider} provider cannot start a session yet.`);
     }
-    // Resolve CWD: fall back to home directory if empty (or, on a resume or a terminal, nonexistent).
+    // Resolve CWD: home only when no folder was asked for (or for a terminal). At home the assistant would work, unasked,
+    // over every file the person has, without the project's instructions, possibly with Skip permissions on.
     const cwdExists = !!opts.cwd && fs.existsSync(opts.cwd);
-    // A NEW chat must not: the assistant would work in the whole home folder, without the project's files or instructions, possibly with
-    // Skip permissions on. A resume still falls back, because the built-in assistant locates the real folder afterwards (ipc-handlers.ts).
-    if (!cwdExists && opts.cwd && !opts.resumeSessionId && provider !== 'shell') {
+    // A built-in or Antigravity resume goes on: ipc-handlers finds the saved folder afterwards. Claude Code's does not.
+    if (!cwdExists && opts.cwd && provider !== 'shell' && (!opts.resumeSessionId || provider === 'claude')) {
       throw new Error(`That folder is no longer there: ${opts.cwd}`);
     }
-    // A resume with a missing cwd falls back to $HOME and runs in the wrong project: log it.
+    // Such a resume with a missing cwd starts at $HOME until then: log it.
     if (!cwdExists && opts.cwd && opts.resumeSessionId) {
       log('WARN', 'SessionManager', 'resume cwd does not exist — falling back to home; resume may open the wrong project', {
         resumeSessionId: opts.resumeSessionId, cwd: opts.cwd,

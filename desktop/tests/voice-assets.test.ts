@@ -291,6 +291,30 @@ describe('VoiceAssets — installing', () => {
   });
 });
 
+describe('VoiceAssets — cancelling a download', () => {
+  it('rejects at once, asks for nothing more, and a later download finishes', async () => {
+    const stop = new AbortController();
+    const asked: string[] = [];
+    let hang = true;
+    // The first model file never answers: the state a Cancel is pressed in.
+    const fetchImpl: VoiceFetch = (url, init) => {
+      asked.push(url);
+      if (!hang || !url.startsWith('https://models.test/')) return fetchServing(url, init);
+      return new Promise((_res, rej) => init?.signal?.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))));
+    };
+    const assets = new VoiceAssets(userData, fetchImpl);
+    const running = assets.install(() => {}, stop.signal);
+    await vi.waitFor(() => expect(asked.some((u) => u.startsWith('https://models.test/'))).toBe(true));
+    const before = asked.length;
+    stop.abort();
+    await expect(running).rejects.toThrow(/abort/i);
+    expect(asked.length).toBe(before);
+    hang = false;
+    await assets.install(() => {});
+    expect(assets.installed()).not.toBeNull();
+  });
+});
+
 describe('VoiceAssets — a half-unpacked folder is never ready', () => {
   it('answers null while an unpack is still in its .unpacking scratch folder', () => {
     // Exactly the on-disk state a crash mid-unpack leaves: every file present,
@@ -324,6 +348,23 @@ describe('VoiceAssets — a half-unpacked folder is never ready', () => {
     );
     expect(marker.sherpaVersion).toBe(SHERPA_VERSION);
     expect(marker.requiredRelPaths).toContain(`${MODEL_DIR_NAME}/tokens.txt`);
+  });
+});
+
+describe('VoiceAssets — after the engine fails to load, damaged files bring the download back', () => {
+  it.each([['cut short', 'tok'], ['emptied', '']])('a file %s is no longer counted as installed', async (_how, left) => {
+    const assets = new VoiceAssets(userData, fetchServing);
+    const installed = await assets.install(() => {});
+    fs.writeFileSync(path.join(installed.modelDir, 'tokens.txt'), left);
+    expect(assets.installed()).not.toBeNull(); // every file is still there
+    expect(await assets.removeIfDamaged()).toBe(true);
+    expect(assets.installed()).toBeNull();
+  });
+  it('whole files are left alone, whatever made the load fail', async () => {
+    const assets = new VoiceAssets(userData, fetchServing);
+    await assets.install(() => {});
+    expect(await assets.removeIfDamaged()).toBe(false);
+    expect(assets.installed()).not.toBeNull();
   });
 });
 
@@ -516,6 +557,47 @@ describe('VoiceAssets — voice typing and Read aloud downloading at once', () =
     expect(assets.installed()).not.toBeNull();
     expect(assets.fileSetInstalled(a) && assets.fileSetInstalled(b)).toBe(true);
     expect(calls.filter((u) => u === fixtures.runtime.url)).toHaveLength(1);
+  });
+
+  // Two voices need the same pronunciation data: cancelling one must not fail the other, and the second Cancel must answer.
+  const hanging = () => {
+    const asked: string[] = [];
+    const state = { hang: true };
+    const fetchImpl: VoiceFetch = (url, init) => {
+      asked.push(url);
+      if (!state.hang || !url.startsWith('https://m.test/')) return fetchServing(url, init);
+      return new Promise((_res, rej) => init?.signal?.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError'))));
+    };
+    return { asked, state, assets: new VoiceAssets(userData, fetchImpl) };
+  };
+
+  it('cancelling the download that started a shared set does not fail the one that joined it', async () => {
+    const { asked, state, assets } = hanging();
+    const data = set('data');
+    const stop = new AbortController();
+    const first = assets.installFileSet(data, () => {}, stop.signal);
+    const second = assets.installFileSet(data, () => {}, new AbortController().signal);
+    await vi.waitFor(() => expect(asked).toContain('https://m.test/data'));
+    state.hang = false;
+    stop.abort();
+    await expect(first).rejects.toThrow(/abort/i);
+    await second;
+    expect(assets.fileSetInstalled(data)).toBe(true);
+  });
+
+  it('a Cancel on the joined download answers at once and leaves the first running', async () => {
+    const { asked, assets } = hanging();
+    const data = set('data');
+    const keep = new AbortController();
+    const first = assets.installFileSet(data, () => {}, keep.signal);
+    const stop = new AbortController();
+    const second = assets.installFileSet(data, () => {}, stop.signal);
+    await vi.waitFor(() => expect(asked).toContain('https://m.test/data'));
+    stop.abort();
+    await expect(second).rejects.toThrow(/abort/i);
+    expect(keep.signal.aborted).toBe(false);
+    keep.abort();
+    await expect(first).rejects.toThrow(/abort/i);
   });
 });
 
