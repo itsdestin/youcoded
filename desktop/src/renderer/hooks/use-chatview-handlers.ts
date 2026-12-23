@@ -3,6 +3,7 @@
 // Guards: ast-grep `app-chatview-props-are-stable`; tests/chatview-skips-uninvolved-sessions.
 import { useMemo } from 'react';
 import type { createConversationQueueActions } from '../state/conversation-queue-actions';
+import { deviceNoun } from '../platform';
 
 interface Setters {
   setProvidersAutoOpen: (open: boolean) => void;
@@ -18,7 +19,11 @@ export function useChatViewHandlers({ setProvidersAutoOpen, setAssistantPageAuto
   return useMemo(() => ({
     accountLinks: true,
     // Provider-config error bubble: Settings, straight to Model Providers.
-    onOpenProviderSettings: (page?: unknown) => { if (page === 'local') setAssistantPageAutoOpen('local'); else setProvidersAutoOpen(true); setSettingsOpen(true); },
+    // The phone has no Local models page.
+    onOpenProviderSettings: (page?: 'local') => {
+      if (page === 'local' && deviceNoun() !== 'phone') setAssistantPageAutoOpen('local'); else setProvidersAutoOpen(true);
+      setSettingsOpen(true);
+    },
     // Plan-limit card: the same picker the status-bar chip opens.
     onSwitchProviders: () => setModelPickerOpen(true),
     onRetryHistory: (id: string) => { void firstPages.retry(id); },

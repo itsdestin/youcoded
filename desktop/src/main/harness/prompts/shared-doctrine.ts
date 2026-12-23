@@ -33,7 +33,7 @@ export interface DoctrineOpts {
 // file removed every connection, and a skill saved elsewhere is one nothing lists.
 const APP_PLACES = 'To add a connected service (MCP server), send the user to Settings → Assistant settings → Connections → Add connection; do not write ~/.youcoded/mcp.json yourself. A skill of the user\'s own is ~/.claude/skills/<name>/SKILL.md, opening with `name` and `description` between --- lines.';
 // Word for word in both sizes, and short: a small model's budget pays for each one.
-const APP_OWN = 'New assistant: Settings → Assistant settings → Your assistants. Never edit this app; bugs or changes: Settings → Help & feedback.';
+const APP_OWN = 'New assistant: Settings → Assistant settings → Your assistants. Never edit the installed app; app bugs/requests: Settings → Help & feedback.';
 // A citation in plain text is not clickable, and a link without #page opens page 1.
 const PAGE_LINK = 'Link PDF pages: [p. 3](</full/path.pdf#page=3>).';
 const NO_CROSS_CHAT = 'You cannot send a message to the user\'s other chats, or read what they are doing now. If asked to tell another chat something, say so and give them the text to paste there.';

@@ -70,6 +70,12 @@ describe('ProviderRegistry', () => {
     }
   });
 
+  // The closed-app card takes a service's name from here.
+  it("an added service's model carries the name it was added under", async () => {
+    const id = await reg.upsert({ type: 'openai-compatible', label: 'Test Cloud', baseUrl: 'http://192.168.1.5:8080/v1', enabled: true });
+    expect((await reg.languageModel({ providerId: id, modelId: 'm' }) as { provider: string }).provider).toBe('Test Cloud.chat');
+  });
+
   it('endpointKey answers the saved key, and undefined for a provider without one or an unknown id', async () => {
     const id = await reg.upsert({ type: 'openai-compatible', label: 'Mine', baseUrl: 'https://x.example.com/v1', enabled: true });
     expect(await reg.endpointKey(id)).toBeUndefined();

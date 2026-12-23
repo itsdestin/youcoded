@@ -251,7 +251,7 @@ describe('ThinkingIndicator — the displayed percentage never counts down', () 
     // unverified warm-cache origin can produce.
     rerender(<ThinkingIndicator promptProcessing={reading(450)} />);
     expect(screen.getByText(/60%/)).toBeTruthy();
-    expect(screen.queryByText(/45% of/)).toBeNull();
+    expect(screen.queryByText(/45%/)).toBeNull();
   });
 
   it('resumes climbing once a reading passes the mark', () => {
