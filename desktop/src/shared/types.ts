@@ -300,6 +300,7 @@ export type SubagentSegment =
       denyListed?: boolean;
       external?: boolean;
       floorStop?: FloorStop;
+      checkNote?: string;
       permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
       chainsHonoured?: boolean;
       /** Who asks, as the ask itself said (a card can hold several helpers, and only our own engine's carries a run record). */
@@ -466,6 +467,8 @@ export interface ToolCallState {
   external?: boolean;
   /** Forced by a floor below every rule: "Always allow" hidden; the Full auto stop band names it. */
   floorStop?: FloorStop;
+  /** Why Full auto's automatic check asked; the stop card shows it. */
+  checkNote?: string;
   /** This command's sudo waits for the password: `status` is 'awaiting-approval' meanwhile. No top-level
    *  `requestId`, so gates must use `needsUserAnswer()` (specialist-cards.ts), not `!!requestId`. */
   passwordAsk?: PasswordAsk;

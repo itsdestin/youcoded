@@ -294,6 +294,10 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#delete-ask-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-delete-ask', latency: '150' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat#edit-ask', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' } },
   { ...chat('chat#edit-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' }, open: ['Always allow', 'Files in src/components'] },
+  // Full auto's automatic check stopping to ask, with its reason.
+  { ...chat('chat#check-stop', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-check-stop', latency: '150' } },
+  { ...chat('chat#check-stop-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-check-stop', latency: '150' }, open: ['Always allow'] },
+  { ...chat('chat#check-stop-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-check-stop', latency: '150' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat#admin-approval', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' } },
   { ...chat('chat#admin-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' }, open: ['Always allow'] },
   { ...chat('chat#admin-choices-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' }, open: ['Always allow'], viewport: { width: 390, height: 844 } },

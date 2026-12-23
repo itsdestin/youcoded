@@ -45,6 +45,12 @@ export class TurnUsageMeter {
     this.pending.inputTokens += spent.inputTokens; this.pending.outputTokens += spent.outputTokens;
   }
 
+  /** A request beside the turn's own steps (the automatic check): billed, so it counts, but it is no step. */
+  addSideCall(usage: { inputTokens: number; outputTokens: number }): void {
+    this.addFailedAttempt(usage);
+    this.foldFailedAttempts();
+  }
+
   private foldFailedAttempts(): void {
     const f = this.pending; this.pending = { inputTokens: 0, outputTokens: 0 };
     if (f.inputTokens === 0 && f.outputTokens === 0) return;
