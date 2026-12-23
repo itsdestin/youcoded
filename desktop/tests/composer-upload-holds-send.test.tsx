@@ -101,6 +101,18 @@ describe('sending a file up from a phone or browser', () => {
     expect(send()).toBeEnabled();
   });
 
+  it('a copied file pasted on a browser holds Send too', async () => {
+    let done!: (p: string) => void;
+    dialog.uploadFile = vi.fn(() => new Promise<string>((r) => { done = r; }));
+    render(composer('paste-file'));
+    type('words');
+    await act(async () => { fireEvent.paste(box(), { clipboardData: { files: [new File(['x'], 'a.pdf', { type: 'application/pdf' })], items: [], getData: () => '' } }); });
+    expect(send()).toBeDisabled();
+    await act(async () => { done('/u/5-a.pdf'); });
+    expect(send()).toBeEnabled();
+    expect(screen.getByText('5-a.pdf')).toBeInTheDocument();
+  });
+
   it('a picker that answers at once shows no card', async () => {
     dialog.openFile = vi.fn(async () => ['/home/u/notes.md']);
     render(composer('desk'));
