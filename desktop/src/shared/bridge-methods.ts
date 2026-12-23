@@ -381,7 +381,7 @@ export function bridgeMethods(wire: BridgeWire) {
     claudeCode: {
       status: (opts?: { refresh?: boolean }): Promise<ClaudeAccountStatus> => call('claude-code:status', opts),
       // Installs on the computer, for a phone too. A refusal answers {ok:false}, which REJECT_ON_NOT_OK rejects.
-      install: (): Promise<{ success: boolean; error?: string }> => call('claude-code:install'),
+      install: (): Promise<{ success: boolean; error?: string; offline?: boolean }> => call('claude-code:install'),
     },
     network: {
       check: (): Promise<{ online: boolean }> => call('network:check'),
@@ -410,6 +410,11 @@ export function bridgeMethods(wire: BridgeWire) {
       list: () => call('permissions:list'),
       remove: (slug: Req<'permissions:remove'>['slug'], rule: Req<'permissions:remove'>['rule']) => call('permissions:remove', { slug, rule }),
       removeProject: (slug: string) => call('permissions:remove-project', { slug }),
+    },
+    assistants: {
+      list: () => call('assistants:list'),
+      save: (draft: Req<'assistants:save'>) => call('assistants:save', draft),
+      remove: (id: string) => call('assistants:remove', { id }),
     },
     specialists: {
       getDelegatedModels: () => call('specialists:delegated-get'),

@@ -1,7 +1,7 @@
 // What the Connections screen (Settings → Assistant settings) sends and is told. A saved key or value NEVER
 // appears in an answer: only whether it is set.
 
-export type McpKind = 'web' | 'program';
+type McpKind = 'web' | 'program';
 
 export interface McpConnectionView {
   id: string;

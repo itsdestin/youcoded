@@ -28,6 +28,7 @@ import { queueChannels } from './queue';
 import { nativeChannels } from './native';
 import { permissionsChannels } from './permissions';
 import { specialistsChannels } from './specialists';
+import { assistantsChannels } from './assistants';
 import { linkedAgentsChannels } from './linked-agents';
 import { modelChannels } from './model';
 import { handoffChannels } from './handoff';
@@ -95,6 +96,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...nativeChannels,
   ...permissionsChannels,
   ...specialistsChannels,
+  ...assistantsChannels,
   ...linkedAgentsChannels,
   ...modelChannels,
   ...handoffChannels,

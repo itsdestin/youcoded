@@ -29,6 +29,7 @@ export const PERMISSIONS_EXPLAINER_SECTIONS: ExplainerSection[] = [
     bullets: [
       { term: 'Assistant', text: 'starts cautious and asks about most things.' },
       { term: 'Coder', text: "starts able to edit files without asking, since that's most of the work." },
+      { term: 'Your own', text: 'starts in Ask first or Auto edit, whichever you chose for it. It can never start in Full auto.' },
     ],
   },
   {

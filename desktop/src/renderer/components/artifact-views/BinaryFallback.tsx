@@ -1,6 +1,7 @@
 import type { ArtifactViewProps } from './types';
 import { getCapabilities } from '../../platform';
 import { Button } from '../ui';
+import { openFile } from '../../utils/open-file';
 import { READ_BINARY_MAX_BYTES } from '../../../shared/artifacts/editable-path-policy';
 import { formatBytes } from '../../../shared/format-bytes';
 
@@ -19,10 +20,7 @@ export function BinaryFallback({ path, absolutePath, contentInfo, sniffedBinaryT
         : 'YouCoded can’t display this kind of file yet.';
   // shell.openPath only works on desktop.
   const canOpenInOs = getCapabilities().openInOs;
-  const openExternally = () => {
-    // Open with the OS default app.
-    window.claude.shell?.openPath?.(absolutePath);
-  };
+  const openExternally = () => openFile(absolutePath);
   return (
     <div className="flex flex-col items-center justify-center h-full p-8 text-fg-muted">
       <p className="mb-4">{message}</p>

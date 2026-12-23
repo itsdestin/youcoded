@@ -616,11 +616,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return cleanup;
   }, [prePreviewSlug]);
 
+  // A downloaded theme is not read yet at mount, so activeTheme is the built-in Light standing in. Applying it flashed a
+  // dark theme light, over the colours index.html had painted, and saved Light's for the next launch.
+  const standingIn = !userThemesLoaded && !allThemesInternal.some(t => t.slug === activeSlug);
+
   // Apply the theme to the DOM.
   useEffect(() => {
     // A remote client gets colours and shape but no background: the files live on the
     // computer that owns the theme. Dropping `background` also turns glass off.
-    applyThemeToDom(
+    if (!standingIn) applyThemeToDom(
       !getCapabilities().themePictures ? { ...activeTheme, background: undefined } : activeTheme,
       reducedEffects,
     );
@@ -646,7 +650,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     // Layout effects in this commit run before this passive effect, so DOM readers key on
     // this counter, not on `theme`.
     setThemeApplied((n) => n + 1);
-  }, [activeTheme, reducedEffects]);
+  }, [activeTheme, reducedEffects, standingIn]);
 
   const setTheme = useCallback((slug: string) => {
     selectionGeneration.current++;
