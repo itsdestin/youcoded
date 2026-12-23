@@ -35,6 +35,7 @@ import { copyText } from '../context-menu/clipboard';
 import { PagesEmptyCard } from './PagesEmptyCard';
 import type { PageStartSessionRequest } from './PageCreateDialog';
 import { usePages, setPagePinned, refreshPages, publishPages } from './use-pages';
+import { pageChangeNotices } from './page-change-notices';
 import { discardPageSave, flushPageSave, queuePageSave, retryPageSave, savePageNow, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
 import { decidePageOpen, PAGE_FRAME_NAME } from '../../../shared/page-open-rule';
 import { getCapabilities, isAndroid } from '../../platform';
@@ -331,6 +332,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // Office gets the same frost, so no !isOffice.
   const seeThrough = glass;
 
+  const supersededSaves = usePageSaveSuperseded();
+  // The read the loaded document came from, so the effect below does not read the same page again at once.
+  const freshReadRef = useRef<{ page: PageDocument; notices: number; superseded: number } | null>(null);
   // The document is built once per open or rewrite; later theme changes go by postMessage.
   useEffect(() => {
     if (!open) return;
@@ -343,9 +347,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       setLoad({ state: 'failed', failure: { kind: 'unreadable', message: 'Pages are not available in this window.' } });
       return;
     }
+    const notices = pageChangeNotices();
     bridge.get(pageId).then((r) => {
       if (cancelled) return;
       if (r.ok) {
+        freshReadRef.current = { page: r.page, notices, superseded: supersededSaves };
         const unsaved = unsavedPageData(pageId);
         const data = unsaved ? unsaved.data : r.page.data;
         try { frameDataRef.current = JSON.stringify(data ?? null); } catch { frameDataRef.current = 'null'; }
@@ -549,11 +555,17 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     return () => { window.removeEventListener('message', onMessage); flushPageSave(pageId); };
   }, [load.state, pageId, dismissTop]);
 
-  const supersededSaves = usePageSaveSuperseded();
   // The data can change under the page (another window, sync). Post it in ONLY when it differs
   // from what the frame holds, so the page's own save never loops.
   useEffect(() => {
     if (load.state !== 'ready' || pageId === null) return;
+    // The first run after a load would re-read what was just read. It still does if a change was announced (or a save
+    // was replaced) since that read was asked for.
+    const fresh = freshReadRef.current;
+    if (fresh?.page === load.page) {
+      freshReadRef.current = null;
+      if (fresh.notices === pageChangeNotices() && fresh.superseded === supersededSaves) return;
+    }
     // An unsaved edit means disk is older than the frame: posting it would undo the screen.
     if (unsavedPageData(pageId)) return;
     const bridge = pagesBridge();
@@ -729,7 +741,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           </div>
         ) : undefined}
         icon={summary ? <PageGlyph icon={summary.icon} customIcon={summary.customIcon} className="w-4 h-4" /> : <PagesIcon className="w-4 h-4" />}
-        title={<>
+        // One row of its own: the phone's top bar puts this inside a heading, where each part would start a new line.
+        title={<span className="flex items-center gap-2 min-w-0">
           <span className="truncate">{title || 'Pages'}</span>
           {/* Freshness is the app's, not the page's: the app made the request. */}
           {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
@@ -746,7 +759,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               </Button>
             </Tooltip>
           )}
-        </>}
+        </span>}
       />}
 
       {/* paddingTop: overflow-hidden would clip the panes' top outline on a phone. Inline because
@@ -850,7 +863,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {load.state === 'idle' && loaded && !failed && !isBuiltinBody && ownPages.length > 0 && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 select-none">
               <div className="text-sm font-medium text-fg-2">No page selected</div>
-              <div className="text-xs text-fg-muted">Pick one from the list, or create a page.</div>
+              <div className="text-xs text-fg-muted">Pick one from the list, or add a page.</div>
             </div>
           )}
           {load.state === 'loading' && <LoadingState what={title} verb="Opening" />}

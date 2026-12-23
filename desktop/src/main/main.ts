@@ -49,6 +49,7 @@ import { setSyncService } from './sync-state';
 import {
   startCoreServices, runLaunchChores, startAnnouncements, startAccountServices,
   createConversationLeases, createChatGptAuth, createLateFirstRun, startBackgroundServices,
+  installBuiltInsWhenSetupEnds,
 } from './launch-chores';
 import { registerThemeProtocol } from './theme-protocol';
 import { safeOpenExternal } from './window-hardening';
@@ -294,6 +295,7 @@ function registerFirstRunIpc(
     } catch {}
   });
 
+  installBuiltInsWhenSetupEnds(firstRunManager, skillProvider);
   // Only signals completion; creating a session here would race the first-run screen's transition.
   firstRunManager.on('launch-wizard', () => {
     log('INFO', 'FirstRun', 'First-run complete, transitioning to normal app');
@@ -465,6 +467,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
         manager.on('state-changed', (state) => {
           try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.FIRST_RUN_STATE, state); } catch { /* benign: the window is closing */ }
         });
+        installBuiltInsWhenSetupEnds(manager, skillProvider);
         manager.on('launch-wizard', () => {
           log('INFO', 'FirstRun', 'Late first-run complete, transitioning to normal app');
         });
