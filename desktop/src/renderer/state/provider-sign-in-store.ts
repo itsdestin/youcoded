@@ -20,8 +20,10 @@ const IDLE: SignInPhase = { phase: 'idle' };
 const phases = new Map<SignInProvider, SignInPhase>();
 const attempts = new Map<SignInProvider, number>();
 const listeners = new Set<() => void>();
+const released = new Set<SignInProvider>();
 
 function set(provider: SignInProvider, next: SignInPhase) {
+  if (next.phase !== 'idle') released.delete(provider);
   phases.set(provider, next);
   for (const l of listeners) l();
 }
@@ -36,11 +38,32 @@ export function useSignInPhase(provider: SignInProvider): SignInPhase {
   return useSyncExternalStore(subscribe, () => phases.get(provider) ?? IDLE, () => IDLE);
 }
 
+/** Stop showing an open sign-in as waiting, without ending it: the browser can still finish it, and the
+ *  button offers it again (main reopens the same round). */
+export function releaseSignIn(provider: SignInProvider): void {
+  released.add(provider);
+  set(provider, IDLE);
+}
+
+export function useSignInReleased(provider: SignInProvider): boolean {
+  return useSyncExternalStore(subscribe, () => released.has(provider), () => false);
+}
+
 /** Forget a finished outcome when a fresh expiry appears, or the old "successful" card
  *  draws with no button. An open sign-in is never reset. */
 export function resetSignIn(provider: SignInProvider): void {
   const p = phases.get(provider)?.phase;
   if (p === 'signed-in' || p === 'failed' || p === 'offline') set(provider, IDLE);
+}
+
+/** A card opened again starts clean: an old offline or failed notice goes, a success the chat shows stays. */
+export function forgetSignInTrouble(provider: SignInProvider): void {
+  if (phases.get(provider)?.phase !== 'signed-in') resetSignIn(provider);
+}
+
+/** The provider was fixed another way (a pasted key): the chat's card stops saying it is broken. */
+export function markSignedIn(provider: SignInProvider): void {
+  set(provider, { phase: 'signed-in' });
 }
 
 /** Sign in and report how it ended, joining one already open. */
@@ -107,7 +130,8 @@ async function readOutcome(provider: SignInProvider, api: any): Promise<'done' |
   }
   if (provider === 'chatgpt') {
     const s = await api.chatgpt.status();
-    return s?.state === 'signed-in' ? 'done' : null;
+    if (s?.state === 'signed-in') return 'done';
+    return typeof s?.signInFailed === 'string' ? { failed: s.signInFailed } : null;
   }
   if (provider === 'antigravity') {
     const s = await api.antigravity.status();
@@ -118,6 +142,7 @@ async function readOutcome(provider: SignInProvider, api: any): Promise<'done' |
   }
   const s = await api.openrouter.status();
   if (s?.state === 'failed') return { failed: s.message ?? "OpenRouter didn't finish signing in." };
+  if (s?.cancelled) return { failed: 'The sign-in was cancelled.' };
   return s?.state === 'idle' ? 'done' : null;
 }
 
@@ -127,5 +152,6 @@ export function cancelSignIn(provider: SignInProvider): void {
     : provider === 'chatgpt' ? api.chatgpt?.cancelSignIn
     : provider === 'antigravity' ? api.antigravity?.cancelSignIn : api.openrouter?.cancelSignIn;
   void Promise.resolve(cancel?.()).catch(() => {});
+  released.delete(provider);
   set(provider, IDLE);
 }

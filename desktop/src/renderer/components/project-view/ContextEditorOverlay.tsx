@@ -9,7 +9,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { ContextFile, ContextScope } from '../../../shared/project-context-types';
 import { ProjectDetailOverlay } from './ProjectDetailOverlay';
 import { useUnsavedGuard } from '../artifact-views/UnsavedChangesDialog';
+import { holdUnsavedEditor } from '../../state/unsaved-editors';
 import { DiskConflictNotice } from '../artifact-views/DiskConflictNotice';
+import { toLf, withLineEndings } from '../artifact-views/line-endings';
 import MarkdownContent from '../MarkdownContent';
 import {
   TOOL_BTN_ACCENT, TOOL_BTN_NEUTRAL, PencilIcon, CheckIcon, FolderIcon, LinkIcon,
@@ -24,6 +26,8 @@ interface ContextEditorOverlayProps {
   project: { path: string };
   file: ContextFile;
   onClose: () => void;
+  /** Open straight in the textarea: there is nothing to read yet in a file being created. */
+  startEditing?: boolean;
 }
 
 // Mirrors ContextTab's GROUP_META labels.
@@ -33,7 +37,17 @@ const SCOPE_LABEL: Record<ContextScope, string> = {
   memory: 'Memory',
 };
 
-export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOverlayProps) {
+// The host answers with its own codes and the system's error text; say what they mean.
+function fileError(raw: string | undefined, doing: 'read' | 'save'): string {
+  // Gone from the list of instruction files, or gone from disk.
+  if (raw && /not-a-context-file|ENOENT/.test(raw)) {
+    return doing === 'save' ? 'This file was moved or deleted. Copy your text before closing.' : 'This file was moved or deleted.';
+  }
+  if (raw && /EACCES|EPERM|EROFS/.test(raw)) return `This computer didn’t allow YouCoded to ${doing} this file.`;
+  return raw || `Could not ${doing} this file.`;
+}
+
+export function ContextEditorOverlay({ project, file, onClose, startEditing = false }: ContextEditorOverlayProps) {
   // content = the on-disk text; draft = the editable copy. Save is disabled while equal.
   const [content, setContent] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -62,7 +76,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     setLoading(true);
     setLoadError(null);
     setSaveError(null);
-    setEditing(false);
+    setEditing(startEditing);
     setConfirming(false);
     setConflict(null);
     (async () => {
@@ -74,23 +88,24 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
         if (res && res.ok) {
           const text = res.content ?? '';
           setContent(text);
-          setDraft(text);
+          setDraft(toLf(text));
         } else {
           setContent(null);
-          setLoadError(res?.error || 'Could not read this file.');
+          setLoadError(fileError(res?.error, 'read'));
         }
       } catch (e: any) {
         if (cancelled) return;
         setContent(null);
-        setLoadError(e?.message || 'Could not read this file.');
+        setLoadError(fileError(e?.message, 'read'));
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [project.path, file.absolutePath]);
+  }, [project.path, file.absolutePath, startEditing]);
 
-  const dirty = content !== null && draft !== content;
+  // The text box hands back LF only, so the draft is compared as LF and written with the file's own endings.
+  const dirty = content !== null && draft !== toLf(content);
 
   // Writes; answers whether it landed.
   const doSave = async (opts?: { force?: boolean }): Promise<boolean> => {
@@ -98,23 +113,24 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     setSaveError(null);
     try {
       const api = (window.claude as any).project;
+      const next = withLineEndings(draft, content ?? '');
       // Read first: the assistant edits these files too, and a blind write would drop its changes.
       if (!opts?.force) {
         const now = await api.readContextFile(project.path, file.absolutePath);
-        if (!now?.ok) { setSaveError(now?.error || 'Could not save this file.'); return false; }
+        if (!now?.ok) { setSaveError(fileError(now?.error, 'save')); return false; }
         const disk: string = now.content ?? '';
-        if (disk !== content && disk !== draft) { setConflict({ disk }); return false; }
+        if (disk !== content && disk !== next) { setConflict({ disk }); return false; }
       }
-      const res = await api.writeContextFile(project.path, file.absolutePath, draft);
+      const res = await api.writeContextFile(project.path, file.absolutePath, next);
       if (res && res.ok) {
         // Close rather than stay on a stale editor.
         onClose();
         return true;
       }
       // Keep the overlay open with the draft intact.
-      setSaveError(res?.error || 'Could not save this file.');
+      setSaveError(fileError(res?.error, 'save'));
     } catch (e: any) {
-      setSaveError(e?.message || 'Could not save this file.');
+      setSaveError(fileError(e?.message, 'save'));
     } finally {
       setSaving(false);
       setConfirming(false);
@@ -136,7 +152,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
 
   const handleCancelEdit = () => {
     // Leave edit mode and discard in-progress changes.
-    setDraft(content ?? '');
+    setDraft(toLf(content ?? ''));
     setEditing(false);
     setConfirming(false);
     setSaveError(null);
@@ -147,7 +163,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
   const resolveUseDisk = () => {
     if (!conflict) return;
     setContent(conflict.disk);
-    setDraft(conflict.disk);
+    setDraft(toLf(conflict.disk));
     setEditing(false);
     setConflict(null);
   };
@@ -165,7 +181,17 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     },
     cancelEdit: handleCancelEdit,
   };
-  const { guard, dialog: unsavedDialog } = useUnsavedGuard(guardRef, file.absolutePath.split(/[\\/]/).pop() || file.label, true);
+  const fileName = file.absolutePath.split(/[\\/]/).pop() || file.label;
+  const { guard, dialog: unsavedDialog } = useUnsavedGuard(guardRef, fileName, true);
+
+  // The guard above covers moving around the app; a quit, window close or reload needs these, as in the file viewer.
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', handler);
+    const release = holdUnsavedEditor({ name: fileName, save: () => guardRef.current.saveEdit(), discard: () => guardRef.current.cancelEdit() });
+    return () => { window.removeEventListener('beforeunload', handler); release(); };
+  }, [dirty, fileName]);
   const close = () => guard(onClose);
 
   const handleReveal = () => {
@@ -219,7 +245,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
       {getCapabilities().openInOs && (
         <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleReveal}>
           <FolderIcon size={13} />
-          Reveal
+          Show in folder
         </button>
       )}
       <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleCopyPath}>
@@ -249,24 +275,29 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     </>
   ) : undefined;
 
+  // An instructions file is named for what it does; its file name stays, small.
+  const title = file.kind === 'claude-md' || file.kind === 'agents-md'
+    ? <>{SCOPE_LABEL[file.scope]} <span className="text-xs font-normal text-fg-muted">{file.label}</span></>
+    : file.label;
+
   return (
-    <ProjectDetailOverlay title={file.label} onClose={close} tools={tools} meta={meta}>
+    <ProjectDetailOverlay title={title} onClose={close} tools={tools} meta={meta}>
         <ScreenMark name="projects/context/editor" />
       {unsavedDialog}
       <div className="flex flex-col h-full min-h-0">
       {conflict && (
-        <DiskConflictNotice disk={conflict.disk} draft={draft} onUseDisk={resolveUseDisk} onKeepMine={() => void doSave({ force: true })} />
+        <DiskConflictNotice disk={toLf(conflict.disk)} draft={draft} onUseDisk={resolveUseDisk} onKeepMine={() => void doSave({ force: true })} />
       )}
       <div className="flex flex-col flex-1 min-h-0 px-5 py-4 gap-3">
         {/* Always visible at the top: how far an edit reaches. */}
         {!loadError && (isGlobal ? (
           <Callout tone="warning" title="Global file — affects every project." className="shrink-0">
-            Editing this changes how Claude works in every folder on this machine, not just this project.
+            Editing this changes how your assistant works in every folder on this machine, not just this project.
+            {' '}Chats already open keep the old version. Start a new chat to use it.
           </Callout>
         ) : (
           <div className={file.scope === 'project' ? 'py-1 text-xs text-fg-2 leading-relaxed shrink-0' : 'bg-inset border border-edge rounded-lg px-3 py-2 text-xs text-fg-2 shrink-0'}>
-            <strong>Project instructions.</strong> Editing this changes how Claude behaves across
-            every session in this project.
+            Editing this changes how your assistant behaves across every session in this project.
           </div>
         ))}
 
@@ -292,6 +323,8 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
             onChange={(e) => setDraft(e.target.value)}
             spellCheck={false}
             aria-label={`Edit ${file.label}`}
+            // Opened straight into editing (from another pop-up): the cursor goes here, not left on the button behind.
+            autoFocus={startEditing}
             className="flex-1 min-h-0 w-full font-mono leading-relaxed"
           />
         ) : (

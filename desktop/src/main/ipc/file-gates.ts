@@ -6,12 +6,11 @@
 import fs from 'fs';
 import path from 'path';
 import { isKnownRoot, isKnownProjectRef } from '../artifacts/read-service';
-import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
-import { uploadDir } from '../upload-store';
-import { canonicalize } from '../../shared/artifacts/canonicalize';
-import { readSidecarShared } from '../artifacts/artifact-store';
 import * as os from 'os';
 import { ownRecordingKey, recordingsRootReal } from '../media/recording-store';
+import { everyProjectInstructionsPath } from '../harness/injection/project-instructions';
+import { canonicalize } from '../../shared/artifacts/canonicalize';
+import { normalizeTypedPath } from '../phone-read-deny';
 import type { MainChannelCtx } from './channel-def';
 
 type Refusal = { ok: false; error: string };
@@ -30,24 +29,30 @@ export async function refuseUnknownProject(projectId: unknown, ctx: MainChannelC
   return (await isKnownProjectRef(projectId, opts.records ? sessionRoots(ctx) : [])) ? null : { ok: false, error: 'not-allowed' };
 }
 
-/** A record id the folder's sidecar actually holds. */
-export async function refuseUnlessRecorded(root: string, artifactId: string): Promise<Refusal | null> {
-  const sidecar = await readSidecarShared(root).catch(() => null);
-  const recorded = !!sidecar && !('corrupted' in sidecar) && sidecar.artifacts.some((a) => a.id === artifactId);
-  return recorded ? null : { ok: false, error: 'not-allowed' };
-}
+/** A paired phone or browser looking at a computer; false for the Android app's own page, which owns its backend. */
+export const isVisitor = (ctx: MainChannelCtx): boolean => ctx.door === 'remote' && !ctx.desktop;
 
 /**
- * Gate on a phone's fs:read-head (used only to preview its uploads): the upload temp folder, judged on the
- * resolved path, plus the deny list. Null = allowed. A missing file is judged by its typed name, so the answer
- * never reveals whether a path elsewhere exists.
+ * A visiting screen writes files in a project, but not these: a page's `.share` record holds the yes to a stranger's
+ * notes, and creating the every-project instructions is done on the computer (editing them is not). Judged on the
+ * real folder as well as the typed one, so a link or different capitals do not get round it.
  */
-export async function refuseHeadOutsideKnownFolders(filePath: unknown): Promise<{ ok: false; error: string } | null> {
-  if (typeof filePath !== 'string' || filePath.length === 0 || !path.isAbsolute(filePath)) return { ok: false, error: 'no path' };
-  if (await isPhoneDeniedFile(filePath)) return { ok: false, error: KEPT_ON_COMPUTER };
-  const real = await fs.promises.realpath(filePath).catch(() => path.resolve(filePath));
-  const upDir = canonicalize(await fs.promises.realpath(uploadDir()).catch(() => uploadDir()), null);
-  return canonicalize(real, null).startsWith(upDir + '/') ? null : { ok: false, error: 'not-allowed' };
+export async function refuseProtectedWrite(ctx: MainChannelCtx, ...targets: Array<string | undefined | null>): Promise<boolean> {
+  if (!isVisitor(ctx)) return false;
+  const everyProject = everyProjectInstructionsPath();
+  const home = await fs.promises.stat(path.dirname(everyProject)).catch(() => null); // benign: no folder yet, the typed name is still judged
+  for (const target of targets) {
+    if (typeof target !== 'string' || !target) continue;
+    const folder = path.dirname(path.resolve(target));
+    const real = await fs.promises.realpath(folder).catch(() => folder); // benign: a missing folder is judged by its typed name
+    if ([folder, real].some((f) => f.split(/[\\/]/).some((seg) => seg.toLowerCase() === '.share'))) return true;
+    // normalizeTypedPath: Windows opens `CLAUDE.md.` and `CLAUDE.md::$DATA` as CLAUDE.md.
+    if (path.basename(normalizeTypedPath(canonicalize(path.resolve(target), null))).toLowerCase() !== 'claude.md') continue;
+    const at = await fs.promises.stat(real).catch(() => null); // benign: as above
+    const sameFolder = folder === path.dirname(everyProject) || (!!home && !!at && at.dev === home.dev && at.ino === home.ino);
+    if (sameFolder && !await fs.promises.stat(everyProject).then(() => true, () => false)) return true; // benign: missing is what is being asked
+  }
+  return false;
 }
 
 /** A phone may read a recording only if its chat has an open session it can see (the folder is outside every

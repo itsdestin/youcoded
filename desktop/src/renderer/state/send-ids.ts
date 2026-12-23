@@ -10,6 +10,10 @@ export function newSendId(): string {
   return `s${Date.now().toString(36)}-${rand}-${(++counter).toString(36)}`;
 }
 
+/** A message kept on screen that is not a send of this screen's (a dismissed one): the computer's record has never
+ *  heard of the id, so asking would claim "didn't send" about something that may have. */
+export const KEPT_ID_PREFIX = 'kept-';
+
 /** `received` shows nothing. */
 export function noteFor(outcome: SendOutcome): 'unsure' | 'not-sent' | null {
   return outcome === 'received' ? null : outcome === 'not-received' ? 'not-sent' : 'unsure';

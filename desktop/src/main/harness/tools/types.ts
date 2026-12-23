@@ -59,10 +59,22 @@ export type SpecialistResumeOutcome =
    *  the only place to catch it; hiring again does go through a card. */
   | { status: 'definition-changed'; agentType: string };
 
+interface LocalVision {
+  /** 'ready' = the vision file is there; 'available' = published but not added; 'none' = none found. */
+  state: 'ready' | 'available' | 'none';
+  /** The vision file's size, for the button's own label. */
+  bytes: number | null;
+}
+
 // Runtime services injected into tools that need process-level collaborators.
 // Structural, so tests inject fakes and tools never import the implementations.
 export interface ToolServices {
+  /** For a model the app's own engine runs. Absent in tests and evals. */
+  localVision?: (modelId: string) => Promise<LocalVision | null>;
   search?: { search(query: string, signal: AbortSignal): Promise<{ results: Array<{ title: string; url: string; snippet?: string }>; source: string }> };
+  /** Keeps the content a Write or Edit is about to replace (artifacts/file-versions.ts). Never rejects.
+   *  Desktop and the phone app; absent in tests and evals. */
+  fileVersions?: { keep(absPath: string, before: Buffer, sessionId: string): Promise<void> };
   /** Picture preparation (image-prepare.ts), called before Read promises an
    *  over-limit image. Absent in tests; the reader's pixel gate still holds. */
   images?: ImagePreparerLike;
@@ -75,6 +87,15 @@ export interface ToolServices {
    *  presence attaches the media tools (harness-session.ts syncMediaTools). */
   media?: {
     run(req: { sessionId: string; tool: 'make_picture' | 'make_sound' | 'make_video'; args: Record<string, unknown>; cwd: string; chatRowId?: string | null; signal?: AbortSignal }): Promise<{ text: string; isError?: boolean; mediaId?: string }>;
+  };
+  /** The page tools (ListPages, ReadPageData, UpdatePageData) for a chat in `cwd`; null where Pages are not offered.
+   *  Its presence attaches them (session-tools.ts build()). */
+  pages?: {
+    server(cwd: string): import('../mcp/mcp-manager').ReadyServer | null;
+  };
+  /** Prints a page to PDF bytes. Computer only; its presence attaches MakeDocument (tools/make-document.ts). */
+  documents?: {
+    htmlToPdf(html: string, signal?: AbortSignal): Promise<Uint8Array>;
   };
   /** The Task tool's host callbacks. Slot and single-writer state are per parent,
    *  never host-global. Absent where the Task tool cannot be attached. */
@@ -116,6 +137,11 @@ export interface ToolServices {
       parentToolCallId: string;
       reservation: SpecialistReservation;
     }): Promise<SpecialistResumeOutcome>;
+  };
+  /** Outside agents (tools/linked-agent.ts): the ones switched on, and a hand-off to one. Root chats only. */
+  linkedAgents?: {
+    enabled(): Array<{ id: string; name: string }>;
+    run(req: { sessionId: string; agentId: string; prompt: string; cwd: string; toolCallId: string; signal: AbortSignal }): Promise<{ text: string; isError?: boolean }>;
   };
   /** The catalog fetch injected by ipc-handlers.ts; NativeSessionHost.toolWiring()
    *  merges it into `services.models`, which is what tools read. */
@@ -180,6 +206,13 @@ export interface ToolContext {
   /** Whether the SESSION's current model can see images (profile.supportsVision).
    *  Optional so test/one-off contexts default to the conservative false. */
   supportsVision?: boolean;
+  /** The model is one the app's own engine runs, so a missing vision file is something the person can look into. */
+  localEngine?: boolean;
+  /** That model's vision file as it is on disk now; asked only when a picture has to be refused. */
+  localVision?: () => Promise<LocalVision | null>;
+  /** toolOutputScale() of the session's context window: Read, Bash, Grep and Glob size their output
+   *  limits by it. Absent → 1. */
+  outputScale?: number;
   /** The session's picture limits (profile.imageLimits); Read prepares against them. Absent → prepare uses IMAGE_LIMITS_DEFAULT. */
   imageLimits?: ImageLimits;
   /** This session's background shell registry. Absent → Bash refuses
@@ -238,6 +271,8 @@ export interface NativeTool<A = any> {
   /** An MCP server's own JSON Schema, sent to the model as is (converting to zod is
    *  lossy). `inputSchema` stays permissive; the server validates its arguments. */
   rawInputSchema?: Record<string, unknown>;
+  /** Accepts a known slip before validation; the schema the model is shown stays as written. */
+  normalizeInput?: (input: unknown) => unknown;
   /** The permission SUBJECT for rule matching: Bash → command string; file
    *  tools → the file path; undefined → tool-name-only matching. */
   permissionSubject(args: A): string | undefined;
@@ -245,6 +280,9 @@ export interface NativeTool<A = any> {
    *  askUser() — guards/decide are skipped (asking permission to ask a question
    *  is absurd) and execute() never runs. */
   interactive?: boolean;
+  /** Every call asks the person, whatever the mode or a saved rule says (a deny still denies), and no "Always allow"
+   *  is ever kept. */
+  alwaysAsk?: boolean;
   /** Set on tools whose output comes from outside the machine (web, MCP): a non-error
    *  result is wrapped in <untrusted-content source="…">, since WebFetch/WebSearch
    *  need no permission and a page saying "run this" must read as data. */
@@ -252,6 +290,9 @@ export interface NativeTool<A = any> {
   /** How to widen this tool's output. Static because the pipeline cap in defineTool
    *  can cut a result the tool itself did not bound. */
   moreHint?: string;
+  /** Why this call is certain to be refused, or null. Asked only just before a permission card, so the person is
+   *  never asked to approve something that then does nothing. `execute` still refuses for itself. */
+  refuseBeforeAsking?(args: A, ctx: Pick<ToolContext, 'cwd' | 'readRegistry'>): Promise<string | null>;
   /** Capability-dependent description; undefined → `description`. A vision model
    *  not told it can read images never tries. */
   descriptionFor?(caps: { supportsVision: boolean }): string | undefined;

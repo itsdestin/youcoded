@@ -7,8 +7,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { ImportFileDialog } from '../src/renderer/components/project-view/ImportFileDialog';
 
-vi.mock('../src/renderer/platform', () => ({ getPlatform: vi.fn(() => 'electron') }));
-import { getPlatform } from '../src/renderer/platform';
+vi.mock('../src/renderer/platform', () => ({ getPlatform: () => 'electron', isAndroid: vi.fn(() => false), isRemoteMode: () => false }));
+import { isAndroid } from '../src/renderer/platform';
 
 const base = {
   sources: ['/home/d/Downloads/budget.xlsx'],
@@ -24,6 +24,19 @@ describe('ImportFileDialog', () => {
   // duplicates.
   afterEach(cleanup);
 
+  it('while the files copy, says so and cannot be pressed again or closed', () => {
+    const onConfirm = vi.fn(); const onCancel = vi.fn();
+    render(<ImportFileDialog {...base} onConfirm={onConfirm} onCancel={onCancel} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Copy$/ }));
+    const pressed = screen.getByRole('button', { name: 'Copying…' }) as HTMLButtonElement;
+    fireEvent.click(pressed);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(pressed.disabled).toBe(true);
+    for (const name of [/^Move$/, /^Cancel$/]) expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
   it('names the destination folder so the target is never a guess', () => {
     render(<ImportFileDialog {...base} />);
     expect(screen.getByText(/docs\//)).toBeTruthy();
@@ -37,11 +50,17 @@ describe('ImportFileDialog', () => {
 
   it('hides Move on Android, where the picker already copied the file', () => {
     // Android's picker hands over a temp copy, so "Move" would delete the copy and leave the original.
-    vi.mocked(getPlatform).mockReturnValue('android');
+    vi.mocked(isAndroid).mockReturnValue(true);
     render(<ImportFileDialog {...base} />);
     expect(screen.queryByRole('button', { name: /^Move$/ })).toBeNull();
     expect(screen.getByRole('button', { name: /^Copy$/ })).toBeTruthy();
-    vi.mocked(getPlatform).mockReturnValue('electron');
+    vi.mocked(isAndroid).mockReturnValue(false);
+  });
+
+  it('hides Move for a file sent from a phone, which is already a temp copy', () => {
+    render(<ImportFileDialog {...base} sources={['/tmp/claude-desktop-uploads/1797985657741-a.png']} />);
+    expect(screen.queryByRole('button', { name: /^Move$/ })).toBeNull();
+    expect(screen.getByText(/^Copy this file into/)).toBeTruthy();
   });
 
   it('confirms with the chosen mode', async () => {

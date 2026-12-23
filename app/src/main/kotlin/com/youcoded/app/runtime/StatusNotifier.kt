@@ -5,7 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import com.youcoded.app.MainActivity
 import org.json.JSONObject
 
@@ -35,9 +34,7 @@ class StatusNotifier(private val context: Context, private val ongoing: (String)
         // The app is on screen: the person can see the prompt, so no alert (and any old one goes).
         if (MainActivity.visible) { cancelNeeds(); return }
         for ((id, n) in current) if (posted.add(id)) {
-            val open = Intent(context, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                .putExtra(EXTRA_SESSION_ID, id)
+            val open = Notifier.openApp(context).putExtra(EXTRA_SESSION_ID, id)
             // A distinct request code per session, or Android would reuse the first session's intent for all.
             val tap = PendingIntent.getActivity(context, idFor(id), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             // A public version: the text can hold a command or path, so a locked phone shows only this line.

@@ -18,6 +18,7 @@ import { type PackResult } from './header/pack-sessions';
 import { pillLabelStyle } from './header/pill-label-style';
 import { pillSurfaceClass } from './header/control-states';
 import { useEscClose, useEscCovered } from '../hooks/use-esc-close';
+import { useDialogFocus } from './ui/use-dialog-focus';
 import { isTypingTarget } from '../utils/is-typing-target';
 import { ContextMenu } from './context-menu/ContextMenu';
 import SessionRenameDialog from './SessionRenameDialog';
@@ -33,6 +34,7 @@ import { usePillMenu } from './header/use-pill-menu';
 import { usePillMetrics, usePackedRow } from './header/use-pill-packing';
 import { SessionMenuLists } from './header/SessionMenuLists';
 import { SessionMenuFooter } from './header/SessionMenuFooter';
+import { SPECIALIST_SETTINGS_EVENT } from './SpecialistModelUnavailable';
 
 interface Props {
   sessions: SessionEntry[];
@@ -107,6 +109,12 @@ export default function SessionStrip({
   // A past chat continued from the reader closes the menu that was waiting under it.
   const continuedCount = usePastChatContinued();
   useEffect(() => { if (continuedCount) setMenuOpen(false); }, [continuedCount]);
+  // "Set up" in the new chat form's model list opens Settings, which this popover would cover.
+  useEffect(() => {
+    const close = () => setMenuOpen(false);
+    window.addEventListener(SPECIALIST_SETTINGS_EVENT, close);
+    return () => window.removeEventListener(SPECIALIST_SETTINGS_EVENT, close);
+  }, []);
   useTagRegistry(); // loads the tags before the menu opens: the buddy's window has no other early reader
   const [shiftNavIdx, setShiftNavIdx] = useState<number>(-1);
   const shiftNavActive = useRef(false);
@@ -189,6 +197,9 @@ export default function SessionStrip({
 
       // Bare Shift press — start hold timer to open dropdown
       if (e.key === 'Shift' && !e.ctrlKey && !e.altKey && !e.metaKey && !shiftNavActive.current) {
+        // A held key repeats (Windows): a repeat must not start the hold again after a click or scroll cancelled it.
+        if (e.repeat) return;
+        if (shiftHoldTimer.current) clearTimeout(shiftHoldTimer.current);
         shiftHoldTimer.current = setTimeout(() => {
           shiftHoldTimer.current = null;
           shiftNavActive.current = true;
@@ -198,6 +209,8 @@ export default function SessionStrip({
         }, 350);
         return;
       }
+
+      if (e.key === 'Shift' && e.repeat) return;
 
       // Arrow keys while shift-nav is active
       if (shiftNavActive.current && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
@@ -242,11 +255,32 @@ export default function SessionStrip({
       }
     };
 
+    // Shift used for a click or a scroll is a selection, not a hold for the list.
+    const cancelHold = () => {
+      if (!shiftHoldTimer.current) return;
+      clearTimeout(shiftHoldTimer.current);
+      shiftHoldTimer.current = null;
+    };
+    // The key's release goes to whatever took focus, so the list would stay open and keep taking the arrow keys.
+    const onBlur = () => {
+      cancelHold();
+      if (!shiftNavActive.current) return;
+      shiftNavActive.current = false;
+      setShiftNavIdx(-1);
+      setMenuOpen(false);
+    };
+
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('mousedown', cancelHold, true);
+    window.addEventListener('wheel', cancelHold, { capture: true, passive: true });
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('mousedown', cancelHold, true);
+      window.removeEventListener('wheel', cancelHold, true);
+      window.removeEventListener('blur', onBlur);
       if (shiftHoldTimer.current) clearTimeout(shiftHoldTimer.current);
     };
   }, [sessions, activeSessionId, onSelectSession]);
@@ -261,7 +295,7 @@ export default function SessionStrip({
   });
   const { handlePillContextMenu, pillMenuEntries, renameId, setRenameId, pillMenu, setPillMenu } = usePillMenu({ sessions, windowDirectory, myWindowId, viewer });
   const { expandArmed, displayPack, peekRoom } = usePackedRow({
-    sessions, activeSessionId, metrics, measurementsOf, pillBarRef, packRef, frozenPackRef, dragId, dragLeft, postDropHold,
+    sessions, activeSessionId, metrics, measurementsOf, pillBarRef, packRef, frozenPackRef, dragId, dragLeft, postDropHold, hoveredId,
   });
   dotIdsRef.current = new Set(displayPack.collapsed); // which pills are dots, for the drag's frame loop
 
@@ -277,6 +311,9 @@ export default function SessionStrip({
     if (phoneRef.current && showNewFormRef.current) { setShowNewForm(false); return; }
     setMenuOpen(false); setShowNewForm(false);
   }, []));
+  // The dropdown opened from the keyboard takes focus and hands it back. Not the Shift-hold switcher, which
+  // must leave focus where it is, nor the phone's full-screen menu.
+  const menuFocusRef = useDialogFocus(menuOpen && !phone && !shiftNavActive.current, menuIsTop, dropdownRef, true);
   // A popup opened from the phone menu (Session details, the close question) draws over it (phoneMenuStyle).
   const menuCovered = useEscCovered(menuOpen && phone, menuIsTop);
   // The phone cards' buttons (header/phone-session-card.tsx). One stable object whose handlers read the
@@ -313,7 +350,7 @@ export default function SessionStrip({
     );
     setMenuOpen(false);
     setShowNewForm(false);
-    form.setDangerous(defaultSkipPermissions || false);
+    form.setDangerous(false);
     form.setModel(defaultModel || 'sonnet');
     setLaunchInNewWindow(false);
     // The remembered default, not the literal 'claude': a ChatGPT-only install's default would otherwise last one chat.
@@ -573,6 +610,8 @@ export default function SessionStrip({
             ref={triggerBtnRef}
             onClick={phone ? undefined : handleMenuToggle}
             aria-label={phone && hiddenCount > 0 ? `All sessions (${hiddenCount} more)` : undefined}
+            aria-haspopup="dialog"
+            aria-expanded={menuOpen}
             className={`flex items-center justify-center gap-0.5 h-5 ${phone ? '-ml-1' : 'ml-1'} rounded-sm ${phone ? '' : 'hover:bg-inset'} transition-colors text-fg-muted hover:text-fg-2 w-5`}
           >
             <svg className={`w-3 h-3 shrink-0 transition-transform ${menuOpen ? 'rotate-180' : ''} ${phone ? 'hidden' /* phone layout: a full-screen menu, not a dropdown, so no arrow */ : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
@@ -587,7 +626,9 @@ export default function SessionStrip({
       {(menuOpen || menuLeaving) && createPortal(
         <>
         <div
-          ref={dropdownRef}
+          ref={menuFocusRef}
+          role="group"
+          aria-label="Sessions"
           {...menuSwipe}
           // The phone layout's full-screen menu: globals.css keeps sideways touches inside it for the closing swipe.
           data-phone-menu={phone ? '' : undefined}

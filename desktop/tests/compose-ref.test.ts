@@ -355,3 +355,10 @@ describe('the marker reaches the PTY byte-identical through the real submit chun
     });
   });
 });
+
+describe('"Ask about this" on a whole file', () => {
+  it('labels the sent chip with the file name when there is no quote, line or cell', () => {
+    const ref = decodeOne(marker({ id: genRefId(), kind: 'doc', path: '/p/Club dues.xlsx', fileName: 'Club dues.xlsx', quote: '', label: 'Club dues.xlsx' }));
+    expect(ref.label).toBe('Club dues.xlsx');
+  });
+});

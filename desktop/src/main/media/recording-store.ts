@@ -1,5 +1,6 @@
 // Writes a composer recording. Security: main writes it, and only after checking it is a plain 16 kHz mono 16-bit WAV, so this
 // channel cannot put arbitrary files on disk. Bytes arrive raw, or as base64 from Android.
+import { localDay } from './format';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import type { RecordingSaveResult } from '../../shared/media-types';
@@ -46,7 +47,7 @@ export async function saveRecording(a: SaveRecordingArgs): Promise<RecordingSave
     // A linked folder could send a save outside our folder.
     if (!(await isPlainFolder(dir))) return { ok: false, error: 'The Recordings folder is not an ordinary folder, so the recording was not saved.' };
     const d = (a.now ?? (() => new Date()))();
-    const stem = `Recording ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}`;
+    const stem = `Recording ${localDay(d)} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}`;
     for (let n = 1; n < 1000; n++) {
       const name = `${stem}${n === 1 ? '' : ` (${n})`}.wav`;
       const file = path.join(await fs.realpath(dir), name);

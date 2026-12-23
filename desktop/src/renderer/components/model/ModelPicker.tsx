@@ -8,6 +8,7 @@ import { SearchFilterPill } from '../ui/SearchFilterPill';
 import { POPOVER_Z } from '../overlays/Overlay';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { useOnRemoteReconnect } from '../../hooks/useOnRemoteReconnect';
+import { prefersTouchInput } from '../../utils/touch-input';
 import type { PortableModelRef } from '../../../shared/types';
 
 // ONE model list, used everywhere a model gets chosen. The runtime is DERIVED from the
@@ -26,20 +27,31 @@ import {
   isRecommendedOpenRouterModel,
 } from '../../../shared/recommended-models';
 import { matchesQuery } from '../../../shared/text-match';
+import { isLocalEndpoint } from '../../../shared/provider-types';
 // WHY: search can match 300+ rows, so the list draws through the shared reveal window.
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useScrollFade } from '../../hooks/useScrollFade';
 import { ANTIGRAVITY_BRAND, resolveModelBrand, type ProviderIconKey } from '../provider-brand';
 import { ProviderIcon } from '../ProviderIcon';
+import { TerminalIcon } from '../Icons';
 import { nativeChoiceNeedsApiKey, unavailableReason, useClaudeStatus, type CatalogRow, type ProviderRow } from './availability';
+import { useDownloadingModels } from './useDownloadingModels';
+import { ChooseHowPowered, openModelSettings } from './ChooseHowPowered';
 
 import { getCapabilities } from '../../platform';
+import { KNOWN_LINKED_AGENTS } from '../../../shared/linked-agents';
+import { showOtherAgents } from '../linked-agents-nav';
+import { lastInputWasPointer } from '../../utils/input-modality';
 
 export type ModelChoice =
   | { runtime: 'claude'; alias: string }
   | { runtime: 'native'; providerId: string; modelId: string }
   // Antigravity: `modelId` is agy's model FAMILY id; missing = agy's default.
   | { runtime: 'antigravity'; modelId?: string };
+
+/** A list row: a model, or the new-chat forms' plain terminal. Kept out of ModelChoice, so it can never be saved as a
+ *  default or switched to mid-chat. */
+type RowChoice = ModelChoice | { runtime: 'shell' };
 
 /** Display labels only; the aliases are canonical in shared/model-ids.ts. */
 const CLAUDE_LABELS: Record<ClaudeAlias, string> = {
@@ -50,6 +62,8 @@ const CLAUDE_MODELS = CLAUDE_ALIASES.map((alias) => ({ alias, label: CLAUDE_LABE
 const CLAUDE_SOURCE = 'claude';
 const ANTIGRAVITY_SOURCE = 'antigravity';
 const ANTIGRAVITY_SOURCE_LABEL = 'Google';
+const TERMINAL_SOURCE = 'terminal';
+const TERMINAL_SOURCE_LABEL = 'No assistant';
 
 /**
  * How far brand colour spreads into the text: 'mark' = marks only; 'current' = also the
@@ -59,7 +73,7 @@ const ANTIGRAVITY_SOURCE_LABEL = 'Google';
 interface Entry {
   key: string;
   label: string;
-  choice: ModelChoice;
+  choice: RowChoice;
   sourceId: string;      // 'claude' or a providerId — the filter dimension
   sourceLabel: string;   // rendered inline after the divider dot
   local: boolean;        // local-engine models, for the "runs on this device" filter
@@ -83,6 +97,7 @@ const downloadedHere = (e: Entry) => e.local && !e.unavailable;
  * chip uses, so a model keeps one identity. Null = caller shows ModelIcon, never a wrong mark.
  */
 function brandForEntry(e: Entry): { icon?: ProviderIconKey; color: string } | null {
+  if (e.choice.runtime === 'shell') return null;
   if (e.choice.runtime === 'claude') {
     return { icon: 'claudecode', color: 'var(--brand-claude)' };
   }
@@ -92,7 +107,8 @@ function brandForEntry(e: Entry): { icon?: ProviderIconKey; color: string } | nu
   return brand ? { icon: brand.icon, color: brand.color } : null;
 }
 
-function choiceKey(c: ModelChoice): string {
+function choiceKey(c: RowChoice): string {
+  if (c.runtime === 'shell') return TERMINAL_SOURCE;
   if (c.runtime === 'antigravity') return `antigravity:${c.modelId ?? 'default'}`;
   return c.runtime === 'claude' ? `claude:${c.alias}` : `${c.providerId}:${c.modelId}`;
 }
@@ -106,6 +122,7 @@ const BAND_CLAUDE = 1;
 const BAND_PLAN = 2;
 const BAND_RECOMMENDED = 3;
 const BAND_ANTIGRAVITY = 4;
+const BAND_TERMINAL = 5;
 
 /** The band a catalog row belongs to, or undefined (including rows a connected plan replaced). */
 function bandFor(
@@ -151,6 +168,34 @@ function loadFavorites(): Set<string> {
 
 function saveFavorites(next: Set<string>): void {
   try { localStorage.setItem(FAV_KEY, JSON.stringify([...next])); } catch { /* storage blocked */ }
+}
+
+// The last few models picked, this device only: switching away from one must not mean searching for it again.
+const RECENT_KEY = 'youcoded-model-recent';
+const RECENT_KEPT = 3;
+
+function loadRecent(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch { return []; }
+}
+
+/** Newest first; the model switched away from counts too, since it may have been chosen elsewhere. */
+function rememberRecent(...keys: string[]): string[] {
+  const next = [...new Set([...keys, ...loadRecent()])].slice(0, RECENT_KEPT);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* benign: storage blocked, so the list only forgets */ }
+  return next;
+}
+
+/** The outside agent a search names, when it names one: a model search shows only models, so someone looking for
+ *  the Codex or OpenCode PROGRAM would take a model for it. A short fragment ("code", "gemini") is not a name. */
+function agentSearched(q: string): string | null {
+  const hit = KNOWN_LINKED_AGENTS.find(({ name }) => {
+    const n = name.toLowerCase();
+    return q === n || (q.length >= 5 && n.startsWith(q) && n !== 'gemini cli');
+  });
+  return hit?.name ?? null;
 }
 
 function StarGlyph({ filled }: { filled: boolean }) {
@@ -207,10 +252,12 @@ export default function ModelPicker({
   onSelect,
   includeClaude = true,
   includeAntigravity = false,
+  terminal,
   includeNative: includeNativeWanted = true,
   runsOn = 'this-screen',
   onManageModels,
   prefill,
+  onPrefillMissed,
   defaultOpen = false,
   layout = 'floating',
   pinSelectedToTop = false,
@@ -236,18 +283,22 @@ export default function ModelPicker({
    * conversation onto another agent.
    */
   includeAntigravity?: boolean;
+  /** Offer a plain terminal. Only the new-chat forms, and only on the computer's own window. */
+  terminal?: { selected: boolean; onSelect: () => void };
   /**
    * WHERE the model will run. 'this-screen' hides native models on a screen that cannot run
    * them; 'host' (saved or run by the computer) lets a phone pick them too.
    */
   runsOn?: 'this-screen' | 'host';
-  /** Opens Settings → Model Providers; omit to drop the footer. */
-  onManageModels?: () => void;
+  /** Opens Settings → Model Providers (or Local models); omit to drop the footer. */
+  onManageModels?: (page?: 'local') => void;
   /**
    * Resume-time pre-fill. Matched by modelId + provider TYPE, because providerId is per-device.
    * No match leaves it unfilled: never an error or a substitute.
    */
   prefill?: PortableModelRef;
+  /** The list loaded and holds no match for `prefill`. */
+  onPrefillMissed?: () => void;
   /** Start expanded, for a host where the picker IS the surface. */
   defaultOpen?: boolean;
   /**
@@ -268,6 +319,9 @@ export default function ModelPicker({
   // WHY: the app's own engine can only be offered where this screen says `nativeSessions`
   // (over remote access, the computer's version decides); otherwise a pick silently does nothing.
   const includeNative = includeNativeWanted && (runsOn === 'host' || getCapabilities().nativeSessions);
+  const includeTerminal = !!terminal;
+  // What is picked, the terminal included.
+  const shown: RowChoice | null = terminal?.selected ? { runtime: 'shell' } : value;
   const nativeHiddenHere = includeNativeWanted && !includeNative;
   const [providers, setProviders] = useState<ProviderRow[]>([]);
   const [catalog, setCatalog] = useState<CatalogRow[]>([]);
@@ -280,6 +334,7 @@ export default function ModelPicker({
   const [sources, setSources] = useState<Set<string>>(new Set());
   const [localOnly, setLocalOnly] = useState(false);
   const [favorites, setFavorites] = useState<Set<string>>(loadFavorites);
+  const [recent, setRecent] = useState<string[]>(loadRecent);
   // WHY re-read on open: a settings toggle can change this while the picker stays mounted.
   const readRecommendedHidden = () => {
     try { return localStorage.getItem(RECOMMENDED_MODELS_HIDDEN_KEY) === '1'; } catch { return false; }
@@ -367,6 +422,7 @@ export default function ModelPicker({
       if ((e as { code?: unknown } | null)?.code === 'REMOTE_UNSUPPORTED') {
         setRefreshUnsupported(true);
         setRefreshState({ kind: 'idle' });
+        setReload((n) => n + 1);
         return;
       }
       // Which source failed is unknown here: never invent one.
@@ -425,6 +481,8 @@ export default function ModelPicker({
             { runtime: 'native', providerId: match.providerId, modelId: match.id },
             { provider: prov?.label ?? match.providerId, model: match.label ?? match.id },
           );
+        } else {
+          onPrefillMissed?.();
         }
       }
     }).catch((e: unknown) => {
@@ -440,6 +498,7 @@ export default function ModelPicker({
     if (open) {
       setSearch(''); setFilterOpen(false); setFreeformFor(null);
       setRecommendedHidden(readRecommendedHidden());
+      setRecent(loadRecent());
     }
   }, [open]);
   // A finished check belongs to the search it ran on; a new search offers it again.
@@ -450,8 +509,19 @@ export default function ModelPicker({
   // ESC closes the filter first, then the panel. 'inline' has no closed state, so there ESC
   // otherwise reaches the host dialog.
   useEscClose(open && (!embedded || filterOpen), useCallback(() => {
-    if (filterOpen) setFilterOpen(false); else setOpen(false);
+    if (filterOpen) setFilterOpen(false); else { setOpen(false); triggerRef.current?.focus(); }
   }, [filterOpen]));
+
+  // Opening the list puts the keyboard in its search box, once per open. Never where that would raise an
+  // on-screen keyboard over the list (as CommandDrawer), nor in a picker that sits open inside a settings row.
+  const searchFocused = useRef(false);
+  const panelUp = open && (flat || (!embedded && !!panelPos));
+  useEffect(() => {
+    if (!panelUp) { searchFocused.current = false; return; }
+    if (searchFocused.current || prefersTouchInput()) return;
+    searchFocused.current = true;
+    pillRef.current?.querySelector('input')?.focus({ preventScroll: true });
+  }, [panelUp]);
 
   useLayoutEffect(() => { if (open) measure(); }, [open, measure]);
   useLayoutEffect(() => { if (open && filterOpen) measure(); }, [open, filterOpen, measure]);
@@ -538,15 +608,38 @@ export default function ModelPicker({
         });
       }
     }
+    if (includeTerminal) {
+      out.push({
+        key: TERMINAL_SOURCE, label: 'Terminal', choice: { runtime: 'shell' },
+        sourceId: TERMINAL_SOURCE, sourceLabel: TERMINAL_SOURCE_LABEL, local: false, band: BAND_TERMINAL,
+      });
+    }
     return out;
-  }, [providers, catalog, includeClaude, includeNative, includeAntigravity, claudeStatus]);
+  }, [providers, catalog, includeClaude, includeNative, includeAntigravity, includeTerminal, claudeStatus]);
 
-  const anyPickable = useMemo(() => entries.some((e) => !e.unavailable), [entries]);
+  // Not the terminal: it must not hide "Choose how answers are powered".
+  const anyPickable = useMemo(() => entries.some((e) => !e.unavailable && e.choice.runtime !== 'shell'), [entries]);
+  const downloading = useDownloadingModels(open && includeNative);
   /** A provider is ready but returned no models (offline setup). */
-  const keySavedNoModels = useMemo(
-    () => includeNative && providers.some((p) => p.ready && p.type !== 'local-engine' && !catalog.some((c) => c.providerId === p.id)),
+  const emptyProviders = useMemo(
+    () => (includeNative ? providers.filter((p) => p.ready && p.type !== 'local-engine' && !catalog.some((c) => c.providerId === p.id)) : []),
     [providers, catalog, includeNative],
   );
+  const keySavedNoModels = emptyProviders.length > 0;
+  /** Set when every one of them is a model app on this computer: being online has nothing to do with it. */
+  const emptyLocalApp = emptyProviders.every((p) => p.type === 'openai-compatible' && isLocalEndpoint(p.baseUrl)) ? emptyProviders[0] : undefined;
+
+  // Only the computer's own connection check may blame the connection.
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    if (!open || anyPickable || !keySavedNoModels) return;
+    let cancelled = false;
+    void Promise.resolve(window.claude?.network?.check?.()).then(
+      (r: { online?: boolean } | undefined) => { if (!cancelled) setOffline(r?.online === false); },
+      () => { if (!cancelled) setOffline(false); },
+    );
+    return () => { cancelled = true; };
+  }, [open, anyPickable, keySavedNoModels, reload]);
 
   /** Ready or not, so the filter chips can reach a greyed source. */
   const listedProviders = useMemo(
@@ -577,17 +670,26 @@ export default function ModelPicker({
   const activeFilter = localOnly || sources.size > 0;
 
   const rows = useMemo(() => {
+    // The terminal is not a recommendation, so hiding those keeps it.
+    const byDefault = (e: Entry) => favorites.has(e.key) || downloadedHere(e) || e.choice.runtime === 'shell'
+      || (e.band !== undefined && !recommendedHidden) || (recent.includes(e.key) && !e.unavailable);
+    // Where none of those can be used, the models that can are listed too: never only greyed rows, or none with
+    // nothing picked, while one works. A list emptied by hiding recommendations stays as asked.
+    const offered = entries.filter((e) => byDefault(e) && e.choice.runtime !== 'shell');
+    const noneUsable = offered.every((e) => e.unavailable) && (offered.length > 0 || (!shown && !recommendedHidden));
     const pool = (searching || activeFilter)
       ? entries
-      : entries.filter((e) => favorites.has(e.key) || downloadedHere(e) || (e.band !== undefined && !recommendedHidden));
+      : entries.filter((e) => byDefault(e) || (noneUsable && !e.unavailable));
     const filtered = pool.filter((e) => {
       if (localOnly && !e.local) return false;
       if (sources.size && !sources.has(e.sourceId)) return false;
       if (!matchesQuery(q, e.label, e.sourceLabel)) return false;
       return true;
     });
-    // Favourites, then models downloaded here, then bands in order.
-    const rank = (e: Entry) => (favorites.has(e.key) ? 0 : downloadedHere(e) ? 1 : 2);
+    // Favourites, then models downloaded here or used lately, then bands in order. A row a band already shows
+    // stays in its band.
+    const usedLately = (e: Entry) => recent.includes(e.key) && !e.unavailable && (e.band === undefined || recommendedHidden);
+    const rank = (e: Entry) => (favorites.has(e.key) ? 0 : downloadedHere(e) || usedLately(e) ? 1 : 2);
     const sorted = filtered.slice().sort((a, b) => {
       const byRank = rank(a) - rank(b);
       if (byRank !== 0) return byRank;
@@ -595,8 +697,8 @@ export default function ModelPicker({
     });
     // The pin runs AFTER the band sort so it leads the whole list; skipped while searching.
     let ordered = sorted;
-    if (pinSelectedToTop && !searching && value) {
-      const currentKey = choiceKey(value);
+    if (pinSelectedToTop && !searching && shown) {
+      const currentKey = choiceKey(shown);
       const idx = sorted.findIndex((e) => e.key === currentKey);
       if (idx > 0) {
         const reordered = sorted.slice();
@@ -614,7 +716,7 @@ export default function ModelPicker({
       ...ordered.filter((e) => e.unavailable === undefined),
       ...ordered.filter((e) => e.unavailable !== undefined),
     ];
-  }, [entries, favorites, searching, localOnly, sources, q, pinSelectedToTop, value, recommendedHidden]);
+  }, [entries, favorites, recent, searching, localOnly, sources, q, pinSelectedToTop, value, recommendedHidden]);
 
   // WHY: reset on the query VALUES, not `rows` identity, so starring a row mid-scroll does not
   // collapse the window.
@@ -637,6 +739,7 @@ export default function ModelPicker({
   const activeFilters = (sources.size ? 1 : 0) + (localOnly ? 1 : 0);
 
   const currentLabel = useMemo(() => {
+    if (terminal?.selected) return `Terminal · ${TERMINAL_SOURCE_LABEL}`;
     if (!value) return emptyLabel;
     // No model chosen means Antigravity's default: name it rather than the bare "Antigravity".
     if (value.runtime === 'antigravity' && !value.modelId) {
@@ -655,26 +758,37 @@ export default function ModelPicker({
       const known = value.modelId ? catalog.find((m) => m.providerId === 'antigravity' && m.id === value.modelId) : undefined;
       return known ? `${known.label} · ${ANTIGRAVITY_SOURCE_LABEL}` : 'Antigravity';
     }
+    // A provider saved with no model yet is no choice, not a blank one.
+    if (!value.modelId) return emptyLabel;
     // A saved model this screen hides still shows its friendly name.
     const row = catalog.find((m) => m.id === value.modelId && m.providerId === value.providerId);
     const prov = providers.find((p) => p.id === value.providerId);
     return row ? `${row.label}${prov ? ` · ${prov.label}` : ''}` : value.modelId;
-  }, [value, entries, emptyLabel, catalog, providers]);
+  }, [value, terminal?.selected, entries, emptyLabel, catalog, providers]);
 
-  const pick = (c: ModelChoice, label?: { provider: string; model: string }) => { onSelect(c, label); setOpen(false); setFilterOpen(false); };
+  const pick = (c: RowChoice, label?: { provider: string; model: string }) => {
+    if (c.runtime === 'shell') terminal?.onSelect();
+    else {
+      onSelect(c, label);
+      setRecent(rememberRecent(choiceKey(c), ...(value ? [choiceKey(value)] : [])));
+    }
+    // The pressed row is about to vanish.
+    if (!lastInputWasPointer()) triggerRef.current?.focus();
+    setOpen(false); setFilterOpen(false);
+  };
 
   /** From `value`, not `entries`: there is no row before the catalog loads or for a typed id. */
   const currentBrand = useMemo(() => {
-    if (!value) return null;
+    if (!value || terminal?.selected) return null;
     if (value.runtime === 'claude') return { icon: 'claudecode' as ProviderIconKey, color: 'var(--brand-claude)' };
     if (value.runtime === 'antigravity') return { icon: ANTIGRAVITY_BRAND.icon as ProviderIconKey, color: ANTIGRAVITY_BRAND.color };
     const providerType = providers.find((p) => p.id === value.providerId)?.type;
     const b = resolveModelBrand(value.modelId, providerType);
     return b ? { icon: b.icon, color: b.color } : null;
-  }, [value, providers]);
+  }, [value, terminal?.selected, providers]);
 
   const row = (e: Entry) => {
-    const selected = !!value && choiceKey(value) === e.key && !e.unavailable;
+    const selected = !!shown && choiceKey(shown) === e.key && !e.unavailable;
     const fav = favorites.has(e.key);
     const brand = brandForEntry(e);
     // On the accent fill the mark uses currentColor: brand colour can fail contrast on a
@@ -704,6 +818,7 @@ export default function ModelPicker({
             >
               {brand?.icon
                 ? <ProviderIcon icon={brand.icon} size={13} />
+                : e.choice.runtime === 'shell' ? <TerminalIcon className="w-3 h-3" />
                 : <ModelIcon className="w-3 h-3 opacity-40" />}
             </span>
             <span className="truncate block min-w-0">
@@ -712,9 +827,17 @@ export default function ModelPicker({
             </span>
           </button>
           </Tooltip>
-          {/* Outside the row button (buttons cannot nest), so "Add an API key" can be its own control. */}
-          {e.unavailable && (
-            e.needsApiKey ? (
+          {/* Outside the row button (buttons cannot nest), so a reason with a fix can be its own control. */}
+          {e.unavailable && (() => {
+            // Claude Code installs on demand: its greyed rows link to the Claude card that has Install.
+            const install = !e.needsApiKey && e.sourceId === CLAUDE_SOURCE && claudeStatus?.state === 'not-installed';
+            const label = e.needsApiKey ? `Add an API key for ${e.sourceLabel}`
+              : install ? 'Install Claude Code'
+              // Both are fixed on that provider's card in Cloud providers.
+              : e.unavailable === 'Sign in to use' || e.unavailable === 'Antigravity not installed' ? `${e.sourceLabel}: ${e.unavailable}`
+              : null;
+            if (!label) return <span className="ml-auto shrink-0 pl-2 text-3xs text-fg-faint">{e.unavailable}</span>;
+            return (
               <button
                 type="button"
                 onClick={() => {
@@ -722,29 +845,13 @@ export default function ModelPicker({
                   if (onManageModels) onManageModels();
                   else window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
                 }}
-                aria-label={`Add an API key for ${e.sourceLabel}`}
+                aria-label={label}
                 className="ml-auto shrink-0 pl-2 pr-1 text-3xs text-fg-faint hover:text-fg-2 hover:underline focus-visible:underline transition-colors coarse-hit"
               >
-                {e.unavailable}
+                {install ? 'Install Claude Code' : e.unavailable}
               </button>
-            ) : e.sourceId === CLAUDE_SOURCE && claudeStatus?.state === 'not-installed' ? (
-              // Claude Code installs on demand: its greyed rows link to the Claude card that has Install.
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  if (onManageModels) onManageModels();
-                  else window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
-                }}
-                aria-label="Install Claude Code"
-                className="ml-auto shrink-0 pl-2 pr-1 text-3xs text-fg-faint hover:text-fg-2 hover:underline focus-visible:underline transition-colors coarse-hit"
-              >
-                Install Claude Code
-              </button>
-            ) : (
-              <span className="ml-auto shrink-0 pl-2 text-3xs text-fg-faint">{e.unavailable}</span>
-            )
-          )}
+            );
+          })()}
           {/* touch-reveal + coarse-hit: hover does not exist on touch. On-accent colour when selected,
               for the same contrast reason as the mark. */}
           <Tooltip text={fav ? 'Remove from favourites' : 'Add to favourites'}>
@@ -780,7 +887,7 @@ export default function ModelPicker({
         aria-haspopup="listbox"
         aria-expanded={open}
         // The host's <label> is not associated with this button, so name it here.
-        aria-label="Model"
+        aria-label={`Model: ${currentLabel}`}
         // `bg-well border-edge`: hosts put this on a `bg-inset` card, where the shared field fill is
         // invisible. `triggerClassName` opts back out.
         className={fieldClasses('sm', `w-full text-left truncate flex items-center gap-1.5 justify-between ${triggerClassName ?? 'bg-well border-edge'} ${FIELD_TRIGGER_STATES}`)}
@@ -789,9 +896,10 @@ export default function ModelPicker({
         <span className="w-3 h-3 shrink-0 inline-flex items-center justify-center" style={currentBrand ? { color: currentBrand.color } : undefined}>
           {currentBrand?.icon
             ? <ProviderIcon icon={currentBrand.icon} size={12} />
+            : terminal?.selected ? <TerminalIcon className="w-3 h-3 text-fg-muted" />
             : <ModelIcon className="w-3 h-3 text-fg-muted" />}
         </span>
-        <span className={`flex-1 truncate ${value ? '' : 'text-fg-muted'}`}>{currentLabel}</span>
+        <span className={`flex-1 truncate ${shown ? '' : 'text-fg-muted'}`}>{currentLabel}</span>
         <svg className={`w-3 h-3 shrink-0 text-fg-faint transition-transform ${open ? 'rotate-180' : ''}`}
           fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
@@ -838,28 +946,24 @@ export default function ModelPicker({
                       <p className="text-xs text-fg-muted leading-relaxed">These models can only be chosen on your computer.</p>
                     </div>
                   )}
-                  {/* A ready provider with no models (offline setup): the key is saved, the list needs the internet. */}
+                  {/* A ready provider with no models: the key is saved, the list did not arrive. */}
                   {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && keySavedNoModels && (
                     <div className="px-4 py-4 text-center space-y-2.5">
-                      <p className="text-xs text-fg-muted leading-relaxed">Your provider is saved, but its list of models could not be loaded. Models load when you are back online.</p>
-                      <Button variant="secondary" size="sm" onClick={() => setReload((n) => n + 1)}>Try again</Button>
+                      <p className="text-xs text-fg-muted leading-relaxed">
+                        {emptyLocalApp
+                          ? `No models from ${emptyLocalApp.label}. Check that it is running and has a model downloaded.`
+                          : `Your provider is saved, but its list of models could not be loaded.${offline ? ' Models load when you are back online.' : ''}`}
+                      </p>
+                      <Button variant="secondary" size="sm" disabled={refreshState.kind === 'running'}
+                        onClick={() => { if (canRefresh) void refreshModelList(); else setReload((n) => n + 1); }}>Try again</Button>
                     </div>
                   )}
-                  {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && !keySavedNoModels && (
-                    <div className="px-4 py-4 text-center space-y-2.5">
-                      <p className="text-xs text-fg-muted leading-relaxed">You have not set up any model providers.</p>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        onClick={() => {
-                          setOpen(false);
-                          if (onManageModels) onManageModels();
-                          else window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
-                        }}
-                      >
-                        Add provider
-                      </Button>
-                    </div>
+                  {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && !keySavedNoModels && downloading.length === 0 && (
+                    <ChooseHowPowered onChoose={(page) => {
+                      setOpen(false);
+                      if (onManageModels) onManageModels(page);
+                      else openModelSettings(page);
+                    }} />
                   )}
                   {onClear && (
                     <div className="group/model flex items-center px-2">
@@ -876,12 +980,27 @@ export default function ModelPicker({
                       </div>
                     </div>
                   )}
+                  {/* Not choosable yet, so plain rows, above the models that are. */}
+                  {downloading.filter((d) => !q || d.name.toLowerCase().includes(q)).map((d) => (
+                    <div key={d.id} className={`flex items-center gap-2 py-2 text-xs text-fg-faint ${flat ? 'px-2' : 'px-4'}`}>
+                      <span className="w-3.25 shrink-0 inline-flex items-center justify-center"><ModelIcon className="w-3 h-3 opacity-40" /></span>
+                      <span className="truncate min-w-0">{d.name}</span>
+                      <span className="ml-auto shrink-0 pl-2 text-3xs text-fg-muted">Downloading {d.percent}%</span>
+                    </div>
+                  ))}
+                  {/* Only where a chat's model is chosen, on the computer that runs those programs. */}
+                  {onManageModels && includeNative && getCapabilities().openInOs && agentSearched(q) && (
+                    <div className="px-4 py-2 flex items-center gap-2 text-xs text-fg-dim">
+                      <span className="flex-1 min-w-0">Looking for the {agentSearched(q)} program? Your assistant can hand it tasks.</span>
+                      <Button variant="secondary" size="sm" onClick={() => { setOpen(false); showOtherAgents(); }}>Set up</Button>
+                    </div>
+                  )}
                   {visibleRows.map(row)}
                   {/* Rendered only while rows remain, so the observer is torn down once the list is whole. */}
                   {hasMore && <div ref={sentinelRef} aria-hidden className="h-px" />}
 
-                  {/* Freeform providers only while searching; they cannot be favourited. */}
-                  {searching && freeformProviders
+                  {/* Freeform providers while searching, or when they are the only way to pick; they cannot be favourited. */}
+                  {(searching || !anyPickable) && freeformProviders
                     .filter((p) => !sources.size || sources.has(p.id))
                     .filter((p) => matchesQuery(q, p.label) || !rows.length)
                     .map((p) => (

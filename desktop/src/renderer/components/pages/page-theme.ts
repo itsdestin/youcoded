@@ -4,6 +4,7 @@
 
 import { PAGES_SOLID_ATTR } from '../../themes/look-overrides';
 import { PAGE_KIT_JS } from './page-kit';
+import { PAGE_AUTOMATION_MESSAGE, PAGE_AUTOMATION_RESULT_MESSAGE, PAGE_AUTOMATIONS_STATE_MESSAGE } from './page-automations-host';
 import { MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, PAGE_CHATS_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
 
 const PAGE_THEME_TOKENS: readonly string[] = [
@@ -27,12 +28,26 @@ export const PAGE_DATA_SET_MESSAGE = 'youcoded:data:set';
 export const PAGE_ESC_MESSAGE = 'youcoded:esc';
 /** Host → page: saved data changed underneath (sync, another window); fires `youcoded.onData`. */
 export const PAGE_DATA_MESSAGE = 'youcoded:data';
+/** Page → host: a pop-up or download the sandbox drops (page-blocked.tsx says so). */
+export const PAGE_BLOCKED_MESSAGE = 'youcoded:blocked';
+/** Copy: `{ id, text }` → `{ id, result: { ok } }`. The frame may not write the clipboard itself. */
+export const PAGE_COPY_MESSAGE = 'youcoded:copy';
+export const PAGE_COPY_RESULT_MESSAGE = 'youcoded:copy:result';
+/** The longest text a page may put on the clipboard. */
+export const MAX_PAGE_COPY = 1_000_000;
+/** Carried by every copy request from the bootstrap, which sends one only after a press inside the page.
+ *  WHY: copying is for a press inside the page, and the bootstrap is where that press is seen. */
+export const PAGE_COPY_KEY = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join('');
 /** Host → page: the refresh button. */
 export const PAGE_REFRESH_MESSAGE = 'youcoded:refresh';
+export const PAGE_LISTENS_REFRESH_MESSAGE = 'youcoded:listens-refresh';
 /** Page → host: `youcoded.fetch`, with its own request id. */
 export const PAGE_FETCH_MESSAGE = 'youcoded:fetch';
 export const PAGE_FETCH_RESULT_MESSAGE = 'youcoded:fetch:result';
 /** Plaid request and result. A refusal is a normal answer, not a thrown error. */
+/** A page's files (pages-finish step 2): one request kind, one answer kind. */
+export const PAGE_FILES_MESSAGE = 'youcoded:files';
+export const PAGE_FILES_RESULT_MESSAGE = 'youcoded:files:result';
 export const PAGE_PLAID_MESSAGE = 'youcoded:plaid';
 export const PAGE_PLAID_RESULT_MESSAGE = 'youcoded:plaid:result';
 /** Live socket: open/send/close by the page's own socket id; one event kind back. */
@@ -45,6 +60,10 @@ export const PAGE_VIDEO_START_MESSAGE = 'youcoded:video:start';
 export const PAGE_VIDEO_STOP_MESSAGE = 'youcoded:video:stop';
 export const PAGE_VIDEO_ACK_MESSAGE = 'youcoded:video:ack';
 export const PAGE_VIDEO_EVENT_MESSAGE = 'youcoded:video:event';
+/** Page → host: `{ url }` — open this address in the browser (pages-finish step 1). The
+ *  host decides whether to open it at once or ask first (shared/page-open-rule.ts); the
+ *  page hears nothing back, so it cannot tell which. */
+export const PAGE_OPEN_MESSAGE = 'youcoded:open';
 /**
  * Start session: `{ id, prompt, project? }` → `{ id, result: { ok } }` once the window is
  * open (the person still presses Start).
@@ -95,10 +114,13 @@ export function readThemeCss(root: HTMLElement = document.documentElement, seeTh
 /**
  * Runs INSIDE the page (stringified, so dependency-free): applies posted themes and defines
  * `window.youcoded`, with saved data baked in before the page's scripts run. WHY the guards:
- * with allow-popups, a window the page opened can post to it, so `e.source !== parent` is
- * dropped and answers must match this bootstrap's own request ids.
+ * only the host may post to it (`e.source !== parent` is dropped), and answers must match this
+ * bootstrap's own request ids, so a forged result resolves nothing.
  */
-function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false, chatsAccess: 'none' | 'lookup' | 'full' = 'none', programFiles: readonly string[] = []): string {
+/** What a page's approved files lines allow, for its `youcoded.files`. */
+interface FilesAbility { levels: string[]; read: boolean; write: boolean }
+
+function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false, chatsAccess: 'none' | 'lookup' | 'full' = 'none', programFiles: readonly string[] = [], files: FilesAbility | null = null): string {
   return `(function(){
   var ID = ${JSON.stringify(PAGE_THEME_STYLE_ID)};
   var THEME = ${JSON.stringify(PAGE_THEME_MESSAGE)};
@@ -106,8 +128,12 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
   var ESC = ${JSON.stringify(PAGE_ESC_MESSAGE)};
   var DATA = ${JSON.stringify(PAGE_DATA_MESSAGE)};
   var REFRESH = ${JSON.stringify(PAGE_REFRESH_MESSAGE)};
+  var LISTENS = ${JSON.stringify(PAGE_LISTENS_REFRESH_MESSAGE)};
   var FETCH = ${JSON.stringify(PAGE_FETCH_MESSAGE)};
   var RESULT = ${JSON.stringify(PAGE_FETCH_RESULT_MESSAGE)};
+  var FILES = ${JSON.stringify(PAGE_FILES_MESSAGE)};
+  var FILES_RESULT = ${JSON.stringify(PAGE_FILES_RESULT_MESSAGE)};
+  var FILE_ABILITY = ${JSON.stringify(files)};
   var PLAID = ${JSON.stringify(PAGE_PLAID_MESSAGE)};
   var PLAID_RESULT = ${JSON.stringify(PAGE_PLAID_RESULT_MESSAGE)};
   var S_OPEN = ${JSON.stringify(PAGE_SOCKET_OPEN_MESSAGE)};
@@ -118,6 +144,21 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
   var V_STOP = ${JSON.stringify(PAGE_VIDEO_STOP_MESSAGE)};
   var V_ACK = ${JSON.stringify(PAGE_VIDEO_ACK_MESSAGE)};
   var V_EVENT = ${JSON.stringify(PAGE_VIDEO_EVENT_MESSAGE)};
+  var OPEN = ${JSON.stringify(PAGE_OPEN_MESSAGE)};
+  var BLOCKED = ${JSON.stringify(PAGE_BLOCKED_MESSAGE)};
+  var COPY = ${JSON.stringify(PAGE_COPY_MESSAGE)};
+  var COPY_RESULT = ${JSON.stringify(PAGE_COPY_RESULT_MESSAGE)};
+  var COPY_KEY = ${JSON.stringify(PAGE_COPY_KEY)};
+  // Out of the page before any of its own code runs, so nothing there can read the key; and the parent window and the
+  // press flag are taken now, before the page can stand something else in their place.
+  try { document.currentScript.remove(); } catch (e) {}
+  var hostWindow = parent;
+  var pressed = function () { return false; };
+  try {
+    var userPress = window.navigator.userActivation;
+    var flag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(userPress), 'isActive');
+    pressed = flag && flag.get ? flag.get.bind(userPress) : function () { return userPress.isActive; };
+  } catch (e) {}
   var SESSION = ${JSON.stringify(PAGE_SESSION_START_MESSAGE)};
   var SESSION_RESULT = ${JSON.stringify(PAGE_SESSION_START_RESULT_MESSAGE)};
   var MAX_PROMPT = ${MAX_PAGE_SESSION_PROMPT};
@@ -152,15 +193,86 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
       try { parent.postMessage({ type: ESC }, '*'); } catch (err) {}
     }, 0);
   });
+  // Opening a website (pages-finish step 1). The frame no longer has popups at all,
+  // so links and window.open come here and the APP decides: open at once for a site
+  // the person already allowed, otherwise "Open this website?". Only http(s) and
+  // mailto: travel; the host checks every address again.
+  function askOpen(url) {
+    if (url === undefined || url === null || String(url) === '') return;
+    try { parent.postMessage({ type: OPEN, url: new URL(String(url), document.baseURI).href }, '*'); } catch (e) {}
+  }
+  try { window.open = function (url) { askOpen(url); return null; }; } catch (e) {}
+  // Pop-ups and downloads the sandbox drops without a word: answered as before, but the app is told.
+  function blocked(kind, text) {
+    try { parent.postMessage({ type: BLOCKED, kind: kind, text: String(text === undefined || text === null ? '' : text).slice(0, 200) }, '*'); } catch (e) {}
+  }
+  try {
+    window.alert = function (t) { blocked('alert', t); };
+    window.confirm = function (t) { blocked('confirm', t); return false; };
+    window.prompt = function (t) { blocked('prompt', t); return null; };
+    window.print = function () { blocked('print', ''); };
+  } catch (e) {}
+  // A script error otherwise leaves a page blank or dead with nothing said: the app is told the first one.
+  var crashed = false;
+  function crash(what) {
+    var text = String(what || '');
+    if (crashed || !text || text.indexOf('ResizeObserver loop') >= 0) return;
+    crashed = true;
+    blocked('error', text);
+  }
+  window.addEventListener('error', function (e) { if (e && e.message) crash(e.message); });
+  window.addEventListener('unhandledrejection', function (e) { var r = e && e.reason; crash(r && r.message ? r.message : r); });
+  // The frame is not allowed the clipboard, so a page's usual Copy call asks the app, which copies only after a press.
+  try {
+    var nav = window.navigator;
+    var writeText = function (text) {
+      return new Promise(function (resolve, reject) {
+        if (!pressed()) { reject(new Error('Copying works only when the person presses something on the page.')); return; }
+        var id = 'w' + (++seq);
+        waiting[id] = { resolve: resolve, reject: reject, copy: true };
+        try { hostWindow.postMessage({ type: COPY, id: id, text: String(text), key: COPY_KEY }, '*'); }
+        catch (e) { delete waiting[id]; reject(new Error('This page could not reach YouCoded.')); }
+      });
+    };
+    if (!nav.clipboard) Object.defineProperty(nav, 'clipboard', { value: {}, configurable: true });
+    Object.defineProperty(nav.clipboard, 'writeText', { value: writeText, configurable: true, writable: true });
+  } catch (e) {}
+  try {
+    // A download link the page builds and clicks without adding it: its click never reaches the window.
+    var nativeClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (!this.isConnected && this.hasAttribute('download')) blocked('download', this.getAttribute('download'));
+      return nativeClick.call(this);
+    };
+  } catch (e) {}
+  // A link the page did not handle itself: never followed inside the frame (that
+  // would replace the page, and the address could carry what the page knows).
+  // Bubble phase on window, so a page that handles its own clicks (preventDefault)
+  // keeps them; a page that stops the click entirely is caught by the app's
+  // frame-navigation guard instead.
+  window.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0) return;
+    var link = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!link) return;
+    var href = link.href;
+    if (!/^(https?:|mailto:)/i.test(href)) {
+      if (link.hasAttribute('download')) { e.preventDefault(); blocked('download', link.getAttribute('download')); }
+      return;
+    }
+    e.preventDefault();
+    askOpen(href);
+  });
   window.youcoded = {
     data: ${dataJson},
+    /** Ask the app to open an address in the browser. */
+    open: function (url) { askOpen(url); },
     // Home-device deck, Q-address: the page suggested an address but the
     // person may have allowed another, so the page asks here where its device
     // is. Only ALLOWED devices appear; a page waiting for a yes sees none.
     devices: ${devicesJson},
     save: function (data) { window.youcoded.data = data; try { parent.postMessage({ type: SET, data: data }, '*'); } catch (e) {} },
     onData: function (cb) { if (typeof cb === 'function') subs.push(cb); },
-    onRefresh: function (cb) { if (typeof cb === 'function') refreshSubs.push(cb); },
+    onRefresh: function (cb) { if (typeof cb !== 'function') return; refreshSubs.push(cb); try { parent.postMessage({ type: LISTENS }, '*'); } catch (e) {} },
     // A live connection to the page's approved home device. The host owns the
     // real one; this is a handle. Every 'open' is a fresh connection: wait for
     // the device's own "logged in" reply in onMessages before subscribing, and
@@ -292,6 +404,63 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
       window.youcoded.chats.setMark = function (chat, mark, on) { return chatCall({ op: 'setMark', chat: String(chat), mark: String(mark), on: !!on }, false); };
     }
   }
+  // Automations linked to this page (pages-finish step 4). A page can start one (by its name or id), send an
+  // event, and read their states. A button marked data-yc-automation="Name" does all of it by itself: a
+  // press starts it, it shows a spinner while it runs and the orange dot while it waits for the person,
+  // and it greys out with the reason at its daily limit. The app checks the link to this page on every call.
+  var AUTO = ${JSON.stringify(PAGE_AUTOMATION_MESSAGE)};
+  var AUTO_RESULT = ${JSON.stringify(PAGE_AUTOMATION_RESULT_MESSAGE)};
+  var AUTO_STATE = ${JSON.stringify(PAGE_AUTOMATIONS_STATE_MESSAGE)};
+  var jobStates = [];
+  var jobListeners = [];
+  var jobSeq = 0;
+  var jobAsked = false;
+  // WHY asked for only when the page uses it (a marked button, or a call below): a page with no
+  // automations sends the app nothing extra. After that the app sends every change by itself.
+  function jobAsk() { if (!jobAsked) { jobAsked = true; jobCall({ op: 'list' }); } }
+  function jobCall(body) {
+    return new Promise(function (resolve) {
+      // Its own numbering ('a…'), so these calls never shift the ids of the page's other requests.
+      var id = 'a' + (++jobSeq);
+      body.type = AUTO; body.id = id;
+      waiting[id] = { resolve: resolve, reject: resolve, automation: true };
+      try { parent.postMessage(body, '*'); }
+      catch (e) { delete waiting[id]; resolve({ ok: false, message: 'The page was closed.' }); }
+    });
+  }
+  function jobFind(key) {
+    for (var i = 0; i < jobStates.length; i++) if (jobStates[i].id === key || jobStates[i].name === key) return jobStates[i];
+    return null;
+  }
+  function jobPaint() {
+    var els = document.querySelectorAll('[data-yc-automation]');
+    for (var i = 0; i < els.length; i++) {
+      var job = jobFind(els[i].getAttribute('data-yc-automation'));
+      var state = job ? job.state : 'idle';
+      els[i].setAttribute('data-yc-run', state);
+      // Greyed while it cannot be started; the reason is the button's hover text.
+      els[i].disabled = state === 'limit' || state === 'running';
+      if (job && job.message) els[i].title = job.message; else els[i].removeAttribute('title');
+    }
+  }
+  window.youcoded.automations = {
+    list: function () { jobAsk(); return jobStates.slice(); },
+    run: function (job) { return jobCall({ op: 'run', job: String(job) }); },
+    event: function (name, data) {
+      var text = data === undefined ? undefined : (typeof data === 'string' ? data : JSON.stringify(data));
+      return jobCall({ op: 'event', event: String(name), data: text });
+    },
+    onChange: function (cb) { if (typeof cb === 'function') { jobListeners.push(cb); jobAsk(); } }
+  };
+  // WHY the check: a page shown without a real document (a test frame) has nothing to listen on.
+  if (document.addEventListener) document.addEventListener('click', function (e) {
+    var el = e.target && e.target.closest ? e.target.closest('[data-yc-automation]') : null;
+    if (!el || el.disabled) return;
+    window.youcoded.automations.run(el.getAttribute('data-yc-automation'));
+  });
+  var jobMarked = function () { if (document.querySelector && document.querySelector('[data-yc-automation]')) jobAsk(); };
+  if (document.readyState === 'loading' && document.addEventListener) document.addEventListener('DOMContentLoaded', jobMarked);
+  else jobMarked();
   // Page programs (spec 2026-10-16): only the files with an approved line. The host and main check again, and
   // main also checks that the file is still the one that was approved.
   if (PROGRAM_FILES.length) {
@@ -309,6 +478,69 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
         });
       }
     };
+  }
+  // A page's files (pages-finish step 2). WHY only the calls its approved lines allow: a page
+  // feature-detects them. Every call resolves { ok, ... }, never throws; the host and main check
+  // the approval, level and access again on every call, because page code can post on its own.
+  // Contents travel as text, or as base64 for bytes (turned back into a Uint8Array here).
+  if (FILE_ABILITY) {
+    var toBase64 = function (data) {
+      var bytes = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : null;
+      if (!bytes) return null;
+      var s = '';
+      for (var i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      return btoa(s);
+    };
+    var payload = function (data) {
+      if (typeof data === 'string') return { data: data, encoding: 'text' };
+      var b = toBase64(data);
+      return b === null ? null : { data: b, encoding: 'base64' };
+    };
+    var fileCall = function (request, needsClick) {
+      return new Promise(function (resolve) {
+        var no = function (message) { resolve({ ok: false, code: 'BAD_REQUEST', message: message }); };
+        if (needsClick) {
+          // WHY a real click: an Open or Save window never appears on a timer.
+          var ua = window.navigator && window.navigator.userActivation;
+          if (!ua || !ua.isActive) { no('Open and Save windows open only when the person presses something on the page.'); return; }
+        }
+        var id = 'l' + (++seq);
+        waiting[id] = { resolve: resolve, reject: resolve, files: true, bytes: request.as === 'base64' };
+        try { parent.postMessage({ type: FILES, id: id, request: request }, '*'); }
+        catch (e) { delete waiting[id]; no('This page could not reach YouCoded.'); }
+      });
+    };
+    var withData = function (request, data) {
+      var p = payload(data);
+      if (!p) return Promise.resolve({ ok: false, code: 'BAD_REQUEST', message: 'Contents must be text, a Uint8Array or an ArrayBuffer.' });
+      request.data = p.data; request.encoding = p.encoding;
+      return fileCall(request, false);
+    };
+    var encodingOf = function (o) { return o && o.as === 'bytes' ? 'base64' : 'text'; };
+    window.youcoded.files = {
+      pick: function (o) { o = o || {}; return fileCall({ op: 'pick', types: o.types, multiple: !!o.multiple }, true); },
+      read: function (handle, o) { return fileCall({ op: 'read', handle: String(handle), as: encodingOf(o) }, false); }
+    };
+    var F = window.youcoded.files;
+    if (FILE_ABILITY.write) {
+      F.save = function (handle, data) { return withData({ op: 'save', handle: String(handle) }, data); };
+      F.saveAs = function (o) {
+        o = o || {};
+        var p = payload(o.data === undefined ? '' : o.data);
+        if (!p) return Promise.resolve({ ok: false, code: 'BAD_REQUEST', message: 'Contents must be text, a Uint8Array or an ArrayBuffer.' });
+        return fileCall({ op: 'saveAs', suggestedName: String(o.suggestedName || 'Untitled'), types: o.types, data: p.data, encoding: p.encoding }, true);
+      };
+    }
+    if (FILE_ABILITY.levels.indexOf('remember') >= 0) F.recent = function () { return fileCall({ op: 'recent' }, false); };
+    if (FILE_ABILITY.levels.indexOf('folder') >= 0 || FILE_ABILITY.levels.indexOf('all') >= 0) {
+      F.list = function (p) { return fileCall({ op: 'list', path: String(p || '') }, false); };
+      F.readPath = function (p, o) { return fileCall({ op: 'readPath', path: String(p), as: encodingOf(o) }, false); };
+      if (FILE_ABILITY.write) {
+        F.writePath = function (p, data, o) { return withData({ op: 'writePath', path: String(p), replace: !!(o && o.replace) }, data); };
+        F.remove = function (p) { return fileCall({ op: 'remove', path: String(p) }, false); };
+        F.makeFolder = function (p) { return fileCall({ op: 'makeFolder', path: String(p) }, false); };
+      }
+    }
   }
   window.addEventListener('message', function (e) {
     if (e.source !== parent) return;
@@ -352,6 +584,13 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
       }
       return;
     }
+    if (d.type === COPY_RESULT) {
+      var cp = waiting[d.id];
+      if (!cp || !cp.copy) return;
+      delete waiting[d.id];
+      if (d.result && d.result.ok === true) cp.resolve(); else cp.reject(new Error('The text could not be copied.'));
+      return;
+    }
     if (d.type === DATA) { window.youcoded.data = d.data; call(subs, d.data); return; }
     if (d.type === REFRESH) { call(refreshSubs); return; }
     if (d.type === SESSION_RESULT) {
@@ -363,12 +602,40 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
       sp.resolve(ok ? { ok: true } : { ok: false, reason: d.result && typeof d.result.reason === 'string' ? d.result.reason : REFUSED.closed });
       return;
     }
+    if (d.type === AUTO_STATE && Array.isArray(d.jobs)) {
+      jobStates = d.jobs;
+      jobPaint();
+      for (var ji = 0; ji < jobListeners.length; ji++) { try { jobListeners[ji](jobStates.slice()); } catch (err) { /* one listener's error is not another's */ } }
+      return;
+    }
+    if (d.type === AUTO_RESULT) {
+      var jw = waiting[d.id];
+      if (!jw || !jw.automation) return;
+      delete waiting[d.id];
+      jw.resolve(d.result && typeof d.result === 'object' && typeof d.result.ok === 'boolean' ? d.result : { ok: false, message: 'The automation could not be started.' });
+      return;
+    }
     if (d.type === CHATS_RESULT || d.type === PROGRAM_RESULT) {
       // Matched by this page's own id AND by kind, so a forged answer cannot settle a different call.
       var cw = waiting[d.id];
       if (!cw || !(d.type === CHATS_RESULT ? cw.chats : cw.program)) return;
       delete waiting[d.id];
       cw.resolve(d.result && typeof d.result === 'object' && typeof d.result.ok === 'boolean' ? d.result : { ok: false, reason: CHATS_REFUSED.badRequest });
+      return;
+    }
+    if (d.type === FILES_RESULT) {
+      var fw = waiting[d.id];
+      if (!fw || !fw.files) return;
+      delete waiting[d.id];
+      var fr = d.result && typeof d.result === 'object' && typeof d.result.ok === 'boolean' ? d.result : { ok: false, code: 'FAILED', message: 'The file could not be used.' };
+      if (fr.ok && fw.bytes && typeof fr.data === 'string') {
+        try {
+          var bin = atob(fr.data), out = new Uint8Array(bin.length);
+          for (var j = 0; j < bin.length; j++) out[j] = bin.charCodeAt(j);
+          fr = Object.assign({}, fr, { data: out });
+        } catch (err) { fr = { ok: false, code: 'FAILED', message: 'The file could not be read.' }; }
+      }
+      fw.resolve(fr);
       return;
     }
     if (d.type === PLAID_RESULT) {
@@ -381,7 +648,7 @@ function bootstrap(dataJson: string, devicesJson = '{}', canStartSession = false
     if (d.type === RESULT) {
       var p = waiting[d.id];
       // A fetch answer never settles a startSession call (it would resolve with a fetch's shape).
-      if (!p || p.session || p.chats || p.program) return;
+      if (!p || p.session || p.chats || p.program || p.files || p.copy) return;
       delete waiting[d.id];
       var r = d.result;
       if (r && r.ok) p.resolve({ status: r.status, headers: r.headers, body: r.body });
@@ -536,7 +803,7 @@ export function prepareHostedDocument(
   themeCss: string,
   kitCss: string,
   data: unknown = null,
-  connections: readonly { kind: string; id?: string; address?: string; approved?: boolean; access?: string; file?: string }[] = [],
+  connections: readonly { kind: string; id?: string; address?: string; approved?: boolean; access?: string; file?: string; level?: string }[] = [],
   seeThrough = false,
 ): string {
   // `</script>` inside the data would end the script early.
@@ -549,12 +816,20 @@ export function prepareHostedDocument(
   const chatsLine = connections.find((c) => c.kind === 'chats' && c.approved);
   const chatsAccess: 'none' | 'lookup' | 'full' = !chatsLine ? 'none' : chatsLine.access === 'full' ? 'full' : 'lookup';
   const programFiles = connections.flatMap((c) => (c.kind === 'program' && c.approved && typeof c.file === 'string' ? [c.file] : []));
+  const fileLines = connections.filter((c) => c.kind === 'files' && c.approved);
+  const files: FilesAbility | null = fileLines.length === 0 ? null : {
+    levels: [...new Set(fileLines.map((c) => String(c.level)))],
+    read: fileLines.some((c) => c.access !== 'write'),
+    write: fileLines.some((c) => c.access !== 'read'),
+  };
   const ours =
     `<meta http-equiv="Content-Security-Policy" content="${pageCsp(connections)}">` +
     '<meta http-equiv="x-dns-prefetch-control" content="off">' +
     `<style id="${PAGE_THEME_STYLE_ID}">${themeCss}</style>` +
     `<style id="youcoded-kit">${kitCss}</style>` +
-    `<script>${bootstrap(dataJson, devicesJson, connections.some((c) => c.kind === 'session' && c.approved), chatsAccess, programFiles)}</script>` +
+    // Only an APPROVED session line gives the page startSession. A page waiting
+    // for a yes is never framed anyway; this keeps the bootstrap honest alone.
+    `<script>${bootstrap(dataJson, devicesJson, connections.some((c) => c.kind === 'session' && c.approved), chatsAccess, programFiles, files)}</script>` +
     // Before the author's head: the kit's dropdown must register its listeners first, so no
     // browser-native list appears.
     `<script id="youcoded-kit-js">${PAGE_KIT_JS}</script>`;

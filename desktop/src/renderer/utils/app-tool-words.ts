@@ -18,6 +18,8 @@ const PAGE_WORDS: Record<string, Words> = {
   ListPages: { done: 'Looked at your pages', active: 'Looking at your pages', notDone: "Didn't look at your pages" },
   ReadPageData: { done: 'Read a page', active: 'Reading a page', notDone: "Didn't read a page" },
   UpdatePageData: { done: 'Updated a page', active: 'Updating a page', notDone: "Didn't update a page" },
+  // Served beside the page tools; the person reads this card in the chat where they asked for the automation.
+  ProposeAutomation: { done: 'Drafted an automation', active: 'Drafting an automation', notDone: "Didn't draft an automation" },
 };
 
 /** Strict (eight hex) on purpose, not `bareDocCommentsToolName`: another program's server named like ours must keep its own name. */
@@ -30,7 +32,8 @@ const PAGES_TOOL = /^mcp__youcoded-pages(?:-[0-9a-f]+)?__(\w+)$/;
 export function appToolOf(toolName: string): { kind: AppToolKind; bare: string } | null {
   const comment = COMMENTS_TOOL.exec(toolName)?.[1] ?? toolName;
   if (Object.hasOwn(COMMENT_WORDS, comment)) return { kind: 'comments', bare: comment };
-  const page = PAGES_TOOL.exec(toolName)?.[1];
+  // A native chat calls the drafting tool by its bare name (it is a built-in there, not a server's).
+  const page = toolName === 'ProposeAutomation' ? toolName : PAGES_TOOL.exec(toolName)?.[1];
   if (page && Object.hasOwn(PAGE_WORDS, page)) return { kind: 'pages', bare: page };
   return null;
 }
@@ -54,6 +57,7 @@ export function appToolDisplay(toolName: string, input: Record<string, unknown>,
   const label = state === 'active' ? words.active : state === 'failed' ? words.notDone : words.done;
   const target = tool.kind === 'comments'
     ? (typeof input.path === 'string' && input.path ? basename(input.path) : '')
+    : tool.bare === 'ProposeAutomation' ? (typeof input.name === 'string' ? input.name : '')
     : pageName(input.page);
   return { label, detail: target ? `· ${target}` : '' };
 }

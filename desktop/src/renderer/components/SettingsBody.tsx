@@ -15,7 +15,7 @@ import AccountSection from './AccountSection';
 import AssistantSettingsRow from './assistant-settings/AssistantSettings';
 import ThemeButton from './AppearanceSettings';
 import BuddyButton from './BuddySettings';
-import SoundButton from './SoundSettings';
+import NotificationsButton from './SoundSettings';
 import PerformanceButton from './PerformanceButton';
 import SyncSection from './SyncPanel';
 import ConnectToDesktopButton from './ConnectToDesktop';
@@ -27,6 +27,7 @@ import { HelpPopup } from './HelpPopup';
 import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
 import { ContributePopup } from './development/ContributePopup';
 import { SettingRow } from './ui';
+import ImportChatsButton from './ImportChatsButton';
 
 // The typeof guard covers unit tests, where the define isn't applied.
 const desktopVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
@@ -41,15 +42,19 @@ export interface SettingsBodyProps {
   onPublishTheme?: (slug: string) => void;
   onOpenClaudePreferences?: () => void;
   syncAutoOpen?: boolean;
+  remoteAutoOpen?: boolean;
+  onRemoteAutoOpenHandled?: () => void;
   onSyncAutoOpenHandled?: () => void;
   providersAutoOpen?: boolean;
   onProvidersAutoOpenHandled?: () => void;
-  specialistsAutoOpen?: boolean;
-  onSpecialistsAutoOpenHandled?: () => void;
+  assistantPageAutoOpen?: 'specialists' | 'assistants' | 'local' | null;
+  onAssistantPageAutoOpenHandled?: () => void;
   onShowMeAround?: () => void;
+  /** A new conversation opened from Help's ticket or Contribute screen. */
+  onChatStarted?: () => void;
 }
 
-export default function SettingsBody({ open, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, specialistsAutoOpen, onSpecialistsAutoOpenHandled, onShowMeAround }: SettingsBodyProps) {
+export default function SettingsBody({ open, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, remoteAutoOpen, onRemoteAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround, onChatStarted }: SettingsBodyProps) {
   // Phone apps have no sound, remote access or shortcuts of their own.
   const phoneApp = isAndroid();
   const { defaults, setDefaults, loaded } = useEditableSessionDefaults(open);
@@ -96,9 +101,9 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
           onDefaultsChange={handleDefaultsChange}
           cwd={activeSessionCwd}
           onOpenClaudePreferences={phoneApp ? undefined : onOpenClaudePreferences}
-          autoOpen={providersAutoOpen || specialistsAutoOpen}
-          autoOpenPage={specialistsAutoOpen ? 'specialists' : 'cloud'}
-          onAutoOpenHandled={specialistsAutoOpen ? onSpecialistsAutoOpenHandled : onProvidersAutoOpenHandled}
+          autoOpen={providersAutoOpen || !!assistantPageAutoOpen}
+          autoOpenPage={assistantPageAutoOpen ?? 'cloud'}
+          onAutoOpenHandled={assistantPageAutoOpen ? onAssistantPageAutoOpenHandled : onProvidersAutoOpenHandled}
         />
 
         <ThemeButton onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} />
@@ -106,7 +111,7 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
         {/* The floater is a computer window: ask the `buddy` ability. */}
         {getCapabilities().buddy && <BuddyButton />}
 
-        {!phoneApp && <SoundButton />}
+        {!phoneApp && <NotificationsButton />}
 
         <PerformanceButton />
 
@@ -115,7 +120,23 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
 
         {phoneApp
           ? <ConnectToDesktopButton />
-          : <RemoteAccessSettings open={open} onReportIssue={(c) => setReportContext(c ?? {})} />}
+          : <RemoteAccessSettings open={open} autoOpen={remoteAutoOpen} onAutoOpenHandled={onRemoteAutoOpenHandled} onReportIssue={(c) => setReportContext(c ?? {})} />}
+
+        {/* Computer only: the export is read and saved here. */}
+        {getCapabilities().openInOs && (
+          <ImportChatsButton>{(openImport) => (
+            <SettingRow
+              icon={
+                <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 3v12M7 10l5 5 5-5M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+                </svg>
+              }
+              title="Import chats"
+              description="From ChatGPT or Claude"
+              onClick={openImport}
+            />
+          )}</ImportChatsButton>
+        )}
 
         <div data-guide-anchor="help">
         <SettingRow
@@ -137,11 +158,12 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
           open={showHelp}
           onClose={() => setShowHelp(false)}
           onShowMeAround={phoneApp ? undefined : onShowMeAround}
-          onOpenBug={() => { setShowHelp(false); setReportContext({}); }}
-          onOpenContribute={() => { setShowHelp(false); setShowContribute(true); }}
+          onOpenBug={() => setReportContext({})}
+          onOpenContribute={() => setShowContribute(true)}
         />
-        <BugReportPopup open={!!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} />
-        <ContributePopup open={showContribute} onClose={() => setShowContribute(false)} />
+        {/* A new conversation started from either popup closes Help and Settings, which would cover it. */}
+        <BugReportPopup open={!!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} onChatStarted={() => { setShowHelp(false); onChatStarted?.(); }} />
+        <ContributePopup open={showContribute} onClose={() => setShowContribute(false)} onChatStarted={() => { setShowHelp(false); onChatStarted?.(); }} />
 
         {/* No physical keyboard on touch screens. */}
         {!prefersTouchInput() && (<>

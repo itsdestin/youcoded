@@ -29,7 +29,7 @@ export async function makeSound(req: SoundRequest): Promise<SoundResult> {
     if (code === 'insufficient_quota') throw new MediaProviderError('out-of-credit', 'OpenAI says this account is out of credit.', detail, OPENAI_BILLING_URL);
     if (code === 'moderation_blocked' || code === 'content_policy_violation') throw new MediaProviderError('refused', 'The request was refused.', detail);
     if (failed === 429) throw new MediaProviderError('busy', 'OpenAI is busy right now.', detail);
-    throw unknownError(failed, text, parsed, req.key);
+    throw unknownError('OpenAI', failed, text, parsed, req.key);
   }
   // An empty or JSON 200 is not audio, and the money may be spent.
   const info = parseWav(bytes);

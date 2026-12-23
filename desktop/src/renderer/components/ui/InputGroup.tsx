@@ -48,11 +48,13 @@ type InputGroupFieldProps = Omit<
 > & {
   /** Overrides the group's size. */
   size?: FieldSize;
+  /** For a command or other typed-exactly text. */
+  mono?: boolean;
 };
 
 /** The bare input: no border, background or outline; the wrapper owns them. */
 const InputGroupField = React.forwardRef<HTMLInputElement, InputGroupFieldProps>(
-  function InputGroupField({ size, className = '', type = 'text', ...rest }, ref) {
+  function InputGroupField({ size, mono, className = '', type = 'text', ...rest }, ref) {
     const inherited = React.useContext(SizeContext);
     return (
       <input
@@ -63,6 +65,7 @@ const InputGroupField = React.forwardRef<HTMLInputElement, InputGroupFieldProps>
           FIELD_TEXT,
           FIELD_SIZE[size ?? inherited],
           'disabled:cursor-not-allowed',
+          mono ? 'font-mono' : '',
           className,
         ]
           .filter(Boolean)

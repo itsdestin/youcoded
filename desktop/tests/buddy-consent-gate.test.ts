@@ -211,17 +211,18 @@ describe('losing the helper under a live buddy', () => {
     }
   });
 
-  it('reacts to a mid-session KDE outage, which is the case that actually happens', async () => {
-    // helperStatus() has no rejecting path: an unreachable KWin comes back as
-    // supported:false, installed:false. That is the shape a real outage takes.
+  it('keeps a working buddy when KDE only failed to answer one check', async () => {
+    // A busy desktop just after login, or a slow DBus call: no evidence the script stopped.
     const hide = vi.fn();
     gate.setBuddyHelperLostHandler(hide);
     try {
       helperStatusMock.mockResolvedValueOnce({ needed: true, supported: true, installed: true });
       await gate.refreshBuddyHelperStatus();
-      helperStatusMock.mockResolvedValueOnce({ needed: true, supported: false, installed: false, reason: 'KWin is not reachable' });
-      await gate.refreshBuddyHelperStatus();
-      expect(hide).toHaveBeenCalledTimes(1);
+      helperStatusMock.mockResolvedValueOnce({ needed: true, supported: false, installed: false, unanswered: true, reason: "KDE didn't answer" });
+      const after = await gate.refreshBuddyHelperStatus();
+      expect(hide).not.toHaveBeenCalled();
+      expect(gate.buddyShowRefusal(after)).toBeNull();
+      expect(gate.cachedBuddyHelperStatus()?.installed).toBe(true);
     } finally {
       gate.setBuddyHelperLostHandler(null);
     }

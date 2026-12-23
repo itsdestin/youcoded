@@ -1,5 +1,5 @@
 // The All sessions menu's two lists: this window's chats (reorder, rename, close) and other windows' chats.
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useLayoutEffect } from 'react';
 import { type SwitchCause } from '../../state/switch-marks';
 import { SessionStatusColor } from '../StatusDot';
 import { SectionLabel } from '../ui';
@@ -71,6 +71,14 @@ export function SessionMenuLists({ sessions, activeSessionId, sessionStatuses, w
   const tagsById = useTagRegistry().byId;
   const screenQuery = useScreenMenuQuery(); // the full-screen menu's search box filters open rows too
   const sessionListRef = useScrollFade<HTMLDivElement>();
+  // On opening only: with many chats the current one can sit past the list's bottom edge.
+  useLayoutEffect(() => {
+    const list = sessionListRef.current;
+    const row = Array.from(list?.querySelectorAll<HTMLElement>('[data-session-id]') ?? []).find((r) => r.dataset.sessionId === activeSessionId);
+    // 24px: the edge fade dims the last part of the list.
+    // WHY scrollTop, not scrollIntoView: that also scrolls whatever holds the menu.
+    if (list && row && row.offsetTop + row.offsetHeight > list.clientHeight - 24) list.scrollTop = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Drop-target highlight for the "sessions in this window" list while a
   // "sessions in other windows" row (native HTML5 drag, see below) is over it.

@@ -2,7 +2,8 @@
 // choice (Replace / Keep both / Skip).
 import { useState } from 'react';
 import { Button, CARD_LEVEL_1, Dialog, SegmentedTabs } from '../ui';
-import { getPlatform } from '../../platform';
+import { isAndroid, isRemoteMode } from '../../platform';
+import { isUploadedFile } from '../../../shared/upload-name';
 
 export type ImportMode = 'move' | 'copy';
 export type CollisionMode = 'replace' | 'keep-both' | 'skip';
@@ -43,13 +44,19 @@ export function ImportFileDialog({
   // never individually reviewed.
   const [onCollision, setOnCollision] = useState<CollisionMode>('keep-both');
 
-  // Android's picker has already copied the file to ~/attachments/, so "Move" would only delete
-  // that temp copy: offer Copy alone.
-  const isAndroid = getPlatform() === 'android';
+  // A file picked on a phone is already a temp copy, so "Move" would only delete that: offer Copy alone.
+  const copyOnly = (isAndroid() && !isRemoteMode()) || sources.some(isUploadedFile);
   const multiple = sources.length > 1;
   const hasCollisions = collisions.length > 0;
 
-  const confirm = (mode: ImportMode) => onConfirm({ mode, onCollision });
+  // Copying a large file takes a while: the pressed button says so and nothing can be pressed again.
+  // The caller closes this popup when the import is over.
+  const [running, setRunning] = useState<ImportMode | null>(null);
+  const confirm = (mode: ImportMode) => {
+    if (running) return;
+    setRunning(mode);
+    onConfirm({ mode, onCollision });
+  };
 
   // The shared popup and footer; the collision choice is the shared tab strip.
   const title = `Add ${multiple ? `${sources.length} files` : 'file'}`;
@@ -58,21 +65,22 @@ export function ImportFileDialog({
       open
       onClose={onCancel}
       title={title}
+      busy={running !== null}
       size="prompt"
       noScreen="Opens only after files are picked in the system file picker (Projects → + Add file)."
       footer={(
         <div className="flex flex-col gap-2">
-          <Button variant="primary" className="w-full" onClick={() => confirm('copy')}>Copy</Button>
-          {!isAndroid && (
-            <Button variant="secondary" className="w-full" onClick={() => confirm('move')}>Move</Button>
+          <Button variant="primary" className="w-full" disabled={running !== null} onClick={() => confirm('copy')}>{running === 'copy' ? 'Copying…' : 'Copy'}</Button>
+          {!copyOnly && (
+            <Button variant="secondary" className="w-full" disabled={running !== null} onClick={() => confirm('move')}>{running === 'move' ? 'Moving…' : 'Move'}</Button>
           )}
-          <Button variant="secondary" className="w-full" onClick={onCancel}>Cancel</Button>
+          <Button variant="secondary" className="w-full" disabled={running !== null} onClick={onCancel}>Cancel</Button>
         </div>
       )}
     >
       <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-3`}>
         <p className="text-sm text-fg">
-          Copy or move {multiple ? 'these files' : 'this file'} into{' '}
+          {copyOnly ? 'Copy' : 'Copy or move'} {multiple ? 'these files' : 'this file'} into{' '}
           <span className="font-medium font-mono">{destLabel}</span>?
         </p>
 

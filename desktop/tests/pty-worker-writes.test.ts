@@ -30,6 +30,30 @@ describe('a spawn message that names no command', () => {
   });
 });
 
+describe('a program that cannot be launched', () => {
+  it('says why in the terminal and reports a failed exit instead of dying silently', () => {
+    const w = loadWorker();
+    const sentBefore = w.fakeProcess.send.mock.calls.length;
+    w.failNextSpawn(new Error('posix_spawnp failed'));
+    w.deliver({ type: 'spawn', command: '/no/such/program', args: [], cwd: '/tmp', cols: 80, rows: 24, sessionId: 'broken' });
+    expect(w.fakeProcess.send.mock.calls.slice(sentBefore).map((c: any[]) => c[0])).toEqual([
+      { type: 'data', data: expect.stringContaining('posix_spawnp failed') },
+      { type: 'exit', exitCode: 1 },
+    ]);
+  });
+
+  // Nothing in main kills a worker whose session ended on its own, so one that stays up lives until the app quits.
+  it.each([['/no/such/program'], [undefined]])('ends the worker once the exit message is out (command %s)', (command) => {
+    const w = loadWorker();
+    if (command) w.failNextSpawn(new Error('posix_spawnp failed'));
+    w.deliver({ type: 'spawn', command, args: [], cwd: '/tmp', cols: 80, rows: 24, sessionId: 'broken' });
+    const [, flushed] = w.fakeProcess.send.mock.calls.filter((c: any[]) => c[0].type === 'exit').at(-1)!;
+    expect(w.fakeProcess.exit).not.toHaveBeenCalled(); // not before the message has left
+    flushed(null);
+    expect(w.fakeProcess.exit).toHaveBeenCalledWith(0);
+  });
+});
+
 describe('Claude control environment isolation', () => {
   const inherited = { YOUCODED_CC_CONTROL_URL: 'http://old-host', YOUCODED_CC_CONTROL_TOKEN: 'old-secret' };
   it('uses only this session\'s allowlisted bridge fields', () => {
@@ -190,6 +214,35 @@ describe('pty-worker handoff stop', () => {
     expect(fakeProcess.exit).toHaveBeenCalledWith(0);
     deliver({ type: 'handoff-exit-received' });
     expect(fakeProcess.exit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the language of a Mac terminal', () => {
+  const none = { LANG: '', LC_ALL: '', LC_CTYPE: '' };
+
+  it('is UTF-8 when the app was opened with no language setting', () => {
+    expect(loadWorker(undefined, none, 'darwin').spawnedEnv.LANG).toBe('en_US.UTF-8');
+  });
+
+  it('keeps whatever is set, and is left alone elsewhere', () => {
+    expect(loadWorker(undefined, { ...none, LANG: 'de_DE.UTF-8' }, 'darwin').spawnedEnv.LANG).toBe('de_DE.UTF-8');
+    expect(loadWorker(undefined, { ...none, LC_ALL: 'C' }, 'darwin').spawnedEnv.LANG).toBe('');
+    expect(loadWorker(undefined, none, 'linux').spawnedEnv.LANG).toBe('');
+  });
+});
+
+// A terminal paste without bracketed-paste mode arrives as lines joined by \r. Claude's chat sends use \n.
+describe('a pasted block of lines that ends in Enter', () => {
+  const block = 'echo one line of a pasted block of commands\r'.repeat(3);
+
+  it.each(['linux', 'win32'])('is written straight through, Enter included (%s)', async (platform) => {
+    const { deliver, writes } = loadWorker(undefined, {}, platform);
+    deliver({ type: 'input', data: block });
+    deliver({ type: 'input', data: 'a' });
+    await drain();
+    expect(writes.join('')).toBe(block + 'a');
+    if (platform === 'linux') expect(writes).toEqual([block, 'a']);
+    else for (const w of writes) expect(Buffer.byteLength(w, 'utf8')).toBeLessThanOrEqual(56);
   });
 });
 

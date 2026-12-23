@@ -23,7 +23,7 @@ const MEDIA_READ_MAX_BYTES = 40 * 1024 * 1024;
 export const MEDIA_READ_REMOTE_MAX_BYTES = 10 * 1024 * 1024;
 
 export interface MediaSupportDeps {
-  registry: { rowsOfType(type: any): any[]; keyForRow(id: string): Promise<string | undefined> };
+  registry: { rowsOfType(type: any): any[]; keyForRow(id: string): Promise<string | undefined>; savedKey(id: string): Promise<string | undefined> };
   records: { facts(id: string): { permissionMode: string | null; humanUserUuid?: string } | null; hookPermissionModeOf(id: string): string | null };
   publishAsk: (sessionId: string, ask: MediaAskFact | null) => void;
   publishJobs: (sessionId: string, jobs: MediaJobFact[]) => void;
@@ -69,7 +69,7 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
   const ledger = d.ledger ?? new MediaLedger();
   // The record loads at startup (calls refuse until then); the poller starts after it, since orphan videos live there.
   const jobs: MediaJobs = new MediaJobs({
-    ledger, keyForRow: (id) => d.registry.keyForRow(id), video: { pollVideo, downloadVideo }, writeLabel, log: d.log,
+    ledger, keyForRow: (id) => d.registry.savedKey(id), video: { pollVideo, downloadVideo }, writeLabel, log: d.log,
     publish: (chatKey, facts) => { for (const sid of chatKeys.sessionsOf(chatKey)) d.publishJobs(sid, facts); },
   });
   void ledger.init().then(() => jobs.adopt()).catch((e) => d.log('WARN', 'media: spending record not loaded', { error: String(e) }));

@@ -1,4 +1,12 @@
+import { loadableThemeAddress } from './theme-file-address';
 import type { ThemeDefinition, LoadedTheme, ThemeAppIconVariants } from './theme-types';
+
+// Chromium keeps the picture it already has for an address and never asks again, so a theme whose files
+// changed needs new addresses. Counted here so every later load of that theme keeps the newest one.
+const assetVersions = new Map<string, number>();
+export function bumpAssetVersion(slug: string): void {
+  assetVersions.set(slug, (assetVersions.get(slug) ?? 0) + 1);
+}
 
 /**
 * A relative asset path → theme-asset:// URI. Null for undefined; non-relative values
@@ -6,7 +14,7 @@ import type { ThemeDefinition, LoadedTheme, ThemeAppIconVariants } from './theme
 */
 export function resolveAssetPath(value: string | undefined, slug: string): string | null {
   if (!value) return null;
-  if (value.startsWith('theme-asset://')) return value;
+  if (value.startsWith('theme-asset://')) return loadableThemeAddress(value);
   if (
     value.startsWith('#') ||
     value.startsWith('linear-gradient') ||
@@ -20,7 +28,8 @@ export function resolveAssetPath(value: string | undefined, slug: string): strin
     value.startsWith('https://') ||
     value.startsWith('/')
   ) return value;
-  return `theme-asset://${slug}/${value}`;
+  const version = assetVersions.get(slug);
+  return loadableThemeAddress(`theme-asset://${slug}/${value}${version ? `?v=${version}` : ''}`);
 }
 
 /**
@@ -30,8 +39,9 @@ export function resolveAssetPath(value: string | undefined, slug: string): strin
 */
 export function resolveInlineAssetPath(value: string | undefined, slug: string): string | null {
   const r = resolveAssetPath(value, slug);
-  if (!r) return null;
-  if (r.startsWith('theme-asset://')) return r;
+  if (!r || !value) return null;
+  // The theme's own file, wherever this screen loads it from.
+  if (r === loadableThemeAddress(value.startsWith('theme-asset://') ? value : `theme-asset://${slug}/${value}`)) return r;
   if (r.startsWith('/') && !r.startsWith('//')) return r;
   return null;
 }

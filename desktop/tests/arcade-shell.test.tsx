@@ -193,6 +193,6 @@ describe('a failed online read is said out loud', () => {
     expect(readFailure({ ok: true })).toBeNull();
     expect(readFailure({ ok: false, status: 401, message: 'signed out' })).toBeNull();
     expect(readFailure({ ok: false, status: 503, message: 'down' })).toBe('down');
-    expect(readFailure({ ok: false, status: 0, message: '' })).toMatch(/did not answer/);
+    expect(readFailure({ ok: false, status: 0, message: '' })).toMatch(/didn’t answer/);
   });
 });

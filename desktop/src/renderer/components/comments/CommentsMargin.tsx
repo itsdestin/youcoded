@@ -1,7 +1,7 @@
 // The Comments-mode list for text documents.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CommentCard } from './CommentCard';
-import { EmptyState } from '../ui/states';
+import { EmptyState, ErrorState } from '../ui/states';
 import { CommentsPaneFrame } from './CommentsPaneFrame';
 import { revealSheet } from './sheet-reveal';
 import { useDocComments } from '../../state/doc-comments-store';
@@ -29,7 +29,7 @@ export function CommentsMargin({ containerRef, path, openThreadId, projectRoot }
   // showResolved comes from the shared store: CommentsPaneFrame owns the toggle.
   const {
     comments, focusId, showResolved, setCommentText, commitDraft, addReply, resolveComment, reopenComment, removeComment,
-    editComment, editReply, deleteComment, deleteReply,
+    editComment, editReply, deleteComment, deleteReply, loadError, reload,
   } = useDocComments(path, projectRoot);
   const visible = useMemo(
     () => comments.filter((c) => showResolved || !c.resolved).sort((a, b) => a.createdAt - b.createdAt),
@@ -110,7 +110,8 @@ export function CommentsMargin({ containerRef, path, openThreadId, projectRoot }
   const list = (
     // pb-28: room to scroll the last card up past the floating actions.
     <div data-comments-list className="flex flex-col gap-2 p-2 pb-28">
-      {ordered.length === 0 && <EmptyState message="No comments on this file yet." variant="inline" />}
+      {loadError && <ErrorState message={loadError} onRetry={reload} />}
+      {ordered.length === 0 && !loadError && <EmptyState message="No comments on this file yet." variant="inline" />}
       {ordered.map((c) => (
         <div
           key={c.id}

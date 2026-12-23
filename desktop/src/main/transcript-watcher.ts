@@ -16,19 +16,53 @@ import { claudeAliasForModelId, isPlaceholderModelId } from '../shared/model-ids
 // parseTranscriptLine
 // ---------------------------------------------------------------------------
 
-/** Running token tally for the turn being parsed. Claude Code writes one assistant line per API request and a turn is
- *  many requests, so usage must be summed, as native-session-host.ts does. Subagents write to their own files. */
+/** Running token tally for the turn being parsed. A turn is many API requests, so usage must be summed, as
+ *  native-session-host.ts does. Claude Code writes one line per content block of a request's reply, each repeating that
+ *  request's whole usage, so only a new `message.id` is added. Subagents write to their own files. */
 export interface TurnUsageTally {
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
   cacheCreationTokens: number;
+  /** The request last added. Kept across turns: one reply's lines can sit either side of a turn's end. */
+  lastMessageId?: string;
+  /** A thinking-only 'end_turn' line was read and the line that finishes the reply has not arrived yet. */
+  waitingEnd?: ReplyEnd;
   /** Typed prompts already read, by the entry they follow (parentUuid → text): see the re-recorded prompt check below. */
   promptsByParent?: Map<string, string>;
   /** When the latest compaction boundary line was written, until the summary after it is read: see the compact-summary branch. */
   compactBoundaryAt?: number;
   /** What that boundary line says about the compaction: who started it and how many tokens it held before and after. */
   compactBoundary?: CompactBoundary;
+}
+
+/** What a turn-complete needs from the line that ended the reply. */
+interface ReplyEnd { stopReason: string; model?: string; requestId?: string }
+
+/** The turn-complete for a finished reply: reports the tally and resets it. `hasUsage` reads the tally, not the
+ *  closing line: a final line without usage still closes measured requests. */
+function turnComplete(end: ReplyEnd, tally: TurnUsageTally, sessionId: string, uuid: string, timestamp: number): StampableEvent {
+  const hasUsage = tally.inputTokens > 0 || tally.outputTokens > 0
+    || tally.cacheReadTokens > 0 || tally.cacheCreationTokens > 0;
+  const usage = hasUsage ? {
+    inputTokens: tally.inputTokens, outputTokens: tally.outputTokens,
+    cacheReadTokens: tally.cacheReadTokens, cacheCreationTokens: tally.cacheCreationTokens,
+  } : undefined;
+  tally.inputTokens = 0; tally.outputTokens = 0;
+  tally.cacheReadTokens = 0; tally.cacheCreationTokens = 0;
+  delete tally.waitingEnd;
+  return {
+    type: 'turn-complete',
+    sessionId,
+    uuid,
+    timestamp,
+    data: {
+      stopReason: end.stopReason,
+      ...(end.model ? { model: end.model } : {}),
+      ...(end.requestId ? { anthropicRequestId: end.requestId } : {}),
+      ...(usage ? { usage } : {}),
+    },
+  };
 }
 
 export function emptyTurnUsageTally(): TurnUsageTally {
@@ -241,6 +275,7 @@ export function parseTranscriptLine(
       // A message typed again later has a different parent.
       const parent = typeof parsed.parentUuid === 'string' ? parsed.parentUuid : '';
       if (parent && tally.promptsByParent?.get(parent) === text) return events;
+      delete tally.waitingEnd; // a new prompt: a later placeholder is about this one
       if (parent) {
         tally.promptsByParent ??= new Map();
         tally.promptsByParent.set(parent, text);
@@ -269,6 +304,8 @@ export function parseTranscriptLine(
   // becomes a `user-interrupt`. Exact words only: other `<synthetic>` lines are real replies.
   if (!apiError && typeof messageModel === 'string' && isPlaceholderModelId(messageModel)
     && assistantPlainText(content) === CC_RESUME_PLACEHOLDER_TEXT) {
+    // It also closes a reply that was only thinking: that turn finished, it was not cut off.
+    if (tally.waitingEnd) return [turnComplete(tally.waitingEnd, tally, sessionId, uuid, timestamp)];
     events.push({ type: 'user-interrupt', sessionId, uuid, timestamp, data: { kind: 'plain' } });
     return events;
   }
@@ -335,11 +372,12 @@ export function parseTranscriptLine(
     }
   }
 
-  // Every assistant line adds to the turn's tally, `tool_use` ones included.
+  // Every request adds to the turn's tally, `tool_use` ones included.
   // inputTokens is the WHOLE prompt (remainder + cache read + cache creation), matching the native runtime and
   // hook-scripts/statusline.sh.
   const requestUsage = message.usage;
-  if (requestUsage) {
+  if (requestUsage && (!message.id || message.id !== tally.lastMessageId)) {
+    tally.lastMessageId = message.id;
     const read = requestUsage.cache_read_input_tokens ?? 0;
     const create = requestUsage.cache_creation_input_tokens ?? 0;
     tally.inputTokens += (requestUsage.input_tokens ?? 0) + read + create;
@@ -348,26 +386,21 @@ export function parseTranscriptLine(
     tally.cacheCreationTokens += create;
   }
 
+  // A finished reply is written as its hidden thinking line and then its text line, both saying 'end_turn': only the
+  // second ends the turn, or the answer lands in a bubble of its own and the reply counts twice. A reply with nothing
+  // to say has no text line: the `<synthetic>` placeholder above closes it.
+  const onlyThinking = message.stop_reason === 'end_turn' && Array.isArray(content) && content.length > 0
+    && content.every((block: any) => block?.type === 'thinking' || block?.type === 'redacted_thinking');
+
+  // Never on tool_use: the turn goes on.
   if (message.stop_reason && message.stop_reason !== 'tool_use') {
-    // turn-complete (never on tool_use) reports the whole turn. `hasUsage` reads the tally, not this line:
-    // a final line without usage still closes measured requests.
-    const hasUsage = tally.inputTokens > 0 || tally.outputTokens > 0
-      || tally.cacheReadTokens > 0 || tally.cacheCreationTokens > 0;
-    const usage = hasUsage ? { ...tally } : undefined;
-    tally.inputTokens = 0; tally.outputTokens = 0;
-    tally.cacheReadTokens = 0; tally.cacheCreationTokens = 0;
-    events.push({
-      type: 'turn-complete',
-      sessionId,
-      uuid,
-      timestamp,
-      data: {
-        stopReason: message.stop_reason,
-        ...(messageModel ? { model: messageModel } : {}),
-        ...(parsed.requestId ? { anthropicRequestId: parsed.requestId } : {}),
-        ...(usage ? { usage } : {}),
-      },
-    });
+    const end: ReplyEnd = {
+      stopReason: message.stop_reason,
+      ...(messageModel ? { model: messageModel } : {}),
+      ...(parsed.requestId ? { requestId: parsed.requestId } : {}),
+    };
+    if (onlyThinking) tally.waitingEnd = end;
+    else events.push(turnComplete(end, tally, sessionId, uuid, timestamp));
   }
 
   return events;

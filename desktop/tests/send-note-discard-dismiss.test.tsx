@@ -161,7 +161,15 @@ describe('Discard removes the bubble and offers the words back, sending nothing'
     discardUnsent({ sessionId: S, sendId: 'id1', content: '/tmp/a.png hello there', attachments: ['/tmp/a.png'], dispatch: (a) => { s = chatReducer(s, a); } });
     window.removeEventListener(RESTORE_UNSENT_EVENT, on);
     expect(bubbles(s)).toHaveLength(0);
-    expect(heard).toEqual([{ sessionId: S, text: 'hello there' }]);
+    expect(heard).toEqual([{ sessionId: S, text: 'hello there', paths: ['/tmp/a.png'] }]);
     expect(send).not.toHaveBeenCalled();
+  });
+  it('offers back a message that was only files', () => {
+    const heard: any[] = [];
+    const on = (e: Event) => heard.push((e as CustomEvent).detail);
+    window.addEventListener(RESTORE_UNSENT_EVENT, on);
+    discardUnsent({ sessionId: S, sendId: 'id1', content: '/tmp/a.png', attachments: ['/tmp/a.png'], dispatch: () => {} });
+    window.removeEventListener(RESTORE_UNSENT_EVENT, on);
+    expect(heard).toEqual([{ sessionId: S, text: '', paths: ['/tmp/a.png'] }]);
   });
 });

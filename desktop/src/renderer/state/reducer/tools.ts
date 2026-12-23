@@ -256,6 +256,8 @@ export function toolCases(state: ChatState, action: ChatAction, next: ChatState)
             floorStop: synTool.floorStop,
             permissionMode: synTool.permissionMode,
             chainsHonoured: synTool.chainsHonoured,
+            automaticModels: synTool.automaticModels,
+            blockedTools: synTool.blockedTools,
             // A kept card must stay kept, or it has neither requestId nor flag.
             expired: synTool.expired,
           });
@@ -319,6 +321,8 @@ export function toolCases(state: ChatState, action: ChatAction, next: ChatState)
             floorStop: superseded.floorStop,
             permissionMode: superseded.permissionMode,
             chainsHonoured: superseded.chainsHonoured,
+            automaticModels: superseded.automaticModels,
+            blockedTools: superseded.blockedTools,
           }
         : { status: 'running' as const, answeredElsewhere: superseded?.answeredElsewhere, resolvedRequestId: superseded?.resolvedRequestId, answerPending: superseded?.answerPending, answerUnconfirmed: superseded?.answerUnconfirmed };
       toolCalls.set(action.toolUseId, {

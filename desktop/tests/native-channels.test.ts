@@ -12,6 +12,7 @@ import { IPC } from '../src/shared/backend-contract';
 import { CHANNEL_TABLE, findChannel, serveRemoteChannel } from '../src/main/ipc/channel-table';
 import { bindPermissionHooks } from '../src/main/ipc/permissions';
 import { bindHandoffRoute } from '../src/main/ipc/handoff';
+import { bindSkillsDeps } from '../src/main/ipc/skills';
 
 // A runtime with no Antigravity chats: native:send / native:interrupt check `agy.has(id)` first.
 const NO_AGY = { has: () => false, respondPermission: () => false };
@@ -33,14 +34,15 @@ describe('what is in the table and who may call it', () => {
   it('every native, permission(s), specialists, model and handoff request name in the contract has an entry', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !NOT_ENTRIES.has(v));
-    // 24 native + permission:respond + 3 permissions + 5 specialists + 3 model + 7 handoff; a new one must be decided here.
-    expect(names.length).toBe(43);
+    // 26 native + permission:respond + 3 permissions + 8 specialists + 3 model + 7 handoff; a new one must be decided here.
+    expect(names.length).toBe(48);
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
 
   it('a phone may use every native channel, /clear and /skill-name included, and the old refusal is gone', async () => {
     const refused = CHANNEL_TABLE.filter((d) => FAMILY.test(d.name) && (d.desktopOnly || d.remoteAllowed === false)).map((d) => d.name).sort();
-    expect(refused).toEqual([]);
+    // The specialist editor writes files that decide what a helper may do: the computer's own window only.
+    expect(refused).toEqual(['specialists:delete', 'specialists:read', 'specialists:save']);
     // The old refusal is gone: the phone's door now reaches the assistant host for both.
     const clear = vi.fn(() => ({ ok: true }));
     const invokeSkill = vi.fn(async () => ({ ok: true }));
@@ -423,5 +425,22 @@ describe('handoff attempts are owned by the connection that began them', () => {
     expect(await serveRemoteChannel(findChannel('handoff:status')!, { id: 'x' }, phoneCtx(null))).toEqual({ reply: true, payload: { ok: false, error: 'Invalid handoff attempt id.' } });
     bindHandoffRoute(undefined);
     expect(await serveRemoteChannel(findChannel('handoff:status')!, { id: 'x' }, phoneCtx(null))).toEqual({ reply: true, payload: { ok: false, error: 'Handoff attempts are unavailable.' } });
+  });
+});
+
+describe('native:invoke-skill for a built-in skill that is not there yet', () => {
+  const run = async (skill: string, answer: object) => {
+    const ensureBundledPluginsInstalled = vi.fn(async () => {});
+    bindSkillsDeps({ skillProvider: { ensureBundledPluginsInstalled }, sessionManager: {} } as any);
+    await call('native:invoke-skill', { sessionId: 's', skill }, desktopCtx({ nativeHost: { invokeSkill: async () => answer } }));
+    return ensureBundledPluginsInstalled;
+  };
+  it('starts the download, so Try again can work', async () => {
+    expect(await run('page-builder', { ok: false, reason: 'not-a-skill' })).toHaveBeenCalledTimes(1);
+  });
+  it('downloads nothing for anyone else’s skill or a Claude Code command file', async () => {
+    expect(await run('review', { ok: false, reason: 'not-a-skill' })).not.toHaveBeenCalled();
+    expect(await run('other:page-builder', { ok: false, reason: 'not-a-skill' })).not.toHaveBeenCalled();
+    expect(await run('page-builder', { ok: false, reason: 'not-a-skill', detail: 'claude-code-only' })).not.toHaveBeenCalled();
   });
 });

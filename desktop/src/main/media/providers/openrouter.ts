@@ -33,12 +33,12 @@ export async function makePicture(req: PictureRequest): Promise<PictureResult> {
       const source = parsed?.error?.metadata?.limit_source;
       if (source === 'openrouter_credits') throw new MediaProviderError('out-of-credit', 'OpenRouter is out of credit.', detail, OPENROUTER_BILLING_URL);
       if (source === 'openrouter_in_flight_budget') throw new MediaProviderError('busy', 'OpenRouter is busy right now.', detail);
-      throw unknownError(failed, text, parsed, req.key);
+      throw unknownError('OpenRouter', failed, text, parsed, req.key);
     }
     if (failed === 429) throw new MediaProviderError('busy', 'OpenRouter is busy right now.', detail);
     // `metadata.reasons` is OpenRouter's own statement of a refusal.
     if (Array.isArray(parsed?.error?.metadata?.reasons)) throw new MediaProviderError('refused', 'The request was refused.', detail);
-    throw unknownError(failed, text, parsed, req.key);
+    throw unknownError('OpenRouter', failed, text, parsed, req.key);
   }
   if (!parsed || typeof parsed !== 'object') throw unreadable('Reply was not JSON', text, req.key);
   const bytes = bytes0;

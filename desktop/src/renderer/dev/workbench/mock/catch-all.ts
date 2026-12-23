@@ -81,12 +81,14 @@ export const NAMESPACES = [
   'performance', 'app', 'native', 'providers', 'engine', 'models', 'theme',
   'commands', 'tags', 'artifacts', 'firstRun', 'clipboard', 'window', 'voice',
   'chatgpt',
+  'alerts',
   'antigravity',
   'pages',
   'search',
   'docComments',
   'browser',
   'media',
+  'usage',
 ];
 
 /** `?fail=<ns.method>[,…]`: those channels reject from the first call, so "couldn't load" states of

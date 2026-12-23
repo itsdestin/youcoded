@@ -1,4 +1,6 @@
+import { openExternalUrl } from './DeliverablesCard';
 import { Button, StatusStrip, ErrorState } from './ui';
+import type { ReportContext } from './development/BugReportPopup';
 
 export interface TailscaleInfo {
   installed: boolean;
@@ -8,6 +10,24 @@ export interface TailscaleInfo {
   ip: string | null;
   hostname: string | null;
   url: string | null;
+  /** False: the app has no installer to run on this computer. Absent: assume it has. */
+  canInstall?: boolean;
+}
+
+/** Where the app cannot install Tailscale: send the person to get it, then look again. */
+function TailscaleByHand({ onCancel, onCheckAgain }: { onCancel: () => void; onCheckAgain: () => void }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-2xs text-fg-2">YouCoded can&apos;t install Tailscale on this computer. Install it from Tailscale&apos;s website, then check again.</p>
+      <Button className="w-full" onClick={() => openExternalUrl('https://tailscale.com/download')}>
+        Download Tailscale
+      </Button>
+      <div className="flex gap-2">
+        <Button variant="secondary" onClick={onCancel} className="flex-1">Cancel</Button>
+        <Button variant="secondary" onClick={onCheckAgain} className="flex-1">Check again</Button>
+      </div>
+    </div>
+  );
 }
 
 /** What the server reports, not what settings say. No other device has been contacted. */
@@ -92,14 +112,22 @@ export function renderSetupProgress(
   setupError: string,
   setupCheck: SetupCheck | null,
   onRunSetup: () => void,
-  onReportIssue: () => void,
+  onReportIssue: (context?: ReportContext) => void,
   onCancelSetup: () => void,
   onConfirmSetup: () => void,
+  extra: { tailscale?: TailscaleInfo | null; details?: string } = {},
 ) {
+  // Wrapped, never passed straight to a button: it would get the click event as its context.
+  const report = (diagnose: boolean) => () => onReportIssue({ surface: 'Remote access', error: extra.details, diagnose });
   if (setupStatus === 'confirm') {
+    if (extra.tailscale && !extra.tailscale.installed && extra.tailscale.canInstall === false) {
+      return <TailscaleByHand onCancel={onCancelSetup} onCheckAgain={onConfirmSetup} />;
+    }
     return (
       <div className="space-y-2">
         <p className="text-3xs text-fg-2 text-center">This will download and install Tailscale (~50MB) for secure remote access.</p>
+        {/* Said before the install: the account and the phone app were otherwise found out halfway through. */}
+        <p className="text-3xs text-fg-2 text-center">You&apos;ll sign in with Google or GitHub, and your phone needs the free Tailscale app on the same account.</p>
         <div className="flex gap-2">
           <Button variant="secondary" onClick={onCancelSetup} className="flex-1">Cancel</Button>
           <Button onClick={onConfirmSetup} className="flex-1">Install</Button>
@@ -111,7 +139,12 @@ export function renderSetupProgress(
     return <StatusStrip tone="busy" detail="This may take a few minutes">Installing Tailscale…</StatusStrip>;
   }
   if (setupStatus === 'authenticating') {
-    return <StatusStrip tone="busy" detail="Check your browser to sign in to Tailscale">Waiting for Tailscale sign-in…</StatusStrip>;
+    return (
+      <StatusStrip tone="busy" detail="Check your browser to sign in to Tailscale"
+        action={<Button size="sm" variant="secondary" onClick={onCancelSetup}>Cancel</Button>}>
+        Waiting for Tailscale sign-in…
+      </StatusStrip>
+    );
   }
   if (setupStatus === 'checking') {
     return <StatusStrip tone="busy" detail="A few seconds. Leave YouCoded open.">Checking this computer&apos;s connection…</StatusStrip>;
@@ -120,7 +153,7 @@ export function renderSetupProgress(
     if (setupCheck.listening) {
       return (
         <StatusStrip tone="ok" detail="No device has connected yet — pair one below to try it.">
-          {setupCheck.address ? `This computer is listening at ${setupCheck.address}.` : 'This computer is listening.'}
+          {setupCheck.address ? `This computer is ready for connections at ${setupCheck.address}.` : 'This computer is ready for connections.'}
         </StatusStrip>
       );
     }
@@ -129,23 +162,24 @@ export function renderSetupProgress(
     ) : (
       <ErrorState
         mode="general"
-        title="Remote access isn't listening yet."
-        explainer="We don't know why yet. Diagnose sends the log to Claude to find out."
-        onReportBug={onReportIssue}
-        onDiagnose={onReportIssue}
+        title="Remote access isn't ready yet."
+        explainer="We don't know why yet. Diagnose has your assistant read the log to find out."
+        onReportBug={report(false)}
+        onDiagnose={report(true)}
       />
     );
   }
   if (setupStatus === 'error') {
     return setupError ? (
-      <ErrorState mode="recoverable" message={plainReason(setupError)} onRetry={onRunSetup} variant="inline" />
+      <ErrorState mode="recoverable" message={plainReason(setupError)} details={extra.details} onRetry={onRunSetup} variant="inline" />
     ) : (
       <ErrorState
         mode="general"
         title="Unable to set up remote access."
-        explainer="The installer didn't say why. Diagnose sends the log to Claude to find out."
-        onReportBug={onReportIssue}
-        onDiagnose={onReportIssue}
+        explainer="We don't know why yet. Diagnose has your assistant read the log to find out."
+        details={extra.details}
+        onReportBug={report(false)}
+        onDiagnose={report(true)}
       />
     );
   }

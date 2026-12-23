@@ -34,7 +34,9 @@ describe('PreferencesPopup failed saves', () => {
     let finish!: (v: boolean) => void;
     setup(vi.fn(() => new Promise<boolean>((r) => { finish = r; })));
     open();
-    await act(async () => { fireEvent.click(await screen.findByRole('switch', { name: 'Show turn duration' })); });
+    // Looked up outside act(): inside it, the loaded settings would be held back while the lookup waits for them.
+    const toggle = await screen.findByRole('switch', { name: 'Show turn duration' });
+    await act(async () => { fireEvent.click(toggle); });
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     expect(screen.queryByText(/Couldn't save/)).toBeNull();
     await act(async () => { finish(true); });
@@ -44,7 +46,8 @@ describe('PreferencesPopup failed saves', () => {
   it('the notice is gone when the popup is closed and reopened', async () => {
     setup(vi.fn().mockRejectedValue(new Error('locked')));
     const { rerender } = open();
-    await act(async () => { fireEvent.click(await screen.findByRole('switch', { name: 'Show turn duration' })); });
+    const toggle = await screen.findByRole('switch', { name: 'Show turn duration' });
+    await act(async () => { fireEvent.click(toggle); });
     await screen.findByText("Couldn't save the turn duration setting");
     rerender(<PreferencesPopup open={false} onClose={() => {}} onOpenAdvanced={() => {}} />);
     rerender(<PreferencesPopup open onClose={() => {}} onOpenAdvanced={() => {}} />);
@@ -101,7 +104,8 @@ describe('PreferencesPopup failed saves', () => {
   it('puts a failed toggle\'s notice directly under that toggle, not at the end of the group', async () => {
     setup(vi.fn().mockResolvedValue(false));
     open();
-    await act(async () => { fireEvent.click(await screen.findByRole('switch', { name: 'Show turn duration' })); });
+    const toggle = await screen.findByRole('switch', { name: 'Show turn duration' });
+    await act(async () => { fireEvent.click(toggle); });
     const notice = await screen.findByText("Couldn't save the turn duration setting");
     // the next row after the failed one is the notice, before "Show per-turn metadata"
     const all = Array.from(document.querySelectorAll('section.space-y-2 > *'));
@@ -338,5 +342,23 @@ describe('PreferencesPopup failed saves', () => {
       window.dispatchEvent(new Event('pagehide'));
       expect(set).not.toHaveBeenCalled();
     });
+  });
+});
+
+// A remote screen whose connection dropped: showing the built-in defaults as if they were saved
+// invited typing over the real system prompt.
+describe('PreferencesPopup when the settings cannot be read', () => {
+  it('shows the failure with Try again instead of made-up controls, then the real values', async () => {
+    const get = vi.fn().mockRejectedValue(new Error('not connected'));
+    const set = vi.fn().mockResolvedValue(true);
+    (window as any).claude = { settings: { get, set } };
+    open();
+    expect(await screen.findByText("Couldn't load your preferences.")).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
+    get.mockImplementation(async (field: string) => (field === 'systemPrompt' ? 'be kind' : undefined));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+    expect((await screen.findByRole('textbox', { name: 'System prompt' }) as HTMLTextAreaElement).value).toBe('be kind');
+    expect(set).not.toHaveBeenCalled();
   });
 });

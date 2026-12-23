@@ -4,6 +4,18 @@ import { CARD_LEVEL_1, Dialog, ErrorState, InputGroup, LoadingState, SectionLabe
 import { ChipAction } from '../tags/TagChip';
 import { plainMessage } from '../../utils/ipc-error';
 import type { VoiceVocabularyBridge } from '../../../shared/voice-types';
+import { featureWorks } from '../../feature-gate';
+import { getCapabilities } from '../../platform';
+
+/** The word list's bridge, or null where it cannot be offered. featureWorks: the phone app's speech engine cannot
+ *  use custom words; the capability check can only hide more. */
+export function voiceVocabularyBridge(): VoiceVocabularyBridge | null {
+  return featureWorks('voice-words')
+    && getCapabilities().nativeWindows
+    && typeof window.claude?.voiceVocabulary?.get === 'function'
+    && typeof window.claude?.voiceVocabulary?.save === 'function'
+    ? window.claude.voiceVocabulary : null;
+}
 
 // Stable remove props let typing in Add leave every chip idle.
 const VocabularyChip = React.memo(function VocabularyChip({ phrase, disabled, onRemove }: {
@@ -16,7 +28,7 @@ const VocabularyChip = React.memo(function VocabularyChip({ phrase, disabled, on
   </span>;
 });
 
-export default function VocabularyPanel({ bridge, onClose }: { bridge: VoiceVocabularyBridge; onClose: () => void }) {
+export default function VocabularyPanel({ bridge, onClose, layer }: { bridge: VoiceVocabularyBridge; onClose: () => void; layer?: 3 }) {
   // Keystrokes stay local; only the chip region grows on scroll.
   const [draft, setDraft] = useState('');
   const [phrases, setPhrases] = useState<string[]>([]);
@@ -25,6 +37,8 @@ export default function VocabularyPanel({ bridge, onClose }: { bridge: VoiceVoca
   const phraseKeys = useMemo(() => new Set(phrases.map((phrase) => phrase.toLowerCase())), [phrases]);
   const candidate = draft.trim();
   const duplicate = phraseKeys.has(candidate.toLowerCase());
+  // The computer refuses these (voice-vocabulary.ts); refused there, the word would block every later save.
+  const unusable = /[/:]/.test(candidate) || candidate.length > 256;
   const [saved, setSaved] = useState<string[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ action: 'load' | 'save'; detail: string } | null>(null);
@@ -63,13 +77,13 @@ export default function VocabularyPanel({ bridge, onClose }: { bridge: VoiceVoca
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [bridge]);
   const add = () => {
-    if (!candidate || duplicate || saving) return;
+    if (!candidate || duplicate || unusable || saving) return;
     setDraft('');
     void commit([...phrases, candidate]);
   };
   const save = () => commit(phrases);
 
-  return <Dialog screen="chat/voice/vocabulary" open onClose={onClose} size="panel" title="Voice vocabulary">
+  return <Dialog screen="chat/voice/vocabulary" layer={layer} open onClose={onClose} size="panel" title="Voice vocabulary">
     {/* One labelled card shaped like Tags: pills, one box that adds on Enter, then the explanation. */}
     <div className="space-y-4">
       {saved === null && !error && <LoadingState what="vocabulary" variant="inline" />}
@@ -92,8 +106,9 @@ export default function VocabularyPanel({ bridge, onClose }: { bridge: VoiceVoca
               onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); add(); } }} />
           </InputGroup>
           <p id="voice-vocabulary-hint" className="text-xs text-fg-muted leading-relaxed">
-            {duplicate ? 'Already in your vocabulary.'
-              : 'Names, unusual words or phrases you say often: hints for Parakeet, not text replacements. They stay on this computer and apply to your next recording.'}
+            {unusable ? 'A word can’t contain / or : and can be up to 256 characters.'
+              : duplicate ? 'Already in your vocabulary.'
+              : 'Names, unusual words or phrases you say often. They are hints for voice typing, not text replacements. They stay on this computer and apply to your next recording.'}
           </p>
         </div>
         </div>

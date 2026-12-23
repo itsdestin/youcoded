@@ -73,7 +73,7 @@ describe('a computer with no password says so before asking for one', () => {
   it('the sign-in screen asks first, and offers no box when there is nothing to type', () => {
     expect(index).toContain("fetch('/remote-state'");
     expect(index).toContain('if (needsSetup) {');
-    expect(index).toContain('This computer has no remote access password yet.');
+    expect(index).toContain('No password set yet');
     // An older host has no such endpoint; the screen must keep working as it did.
     expect(index).toMatch(/\.catch\(\(\) => \{\}\)/);
   });
@@ -112,9 +112,8 @@ describe('a phone paired to this computer looks like this computer', () => {
     expect(server).not.toContain("case 'theme:write-file'");
   });
 
-  it('takes the colours and leaves the wallpaper behind', () => {
-    // Theme background files live on the computer, so a remote screen (`themePictures` false) drops
-    // `background`, which also zeroes the glass knobs.
+  it('paired to a computer that serves no theme pictures, takes the colours and leaves the wallpaper behind', () => {
+    // Dropping `background` also zeroes the glass knobs.
     expect(themeCtx).toMatch(/!getCapabilities\(\)\.themePictures \? \{ \.\.\.activeTheme, background: undefined \}/);
     expect(REMOTE_SCREEN_CAPABILITIES.themePictures).toBe(false);
   });

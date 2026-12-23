@@ -2,28 +2,38 @@
 // IntegrationDetailOverlay.tsx). The shell and sections come from DetailPage.tsx.
 
 import ReportItemButton from './ReportItemButton';
-import { announceFailed } from '../../utils/announce';
+import { announce, announceFailed } from '../../utils/announce';
+import { useUnsupportedOn } from './unsupported-plugins';
+import { isOwnSkill } from './own-skill';
+import { withStoreNames } from './store-names';
+import { askToChangeSkill } from './ask-assistant';
 import React, { useEffect, useState } from "react";
-import { useMarketplace, installTrackingKey } from "../../state/marketplace-context";
+import { useMarketplace, installTrackingKey, type InstallOp } from "../../state/marketplace-context";
 import { useMarketplaceStats } from "../../state/marketplace-stats-context";
 import { useTheme } from "../../state/theme-context";
 import type { SkillEntry, SkillComponents } from "../../../shared/types";
 import { isBundledPlugin, BUNDLED_REASON } from "../../../shared/bundled-plugins";
 import type { ThemeRegistryEntryWithStatus } from "../../../shared/theme-marketplace-types";
 import LikeButton from "./LikeButton";
+import ListButton from './ListButton';
+import CreateOwnButton from './CreateOwnButton';
+import { partRef } from '../../../shared/plugin-parts';
 import { SourceBadge, ScanBadge, AuthorBadge } from "./TrustBadges";
 import { CapabilityList } from "./CapabilityList";
 import FeedbackSection from "./FeedbackSection";
 import { CATALOG_TYPE_LABEL, isInstallableSource } from "../../../shared/catalog-types";
 import FileViewerOverlay, { type FileViewerTarget } from "./FileViewerOverlay";
 import UpdateButton from "./UpdateButton";
-import { Button, Callout, CARD_LEVEL_1, Chip, Pill, SettingRow } from "../ui";
+import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, Chip, ErrorState, LoadingState, Pill, SettingRow } from "../ui";
 import MarkdownContent from "../MarkdownContent";
 import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSection } from "./DetailPage";
 import { CountChip, ThumbsChip } from "./FactChips";
 import { workbenchThemeLiked } from "../../workbench-mode";
 import { Tooltip } from '../ui';
+import { useOfflineInstall } from './InstallFavoriteCorner';
 import { openUrl } from '../../open-url';
+import { plainMessage } from '../../utils/ipc-error';
+import { useDrawnSlot } from '../pages/sharing/share-drawing-tray';
 
 export type DetailTarget =
   | { kind: "skill"; id: string }
@@ -52,22 +62,35 @@ export default function MarketplaceDetailOverlay({
   useEffect(() => () => dismiss(trackingKey), [dismiss, trackingKey]);
   // No useEscClose here: the Dialog inside DetailPage registers Escape.
 
+  const busyOp = (key: string): InstallOp | null => (mp.installingIds.has(key) ? mp.installOps?.get(key) ?? 'install' : null);
+
   if (target.kind === "skill") {
     const entry = mp.skillEntries.find((e) => e.id === target.id)
-      || mp.installedSkills.find((e) => e.id === target.id);
+      || withStoreNames(mp.installedSkills, mp.skillEntries).find((e) => e.id === target.id);
     if (!entry) return <NotFound what="plugin" onClose={onClose} />;
     // Match bare id or pluginName (see installedIds in MarketplaceScreen). A bundle member counts
     // as installed when its bundle is.
     const bundleId = entry.catalog?.partOf?.id;
+    // A bundle installed in part holds only the parts it lists.
+    const ref = partRef(entry);
+    const bundleParts = bundleId ? mp.packages[bundleId]?.parts : undefined;
     const installed = mp.installedSkills.some(
       (e) => e.id === target.id || e.pluginName === target.id
-        || (!!bundleId && (e.id === bundleId || e.pluginName === bundleId)),
+        || (!!bundleId && (e.id === bundleId || e.pluginName === bundleId) && (!bundleParts || (!!ref && bundleParts.includes(ref)))),
     );
     // A bundle's members that have their own catalog row; else the file viewer.
     const member = (name: string): SkillEntry | null =>
       mp.skillEntries.find((e) => e.id === `${entry.id}/${name}`) ?? null;
     const favorited = mp.favorites.includes(target.id);
-    const errEntry = mp.installError.get(installTrackingKey('skill', target.id));
+    // A part's install is tracked under its bundle. The key is shared with uninstall and update: only an INSTALL
+    // failure feeds "Try again".
+    const installFailure = [entry.id, bundleId].flatMap((id) => {
+      const failure = id ? mp.installError.get(installTrackingKey('skill', id)) : undefined;
+      // One part's failure belongs to that part's page only, not to its neighbours or the bundle.
+      const elsewhere = failure?.part && failure.part !== '*' && failure.part !== ref;
+      return id && failure?.op === 'install' && !elsewhere ? [{ id, ...failure }] : [];
+    })[0];
+    const busy = busyOp(installTrackingKey('skill', target.id)) ?? (bundleId ? busyOp(installTrackingKey('skill', bundleId)) : null);
     return (
       <SkillDetail
         entry={entry}
@@ -75,14 +98,33 @@ export default function MarketplaceDetailOverlay({
         onClose={onClose}
         installed={installed}
         favorited={favorited}
-        isInstalling={mp.installingIds.has(installTrackingKey('skill', target.id))}
-        // The key is shared with uninstall and update: only an INSTALL failure feeds "Try again".
-        installError={errEntry?.op === 'install' ? errEntry.message : null}
+        busy={busy}
+        installError={installFailure ? installFailure.message : null}
+        // WHY the recorded part: retrying a failed "Install just this" must never install the whole bundle.
+        // benign: a failed install is kept in installError and shown on this page
+        onRetryPart={installFailure?.part ? () => mp.installSkill(installFailure.id, installFailure.part).catch(() => undefined) : undefined}
         updateAvailable={!!mp.updateAvailable[target.id]}
         onNavigate={onNavigate}
         member={member}
-        onInstall={() => mp.installSkill(entry.id).catch(() => undefined)}
-        onUninstall={() => mp.uninstallSkill(entry.id).catch(() => undefined)}
+        // With the bundle already in part, "all of it" means the rest of that bundle.
+        // benign: a failed install is kept in installError and shown on this page
+        onInstall={() => (bundleId && mp.packages[bundleId]?.parts ? mp.installSkill(bundleId, '*') : mp.installSkill(entry.id)).catch(() => undefined)}
+        // benign: a failed install is kept in installError and shown on this page
+        onInstallPart={ref && bundleId ? () => mp.installSkill(bundleId, ref).catch(() => undefined) : undefined}
+        partial={!!mp.packages[entry.id]?.parts}
+        // Something of it is listed under the skills button.
+        inSkillsList={mp.installedSkills.some((e) => e.id === entry.id || e.pluginName === entry.id)}
+        // benign: a failed install is kept in installError and shown on this page
+        onInstallRest={() => mp.installSkill(entry.id, '*').catch(() => undefined)}
+        // A part is removed with its bundle: there is no removing one alone.
+        // WHY it closes: the page would be left saying the plugin was not listed. The page asks first.
+        onUninstall={() => {
+          const what = entry.catalog?.partOf?.displayName ?? entry.displayName;
+          void mp.uninstallSkill(bundleId ?? entry.id).then(
+            () => { announce(`Removed ${what}.`); onClose(); },
+            (e) => announceFailed(`remove ${what}`, e),
+          );
+        }}
         onToggleFavorite={() => mp.setFavorite(entry.id, !favorited).catch((e) => announceFailed('change your favorites', e))}
         onShare={onOpenShareSheet ? () => onOpenShareSheet(entry.id) : undefined}
       />
@@ -98,7 +140,7 @@ export default function MarketplaceDetailOverlay({
       entry={entry}
       screen={screen ?? 'marketplace/theme-detail'}
       onClose={onClose}
-      isInstalling={mp.installingIds.has(installTrackingKey('theme', target.slug))}
+      busy={busyOp(installTrackingKey('theme', target.slug))}
       installError={errEntry?.op === 'install' ? errEntry.message : null}
       updateAvailable={!!mp.updateAvailable[target.slug]}
       isActive={activeThemeSlug === target.slug}
@@ -144,7 +186,8 @@ export function ShareIcon() {
   );
 }
 
-function QuickActions({ installed, favorited, onToggleFavorite, onShare, shareNeedsInstall, noShare }: {
+function QuickActions({ listKey, installed, favorited, onToggleFavorite, onShare, shareNeedsInstall, noShare }: {
+  listKey: string;
   installed: boolean; favorited: boolean; onToggleFavorite(): void; onShare?(): void; shareNeedsInstall: boolean;
   /** A built-in theme has no link to share. */
   noShare?: boolean;
@@ -165,6 +208,7 @@ function QuickActions({ installed, favorited, onToggleFavorite, onShare, shareNe
       >
         <StarIcon filled={favorited} />
       </Button>
+      <ListButton itemKey={listKey} />
       {!noShare && (
         <Button
           variant="ghost"
@@ -181,25 +225,49 @@ function QuickActions({ installed, favorited, onToggleFavorite, onShare, shareNe
   );
 }
 
-function InstallingButton() {
+/** The in-app red confirm (ConnectionsSection.tsx), in place of the page's buttons. */
+function RemoveConfirm({ message, label, onCancel, onConfirm }: { message: string; label: string; onCancel(): void; onConfirm(): void }) {
+  return (
+    <div className={`${CARD_LEVEL_2} space-y-2 rounded-lg p-3`}>
+      <p className="text-2xs text-fg-dim leading-relaxed">{message}</p>
+      <div className="flex gap-2">
+        <Button variant="secondary" onClick={onCancel} className="flex-1">Cancel</Button>
+        <Button variant="danger" onClick={onConfirm} className="flex-1">{label}</Button>
+      </div>
+    </div>
+  );
+}
+
+const BUSY_LABEL: Record<InstallOp, string> = { install: 'Installing…', uninstall: 'Uninstalling…', update: 'Updating…' };
+
+function InstallingButton({ op }: { op: InstallOp }) {
   return (
     <Button size="lg" disabled className="cursor-wait">
       <span className="inline-block w-3 h-3 border-2 border-on-accent border-t-transparent rounded-full animate-spin" aria-hidden />
-      Installing…
+      {BUSY_LABEL[op]}
     </Button>
   );
 }
 
 function SkillDetail({
-  entry, screen, onClose, installed, favorited, isInstalling, installError, updateAvailable,
+  entry, screen, onClose, installed, favorited, busy, installError, updateAvailable,
   onInstall, onUninstall, onToggleFavorite, onShare, onNavigate, member,
+  onInstallPart, partial, onInstallRest, onRetryPart, inSkillsList,
 }: {
+  inSkillsList: boolean;
+  // Set on a part that can be installed without the rest of its bundle.
+  onInstallPart?(): void;
+  // Only some of this bundle is installed.
+  partial?: boolean;
+  onInstallRest?(): void;
+  // Set when the failed install asked for only some of a bundle.
+  onRetryPart?(): void;
   entry: SkillEntry;
   screen: string;
   onClose(): void;
   installed: boolean;
   favorited: boolean;
-  isInstalling: boolean;
+  busy: InstallOp | null;
   installError: string | null;
   updateAvailable: boolean;
   onInstall(): void;
@@ -211,9 +279,19 @@ function SkillDetail({
 }) {
   // Reads the local install first, the remote raw URL as fallback.
   const [fileTarget, setFileTarget] = useState<FileViewerTarget | null>(null);
-  const stats = useMarketplaceStats().plugins[entry.id];
+  const pagePart = useDrawnSlot('plugin-page');
+  const offlineInstall = useOfflineInstall();
+  // Held by id: a link on the page can move to another item while the question is up.
+  const [asked, setAsked] = useState<string | null>(null);
+  const confirming = asked === entry.id;
+  const setConfirming = (on: boolean) => setAsked(on ? entry.id : null);
+  // Their own skill is not a listing: nothing to vote on, comment on, share or copy.
+  const own = isOwnSkill(entry);
+  const unsupportedOn = useUnsupportedOn(entry);
+  const marketStats = useMarketplaceStats().plugins[entry.id];
+  const stats = own ? undefined : marketStats;
   const catalog = entry.catalog;
-  const typeLabel = catalog ? CATALOG_TYPE_LABEL[catalog.itemType].one : "Plugin";
+  const typeLabel = catalog ? CATALOG_TYPE_LABEL[catalog.itemType].one : own ? "Skill" : "Plugin";
   const kindWord = typeLabel.toLowerCase();
   const installable = isInstallableSource(entry);
   const bundled = isBundledPlugin(entry.id);
@@ -222,21 +300,38 @@ function SkillDetail({
   let actions: React.ReactNode = null;
   // A turned-off plugin: the notice replaces the buttons; Remove is the only action.
   const turnedOff = installed && !!entry.blocked;
-  if (turnedOff) {
+  if (confirming && installed) {
+    const what = catalog?.partOf?.displayName ?? entry.displayName;
     actions = (
-      <Callout tone="danger" actions={<Button size="sm" onClick={onUninstall}>Remove</Button>}>
+      <RemoveConfirm
+        message={own
+          ? `Remove "${what}"? You made this one.${entry.skillDir ? ' Its folder moves to the trash.' : ''}`
+          : turnedOff ? `Remove "${what}"?` : `Uninstall "${what}"? You can install it again from the Marketplace.`}
+        label={own || turnedOff ? 'Remove' : 'Uninstall'}
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => { setConfirming(false); onUninstall(); }}
+      />
+    );
+  } else if (turnedOff) {
+    actions = (
+      <Callout tone="danger" actions={<Button size="sm" onClick={() => setConfirming(true)}>Remove</Button>}>
         YouCoded turned this plugin off because it was found to be unsafe. Your settings for it are kept.
       </Callout>
     );
-  } else if (isInstalling) {
-    actions = <DetailActions><InstallingButton /></DetailActions>;
+  } else if (busy && (busy !== 'update' || !installed)) {
+    // WHY an installed item keeps its buttons on update: the Update button shows its own progress and
+    // holds the question it may ask and its error; swapping the buttons out threw both away.
+    // A part not installed yet has none, so it waits for its bundle's update like anything else.
+    actions = <DetailActions><InstallingButton op={busy} /></DetailActions>;
   } else if (installed) {
     actions = (
       <DetailActions>
         {/* Bundled plugins cannot be uninstalled (the IPC handler rejects it too). */}
-        <Button variant="secondary" size="lg" onClick={onUninstall} disabled={bundled} title={bundled ? BUNDLED_REASON : undefined}>
-          Uninstall
+        <Button variant="secondary" size="lg" onClick={() => setConfirming(true)} disabled={bundled || busy === 'update'} title={bundled ? BUNDLED_REASON : undefined}>
+          {catalog?.partOf ? `Uninstall ${catalog.partOf.displayName}` : own ? 'Remove' : 'Uninstall'}
         </Button>
+        {!own && !partial && !bundled && !catalog?.partOf && <CreateOwnButton id={entry.id} name={entry.displayName} disabled={busy === 'update'} />}
+        {partial && onInstallRest && !installError && <Button size="lg" variant={updateAvailable ? 'secondary' : 'primary'} onClick={onInstallRest} {...offlineInstall} disabled={busy === 'update' || offlineInstall.disabled}>Install the rest</Button>}
         {updateAvailable && <UpdateButton id={entry.id} kind="skill" variant="button" primary block />}
       </DetailActions>
     );
@@ -249,14 +344,21 @@ function SkillDetail({
           size="lg"
           onClick={() => entry.repoUrl && openUrl(entry.repoUrl)}
           disabled={!entry.repoUrl}
-          title={entry.repoUrl ? undefined : 'This listing does not say where its source lives.'}
+          title={entry.repoUrl ? undefined : 'This listing doesn’t say where its code is kept.'}
         >
           Open source
         </Button>
       </DetailActions>
     );
+  } else if (unsupportedOn) {
+    actions = <Callout tone="info">Only works on {unsupportedOn}.</Callout>;
   } else if (!installError) {
-    actions = <DetailActions><Button size="lg" onClick={onInstall}>Install</Button></DetailActions>;
+    actions = (
+      <DetailActions>
+        {onInstallPart && <Button size="lg" onClick={onInstallPart} {...offlineInstall}>Install just this</Button>}
+        <Button size="lg" variant={onInstallPart ? 'secondary' : 'primary'} onClick={onInstall} {...offlineInstall}>{onInstallPart ? 'Install all of it' : 'Install'}</Button>
+      </DetailActions>
+    );
   }
 
   const identity = (
@@ -266,13 +368,14 @@ function SkillDetail({
       quickActions={
         // Favourite drives the drawer's starred list and sharing needs local files: installed only.
         <>
-          <QuickActions installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall />
+          <QuickActions listKey={entry.id} installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall noShare={own} />
           {/* Only for what the marketplace lists. */}
           {catalog && <ReportItemButton kind="plugin" itemId={entry.id} name={entry.displayName} author={entry.author} onHidden={onClose} />}
         </>
       }
       chips={
         <>
+          {own && <Chip>Made by you</Chip>}
           {catalog && <ScanBadge scan={catalog.scan} />}
           {catalog && <SourceBadge origin={catalog.origin} />}
           {entry.author && <AuthorBadge author={entry.author} />}
@@ -287,18 +390,20 @@ function SkillDetail({
         <SettingRow
           variant="item"
           title={`Part of ${catalog.partOf.displayName}`}
-          description={`Installs with ${catalog.partOf.displayName} — open its page`}
+          description={onInstallPart ? 'Open its page' : `Installs with ${catalog.partOf.displayName} — open its page`}
           onClick={onNavigate ? () => onNavigate({ kind: "skill", id: catalog.partOf!.id }) : undefined}
         />
       )}
       {/* Say why there is no Install button. */}
       {!installed && !installable && (
         <Callout tone="info">
-          This {kindWord} isn't installable from here yet. What this can do lists how it runs
-          (as a package or a remote service); add it from the source page.
+          This {kindWord} isn't installable from here yet. “What this can do” shows how it runs
+          (as a downloaded program or an online service); add it from its maker’s page.
         </Callout>
       )}
-      {!installed && installable && !isInstalling && installError && <InstallFailed name={entry.displayName} message={installError} onRetry={onInstall} />}
+      {/* A bundle installed in part is "installed", yet its "Install the rest" can fail too. */}
+      {(partial || (!installed && installable)) && !busy && installError && <InstallFailed name={entry.displayName} message={installError} onRetry={onRetryPart ?? onInstall} />}
+      {installed && !turnedOff && !own && inSkillsList && <p className="text-xs text-fg-muted">To use it, press Browse skills beside the message box.</p>}
       {installed && bundled && <p className="text-xs text-fg-muted">{BUNDLED_REASON}</p>}
     </DetailIdentity>
   );
@@ -306,7 +411,14 @@ function SkillDetail({
   const sections: DetailSection[] = [];
   // Before the description, open in every layout: read what it can do, then decide.
   if (catalog) sections.push({ id: "can-do", label: "What this can do", node: <CapabilityList catalog={catalog} />, side: true });
-  sections.push({
+  // Photo-only build: a drawn "Includes a page" card, first so it is seen. Always null in the real app.
+  if (pagePart) sections.push({ id: "includes-page", label: "Includes a page", node: pagePart });
+  // Their own skill: what it says, not a store description.
+  sections.push(own ? {
+    id: "about",
+    label: "Instructions",
+    node: <OwnInstructions entry={entry} onChange={() => { onClose(); askToChangeSkill(entry); }} />,
+  } : {
     id: "about",
     label: "About",
     node: (
@@ -337,8 +449,10 @@ function SkillDetail({
       ),
     });
   }
-  sections.push({ id: "feedback", label: "Feedback", node: <FeedbackSection pluginId={entry.id} installed={installed} part="votes" /> });
-  sections.push({ id: "comments", label: "Comments", node: <FeedbackSection pluginId={entry.id} installed={installed} part="comments" /> });
+  if (!own) {
+    sections.push({ id: "feedback", label: "Feedback", node: <FeedbackSection pluginId={entry.id} installed={installed} part="votes" /> });
+    sections.push({ id: "comments", label: "Comments", node: <FeedbackSection pluginId={entry.id} installed={installed} part="comments" /> });
+  }
   if (entry.repoUrl || catalog) {
     sections.push({ id: "source", label: "Source", side: true, node: <SourceRows entry={entry} /> });
   }
@@ -354,6 +468,45 @@ function SkillDetail({
       />
       {fileTarget && <FileViewerOverlay target={fileTarget} onClose={() => setFileTarget(null)} />}
     </>
+  );
+}
+
+function OwnInstructions({ entry, onChange }: { entry: SkillEntry; onChange(): void }) {
+  // A saved prompt has no file: its prompt IS the instructions.
+  const fromPrompt = !entry.skillDir && !entry.prompt?.startsWith('/') ? entry.prompt : undefined;
+  const [text, setText] = useState<string | null>(fromPrompt ?? null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (fromPrompt !== undefined) return;
+    let cancelled = false;
+    setError(null);
+    const read = window.claude?.marketplace?.readComponent;
+    if (!read) { setError('Files can’t be viewed on this device.'); return; }
+    // An empty plugin asks for the person's own skill folder.
+    read({ pluginId: '', kind: 'skill', name: entry.id }).then(
+      (res: any) => {
+        if (cancelled) return;
+        if (typeof res?.content === 'string') setText(res.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, ''));
+        else setError(res?.error || 'The file came back empty.');
+      },
+      (e: unknown) => {
+        if (cancelled) return;
+        // A browser is not sent files: no retry would ever work there.
+        if (String(e).includes('remote-unsupported')) setText('You can read what it says in the app on your computer.');
+        else setError(plainMessage(e, 'The file could not be read.'));
+      },
+    );
+    return () => { cancelled = true; };
+  }, [entry.id, fromPrompt, attempt]);
+  return (
+    <div className="space-y-3">
+      {entry.description && <p className="text-sm text-fg-2">{entry.description}</p>}
+      <Button variant="secondary" size="sm" onClick={onChange}>Ask the assistant to change it</Button>
+      {error ? <ErrorState variant="inline" message="Couldn’t read this skill." details={error} onRetry={() => setAttempt((n) => n + 1)} />
+        : text === null ? <LoadingState what="instructions" />
+        : <div className="text-sm text-fg-2"><MarkdownContent content={text} /></div>}
+    </div>
   );
 }
 
@@ -390,8 +543,8 @@ function ComponentsList({ components, member, onOpen }: {
     { label: "Specialists", kind: "agent" as const, items: components.agents },
   ]).filter((g) => g.items.length > 0);
   const plain: Array<[string, string]> = [];
-  if (components.hooks.length) plain.push(["Hooks", components.hooks.join(", ")]);
-  else if (components.hasHooksManifest) plain.push(["Hooks", "Set up by its hooks file"]);
+  if (components.hooks.length) plain.push(["Automatic actions", components.hooks.join(", ")]);
+  else if (components.hasHooksManifest) plain.push(["Automatic actions", "Listed in its automatic-actions file"]);
   if (components.mcpServers.length) plain.push(["Connections", components.mcpServers.join(", ")]);
   else if (components.hasMcpConfig) plain.push(["Connections", "Set up by its connections file"]);
 
@@ -445,7 +598,7 @@ function SourceRows({ entry }: { entry: SkillEntry }) {
         <SettingRow
           variant="item"
           title="Checked version"
-          description="The files we checked are pinned to this version."
+          description="You get exactly the version of the files we checked."
           value={catalog.sourceCommit}
         />
       )}
@@ -454,13 +607,13 @@ function SourceRows({ entry }: { entry: SkillEntry }) {
 }
 
 function ThemeDetail({
-  entry, screen, onClose, isInstalling, installError, updateAvailable, isActive, favorited,
+  entry, screen, onClose, busy, installError, updateAvailable, isActive, favorited,
   onInstall, onUninstall, onApply, onToggleFavorite, onShare,
 }: {
   entry: ThemeRegistryEntryWithStatus;
   screen: string;
   onClose(): void;
-  isInstalling: boolean;
+  busy: InstallOp | null;
   installError: string | null;
   updateAvailable: boolean;
   isActive: boolean;
@@ -472,35 +625,37 @@ function ThemeDetail({
   onShare?(): void;
 }) {
   const themeStats = useMarketplaceStats().themes[entry.slug];
+  const offlineInstall = useOfflineInstall();
   const likes = themeStats?.likes ?? 0;
   const installed = !!entry.installed;
   // Seeded from stats, then updated by the heart (optimistically).
   const [likeCount, setLikeCount] = useState(likes);
   useEffect(() => { setLikeCount(likes); }, [likes]);
 
+  const [asked, setAsked] = useState<string | null>(null);
+  const confirming = asked === entry.slug;
+  const setConfirming = (on: boolean) => setAsked(on ? entry.slug : null);
   // A locally built theme has no marketplace copy: deleting is permanent.
-  const handleUninstall = () => {
-    const confirmCopy = entry.isLocal
+  const confirmCopy = entry.isLocal
       ? `Permanently delete "${entry.name}"? This theme was built locally — there's no marketplace copy, so the files will be removed forever and can't be recovered.`
       : `Uninstall "${entry.name}"? You can reinstall it later from the marketplace.`;
-    if (!window.confirm(confirmCopy)) return;
-    onUninstall();
-  };
 
   // A built-in theme: only Apply.
   const builtin = !!entry.isBuiltin;
   let actions: React.ReactNode = null;
   if (builtin) {
     if (!isActive) actions = <DetailActions><Button size="lg" onClick={onApply}>Apply theme</Button></DetailActions>;
-  } else if (isInstalling) {
-    actions = <DetailActions><InstallingButton /></DetailActions>;
+  } else if (busy && busy !== 'update') {
+    actions = <DetailActions><InstallingButton op={busy} /></DetailActions>;
   } else if (!installed) {
-    if (!installError) actions = <DetailActions><Button size="lg" onClick={onInstall}>Install</Button></DetailActions>;
+    if (!installError) actions = <DetailActions><Button size="lg" onClick={onInstall} {...offlineInstall}>Install</Button></DetailActions>;
+  } else if (confirming) {
+    actions = <RemoveConfirm message={confirmCopy} label={entry.isLocal ? 'Delete' : 'Uninstall'} onCancel={() => setConfirming(false)} onConfirm={() => { setConfirming(false); onUninstall(); }} />;
   } else {
     // installTheme overwrites an installed slug in place, so it is also the update.
     actions = (
       <DetailActions>
-        <Button variant="secondary" size="lg" onClick={handleUninstall}>Uninstall</Button>
+        <Button variant="secondary" size="lg" onClick={() => setConfirming(true)} disabled={busy === 'update'}>Uninstall</Button>
         {updateAvailable && <UpdateButton id={entry.slug} kind="theme" variant="button" primary={isActive} block />}
         {!isActive && <Button size="lg" onClick={onApply}>Apply theme</Button>}
       </DetailActions>
@@ -524,7 +679,7 @@ function ThemeDetail({
         <>
           {!builtin && <LikeButton themeId={entry.slug} initialCount={likes} initialLiked={workbenchThemeLiked()} onCountChange={setLikeCount} />}
           {/* Local favourite (Appearance panel), distinct from the public like. */}
-          <QuickActions installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall={false} noShare={builtin} />
+          <QuickActions listKey={`theme:${entry.slug}`} installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall={false} noShare={builtin} />
           {!builtin && <ReportItemButton kind="theme" itemId={entry.slug} name={entry.name} author={entry.author} onHidden={onClose} />}
         </>
       }
@@ -533,7 +688,7 @@ function ThemeDetail({
       description={entry.description}
       actions={actions}
     >
-      {!installed && !isInstalling && installError && <InstallFailed name={entry.name} message={installError} onRetry={onInstall} />}
+      {!installed && !busy && installError && <InstallFailed name={entry.name} message={installError} onRetry={onInstall} />}
       {builtin && <p className="text-xs text-fg-muted">Built into YouCoded, so it's always here.</p>}
     </DetailIdentity>
   );

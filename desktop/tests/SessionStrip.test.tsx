@@ -2,7 +2,7 @@
 // The session pill bar and its All sessions menu. Each section keeps its own window.claude bridge and mount
 // helper.
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
-import { render, fireEvent, within, screen, waitFor } from '@testing-library/react';
+import { render, fireEvent, within, screen, waitFor, act } from '@testing-library/react';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import SessionStrip from '../src/renderer/components/SessionStrip';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
@@ -828,5 +828,68 @@ describe('sessions in other windows', () => {
       expect(detach.dragAdopt).not.toHaveBeenCalled();
       expect(dt.dropEffect).toBe('none');
     });
+  });
+});
+
+describe('SessionStrip — holding Shift', () => {
+  const chat = (id: string) => ({ id, name: id, cwd: '/tmp', status: 'active', permissionMode: 'normal' } as any);
+  const listOpen = () => Array.from(document.querySelectorAll('[data-session-id="b"]')).some((el) => !el.closest('[data-session-strip]'));
+  const hold = () => { act(() => { fireEvent.keyDown(window, { key: 'Shift' }); }); };
+  const wait = () => { act(() => { vi.advanceTimersByTime(500); }); };
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    (window as any).claude = { capabilities: DESKTOP_WINDOW_CAPABILITIES, tags: { list: async () => [] }, on: { tagsChanged: () => () => {} } };
+    Element.prototype.scrollIntoView = () => {}; // jsdom has none; the highlighted row is scrolled to
+    vi.useFakeTimers();
+    return () => vi.useRealTimers();
+  });
+  const mountStrip = () => {
+    const root = document.createElement('div'); root.id = 'root'; document.body.appendChild(root); // the list is portaled here
+    return render(
+    <ArtifactProvider value={{ state: {} as any, dispatch: vi.fn() } as any}>
+      <SessionStrip sessions={[chat('a'), chat('b')]} activeSessionId="a" onSelectSession={vi.fn()} onCreateSession={vi.fn()}
+        onCloseSession={vi.fn()} onOpenResumeBrowser={vi.fn()} onReorderSessions={vi.fn()} />
+    </ArtifactProvider>,
+    { container: root },
+    );
+  };
+
+  it('opens the chat list on a plain hold', () => {
+    mountStrip();
+    hold(); wait();
+    expect(listOpen()).toBe(true);
+  });
+
+  it('stays closed when Shift was for a click or a scroll', () => {
+    mountStrip();
+    for (const gesture of [() => fireEvent.mouseDown(document.body), () => fireEvent.wheel(document.body)]) {
+      hold();
+      act(() => { gesture(); });
+      wait();
+      expect(listOpen()).toBe(false);
+      act(() => { fireEvent.keyUp(window, { key: 'Shift' }); });
+    }
+  });
+
+  // Windows repeats a held key: a repeat must neither start the hold again nor close an open list.
+  it('ignores the repeats of a held Shift', () => {
+    mountStrip();
+    const repeat = () => act(() => { fireEvent.keyDown(window, { key: 'Shift', repeat: true }); });
+    hold();
+    act(() => { fireEvent.mouseDown(document.body); });
+    repeat(); wait();
+    expect(listOpen()).toBe(false);
+    act(() => { fireEvent.keyUp(window, { key: 'Shift' }); });
+    hold(); wait();
+    repeat();
+    expect(listOpen()).toBe(true);
+  });
+
+  it('closes and disarms when the window loses focus with Shift down', () => {
+    mountStrip();
+    hold(); wait();
+    act(() => { fireEvent.blur(window); });
+    expect(listOpen()).toBe(false);
+    expect(fireEvent.keyDown(window, { key: 'ArrowDown' })).toBe(true); // the arrows are no longer taken
   });
 });

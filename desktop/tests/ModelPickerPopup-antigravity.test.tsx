@@ -46,6 +46,11 @@ describe('the model popup for an Antigravity chat', () => {
     expect(hasModelPickerPopup('shell')).toBe(false);
   });
 
+  it('says where other models are', async () => {
+    mount(vi.fn());
+    expect(await screen.findByText('For other models, start a new chat.')).toBeInTheDocument();
+  });
+
   it('shows only the agy model families: no Fast mode, no Claude aliases, no native models', async () => {
     mount(vi.fn());
     await screen.findByRole('button', { name: /^Claude Opus 5\.5/ });
@@ -79,6 +84,14 @@ describe('the model popup for an Antigravity chat', () => {
     expect(await screen.findByText(/unknown model nope/)).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(onNativeModelChanged).not.toHaveBeenCalled();
+  });
+
+  it('a rejected switch is shown without the app\u2019s internal wrapping', async () => {
+    const switchModel = vi.fn().mockRejectedValue(new Error("Error invoking remote method 'native:switch-model': Error: the model service is offline"));
+    mount(switchModel, { currentModelId: 'gemini-4-neon' });
+    fireEvent.click(await screen.findByRole('button', { name: /^Claude Opus 5\.5/ }));
+    expect(await screen.findByText(/the model service is offline/)).toBeInTheDocument();
+    expect(screen.queryByText(/invoking remote method/)).toBeNull();
   });
 
   it("the chat's current model is the selected row (agy's own default when none was chosen)", async () => {

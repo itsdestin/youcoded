@@ -32,6 +32,17 @@ describe('file:// links in a reply', () => {
     expect(chip(c)).toHaveTextContent(path); // what is clickable is the real one
   });
 
+  it.each(['02 heat islands.pdf, p. 5', '02 heat islands.pdf', 'see 02 heat islands.pdf (p. 5)'])('a spaced file name in the label %s is not another file', (label) => {
+    const c = draw(`[${label}](02%20heat%20islands.pdf#page=5)`);
+    expect(c.textContent!.trim()).toBe(label);
+    expect(chip(c)).toHaveTextContent(label);
+  });
+
+  it('a spaced name in another folder than the link goes to is still shown in full', () => {
+    const c = draw('[other/02 heat islands.pdf](file:///w/02%20heat%20islands.pdf)');
+    expect(c).toHaveTextContent('other/02 heat islands.pdf /w/02 heat islands.pdf');
+  });
+
   it.each([['calc.py:12', '/w/src/calc.py'], ['src/calc.py', '/w/src/calc.py'], ['calc.py#L1-L2', '/w/src/calc.py'], ['./src/calc.py', '/w/src/calc.py'], ['the failing test', '/w/t.py']])('%s is an honest label and stays as written', (label, path) => {
     expect(draw(`[${label}](file://${path})`).textContent!.trim()).toBe(label);
   });

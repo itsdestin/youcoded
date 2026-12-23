@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAccount } from '../state/account-context';
+import { featureWorks } from '../feature-gate';
 import { Button, Dialog, FieldError, InputGroup, OneJobCard, OneJobHint, OneJobLabel } from './ui';
 import { useScreenOpen } from '../shoot-mode';
 
@@ -22,7 +23,8 @@ export default function HandlePrompt() {
 
   // Open when signed in, no handle and not dismissed.
   useEffect(() => {
-    if (closedRef.current) return;
+    // Not from a browser or paired phone, which cannot save one.
+    if (closedRef.current || !featureWorks('account')) return;
     // This account's key, else the legacy global one.
     const dismissed = user
       ? localStorage.getItem(dismissKey(user.id)) === '1' ||

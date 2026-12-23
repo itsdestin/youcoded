@@ -188,23 +188,23 @@ describe('opening a file from the Files tab', () => {
   });
 });
 
-// "+ Add file" over remote access uploaded the picked file to the computer, then the import
-// failed (the host has no import channel for a phone). The button is not offered there until
-// uploads are their own approved batch; the desktop keeps it.
-describe('"+ Add file" is offered on the computer only', () => {
-  it('shows on the desktop and is absent over remote access', async () => {
+// A computer from before phones could add files does not report `projectWrites`; its button would only be refused.
+describe('"+ Add file"', () => {
+  it.each([
+    ['local', true], ['remote', true], ['remote', false],
+  ] as const)('%s screen, computer accepts files: %s', async (mode, accepts) => {
     const { setConnectionMode } = await import('../src/renderer/platform');
-    const desk = render(<Harness />);
-    await findByHint(desk.container, 'notes.md');
-    expect(desk.queryByRole('button', { name: '+ Add file' })).not.toBeNull();
-    desk.unmount();
-    setConnectionMode('remote');
+    const claude = (window as any).claude;
+    const had = Object.getOwnPropertyDescriptor(claude, 'capabilities')!;
+    Object.defineProperty(claude, 'capabilities', { configurable: true, value: { ...claude.capabilities, projectWrites: accepts } });
+    setConnectionMode(mode);
     try {
-      const phone = render(<Harness />);
-      await findByHint(phone.container, 'notes.md');
-      expect(phone.queryByRole('button', { name: '+ Add file' })).toBeNull();
+      const view = render(<Harness />);
+      await findByHint(view.container, 'notes.md');
+      expect(view.queryAllByRole('button', { name: '+ Add file' })).toHaveLength(accepts ? 1 : 0);
     } finally {
       setConnectionMode('local');
+      Object.defineProperty(claude, 'capabilities', had);
     }
   });
 });
@@ -241,5 +241,67 @@ describe('Project View after a remote reconnect', () => {
     await reconnect();
     await waitFor(() => expect(conversations).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(view.getByRole('button', { name: /Conversations/ }).textContent).toContain('1'));
+  });
+});
+
+// Counting walks every saved folder and reads all chat history, so only the dropdown that shows the numbers asks.
+describe('project counts', () => {
+  it('are not read on open, are read once when the dropdown first opens, and no wrong number shows meanwhile', async () => {
+    let answer: (v: unknown) => void = () => {};
+    const counted = { ...project, stats: { artifactCount: 1 }, fileCount: 40, conversationCount: 7 };
+    const index = vi.fn((opts?: { withCounts?: boolean }) => (opts?.withCounts
+      ? new Promise((r) => { answer = r; })
+      : Promise.resolve({ ok: true, projects: [{ ...project, stats: { artifactCount: 1 } }] })));
+    (window as any).claude.artifacts.listProjectsIndex = index;
+    const view = render(<Harness />);
+    await findByHint(view.container, 'notes.md');
+    expect(index.mock.calls.filter(([o]) => o?.withCounts)).toHaveLength(0);
+
+    const trigger = () => view.container.querySelector('button.group') as HTMLElement;
+    fireEvent.click(trigger());
+    await waitFor(() => expect(index.mock.calls.filter(([o]) => o?.withCounts)).toHaveLength(1));
+    expect(view.baseElement.querySelector('[data-counts]')).toBeNull();
+    await act(async () => { answer({ ok: true, projects: [counted] }); });
+    expect(view.baseElement.querySelector('[data-counts]')?.textContent).toMatch(/40\s*files\s*·\s*7\s*chats/);
+
+    fireEvent.click(view.getByRole('button', { name: 'Close project switcher' }));
+    fireEvent.click(trigger());
+    expect(index.mock.calls.filter(([o]) => o?.withCounts)).toHaveLength(1);
+  });
+
+  // The view closes while counting and opens again: the old answer must not mark the new list counted.
+  it('ignores counts that arrive after the list was read again', async () => {
+    const answers: ((v: unknown) => void)[] = [];
+    const index = vi.fn((opts?: { withCounts?: boolean }) => (opts?.withCounts
+      ? new Promise((r) => { answers.push(r); })
+      : Promise.resolve({ ok: true, projects: [{ ...project, stats: { artifactCount: 1 } }] })));
+    (window as any).claude.artifacts.listProjectsIndex = index;
+    const view = render(<Harness />);
+    await findByHint(view.container, 'notes.md');
+    const trigger = () => view.container.querySelector('button.group') as HTMLElement;
+    fireEvent.click(trigger());
+    await waitFor(() => expect(answers).toHaveLength(1));
+    fireEvent.click(view.getByRole('button', { name: 'Close project switcher' }));
+    await act(async () => { setArtifactState((st: any) => ({ ...st, projectViewOpen: false })); });
+    await act(async () => { setArtifactState((st: any) => ({ ...st, projectViewOpen: true })); });
+    await act(async () => { answers[0]({ ok: true, projects: [{ ...project, stats: { artifactCount: 1 }, fileCount: 40 }] }); });
+    fireEvent.click(trigger());
+    await waitFor(() => expect(answers).toHaveLength(2));
+    expect(view.baseElement.querySelector('[data-counts]')).toBeNull();
+  });
+});
+
+// "0 files" while still counting read as an empty project.
+describe('the project card while it is still counting', () => {
+  it('shows a dash, not zero', async () => {
+    const never = () => new Promise<never>(() => {});
+    (window as any).claude.artifacts.listAllFiles = never;
+    (window as any).claude.project.listConversations = never;
+    const view = render(<Harness />);
+    await findByHint(view.container, 'notes.md');
+    const hero = view.container.querySelector('[data-guide-anchor="project-hero"]')!;
+    expect(hero.textContent).toContain('— files');
+    expect(hero.textContent).toContain('— conversations');
+    expect(hero.textContent).toContain('— instructions & memories');
   });
 });

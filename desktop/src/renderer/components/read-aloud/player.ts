@@ -3,12 +3,22 @@
 // Chunks are scheduled gapless, each starting where the last ends.
 import type { ReadAloudPlayer, ReadAloudBuffer } from './store';
 
+/** How long before the end a caller is told, so the next part can be fetched without a gap. */
+const NEAR_END_S = 6;
+
 export function createWebPlayer(): ReadAloudPlayer {
   let ctx: AudioContext | null = null;
   let nextAt = 0;
   let paused = false;
   const live = new Set<AudioBufferSourceNode>();
-  const context = () => { if (!ctx || ctx.state === 'closed') { ctx = new AudioContext(); nextAt = 0; } return ctx; };
+  const context = () => {
+    if (!ctx || ctx.state === 'closed') {
+      ctx = new AudioContext(); nextAt = 0;
+      // Pause can be pressed while the voice is still loading, before there is a context to suspend.
+      if (paused) void ctx.suspend().catch(() => {}); // benign: suspending a brand new context that the browser refuses is harmless
+    }
+    return ctx;
+  };
 
   async function toBuffer(c: AudioContext, b: ReadAloudBuffer): Promise<AudioBuffer> {
     if (b.samples) {
@@ -23,7 +33,7 @@ export function createWebPlayer(): ReadAloudPlayer {
   }
 
   return {
-    async schedule(b, onEnd) {
+    async schedule(b, onEnd, onNearEnd) {
       const c = context();
       if (c.state === 'suspended' && !paused) void c.resume().catch(() => {}); // benign: resuming an audio context the browser refuses is harmless; the next tap resumes it
       const buf = await toBuffer(c, b);
@@ -35,6 +45,20 @@ export function createWebPlayer(): ReadAloudPlayer {
       nextAt = at + buf.duration;
       live.add(src);
       src.onended = () => { live.delete(src); onEnd(); };
+      if (!onNearEnd) return;
+      if (nextAt - NEAR_END_S <= c.currentTime) { onNearEnd(); return; }
+      // WHY a silent sound and not a timer: it runs on the audio clock, so Pause holds it and stop() cancels it.
+      const mark = c.createBufferSource();
+      mark.buffer = c.createBuffer(1, 1, c.sampleRate);
+      mark.connect(c.destination);
+      mark.start(nextAt - NEAR_END_S);
+      live.add(mark);
+      mark.onended = () => { live.delete(mark); onNearEnd(); };
+    },
+    prime() {
+      // A wake-up must never stop a reading from starting: with no sound output at all, schedule() is where that shows.
+      // benign: a browser that refuses (or has no AudioContext) is left for the next tap
+      try { void context().resume().catch(() => {}); } catch {}
     },
     pause() { paused = true; void ctx?.suspend().catch(() => {}); }, // benign: pausing an audio context that is already closed is harmless
     resume() { paused = false; void ctx?.resume().catch(() => {}); }, // benign: resuming an audio context that is already closed is harmless

@@ -113,7 +113,8 @@ const PROBE_CLOSE_WAIT_MS = 2000;
 type SetResult = { status: 'switched' } | { status: 'failed'; reason: 'not-live' | 'error'; detail?: string };
 
 /** `modelId` is the family id; neither given = agy's defaults. */
-export interface AgyCreateOptions { cwd: string; modelId?: string; effort?: string; mode?: string }
+/** `instructions`: extra ones for this chat alone (a page chat's note), sent with each new conversation. */
+export interface AgyCreateOptions { cwd: string; modelId?: string; effort?: string; mode?: string; instructions?: string }
 
 export class AgyManager {
   private readonly hosts = new Map<string, AgyHost>();
@@ -362,11 +363,11 @@ export class AgyManager {
 
   /** Re-open a saved chat: resume, else load, else a new conversation seeded from our copy. Signed out is `auth-required`, never
    *  taken as "gone". */
-  async resume(sessionId: string, opts: { modelId?: string; effort?: string } = {}): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
+  async resume(sessionId: string, opts: { modelId?: string; effort?: string; instructions?: string } = {}): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
     return this.whileOpening(sessionId, (tools) => this.resumeChat(sessionId, opts, tools));
   }
 
-  private async resumeChat(sessionId: string, opts: { modelId?: string; effort?: string }, tools: (cwd: string) => Promise<AgyChatTools>): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
+  private async resumeChat(sessionId: string, opts: { modelId?: string; effort?: string; instructions?: string }, tools: (cwd: string) => Promise<AgyChatTools>): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
     const store = this.deps.store;
     const saved = store ? await store.locate(sessionId) : null;
     if (!store || !saved) throw new AgyCreateError('no-saved-chat', 'YouCoded has no saved copy of this Antigravity chat.');
@@ -375,7 +376,7 @@ export class AgyManager {
     const modelId = opts.modelId ?? saved.model;
     // The level may be chosen without a family.
     const effort = opts.effort ?? saved.effort;
-    const create: AgyCreateOptions = { cwd: saved.cwd, ...(modelId ? { modelId } : {}), ...(effort ? { effort } : {}), ...(saved.mode ? { mode: saved.mode } : {}) };
+    const create: AgyCreateOptions = { cwd: saved.cwd, ...(modelId ? { modelId } : {}), ...(effort ? { effort } : {}), ...(saved.mode ? { mode: saved.mode } : {}), ...(opts.instructions ? { instructions: opts.instructions } : {}) };
     const said = buildReseed(await store.readEvents(saved.cwd, sessionId));
     // The saved folder: comment tools are confined to where the chat really runs.
     const host = this.makeHost(sessionId, create, await tools(saved.cwd), said !== null);
@@ -410,9 +411,10 @@ export class AgyManager {
   /** Every event is written to our store before it is published, so a restart shows what was shown. */
   private makeHost(sessionId: string, opts: AgyCreateOptions, tools: AgyChatTools, hadMessages = false): AgyHost {
     this.contexts?.reset(sessionId);
+    const told = opts.instructions ? { ...tools, instructions: [tools.instructions, opts.instructions].filter(Boolean).join('\n\n') } : tools;
     const host: AgyHost = new AgyHost({
       // Looked up per process start, so a reinstalled agy is picked up.
-      sessionId, cwd: opts.cwd, agyPath: () => this.resolveAgy(), tools, hadMessages, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}), ...(opts.mode ? { modeId: opts.mode } : {}),
+      sessionId, cwd: opts.cwd, agyPath: () => this.resolveAgy(), tools: told, hadMessages, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}), ...(opts.mode ? { modeId: opts.mode } : {}),
       onModeChange: (mode) => { void this.saving('mode', this.deps.store?.updateHeader(opts.cwd, sessionId, { mode }), sessionId); },
       onTranscriptEvent: (event) => { this.persistEvent(sessionId, opts.cwd, event, host); this.publish.transcript(sessionId, event); },
       onSideUpdate: (update) => {
@@ -586,8 +588,12 @@ export class AgyManager {
   /** For a screen that shows Antigravity. Only with no saved list, start agy once to ask, without waiting. A probe leaves an empty
    *  conversation in agy's history: never with a list, never twice at once, not again for PROBE_RETRY_MS after a failure. */
   async modelsNow(): Promise<{ data: AgyModelCacheData | null; probing: boolean }> {
+    // A file lookup, awaited: the row must be greyed on this answer, not after someone picked it.
+    const here = await this.findAgy();
+    if (here && this.observed.state === 'not-installed') this.observe('unknown'); // installed since we looked
     const cache = this.deps.modelCache;
     if (!cache) return { data: null, probing: false };
+    if (!here) return { data: await cache.read(), probing: false };
     const now = (this.deps.now ?? Date.now)();
     const saved = await cache.read();
     const failedRecently = !!this.probeFailedAt && now - this.probeFailedAt < PROBE_RETRY_MS;

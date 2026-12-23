@@ -275,20 +275,22 @@ describe("analytics-service setup milestones and the opt-out notice", () => {
   });
 
   it("switching analytics off while setup steps are sending stays off", async () => {
-    let release: () => void = () => {};
+    // WHY a list, not one `release`: turning analytics off also sends the opt-out notice, which is a second fetch. When it arrived before
+    // the test's release call it replaced the single `release` and the held milestone request was never let go (failed under load).
+    const held: Array<() => void> = [];
     const svc = await importFresh();
     await svc.runAnalyticsOnLaunch(); // fresh install: first_open goes out
     await vi.waitFor(() => expect(to("/app/milestone")).toHaveLength(1));
     // Only a milestone request takes `release`: a heartbeat answered at once must not overwrite it,
     // or the held milestone never settles.
     globalThis.fetch = vi.fn((url: string) => new Promise((resolve) => {
-      const done = () => resolve(new Response("{}", { status: 200 }));
-      if (String(url).endsWith("/app/milestone")) release = done; else done();
+      const release = () => resolve(new Response("{}", { status: 200 }));
+      if (String(url).endsWith("/app/milestone")) held.push(release); else release();
     })) as any;
     svc.noteMilestone("first_message");
     await vi.waitFor(() => expect((globalThis.fetch as any).mock.calls.length).toBeGreaterThan(0));
     svc.setOptIn(false);
-    release();
+    held.forEach((r) => r());
     await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(STATE_FILE, "utf8")).milestones.first_message).toBe(true));
     expect(JSON.parse(fs.readFileSync(STATE_FILE, "utf8")).optIn).toBe(false);
   });

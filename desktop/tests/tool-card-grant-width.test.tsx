@@ -134,6 +134,9 @@ describe('grant width — when nothing may be granted', () => {
   });
 });
 
+// What Claude Code sends with a PermissionRequest.
+const ccRule = (command: string) => ({ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: command }], behavior: 'allow', destination: 'localSettings' });
+
 describe('grant width — surfaces that must not change', () => {
   it('a CC-path ask sends no grantScope and shows no chooser', async () => {
     render(
@@ -142,8 +145,8 @@ describe('grant width — surfaces that must not change', () => {
           tool={{
             toolUseId: 't', toolName: 'Bash', input: { command: 'npm run build' },
             status: 'awaiting-approval', requestId: 'hook-1',
-            permissionSuggestions: ['Bash(npm run build:*)'],
-          } as ToolCallState}
+            permissionSuggestions: [ccRule('npm run build:*')],
+          } as unknown as ToolCallState}
           sessionId="s1"
         />
       </ChatProvider>,
@@ -158,13 +161,13 @@ describe('grant width — surfaces that must not change', () => {
   it.each(['bash', 'sudo bash', 'python3'])('a CC-path ask for %s keeps Claude Code\'s own Always allow, with no note', async (command) => {
     render(
       <ChatProvider>
-        <ToolCard tool={{ toolUseId: 't', toolName: 'Bash', input: { command }, status: 'awaiting-approval', requestId: 'hook-1', permissionSuggestions: [`Bash(${command})`] } as ToolCallState} sessionId="s1" />
+        <ToolCard tool={{ toolUseId: 't', toolName: 'Bash', input: { command }, status: 'awaiting-approval', requestId: 'hook-1', permissionSuggestions: [ccRule(command)] } as unknown as ToolCallState} sessionId="s1" />
       </ChatProvider>,
     );
     expect(screen.queryByText(/Nothing to remember here/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
     await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
-    expect(respondToPermission.mock.calls[0][1]).toEqual({ decision: { behavior: 'allow' }, updatedPermissions: [`Bash(${command})`] });
+    expect(respondToPermission.mock.calls[0][1]).toEqual({ decision: { behavior: 'allow' }, updatedPermissions: [ccRule(command)] });
   });
 
   it('a native NON-Bash ask is untouched — no options, no note, button intact', () => {
@@ -181,5 +184,20 @@ describe('grant width — surfaces that must not change', () => {
     );
     expect(alwaysAllowButton()).toBeTruthy();
     expect(screen.queryByText(/whichever branch/)).toBeNull();
+  });
+});
+
+// Card #66(k): under PowerShell a saved "this website only" rule never applies, so the card must not offer it.
+describe('a download when commands run through PowerShell', () => {
+  const site = 'Always allow downloads from example.com only';
+  it('offers the website choice elsewhere', () => {
+    renderAsk('curl -o a.zip https://example.com/a.zip', { chainsHonoured: true });
+    openConfirm();
+    expect(screen.getByText(site)).toBeTruthy();
+  });
+  it('offers only the exact command under PowerShell', () => {
+    renderAsk('curl -o a.zip https://example.com/a.zip', { chainsHonoured: false });
+    openConfirm();
+    expect(screen.queryByText(site)).toBeNull();
   });
 });

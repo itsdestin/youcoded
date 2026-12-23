@@ -2,23 +2,24 @@
 // page's iframe: a tab strip with save state and Versions, over the start screen or the front
 // tab's editor. Idle tabs sleep to save memory; saving is automatic, with kept versions.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, CARD_LEVEL_1, Dialog, DocumentTabs, EmptyState, ErrorState, LoadingState, SearchFilterPill, SectionLabel } from '../ui';
-import { OfficeFileRow, type OfficeRowActions } from './OfficeFileList';
+import { Button, DocumentTabs, EmptyState, ErrorState, LoadingState, SearchFilterPill, SectionLabel } from '../ui';
+import { OfficeFileRow, askAbout, type OfficeRowActions } from './OfficeFileList';
 import { MenuIcon } from '../context-menu/menu-icons';
 import { isWorkbenchDocument } from '../../workbench-mode';
 import type { DocumentTab } from '../ui';
-import type { OfficeBridge, OfficeFile, OfficeKind, OfficeStatus, OfficeVersion } from '../../../shared/office-types';
+import type { OfficeBridge, OfficeFile, OfficeKind, OfficeStatus } from '../../../shared/office-types';
 import { HistoryGlyph, HomeGlyph, KIND_LABEL, OfficeKindGlyph } from './office-icons';
-import { HOME_TAB, officeCommentsPreview, cancelClose, closeDoc, finishClose, flushOffice, markCopied, noteCloseFailedWhileHidden, openDoc, putDocBack, replaceDoc, selectTab, showVersions, tabPlace, useCopying, useOfficeTabs, useSaveState, whenDocGone } from './office-store';
+import { HOME_TAB, officeCommentsPreview, cancelClose, closeDoc, finishClose, flushOffice, flushOfficeSpellings, heldInline, markCopied, noteCloseFailedWhileHidden, openDoc, putDocBack, replaceDoc, selectTab, showVersions, tabPlace, useCopying, useOfficeTabs, useSaveState, whenDocGone } from './office-store';
 import { officeFileFor } from './office-files';
 import type { OfficeSaveState } from './office-store';
 import { OfficeSaveFailed } from './OfficeSaveFailed';
 import { OfficeRecoverOffer } from './OfficeRecoverOffer';
+import { OfficeNote } from './OfficeNote';
+import { VersionsDialog } from './OfficeVersionsDialog';
 import { EditorFrame, stripExt } from './EditorFrame';
 import type { EditorFrameHandle } from './EditorFrame';
 import { ScreenMark } from '../../shoot-mode';
 import { BugReportPopup, type ReportContext } from '../development/BugReportPopup';
-import { Tooltip } from '../ui';
 
 function officeBridge(): OfficeBridge | undefined {
   return window.claude?.office;
@@ -27,10 +28,16 @@ function officeBridge(): OfficeBridge | undefined {
 // 'unavailable': this build or this host cannot run Office at all — a fact, not a failure.
 type StatusLoad = { state: 'loading' } | { state: 'ready'; status: OfficeStatus } | { state: 'failed' } | { state: 'unavailable' };
 
+const ASK_AGAIN_MS = 3_000;
+
 /** projectRoot: the focused conversation's folder (PageHost passes it), for "In <project>". */
 /** visible: false while the page view is closed or elsewhere — this stays mounted, invisible but
  *  laid out, so no editor is torn down with unsaved changes or laid out at zero size. */
-export function OfficeView({ projectRoot = null, visible = true }: { projectRoot?: string | null; visible?: boolean }) {
+export function OfficeView({ projectRoot = null, visible = true, onAsked }: {
+  projectRoot?: string | null; visible?: boolean;
+  /** "Ask about this" put a file in the chat box: bring the chat to the front. Absent: not offered. */
+  onAsked?: () => void;
+}) {
   const { docs, active, versionsFor } = useOfficeTabs();
   const [load, setLoad] = useState<StatusLoad>({ state: 'loading' });
   // The project list, with the folder it belongs to — shown only while that is still the
@@ -52,19 +59,28 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
         setLoad(/^remote-unsupported:/.test(String((e as Error)?.message ?? '')) ? { state: 'unavailable' } : { state: 'failed' });
       },
     );
-    if (projectRoot) {
-      const root = projectRoot;
-      b.status(root).then(
-        (status) => { if (n === request.current) setProject({ root, value: status.available ? status.project : null }); },
-        // The Recent request above reports a failure; an unreadable project list is just not shown.
-        () => {},
-      );
-    }
+    askProject(n);
+  };
+  const askProject = (n: number) => {
+    const b = officeBridge();
+    if (!b || !projectRoot) return;
+    const root = projectRoot;
+    b.status(root).then(
+      (status) => { if (n === request.current) setProject({ root, value: status.available ? status.project : null }); },
+      // The Recent request reports a failure; an unreadable project list is just not shown.
+      () => {},
+    );
   };
   // Asked on each showing and each return to Home (the page stays mounted, so Recent would go
   // stale); never while hidden.
   const onHome = active === HOME_TAB;
   useEffect(() => { if (visible && onHome) reloadStatus(); }, [projectRoot, visible, onHome]);
+  // A slow folder is asked again until it has been read through, so the list fills itself in.
+  useEffect(() => {
+    if (!visible || !onHome || project?.root !== projectRoot || project?.value?.partial !== 'reading') return;
+    const t = setTimeout(() => askProject(request.current), ASK_AGAIN_MS);
+    return () => clearTimeout(t);
+  }, [project, projectRoot, visible, onHome]);
   // Each mounted editor's handle, so the strip's save-failed actions reach it.
   const frames = useRef(new Map<string, EditorFrameHandle>());
 
@@ -73,6 +89,8 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
   // While Save a copy runs, the strip's buttons wait for it.
   const copying = useCopying(front?.file.path ?? null);
   const frontPath = front?.file.path ?? null;
+  // Which documents are drawn: one still opening, or that would not open, is not "Saved".
+  const [drawn, setDrawn] = useState<ReadonlyMap<string, boolean>>(new Map());
   // Stable per front file: a fresh object would re-ask main "can this be copied" on every render.
   const frontFrame = useMemo(() => ({ get current() { return frontPath ? frames.current.get(frontPath) : undefined; } }), [frontPath]);
   // Hidden, the editor must not keep the keyboard: chat typing would land in the document.
@@ -93,7 +111,11 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
   // What New or Open last failed with. `general`: cause unknown, so guess nothing, offer a report.
   const [actionError, setActionError] = useState<{ message: string; general: boolean; retry: () => void } | null>(null);
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
+  // On a slow folder a second click arrives before the first file exists, and would make a second one.
+  const creating = useRef(false);
   const create = async (kind: OfficeKind) => {
+    if (creating.current) return;
+    creating.current = true;
     setActionError(null);
     try {
       const r = await officeBridge()?.create(kind, projectRoot);
@@ -104,6 +126,8 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
     } catch (e) {
       console.error('[Office] creating a new file failed', e);
       setActionError({ message: "Office couldn't create a new file.", general: true, retry: () => void create(kind) });
+    } finally {
+      creating.current = false;
     }
   };
   const pick = async () => {
@@ -128,15 +152,17 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
         {front && (
           <div className="shrink-0 flex items-center gap-2 pl-2">
             {/* Save As / Export: its own slot, so it never hides "Saving…". */}
-            {/* Truncated (full text on hover) so a long name never squeezes the tabs. */}
+            {/* Good news is truncated (full text on hover) so a long name never squeezes the tabs. */}
             {/* Edits kept for a file that changed since: the person chooses. */}
-            <OfficeRecoverOffer path={front.file.path} frame={frontFrame} className="max-w-xl" />
-            {saveState.phase !== 'failed' && saveState.note && <Tooltip text={saveState.note}>
-              <span className="text-2xs text-fg-muted truncate max-w-xs" role="status">{saveState.note}</span>
-            </Tooltip>}
+            {/* Keyed: a confirm opened for one document must not carry to the next tab. */}
+            <OfficeRecoverOffer key={front.file.path} path={front.file.path} frame={frontFrame} visible={visible} className="max-w-xl" />
+            {/* A failure has buttons beside its words: the narrow width stacks them three rows high. */}
+            <OfficeNote path={front.file.path} state={saveState} className={saveState.noteFailed ? 'max-w-xl' : 'max-w-xs'} />
             {/* Saving is automatic, so this only confirms it — or gives main's reason with Retry. */}
             {saveState.phase === 'failed'
               ? <OfficeSaveFailed
+                  // Keyed: one document's "couldn't copy" must not show on the next tab.
+                  key={front.file.path}
                   path={front.file.path}
                   className="max-w-xl"
                   message={saveState.message ?? "Office couldn't save this file."}
@@ -145,7 +171,8 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
                   retry={!saveState.keptAfterRestore}
                   onCloseWithoutSaving={() => closeDoc(front.file.path)}
                 />
-              : <span className="text-2xs text-fg-muted">{saveLabel(saveState)}</span>}
+              : (saveState.phase !== 'saved' || saveState.copiedTo || drawn.get(front.file.path))
+                && <span className={`text-2xs text-fg-muted${saveState.copiedTo ? '' : ' max-w-xs truncate'}`}>{saveLabel(saveState, front.file.folder)}</span>}
             <Button variant="ghost" size="sm" onClick={() => showVersions(front.file)} disabled={copying}>
               <HistoryGlyph />
               Versions
@@ -164,6 +191,7 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
             onPick={pick}
             onOpen={openDoc}
             onChanged={reloadStatus}
+            onAsked={onAsked}
             actionError={actionError && (
               actionError.general
                 ? <ErrorState
@@ -189,6 +217,7 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
             // No photo mark while hidden. `-comments`: shoot opened the comments panel.
             screen={visible ? `office/${d.file.kind}${officeCommentsPreview() ? '-comments' : ''}` : undefined}
             closing={d.closing}
+            onOpenChange={(open) => setDrawn((m) => new Map(m).set(d.file.path, open))}
             onClosed={() => finishClose(d.file.path)}
             onCloseFailed={() => {
               // The tab comes back marked failed; if the page is hidden, say so outside it.
@@ -214,18 +243,20 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
 
 // Exported for its test. 'unsaved' (waiting for autosave) reads "Edited": "Saving…" for up to
 // 20 s looked stuck.
-export function saveLabel(s: OfficeSaveState): string {
+export function saveLabel(s: OfficeSaveState, folder?: string): string {
   if (s.phase === 'unsaved') return 'Edited';
   if (s.phase !== 'saved') return 'Saving…';
   // After "Save a copy…", say where it went — the folder's name only, never a full path.
-  return s.copiedTo ? `Saved a copy to ${s.copiedTo} — now editing the copy.` : 'Saved';
+  if (s.copiedTo) return `Saved a copy to ${s.copiedTo} — now editing the copy.`;
+  return folder ? `Saved in ${folder}` : 'Saved';
 }
 
-function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onOpen, onChanged }: {
+function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onOpen, onChanged, onAsked }: {
   load: StatusLoad; project: OfficeStatus['project']; actionError: React.ReactNode;
   onRetry: () => void; onCreate: (k: OfficeKind) => void; onPick: () => void; onOpen: (f: OfficeFile) => void;
   /** A row's action changed the lists (renamed, copied, removed from Recent): ask main again. */
   onChanged: () => void;
+  onAsked?: () => void;
 }) {
   // Photo-only states (shoot's office/home#search, #all, #rename): the workbench opens them by URL.
   const preview = isWorkbenchDocument() ? new URLSearchParams(location.search).get('officeHome') : null;
@@ -234,12 +265,12 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
   const [showAll, setShowAll] = useState(false);
   // What the last row action failed with (rename's own refusals show under the name instead).
   const [rowError, setRowError] = useState<{ message: string; retry: () => void } | null>(null);
-  const actions = useRowActions(onOpen, onChanged, setRowError);
+  const actions = useRowActions(onOpen, onChanged, setRowError, onAsked);
   const recentActions = useMemo<OfficeRowActions>(() => ({ ...actions, forget: (f) => void forgetRecent(f, onChanged, setRowError) }), [actions, onChanged]);
 
   if (load.state === 'failed') return <div className="p-6 max-w-xl mx-auto"><ErrorState message="Office could not be started." onRetry={onRetry} /></div>;
   // Specific and certain, and no Retry: nothing the person can do here changes it.
-  if (load.state === 'unavailable') return <div className="p-6 max-w-xl mx-auto"><EmptyState message="Office isn't included in this build." /></div>;
+  if (load.state === 'unavailable') return <div className="p-6 max-w-xl mx-auto"><EmptyState message="This copy of YouCoded doesn't include Office." /></div>;
   // Home is drawn while Recent loads: New and "Browse files" need no list.
   const recent = load.state === 'ready' ? load.status.recent : null;
   const projectFiles = (project?.files ?? []).filter((f) => !recent?.some((r) => r.path === f.path));
@@ -292,10 +323,15 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
         </section>
 
         {/* A file already under Recent is not repeated here. */}
-        {projectShown.length > 0 && project && (
+        {project && (projectShown.length > 0 || (!q && project.partial)) && (
           <section className="flex flex-col gap-2">
             <Eyebrow>In {project.name}</Eyebrow>
-            <FileList files={projectShown} verb="Changed" actions={actions} />
+            {projectShown.length > 0 && <FileList files={projectShown} verb="Changed" actions={actions} />}
+            {project.partial && (
+              <div className="px-2 text-xs text-fg-muted">
+                {project.partial === 'reading' ? 'Still looking for more files…' : 'This project is large, so only some of its files are listed.'}
+              </div>
+            )}
             {hidden > 0 && (
               <div className="px-1">
                 <Button variant="ghost" size="sm" onClick={() => setShowAll(true)}>Show all {projectMatches.length}</Button>
@@ -313,12 +349,18 @@ const PROJECT_FIRST = 12;
 
 /** The row actions, one stable object (memoised rows). Through main: the renderer touches no disk. */
 type SetRowError = (e: { message: string; retry: () => void } | null) => void;
-function useRowActions(onOpen: (f: OfficeFile) => void, onChanged: () => void, setError: SetRowError): OfficeRowActions {
+function useRowActions(onOpen: (f: OfficeFile) => void, onChanged: () => void, setError: SetRowError, onAsked?: () => void): OfficeRowActions {
+  // A ref: the host's callback is new each render, and the rows are memoised.
+  const asked = useRef(onAsked);
+  asked.current = onAsked;
+  const canAsk = !!onAsked;
   const rename = useCallback(async (f: OfficeFile, newName: string): Promise<string | null> => {
     try {
       // Main refuses to rename a file Office has open: save, close, wait until gone, rename, then
       // put the tab back in its ORIGINAL spot, under the old name if the rename failed.
       const place = tabPlace(f.path);
+      // Main counts a file panel's editor as open too, and there is no tab here to close.
+      if (!place && heldInline(f.path)) return 'Finish editing this file in the chat’s file panel first, then rename it.';
       if (place) {
         const saved = await flushOffice(f.path);
         if (!saved.ok) return "Your latest changes couldn't be saved, so the file wasn't renamed.";
@@ -342,12 +384,15 @@ function useRowActions(onOpen: (f: OfficeFile) => void, onChanged: () => void, s
   const duplicate = useCallback(function dup(f: OfficeFile) {
     setError(null);
     const failed = (message: string) => setError({ message, retry: () => dup(f) });
-    void (officeBridge()?.duplicate?.(f.path) ?? Promise.resolve(null)).then(
-      (r) => { if (!r) failed("Office couldn't make a copy of this file."); else if (!r.ok) failed(r.message); else onChanged(); },
-      () => failed("Office couldn't make a copy of this file."),
-    );
+    void (async () => {
+      // Main copies what is on disk, so typing not yet autosaved goes there first (as rename does).
+      if (!(await flushOfficeSpellings(f.path)).ok) { failed("Your latest changes couldn't be saved, so no copy was made."); return; }
+      const r = await officeBridge()?.duplicate?.(f.path);
+      if (!r) failed("Office couldn't make a copy of this file."); else if (!r.ok) failed(r.message); else onChanged();
+    })().catch(() => failed("Office couldn't make a copy of this file."));
   }, [onChanged, setError]);
-  return useMemo(() => ({ open: onOpen, rename, duplicate }), [onOpen, rename, duplicate]);
+  const ask = useMemo(() => (canAsk ? (f: OfficeFile) => { askAbout(f); asked.current?.(); } : undefined), [canAsk]);
+  return useMemo(() => ({ open: onOpen, rename, duplicate, ask }), [onOpen, rename, duplicate, ask]);
 }
 
 async function forgetRecent(f: OfficeFile, onChanged: () => void, setError: SetRowError): Promise<void> {
@@ -377,7 +422,7 @@ function NewCard({ kind, onClick }: { kind: OfficeKind; onClick: () => void }) {
       role="button"
       tabIndex={0}
       onClick={onClick}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.repeat) onClick(); } }}
       // card-raised: it sits in the Pages grid.
       className="bg-panel border border-edge rounded-lg p-4 flex items-center gap-3 cursor-pointer card-interactive card-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-accent select-none"
     >
@@ -404,90 +449,6 @@ function FileList({ files, verb, actions, preview = null }: { files: readonly Of
   );
 }
 
-const REASON: Record<OfficeVersion['reason'], string> = {
-  opened: 'When you opened it',
-  autosave: 'Saved while you worked',
-  'before-restore': 'Kept before a restore',
-};
-
-const RESTORE_FAILED = "Office couldn't restore this version.";
-
-function VersionsDialog({ file, shown, onClose }: { file: OfficeFile | null; shown: boolean; onClose: () => void }) {
-  const [versions, setVersions] = useState<OfficeVersion[] | null>(null);
-  // Unreadable list: offer Retry, never "no versions", which reads as the copies being gone.
-  const [listFailed, setListFailed] = useState(false);
-  // The version being restored (its button waits), and a restore's failure with what to retry.
-  const [restoring, setRestoring] = useState<string | null>(null);
-  const [failed, setFailed] = useState<{ message: string; version: OfficeVersion } | null>(null);
-  const [asked, setAsked] = useState(0);
-  useEffect(() => {
-    setVersions(null);
-    setListFailed(false);
-    setFailed(null);
-    if (!file) return;
-    let current = true;
-    officeBridge()?.versions(file.path).then(
-      (list) => { if (current) setVersions(list); },
-      () => { if (current) setListFailed(true); },
-    );
-    return () => { current = false; };
-  }, [file, asked]);
-  // Save first, so unwritten typing lands in the "Kept before a restore" copy. If it cannot be
-  // saved, nothing is restored.
-  const restore = async (v: OfficeVersion) => {
-    if (!file || restoring) return;
-    setRestoring(v.id);
-    setFailed(null);
-    try {
-      const saved = await flushOffice(file.path);
-      if (!saved.ok) { setFailed({ message: "Your latest changes couldn't be saved, so nothing was restored.", version: v }); return; }
-      const r = await (officeBridge()?.restore(file.path, v.id) ?? Promise.resolve({ ok: false as const, message: RESTORE_FAILED }))
-        .catch(() => ({ ok: false as const, message: RESTORE_FAILED }));
-      if (r.ok) { onClose(); return; }
-      setFailed({ message: r.message, version: v });
-    } finally {
-      setRestoring(null);
-    }
-  };
-  return (
-    // busy while restoring, so nothing is typed between the save and the restore.
-    <Dialog open={file !== null && shown} onClose={onClose} busy={restoring !== null} title="Versions" subtitle={file?.name} size="panel" screen="office/versions">
-      {/* One unlabelled card holds the explanation and the copies (a label would repeat the title). */}
-      {failed && <ErrorState message={failed.message} onRetry={() => void restore(failed.version)} />}
-      <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
-      <p className="text-xs text-fg-muted">
-        Office saves as you work and keeps a copy every few minutes. Restoring one keeps your current version too.
-      </p>
-      {listFailed && <ErrorState message="Office couldn't load the versions of this file." onRetry={() => setAsked((n) => n + 1)} />}
-      {versions === null && !listFailed && <LoadingState what="versions" />}
-      {versions && versions.length === 0 && <EmptyState message="No earlier versions yet." />}
-      {versions && versions.length > 0 && (
-        <div className="flex flex-col">
-          <div className="flex items-center gap-3 h-11 px-2">
-            <div className="min-w-0 flex-1">
-              <div className="text-sm text-fg">Now</div>
-              <div className="text-2xs text-fg-muted">The version you are editing</div>
-            </div>
-          </div>
-          {versions.map((v) => (
-            <div key={v.id} className="flex items-center gap-3 h-11 px-2 rounded-md hover:bg-inset">
-              <div className="min-w-0 flex-1">
-                <div className="text-sm text-fg">{when(v.at)}</div>
-                <div className="text-2xs text-fg-muted">{REASON[v.reason]}</div>
-              </div>
-              <Button variant="secondary" size="sm" onClick={() => void restore(v)} disabled={restoring !== null}>
-                {restoring === v.id ? 'Restoring…' : 'Restore'}
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
-      </div>
-    </Dialog>
-  );
-}
-
-
 function relative(iso: string): string {
   const ms = Date.now() - new Date(iso).getTime();
   if (!Number.isFinite(ms) || ms < 0) return 'just now';
@@ -499,15 +460,4 @@ function relative(iso: string): string {
   const d = Math.floor(h / 24);
   if (d < 30) return `${d} d ago`;
   return new Date(iso).toLocaleDateString();
-}
-
-/** "Today, 2:14 PM" / "Yesterday, 9:03 AM" / "12 Sep, 4:40 PM". */
-function when(iso: string): string {
-  const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const today = new Date();
-  const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
-  if (d.toDateString() === today.toDateString()) return `Today, ${time}`;
-  if (d.toDateString() === yesterday.toDateString()) return `Yesterday, ${time}`;
-  return `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
 }

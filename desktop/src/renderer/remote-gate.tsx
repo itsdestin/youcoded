@@ -9,6 +9,7 @@ import { BrandWordmark } from './components/brand/BrandLockup';
 import BrailleSpinner from './components/BrailleSpinner';
 import type { RemoteConnectionState, SavedKeySignInEvent, SignInFailure } from './remote-shim';
 import { DEVICE_EXPIRY_DAYS } from '../shared/remote-close-codes';
+import { savedPasswordRefusedNotice, signInFailureText } from './saved-computer-notices';
 
 /** The shell of every pre-app screen: sign-in screens wear setup's brand look. */
 function GateShell({ children, loading = false }: { children: React.ReactNode; loading?: boolean }) {
@@ -74,27 +75,9 @@ const OTHER_TAB_NOTICE: Notice = { kind: 'reload', heading: 'Open in another tab
 // Signed out for 90 days of no use: say that, not the generic refusal.
 const DEVICE_EXPIRED_NOTICE: Notice = { kind: 'password', line: `This device was signed out after ${DEVICE_EXPIRY_DAYS} days without use. Enter the password to connect again.` };
 const KEY_REFUSED_NOTICE: Notice = { kind: 'password', line: 'This computer no longer accepts this device. Enter the password to connect again.' };
-// Exported for the photo-only screen list (dev/workbench/ToastPractice).
-/** Only a refused credential means the saved password is wrong; other refusals say so. */
-export const savedPasswordRefusedNotice = (name: string, reason = 'invalid-credentials') =>
-  reason === 'no-password-configured'
-    ? `${name} has no remote access password set yet. Set one on that computer, in Settings → Remote access.`
-    : ['invalid-credentials', 'revoked', 'unknown'].includes(reason)
-      ? `${name} didn't accept the saved password. Update it in Settings → Connect to Desktop.`
-      : reason === 'expired'
-        ? `${name} signed this phone out after ${DEVICE_EXPIRY_DAYS} days without use. Enter the password again in Settings → Connect to Desktop.`
-        : `${name} refused this sign-in.`;
 const KEY_REFUSALS = new Set(['revoked', 'expired', 'unknown', 'invalid-credentials', 'retired']);
 
 type Trouble = Exclude<SignInFailure['kind'], 'refused'>;
-
-/** Each message says only what the failure proves. */
-function troubleText(kind: Trouble): string {
-  switch (kind) {
-    case 'unreachable': return "Can't reach your computer.";
-    default: return 'Your computer closed the connection before sign-in finished.';
-  }
-}
 
 /** Minimal login screen for remote browser access. */
 function LoginScreen({ onLogin, notice }: { onLogin: (password: string) => Promise<void>; notice?: Notice | null }) {
@@ -122,21 +105,7 @@ function LoginScreen({ onLogin, notice }: { onLogin: (password: string) => Promi
       await onLogin(password);
     } catch (err: any) {
       const failure: SignInFailure | undefined = err?.signInFailure;
-      // Not "Invalid password" for everything: a phone with no signal is not a wrong password.
-      setError(
-        failure?.kind === 'refused'
-          ? failure.reason === 'no-password-configured'
-            ? 'This computer has no remote access password yet. Set one on the computer itself, in Settings → Remote access.'
-            : failure.reason === 'invalid-credentials'
-              ? 'Invalid password'
-              // The computer pauses tries after repeated wrong ones.
-              : failure.reason === 'too-many-attempts'
-                ? 'Too many wrong passwords. Wait a few minutes and try again.'
-                : 'Your computer refused this sign-in.'
-          : failure
-            ? troubleText(failure.kind)
-            : "Couldn't sign in."
-      );
+      setError(failure ? signInFailureText(failure) : "Couldn't sign in.");
       setLoading(false);
     }
   };
@@ -159,7 +128,9 @@ function LoginScreen({ onLogin, notice }: { onLogin: (password: string) => Promi
         <GateCard
           heading="No password set yet"
           line="On the computer itself, open Settings → Remote access and set a password. Then reload this page."
-        />
+        >
+          <GateButton main type="button" onClick={() => window.location.reload()}>Reload this tab</GateButton>
+        </GateCard>
       </GateShell>
     );
   }
@@ -208,7 +179,8 @@ function GateConnecting({ label }: { label: string }) {
 /** The saved key is signing in. No password box. Also the Android app returning to its last
 *  computer (`computerName` set; the way out is the phone). */
 function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerName, otherLabel = 'Enter password instead' }: {
-  trouble: Trouble | null;
+  /** 'paused': the computer is holding off password checks for a while. */
+  trouble: Trouble | 'paused' | null;
   /** "Try now" was pressed and that attempt has not finished. */
   attempting: boolean;
   onTryNow: () => void;
@@ -218,7 +190,9 @@ function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerNam
   otherLabel?: string;
 }) {
   if (!trouble) return <GateConnecting label={computerName ? `Connecting to ${computerName}…` : 'Connecting to your computer…'} />;
-  const heading = attempting ? 'Trying to connect…' : computerName ? `Can't reach ${computerName}` : troubleText(trouble).replace(/\.$/, '');
+  const heading = attempting ? 'Trying to connect…'
+    : trouble === 'paused' ? `${computerName} isn’t taking sign-ins right now`
+      : computerName ? `Can't reach ${computerName}` : signInFailureText({ kind: trouble }).replace(/\.$/, '');
   return (
     <GateShell>
       <GateCard heading={heading} line="It keeps trying by itself every few seconds." role="status">
@@ -294,7 +268,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   // Android only: returning to the last computer. The app waits for the answer, or it would
   // show the phone's own conversations and could send a message to the wrong place.
   const [resume, setResume] = useState<'pending' | 'none' | SavedComputer>(isAndroid ? 'pending' : 'none');
-  const [computerTrouble, setComputerTrouble] = useState(false);
+  const [computerTrouble, setComputerTrouble] = useState<'unreachable' | 'paused' | null>(null);
   const [computerAttempting, setComputerAttempting] = useState(false);
   const computerRetry = useRef<{ timer: ReturnType<typeof setTimeout> | null; n: number; cancelled: boolean }>({ timer: null, n: 0, cancelled: false });
 
@@ -316,7 +290,8 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
         window.setTimeout(() => announce(String(err.message), { durationMs: 8000, untilClosed: true }), 1500);
         return;
       }
-      if (err?.signInFailure?.kind === 'refused') {
+      const paused = err?.signInFailure?.reason === 'too-many-attempts';
+      if (err?.signInFailure?.kind === 'refused' && !paused) {
         // A changed password will not fix itself.
         setResume('none');
         const { announce } = await import('./utils/announce');
@@ -324,7 +299,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
         window.setTimeout(() => announce(savedPasswordRefusedNotice(c.name, String(err.signInFailure.reason)), { durationMs: 8000, untilClosed: true }), 1500);
         return;
       }
-      setComputerTrouble(true);
+      setComputerTrouble(paused ? 'paused' : 'unreachable');
       const delay = COMPUTER_RETRY_MS[Math.min(r.n++, COMPUTER_RETRY_MS.length - 1)];
       r.timer = setTimeout(() => { void tryComputer(s, c); }, delay);
     } finally {
@@ -388,8 +363,8 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
       const started = s.startSavedKeySignIn((e) => {
         setAttempting(false);
         setSavedKey(e.type === 'refused' ? 'none' : e.kind);
-        // Timed out at page load: say why before asking for the password.
-        if (e.type === 'refused' && e.reason === 'expired') setNotice(DEVICE_EXPIRED_NOTICE);
+        // Refused at page load: say why before asking for the password.
+        if (e.type === 'refused') setNotice(e.reason === 'expired' ? DEVICE_EXPIRED_NOTICE : KEY_REFUSALS.has(e.reason) ? KEY_REFUSED_NOTICE : null);
       });
       setSavedKey(started ? 'connecting' : 'none');
     }).catch((err) => {
@@ -410,8 +385,8 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   if (isAndroid && shim && typeof resume === 'object') {
     return (
       <SavedKeyScreen
-        trouble={computerTrouble ? 'unreachable' : null}
-        attempting={computerAttempting && computerTrouble}
+        trouble={computerTrouble}
+        attempting={computerAttempting && !!computerTrouble}
         computerName={resume.name}
         otherLabel="Use this phone only"
         onTryNow={() => { void tryComputer(shim, resume); }}

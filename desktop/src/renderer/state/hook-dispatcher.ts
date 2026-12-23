@@ -24,7 +24,7 @@ export function hookEventToAction(event: HookEvent): ChatAction | null {
       // Validated: an unknown mode from another build shows the generic row.
       const rawMode = payload.permissionMode;
       const permissionMode =
-        rawMode === 'ask' || rawMode === 'auto-edit' || rawMode === 'full-auto' ? rawMode : undefined;
+        rawMode === 'ask' || rawMode === 'auto-edit' || rawMode === 'plan' || rawMode === 'full-auto' ? rawMode : undefined;
 
       if (!requestId) return null;
 
@@ -62,7 +62,10 @@ export function hookEventToAction(event: HookEvent): ChatAction | null {
         floorStop,
         permissionMode,
         // Only a literal true counts.
-        chainsHonoured: payload.chainsHonoured === true ? true : undefined,
+        chainsHonoured: typeof payload.chainsHonoured === 'boolean' ? payload.chainsHonoured : undefined,
+        automaticModels: payload.automaticModels && typeof payload.automaticModels === 'object'
+          ? payload.automaticModels as { budget?: string; frontier?: string } : undefined,
+        blockedTools: Array.isArray(payload.blockedTools) ? payload.blockedTools.filter((t): t is string => typeof t === 'string') : undefined,
         specialist,
       };
     }

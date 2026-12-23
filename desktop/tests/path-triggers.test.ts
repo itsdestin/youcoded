@@ -1,7 +1,7 @@
 // Nested CLAUDE.md and path-scoped rules are one mechanism: content the model sees once work touches a
 // matching path. The root instructions file stays in the system prompt (byte-stable); nested ones
 // arrive as messages.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -20,6 +20,27 @@ function write(root: string, rel: string, body: string): void {
 }
 
 describe('nested project instructions', () => {
+  // Guard: chat start waits on this search; one check per name per folder took seconds in a big Home folder.
+  it('reads folder listings instead of asking for each instruction file by name', async () => {
+    const root = tmpRepo();
+    for (let i = 0; i < 20; i++) write(root, `pkg${i}/src/x.ts`, 'x');
+    write(root, 'pkg3/CLAUDE.md', 'three');
+    const access = vi.spyOn(fs.promises, 'access');
+    const triggers = await buildTriggerIndex(root);
+    const asked = access.mock.calls.filter(([p]) => /(AGENTS|CLAUDE)\.md$/.test(String(p)));
+    access.mockRestore();
+    expect(asked).toEqual([]);
+    expect(triggers.match(path.join(root, 'pkg3', 'x.ts')).map((h) => h.body)).toEqual(['three']);
+  });
+
+  it.skipIf(process.platform === 'win32')('a broken AGENTS.md link does not hide the CLAUDE.md beside it', async () => {
+    const root = tmpRepo();
+    write(root, 'packages/api/CLAUDE.md', 'claude');
+    fs.symlinkSync(path.join(root, 'nowhere.md'), path.join(root, 'packages', 'api', 'AGENTS.md'));
+    const hits = (await buildTriggerIndex(root)).match(path.join(root, 'packages', 'api', 'x.ts'));
+    expect(hits.map((h) => h.body)).toEqual(['claude']);
+  });
+
   it('a file inside a nested package triggers that package\'s CLAUDE.md', async () => {
     const root = tmpRepo();
     write(root, 'CLAUDE.md', 'root rules');
@@ -287,6 +308,19 @@ describe('path-scoped rules', () => {
     const idx = await buildTriggerIndex(root);
     expect(idx.match('src/my-file.ts').map(h => h.body)).toEqual(['Dashes.']);
     expect(idx.match('src/-draft.ts').map(h => h.body)).toEqual(['Dashes.']);
+  });
+
+  it.each([
+    ['a plain value', 'paths: src/** # sources'],
+    ['a quoted value', 'paths: "src/**"'],
+    ['a list on one line', `paths: ["src/**", 'docs/*.md'] # both`],
+    ['an unquoted list', 'paths: [src/**, docs/*.md]'],
+  ])('reads paths written as %s on the key line', async (_case, front) => {
+    const root = tmpRepo();
+    write(root, '.claude/rules/inline.md', `---\n${front}\n---\nInline.`);
+    const idx = await buildTriggerIndex(root);
+    expect(idx.match('src/deep/a.ts').map(h => h.body)).toEqual(['Inline.']);
+    expect(idx.match('other/a.ts')).toEqual([]);
   });
 
   it('a repo with no .claude/rules directory is fine', async () => {

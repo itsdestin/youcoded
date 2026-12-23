@@ -134,7 +134,7 @@ describe('StatusBar live native session totals', () => {
       timestamp: 10, uuid: 'first' }));
     expect(byHint(/Input tokens: 40\./)).toBeInTheDocument();
     expect(byHint(/Output tokens: 5\./)).toBeInTheDocument();
-    expect(byHint(/Cache read: 0 \| Cache created: 0/)).toBeInTheDocument();
+    expect(byHint(/Reused from earlier: 0 tokens\. Saved for reuse: 0\./)).toBeInTheDocument();
     expect(screen.queryByText('Cost:')).toBeNull();
   });
 
@@ -151,7 +151,7 @@ describe('StatusBar live native session totals', () => {
       usageProgress: progress(200, 30, 50, 0.04), timestamp: 10, uuid: 'p1' }));
     expect(byHint(/Input tokens: 300\./)).toBeInTheDocument();
     expect(byHint(/Output tokens: 50\./)).toBeInTheDocument();
-    expect(byHint(/Cache read: 80 \| Cache created: 0/)).toBeInTheDocument();
+    expect(byHint(/Reused from earlier: 80 tokens\. Saved for reuse: 0\./)).toBeInTheDocument();
     expect(screen.getByText('$0.06')).toBeInTheDocument();
     act(() => store.dispatch({ type: 'TRANSCRIPT_THINKING_HEARTBEAT', sessionId: 's1',
       usageProgress: progress(350, 55, 90, 0.07), timestamp: 11, uuid: 'p2' }));
@@ -247,7 +247,7 @@ describe('StatusBar — a brand-new native session has measured nothing', () => 
     const totals = { ...emptyTotals(), inputTokens: 1000, cacheReadTokens: 0 };
     render(<StatusBar statusData={statusData} provider="native" nativeTotals={totals} turnsWithUsage={2} sessionId="s1" />);
     expect(byHint(
-      "None of this session's prompt tokens came from cache; all 1,000 were read fresh. Counts this session so far, including specialists."
+      "Nothing was reused from earlier this session; all 1,000 tokens sent were read fresh. Counts this session so far, including specialists."
     )).toBeInTheDocument();
   });
 });

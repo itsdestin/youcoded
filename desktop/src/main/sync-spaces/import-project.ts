@@ -3,6 +3,7 @@
 //
 // checkImport() is a PRE-FLIGHT, not a gate (TOCTOU): the move must itself tolerate a vanished
 // source, a claimed destination name or a newly opened session.
+import { IMPORTED_CHATS_FOLDER } from '../../shared/chat-import-types';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -37,19 +38,23 @@ async function pathExists(p: string): Promise<boolean> {
 
 // The walk is bounded so it can't stall on the folder the user picked.
 const MAX_DEPTH = 100;         // 100-deep nesting = pathological or a junction cycle
-const WALK_BUDGET_MS = 2000;   // hard wall-clock cap regardless of tree shape
+// Hard wall-clock cap regardless of tree shape. Generous: a network or cloud drive lists slowly, and the walk is async.
+const WALK_BUDGET_MS = 30_000;
 
 /** Count real files under root, skipping DEFAULT_IGNORES and symlinks; stops at limit+1.
  *  Depth and time caps matter: isSymbolicLink() misses NTFS junctions, so an empty junction
- *  cycle would never hit the file count. Hitting either cap returns limit+1 (refuse). */
+ *  cycle would never hit the file count. Too deep returns limit+1 (refuse); out of time returns 'too-slow', which
+ *  says nothing about how big the folder is. */
 // Async so a big folder doesn't freeze every window.
-export async function countFilesBounded(root: string, limit: number): Promise<number> {
+export async function countFilesBounded(root: string, limit: number): Promise<number | 'too-slow'> {
   let count = 0;
   let over = false;
+  let tooSlow = false;
   const deadline = Date.now() + WALK_BUDGET_MS;
   const walk = async (dir: string, rel: string, depth: number): Promise<boolean> => {
-    // Depth/time exhaustion counts as over-limit.
-    if (depth > MAX_DEPTH || Date.now() > deadline) { over = true; return false; }
+    if (Date.now() > deadline) { tooSlow = true; return false; }
+    // Depth exhaustion counts as over-limit.
+    if (depth > MAX_DEPTH) { over = true; return false; }
     let entries: fs.Dirent[];
     // An unreadable directory counts 0; the move then fails with the OS error.
     try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return true; }
@@ -69,6 +74,7 @@ export async function countFilesBounded(root: string, limit: number): Promise<nu
     return true;
   };
   await walk(root, '', 0);
+  if (tooSlow) return 'too-slow';
   return over ? limit + 1 : count;
 }
 
@@ -87,7 +93,10 @@ export async function checkImport(opts: ImportCheckOpts): Promise<string | null>
   const srcCanon = canonicalize(sourcePath, null);
   const ycCanon = canonicalize(youcodedRoot, null);
   // Refuse a folder already inside ~/YouCoded, or one containing it (it would move into itself).
-  if (isUnder(srcCanon, ycCanon)) return 'This folder is already inside your YouCoded folder';
+  // Except the chat import's folder: it is made there, unsynced, and its project offers "Turn on sync".
+  const importedChats = canonicalize(path.join(youcodedRoot, IMPORTED_CHATS_FOLDER), null);
+  const isImportedChats = isUnder(srcCanon, importedChats) && isUnder(importedChats, srcCanon);
+  if (isUnder(srcCanon, ycCanon) && !isImportedChats) return 'This folder is already inside your YouCoded folder';
   if (isUnder(ycCanon, srcCanon)) return "This folder contains your YouCoded folder, so it can't be moved inside it";
 
   if (await pathExists(path.join(projectsRoot, name))) return 'A project with that name already exists';
@@ -100,6 +109,7 @@ export async function checkImport(opts: ImportCheckOpts): Promise<string | null>
   }
 
   const count = await countFilesBounded(sourcePath, MAX_IMPORT_FILE_COUNT);
+  if (count === 'too-slow') return 'This folder took too long to check, so nothing was moved. Try again.';
   if (count > MAX_IMPORT_FILE_COUNT) {
     return `This folder has too many files to live-sync (more than ${MAX_IMPORT_FILE_COUNT.toLocaleString()}). Move what you need into a smaller folder and import that instead.`;
   }
@@ -148,6 +158,10 @@ async function moveFolder(src: string, dest: string): Promise<string[]> {
     // A dest created since checkImport: not "another program is using this folder".
     if (e?.code === 'EEXIST' || e?.code === 'ENOTEMPTY') {
       throw new Error('A project with that name already exists');
+    }
+    // Off Windows these two are a permission refusal, not a file in use.
+    if (process.platform !== 'win32' && (e?.code === 'EPERM' || e?.code === 'EACCES')) {
+      throw new Error('This computer did not allow the folder to be moved, so nothing was moved.');
     }
     if (e?.code === 'EBUSY' || e?.code === 'EPERM' || e?.code === 'EACCES') {
       throw new Error('Another program is using this folder (an open terminal, editor, or file). Close it and try again.');
@@ -238,10 +252,10 @@ export async function importProjectFolder(opts: ImportOpts): Promise<ImportResul
   catch { warnings.push('The saved-folders list could not be updated — remove the old entry from the picker manually.'); }
 
   try { await remapProjectPath(claudeDir, canonicalize(opts.sourcePath, null), canonicalize(dest, null), opts.name); }
-  catch { warnings.push('The artifact index could not be updated — artifact history may restart for this project.'); }
+  catch { warnings.push('The list of files could not be updated — file history may start over for this project.'); }
 
   try { await remapSidecarManualPaths(dest, opts.sourcePath); }
-  catch { warnings.push('Manually added files in the artifact drawer may need re-adding.'); }
+  catch { warnings.push('Files you added to the files panel by hand may need adding again.'); }
 
   try { await remapTranscriptDir(opts.sourcePath, dest, claudeDir, resolvedSource); }
   catch { warnings.push('Past conversations could not be re-linked to the new location.'); }

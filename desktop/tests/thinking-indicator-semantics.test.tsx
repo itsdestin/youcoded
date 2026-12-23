@@ -41,13 +41,13 @@ describe('ThinkingIndicator — when it may appear at all', () => {
 describe('ThinkingIndicator — what it says while waiting', () => {
   it('names the PROMPT on the first step', () => {
     render(<ThinkingIndicator promptProcessing={{ promptTokens: 25_000, budgetMs: 600_000, source: 'prompt' }} />);
-    expect(screen.getByText(/Reading your prompt — 25,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/^Reading your prompt…/)).toBeTruthy();
   });
 
   it('names TOOL OUTPUT after a tool call — "your prompt" is wrong there', () => {
     // After a Read the new context is the file, not anything the user typed.
     render(<ThinkingIndicator promptProcessing={{ promptTokens: 98_000, budgetMs: 600_000, source: 'tool-output' }} />);
-    expect(screen.getByText(/Reading tool output — 98,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/^Reading tool output…/)).toBeTruthy();
     expect(screen.queryByText(/your prompt/i)).toBeNull();
   });
 
@@ -97,28 +97,28 @@ describe('formatEta — deliberately coarse', () => {
 describe('prefillLabel', () => {
   it('states the size when there is no live progress yet', () => {
     expect(prefillLabel({ promptTokens: 25_000, source: 'prompt' }))
-      .toBe('Reading your prompt — 25,000 tokens…');
+      .toBe('Reading your prompt…');
   });
 
   it('upgrades to a percentage once llama.cpp reports progress', () => {
     const label = prefillLabel({ promptTokens: 5_519, processed: 2_048, source: 'prompt', etaMs: 9_894 });
-    expect(label).toContain('37% of 5,519 tokens');
+    expect(label).toContain('37%');
     expect(label).toContain('about 10s left');
   });
 
   it('still names tool output correctly with live progress attached', () => {
     expect(prefillLabel({ promptTokens: 98_000, processed: 49_000, source: 'tool-output', etaMs: 30_000 }))
-      .toContain('Reading tool output — 50% of 98,000 tokens');
+      .toContain('Reading tool output — 50%');
   });
 
   it('omits the ETA when none can be projected', () => {
     const label = prefillLabel({ promptTokens: 5_519, processed: 0, source: 'prompt', etaMs: null });
-    expect(label).toContain('0% of 5,519 tokens');
+    expect(label).toContain('0%');
     expect(label).not.toContain('left');
   });
 
   it('never shows more than 100%', () => {
-    expect(prefillLabel({ promptTokens: 100, processed: 130, source: 'prompt' })).toContain('100% of 100 tokens');
+    expect(prefillLabel({ promptTokens: 100, processed: 130, source: 'prompt' })).toContain('100%');
   });
 });
 
@@ -245,29 +245,29 @@ describe('ThinkingIndicator — the displayed percentage never counts down', () 
 
   it('holds the high-water mark when a later reading comes in lower', () => {
     const { rerender } = render(<ThinkingIndicator promptProcessing={reading(600)} />);
-    expect(screen.getByText(/60% of 1,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/60%/)).toBeTruthy();
 
     // A lower reading — exactly what an overshooting extrapolation or the
     // unverified warm-cache origin can produce.
     rerender(<ThinkingIndicator promptProcessing={reading(450)} />);
-    expect(screen.getByText(/60% of 1,000 tokens/)).toBeTruthy();
-    expect(screen.queryByText(/45% of/)).toBeNull();
+    expect(screen.getByText(/60%/)).toBeTruthy();
+    expect(screen.queryByText(/45%/)).toBeNull();
   });
 
   it('resumes climbing once a reading passes the mark', () => {
     const { rerender } = render(<ThinkingIndicator promptProcessing={reading(600)} />);
     rerender(<ThinkingIndicator promptProcessing={reading(450)} />);
     rerender(<ThinkingIndicator promptProcessing={reading(800)} />);
-    expect(screen.getByText(/80% of 1,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/80%/)).toBeTruthy();
   });
 
   it('a NEW prefill run starts from zero, not the last run\'s ceiling', () => {
     // Without the reset a second turn would open at 100% and stay there.
     const { rerender } = render(<ThinkingIndicator promptProcessing={reading(900)} />);
-    expect(screen.getByText(/90% of 1,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/90%/)).toBeTruthy();
     rerender(<ThinkingIndicator promptProcessing={null} />);           // run ends
     rerender(<ThinkingIndicator promptProcessing={reading(100)} />);   // next turn
-    expect(screen.getByText(/10% of 1,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/10%/)).toBeTruthy();
   });
 });
 
@@ -288,7 +288,7 @@ describe('ThinkingIndicator — a new reading is not projected forward on arriva
       act(() => { vi.advanceTimersByTime(6_000); });
       // A new report lands. Elapsed time for THIS reading is zero.
       rerender(<ThinkingIndicator promptProcessing={reading(4_000, 8_000)} />);
-      expect(screen.getByText(/40% of 10,000 tokens/)).toBeTruthy();
+      expect(screen.getByText(/40%/)).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
@@ -301,7 +301,7 @@ describe('ThinkingIndicator — a new reading is not projected forward on arriva
       render(<ThinkingIndicator promptProcessing={reading(2_000, 4_000)} />);
       act(() => { vi.advanceTimersByTime(2_000); });
       // 0.5 tok/ms over 2s ≈ +1,000 tokens → past 20%, still under the ceiling.
-      expect(screen.queryByText(/20% of 10,000 tokens/)).toBeNull();
+      expect(screen.queryByText(/20%/)).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -311,65 +311,50 @@ describe('ThinkingIndicator — a new reading is not projected forward on arriva
 // ---------------------------------------------------------------------------
 // A hidden chat stays mounted, so its timers stand still; values come from timestamps.
 // ---------------------------------------------------------------------------
+import { readFileSync } from 'node:fs';
 import { OnScreenContext } from '../src/renderer/state/on-screen-context';
 import BrailleSpinner from '../src/renderer/components/BrailleSpinner';
 
-describe('BrailleSpinner visibility and shared animation', () => {
-  it('keeps hidden subscribers idle while visible spinners share one timer and resume immediately', () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
-    let hiddenCommits = 0;
-    const pane = (visible: boolean) => (
-      <OnScreenContext.Provider value={visible}>
-        <React.Profiler id="hidden-spinner" onRender={() => { hiddenCommits++; }}>
-          <BrailleSpinner />
-        </React.Profiler>
-      </OnScreenContext.Provider>
-    );
-    const hidden = render(pane(false));
+describe('BrailleSpinner', () => {
+  const spinner = (el: HTMLElement) => el.querySelector('.braille-spinner')!;
+
+  it('spins in the stylesheet: no timer and no re-render, however long it is on screen', () => {
+    vi.useFakeTimers();
+    let commits = 0;
+    const r = render(<React.Profiler id="s" onRender={() => { commits++; }}><BrailleSpinner /></React.Profiler>);
+    act(() => { vi.advanceTimersByTime(5_000); });
     expect(vi.getTimerCount()).toBe(0);
-    const hiddenGlyph = hidden.container.textContent;
-    const first = render(<BrailleSpinner />);
-    const second = render(<BrailleSpinner />);
-    expect(vi.getTimerCount()).toBe(1);
-    const visibleGlyph = first.container.textContent;
-    const before = hiddenCommits;
-    act(() => { vi.advanceTimersByTime(160); });
-    expect(first.container.textContent).not.toBe(visibleGlyph);
-    expect(second.container.textContent).toBe(first.container.textContent);
-    expect(hidden.container.textContent).toBe(hiddenGlyph);
-    expect(hiddenCommits).toBe(before);
-    const currentGlyph = first.container.textContent;
-    first.unmount(); second.unmount();
-    expect(vi.getTimerCount()).toBe(0);
-    hidden.rerender(pane(true));
-    expect(hidden.container.textContent).toBe(currentGlyph);
-    expect(vi.getTimerCount()).toBe(1);
-    hidden.rerender(pane(false));
-    const afterHide = hiddenCommits;
-    expect(vi.getTimerCount()).toBe(0);
-    act(() => { vi.advanceTimersByTime(1_000); });
-    expect(hiddenCommits).toBe(afterHide);
+    expect(commits).toBe(1);
+    // The glyphs are CSS content, so they never land in copied text or a screen reader.
+    expect(r.container.textContent).toBe('');
+    expect(spinner(r.container).getAttribute('aria-hidden')).toBe('true');
   });
 
-  it('always uses a defined theme colour throughout the colour cycle', () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
-    const r = render(<BrailleSpinner />);
-    for (let phase = 0; phase < 6; phase++) {
-      act(() => { vi.advanceTimersByTime(600); });
-      expect(r.container.querySelector('span')!.style.color).not.toBe('');
-    }
+  it('holds still in a hidden chat and moves again when the chat comes back', () => {
+    const pane = (visible: boolean) => (
+      <OnScreenContext.Provider value={visible}><BrailleSpinner /></OnScreenContext.Provider>
+    );
+    const r = render(pane(false));
+    expect(spinner(r.container).hasAttribute('data-still')).toBe(true);
+    r.rerender(pane(true));
+    expect(spinner(r.container).hasAttribute('data-still')).toBe(false);
+  });
+
+  it('cycles theme colours unless the caller picks the colour', () => {
+    const cycling = (el: React.ReactElement) => spinner(render(el).container).classList.contains('braille-spinner--cycle');
+    expect(cycling(<BrailleSpinner />)).toBe(true);
+    expect(cycling(<BrailleSpinner colorCycle={false} />)).toBe(false);
+    expect(cycling(<BrailleSpinner className="text-accent" />)).toBe(false);
+  });
+
+  it('keeps the same ten frames, three times round, in the stylesheet', () => {
+    const css = readFileSync('src/renderer/styles/globals.css', 'utf8');
+    const strip = [...css.matchAll(/__strip > i:nth-child\(\d\)::before \{ content: "([^"]+)"/g)].map((m) => m[1]).join('\\A');
+    expect(strip.split('\\A').join('')).toBe('⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'.repeat(3));
   });
 });
 
 describe('ThinkingIndicator in a hidden chat', () => {
-  // Visible indicators share the glyph driver; hidden indicators must own no
-  // timers at all, including that shared animation subscription.
-  const spinnerTimers = () => {
-    const r = render(<BrailleSpinner size="base" />);
-    const n = vi.getTimerCount();
-    r.unmount();
-    return n;
-  };
   const inPane = (onScreen: boolean, props: React.ComponentProps<typeof ThinkingIndicator>) => (
     <OnScreenContext.Provider value={onScreen}>
       <ThinkingIndicator {...props} />
@@ -389,9 +374,8 @@ describe('ThinkingIndicator in a hidden chat', () => {
 
   it('runs them on screen (so the test above can fail)', () => {
     vi.useFakeTimers();
-    const base = spinnerTimers();
     render(inPane(true, { promptProcessing: prefill }));
-    expect(vi.getTimerCount()).toBeGreaterThan(base);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
   });
 
   it('shows the true countdown the moment the chat comes back', () => {
@@ -410,7 +394,6 @@ describe('ThinkingIndicator in a hidden chat', () => {
 
   it('counts on the same whole seconds after the stall began as before', () => {
     vi.useFakeTimers();
-    const base = spinnerTimers();
     render(inPane(true, { stallWarning: { retryInMs: 4_500, willRetry: true } }));
     expect(screen.getByText(/Trying again in 5s/)).toBeTruthy();
     act(() => { vi.advanceTimersByTime(999); });
@@ -419,6 +402,6 @@ describe('ThinkingIndicator in a hidden chat', () => {
     expect(screen.getByText(/Trying again in 4s/)).toBeTruthy();
     act(() => { vi.advanceTimersByTime(4_000); });
     expect(screen.getByText(/Trying again\.\.\./)).toBeTruthy();
-    expect(vi.getTimerCount()).toBe(base);   // nothing left to count
+    expect(vi.getTimerCount()).toBe(0);   // nothing left to count
   });
 });

@@ -44,7 +44,15 @@ function registryOrThrow(ctx: MainChannelCtx) {
 export const providerChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.PROVIDER_LIST, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? providerListWithCounts(ctx.runtime) : [] }),
   // The payload IS the config (no wrapper).
-  defineChannel({ name: IPC.PROVIDER_UPSERT, kind: 'handle', handler: (config, ctx) => ctx.runtime ? ctx.runtime.providerRegistry.upsert(config) : null }),
+  defineChannel({
+    name: IPC.PROVIDER_UPSERT, kind: 'handle',
+    handler: async (config, ctx) => {
+      if (!ctx.runtime) return null;
+      const id = await ctx.runtime.providerRegistry.upsert(config);
+      ctx.runtime.modelCatalog.retryEndpoint(id);
+      return id;
+    },
+  }),
   defineChannel({
     name: IPC.PROVIDER_REMOVE, kind: 'handle',
     handler: async ({ id }, ctx) => { if (ctx.runtime) await ctx.runtime.providerRegistry.remove(id); return true as const; },
@@ -53,9 +61,12 @@ export const providerChannels: MainChannelDef[] = [
   // as {ok,message}.
   defineChannel({
     name: IPC.PROVIDER_TEST, kind: 'handle',
-    handler: ({ id, key }, ctx) => ctx.runtime
-      ? ctx.runtime.providerRegistry.testConnection(id, typeof key === 'string' ? key : undefined)
-      : { ok: false, message: 'Native runtime not available.' },
+    handler: async ({ id, key }, ctx) => {
+      if (!ctx.runtime) return { ok: false, message: 'Native runtime not available.' };
+      const result = await ctx.runtime.providerRegistry.testConnection(id, typeof key === 'string' ? key : undefined);
+      if (result.ok) ctx.runtime.modelCatalog.retryEndpoint(id);
+      return result;
+    },
     remoteOnError: (error) => ({ ok: false, message: error instanceof Error ? error.message : String(error) }),
   }),
   defineChannel({

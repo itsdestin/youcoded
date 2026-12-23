@@ -1,8 +1,9 @@
 // Footer data for the git surface: git:file-status for the open file, refreshed on
-// artifacts:changed (worktree edits) and git:changed (.git, which chokidar ignores). On
-// Android/remote every call rejects and the hook settles to null.
+// artifacts:changed (worktree edits) and git:changed (.git, which chokidar ignores). Where
+// git is refused every call rejects and the hook settles to null.
 import { useEffect, useRef, useState } from 'react';
 import type { GitFileStatusResult } from '../../shared/git-types';
+import { REMOTE_RECONNECTED_EVENT } from '../remote-events';
 
 // One answer costs three git subprocesses, and artifacts:changed arrives in bursts.
 // git:changed is not debounced (see below).
@@ -11,6 +12,14 @@ const REFRESH_DEBOUNCE_MS = 300;
 // Ignore-rule files change what counts as untracked for any file, so the per-file filter
 // lets them through (matches the path form of the id only).
 const IGNORE_RULE_FILE = /(^|[/\\])\.git(ignore|attributes)$/;
+
+/** Can this artifacts:changed event alter what git says about the open file? Another file's edit cannot; a null
+ *  id means the sender could not name the file (exclude handler, Android append-version). */
+export function changeTouchesFile(evt: any, projectRoot: string, relPath: string, artifactId?: string | null): boolean {
+  if (evt?.projectRoot !== projectRoot) return false;
+  const id = evt?.artifactId;
+  return id == null || IGNORE_RULE_FILE.test(id) || id === relPath || id === artifactId;
+}
 
 export function useGitFileStatus(
   projectRoot: string,
@@ -43,22 +52,22 @@ export function useGitFileStatus(
       timer = setTimeout(() => { timer = null; refresh(); }, REFRESH_DEBOUNCE_MS);
     };
     refresh();   // the first answer is immediate; only the re-reads are debounced
-    api.watch?.(projectRoot)?.catch?.(() => {});
+    const watch = () => api.watch?.(projectRoot)?.catch?.(() => {}); // benign: the footer still refreshes when files change
+    watch();
+    // The computer forgets a phone's watch when its connection drops.
+    const onReconnect = () => { watch(); refresh(); };
+    window.addEventListener(REMOTE_RECONNECTED_EVENT, onReconnect);
     // git:changed stays unfiltered (any commit or checkout changes the branch and history) and
     // undebounced (producers already coalesce; GitReviewView above must not disagree).
     const offGit = api.onChanged?.(() => refresh()) ?? (() => {});
     const offArtifacts = window.claude?.artifacts?.onChanged?.((evt: any) => {
-      if (evt?.projectRoot !== projectRoot) return;
-      // Another file's edit cannot change this status. A null id means the sender could not name
-      // the file (exclude handler, Android append-version): refresh.
-      const id = evt?.artifactId;
-      if (id != null && !IGNORE_RULE_FILE.test(id) && id !== relPath && id !== artifactId) return;
-      refreshSoon();
+      if (changeTouchesFile(evt, projectRoot, relPath!, artifactId)) refreshSoon();
     }) ?? (() => {});
 
     return () => {
       alive = false;
       if (timer) clearTimeout(timer);
+      window.removeEventListener(REMOTE_RECONNECTED_EVENT, onReconnect);
       offGit();
       offArtifacts();
       api.unwatch?.(projectRoot)?.catch?.(() => {});

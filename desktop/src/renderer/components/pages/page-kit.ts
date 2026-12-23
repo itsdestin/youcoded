@@ -10,6 +10,8 @@
 //   .yc-status [--info | --ok | --warning | --danger] [--dot]
 //   .yc-notice [--warning | --danger] [--slim] (__text __title __details __actions)
 //   .yc-loading [--inline]  .yc-screen-error
+//   [data-yc-automation="Name"] on a button    — starts that linked automation; the kit shows a spinner while it
+//                                                runs, the orange dot while it waits, and greys it at its daily limit
 //   .yc-switch (<button role="switch" aria-checked>)  .yc-search  .yc-filter [aria-pressed]
 //   .yc-fold (<details>)  .yc-section (folds at phone width)  .yc-chips  .yc-scroll
 // Every single-choice <select> opens in the app's menu (`.yc-menu`) while staying the real
@@ -66,6 +68,8 @@ p { margin: 0; }
 :root[data-yc-see-through] ::-webkit-scrollbar-thumb { border-color: transparent; background-clip: padding-box; }
 
 .yc-page { max-width: 1100px; margin: 0 auto; padding: 16px; }
+/* The classes below set display, which would show an element the page marked hidden. */
+[hidden] { display: none !important; }
 .yc-stack { display: flex; flex-direction: column; gap: 12px; }
 .yc-row { display: flex; align-items: center; gap: 8px; }
 .yc-row--end { justify-content: flex-end; }
@@ -140,6 +144,12 @@ p { margin: 0; }
 .yc-button--danger:hover { background: var(--destructive, transparent); color: var(--on-destructive, var(--fg)); }
 .yc-button--sm { font-size: 11px; padding: 4px 10px; }
 .yc-button--full { width: 100%; }
+a.yc-button { text-decoration: none; }
+/* Beside full-width fields a button kept shrinking until its words wrapped: the field gives way instead. A row of
+   several buttons breaks onto a second line rather than running off a narrow screen. */
+.yc-row > .yc-button { white-space: nowrap; }
+.yc-row > .yc-input, .yc-row > .yc-select, .yc-row > .yc-textarea { min-width: 0; }
+.yc-row:has(> .yc-button ~ .yc-button):not(:has(> .yc-input, > .yc-select, > .yc-textarea)) { flex-wrap: wrap; }
 .yc-button--icon { width: 28px; height: 28px; padding: 0; }
 /* WHY no longer a full pill (K-4; guide principle 2: never write a fixed pill on a control): the
    class still works and takes the theme's control corner like every other button. */
@@ -314,6 +324,11 @@ table.yc-table td { padding: 8px; border-bottom: 1px solid var(--edge-dim); }
 .yc-loading { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 32px 0; font-size: 14px; color: var(--fg-muted); }
 .yc-loading--inline { justify-content: flex-start; padding: 0 4px; font-size: 11px; }
 .yc-loading::before { content: '⠋'; display: inline-block; flex: none; width: 1em; text-align: center; line-height: 1; animation: yc-spin 800ms steps(1, end) infinite, yc-spin-hue 3000ms steps(1, end) infinite; }
+/* A page's automation button (pages-finish step 4, deck Q-button "the kit does it"). The state is set by
+   the kit script (page-theme.ts) from what the app says; a page that styles its own button still gets it. */
+[data-yc-automation][data-yc-run="running"]::before { content: '⠋'; display: inline-block; flex: none; width: 1em; margin-right: 6px; text-align: center; line-height: 1; animation: yc-spin 800ms steps(1, end) infinite; }
+[data-yc-automation][data-yc-run="waiting"]::after { content: ''; display: inline-block; flex: none; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: var(--yc-warning); }
+[data-yc-automation][data-yc-run="limit"] { opacity: 0.5; cursor: not-allowed; }
 @keyframes yc-spin { 0% { content: '⠋'; } 10% { content: '⠙'; } 20% { content: '⠹'; } 30% { content: '⠸'; } 40% { content: '⠼'; } 50% { content: '⠴'; } 60% { content: '⠦'; } 70% { content: '⠧'; } 80% { content: '⠇'; } 90% { content: '⠏'; } 100% { content: '⠋'; } }
 @keyframes yc-spin-hue { 0% { color: var(--fg-dim); } 20% { color: var(--fg-2); } 40% { color: var(--accent); } 60% { color: var(--fg-muted); } 80% { color: var(--fg-muted); } 100% { color: var(--fg-dim); } }
 
@@ -421,6 +436,9 @@ table.yc-table td { padding: 8px; border-bottom: 1px solid var(--edge-dim); }
   .yc-section > summary + * { margin-top: 4px; }
   .yc-section > :last-child:not(summary) { margin-bottom: 12px; }
 }
+/* The app's round chat button sits over the bottom right corner of a page: room after the last row, so a phone can
+   scroll it clear. ::after and not padding: the body is one screen tall and long content runs past it. */
+@media (max-width: 639.98px) { body::after { content: ''; display: block; flex: none; height: 72px; } }
 
 /* The scroll fade — the app's ONE fade (styles/scroll-mask.css), mirrored rule for rule: the
    content fades to see-through at an edge only while more is hidden that way, followed by the

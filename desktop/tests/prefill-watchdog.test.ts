@@ -148,8 +148,9 @@ describe('prefill vs mid-stream silence', () => {
     expect(prefill.message).not.toContain('stopped responding');
     expect(prefill.message).toContain("didn't begin responding");
     expect(prefill.message).toContain('25,000-token');
-    // Actionable: says what to do, per docs/error-message-standards.md.
-    expect(prefill.message).toMatch(/Grep|shorter prompt/);
+    // Actionable, and no tool names: a person reads this under Details.
+    expect(prefill.message).toMatch(/shorter one/);
+    expect(prefill.message).not.toMatch(/Grep|Local models/);
   });
 
   it('still says "stopped responding" for a genuine MID-STREAM stall', () => {

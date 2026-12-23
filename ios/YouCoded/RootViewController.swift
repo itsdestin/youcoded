@@ -515,6 +515,26 @@ extension RootViewController: HostJsBridge.UI {
         topPresenter().present(sheet, animated: true)
     }
 
+    func saveTextFile(name: String, text: String, done: @escaping (Bool, String?) -> Void) {
+        // The name comes from the page: keep its last part only, so it stays in the temporary folder.
+        let file = AppPaths.tmp.appendingPathComponent((name as NSString).lastPathComponent)
+        do {
+            try FileManager.default.createDirectory(at: AppPaths.tmp, withIntermediateDirectories: true)
+            try text.write(to: file, atomically: true, encoding: .utf8)
+        } catch {
+            done(false, error.localizedDescription)
+            return
+        }
+        let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        share.completionWithItemsHandler = { _, completed, _, error in
+            if let error { done(false, error.localizedDescription) } else { done(completed, nil) }
+        }
+        // A share sheet on an iPad needs something to point at.
+        share.popoverPresentationController?.sourceView = view
+        share.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 80, width: 1, height: 1)
+        topPresenter().present(share, animated: true)
+    }
+
     private func finishPick(_ urls: [URL]) {
         let completion = pickCompletion
         pickCompletion = nil

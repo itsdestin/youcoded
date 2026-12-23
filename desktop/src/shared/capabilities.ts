@@ -15,7 +15,7 @@ export interface Capabilities {
   /** Open a web address in the computer's own browser (shell.openExternal), for sign-in flows that tell the person to
    *  "go to this address". A screen without it shows the address to copy instead. */
   openExternal: boolean;
-  /** Git status and review for a file (the git channels answer only on the computer's own windows). */
+  /** Git status and review for a file. */
   git: boolean;
   /** Theme pictures that live on this device load (theme-asset:// URLs: wallpapers, mascot pictures). */
   themePictures: boolean;
@@ -28,9 +28,15 @@ export interface Capabilities {
   chatgptAccount: boolean;
   /** The floating buddy window exists. */
   buddy: boolean;
+  /** Alerts from the operating system when a chat finishes or needs the person (Settings → Notifications). The
+   *  computer's own window only: the Android app has its own notifications and a browser gets none. */
+  systemAlerts: boolean;
   /** This screen may change a project's files and records: copy a file into the folder, record a file the assistant
    *  made outside it. A screen watching a computer only reads. */
   projectWrites: boolean;
+  /** Choose files and folders on the host's own disk: the system dialog in its window, the app's picker on a paired screen.
+   *  False on a phone's own backend, which uses the phone's picker. */
+  pickHostFiles: boolean;
   /** Search inside the CONTENTS of a project's files (the Files tab search box). */
   contentSearch: boolean;
   /** A running conversation on another device can be taken over from here ("live handoff"). */
@@ -43,6 +49,9 @@ export interface Capabilities {
   /** This screen belongs to the backend it talks to, so it may open made media's files and change the Read-aloud voice; a
    *  paired phone or browser may not. Separate from openInOs: Android can open a file but cannot show its folder. */
   mediaOwner: boolean;
+  /** This screen's files are on a phone with no other way out, so it offers Share (Android's share sheet). The Android app
+   *  on its own backend only. */
+  shareFiles: boolean;
   /** This device can start other programs (Claude Code, terminal, git, shell, local models). False ONLY on the iPhone's own
    *  backend: iOS forbids it. Default TRUE, unlike the others: a silent host is older than the iPhone app, so it can.
    *  (Backend twin: headless/host-bridge.ts canRunPrograms.) */
@@ -56,6 +65,14 @@ export interface Capabilities {
   /** Pages are offered here (buttons, tabs, menu rows, /page-builder). False ONLY on the iPhone backend: App Store rule 2.5.2
    *  forbids apps generated inside an app. Office is not governed by this key. Default TRUE. */
   pages: boolean;
+  /** A page may use the COMPUTER's files (`youcoded.files`, pages-finish step 2): a computer window, and a phone's browser
+   *  watching it through YouCoded's own file chooser. FALSE on the Android app's own backend: its files are the phone's,
+   *  which need Android's document permissions (card #203), so its pages say "Not available on the Android app yet". */
+  pageFiles: boolean;
+  /** Untrusted documents (pages, HTML previews) are served from their own walled-off address (`wall:open`, task 18). TRUE only in the
+   *  computer's own window. FALSE for a phone's browser and the Android app until their transports exist (task 20): there a
+   *  document keeps its in-page frame exactly as before. */
+  wall: boolean;
 }
 
 /** What the computer's own window can do. The preload overrides `nativeSessions` from the YOUCODED_NATIVE kill switch. */
@@ -69,16 +86,21 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   nativeSessions: true,
   chatgptAccount: true,
   buddy: true,
+  systemAlerts: true,
   projectWrites: true,
+  pickHostFiles: true,
   contentSearch: true,
   liveHandoff: true,
   sessionRecord: true,
   assistantBrowser: true,
   mediaOwner: true,
+  shareFiles: false,
   programs: true,
   claudeCode: true,
   cloudSync: true,
   pages: true,
+  pageFiles: true,
+  wall: true,
 };
 
 /** What a screen watching a computer can do. Also the CONSERVATIVE DEFAULT for a host that sends no capabilities: read and
@@ -95,18 +117,24 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   // Older hosts do not advertise account support. A current host overrides this in auth:ok.
   chatgptAccount: false,
   buddy: false,
+  systemAlerts: false,
   projectWrites: false,
+  pickHostFiles: false,
   contentSearch: false,
   liveHandoff: true,
   // FALSE on purpose: a host that sends none has no record, so the screen keeps inferring the lines itself.
   sessionRecord: false,
   assistantBrowser: false,
   mediaOwner: false,
+  shareFiles: false,
   // TRUE on purpose (see the key): an older host is never an iPhone.
   programs: true,
   claudeCode: true,
   cloudSync: true,
   pages: true,
+  // FALSE by default: an older computer has no pages:files. A current one says true in its handshake.
+  pageFiles: false,
+  wall: false,
 };
 
 /** The Android app's own page on the phone's backend. It owns that backend (remote-local.ts), so it gets a window's abilities
@@ -121,16 +149,21 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   nativeSessions: true,
   chatgptAccount: true,
   buddy: false,
+  systemAlerts: false,
   projectWrites: true,
+  pickHostFiles: false,
   contentSearch: true,
   liveHandoff: true,
   sessionRecord: true,
   assistantBrowser: false,
   mediaOwner: true,
+  shareFiles: true,
   programs: true,
   claudeCode: true,
   cloudSync: true,
   pages: true,
+  pageFiles: false,
+  wall: false,
 };
 
 /** The iPhone app's own page: as Android, minus everything that is a separate program (`programs`). */
@@ -144,7 +177,9 @@ export const IOS_LOCAL_CAPABILITIES: Capabilities = {
   nativeSessions: true,
   chatgptAccount: true,
   buddy: false,
+  systemAlerts: false,
   projectWrites: true,
+  pickHostFiles: false,
   contentSearch: false,
   liveHandoff: true,
   sessionRecord: true,
@@ -157,6 +192,9 @@ export const IOS_LOCAL_CAPABILITIES: Capabilities = {
   pages: false,
   // Media making and Read-aloud voices are not offered on the iPhone backend.
   mediaOwner: false,
+  shareFiles: false,
+  pageFiles: false,
+  wall: false,
 };
 
 const KEYS = Object.keys(REMOTE_SCREEN_CAPABILITIES) as Array<keyof Capabilities>;

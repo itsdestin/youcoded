@@ -1,5 +1,7 @@
+import { useCompactSurface } from '../../state/compact-surface-context';
 import { isAgyAsk } from './AgyAskDetails';
-import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
+import { didNotRun } from '../../utils/tool-outcome';
+import React, { useContext, useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { announceFailed } from '../../utils/announce';
 import { AdminRefusedNote } from '../permissions/AdminRefusedNote';
 import { ToolCallState, type ShellRunView } from '../../../shared/types';
@@ -9,6 +11,10 @@ import MarkdownContent from '../MarkdownContent';
 import { useSessionToolCalls } from '../../state/chat-context';
 import { buildTasksByIdShared, TASK_LIFECYCLE, TaskState, TaskStatus } from '../../state/task-state';
 import { SubagentTimeline } from './SubagentTimeline';
+import { AgentStepDetails, LinkedRunError } from './LinkedAgentViews';
+import { linkedAgentName, stripAgentFrame } from '../../../shared/linked-agents';
+import { notRunKind } from '../../../shared/tool-result-words';
+import { specialistFailureText } from '../../utils/specialist-failure';
 import { ChevronIcon } from '../Icons';
 import { useExpandAllToggle, getInitialExpanded, isExpandModeActive } from '../../hooks/useExpandAllToggle';
 import { useArtifactSelectorOptional, useArtifactDispatchOptional } from '../../state/ArtifactContext';
@@ -25,6 +31,8 @@ import ChatsearchShowCard from './ChatsearchShowCard';
 // Tool inputs are unknown-typed JSON from the model. Never `input.x as string`: a truthy object passes `|| ''` and
 // crashes basename() or React rendering. asString treats non-strings as absent.
 import { asString } from '../../utils/tool-input';
+import { appToolOf } from '../../utils/app-tool-words';
+import { documentOutline } from '../../utils/document-outline';
 import { WorkflowStepsList, WorkflowStop } from './WorkflowSteps';
 import { useWorkflowProgress, workflowRunView } from '../../hooks/useWorkflowRuns';
 // G-1: the running-in-the-background strip and its Stop button.
@@ -32,11 +40,14 @@ import { StatusStrip, Button, Tooltip } from '../ui';
 import SpecialistModelUnavailable, { parseSpecialistModelUnavailable } from '../SpecialistModelUnavailable';
 import { useSpecialistRunByChild, useSpecialistDefinition } from '../../hooks/useSpecialists';
 import { hasNestedAsk } from '../../utils/specialist-cards';
+import { HelperAsksBelowContext } from '../../state/helper-asks-below-context';
 import { SpecialistActions } from '../specialists/SpecialistActions';
 import { RunStatusLine } from '../specialists/RunStatusLine';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
 import { shellEndKind, shellFacts, specialistFacts } from '../../state/native-run-facts';
 import { whenEditsSaved } from '../artifact-views/dirty-editor-guard';
+import { copyText } from '../context-menu/clipboard';
+import { writeOutcome } from '../../utils/tool-group-summary';
 
 // Parsed views for expanded tool cards: one dispatcher and inline view functions.
 // Falls back to a polished raw view for anything we haven't specialized.
@@ -63,9 +74,10 @@ function unescapeForDisplay(s: string): string {
 
 // Strip CR-prefixed progress lines ("\rUpdating files: 42%…\rUpdating files: 91%…")
 // and keep just the final state of each line group. Common in git / npm output.
-function stripCarriageReturns(s: string): string {
+export function stripCarriageReturns(s: string): string {
   return s.split('\n').map(line => {
-    const parts = line.split('\r');
+    // A return at the END is a Windows (or HTTP header) line ending, not a redraw: keeping "what follows it" left the line blank.
+    const parts = line.replace(/\r+$/, '').split('\r');
     return parts[parts.length - 1];
   }).join('\n');
 }
@@ -146,6 +158,7 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
   // not redraw this card.
   const sessionArts = useArtifactSelectorOptional((s) => s.sessionArtifacts?.[sessionId ?? '']);
   const artifactDispatch = useArtifactDispatchOptional();
+  const onOpenFile = useCompactSurface()?.onOpenFile;
   // WHY: the session folder lets the matcher reject same-named files elsewhere.
   const cwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
   const artifact = useMemo(
@@ -174,6 +187,7 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
 
   const open = () => {
     if (!sessionId) return; // per-session drawer needs a session to scope to
+    onOpenFile?.();
     artifactDispatch?.({ type: 'DRAWER_OPENED', sessionId });
     // An Office edit open in the panel saves first, so switching never drops its newest typing.
     whenEditsSaved(() => artifactDispatch?.({ type: 'ACTIVE_ARTIFACT_SET', sessionId, artifactId: artifact.id }));
@@ -238,11 +252,9 @@ function Chip({ children, tone = 'neutral' }: { children: React.ReactNode; tone?
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   const handle = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch { /* clipboard may be blocked — silently ignore */ }
+    if (!(await copyText(text))) { announceFailed('copy'); return; }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   };
   return (
     <Tooltip text="Copy">
@@ -257,6 +269,23 @@ function CopyButton({ text }: { text: string }) {
 }
 
 function ErrorBlock({ error }: { error: string }) {
+  // A Stop or a No is not an error: one quiet line, plus anything the person typed with their No.
+  const notRun = notRunKind(error);
+  if (notRun) {
+    // What the person typed with a No; after a Stop, what a command had printed or whether anything was charged.
+    const said = /the user said:\n([\s\S]+)$/.exec(error)?.[1]?.trim()
+      ?? (/^Canceled: the user [^.\n]*\./.test(error)
+        ? error.replace(/^Canceled: the user [^.\n]*\./, '').replace(/\[cwd: [^\n]*\]\s*$/, '').trim()
+        : '');
+    return (
+      <div className="text-xs text-fg-muted">
+        {notRun === 'stopped' ? 'You stopped this.' : 'You said no, so this did not run.'}
+        {said && (notRun === 'stopped'
+          ? <CollapsibleBlock maxLines={20} className="mt-1 bg-canvas">{said}</CollapsibleBlock>
+          : <div className="mt-1 whitespace-pre-wrap text-fg-dim">{said}</div>)}
+      </div>
+    );
+  }
   return (
     <div>
       {/* Words in the text colour; the red is the box's tint and outline (small-fixes-3#SF3-10). */}
@@ -275,7 +304,7 @@ function ErrorBlock({ error }: { error: string }) {
 
 // The unified diff renderer is components/diff/UnifiedDiff, shared with the artifact-pane conflict view.
 
-/** Over a change the app did not compare because of its size (agy/changed-lines.ts): below it is the call's own text, and no number. */
+/** Over a change the app did not compare because of its size (LARGE_CHANGE in harness/tools/edit.ts): below it is the call's own text, and no number. */
 function LargeChangeNote({ tool }: { tool: ToolCallState }) {
   return tool.structuredPatch?.some((h) => h.tooLarge) ? <div className="text-xs text-fg-muted">Large change — added and removed lines are not counted.</div> : null;
 }
@@ -315,21 +344,6 @@ function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
   );
 }
 
-/** Whether a finished Write made a new file or replaced one, read from the tool's own result
- *  — or null when the result does not say (still running, failed, or wording we don't know).
- *
- *  WHY (small-fixes-1): the card said "New file" on EVERY Write, including one that replaced an
- *  existing file. The tool's input never says which; only its result does. Claude Code answers
- *  "File created successfully at: …" or "The file … has been updated successfully."; the
- *  native Write tool (harness/tools/write.ts) answers "Created …" or "Overwrote …". Unknown is
- *  shown as no chip, never guessed as new (error-message-standards: unknown is not "none"). */
-export function writeOutcome(response: string | undefined): 'created' | 'replaced' | null {
-  const r = (response ?? '').trimStart();
-  if (/^File created successfully\b/.test(r) || /^Created\s/.test(r)) return 'created';
-  if (/^The file .* has been (?:updated|overwritten)\b/s.test(r) || /^Overwrote\s/.test(r)) return 'replaced';
-  return null;
-}
-
 function WriteView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
   // Fix: an object file_path crashed basename(); an object content crashed .split().
   const fp = asString(tool.input.file_path);
@@ -358,6 +372,36 @@ function WriteView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
       ) : (
         <div className="text-xs text-fg-muted italic">Empty file.</div>
       )}
+      {tool.error && <ErrorBlock error={tool.error} />}
+    </div>
+  );
+}
+
+// What a MakeDocument call will put in the file, so an approval is never a wall of raw arguments.
+function DocumentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
+  const outline = documentOutline(tool.input);
+  return (
+    <div className="space-y-2">
+      <ToolFilePreview fp={asString(tool.input.file_path)} sessionId={sessionId} />
+      {outline && <CollapsibleBlock maxLines={20}>{outline}</CollapsibleBlock>}
+      {tool.error && <ErrorBlock error={tool.error} />}
+    </div>
+  );
+}
+
+/** The comment tools: the file (opening it shows its comments), the words commented on and what was said.
+ *  Never the tool's answer: it is written for the model (ids, or JSON under Claude Code). */
+function CommentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
+  const place = (tool.input.newSelector ?? tool.input.selector) as { selector?: { exact?: unknown; cell?: unknown; sheet?: unknown } } | undefined;
+  const quote = asString(place?.selector?.exact);
+  const cell = [asString(place?.selector?.sheet), asString(place?.selector?.cell)].filter(Boolean).join(' ');
+  const said = asString(tool.input.text);
+  return (
+    <div className="space-y-2">
+      <ToolFilePreview fp={asString(tool.input.path)} sessionId={sessionId} />
+      {quote && <div className="text-xs text-fg-muted break-words">On “{quote}”</div>}
+      {cell && <div className="text-xs text-fg-muted">On cell {cell}</div>}
+      {said && <CollapsibleBlock maxLines={20}>{said}</CollapsibleBlock>}
       {tool.error && <ErrorBlock error={tool.error} />}
     </div>
   );
@@ -406,8 +450,8 @@ function ShellView({ tool, commandField, sessionId }: {
   // Memoised: a split/map/join over the whole output on every render of the card.
   const response = useMemo(() => (tool.response ? stripCarriageReturns(tool.response) : ''), [tool.response]);
   const kind = run ? shellEndKind(run) : undefined;
-  // A signal kill or an unknown exit is not a failure (native-run-facts.ts).
-  const failed = tool.status === 'failed' || kind === 'failed';
+  // A signal kill or an unknown exit is not a failure (native-run-facts.ts), nor is the person's Stop or No.
+  const failed = (tool.status === 'failed' && !notRunKind(tool.error)) || kind === 'failed';
   // A rebuilt record (app quit) has no start time — show no timer rather than "0s".
   const elapsed = useElapsed(run?.startedAt || undefined, run?.endedAt);
   const [stopping, setStopping] = useState(false);
@@ -447,7 +491,7 @@ function ShellView({ tool, commandField, sessionId }: {
     chips.push(<Chip key="exit" tone={run.exitCode === 0 ? 'add' : 'remove'}>Exit {run.exitCode ?? '?'}{elapsed ? ` · ${elapsed}` : ''}</Chip>);
   } else if (run?.status === 'stopped') {
     chips.push(<Chip key="stopped" tone="warn">{STOP_REASON[run.stopReason ?? 'user']}{elapsed ? ` · after ${elapsed}` : ''}</Chip>);
-  } else if (failed) chips.push(<Chip key="failed" tone="remove">Failed</Chip>);
+  } else if (failed && !didNotRun(tool)) chips.push(<Chip key="failed" tone="remove">Failed</Chip>);
   // The output shown is the run's own tail once a run record exists (it keeps
   // growing while the command runs); the tool result only for foreground calls.
   const output = run ? run.tail : response;
@@ -777,6 +821,8 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   // the second name a native `explorer` specialist rendered a chip that said
   // "general-purpose", which is a wrong label, not just a missing one.
   const subagent = asString(tool.input.subagent_type) || asString(tool.input.agent) || (tool.input.subagent_type === '' ? '' : 'general-purpose'); // '' = said to have no kind (Antigravity)
+  // An outside agent: the chip is its product name, and a failure carries its own words.
+  const linked = tool.toolName === 'AskAgent';
 
   // Specialists 1c — a native Task card knows more than a CC Agent card: its
   // run record (title, real status, background flag, model), the roster entry
@@ -802,12 +848,12 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 flex-wrap">
-        {subagent && <Chip tone={tone}>{subagent}</Chip>}
+        {subagent && <Chip tone={tone}>{linked ? linkedAgentName(subagent) : subagent}</Chip>}
         {title && <span className="text-xs font-medium text-fg-2">{title}</span>}
         {!title && taskId && target?.title && <span className="text-xs font-medium text-fg-2">{target.title}</span>}
         {charter && !taskId && (
           <Chip tone={charter === 'read-write' ? 'warn' : 'info'}>
-            {charter === 'read-write' ? 'can edit & run commands' : 'read-only'}
+            {charter === 'read-write' ? (definition.allowedTools.includes('Bash') ? 'can edit & run commands' : 'can edit files') : 'read-only'}
           </Chip>
         )}
         {run?.model && (
@@ -835,7 +881,7 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
           prompt={asString(tool.input.prompt)}
           workDir={asString(tool.input.work_dir)}
         />
-      ) : tool.error ? <ErrorBlock error={tool.error} /> : null}
+      ) : tool.error ? (linked ? <LinkedRunError agent={linkedAgentName(subagent)} error={tool.error} /> : <ErrorBlock error={specialistFailureText(tool.error)} />) : null}
     </div>
   );
 }
@@ -862,11 +908,13 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   const run = isNative ? tool.specialistRun : undefined;
   const taskId = isNative ? asString(tool.input.task_id) : '';
   const title = run?.title;
-  const firstName = title ? title.split(' ')[0] : (targetTitle ? targetTitle.split(' ')[0] : undefined);
+  const linked = tool.toolName === 'AskAgent';
+  const firstName = linked ? linkedAgentName(asString(tool.input.agent))
+    : title ? title.split(' ')[0] : (targetTitle ? targetTitle.split(' ')[0] : undefined);
   // "Settled" auto-collapses Activity. For a background helper (native or Claude Code) the tool result is only
   // the launch receipt, so the run record decides, not `response`.
   const ccBg = isNative ? undefined : tool.ccBackground;
-  const settled = run ? run.status !== 'running' : ccBg ? ccBg.status !== 'running' : !!tool.response;
+  const settled = run ? run.status !== 'running' : ccBg ? ccBg.status !== 'running' : !!tool.response || (linked && !!tool.error);
 
   // Auto-expand the activity section while running; auto-collapse once
   // settled. User toggles stick for the rest of the session.
@@ -886,6 +934,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   // the host shows the ask itself (suppressAsk): then Activity is just history.
   const nestedAsk = hasNestedAsk(tool);
   useEffect(() => { if (nestedAsk && !suppressAsk) setShowTimeline(true); }, [nestedAsk, suppressAsk]);
+  const askedBelow = useContext(HelperAsksBelowContext);
   // Ctrl+O: mark userToggled so the auto-collapse effect doesn't fight the
   // shortcut back closed as soon as the subagent completes.
   useExpandAllToggle(
@@ -907,7 +956,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
     ? { title: stale ? 'Earlier report' : tool.specialistReport.status === 'failed' ? 'Report — failed' : 'Report', text: displayReport(tool.specialistReport.text) }
     : ccBg
       ? (ccReport ? { title: ccBg.status === 'failed' ? 'Report — failed' : 'Report', text: ccReport } : null)
-      : tool.response && !taskId && (run ? run.background === false : isNative)
+      : tool.response && !taskId && (run ? run.background === false : isNative || linked)
       ? { title: 'Report', text: displayReport(tool.response) }
       : tool.response
         ? { title: 'Response', text: tool.response }
@@ -944,7 +993,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
             ? acc('activity')
             : { open: showTimeline, onToggle: () => { setShowTimeline(s => !s); setUserToggled(true); } })}
         >
-          <SubagentTimeline segments={segments} sessionId={sessionId} specialistName={firstName} suppressAsk={suppressAsk} />
+          <SubagentTimeline segments={segments} sessionId={sessionId} specialistName={firstName} suppressAsk={suppressAsk || askedBelow} />
         </AgentSection>
       )}
       {children}
@@ -967,7 +1016,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
 // the section starts at the report body itself. Display-only: the model's
 // copy is untouched.
 function displayReport(text: string): string {
-  let t = text;
+  let t = specialistFailureText(stripAgentFrame(text));
   if (/^\[Background specialist/.test(t)) {
     const idx = t.indexOf('\n\n');
     t = idx === -1 ? t : t.slice(idx + 2);
@@ -1229,7 +1278,7 @@ function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
     return (
       <div className="space-y-2">
         <div className="text-sm text-fg-2">
-          Claude wants to run a workflow{helperCount > 0 ? `: ${helperCount} ${helperCount === 1 ? 'helper' : 'helpers'} in ${run.steps.length} ${run.steps.length === 1 ? 'step' : 'steps'}` : ''}.
+          Claude wants to run a workflow{helperCount > 0 ? `: ${helperCount} ${helperCount === 1 ? 'specialist' : 'specialists'} in ${run.steps.length} ${run.steps.length === 1 ? 'step' : 'steps'}` : ''}.
         </div>
         {run.description && <div className="text-sm text-fg-dim">{run.description}</div>}
         {run.steps.length > 0 && <WorkflowStepsList steps={run.steps} parallelNote />}
@@ -1258,7 +1307,7 @@ function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
         // Claude Code's own words for how it ended, when it gave any; a stop it reported no words for says so plainly.
         // WHY stopped first: Claude Code's own summary for a stop reads 'Task "X" was stopped by the user';
         // the approved card says what happened to the helpers' work instead.
-        : run.state === 'stopped' ? <div className="text-xs text-fg-muted">Stopped. Helpers that had finished kept their results.</div>
+        : run.state === 'stopped' ? <div className="text-xs text-fg-muted">Stopped. Specialists that had finished kept their results.</div>
         : bg?.summary ? <div className="text-xs text-fg-muted">{bg.summary}</div>
         : null)}
       {/* After the end, the steps stay one click away (only when this screen saw them run). */}
@@ -1331,17 +1380,21 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
     if (tool.preparing) {
       return (
         <div className="px-3 py-2 text-xs text-fg-muted">
-          {`Still preparing tool call… ${(tool.preparingChars ?? 0).toLocaleString()} characters so far`}
+          {`Still getting this step ready… ${(tool.preparingChars ?? 0).toLocaleString()} characters so far`}
         </div>
       );
     }
     // WHY the plain list: a server can name its tool like one the app draws specially, and that view would leave arguments out.
     if (isAgyAsk(tool) && tool.toolName.startsWith('mcp__')) return <RawFallbackView tool={tool} />;
+    // Every spelling of the comment tools (native bare, Claude Code and Antigravity `mcp__…`).
+    if (appToolOf(tool.toolName)?.kind === 'comments') return <CommentView tool={tool} sessionId={sessionId} />;
     switch (tool.toolName) {
       case 'Edit':
         return <EditView tool={tool} sessionId={sessionId} />;
       case 'Write':
         return <WriteView tool={tool} sessionId={sessionId} />;
+      case 'MakeDocument':
+        return <DocumentView tool={tool} sessionId={sessionId} />;
       case 'Bash': {
         // chatsearch calls render as session cards; anything else — and any
         // chatsearch call whose output can't be parsed, was piped, or was
@@ -1381,6 +1434,9 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
       // reducer state (applySubagentEvent fills subagentSegments regardless) and
       // the timeline would still show a raw JSON card. Pinned by
       // tests/task-subagent-card.test.tsx.
+      case 'AgentStep':
+        return <AgentStepDetails tool={tool} />;
+      case 'AskAgent':
       case 'Agent':
       case 'Task':
         return <AgentView tool={tool} sessionId={sessionId} />;

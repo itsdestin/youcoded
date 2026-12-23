@@ -45,12 +45,13 @@ describe('F4 — a native chat\'s queue actions that are not confirmed use the s
     (window as any).claude = { native: { queueRemove: vi.fn(async () => false) } };
     const { toast, actions } = make();
     await actions.cancel('s2', 'q1');
+    // The computer answered: say it was too late, still in the owning chat's strip.
     expect(toast).not.toHaveBeenCalled();
-    expect(getChatNotice('s2')?.text).toBe(QUEUE_ACTION_UNSURE);
+    expect(getChatNotice('s2')?.text).toBe('Already sending — too late to cancel.');
   });
   it('Send now that is not confirmed', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    (window as any).claude = { native: { queueSendNow: vi.fn(async () => false) } };
+    (window as any).claude = { native: { queueSendNow: vi.fn(async () => { throw new Error('timed out'); }) } };
     const { toast, actions } = make();
     await actions.sendNow('s2', 'q1');
     expect(toast).not.toHaveBeenCalled();

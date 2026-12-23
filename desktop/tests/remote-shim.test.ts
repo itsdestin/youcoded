@@ -66,7 +66,7 @@ describe('remote-shim — message kinds', () => {
 
   /** Every channel the shim sends without expecting a reply — the ones that could be queued. */
   function firedChannels(): string[] {
-    return [...shim.matchAll(/\bfire\('([^']+)'/g)].map(m => m[1]).sort();
+    return [...shim.matchAll(/\bfire(?:OrSay)?\('([^']+)'/g)].map(m => m[1]).sort();
   }
 
   describe('nothing sends itself', () => {
@@ -183,6 +183,15 @@ describe('remote-shim — send queue', () => {
         ws.receive({ type: 'native:compact:response', id: asked.id, payload: { ok: true } });
         await expect(answer).resolves.toEqual({ ok: true });
       } finally { vi.useRealTimers(); }
+    });
+
+    // Retry, Stop, Keep going and Esc ignore fire()'s answer, so the bridge itself has to say it.
+    it('says so when Stop, Retry or Keep going is pressed while disconnected', () => {
+      const notices: string[] = [];
+      (globalThis as any).dispatchEvent = (e: CustomEvent<{ message: string }>) => { notices.push(e.detail.message); return true; };
+      shim.installShim();
+      for (const press of ['interrupt', 'retry', 'continueTurn']) (window as any).claude.native[press]('s');
+      expect(notices).toEqual(Array(3).fill('Not connected — try again when you reconnect.'));
     });
 
     it('refuses every offline queue action instead of buffering a stale epoch/send/edit token on reconnect', async () => {
@@ -1011,6 +1020,10 @@ describe('remote-shim — conversation status', () => {
       ws.receive({ type: 'session:destroyed', payload: { sessionId: 's1', exitCode: 0, focus: { sessionId: 's2' } } });
       ws.receive({ type: 'session:destroyed', payload: { sessionId: 's3', exitCode: 1 } });
       expect(got).toEqual([['s1', 0, 's2'], ['s3', 1, null]]);
+      // A crashed chat's ids ride along, so a phone's Resume reopens that conversation.
+      const resume = { claudeSessionId: 'c1', projectSlug: '-p', projectPath: '/p' };
+      ws.receive({ type: 'session:destroyed', payload: { sessionId: 's4', exitCode: 1, resume } });
+      expect(got[2]).toEqual(['s4', 1, null, resume]);
     });
   });
 

@@ -1,6 +1,7 @@
 // A file chip shows only the file NAME, but copying it gives the FULL PATH, so what is pasted
-// can find the file. FilepathToken stamps the path; Ctrl/Cmd+C, right-click Copy and
-// whole-message Copy all go through this module.
+// can find the file. A typeset formula likewise copies as the text it was written as. FilepathToken
+// and MathFormula stamp the text; Ctrl/Cmd+C, right-click Copy and whole-message Copy all go through
+// this module.
 
 const CHIP_PATH_ATTR = 'data-copy-path';
 const CHIP_SELECTOR = `[${CHIP_PATH_ATTR}]`;
@@ -18,13 +19,16 @@ export function chipPathOf(node: Node | null): { chip: HTMLElement; path: string
   return chip && path ? { chip, path } : null;
 }
 
+/** Typeset formulas only: what a quote swaps for its source (file chips stay as shown). */
+export const FORMULA_SELECTOR = '[data-math]';
+
 /** Chips the range touches, in document order. */
-function chipsIn(range: Range): HTMLElement[] {
+function chipsIn(range: Range, selector: string): HTMLElement[] {
   const inside = chipOf(range.commonAncestorContainer);
-  if (inside) return [inside];
+  if (inside?.matches(selector)) return [inside];
   const root = range.commonAncestorContainer;
   if (!(root instanceof Element || root instanceof DocumentFragment || root instanceof Document)) return [];
-  return Array.from(root.querySelectorAll<HTMLElement>(CHIP_SELECTOR)).filter((c) => range.intersectsNode(c));
+  return Array.from(root.querySelectorAll<HTMLElement>(selector)).filter((c) => range.intersectsNode(c));
 }
 
 /**
@@ -32,14 +36,14 @@ function chipsIn(range: Range): HTMLElement[] {
  * if it touches none. It re-selects the stretches between chips because only
  * Selection.toString() keeps rendered line breaks; the selection is restored in the same task.
  */
-export function selectionTextWithChipPaths(sel: Selection | null): string | null {
+export function selectionTextWithChipPaths(sel: Selection | null, selector = CHIP_SELECTOR): string | null {
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
   // try: this runs inside every copy and menu build; fall back to the ordinary copy.
   let range: Range;
   let chips: HTMLElement[];
   try {
     range = sel.getRangeAt(0);
-    chips = chipsIn(range);
+    chips = chipsIn(range, selector);
   } catch {
     return null;
   }
@@ -67,6 +71,8 @@ export function selectionTextWithChipPaths(sel: Selection | null): string | null
         out += textOf(seg);
       }
       out += chip.getAttribute(CHIP_PATH_ATTR) ?? '';
+      // A display formula is its own block, but the browser gives no line break AFTER a skipped one.
+      if (chip.dataset.math === 'display' && !chip.contains(original.endContainer)) out += '\n\n';
       segStart = document.createRange();
       segStart.setStartAfter(chip);
     }
@@ -87,7 +93,11 @@ export function selectionTextWithChipPaths(sel: Selection | null): string | null
 
 /** The selection as HTML with chips swapped for paths, so rich pastes keep formatting. */
 function selectionHtmlWithChipPaths(sel: Selection): string {
-  const frag = sel.getRangeAt(0).cloneContents();
+  const range = sel.getRangeAt(0);
+  // A selection wholly inside one chip clones only its inner pieces, never the chip itself.
+  const inside = chipPathOf(range.commonAncestorContainer);
+  const frag = inside ? document.createDocumentFragment() : range.cloneContents();
+  if (inside) frag.appendChild(document.createTextNode(inside.path));
   frag.querySelectorAll<HTMLElement>(CHIP_SELECTOR).forEach((c) => {
     c.replaceWith(document.createTextNode(c.getAttribute(CHIP_PATH_ATTR) ?? ''));
   });

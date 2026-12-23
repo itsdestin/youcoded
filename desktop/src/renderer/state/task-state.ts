@@ -227,4 +227,22 @@ export function buildTasksByIdShared(toolCalls: Map<string, ToolCallState>, befo
   return hit;
 }
 
+const isTaskCall = (tool: ToolCallState) => tool.toolName === 'TodoWrite' || TASK_TOOLS.has(tool.toolName);
+
+/** Do two versions of a chat's tool calls hold the same task calls, in the same order? Task lists are built from
+ *  those alone, so a reader can keep the older map and skip a redraw. */
+export function sameTaskCalls(a: Map<string, ToolCallState>, b: Map<string, ToolCallState>): boolean {
+  const nextTask = (calls: Iterator<ToolCallState>) => {
+    for (let r = calls.next(); !r.done; r = calls.next()) if (isTaskCall(r.value)) return r.value;
+    return undefined;
+  };
+  const left = a.values();
+  const right = b.values();
+  for (;;) {
+    const x = nextTask(left);
+    if (x !== nextTask(right)) return false;
+    if (!x) return true;
+  }
+}
+
 export const TASK_LIFECYCLE: TaskStatus[] = ['pending', 'in_progress', 'completed'];

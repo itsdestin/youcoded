@@ -13,6 +13,8 @@ const PANEL_ICON_PATHS: Record<string, string> = {
   external: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3',
   // "Download": the phone's stand-in for Open externally / Reveal.
   download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
+  // "Share": the phone app's way out for its own files.
+  share: 'M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8.6 13.5l6.8 4M15.4 6.5l-6.8 4',
   // Expand.
   expand: 'M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15M5 5l4.2 4.2M19 5l-4.2 4.2M5 19l4.2-4.2M19 19l-4.2-4.2',
   shrink: 'M9.5 5v4.5H5M14.5 5v4.5H19M9.5 19v-4.5H5M14.5 19v-4.5H19M9.1 9.1 4.9 4.9M14.9 9.1 19.1 4.9M9.1 14.9 4.9 19.1M14.9 14.9 19.1 19.1',
@@ -26,6 +28,8 @@ const PANEL_ICON_PATHS: Record<string, string> = {
   link: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71',
   // "New tab".
   plus: 'M12 5v14M5 12h14',
+  // "Add a picture of this page" (Browser panel).
+  camera: 'M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3ZM15 13a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
   // Play / pause (chat sound box).
   play: 'M7 4.5v15a.5.5 0 0 0 .76.43l12-7.5a.5.5 0 0 0 0-.86l-12-7.5A.5.5 0 0 0 7 4.5Z',
   pause: 'M8 5v14M16 5v14',
@@ -45,6 +49,7 @@ export function PanelIconButton({ name, title, onClick, active, glyph }: { name?
     <button
       type="button"
       onClick={onClick}
+      aria-label={title}
       className={`w-7 h-7 rounded-md inline-flex items-center justify-center shrink-0 border transition-colors ${
         active ? 'text-fg bg-well border-edge' : 'text-fg-dim border-transparent hover:text-fg hover:bg-well hover:border-edge'
       }`}

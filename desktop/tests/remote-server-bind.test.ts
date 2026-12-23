@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
+import net from 'net';
 
 /**
 * Other devices reach this computer only through Tailscale; the home-network address does not answer.
@@ -89,6 +90,20 @@ describe('the listener is private by construction', () => {
     expect((server as any).wss.options.perMessageDeflate).toMatchObject({ threshold: 1024, zlibDeflateOptions: { level: 1 } });
   });
 
+  it('a port something else holds is a failed start with the system’s reason, not a thrown error', async () => {
+    const { createServer } = await import('net');
+    const holder = createServer();
+    await new Promise<void>((r) => holder.listen(0, '127.0.0.1', r));
+    try {
+      const { mockSessionManager, mockHookRelay, config } = makeServer();
+      config.port = (holder.address() as { port: number }).port;
+      const { RemoteServer } = await import('../src/main/remote-server');
+      server = new RemoteServer(mockSessionManager, mockHookRelay, config);
+      await expect(server.start()).rejects.toThrow(/EADDRINUSE/);
+      expect(server.isRunning()).toBe(false);
+    } finally { holder.close(); }
+  });
+
   it('two starts at once bind one listener, and the terminal is relayed once', async () => {
     // The Tailscale retry, the wake handler and the settings switch can all start it; a second bind rolled the first one back.
     const { mockSessionManager, mockHookRelay, config } = makeServer();
@@ -168,5 +183,24 @@ describe('the listener is private by construction', () => {
     await expect(server.start()).rejects.toThrow(
       'Tailscale is not installed, so there is no private address to listen on.',
     );
+  });
+});
+
+describe('a listen that fails at launch', () => {
+  // A port briefly busy, or a Tailscale address not ready yet, must not leave remote access off until restart.
+  it('is tried again, and remote access comes up once the port is free', async () => {
+    const taken = net.createServer();
+    await new Promise<void>((resolve) => taken.listen(0, '127.0.0.1', resolve));
+    const { mockSessionManager, mockHookRelay, config } = makeServer();
+    config.port = (taken.address() as net.AddressInfo).port;
+    const { RemoteServer } = await import('../src/main/remote-server');
+    server = new RemoteServer(mockSessionManager, mockHookRelay, config);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await expect(server.start()).rejects.toThrow(/EADDRINUSE/);
+      await new Promise<void>((resolve) => taken.close(() => resolve()));
+      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.waitFor(() => expect((server as any).running).toBe(true));
+    } finally { vi.useRealTimers(); }
   });
 });

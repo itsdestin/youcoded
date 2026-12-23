@@ -24,6 +24,7 @@ import { archivedTooltip } from '../state/archive-boundary';
 import type { PromptAnswerResult } from '../state/prompt-input';
 import { sendAgain, discardUnsent } from '../state/submit-outgoing';
 import { isClaudeCode } from '../../shared/session-capabilities';
+import { sameToolEntries } from '../state/same-turn-tools';
 
 /** Callbacks into ChatView, read through a ref so a skipped row never holds a stale one. */
 export interface TimelineRowActions {
@@ -37,7 +38,7 @@ export interface TimelineRowActions {
 interface Props {
   entry: TimelineEntry;
   entryKey: string;
-  /** Assistant turns only, so a tool event does not re-render other rows. */
+  /** `turn` and the tool maps: assistant rows only. */
   turn?: AssistantTurn;
   toolGroups?: Map<string, ToolGroupState>;
   toolCalls?: Map<string, ToolCallState>;
@@ -50,6 +51,7 @@ interface Props {
   streaming?: boolean;
   /** The most recent reply (only its sign-in card is live). */
   latest?: boolean;
+  noteOnRow?: boolean;
   archived: boolean;
   archiveKind: 'compact' | 'clear' | null;
   /** Folded height: the wrapper keeps it and the body is omitted. */
@@ -108,6 +110,7 @@ function renderContent(p: Props): React.ReactNode {
           showTimestamps={showTimestamps}
           streaming={p.streaming}
           latest={p.latest}
+          noteOnRow={p.noteOnRow}
         />
       );
     case 'prompt': {
@@ -215,4 +218,16 @@ function toggleTime(e: React.MouseEvent<HTMLDivElement>) {
   else row.dataset.timeShown = '';
 }
 
-export default React.memo(ChatTimelineRow);
+/** Every prop by identity, except the chat-wide tool maps: only this turn's own entries count (none on other rows).
+ *  Without this each tool step redraws every reply in the chat's history. */
+function rowPropsAreEqual(prev: Props, next: Props): boolean {
+  for (const k of Object.keys(next) as (keyof Props)[]) {
+    if (k !== 'toolGroups' && k !== 'toolCalls' && prev[k] !== next[k]) return false;
+  }
+  if (prev.toolGroups === next.toolGroups && prev.toolCalls === next.toolCalls) return true;
+  if (!next.turn || !prev.toolGroups || !prev.toolCalls || !next.toolGroups || !next.toolCalls) return false;
+  const groupIds = next.turn.segments.flatMap((s) => (s.type === 'tool-group' ? [s.groupId] : []));
+  return sameToolEntries(groupIds, prev.toolGroups, prev.toolCalls, next.toolGroups, next.toolCalls);
+}
+
+export default React.memo(ChatTimelineRow, rowPropsAreEqual);

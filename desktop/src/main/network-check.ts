@@ -1,6 +1,8 @@
 // Is this computer online? One definition for every caller: offline only if BOTH of two unrelated hosts
 // fail. A real HTTPS request, not DNS: DNS can fail behind a proxy or VPN while the internet works. Any
 // reply counts as online. No electron import (the phone runs this in Node); main.ts injects `net.fetch`.
+import { NO_INTERNET_MESSAGE } from '../shared/no-internet';
+
 /** Past this a host counts as unreachable. */
 const NETWORK_PROBE_TIMEOUT_MS = 5000;
 
@@ -26,4 +28,14 @@ export async function checkInternet(probe: HostProbe = defaultProbe): Promise<bo
   // Both are asked at once: an offline machine learns "no" after one timeout, not two in a row.
   const results = await Promise.allSettled(NETWORK_PROBE_URLS.map((u) => probe(u)));
   return results.some((r) => r.status === 'fulfilled');
+}
+
+// Words a failed download is printed with. Only these are worth asking about the connection.
+const DOWNLOAD_FAILURE = /unable to access|could not resolve|couldn't connect|failed to connect|failed to (clone|download)|could not download|clone failed|fetch failed|network|enotfound|eai_again|econn|etimedout|err_|stalled/i;
+
+/** A download's own words ("fatal: unable to access…"), or the offline sentence when offline is why. */
+export async function offlineOr(error: string, online: () => Promise<boolean> = checkInternet): Promise<string> {
+  if (!DOWNLOAD_FAILURE.test(error) || await online()) return error;
+  console.warn('[offline] download failed with no internet:', error);
+  return NO_INTERNET_MESSAGE;
 }

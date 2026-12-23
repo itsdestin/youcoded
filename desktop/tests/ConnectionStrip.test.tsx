@@ -17,6 +17,15 @@ describe('the phone\'s connection band', () => {
     expect(container.textContent).toBe('');
   });
 
+  it('where there is no message box, it says nothing about a draft, and still names an unreachable computer', () => {
+    vi.useFakeTimers();
+    const { container } = render(<ConnectionStrip sessionId="" noDraft conversationStatus="reconnecting" />);
+    expect(screen.getByText('Reconnecting to your computer…')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/draft/i);
+    act(() => { vi.advanceTimersByTime(21_000); });
+    expect(screen.getByText(/Can't reach your computer/)).toBeTruthy();
+  });
+
   it('says what is happening in each state, and Refresh asks for a fresh copy', () => {
     const onRefresh = vi.fn();
     const { rerender } = render(<ConnectionStrip sessionId="s1" conversationStatus="reconnecting" onRefresh={onRefresh} />);

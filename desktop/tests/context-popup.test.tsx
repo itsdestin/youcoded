@@ -109,7 +109,7 @@ describe('ContextPopup — the chat\'s size', () => {
     fireEvent.click(screen.getByRole('tab', { name: '250k' }));
     expect(await screen.findByText('This chat holds 310k, more than 250k. Summarize it to fit?')).toBeInTheDocument();
     expect(setContextSize).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Summarize' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Summarize to fit' }));
     await waitFor(() => expect(setContextSize).toHaveBeenLastCalledWith('sess-1', 'standard', true));
     await waitFor(() => expect(screen.queryByText(/Summarize it to fit/)).toBeNull());
   });
@@ -128,7 +128,7 @@ describe('ContextPopup — the chat\'s size', () => {
     stubSetContextSize(async (_id, _mode, summarize) => (summarize ? { status: 'failed', reason: 'turn-in-flight' } : { status: 'needs-summary' }));
     renderPopup();
     fireEvent.click(screen.getByRole('tab', { name: '250k' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Summarize' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Summarize to fit' }));
     expect(await screen.findByText('Your assistant is replying. Try again when it finishes.')).toBeInTheDocument();
   });
 
@@ -208,45 +208,45 @@ describe('ContextPopup — actions', () => {
 
   it('renders the Compact split-button', () => {
     renderPopup();
-    expect(screen.getByRole('button', { name: /^Compact$/i })).toBeInTheDocument();
-    expect(screen.getByLabelText(/Customize compact instructions/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Summarize$/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Choose what the summary keeps/i)).toBeInTheDocument();
   });
 
   it('dispatches /compact and closes when the main Compact button is clicked', () => {
     const { onDispatch, onClose } = renderPopup();
-    fireEvent.click(screen.getByRole('button', { name: /^Compact$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Summarize$/i }));
     expect(onDispatch).toHaveBeenCalledWith('/compact');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('disables both Compact controls when sessionId is null', () => {
     renderPopup({ sessionId: null });
-    expect(screen.getByRole('button', { name: /^Compact$/i })).toBeDisabled();
-    expect(screen.getByLabelText(/Customize compact instructions/i)).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Summarize$/i })).toBeDisabled();
+    expect(screen.getByLabelText(/Choose what the summary keeps/i)).toBeDisabled();
   });
 
   it('opens the inline editor when the chevron is clicked', () => {
     renderPopup();
-    fireEvent.click(screen.getByLabelText(/Customize compact instructions/i));
+    fireEvent.click(screen.getByLabelText(/Choose what the summary keeps/i));
     expect(screen.getByPlaceholderText(/keep code decisions/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Compact with instructions/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Summarize with instructions/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Back$/i })).toBeInTheDocument();
     // The default compact button should no longer be visible in editor mode
-    expect(screen.queryByRole('button', { name: /^Compact$/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Summarize$/i })).toBeNull();
   });
 
   it('returns to the default actions view when Back is clicked in editor mode', () => {
     renderPopup();
-    fireEvent.click(screen.getByLabelText(/Customize compact instructions/i));
+    fireEvent.click(screen.getByLabelText(/Choose what the summary keeps/i));
     fireEvent.click(screen.getByRole('button', { name: /^Back$/i }));
-    expect(screen.getByRole('button', { name: /^Compact$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Summarize$/i })).toBeInTheDocument();
     expect(screen.queryByPlaceholderText(/keep code decisions/i)).toBeNull();
   });
 
   it('disables submit while the textarea is empty or whitespace-only', () => {
     renderPopup();
-    fireEvent.click(screen.getByLabelText(/Customize compact instructions/i));
-    const submit = screen.getByRole('button', { name: /Compact with instructions/i });
+    fireEvent.click(screen.getByLabelText(/Choose what the summary keeps/i));
+    const submit = screen.getByRole('button', { name: /Summarize with instructions/i });
     expect(submit).toBeDisabled();
     const textarea = screen.getByPlaceholderText(/keep code decisions/i);
     fireEvent.change(textarea, { target: { value: '   ' } });
@@ -257,10 +257,10 @@ describe('ContextPopup — actions', () => {
 
   it('dispatches /compact <trimmed instructions> and closes on submit', () => {
     const { onDispatch, onClose } = renderPopup();
-    fireEvent.click(screen.getByLabelText(/Customize compact instructions/i));
+    fireEvent.click(screen.getByLabelText(/Choose what the summary keeps/i));
     const textarea = screen.getByPlaceholderText(/keep code decisions/i);
     fireEvent.change(textarea, { target: { value: '   keep architecture decisions  ' } });
-    fireEvent.click(screen.getByRole('button', { name: /Compact with instructions/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Summarize with instructions/i }));
     expect(onDispatch).toHaveBeenCalledWith('/compact keep architecture decisions');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -270,7 +270,7 @@ describe('ContextPopup — Claude Code\'s auto-compact size', () => {
   const AUTO = { size: 400_000, modelWindow: 1_000_000, enabled: true };
   const cc = (over: Partial<React.ComponentProps<typeof ContextPopup>> = {}) =>
     renderPopup({ provider: 'claude', contextSize: null, usedTokens: 192_736, windowTokens: 400_000, contextPercent: 52, autoCompact: AUTO, ...over });
-  const tabs = () => screen.queryByRole('tablist', { name: 'Auto-compact at' })?.querySelectorAll('[role="tab"]');
+  const tabs = () => screen.queryByRole('tablist', { name: 'Summarize automatically at' })?.querySelectorAll('[role="tab"]');
   const names = () => Array.from(tabs() ?? []).map((t) => t.textContent);
   const sendInput = vi.fn();
   function stubControl(answer: object) {
@@ -294,7 +294,7 @@ describe('ContextPopup — Claude Code\'s auto-compact size', () => {
     expect(names()).toEqual(['200k', '400k']);
   });
   it.each([
-    [{ ...AUTO, size: 1_000_000, enabled: false }, 'Auto-compact is off in Claude Code'],
+    [{ ...AUTO, size: 1_000_000, enabled: false }, 'Automatic summarizing is off in Claude Code'],
     [{ ...AUTO, fixed: true as const }, 'Set on this computer, outside the app'],
   ])('no switch when it cannot be changed here', (autoCompact, note) => {
     cc({ autoCompact });
@@ -306,7 +306,7 @@ describe('ContextPopup — Claude Code\'s auto-compact size', () => {
     cc({ provider: 'antigravity', autoCompact: { ...AUTO, enabled: false } });
     expect(tabs()).toBeUndefined();
     expect(screen.getByText('Set by Antigravity')).toBeInTheDocument();
-    expect(screen.queryByText('Auto-compact is off in Claude Code')).toBeNull();
+    expect(screen.queryByText('Automatic summarizing is off in Claude Code')).toBeNull();
   });
   it('asks Claude Code for the size at once when the chat fits it', async () => {
     const control = stubControl({ status: 'accepted', requestId: 'r' });

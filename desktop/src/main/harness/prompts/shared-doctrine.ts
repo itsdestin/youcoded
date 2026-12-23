@@ -29,6 +29,15 @@ export interface DoctrineOpts {
   media?: boolean;
 }
 
+// Without it a model guesses another app's format: writing the usual "mcpServers" snippet over the settings
+// file removed every connection, and a skill saved elsewhere is one nothing lists.
+const APP_PLACES = 'To add a connected service (MCP server), send the user to Settings → Assistant settings → Connections → Add connection; do not write ~/.youcoded/mcp.json yourself. A skill of the user\'s own is ~/.claude/skills/<name>/SKILL.md, opening with `name` and `description` between --- lines.';
+// Word for word in both sizes, and short: a small model's budget pays for each one.
+const APP_OWN = 'New assistant: Settings → Assistant settings → Your assistants. Never edit the installed app; app bugs/requests: Settings → Help & feedback.';
+// A citation in plain text is not clickable, and a link without #page opens page 1.
+const PAGE_LINK = 'Link PDF pages: [p. 3](</full/path.pdf#page=3>).';
+const NO_CROSS_CHAT = 'You cannot send a message to the user\'s other chats, or read what they are doing now. If asked to tell another chat something, say so and give them the text to paste there.';
+
 const WORK_FULL = (o: DoctrineOpts) => [
   'Keep going until the task is done or you reach something that genuinely needs the user — a judgment call only they can make, a risky action, or information you do not have. Never end a turn on a promise such as "I will now run the tests"; do it now.'
     + (o.audience === 'user' ? ' Your last message either delivers the result (with a short summary when the work was long), offers two or three ways to proceed with a recommendation, or asks for the specific thing you are missing.' : ''),
@@ -57,8 +66,11 @@ const WORK_FULL = (o: DoctrineOpts) => [
   // A file named in a reply becomes a link resolved from the chat's STARTING folder,
   // so a short path after a `cd` would point nowhere.
   o.audience === 'user'
-    ? 'When you name a file in a reply, give its full absolute path, so the user can open it.'
+    ? `When you name a file in a reply, give its full absolute path, so the user can open it. ${PAGE_LINK}`
     : null,
+  o.audience === 'user' ? `${APP_PLACES} ${APP_OWN}` : null,
+  // No tool does this; without saying so, the line above sends the model hunting for a way.
+  o.audience === 'user' ? NO_CROSS_CHAT : null,
   o.notify ? NOTIFY_INSTRUCTION : null,
   ADMIN_WORK_GUIDANCE,
   // Admin-work scope approval is separate from per-command cards.
@@ -93,7 +105,9 @@ const WORK_COMPACT = (o: DoctrineOpts) => [
   'Change nothing unless the user clearly expects it. A question ends in an answer, not an edit.',
   'Prefer dedicated tools over shell: Read/Glob/Grep instead of cat/find/grep, Edit instead of sed. Use absolute paths.',
   // See the full doctrine's line.
-  o.audience === 'user' ? 'Name files in replies by their full absolute path.' : null,
+  o.audience === 'user' ? `Name files in replies by their full absolute path. ${PAGE_LINK}` : null,
+  o.audience === 'user' ? `${APP_PLACES} ${APP_OWN}` : null,
+  o.audience === 'user' ? 'You cannot message the user\'s other chats. Give them the text to paste there.' : null,
   ADMIN_WORK_GUIDANCE,
   'Except for admin work as described above, approval is the app\'s job: it shows the user a card when needed. Do not also ask in chat.',
   'For visual output (images, HTML pages), look at the result as the user will see it and fix what is wrong. After two rounds without clear progress, show it and ask whether to continue.',
@@ -110,6 +124,16 @@ const GIT_LINE = 'Git: end every commit message with a line reading "Submitted v
 function section(title: string, items: Array<string | null>): string | null {
   const kept = items.filter((s): s is string => !!s);
   return kept.length ? `${title}\n${kept.map((s) => `- ${s}`).join('\n')}` : null;
+}
+
+/** The notification sentence follows the NotifyUser tool across a model switch (the prompt is otherwise never
+ *  reassembled). Put back where sharedDoctrine had it, so a chat that switches back sends the same bytes
+ *  and the provider's cached copy still matches. A prompt without these working rules is left alone. */
+export function followNotifySentence(prompt: string, wanted: boolean): string {
+  const line = `- ${NOTIFY_INSTRUCTION}\n`;
+  if (prompt.includes(line)) return wanted ? prompt : prompt.replace(line, () => '');
+  const before = `- ${ADMIN_WORK_GUIDANCE}`;
+  return wanted ? prompt.replace(before, () => line + before) : prompt;
 }
 
 export function sharedDoctrine(o: DoctrineOpts): string {

@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import type { SkillEntry } from '../shared/types';
-import { YOUCODED_PLUGINS_DIR } from './claude-code-registry';
+import { pluginsRoot } from './plugin-home';
 
 export type ComponentKind = 'skill' | 'command' | 'agent';
 
@@ -31,7 +31,7 @@ async function resolvePluginDir(id: string): Promise<string | null> {
   // Legacy installs sit directly under ~/.claude/plugins.
   const topLevel = path.join(CLAUDE_PLUGINS_ROOT, id);
   if (await exists(topLevel)) return topLevel;
-  const marketplace = path.join(YOUCODED_PLUGINS_DIR, id);
+  const marketplace = path.join(pluginsRoot(), id);
   if (await exists(marketplace)) return marketplace;
   return null;
 }
@@ -98,6 +98,13 @@ export async function readComponent(
   fetchIndex: () => Promise<SkillEntry[]>,
 ): Promise<ReadComponentResult> {
   const { pluginId, kind, name } = args;
+  // No plugin means the person's own skill, named by its folder. A plain name only, as this is joined into a path.
+  // Never matched by name alone: a store plugin of the same name would show their file as its own.
+  if (!pluginId) {
+    const own = path.join(os.homedir(), '.claude', 'skills', name, 'SKILL.md');
+    if (kind !== 'skill' || /[\\/]|^\./.test(name) || !(await exists(own))) throw new Error(`Skill not found: ${name}`);
+    return { content: await fs.promises.readFile(own, 'utf8'), source: 'local', path: own };
+  }
   const relatives = relativePathsFor(kind, name);
 
   // Local first: works offline.

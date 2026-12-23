@@ -106,6 +106,7 @@ export function routeSessionLive(live: SessionLive, deps: { batcher: Pick<Transc
       return;
     case 'native-startup':
     case 'input-block':
+    case 'limit-resume': // its own store too (limit-resume-store.ts), written by applySessionLive
       // Read by the send gates from screen-input-store.ts (written by applySessionLive).
       return;
   }

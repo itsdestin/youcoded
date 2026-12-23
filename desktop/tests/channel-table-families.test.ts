@@ -250,6 +250,14 @@ describe('modes and defaults: same answer, same file, through either door', () =
     expect((await overRemote('modes:get')).answer).toEqual({ fast: true, effort: 'auto' });
     fs.rmSync(file, { force: true });
   });
+  it('a save that cannot be written fails at both doors, so the switch can be put back', async () => {
+    const file = path.join(os.homedir(), '.claude', 'youcoded-model-modes.json');
+    fs.rmSync(file, { force: true });
+    fs.mkdirSync(file, { recursive: true }); // a folder where the file goes: nothing can be written there
+    await expect(overIpc('modes:set', { fast: true })).rejects.toThrow();
+    expect((await overRemote('modes:set', { fast: true })).answer).toMatchObject({ ok: false });
+    fs.rmSync(file, { recursive: true, force: true });
+  });
   it('defaults: a non-object save writes nothing and both doors read the same record', async () => {
     const before = await overIpc('defaults:get');
     expect((await overRemote('defaults:set', 'junk')).answer).toEqual(before);
@@ -296,10 +304,10 @@ describe('dev, update and account: every channel is in the table, and phones are
   });
   it('exactly these are open to a phone; everything else answers "not available over remote access"', () => {
     const open = CHANNEL_TABLE.filter((d) => /^(dev|update|account):/.test(d.name) && !d.desktopOnly && d.remoteAllowed !== false).map((d) => d.name).sort();
-    expect(open).toEqual(['account:signed-in', 'account:user', 'update:get-auto-install', 'update:get-beta-channel', 'update:set-auto-install', 'update:set-beta-channel']);
+    expect(open).toEqual(['account:signed-in', 'account:user', 'dev:diagnostics', 'dev:log-tail', 'dev:submit-issue', 'dev:summarize-issue', 'update:get-auto-install', 'update:get-beta-channel', 'update:set-auto-install', 'update:set-beta-channel']);
   });
-  it('a phone asking for an installer launch or a bug report is refused without the handler running', async () => {
-    for (const type of ['update:launch', 'update:download', 'update:changelog', 'dev:submit-issue', 'dev:log-tail', 'dev:setup-workspace', 'dev:open-session-in']) {
+  it('a phone asking for an installer launch or workspace setup is refused without the handler running', async () => {
+    for (const type of ['update:launch', 'update:download', 'update:changelog', 'dev:setup-workspace', 'dev:open-session-in']) {
       expect((await overRemote(type, {})).answer, type).toEqual({ ok: false, error: `This feature isn't available over remote access yet (${type}).`, unsupported: true });
     }
   });
@@ -321,7 +329,7 @@ describe('dev, update and account: every channel is in the table, and phones are
   it('the dev-only session opener needs the computer\'s session manager and refuses without it', async () => {
     const def = CHANNEL_TABLE.find((d) => d.name === 'dev:open-session-in')!;
     expect(def.desktopOnly).toBe(true);
-    expect(() => def.handler({ cwd: '/x' }, { door: 'remote', runtime: null, broadcast: () => {} })).toThrow('session manager');
+    await expect(def.handler({ cwd: '/x' }, { door: 'remote', runtime: null, broadcast: () => {} })).rejects.toThrow('session manager');
   });
 });
 
@@ -331,7 +339,7 @@ describe('skills, marketplace, theme-marketplace and first-run: every channel is
   it('every name in the contract has a table entry', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v));
-    expect(names.length).toBe(40); // 13 skills + 8 marketplace + 9 theme-marketplace + 10 first-run; a new one must be decided here
+    expect(names.length).toBe(45); // 17 skills + 8 marketplace + 9 theme-marketplace + 11 first-run; a new one must be decided here
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
   it('exactly these are open to a phone (what a phone could do before, plus the abilities opened on request); everything else is refused', () => {
@@ -343,7 +351,7 @@ describe('skills, marketplace, theme-marketplace and first-run: every channel is
       // the install-count report and the Report button
       'marketplace:install', 'marketplace:report-item',
       'skills:get-chips', 'skills:get-curated-defaults',
-      'skills:get-favorites', 'skills:get-featured',
+      'skills:get-favorites', 'skills:get-featured', 'skills:updates', 'skills:get-lists', 'skills:set-list', 'skills:create-own',
       'skills:install', 'skills:list', 'skills:list-marketplace', 'skills:publish',
       'skills:search', 'skills:set-chips', 'skills:set-favorite', 'skills:uninstall',
       // the Update button

@@ -286,6 +286,16 @@ describe('the Settings card', () => {
     expect(container.textContent).toContain('Not signed in');
   });
 
+  it('a sign-in that failed gives its reason once, inside the notice', async () => {
+    status = { state: 'signed-out' };
+    signIn.mockRejectedValueOnce(new Error('No browser could be opened.'));
+    await show();
+    await press('Sign in with Google');
+    expect(screen.getByText('Signing in failed.')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Details'));
+    expect(screen.getAllByText('No browser could be opened.')).toHaveLength(1);
+  });
+
   it('a sign out that failed says why and stays signed in', async () => {
     status = { state: 'signed-in' };
     signOut.mockRejectedValueOnce(new Error("Antigravity couldn't sign out. It said: keyring locked"));

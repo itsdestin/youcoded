@@ -39,7 +39,7 @@ describe('Claude Code helper and background-task cards', () => {
     expect(friendlyToolDisplay(sm, { targetLabel: 'Rewrite the plan' }).label).toBe('Sent a note to "Rewrite the plan"');
     const resumed = card('SendMessage', { to: 'a1', message: 'continue' }, { response: '{"success":true,"message":"Resuming agent a1","resumedAgentId":"a1"}' });
     expect(friendlyToolDisplay(resumed, { targetLabel: 'Rewrite the plan' }).label).toBe('Resumed "Rewrite the plan"');
-    expect(friendlyToolDisplay(card('SendMessage', { to: 'zz' })).label).toBe('Sent a note to a helper');
+    expect(friendlyToolDisplay(card('SendMessage', { to: 'zz' })).label).toBe('Sent a note to a specialist');
   });
 
   it('SendMessage to another of Claude\'s sessions names that session, never "a helper"', () => {
@@ -68,7 +68,7 @@ describe('Claude Code helper and background-task cards', () => {
 
   it('a named helper is still a helper: only Claude Code\'s own result marks a session', () => {
     const named = card('SendMessage', { to: 'researcher', message: 'also check X' }, { response: '{"success":true,"message":"Message queued for delivery to researcher at its next tool round."}' });
-    expect(friendlyToolDisplay(named).label).toBe('Sent a note to a helper');
+    expect(friendlyToolDisplay(named).label).toBe('Sent a note to a specialist');
   });
 
   it('ListAgents reads as looking up the other sessions, not a bare tool name', () => {

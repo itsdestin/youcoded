@@ -9,9 +9,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ulid } from 'ulid';
 import { hfResolveUrl } from './hf-client';
-import { writeManifestAsync, readManifestAsync, markManifestCompleteAsync, isManifestComplete, downloadDirFor } from './download-manifest';
+import { writeManifestAsync, readManifestAsync, markManifestCompleteAsync, markManifestPausedAsync, isManifestComplete, downloadDirFor } from './download-manifest';
 import type { DownloadProgress, QuantOption } from '../../shared/model-manager-types';
-import { fetchToFile, type OpenWrite } from '../download-stream';
+import { fetchToFile, DOWNLOAD_RETRY_DELAYS_MS, DOWNLOAD_STALL_MS, type OpenWrite } from '../download-stream';
 import { sha256Hex } from '../file-digest';
 
 interface ActiveDownload {
@@ -29,6 +29,9 @@ export class ModelDownloader {
     private fetchImpl: typeof fetch = fetch,
     // Test seam (see OpenWrite).
     private openWrite: OpenWrite = fs.createWriteStream,
+    // Test seam: the waits between tries, and how long silence lasts before one.
+    private limits: { retryDelaysMs: readonly number[]; stallMs: number } =
+      { retryDelaysMs: DOWNLOAD_RETRY_DELAYS_MS, stallMs: DOWNLOAD_STALL_MS },
   ) {}
 
   /** Progress via onProgress; await wait(id) for the outcome. Rejects if already
@@ -75,6 +78,15 @@ export class ModelDownloader {
         + `Delete that download in Local Models before downloading it from ${repo}.`
       );
     }
+    // run() keeps a file that is already there, so another publisher's (or an unrecorded one of another
+    // size) would be reported done and relabelled as this one. A split set's part sizes are not known.
+    const have = await statSize(path.join(dir, firstFile));
+    if (have !== null && prior?.repo !== repo && (prior?.repo || (quant.files.length === 1 && have !== quant.totalSizeBytes))) {
+      throw new Error(
+        `${firstFile} is already installed${prior?.repo ? ` from ${prior.repo}` : ''}. `
+        + `Delete it in Local Models before downloading it from ${repo}.`
+      );
+    }
     await writeManifestAsync(dir, repo, quant, Date.now());
 
     const downloadId = ulid();
@@ -111,7 +123,7 @@ export class ModelDownloader {
     // complete split set). Counted only for the progress shown.
     const parts = quant.files.length + (vision ? 1 : 0);
     const base: Omit<DownloadProgress, 'state' | 'receivedBytes' | 'currentPart'> = {
-      downloadId, repo, quant: quant.quant, ...(quant.variant ? { variant: quant.variant } : {}), parts,
+      downloadId, repo, modelId: path.basename(quant.files[0]).replace(/\.gguf$/i, ''), quant: quant.quant, ...(quant.variant ? { variant: quant.variant } : {}), parts,
       totalBytes: quant.totalSizeBytes + (vision?.size ?? 0),
     };
     let doneBytes = 0; // completed parts
@@ -131,6 +143,8 @@ export class ModelDownloader {
         }
         const emit = (received: number, state: DownloadProgress['state'] = 'downloading') =>
           onProgress({ ...base, state, receivedBytes: doneBytes + received, currentPart: i + 1 });
+        // Said before the server answers, or pressing Download shows nothing on a slow line.
+        emit(await statSize(partialPath) ?? 0);
 
         const received = await this.downloadFile(
           hfResolveUrl(repo, filePath), partialPath, entry.abort.signal, emit,
@@ -143,9 +157,11 @@ export class ModelDownloader {
           const actual = await sha256Hex(partialPath);
           if (actual !== expected) {
             await fs.promises.rm(partialPath, { force: true });
-            throw new Error(`${fileName} failed its integrity check — the download was corrupted. Please try again.`);
+            throw new Error(`${fileName} arrived damaged, so it was not used. Please try again.`);
           }
         }
+        // Pause pressed during the check: nothing is published; Resume finds the part-file whole.
+        if (entry.abort.signal.aborted) throw new Error('paused');
         // Atomic publish.
         await fs.promises.rename(partialPath, finalPath);
         doneBytes += received;
@@ -173,9 +189,10 @@ export class ModelDownloader {
             const actual = await sha256Hex(partialPath);
             if (actual !== vision.sha256) {
               await fs.promises.rm(partialPath, { force: true });
-              throw new Error(`${fileName} failed its integrity check — the download was corrupted. Please try again.`);
+              throw new Error(`${fileName} arrived damaged, so it was not used. Please try again.`);
             }
           }
+          if (entry.abort.signal.aborted) throw new Error('paused');
           await fs.promises.rename(partialPath, finalPath);
           doneBytes += received;
         }
@@ -183,6 +200,9 @@ export class ModelDownloader {
       onProgress({ ...base, state: 'done', receivedBytes: doneBytes, currentPart: parts });
     } catch (e: any) {
       if (entry.cancelled) {
+        // Before the event, so a screen that rereads on it already sees "paused".
+        await markManifestPausedAsync(dir, path.basename(quant.files[0]), Date.now())
+          .catch(() => { /* benign: the row then reads as interrupted after a restart, and resumes the same */ });
         onProgress({ ...base, state: 'cancelled', receivedBytes: doneBytes, currentPart: parts });
         throw new Error('Download cancelled.');
       }
@@ -209,10 +229,20 @@ export class ModelDownloader {
     const { bytes } = await fetchToFile({
       fetchImpl: this.fetchImpl, url, dest: partialPath, signal, openWrite: this.openWrite,
       errors: {
-        http: (status) => `Hugging Face responded with HTTP ${status}.`,
+        // 401 is also what a private or renamed page answers, so no claim about why it needs one.
+        http: (status) => status === 401 || status === 403 ? "Hugging Face only gives this file to a signed-in account, which YouCoded can't use yet."
+          : status === 404 ? 'This file is no longer on Hugging Face.'
+            : `Hugging Face responded with HTTP ${status}.`,
         empty: () => 'Empty download response.',
       },
       onProgress: (received) => emit(received),
+      stall: { ms: this.limits.stallMs, message: 'Hugging Face stopped sending. The part already downloaded is kept.' },
+      retry: {
+        delaysMs: this.limits.retryDelaysMs,
+        gaveUp: (why) => why === 'connection'
+          ? 'The download kept failing over the connection. The part already downloaded is kept.'
+          : `Hugging Face kept answering with HTTP ${why}. The part already downloaded is kept.`,
+      },
       keepCompleteOn416: { expectedBytes },
     });
     return bytes;

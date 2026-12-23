@@ -20,6 +20,9 @@ const missingField = (field: string) => ({ ok: false as const, error: 'missing-f
 /** An open session's own folder counts as a known project root. */
 const sessionRoots = (ctx: MainChannelCtx): readonly string[] => ctx.remote?.sessionRoots() ?? ctx.desktop?.sessionRoots() ?? [];
 
+/** A chat's own folder, for reading a Word/Excel file there with no project: this computer's windows only. */
+const computerFolders = (ctx: MainChannelCtx) => (ctx.door === 'remote' ? undefined : ctx.desktop?.sessionRoots?.());
+
 type Format = 'docx' | 'xlsx' | null;
 /** The native operation for a Word/Excel file, else the sidecar store's. */
 type Op = (a: any) => Promise<any>;
@@ -50,7 +53,7 @@ async function mutate(
   if (bad) return bad;
   // The format is decided on the real target (symlinks followed), never the path as written.
   const format = await resolveNativeFormat(filePath, projectRoot);
-  return call(format, { path: filePath, projectRoot, ...fields });
+  return call(format, { path: filePath, projectRoot, sessionFolders: computerFolders(ctx), ...fields });
 }
 
 /** The windows whose destroy hook is already armed (one hook per window, however many files it watches). */
@@ -78,7 +81,7 @@ export const docCommentsChannels: MainChannelDef[] = [
       const gated = await refuseUnknownProjectRoot(projectRoot, sessionRoots(ctx));
       if (gated) return gated;
       const format = await resolveNativeFormat(filePath, projectRoot);
-      return format ? listNativeComments(format, { path: filePath, projectRoot }) : listComments({ path: filePath, projectRoot });
+      return format ? listNativeComments(format, { path: filePath, projectRoot, sessionFolders: computerFolders(ctx) }) : listComments({ path: filePath, projectRoot });
     },
   }),
 
@@ -109,7 +112,7 @@ export const docCommentsChannels: MainChannelDef[] = [
       const projectRoot = optStr(p?.projectRoot);
       const gated = await refuseUnknownProjectRoot(projectRoot, sessionRoots(ctx));
       if (gated) return gated;
-      const target = await resolveWatchTarget({ path: filePath, projectRoot });
+      const target = await resolveWatchTarget({ path: filePath, projectRoot, sessionFolders: computerFolders(ctx) });
       if (!target.ok) return target;
       if (ctx.remote) {
         const rid = ctx.remote.docCommentsSubscriberId();
@@ -152,7 +155,7 @@ export const docCommentsChannels: MainChannelDef[] = [
       }
       const gated = await refuseUnknownProjectRoot(projectRoot, sessionRoots(ctx));
       if (gated) return gated;
-      const target = await resolveWatchTarget({ path: filePath, projectRoot });
+      const target = await resolveWatchTarget({ path: filePath, projectRoot, sessionFolders: computerFolders(ctx) });
       if (target.ok) {
         // A phone that never watched has no id to drop; a window is always known.
         const id = ctx.remote ? ctx.remote.currentDocCommentsId() : ctx.sender?.id;

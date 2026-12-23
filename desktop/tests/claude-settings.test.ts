@@ -56,6 +56,14 @@ describe('readSettings', () => {
 });
 
 describe('mutateSettings', () => {
+  it('merges into a file saved with a byte-order mark instead of calling it corrupt', async () => {
+    write('\uFEFF{"env":{"A":"1"}}');
+    expect(await readSettings()).toEqual({ env: { A: '1' } });
+    const r = await mutateSettings((s) => { s.x = 1; });
+    expect(r).toEqual({ written: true });
+    expect(JSON.parse(fs.readFileSync(settingsPath(), 'utf8'))).toEqual({ env: { A: '1' }, x: 1 });
+  });
+
   it('creates the file when absent', async () => {
     const r = await mutateSettings((s) => { s.x = 1; });
     expect(r).toEqual({ written: true });
@@ -69,6 +77,19 @@ describe('mutateSettings', () => {
     expect(r).toEqual({ written: false });
     expect(fs.readFileSync(settingsPath(), 'utf8')).toBe('{"x":1,"y":[1,2]}');
     expect(fs.statSync(settingsPath()).mtimeMs).toBe(before);
+  });
+
+  // Windows needs a privilege to make a link, and has no permission bits.
+  it.skipIf(process.platform === 'win32')('keeps a linked, private settings file linked and private', async () => {
+    const real = path.join(tmpHome, 'dotfiles', 'settings.json');
+    fs.mkdirSync(path.dirname(real), { recursive: true });
+    fs.writeFileSync(real, '{}', { mode: 0o600 });
+    fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
+    fs.symlinkSync(real, settingsPath());
+    await mutateSettings((s) => { s.x = 1; });
+    expect(fs.lstatSync(settingsPath()).isSymbolicLink()).toBe(true);
+    expect(statSync(real).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(fs.readFileSync(real, 'utf8'))).toEqual({ x: 1 });
   });
 
   it('writes atomically: the file is replaced whole and no temp file is left behind', async () => {
@@ -238,5 +259,17 @@ describe('settings.json has one reader and one writer', () => {
       .map((f) => path.relative(MAIN, f).split(path.sep).join('/'))
       .filter((rel) => !(rel in ALLOWED));
     expect(offenders, 'route settings.json access through claude-settings.ts').toEqual([]);
+  });
+});
+
+// A file that is there but cannot be opened must not reach the Preferences screen as "not set".
+describe('settings:get on a file that cannot be opened', () => {
+  it('fails instead of answering "not set", and other readers still get {}', async () => {
+    write(JSON.stringify({ editorMode: 'vim' }));
+    vi.spyOn(fs.promises, 'readFile').mockRejectedValue(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
+    const { settingsChannels } = await import('../src/main/ipc/settings');
+    const get = settingsChannels[0];
+    await expect((get.handler as any)({ field: 'editorMode' }, {})).rejects.toThrow(/EACCES/);
+    expect(await readSettings()).toEqual({});
   });
 });

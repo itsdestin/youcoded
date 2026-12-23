@@ -50,7 +50,7 @@ export function managementDisplay(
           detail,
         };
       }
-      const who = targetLabel ? `"${truncate(targetLabel, 50)}"` : 'a helper';
+      const who = targetLabel ? `"${truncate(targetLabel, 50)}"` : 'a specialist';
       // Messaging a FINISHED helper restarts it.
       const resumed = (tool.response ?? '').includes('"resumedAgentId"');
       const label = active ? `Messaging ${who}`

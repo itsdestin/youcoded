@@ -157,6 +157,8 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
           floorStop: action.floorStop,
           permissionMode: action.permissionMode,
           chainsHonoured: action.chainsHonoured,
+          automaticModels: action.automaticModels,
+          blockedTools: action.blockedTools,
           ...(action.specialist ? { specialist: action.specialist } : {}),
         });
         found = true;
@@ -178,6 +180,8 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
           floorStop: action.floorStop,
           permissionMode: action.permissionMode,
           chainsHonoured: action.chainsHonoured,
+          automaticModels: action.automaticModels,
+          blockedTools: action.blockedTools,
           ...(action.specialist ? { specialist: action.specialist } : {}),
         });
 

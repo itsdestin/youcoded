@@ -11,7 +11,8 @@ vi.mock('../src/renderer/state/game-context', () => ({
   useGameState: () => ({ connected: false, partyError: null, username: '', onlineUsers: [] }),
   useGameDispatch: () => vi.fn(),
 }));
-vi.mock('../src/renderer/state/account-context', () => ({
+vi.mock('../src/renderer/state/account-context', async (orig) => ({
+  ...(await orig<object>()),
   useAccount: () => ({ signedIn: false, user: null, signInPending: h.signInPending, signInError: h.signInError, startSignIn: h.startSignIn }),
 }));
 
@@ -34,7 +35,7 @@ describe('friends panel, signed out', () => {
   });
 
   it('shows a failed sign-in instead of swallowing it', () => {
-    h.signInError = 'the browser was closed';
+    h.signInError = 'Sign-in failed: the browser was closed.';
     render(<FriendsPanel social="online" onRetry={vi.fn()} />);
     expect(screen.getByText(/Sign-in failed: the browser was closed/)).toBeInTheDocument();
   });

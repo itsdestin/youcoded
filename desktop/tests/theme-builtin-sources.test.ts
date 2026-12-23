@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readdirSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { readSource } from './helpers/guard-scope';
 
@@ -88,6 +88,18 @@ describe('built-in themes satisfy the contrast rules', () => {
         const fails = result.results.SURFACE.filter((r: { status: string }) => r.status === 'FAIL');
         expect(fails.map((f: { rule: string; actual: string }) => `${f.rule} (${f.actual})`)).toEqual([]);
       });
+    });
+  }
+});
+
+// These ship in the installer and a phone downloads them: keep them WebP. Also catches the preview
+// script writing .png files that nothing imports.
+describe('built-in theme pictures stay small', () => {
+  for (const [folder, maxBytes] of [['previews', 40_000], ['assets', 100_000]] as const) {
+    it(`${folder}: every picture is WebP under ${maxBytes / 1000} KB`, () => {
+      const pictures = readdirSync(join(builtinDir, folder)).filter((f) => /\.(png|jpe?g|gif|webp|avif)$/i.test(f));
+      expect(pictures.length).toBeGreaterThan(0);
+      expect(pictures.filter((f) => !f.endsWith('.webp') || statSync(join(builtinDir, folder, f)).size > maxBytes)).toEqual([]);
     });
   }
 });

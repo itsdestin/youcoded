@@ -1,8 +1,8 @@
 // What a person can do with a made file: Copy image, Save image as, Open file, View in folder.
 // By media id, never by path: main resolves it from its own index, so no screen or transcript can open an
 // arbitrary file. Open, View in folder and the save dialog act on the COMPUTER's files, so a paired phone or
-// browser is not offered them; its Save image as downloads the bytes the page already has.
-import { getCapabilities } from '../../platform';
+// browser is not offered them; a browser's Save downloads the bytes the page already has. The phone app has no Save.
+import { getCapabilities, isAndroid } from '../../platform';
 import { canCopyImageHere, copyImageFromPage } from '../context-menu/clipboard';
 
 interface FileActionsBridge {
@@ -22,6 +22,9 @@ export const canOpenMedia = (): boolean => (onComputer() || !!getCapabilities().
 export const canRevealMedia = (): boolean => onComputer() && typeof bridge().revealFile === 'function';
 export const canClearUnconfirmed = (): boolean => typeof bridge().clearUnconfirmed === 'function';
 export const canCopyMadePicture = (): boolean => canCopyImageHere();
+// The phone app's WebView (Android, and iPhone: isAndroid() is true for both) ignores a page-made download, so a Save
+// there would do nothing (WebViewUrlRouter.onDownloadRequested).
+export const canSaveMadeCopy = (): boolean => onComputer() || !isAndroid();
 
 export async function openMedia(sessionId: string, mediaId: string): Promise<boolean> {
   return !!(await bridge().openFile?.(sessionId, mediaId).catch(() => null))?.ok; // benign: the caller shows the person its own "could not open" notice when this returns false
@@ -32,7 +35,7 @@ export async function revealMedia(sessionId: string, mediaId: string): Promise<b
 export function copyMadePicture(src: string): Promise<boolean> { return copyImageFromPage(src); }
 
 /** Save a copy where the person chooses: on the computer only through main's save dialog (never a silent
- *  download), on a phone the browser's download. Cancelling is not a failure. */
+ *  download), in a browser the browser's download. Cancelling is not a failure. */
 export async function saveMadePicture(sessionId: string, mediaId: string, src: string, name: string): Promise<boolean> {
   if (onComputer()) {
     const save = bridge().saveAs;

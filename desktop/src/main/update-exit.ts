@@ -176,7 +176,8 @@ export function macRootStartArgs(i: MacHelperInput): string[] {
   const [script, , ...rest] = argv;
   return [
     '-e', 'on run argv',
-    '-e', 'set cmd to "/bin/sh -c " & quoted form of (item 1 of argv) & " sh"',
+    // env -i: nothing of this user's environment (PATH above all) reaches the administrator's shell.
+    '-e', 'set cmd to "/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh -c " & quoted form of (item 1 of argv) & " sh"',
     '-e', 'repeat with i from 2 to (count of argv)',
     '-e', 'set cmd to cmd & " " & quoted form of (item i of argv)',
     '-e', 'end repeat',

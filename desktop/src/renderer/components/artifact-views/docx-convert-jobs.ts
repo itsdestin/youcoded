@@ -1,5 +1,3 @@
-// @ts-ignore mammoth.browser lacks type declarations
-import mammoth from 'mammoth/mammoth.browser';
 import DocxConvertWorker from './docx-convert.worker?worker';
 import type { DocxConvertReply } from './docx-convert.worker';
 
@@ -19,8 +17,11 @@ export class DocxConvertTimeoutError extends Error {
  *  file. Real Word documents never have one. */
 const MAMMOTH_OPTIONS = { includeEmbeddedStyleMap: false } as const;
 
-/** Convert on the page: only when no worker can be started. */
+/** Convert on the page: only when no worker can be started.
+ *  Mammoth is imported here so the viewer does not load ~500 KB beside the worker's own copy. */
 async function convertOnPage(bytes: Uint8Array): Promise<string> {
+  // @ts-ignore mammoth.browser lacks type declarations
+  const { default: mammoth } = await import('mammoth/mammoth.browser');
   // mammoth wants an ArrayBuffer; pass the bytes' underlying buffer.
   const result = await mammoth.convertToHtml({ arrayBuffer: bytes.buffer }, MAMMOTH_OPTIONS);
   return result.value;

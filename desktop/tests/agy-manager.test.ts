@@ -137,6 +137,15 @@ describe('the first-use notice', () => {
 });
 
 describe('AgyManager lifecycle', () => {
+  // Antigravity takes instructions only when a conversation is made, so a page chat's note goes in there.
+  it('tells a new conversation about the page it was started for', async () => {
+    const r = rig([S1]);
+    await r.manager.create('yc-1', { cwd: tmp, instructions: 'This chat is the assistant for the page "Money".' });
+    const made = r.sent(0).find((m) => m.method === 'session/new')!;
+    expect(made.params._meta.antigravity.systemPrompt.append).toContain('assistant for the page "Money"');
+    await r.manager.destroy('yc-1');
+  });
+
   it('creates a chat, sends, streams transcript events, and destroys it leaving no child', async () => {
     const r = rig([S1]);
     const { agySessionId } = await r.manager.create('yc-1', { cwd: tmp, modelId: MODEL });
@@ -787,6 +796,14 @@ describe('AgyManager.modelsNow', () => {
     await vi.waitFor(() => expect(r.manager.status().state).toBe('ready'));
     await r.manager.modelsNow();
     expect(r.clients).toHaveLength(1);
+  });
+});
+
+describe('AgyManager.modelsNow with no agy on this computer', () => {
+  it('says not installed on the first answer, so the row is never offered', async () => {
+    const manager = new AgyManager({ resolveCommand: () => 'agy' });
+    await manager.modelsNow();
+    expect(manager.status().state).toBe('not-installed');
   });
 });
 

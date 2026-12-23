@@ -1,6 +1,7 @@
 // Settings → Appearance: the row and the popup that holds ThemeScreen.
 import { useState, useCallback } from 'react';
 import ThemeScreen from './ThemeScreen';
+import { useTextSize } from './appearance/TextSizeRow';
 import { InfoIconButton } from './SettingsExplainer';
 import { useTheme } from '../state/theme-context';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
@@ -10,13 +11,16 @@ import { Dialog, SettingRow } from './ui';
 /** Compact "Appearance" row — opens ThemeScreen in a centered popup modal */
 export default function ThemeButton({ onSendInput, onRunCommand, onOpenMarketplace, onPublishTheme }: { onSendInput?: (text: string) => void; onRunCommand?: (command: string) => void; onOpenMarketplace?: () => void; onPublishTheme?: (slug: string) => void }) {
   const { activeTheme } = useTheme();
+  const textSize = useTextSize();
   const [open, setOpen] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
   useScreenOpen('settings/appearance', () => setOpen(true));
   // The first-run tour moving on closes this dialog (guide-events.ts).
-  useGuideReset(useCallback(() => setOpen(false), []));
+  // Every way out drops the About view, so reopening starts on the main page.
+  const close = useCallback(() => { setOpen(false); setShowInfo(false); }, []);
+  useGuideReset(close);
   // ThemeScreen fills this Dialog but cannot reach its header, so the view flags live here and drive title and
   // onBack.
-  const [showInfo, setShowInfo] = useState(false);
   useScreenOpen('settings/appearance/about', () => setShowInfo(true));
 
   const { canvas, panel, inset, accent } = activeTheme.tokens;
@@ -34,7 +38,9 @@ export default function ThemeButton({ onSendInput, onRunCommand, onOpenMarketpla
           </div>
         }
         title="Appearance"
-        description={activeTheme.name}
+        // The only place outside the popup that says where text size lives. First, so a long theme name
+        // is what gets cut off.
+        description={textSize === null ? activeTheme.name : `Text size ${textSize}% · ${activeTheme.name}`}
         onClick={() => setOpen(true)}
       // data-guide-anchor (wrapper): the tour's "make it yours" stop presses
       // this row so the theme grid it rings is really open.
@@ -44,7 +50,7 @@ export default function ThemeButton({ onSendInput, onRunCommand, onOpenMarketpla
       {/* D1: one header for all three of ThemeScreen's views. */}
       <Dialog screen="settings/appearance"
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         title={
           showInfo ? 'About Appearance'
             : 'Appearance' // holds Look + Effects too, not only themes
@@ -58,11 +64,11 @@ export default function ThemeButton({ onSendInput, onRunCommand, onOpenMarketpla
       >
         {showInfo && <ScreenMark name="settings/appearance/about" />}
         <ThemeScreen
-          onClose={() => setOpen(false)}
+          onClose={close}
           onSendInput={onSendInput}
           onRunCommand={onRunCommand}
           onOpenMarketplace={onOpenMarketplace}
-          onPublishTheme={(slug) => { setOpen(false); onPublishTheme?.(slug); }}
+          onPublishTheme={onPublishTheme}
           showInfo={showInfo}
         />
       </Dialog>

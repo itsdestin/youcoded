@@ -41,7 +41,7 @@ export type AppScreenSetters = {
   // The pre-resume model picker, as a native session with no binding gets it.
   showNativeResumeModel: () => void;
   // Fakes main's onCloseRequest push.
-  setQuitPrompt: Setter<{ requestId: string; sessions: number; reason?: 'update' } | null>;
+  setQuitPrompt: Setter<{ requestId: string; sessions: number; reason?: 'update' | 'restart' } | null>;
   // The first-time gates: `gate(() => {})` shows the dialog, since a fresh tab has acknowledged nothing.
   gateSkip: (proceed: () => void) => void;
   gateSmallModel: (proceed: () => void) => void;

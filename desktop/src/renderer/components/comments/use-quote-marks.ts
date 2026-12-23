@@ -42,7 +42,23 @@ export function findQuote(root: HTMLElement, quote: string): { start: TextPoint;
   const points: TextPoint[] = [];
   let compact = '';
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let drawn: Element | null = null;
   for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+    // A typeset formula counts as the text it was written as (what a quote of it holds), once.
+    const formula: HTMLElement | null = n.parentElement?.closest<HTMLElement>('[data-math]') ?? null;
+    if (formula) {
+      if (formula === drawn) continue;
+      drawn = formula;
+      const source = (formula.dataset.copyPath ?? '').replace(/\s+/g, '');
+      const inner = document.createTreeWalker(formula, NodeFilter.SHOW_TEXT);
+      let last = n;
+      for (let t = inner.nextNode() as Text | null; t; t = inner.nextNode() as Text | null) last = t;
+      for (let i = 0; i < source.length; i++) {
+        points.push(i < source.length - 1 ? { node: n, offset: 0 } : { node: last, offset: last.data.length - 1 });
+      }
+      compact += source;
+      continue;
+    }
     const text = n.data;
     for (let i = 0; i < text.length; i++) {
       if (/\s/.test(text[i])) continue;

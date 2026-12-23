@@ -259,6 +259,8 @@ export interface OfficeExclusiveRunner {
    */
   keepMedia(token: string): Promise<void>;
   releaseKeptMedia(token: string): Promise<void>;
+  /** Whether the file on disk is no longer what this editor opened or last wrote. */
+  changedOutside(token: string): Promise<boolean>;
   /** Run work in the document's queue. If replacesFile(result), saves are refused until open_file. */
   exclusive<T>(token: string, work: () => Promise<T>, replacesFile: (result: T) => boolean): Promise<T>;
 }
@@ -329,7 +331,10 @@ export function createOfficeCommands(deps: {
     // x2t writes pictures to <temp>/media, which the editor is served; drop the previous translation's.
     await fsp.rm(path.join(s.temp, 'media'), { recursive: true, force: true });
     await fsp.rm(editorBin(s), { force: true });
-    await convert(deps.root, s.path, editorBin(s), FORMAT.bin, jobsBase(s), abortOf(s).signal);
+    // A 0-byte file (made by a file manager or a script) is not a document the translator can read: it opens as
+    // the blank of its type, and the first save writes a real file.
+    const source = info.size === 0 ? path.join(deps.root, 'templates', `blank${path.extname(s.path).toLowerCase()}`) : s.path;
+    await convert(deps.root, source, editorBin(s), FORMAT.bin, jobsBase(s), abortOf(s).signal);
     const raw = await fsp.readFile(editorBin(s));
     const b64: string | Uint8Array = asBytes ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : raw.toString('base64');
     // The editor now holds the file on disk: saves resume.
@@ -645,6 +650,18 @@ export function createOfficeCommands(deps: {
         return r;
       });
     },
+    async changedOutside(token: string): Promise<boolean> {
+      const s = deps.sessions.get(token);
+      if (!s) return false;
+      // In the document's queue, so a save of ours has recorded its stamp before the two are compared.
+      return enqueue(s, async () => {
+        const known = s.knownStamp;
+        // A restore tells the window itself (office:restore).
+        if (!known || replaced.has(s)) return false;
+        const now = await fsp.stat(s.path).catch(() => null); // benign: gone or unreadable, so there is nothing to reload; the next save says so
+        return !!now && (now.size !== known.size || now.mtimeMs !== known.mtimeMs);
+      }).catch(() => false); // benign: the document is closing
+    },
     canCopy(token: string): boolean {
       const s = deps.sessions.get(token);
       if (!s) return false;
@@ -798,7 +815,8 @@ export async function finishCopy(file: string, orig: { mode: number; uid: number
       if (bytesRead < 4 || head.toString('latin1') !== want) throw userError(MSG.notADocument);
     }
     if (orig) {
-      await fh.chmod(orig.mode & 0o7777);
+      // benign: a network or FUSE folder can refuse chmod; the mode was only being kept (as atomic-write.ts).
+      await fh.chmod(orig.mode & 0o7777).catch(() => {});
       // Best effort: keep owner/group.
       const uid = process.getuid?.();
       if (uid !== undefined) await fh.chown(uid === 0 ? orig.uid : uid, orig.gid).catch(() => {});

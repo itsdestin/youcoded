@@ -6,7 +6,7 @@ import { CheckIcon } from './Icons';
 import { FolderIcon } from './project-view/icons';
 import { Button, ButtonVariant } from './ui/Button';
 import { useTheme } from '../state/theme-context';
-import { isTypingTarget } from '../utils/is-typing-target';
+import { isTypingTarget, isInteractiveTarget } from '../utils/is-typing-target';
 import { useCardKeysLive } from '../state/card-keys-context';
 import { usePopupOpen } from '../hooks/use-esc-close';
 import { PROMPT_FAILURE_COPY, PROMPT_UNKNOWN_FAILURE, type PromptAnswerResult } from '../state/prompt-input';
@@ -44,14 +44,17 @@ function isSticky(label: string): boolean {
 }
 
 /**
- * The folder Claude Code's trust dialog names ("Accessing workspace:" then the path on the next line, ink-select-parser's
- * extractDescription), or null when the card isn't that dialog or the text no longer has that shape — then the card falls
+ * The folder Claude Code's trust dialog names (up to 2.1.329 "Accessing workspace:" then the path on the next line; from
+ * 2.1.353 the path alone, then "Files here can run code without asking"; ink-select-parser's extractDescription), or null when the card isn't that dialog or the text no longer has that shape — then the card falls
  * back to showing Claude Code's own words, so a reworded dialog is never summarised wrongly.
  */
 export function trustSummary(prompt: InteractivePrompt): { name: string; path: string } | null {
   if (prompt.title !== TRUST_PROMPT_TITLE || prompt.buttons.length !== 2) return null;
   if (prompt.buttons.filter((b) => isExit(b.label)).length !== 1) return null;
-  const m = /Accessing workspace:\s*\n\s*(\S[^\n]*)((?:\n[^\s\n]+(?=\n|$))*)/.exec(prompt.description ?? '');
+  const text = prompt.description ?? '';
+  const m = /Accessing workspace:\s*\n\s*(\S[^\n]*)((?:\n[^\s\n]+(?=\n|$))*)/.exec(text)
+    // The newer dialog: the whole text must start with the path, so a sentence elsewhere cannot name a folder.
+    ?? /^((?:\/|~\/|[A-Za-z]:\\|\\\\)[^\n]*)((?:\n[^\s\n]+(?=\n))*)\n+Files here can run code without asking\b/.exec(text);
   if (!m) return null;
   // Following lines are joined on: Claude Code wraps a long path at the window width (narrow on a phone). A line
   // with no space is more of the path; its own next sentence always has spaces.
@@ -206,6 +209,8 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
         return;
       }
       if (e.key === 'Enter') {
+        // A focused button or link gets its own Enter, not the highlighted choice.
+        if (isInteractiveTarget(e.target as Element)) return;
         e.preventDefault();
         activate(focusIdx);
         return;
@@ -271,6 +276,7 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
                   disabled={sending}
                   onClick={() => activate(index)}
                   onMouseEnter={() => setFocusIdx(index)}
+                  onFocus={() => setFocusIdx(index)}
                   className={`px-3 ${pad} text-xs font-medium rounded-lg transition-colors disabled:opacity-50 ${isExit(btn.label)
                     ? 'bg-red-400/60 hover:bg-red-400/80 text-red-100'
                     : 'bg-green-400/60 hover:bg-green-400/80 text-green-100'} ${focusIdx === index ? 'ring-2 ring-white/40' : ''}`}
@@ -328,6 +334,7 @@ export default React.memo(function PromptCard({ prompt, onSelect }: Props) {
                   disabled={sending}
                   onClick={() => activate(index)}
                   onMouseEnter={() => setFocusIdx(index)}
+                  onFocus={() => setFocusIdx(index)}
                   title={confirming ? 'Sets a Claude Code preference for every future session' : undefined}
                 >
                   {shortcut && (

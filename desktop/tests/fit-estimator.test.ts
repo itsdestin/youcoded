@@ -258,6 +258,26 @@ describe('estimateFit — the four tiers', () => {
     expect(r.label).toBe('Too large for this machine');
   });
 
+  it('a model the machine can hold, but not while other apps are using it, is not called too large', () => {
+    // 8 GB card, 64 GB of memory in all, only 4 GB free this minute: the same model read "fits after closing
+    // things" an hour ago and must not read "Too large for this machine" now.
+    const busy = estimateFit(inputs({
+      modelBytes: 20 * GB, poolIsDedicatedVram: true, totalMemBytes: 64 * GB, availableBytes: 4 * GB,
+    }));
+    expect(busy.fit).toBe('tight');
+    expect(busy.label).toBe('Will be tight — close other apps first');
+    expect(busy.breakdown!.memory!.why).toMatch(/free right now\. Closing other apps frees more/);
+    // The same machine with no graphics chip.
+    const ramOnly = estimateFit(inputs({
+      modelBytes: 20 * GB, poolBytes: 32 * GB, poolIsGpu: false, totalMemBytes: 32 * GB, availableBytes: 4 * GB, loadedBytes: 20 * GB,
+    }));
+    expect(ramOnly.label).toBe('Will be tight — close other apps first');
+    // More than the card and all the memory together is still too large.
+    expect(estimateFit(inputs({
+      modelBytes: 80 * GB, poolIsDedicatedVram: true, totalMemBytes: 64 * GB, availableBytes: 60 * GB,
+    })).fit).toBe('too-large');
+  });
+
   it('resident models come off the pool, and never take it below zero', () => {
     expect(estimateFit(inputs({ modelBytes: 6 * GB, loadedBytes: 0 })).fit).toBe('fits');
     expect(estimateFit(inputs({ modelBytes: 6 * GB, loadedBytes: 4 * GB })).fit).toBe('tight');
@@ -297,7 +317,7 @@ describe('estimateFit — the four tiers', () => {
       modelBytes: 30 * GB, kvBytes: 100 * GB, poolBytes: 40 * GB, availableBytes: 32 * GB,
     }));
     expect(r.fit).toBe('tight');
-    expect(r.label).toBe('Will be tight — lower its context length');
+    expect(r.label).toBe('Will be tight — slow or forgetful');
     expect(r.label).not.toMatch(/splits/i);
   });
 
@@ -482,6 +502,13 @@ describe('checkMemoryForLoad (create-time guard)', () => {
   it('a text-only model gets no vision row in the line', () => {
     const v = checkMemoryForLoad(inputs({ modelBytes: 9 * GB, kvBytes: 4 * GB, availableBytes: 6 * GB, poolBytes: 80 * GB }));
     expect(v.headline).not.toMatch(/vision/);
+  });
+
+  it('says nothing when the model fits on a separate graphics chip, however little system memory is free', () => {
+    const v = checkMemoryForLoad(inputs({
+      modelBytes: 9 * GB, kvBytes: 4 * GB, availableBytes: 5 * GB, poolBytes: 24 * GB, poolIsGpu: true, poolIsDedicatedVram: true,
+    }));
+    expect(v.verdict).toBe('ok');
   });
 
   it('BLOCKS a model past the pool AND the memory available', () => {

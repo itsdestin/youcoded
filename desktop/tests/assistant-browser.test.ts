@@ -119,6 +119,14 @@ describe('browser runner receipts and continuation', () => {
     await f.dispose();
   });
 
+  it('a link straight to a file is a download, not a failed navigation', async () => {
+    const f = fixture(); f.page.goto.mockRejectedValue(new Error('page.goto: Download is starting'));
+    const r = await runBrowserTool(f.env, 'BrowserNavigate', { url: 'https://example.com/report.pdf' }, f.ctx);
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toContain('the address is a file, so it is downloading');
+    await f.dispose();
+  });
+
   it.each([['net::ERR_BLOCKED_BY_CLIENT', 'blocked'], ['Timeout exceeded', 'loading']])('distinguishes navigation %s with the actual navigation budget and address', async (error, outcome) => {
     const f = fixture();
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -539,6 +547,38 @@ describe('the live picture\'s pace', () => {
     return { service, acks, frame };
   }
 
+  // Chrome on macOS keeps 87 px of a hidden window for a toolbar, so the picture stops short of the page.
+  it('gives the browser window room for the whole page when a picture does not match it', async () => {
+    const sent: [string, unknown][] = [];
+    let onFrame: (f: unknown) => void = () => {};
+    const cdp = {
+      on: (ev: string, cb: (f: unknown) => void) => { if (ev === 'Page.screencastFrame') onFrame = cb; },
+      send: async (method: string, args?: unknown) => { sent.push([method, args]); return { windowId: 7 }; },
+      detach: async () => {},
+    };
+    const page = { isClosed: () => false, viewportSize: () => ({ width: 600, height: 500 }) };
+    const service = new BrowserService({ rootDir: os.tmpdir(), chromium: {} as never, getLaunchConfig: async () => ({ showWindow: false, myChrome: false, browser: null }) });
+    const svc = service as any;
+    svc.context = { newCDPSession: async () => cdp };
+    svc.entry('s').active = page;
+    service.watch('s');
+    const sized = () => sent.filter(([m]) => m === 'Browser.setContentsSize').map(([, a]) => a);
+    const frame = async (deviceWidth: number, deviceHeight: number) => { onFrame({ data: 'x', sessionId: 1, metadata: { deviceWidth, deviceHeight } }); await new Promise((r) => setImmediate(r)); };
+    await new Promise((r) => setImmediate(r));
+    await frame(600, 500);
+    // Larger than the page (another chat's size, or the window's minimum width): left alone, or two would fight.
+    await frame(1800, 900);
+    await frame(606, 500);
+    expect(sized()).toEqual([]);
+    await frame(600, 413);
+    await frame(600, 413); // the same short picture again is not asked for twice
+    expect(sized()).toEqual([{ windowId: 7, width: 600, height: 500 }]);
+    await frame(600, 500);
+    await frame(600, 413); // cut again (a full-page picture resets the window): asked again
+    expect(sized()).toHaveLength(2);
+    service.unwatch('s');
+  });
+
   it('ignores a queued screencast frame after unwatch has detached the view', async () => {
     vi.useFakeTimers();
     const { service, frame } = setup();
@@ -649,6 +689,22 @@ describe('the main process\'s handle on the Browser worker', () => {
     expect(await pending).toEqual({ text: 'The browser stopped unexpectedly during this step. Try again.', isError: true });
     void c.callTool('s', 'BrowserSnapshot', {}, { vision: true });
     expect(fork).toHaveBeenCalledTimes(2);
+  });
+
+  it('a worker that dies with pages open says so, and keeps their addresses for Try again', async () => {
+    const tab = { index: 0, title: 'Catalog', url: 'https://library.example.org/', active: true, loading: false, canGoBack: false, canGoForward: false };
+    const base = { run: 'running' as const, windowShown: false, myChrome: false, browserLabel: 'Chrome', prompt: null, error: null, used: true, busy: false, downloadPercent: null, zoom: null };
+    let w!: ReturnType<typeof fakeWorker>;
+    const c = new BrowserClient({ fork: () => (w = fakeWorker((m, reply) => {
+      if (m.t !== 'call') return;
+      reply({ t: 'state', state: { ...base, sessionId: 'open', tabs: [tab] } });
+      reply({ t: 'state', state: { ...base, sessionId: 'none', tabs: [] } });
+      reply({ t: 'reply', id: m.id, ok: true, value: { text: 'ok' } });
+    })) });
+    await c.callTool('open', 'BrowserSnapshot', {}, { vision: true });
+    w.die();
+    expect(c.cachedState('open')).toMatchObject({ run: 'error', error: 'The browser stopped unexpectedly.', tabs: [tab] });
+    expect(c.cachedState('none')).toMatchObject({ run: 'stopped', error: null });
   });
 
   it('stops forking after three crashes in five minutes', async () => {

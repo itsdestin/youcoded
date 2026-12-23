@@ -1,4 +1,5 @@
 import { NativeHome } from '../native-home';
+import { normalizeSpendPause } from '../../shared/spend-pause';
 
 const CONFIG_FILE = 'config.json';
 
@@ -11,11 +12,19 @@ export class StepGuardSettings {
   constructor(private readonly home: NativeHome) {}
 
   read(): number | null {
+    return normalizeStepGuard(this.readNative('stepGuard'));
+  }
+
+  readSpendPause(): number | null {
+    return normalizeSpendPause(this.readNative('spendPause'));
+  }
+
+  private readNative(key: string): unknown {
     const config = this.home.readJson(CONFIG_FILE);
     if (!config || typeof config !== 'object') return null;
     const native = (config as { native?: unknown }).native;
     if (!native || typeof native !== 'object') return null;
-    return normalizeStepGuard((native as { stepGuard?: unknown }).stepGuard);
+    return (native as Record<string, unknown>)[key];
   }
 
   async update(value: unknown): Promise<number | null> {
@@ -23,7 +32,17 @@ export class StepGuardSettings {
     if (value !== null && normalizeStepGuard(value) === null) {
       throw new TypeError('Step guard must be null or a positive safe integer');
     }
-    const stepGuard = normalizeStepGuard(value);
+    return this.writeNative('stepGuard', normalizeStepGuard(value));
+  }
+
+  async updateSpendPause(value: unknown): Promise<number | null> {
+    if (value !== null && normalizeSpendPause(value) === null) {
+      throw new TypeError('Spending pause must be null or a dollar amount of at least 0.01');
+    }
+    return this.writeNative('spendPause', normalizeSpendPause(value));
+  }
+
+  private async writeNative(key: string, next: number | null): Promise<number | null> {
     await this.home.mutateJson(CONFIG_FILE, (current) => {
       const config = current && typeof current === 'object'
         ? { ...(current as Record<string, unknown>) }
@@ -31,11 +50,11 @@ export class StepGuardSettings {
       const native = config.native && typeof config.native === 'object'
         ? { ...(config.native as Record<string, unknown>) }
         : {};
-      if (stepGuard === null) delete native.stepGuard;
-      else native.stepGuard = stepGuard;
+      if (next === null) delete native[key];
+      else native[key] = next;
       config.native = native;
       return config;
     });
-    return stepGuard;
+    return next;
   }
 }

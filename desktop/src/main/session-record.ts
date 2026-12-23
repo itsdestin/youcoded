@@ -14,6 +14,7 @@ import type { SessionSummary } from '../shared/session-summary-types';
 import type { SessionLive } from '../shared/session-live-types';
 import type { BrowserPrompt } from '../shared/browser-types';
 import type { MediaAskFact, MediaJobFact } from '../shared/media-types';
+import type { LimitResumeView } from '../shared/session-live-types';
 import { mediaAskWaits } from '../shared/media-types';
 import { isHumanUserMessage } from './media/human-message';
 import type { InputBlock } from '../shared/cc-input-focus';
@@ -35,6 +36,8 @@ const TAIL_LIVE_KINDS = new Set(['model-switch', 'model-switch-retract', 'clear'
 export const PTY_STREAM_UNITS = 4 * 1024 * 1024;
 /** While the newest terminal chunk is this small, append INTO it instead of pushing another entry (one-keystroke chunks). */
 const PTY_CHUNK_COALESCE_BELOW = 4096;
+/** How far into a trimmed window to look for a clean start; binary output with none is sent as it is. */
+const PTY_HEAD_SEARCH_UNITS = 8192;
 /** Prompt cards held open per session: a card is a menu on a terminal screen, so more than a handful at once is a runaway. */
 const OPEN_PROMPTS_MAX = 20;
 /** A session cannot hold more open asks than this (a runaway producer must not grow it without bound). */
@@ -273,6 +276,8 @@ interface Rec {
   mediaAsk: MediaAskFact | null;
   /** The videos being made for this conversation (a session-live `media-jobs`), replayed to a late screen like mediaAsk. */
   mediaJobs: MediaJobFact[];
+  /** "Continue when my limit resets": undefined until first said, so a later screen is told "nothing now" too. */
+  limitResume?: LimitResumeView | null;
   /** The `permission_mode` of the newest hook event, or null. The media Full Auto gate reads it beside the scraped mode. */
   hookPermissionMode: string | null;
   /** The latest progress of each workflow this session ran (session-live `workflow`), newest last, at most WORKFLOWS_KEPT. */
@@ -726,8 +731,11 @@ export class SessionRecords {
     const total = pty.base + pty.length;
     let from = pty.base;
     let reset = false;
-    if (have && have.epoch === rec.epoch && typeof have.units === 'number' && have.units >= pty.base && have.units <= total) from = have.units;
-    else reset = !!have && typeof have.epoch === 'string';
+    let continuing = false;
+    if (have && have.epoch === rec.epoch && typeof have.units === 'number' && have.units >= pty.base && have.units <= total) {
+      from = have.units;
+      continuing = true;
+    } else reset = !!have && typeof have.epoch === 'string';
     let skip = from - pty.base;
     const parts: string[] = [];
     for (const chunk of pty.chunks) {
@@ -735,7 +743,18 @@ export class SessionRecords {
       parts.push(skip > 0 ? chunk.slice(skip) : chunk);
       skip = 0;
     }
-    return { epoch: rec.epoch, offset: from, data: parts.join(''), reset };
+    let data = parts.join('');
+    // Once trimmed, the window can start inside a colour or title code, whose tail a screen drawing from here would
+    // print as text. Start at the next line or code instead; `offset` moves with it, so positions stay true.
+    if (!continuing && from > 0) {
+      const at = data.slice(0, PTY_HEAD_SEARCH_UNITS).search(/[\n\x1b]/);
+      if (at >= 0) {
+        const cut = data[at] === '\n' ? at + 1 : at;
+        data = data.slice(cut);
+        from += cut;
+      }
+    }
+    return { epoch: rec.epoch, offset: from, data, reset };
   }
 
   /** A message with this id was accepted (by the native host, or the terminal write): see sendOutcomes. */
@@ -900,6 +919,7 @@ export class SessionRecords {
     if (rec.queueSnapshot) out.push({type:'session:live',payload:{sessionId,...rec.queueSnapshot}});
     if (rec.browserAsk) out.push({ type: 'session:live', payload: { sessionId, kind: 'browser-ask', prompt: rec.browserAsk } });
     if (rec.mediaAsk) out.push({ type: 'session:live', payload: { sessionId, kind: 'media-ask', ask: rec.mediaAsk } });
+    if (rec.limitResume !== undefined) out.push({ type: 'session:live', payload: { sessionId, kind: 'limit-resume', limit: rec.limitResume } });
     if (rec.mediaJobs.length) out.push({ type: 'session:live', payload: { sessionId, kind: 'media-jobs', jobs: rec.mediaJobs } });
     for (const [toolUseId, progress] of rec.workflows ?? []) out.push({ type: 'session:live', payload: { sessionId, kind: 'workflow', toolUseId, progress } });
     if (rec.runningWork) out.push({ type: 'session:live', payload: { sessionId, kind: 'running-work', work: rec.runningWork } });
@@ -1089,6 +1109,7 @@ export class SessionRecords {
         if (typeof d.model === 'string' && d.model && d.model !== '<synthetic>') f.model = d.model;
         return;
       case 'assistant-thinking': {
+        if (d.turnStarted) { this.startTurn(rec); f.working = true; f.attention = 'ok'; return; }
         if (!stamped) this.noteActivity(rec);
         if (d.text) { f.hasHistory = true; f.attention = 'ok'; return; }
         if (d.toolPreparing) f.attention = 'ok';
@@ -1263,6 +1284,9 @@ export class SessionRecords {
       case 'media-ask':
         if (live.ask?.id !== rec.mediaAsk?.id && mediaAskWaits(live.ask)) rec.alerts++;
         rec.mediaAsk = live.ask && typeof live.ask === 'object' && typeof live.ask.id === 'string' ? (live.ask as MediaAskFact) : null;
+        return;
+      case 'limit-resume':
+        rec.limitResume = live.limit && typeof live.limit === 'object' ? (live.limit as LimitResumeView) : null;
         return;
       case 'media-jobs':
         rec.mediaJobs = Array.isArray(live.jobs) ? (live.jobs as MediaJobFact[]) : [];

@@ -40,6 +40,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
@@ -61,8 +63,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.youcoded.app.bridge.HostJsBridge
+import com.youcoded.app.runtime.BackendLog
 import com.youcoded.app.runtime.BackendService
 import com.youcoded.app.runtime.RuntimeInstaller
+import com.youcoded.app.runtime.openSystemScreen
 import com.youcoded.app.ui.AppWebView
 import com.youcoded.app.ui.BrandLoadingScreen
 import com.youcoded.app.ui.LegacyStorageMigration
@@ -80,6 +84,8 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     private var loadedToken: String? = null
     /** The page has drawn something real (see Page). Until then the brand loading screen covers it. */
     private val pageReady = mutableStateOf(false)
+    /** Raised when the page's process dies: Compose then builds a new WebView and loads it again. */
+    private val pageGeneration = mutableIntStateOf(0)
     private lateinit var host: HostJsBridge
     private val showQr = mutableStateOf<((String?) -> Unit)?>(null)
     private var pendingMic: ((Boolean?) -> Unit)? = null
@@ -93,10 +99,30 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         pendingMic?.invoke(granted); pendingMic = null
     }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private var pendingDownload: (() -> Unit)? = null
+    private val storagePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+        // Refused: the download then fails and says so.
+        pendingDownload?.invoke(); pendingDownload = null
+    }
     private var pendingHostPick: ((List<Uri>) -> Unit)? = null
     // The paperclip's picker (HostJsBridge "android:pick-files"): separate from the WebView's own file chooser below.
     private val hostFilePicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         pendingHostPick?.invoke(uris); pendingHostPick = null
+    }
+    // "Save as document" (HostJsBridge "android:save-text-file"): the system's own save box, so no storage permission.
+    private var pendingSave: Pair<String, (Boolean, String?) -> Unit>? = null
+    private val documentSaver = registerForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        val (text, done) = pendingSave ?: return@registerForActivityResult
+        pendingSave = null
+        if (uri == null) { done(false, null); return@registerForActivityResult }
+        // Off the main thread: the chosen place may be a cloud drive.
+        kotlin.concurrent.thread {
+            val error = runCatching {
+                val out = contentResolver.openOutputStream(uri, "wt") ?: error("that place would not open")
+                out.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            }.exceptionOrNull()
+            done(error == null, error?.let { it.message ?: it.javaClass.simpleName })
+        }
     }
     private val filePicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         pendingFiles?.onReceiveValue(uris.toTypedArray()); pendingFiles = null
@@ -118,13 +144,17 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val state by BackendService.state.collectAsStateWithLifecycle()
                     val s0 = state
+                    // The assistant restarting under a loaded page reloads it: cover it and say so, rather than blink.
+                    LaunchedEffect(s0 is BackendService.State.Starting) {
+                        if (s0 is BackendService.State.Starting && loadedToken != null) pageReady.value = false
+                    }
                     // The page loads UNDER the loading screen, which fades only on pageReady, so no half-drawn frames show.
                     val covered = !pageReady.value && s0 !is BackendService.State.Failed
                     if (!(s0 is BackendService.State.Starting && loadedToken == null)) Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                        // One call for Ready and Starting: a call in each would swap the page's holder on every restart.
                         when (val s = state) {
-                            is BackendService.State.Ready -> Page(s)
-                            is BackendService.State.Starting -> Page(null)
-                            is BackendService.State.Failed -> Failed(s.message)
+                            is BackendService.State.Failed -> Failed(s.message, s.outOfSpace)
+                            else -> key(pageGeneration.intValue) { Page(s as? BackendService.State.Ready) }
                         }
                         showQr.value?.let { done ->
                             QrScannerOverlay(
@@ -147,6 +177,12 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         super.onNewIntent(intent)
         setIntent(intent)
         openSessionFrom(intent)
+        nudgeShared()
+    }
+
+    /** ShareActivity brought the app forward with something waiting: tell an already-loaded page. */
+    private fun nudgeShared() {
+        if (com.youcoded.app.bridge.ShareInbox.hasPending()) host.shareArrived()
     }
 
     private fun openSessionFrom(intent: android.content.Intent?) {
@@ -161,11 +197,16 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     @Composable
     private fun Page(ready: BackendService.State.Ready?) {
         AndroidView(modifier = Modifier.fillMaxSize(), factory = {
-            webView ?: AppWebView.create(this, host, RuntimeInstaller(applicationContext).home) { cb ->
-                pendingFiles?.onReceiveValue(null)
-                pendingFiles = cb
-                filePicker.launch("*/*")
-            }.also { webView = it }
+            // After the failure screen the kept page still sits in its old holder, and Android refuses a second parent.
+            webView?.also { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+                ?: AppWebView.create(this, host, RuntimeInstaller(applicationContext).home, { cb ->
+                    pendingFiles?.onReceiveValue(null)
+                    pendingFiles = cb
+                    openSystemScreen({ filePicker.launch("*/*") }) {
+                        pendingFiles?.onReceiveValue(null); pendingFiles = null
+                        sayNoFilePicker()
+                    }
+                }, ::withStorageAccess, ::replaceDeadPage).also { webView = it }
         })
         // No imePadding: resizing the WebView on every keyboard frame is very slow. The page keeps its size
         // and is told the keyboard height (hooks/useVisualViewport.ts), measured above the navigation bar.
@@ -213,7 +254,8 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
             val started = System.currentTimeMillis()
             while (!pageReady.value) {
                 delay(150)
-                webView?.evaluateJavascript("!!window.__ycBootReady") { if (it == "true") pageReady.value = true }
+                // The address check: after a restart the old page is still there, already "ready", until the new one loads.
+                webView?.evaluateJavascript("!!window.__ycBootReady && location.search.includes('bridgeToken=${ready.token}')") { if (it == "true") pageReady.value = true }
                 if (System.currentTimeMillis() - started > 20_000) pageReady.value = true
             }
         }
@@ -221,6 +263,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
             if (ready != null && ready.token != loadedToken) {
                 loadedToken = ready.token
                 host.expectedToken = ready.token
+                AppWebView.backendPort = ready.port // WHY: the wall's loopback address is exempt from the router only on this exact port (task 20)
                 val view = webView
                 if (view != null) {
                     // Saved look settings are per address: copy them from the old file:// page first. Always opens the
@@ -230,6 +273,29 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
             }
         }
     }
+
+    /** Android 9 (API 28) needs the storage permission to save into Downloads; later versions need none. */
+    private fun withStorageAccess(then: () -> Unit) {
+        if (Build.VERSION.SDK_INT > 28 || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) { then(); return }
+        pendingDownload = then
+        storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    }
+
+    /** The page's process was killed (low memory) or crashed. The assistant runs on; only the page is rebuilt. */
+    private fun replaceDeadPage(dead: WebView): Boolean {
+        // Unhandled means Android closes the app, which beats rebuilding a page that dies on every load.
+        if (!pageRebuilds.allow(android.os.SystemClock.elapsedRealtime())) return false
+        (dead.parent as? android.view.ViewGroup)?.removeView(dead)
+        dead.destroy()
+        if (webView !== dead) return true
+        webView = null
+        loadedToken = null
+        pageReady.value = false
+        pageGeneration.intValue++
+        return true
+    }
+
+    private val pageRebuilds = com.youcoded.app.runtime.RebuildLimit()
 
     /** The brand loading screen (ui/BrandLoading.kt). Dark status-bar icons while it shows, so they read on the lavender;
      *  the page sets its own once it loads, so the previous setting is put back when this screen goes. */
@@ -248,7 +314,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
 
     /** Start failure: a plain sentence claiming no cause, details folded, Try again and Report bug. */
     @Composable
-    private fun Failed(detail: String) {
+    private fun Failed(detail: String, outOfSpace: Boolean) {
         val retrying = remember { mutableStateOf(false) }
         val showDetails = remember { mutableStateOf(false) }
         // Report bug shows what the report holds, with the log lines optional, before anything public opens.
@@ -262,7 +328,8 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
             Text("YouCoded couldn’t start its assistant", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
             Spacer(Modifier.height(12.dp))
             Text(
-                "Something went wrong while starting up. Your chats and files are safe. Trying again often fixes it; if it keeps happening, send us a report.",
+                if (outOfSpace) "Your phone is out of storage space. Free some space, then try again. Your chats and files are safe."
+                else "Something went wrong while starting up. Your chats and files are safe. Trying again often fixes it; if it keeps happening, send us a report.",
                 style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(16.dp))
@@ -299,9 +366,9 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
 
     /** The end of the backend's log, cut to what fits in a link (GitHub rejects very long ones): what a report would carry. */
     private fun startupLogLines(detail: String): List<String> {
-        var lines = runCatching {
-            java.io.File(RuntimeInstaller(applicationContext).userData, "backend.log").readLines().takeLast(40)
-        }.getOrElse { listOf(detail) }.ifEmpty { listOf(detail) }.map { it.take(400) }
+        val dir = RuntimeInstaller(applicationContext).userData
+        fun tail(name: String) = runCatching { java.io.File(dir, name).readLines() }.getOrDefault(emptyList())
+        var lines = BackendLog.report(tail(BackendLog.PREVIOUS), tail(BackendLog.CURRENT)).ifEmpty { listOf(detail) }.map { it.take(400) }
         while (Uri.encode(lines.joinToString("\n")).length > 5500 && lines.size > 1) lines = lines.drop(1)
         return lines
     }
@@ -336,7 +403,27 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         if (isFinishing || isDestroyed) { done(emptyList()); return }
         pendingHostPick?.invoke(emptyList())
         pendingHostPick = done
-        hostFilePicker.launch("*/*")
+        openSystemScreen({ hostFilePicker.launch("*/*") }) {
+            pendingHostPick = null
+            sayNoFilePicker()
+            done(emptyList())
+        }
+    }
+
+    private fun sayNoFilePicker() {
+        android.widget.Toast.makeText(this, "This phone has no app for choosing files.", android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    override fun saveTextFile(name: String, text: String, done: (Boolean, String?) -> Unit) {
+        if (isFinishing || isDestroyed) { done(false, null); return }
+        pendingSave?.second?.invoke(false, null)
+        pendingSave = text to done
+        try {
+            documentSaver.launch(name)
+        } catch (e: android.content.ActivityNotFoundException) {
+            pendingSave = null
+            done(false, "this phone has no screen for choosing where to save a file")
+        }
     }
 
     override fun setBackStackEmpty(empty: Boolean) { backCallback.isEnabled = !empty }
@@ -350,7 +437,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
             private set
     }
 
-    override fun onStart() { super.onStart(); visible = true }
+    override fun onStart() { super.onStart(); visible = true; nudgeShared() }
     override fun onStop() { visible = false; super.onStop() }
 
     override fun onDestroy() {

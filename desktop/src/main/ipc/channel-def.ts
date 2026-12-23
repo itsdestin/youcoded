@@ -15,7 +15,7 @@ export interface DesktopServices {
   sendToPhones(message: { type: string; payload: unknown }): void;
   /** Folders of every open session (the document-comment folder gate). */
   sessionRoots(): string[];
-  sessionManager: CreateSessionDeps['sessionManager'] & { getSession(id: string): { cwd: string } | undefined };
+  sessionManager: CreateSessionDeps['sessionManager'] & { getSession(id: string): { cwd: string } | undefined; ensureClaudeCode(): Promise<void> };
 }
 /** The calling window's web contents, desktop door only. */
 interface DesktopSender { id: number; isDestroyed?(): boolean; send?(channel: string, ...args: any[]): void; once?(event: string, listener: () => void): unknown; on?(event: string, listener: (...args: any[]) => void): unknown }
@@ -48,6 +48,10 @@ interface RemoteServices {
   acceptsBinary?(): boolean;
   /** For the read-only admin channels. */
   host: RemoteHost;
+  /** WHY (pages sharing task 20): the second-port wall listener of the host this phone is on. `port()` is null while that listener is
+   *  not running (remote access off, or its port was taken), and then wall:open answers WALL_UNAVAILABLE. `peer()` is this
+   *  phone's network address, which the wall binds a document to. */
+  wall?: { port(): number | null; peer(): string };
 }
 /** The slice of the remote-access host the admin entries read. */
 export interface RemoteHost {

@@ -65,7 +65,7 @@ function utilizationColor(pct: number | null | undefined): string {
   return '#10b981';
 }
 
-function WindowRow({ label, win }: { label: string; win: PlanWindow }) {
+export function WindowRow({ label, win }: { label: string; win: PlanWindow }) {
   const color = utilizationColor(win.utilization);
   return (
     <div>

@@ -1,3 +1,4 @@
+import { loadableThemeAddress } from './theme-file-address';
 import { contrastOfLuminance, mixRgb, parseHex, rgbLuminance, toHex } from './colour-math';
 import type { ThemeTokens, ThemeShape, ThemeFont, ThemeBackground, ThemeLayout, ThemeEffects, ThemeOverlay, ThemeDefinition, ChromeStyle } from './theme-types';
 // Dev-only `?chrome=` override; a no-op in production (workbench-mode.ts).
@@ -476,6 +477,11 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
     root.style.setProperty(prop, value);
   }
 
+  // index.html paints the next launch with these before any script loads. Not a `youcoded-` key: theme-default.ts reads
+  // any of those as an install already in use.
+  // benign: without it that launch shows the stylesheet's default for a moment
+  try { localStorage.setItem('yc-boot-theme', JSON.stringify({ mode: theme.dark ? 'dark' : 'light', vars: buildTokenCSS(theme.tokens) })); } catch {}
+
   // 3. Shape radius overrides
   // Clear every radius first so a theme that sets none doesn't inherit the previous corners.
   for (const key of ['radius', 'radius-sm', 'radius-md', 'radius-lg', 'radius-xl', 'radius-2xl', 'radius-full']) {
@@ -570,7 +576,7 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
     }
     // Sanitized at the point of use: hand-installed and synced themes skip the registry's
     // check. A clean stylesheet comes back byte-identical.
-    customEl.textContent = sanitizeCSS(theme.custom_css);
+    customEl.textContent = loadableThemeAddress(sanitizeCSS(theme.custom_css)); // after: the sanitizer refuses every http address
   } else if (customEl) {
     customEl.textContent = '';
   }

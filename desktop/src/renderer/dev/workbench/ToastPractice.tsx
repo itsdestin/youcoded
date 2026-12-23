@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { announce, announceFailed } from '../../utils/announce';
 import { LOST_SEND_NOTICE } from '../../state/submit-outgoing';
-import { savedPasswordRefusedNotice } from '../../remote-gate';
+import { savedPasswordRefusedNotice } from '../../saved-computer-notices';
 import { announcePluginTurnedOff } from '../../utils/plugin-off-notice';
 import { announceDamagedFile } from '../../utils/settings-repair-notice';
 import { announceSessionLost } from '../../utils/session-lost-notice';

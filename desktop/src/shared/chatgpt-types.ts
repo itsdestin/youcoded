@@ -24,7 +24,7 @@ export type ChatGptRouteName = 'codex' | 'official';
 export type ChatGptAccountStatus =
   /** `reauth`: the sign-in was made on the other route. `expired`: the app deleted a sign-in OpenAI refused to renew, so the
    *  card says "expired" rather than "Not signed in". */
-  | { state: 'signed-out'; reauth?: boolean; expired?: boolean }
+  | { state: 'signed-out'; reauth?: boolean; expired?: boolean; /** Why the last browser sign-in ended without one. */ signInFailed?: string }
   /** The browser tab is open; we are waiting for OpenAI's callback. */
   | { state: 'waiting' }
   | {

@@ -12,6 +12,7 @@ import { ScreenMark } from '../../shoot-mode';
 
 const MENU_WIDTH = 264; // w-[264px] below
 import { SectionLabel } from '../ui';
+import { FILTER_CHIP_ACTIVE, FILTER_CHIP_BASE, FILTER_CHIP_INACTIVE } from '../ui/FilterChip';
 
 const TYPE_OPTIONS: { value: FileTypeGroup; label: string }[] = [
   { value: 'document', label: 'Documents' },
@@ -36,12 +37,8 @@ function Chip({ active, onClick, multi, children }: {
       aria-checked={multi ? undefined : active}
       aria-pressed={multi ? active : undefined}
       onClick={onClick}
-      // The theme's control corner, not a fixed pill.
-      className={`px-2.5 py-1 rounded-control text-xs transition-colors ${
-        active
-          ? 'bg-accent text-on-accent'
-          : 'bg-inset text-fg-2 hover:text-fg border border-edge hover:border-edge-dim'
-      }`}
+      // The shared filter pill's look; this one also needs a radio role, which FilterChip has not.
+      className={`${FILTER_CHIP_BASE} ${active ? FILTER_CHIP_ACTIVE : FILTER_CHIP_INACTIVE}`}
     >
       {children}
     </button>

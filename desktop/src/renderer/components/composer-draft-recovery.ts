@@ -1,4 +1,4 @@
-import { clearRecoveryDraft, readRecoveryDraft, writeRecoveryDraft } from '../state/draft-recovery';
+import { clearRecoveryDraft, readRecoveryDraft, recoveryDraftIds, writeRecoveryDraft } from '../state/draft-recovery';
 import { expandDraftTokens, makeDraftToken, splitComposeRefs } from './context-menu/compose-ref';
 
 /** Turns sent-form reference markers back into composer chips (draft tokens). */
@@ -22,12 +22,35 @@ export function joinDrafts(first: { text: string; attachments: string[] }, then:
   };
 }
 
+// Which saved conversation each chat is showing. A Claude Code chat gets a new id every time it is opened, so
+// after a quit its unsent words are found again by conversation.
+const conversations = new Map<string, string>();
+
+export function noteDraftConversation(chatId: string, conversationId: string | undefined): void {
+  if (!chatId || !conversationId || conversations.get(chatId) === conversationId) return;
+  conversations.set(chatId, conversationId);
+  const saved = readRecoveryDraft(`composer:${chatId}`);
+  if (saved) writeRecoveryDraft(`composer:${chatId}`, { ...saved, conversation: conversationId });
+}
+
+/** A conversation was reopened as `chatId`: hand `move` every draft left under an earlier id of it. */
+export function bringBackDrafts(conversationId: string, chatId: string, move: (from: string, to: string) => void): void {
+  noteDraftConversation(chatId, conversationId);
+  for (const from of recoveryDraftIds('composer:')) {
+    if (from !== chatId && readRecoveryDraft(`composer:${from}`)?.conversation === conversationId) move(from, chatId);
+  }
+}
+
 export function writeComposerDraft(key: string, draft: { text: string; attachments: string[] }): void {
-  writeRecoveryDraft(key, { ...draft, text: expandDraftTokens(draft.text) });
+  // After a window reload the map is empty; the saved copy still knows its conversation.
+  const conversation = conversations.get(key.slice('composer:'.length)) ?? readRecoveryDraft(key)?.conversation;
+  writeRecoveryDraft(key, { ...draft, text: expandDraftTokens(draft.text), ...(conversation ? { conversation } : {}) });
 }
 
 /** For a chat with no message box on screen: put text ahead of its saved draft. */
 export function addToStoredDraft(id: string, first: { text: string; attachments: string[] }): void {
+  // The main box, when there is one, holds its own newer copy of other chats' drafts and would write over storage.
+  if (boxAdd) { boxAdd(id, first.text, first.attachments); return; }
   const saved = readComposerDraft(`composer:${id}`);
   writeComposerDraft(`composer:${id}`, joinDrafts(first, { text: saved?.text ?? '', attachments: saved?.attachments ?? [] }));
 }
@@ -38,3 +61,20 @@ export function moveStoredDraft(from: string, to: string): void {
   if (saved) addToStoredDraft(to, { text: saved.text, attachments: saved.attachments ?? [] });
   clearRecoveryDraft(`composer:${from}`);
 }
+
+// A chat moving to another window takes its unsent words: the computer asks this window for them
+// (main/ipc/detach.ts). The main message box offers its own, which is newer than the stored copy.
+type Draft = { text: string; attachments: string[] };
+let box: ((sessionId: string) => Draft) | null = null;
+let boxAdd: ((sessionId: string, text: string, attachments: string[]) => void) | null = null;
+export function offerMovingDraft(read: (sessionId: string) => Draft, add?: NonNullable<typeof boxAdd>): () => void {
+  box = read;
+  boxAdd = add ?? null;
+  return () => { if (box === read) { box = null; boxAdd = null; } };
+}
+function movingDraft(sessionId: string): Draft {
+  const saved = box ? box(sessionId) : readComposerDraft(`composer:${sessionId}`);
+  // Sent form: chip tokens mean nothing to another window.
+  return { text: expandDraftTokens(saved?.text ?? ''), attachments: saved?.attachments ?? [] };
+}
+if (typeof window !== 'undefined') (window as { __youcodedMovingDraft?: typeof movingDraft }).__youcodedMovingDraft = movingDraft;

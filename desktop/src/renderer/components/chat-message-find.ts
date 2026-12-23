@@ -1,6 +1,8 @@
+import { startsWord } from '../../shared/word-match';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
+import { remarkMathSpans } from './math/math-syntax';
 import type { AssistantTurn, TimelineEntry } from '../state/chat-types';
 import { projectTimeline } from '../state/timeline-presentation';
 import { detectLinkTokens } from './markdown-linkify';
@@ -11,7 +13,7 @@ import { splitComposeRefs } from './context-menu/compose-ref';
 type MarkdownNode = { type: string; value?: string; lang?: string; children?: MarkdownNode[] };
 export interface MessageFindRow { id: string; bodies: readonly string[]; markdown: boolean; attachments?: readonly string[] }
 export interface MessageFindHit { id: string; body: number; ordinal: number }
-const parser = unified().use(remarkParse).use(remarkGfm);
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMathSpans);
 const DOM_BLOCK = 'p,pre,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,hr';
 
 export function extractMessageFindRows(timeline: readonly TimelineEntry[], turns: ReadonlyMap<string, AssistantTurn>): MessageFindRow[] {
@@ -75,7 +77,8 @@ function markdownBlocks(source: string): string[] {
     if (node.type === 'text') return inLink ? node.value ?? '' : visiblePaths(node.value ?? '');
     if (node.type === 'inlineCode') return visiblePaths(node.value ?? '');
     if (node.type === 'break') return '\n';
-    if (node.type === 'image' || node.type === 'html') return '';
+    // A formula is skipped on screen too (data-message-find-ignore), so it is not counted here.
+    if (node.type === 'image' || node.type === 'html' || node.type === 'ycMath') return '';
     return node.children?.map((child) => inline(child, inLink || node.type === 'link' || node.type === 'linkReference')).join('') ?? '';
   };
   let closedDisclosure = false;
@@ -247,13 +250,15 @@ export function messageBodyBlocks(root: HTMLElement): string[] {
   return domBlocks(root).map(({ text, nodes }) => nodes[0]?.parentElement?.closest('pre') ? text.replace(/\n$/, '') : text);
 }
 
-export function resolveBodyRanges(root: HTMLElement, query: string): Range[] {
+export function resolveBodyRanges(root: HTMLElement, query: string, wordStart = false): Range[] {
   if (!query) return [];
   const blocks = domBlocks(root);
   const ranges: Range[] = [];
   const q = query.toLowerCase();
   for (const block of blocks) {
     for (const match of matchingOffsets(block.text, q)) {
+      // Past-chat search marks only what it matched; Find in chat marks any part of a word.
+      if (wordStart && !startsWord(block.text, match.start)) continue;
       const locate = (position: number) => {
         let remaining = position;
         for (const text of block.nodes) {

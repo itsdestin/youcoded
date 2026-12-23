@@ -1,9 +1,16 @@
 import React, { useState } from 'react';
-import { Dialog, SettingRow, SegmentedTabs, Callout, Button, SectionLabel, FoldRow } from './ui';
+import { Dialog, SettingRow, SegmentedTabs, Callout, Button, SectionLabel, FoldRow, ErrorState } from './ui';
+import { EveryProjectFile, FileRow, SkippedImports, folderOf, ruleWhen } from './SessionContextFiles';
+import { ContextEditorOverlay } from './project-view/ContextEditorOverlay';
+import { getCapabilities, isRemoteMode } from '../platform';
+import { featureWorks } from '../feature-gate';
 import { UnifiedDiff } from './diff/UnifiedDiff';
 import MarkdownContent from './MarkdownContent';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
+import { OPEN_ASSISTANTS_EVENT, requestAssistantEdit } from './open-assistants';
 import type { SessionContext, SessionContextSkill } from '../state/chat-types';
+import type { SessionContextFile } from '../../shared/types';
+import type { ProjectInstructionSummary } from '../../shared/project-instruction-summary';
 import { wasTrimmed, useSessionContextText } from './session-context-facts';
 
 // SessionContextPopup — "What the assistant was given": what this chat started
@@ -71,9 +78,37 @@ const TOOL_BLURBS: Record<string, string> = {
   TodoWrite: 'Keeps a checklist of what it is working on.',
   WebFetch: 'Opens a web page and reads it.',
   WebSearch: 'Searches the web.',
-  Task: 'Hands a piece of work to a helper that works on its own.',
+  Task: 'Hands a piece of work to a specialist that works on its own.',
   Skill: 'Loads a set of step-by-step instructions you have installed.',
   AskUserQuestion: 'Stops and asks you a question when it needs a decision.',
+  ExitPlanMode: 'Shows you its plan to approve before it changes anything.',
+  BashOutput: 'Checks on a command still running in the background.',
+  KillShell: 'Stops a command running in the background.',
+  SendUserFile: 'Hands you a finished file.',
+  SendUserLink: 'Hands you a finished web link.',
+  ProposeAutomation: 'Suggests a job that runs by itself. Nothing runs until you turn it on.',
+  NotifyUser: 'Sends you a notification.',
+  ReadFileComments: 'Reads the comments on a file.',
+  AddComment: 'Adds a comment to a file.',
+  ReplyToComment: 'Replies to a comment on a file.',
+  ResolveComment: 'Marks a comment as resolved.',
+  ReopenComment: 'Reopens a resolved comment.',
+  MoveComment: 'Moves a comment to another part of a file.',
+  ModelSearch: 'Looks up which models a specialist can run on.',
+  AskAgent: 'Hands a task to another coding agent installed on your computer.',
+  BrowserNavigate: 'Opens a web page in the browser.',
+  BrowserHistory: 'Goes back or forward in the browser.',
+  BrowserZoom: 'Zooms a web page in or out.',
+  BrowserSnapshot: 'Reads what is on the web page.',
+  BrowserAct: 'Clicks and types on a web page.',
+  BrowserScreenshot: 'Takes a picture of the web page.',
+  BrowserTabs: 'Lists, switches and closes its browser tabs.',
+  BrowserWait: 'Waits for a web page to change.',
+  BrowserAskUser: 'Asks you to do a step in the browser, such as signing in.',
+  make_picture: 'Makes a picture. This can cost money.',
+  make_sound: 'Makes spoken audio. This can cost money.',
+  make_video: 'Makes a video. This can cost money.',
+  MakeDocument: 'Makes a spreadsheet, Word document or PDF.',
 };
 
 // Built-in tools only: an add-on's tools are listed by name under the add-on's own row.
@@ -91,7 +126,7 @@ function Md({ text, flush = false }: { text: string; flush?: boolean }) {
     // Fill and border on an outer box: the scroll fade is a mask and would fade them too.
     <div className={`bg-well overflow-hidden ${flush ? '' : 'rounded-lg border border-edge-dim'}`}>
     <div className={`scroll-mask max-h-64 overflow-y-auto p-3 ${MD_SCALE}`}>
-      <MarkdownContent content={text} />
+      <MarkdownContent content={text} literalHtml />
     </div>
     </div>
   );
@@ -154,9 +189,14 @@ function CutBlock({ fullText, supplied, what }: { fullText?: string | null; supp
 /** A file's text, fetched when this block is on screen (it does not ride with the
  *  context). A failure names no cause: there are several. */
 function FileText({ sessionId, kind, id, what }: { sessionId?: string; kind: 'project' | 'user' | 'skill'; id?: string; what: string }) {
-  const fetched = useSessionContextText(sessionId, kind, id, true);
+  const [attempt, setAttempt] = useState(0);
+  const fetched = useSessionContextText(sessionId, kind, id, true, attempt);
   if (!fetched || fetched.state === 'loading') return <p className="p-3 text-2xs text-fg-muted">Reading…</p>;
-  if (fetched.state === 'error') return <p className="p-3 text-2xs text-fg-muted">This file couldn’t be read.</p>;
+  if (fetched.state === 'error') {
+    return kind === 'user'
+      ? <div className="p-2.5"><ErrorState variant="inline" message="Couldn’t read your instructions file (CLAUDE.md)." onRetry={() => setAttempt((n) => n + 1)} /></div>
+      : <p className="p-3 text-2xs text-fg-muted">This file couldn’t be read.</p>;
+  }
   const { text, full, truncated } = fetched.value;
   return truncated
     ? <CutBlock fullText={full} supplied={text} what={what} />
@@ -228,7 +268,7 @@ function SkillCard({ skill, sessionId, openFile }: { skill: SessionContextSkill;
 }
 
 /** Collapsed it is a few words, so it never clips at panel width. */
-function WarnCard({ label }: { label: string }) {
+function WarnCard({ tokens }: { tokens?: number | null }) {
   const [open, setOpen] = useState(false);
   return (
     <Callout tone="warning">
@@ -241,7 +281,7 @@ function WarnCard({ label }: { label: string }) {
       >
         <span className={`flex-1 min-w-0 font-medium ${open ? '' : 'truncate'}`}>
           {open
-            ? `This model’s context window is small (${label}), so some rules and skills were cut and it may miss steps it would normally follow (see details below).`
+            ? `${tokens ? `This model’s context window is small (${windowLabel(tokens)})` : 'YouCoded doesn’t know this model’s context window'}, so some rules and skills were cut and it may miss steps it would normally follow (see details below).`
             : 'Not everything fit'}
         </span>
         <svg
@@ -262,19 +302,18 @@ export default function SessionContextPopup({ open, onClose, context, sessionId 
   return <SessionContextPanel open={open} onClose={onClose} context={context} sessionId={sessionId} />;
 }
 
-/** Rows shown before "Show all N". Skills only: each opens its own text. The cut
- *  applies only above CAP + 1, so a click never hides one row. */
+/** Rows shown before "Show all N". The cut applies only above CAP + 1, so a click never hides one row. */
 const ROWS_BEFORE_SHOW_ALL = 5;
 
-function CappedRows<T>({ items, render }: { items: readonly T[]; render: (item: T) => React.ReactNode }) {
-  const [all, setAll] = useState(false);
+/** `all` is held by the panel: a tab's content is unmounted when you switch, and what you opened must stay. */
+function CappedRows<T>({ items, render, all, onShowAll }: { items: readonly T[]; render: (item: T) => React.ReactNode; all: boolean; onShowAll: () => void }) {
   const visible = all || items.length <= ROWS_BEFORE_SHOW_ALL + 1 ? items : items.slice(0, ROWS_BEFORE_SHOW_ALL);
   return (
     <div className="space-y-1.5">
       {visible.map(render)}
       {visible.length < items.length && (
         <div>
-          <Button variant="secondary" size="sm" onClick={() => setAll(true)}>Show all {items.length}</Button>
+          <Button variant="secondary" size="sm" onClick={onShowAll}>Show all {items.length}</Button>
         </div>
       )}
     </div>
@@ -320,7 +359,7 @@ function splitTools(tools: readonly string[]): { builtIn: string[]; addOns: Arra
 
 /** "1 skill · 2 rules files · 1 add-on" — what an enabled plugin brings, in the Overview's own count words (undefined = nothing). */
 function pluginContents(pl: { skills: string[]; rules: string[]; mcpServers: string[]; hooks: string[] }): string | undefined {
-  return [countWord(pl.skills.length, 'skill'), countWord(pl.rules.length, 'rules file'), countWord(pl.mcpServers.length, 'add-on'), countWord(pl.hooks.length, 'hook')]
+  return [countWord(pl.skills.length, 'skill'), countWord(pl.rules.length, 'rules file'), countWord(pl.mcpServers.length, 'connection'), countWord(pl.hooks.length, 'hook')]
     .filter(Boolean).join(' · ') || undefined;
 }
 
@@ -352,10 +391,17 @@ type TabId = 'overview' | 'global' | 'project';
 function SessionContextPanel({ open, onClose, context, sessionId }: Props & { context: SessionContext }) {
   const [tab, setTab] = useState<TabId>('overview');
   const openFile = useOpenFilepath(sessionId);
+  // Which long lists were opened in full, kept across tab switches.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const capped = (key: string) => ({ all: opened.has(key), onShowAll: () => setOpened((o) => new Set(o).add(key)) });
+  // The editor on the every-project file, and a count of its closings so the row looks at the disk again.
+  const [adding, setAdding] = useState(false);
+  const [check, setCheck] = useState(0);
 
   // Older records have one file; newer ones list the broad-to-narrow chain.
-  const projectFiles = context.projectInstructionFiles ?? (context.projectInstructions ? [context.projectInstructions] : []);
-  const rules = projectFiles[projectFiles.length - 1] ?? null;
+  const projectFiles: ProjectInstructionSummary[] = context.projectInstructionFiles ?? (context.projectInstructions ? [context.projectInstructions] : []);
+  // The last file the folders name: imports follow the file that asked, so they are not "this project's" file.
+  const rules = projectFiles.filter((f) => !f.importedBy).at(-1) ?? null;
   const skills = context.skills ?? [];
   // A record from before `scope` existed has none; those go to Global.
   const projectSkills = skills.filter((s) => s.scope === 'project');
@@ -366,13 +412,36 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
   // Shared with the strip, so an amber line can never open a panel saying
   // everything fit — see session-context-facts.ts for what counts.
   const trimmed = wasTrimmed(context);
+  // An `@` line left out means these are not the full rules, though nothing was cut to fit.
+  const leftOut = projectFiles.some((f) => !!f.skippedImports?.length);
   // Claude Code and Antigravity build their own instructions, so what YouCoded
   // cannot see is worded as theirs, never as empty. Three engines: no two-way test.
   const otherEngine = context.assembledBy === 'claude-code' || context.assembledBy === 'antigravity';
   const engine = context.assembledBy === 'claude-code' ? 'Claude Code' : context.assembledBy === 'antigravity' ? 'Antigravity' : 'YouCoded';
   const userRules = context.userInstructions ?? null;
-  // Every-project files: one for Claude Code (userInstructions), several for Antigravity (its own and each enabled plugin's).
-  const globalRules = context.globalInstructionFiles ?? (userRules ? [userRules] : []);
+  // Every-project files: one for Claude Code and YouCoded (userInstructions), several for Antigravity (its own and each
+  // enabled plugin's). An unreadable one was never given, so it is not counted.
+  const globalRules: Array<ProjectInstructionSummary & { plugin?: string }> = context.globalInstructionFiles ?? (userRules && !userRules.unreadable ? [userRules] : []);
+  const everyProjectPath = context.userInstructionsPath;
+  const ofScope = (files: SessionContextFile[] | undefined, scope: 'global' | 'project') => (files ?? []).filter((f) => f.scope === scope);
+  // Rules folder, commands and helpers, each on the tab where its folder applies. The rules folder sits under
+  // the rules; commands and helpers under the skills.
+  const extras = (scope: 'global' | 'project', which: 'rules' | 'rest') => {
+    const whose = scope === 'global' ? 'Your' : 'Project';
+    return [
+      { key: 'rules', label: `${whose} rules folder`, files: ofScope(context.ruleFiles, scope), title: (f: SessionContextFile) => f.name, about: ruleWhen },
+      { key: 'commands', label: `${whose} commands`, files: ofScope(context.commandFiles, scope), title: (f: SessionContextFile) => `/${f.name}`, about: (f: SessionContextFile) => f.description },
+      { key: 'helpers', label: `${whose} specialists`, files: ofScope(context.helperFiles, scope), title: (f: SessionContextFile) => f.name, about: (f: SessionContextFile) => f.description },
+    ].filter((g) => (g.key === 'rules') === (which === 'rules') && g.files.length > 0).map((g) => (
+      <Group key={g.key} label={g.label} count={g.files.length}>
+        <CappedRows
+          items={g.files}
+          {...capped(`${scope}-${g.key}`)}
+          render={(f) => <FileRow key={f.path} file={f} title={g.title(f)} description={g.about(f)} openFile={openFile} />}
+        />
+      </Group>
+    ));
+  };
   const servers = context.toolServers ?? [];
   const facts = context.engineFacts ?? {};
   const modelFacts = [facts.effort && `${facts.effort} effort`, facts.mode && `${facts.mode} mode`, facts.plan && `${facts.plan} plan`].filter(Boolean).join(' · ');
@@ -386,19 +455,23 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
 
   // The two summary lines on Overview. Each names only what the app can count.
   const globalGiven = [
-    countWord(globalRules.length, 'rules file'),
+    countWord(globalRules.length + ofScope(context.ruleFiles, 'global').length, 'rules file'),
     countWord(globalSkills.length, 'skill'),
+    countWord(ofScope(context.commandFiles, 'global').length, 'command'),
+    countWord(ofScope(context.helperFiles, 'global').length, 'specialist'),
     countWord(tools.length, 'tool'),
   ].filter(Boolean).join(' · ');
   const projectGiven = [
-    countWord(projectFiles.length, 'rules file'),
+    countWord(projectFiles.length + ofScope(context.ruleFiles, 'project').length, 'rules file'),
     countWord(projectSkills.length, 'skill'),
+    countWord(ofScope(context.commandFiles, 'project').length, 'command'),
+    countWord(ofScope(context.helperFiles, 'project').length, 'specialist'),
   ].filter(Boolean).join(' · ');
 
   const skillsWarning = skillsHidden && (
     <Callout tone="warning" title="The assistant wasn’t told about these">
-      This model’s window is too small to carry the list, so it won’t reach for one
-      on its own. Typing / and picking one still works.
+      {context.contextWindowTokens ? 'This model’s window is too small to carry the list, so' : 'YouCoded doesn’t know how big this model’s window is, so it left the list out and'}{' '}
+      it won’t reach for one on its own. Typing / and picking one still works.
     </Callout>
   );
 
@@ -432,7 +505,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
         {tab === 'overview' && (
           <>
             {trimmed ? (
-              <WarnCard label={windowLabel(context.contextWindowTokens)} />
+              <WarnCard tokens={context.contextWindowTokens} />
             ) : (
               <div className="rounded-lg bg-inset/50 px-3 py-2.5 flex items-start gap-2">
                 <span className="mt-1.5"><Dot ok /></span>
@@ -447,7 +520,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                     <>
                       <span className="font-medium text-fg">Everything fit.</span>{' '}
                       {rules
-                        ? `The assistant has this project’s full rules, ${skillsWord} and ${toolsWord}.`
+                        ? `The assistant has this project’s ${leftOut ? '' : 'full '}rules, ${skillsWord} and ${toolsWord}.`
                         : `The assistant has ${skillsWord} and ${toolsWord}.`}
                     </>
                   )}
@@ -459,6 +532,15 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
               <section>
                 <SectionLabel className="mb-2">What was left out</SectionLabel>
                 <div className="space-y-1.5">
+                  {globalRules.some(f => f.truncated) && (
+                    <SettingRow
+                      variant="item"
+                      icon={<Dot ok={false} />}
+                      title="Your rules"
+                      description={shortenedSummary(globalRules)}
+                      onClick={() => setTab('global')}
+                    />
+                  )}
                   {projectFiles.some(f => f.truncated) && (
                     <SettingRow
                       variant="item"
@@ -480,7 +562,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                     />
                   )}
                   {dropped.map((d) => (
-                    <SettingRow key={d} variant="item" icon={<Dot ok={false} />} title={`${d} add-on`} description="Not attached — its tools can’t be used in this chat" onClick={() => setTab('global')} />
+                    <SettingRow key={d} variant="item" icon={<Dot ok={false} />} title={`${d} connection`} description="Not attached — its tools can’t be used in this chat" onClick={() => setTab('global')} />
                   ))}
                 </div>
               </section>
@@ -504,7 +586,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                 <SettingRow
                   variant="item"
                   title="Context window"
-                  description={trimmed ? 'How much it can hold at once — small' : 'How much it can hold at once'}
+                  description={trimmed && context.contextWindowTokens ? 'How much it can hold at once — small' : 'How much it can hold at once'}
                   // Never a number we cannot check: Claude Code's window depends on plan and model.
                   value={context.contextWindowTokens ? `${windowLabel(context.contextWindowTokens)} tokens` : otherEngine ? `Set by ${engine}` : 'Unknown'}
                 />
@@ -536,28 +618,40 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
           <>
             {/* Yours first, the engine's after. */}
             <Group label="Your rules" count={globalRules.length > 1 ? globalRules.length : undefined}>
-              {globalRules.length > 0 ? (
+              {everyProjectPath && (userRules?.unreadable || globalRules.length === 0) ? (
+                <EveryProjectFile
+                  path={everyProjectPath}
+                  unreadable={userRules?.unreadable}
+                  // Not a paired screen: this file is in no project, so the computer refuses it there (ipc/project.ts).
+                  canCreate={getCapabilities().projectWrites && !isRemoteMode()}
+                  check={check}
+                  onAdd={() => setAdding(true)}
+                  openFile={openFile}
+                />
+              ) : globalRules.length > 0 ? (
                 <div className="space-y-2">
                   {globalRules.map((file) => (
-                    <RulesCard
-                      key={file.path}
-                      file={file}
-                      kind="user"
-                      // Antigravity can name several every-project files, so the row says which.
-                      id={context.globalInstructionFiles ? file.path : undefined}
-                      label={'plugin' in file && file.plugin ? `From the “${file.plugin}” plugin` : 'Read before every chat, in every project'}
-                      sessionId={sessionId}
-                      openFile={openFile}
-                    />
+                    <React.Fragment key={file.path}>
+                      <RulesCard
+                        file={file}
+                        kind="user"
+                        // There can be several every-project files, so the row says which.
+                        id={context.globalInstructionFiles ? file.path : undefined}
+                        label={file.importedBy ? `Imported by ${basename(file.importedBy)}`
+                          : file.plugin ? `From the “${file.plugin}” plugin` : 'Read before every chat, in every project'}
+                        sessionId={sessionId}
+                        openFile={openFile}
+                      />
+                      <SkippedImports skipped={file.skippedImports} />
+                    </React.Fragment>
                   ))}
                 </div>
-              ) : otherEngine ? (
-                <Note title="No every-project rules file" />
               ) : (
-                // True of the native engine: it reads project rules up to the repository top only.
-                <Note title="No every-project rules" description="YouCoded’s engine reads rules from the project’s folders only" />
+                <Note title="No every-project rules file" />
               )}
             </Group>
+
+            {extras('global', 'rules')}
 
             <Group label="Your skills" count={globalSkills.length}>
               {globalSkills.length > 0 && skillsWarning}
@@ -565,7 +659,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                 <Note title="No skills installed" />
               ) : (
                 <div className={skillsHidden ? 'mt-2' : ''}>
-                  <CappedRows items={globalSkills} render={(sk) => <SkillCard key={sk.id} skill={sk} sessionId={sessionId} openFile={openFile} />} />
+                  <CappedRows items={globalSkills} {...capped('global-skills')} render={(sk) => <SkillCard key={sk.id} skill={sk} sessionId={sessionId} openFile={openFile} />} />
                 </div>
               )}
               {/* Listed by the engine but in no scanned folder. "Offered by", not "Built into": never a guess. */}
@@ -585,7 +679,9 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
               )}
             </Group>
 
-            {/* Both the preset and the general instructions. */}
+            {extras('global', 'rest')}
+
+            {/* Both the assistant's own instructions and the general ones. */}
             <Group label="System instructions" count={sections.length}>
               {sections.length === 0 ? (
                 otherEngine
@@ -597,10 +693,29 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                     <ExpandRow
                       key={s.id}
                       title={s.label}
-                      description={linesLabel(countLines(s.text))}
+                      // A copy of an assistant changes only its own instructions ('all' is a prompt not split into parts).
+                      description={`${s.id === 'preset' || s.id === 'all' ? '' : 'Built in · '}${linesLabel(countLines(s.text))}`}
                       body={<Md text={s.text} />}
                     />
                   ))}
+                </div>
+              )}
+              {/* Only YouCoded's own instructions can be swapped for yours. */}
+              {!otherEngine && window.claude?.native?.supported === true && featureWorks('own-assistants') && (
+                <div className="mt-1.5">
+                  <SettingRow
+                    variant="item"
+                    title="Want different instructions?"
+                    accessory={(
+                      <Button variant="secondary" size="sm" onClick={() => {
+                        onClose();
+                        if (context.assistantName) requestAssistantEdit(context.assistantName);
+                        window.dispatchEvent(new CustomEvent(OPEN_ASSISTANTS_EVENT));
+                      }}>
+                        {context.assistantName ? `Edit ${context.assistantName}` : 'Make your own assistant'}
+                      </Button>
+                    )}
+                  />
                 </div>
               )}
             </Group>
@@ -626,7 +741,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                     </FoldRow>
                   )}
                   {addOns.map((a) => (
-                    <FoldRow key={a.name} title={`${a.name} add-on`} description={countWord(a.tools.length, 'tool') ?? undefined}>
+                    <FoldRow key={a.name} title={`${a.name} connection`} description={countWord(a.tools.length, 'tool') ?? undefined}>
                       <ul className="space-y-1">
                         {a.tools.map((t) => <li key={t} className="text-2xs text-fg-2 break-words">{t}</li>)}
                       </ul>
@@ -641,7 +756,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                     <SettingRow
                       key={`${sv.source}:${sv.plugin ?? ''}:${sv.name}`}
                       variant="item"
-                      title={`${sv.name} add-on`}
+                      title={`${sv.name} connection`}
                       description={!sv.enabled ? 'Off' : sv.source === 'plugin' ? `From the “${sv.plugin}” plugin` : undefined}
                     />
                   ))}
@@ -677,21 +792,26 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                 <Note title="No rules file for this project" />
               ) : (
                 <div className="space-y-2">
-                  {projectFiles.map((file, i) => (
-                    <RulesCard
-                      key={file.path}
-                      file={file}
-                      kind="project"
-                      id={context.projectInstructionFiles ? file.path : undefined}
-                      // By folder, not position: several files can all be "this project".
-                      label={instructionLabel(file.path, i === projectFiles.length - 1 || ruleFolder(file.path).join('/') === ruleFolder(projectFiles[projectFiles.length - 1].path).join('/'))}
-                      sessionId={sessionId}
-                      openFile={openFile}
-                    />
+                  {projectFiles.map((file) => (
+                    <React.Fragment key={file.path}>
+                      <RulesCard
+                        file={file}
+                        kind="project"
+                        id={context.projectInstructionFiles ? file.path : undefined}
+                        // By folder, not position: several files can all be "this project".
+                        label={file.importedBy ? `Imported by ${basename(file.importedBy)}`
+                          : instructionLabel(file.path, file === rules || (!!rules && ruleFolder(file.path).join('/') === ruleFolder(rules.path).join('/')))}
+                        sessionId={sessionId}
+                        openFile={openFile}
+                      />
+                      <SkippedImports skipped={file.skippedImports} />
+                    </React.Fragment>
                   ))}
                 </div>
               )}
             </Group>
+
+            {extras('project', 'rules')}
 
             <Group label="Project skills" count={projectSkills.length}>
               {projectSkills.length > 0 && skillsWarning}
@@ -699,14 +819,23 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                 <Note title="No skills of its own" description="Skills kept in this project’s folder would show here" />
               ) : (
                 <div className={skillsHidden ? 'mt-2' : ''}>
-                  <CappedRows items={projectSkills} render={(sk) => <SkillCard key={sk.id} skill={sk} sessionId={sessionId} openFile={openFile} />} />
+                  <CappedRows items={projectSkills} {...capped('project-skills')} render={(sk) => <SkillCard key={sk.id} skill={sk} sessionId={sessionId} openFile={openFile} />} />
                 </div>
               )}
             </Group>
+            {extras('project', 'rest')}
             <HookGroup files={context.hookFiles} scope="project" openFile={openFile} />
           </>
         )}
       </div>
+      {adding && everyProjectPath && (
+        <ContextEditorOverlay
+          project={{ path: folderOf(everyProjectPath) }}
+          file={{ id: `global:${everyProjectPath}`, scope: 'global', kind: 'claude-md', label: 'CLAUDE.md', absolutePath: everyProjectPath, timing: 'always-everywhere', editable: true, blastRadius: 'global' }}
+          startEditing
+          onClose={() => { setAdding(false); setCheck((n) => n + 1); }}
+        />
+      )}
     </Dialog>
   );
 }

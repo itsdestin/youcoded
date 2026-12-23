@@ -95,6 +95,20 @@ describe('Settings → Browser', () => {
     await waitFor(() => expect(b.bridge.clearSignins).toHaveBeenCalled());
   });
 
+  it('names a failed action, and Try again does it again', async () => {
+    const b = installBrowserBridge();
+    b.bridge.setShowWindow.mockRejectedValueOnce(new Error("Error invoking remote method 'browser:set-show-window': Error: the browser is busy"));
+    render(<BrowserSettings />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Show a browser window' }));
+    expect(await screen.findByText('Couldn\'t show the browser window.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Details/ }));
+    expect(screen.getByText('the browser is busy')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(b.bridge.setShowWindow).toHaveBeenCalledTimes(2));
+    expect(b.bridge.setShowWindow).toHaveBeenLastCalledWith(true);
+    await waitFor(() => expect(screen.queryByText('Couldn\'t show the browser window.')).toBeNull());
+  });
+
   it('with no browser installed it offers the download, and shows a failed one\'s real reason', async () => {
     const b = installBrowserBridge(browserInfo({ browsers: [], chosen: null, install: { phase: 'failed', error: 'ENOSPC: no space left on device' } }));
     render(<BrowserSettings />);

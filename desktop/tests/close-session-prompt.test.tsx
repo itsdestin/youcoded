@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import CloseSessionPrompt from '../src/renderer/components/CloseSessionPrompt';
+import CloseSessionPrompt, { closeStops } from '../src/renderer/components/CloseSessionPrompt';
 
 afterEach(cleanup);
 
@@ -144,7 +144,7 @@ describe('CloseSessionPrompt', () => {
     await screen.findByText('No tags on this session yet');
     expect(screen.getByRole('heading', { name: 'Close session' })).toBeInTheDocument();
     expect(screen.getByText('fix chat scroll stick')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Close Close session' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
 
     const sw = screen.getByRole('switch', { name: "Don't show again" });
     expect(sw).toHaveAttribute('aria-checked', 'false');
@@ -192,5 +192,50 @@ describe('creating a tag while an input method is composing', () => {
     expect(create).not.toHaveBeenCalled();
     fireEvent.keyDown(field, { key: 'Enter' });
     await waitFor(() => expect(create).toHaveBeenCalled());
+  });
+});
+
+describe('CloseSessionPrompt with messages still waiting', () => {
+  // The queue lives only while the chat is open: closing drops it, and nothing said so.
+  it('says they will not be sent', async () => {
+    mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
+    render(<CloseSessionPrompt open waitingMessages={2} sessionId="sess-1" onCancel={() => {}} onCloseAnyway={() => {}} onConfirm={vi.fn()} />);
+    expect(await screen.findByText('2 waiting messages won’t be sent.')).toBeInTheDocument();
+    cleanup();
+    render(<CloseSessionPrompt open waitingMessages={1} sessionId="sess-1" onCancel={() => {}} onCloseAnyway={() => {}} onConfirm={vi.fn()} />);
+    expect(await screen.findByText('1 waiting message won’t be sent.')).toBeInTheDocument();
+  });
+});
+
+// Closing a chat that was still working threw the work away with no word.
+describe('closing a chat that is busy', () => {
+  it('reads what would be cut off from the status dot', () => {
+    expect(closeStops('green')).toBe('working');
+    expect(closeStops('red')).toBe('waiting');
+    expect(closeStops('gray', true)).toBe('working');
+    expect(closeStops('blue')).toBeUndefined();
+    expect(closeStops(undefined)).toBeUndefined();
+  });
+
+  it('says so in the prompt', async () => {
+    mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
+    const props = { open: true, sessionName: 'a', sessionId: 'sess-1', onCancel: () => {}, onCloseAnyway: () => {}, onConfirm: vi.fn() };
+    const { rerender } = render(<CloseSessionPrompt {...props} stops="working" />);
+    expect(await screen.findByText(/Still working\. Closing stops it\./)).toBeInTheDocument();
+    rerender(<CloseSessionPrompt {...props} stops="waiting" />);
+    expect(screen.getByText(/Waiting for you\. Closing stops it\./)).toBeInTheDocument();
+    rerender(<CloseSessionPrompt {...props} />);
+    expect(screen.queryByText(/Closing stops it/)).toBeNull();
+  });
+});
+
+describe('CloseSessionPrompt for a terminal', () => {
+  // Nothing of a terminal is saved, but its tab can still be renamed from here.
+  it('keeps the rename pencil and offers no note or tags', async () => {
+    mockWindowClaude({ tags: [], note: '', supported: false, unsupportedReason: 'Terminals are not saved.', renamable: true });
+    mount();
+    expect(await screen.findByRole('button', { name: 'Rename fix chat scroll stick' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add a note/ })).toBeNull();
+    expect(screen.queryByPlaceholderText('Search or create a tag…')).toBeNull();
   });
 });

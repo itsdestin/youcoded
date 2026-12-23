@@ -485,6 +485,25 @@ describe('catalog pricing', () => {
   });
 });
 
+describe('models.dev rows that cannot hold a chat', () => {
+  it('are left out of the menu: embedding, speech, picture, music and live models', () => {
+    const row = (input: string[], output: string[]) => ({ modalities: { input, output } });
+    const rows = (ModelCatalog as any).prototype.modelsdevModels.call({}, { openai: { models: {
+      'gpt-5.6': row(['text', 'image', 'pdf'], ['text']),
+      'no-modalities-listed': {},
+      'text-embedding-3-small': row(['text'], ['text']),
+      'tts-pro': row(['text'], ['audio']),
+      'gpt-image-2': row(['text', 'image'], ['image']),
+      'nano-banana': row(['text', 'image'], ['text', 'image']),
+      'lyria-3': row(['text'], ['audio', 'text']),
+      'veo-4': row(['text'], ['video']),
+      'whisper-9': row(['audio'], ['text']),
+      'old-model': { status: 'deprecated', ...row(['text'], ['text']) },
+    } } }, 'openai', 'openai');
+    expect(rows.map((r: any) => r.id)).toEqual(['gpt-5.6', 'no-modalities-listed', 'old-model']);
+  });
+});
+
 describe('custom endpoints matched to models.dev by address', () => {
   let dir: string;
   const MD = {
@@ -506,6 +525,18 @@ describe('custom endpoints matched to models.dev by address', () => {
     const rows = await make().get([custom('https://API.inceptionlabs.ai')] as any);
     expect(rows).toEqual([expect.objectContaining({ id: 'mercury-3', providerId: 'c1', contextLength: 1000000, supportsTools: true,
       pricing: { in: 0.1, out: 0.35, cacheRead: 0.01 } })]);
+  });
+  it('says which of a matched service’s models can see pictures, so a session can attach one', async () => {
+    const md = { m: { npm: '@ai-sdk/openai-compatible', api: 'https://api.moonshot.example/v1', models: {
+      eyes: { modalities: { input: ['text', 'image'], output: ['text'] } },
+      blind: { modalities: { input: ['text'], output: ['text'] } },
+      silent: {},
+    } } };
+    const cat = new ModelCatalog(dir, vi.fn(async (url: string) => ({ ok: true, json: async () => url.includes('openrouter') ? { data: [] } : md })) as any);
+    const providers = [custom('https://api.moonshot.example/v1')] as any;
+    await cat.get(providers); // the model menu read it before any chat started
+    const rows = await cat.get(providers, { cacheOnly: true }); // as a session start reads it
+    expect(rows.map((r) => [r.id, r.supportsVision])).toEqual([['eyes', true], ['blind', false], ['silent', undefined]]);
   });
   it('two entries on one address: the one with more models wins', async () => {
     const rows = await make().get([custom('https://gw.example.com/')] as any);
@@ -579,6 +610,17 @@ describe("an unmatched custom endpoint is asked for its own /models", () => {
     up = false;
     expect((await cat.get([custom('https://flaky.example.com')] as any)).map((r) => r.id)).toEqual(['kept']);
     expect(fetchImpl.mock.calls.filter(([u]) => u === 'https://flaky.example.com/models')).toHaveLength(2);
+  });
+  it('after a failed ask, a passing Test or re-save asks again without sitting out the wait', async () => {
+    let up = false;
+    const fetchImpl = vi.fn(async (url: string) => ({ ok: url.endsWith('/models') ? up : true, json: async () => (url.endsWith('/models') ? { data: [{ id: 'now-up' }] } : {}) }));
+    const cat = new ModelCatalog(dir, fetchImpl as any);
+    const p = [custom('http://localhost:11434/v1')] as any;
+    expect(await cat.get(p)).toEqual([]);
+    up = true;
+    expect(await cat.get(p)).toEqual([]); // still waiting
+    cat.retryEndpoint('c1');
+    expect((await cat.get(p)).map((r) => r.id)).toEqual(['now-up']);
   });
   it('a session-start lookup (cacheOnly) never asks the endpoint', async () => {
     const { cat, calls } = rig({ data: [{ id: 'a' }] });
@@ -733,5 +775,49 @@ describe('cachedCounts never fetches or reads the disk', () => {
     const cat = new ModelCatalog(dir, vi.fn(async () => ({ ok: true, json: async () => ({ data: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] }) })) as any);
     await cat.get([C]);
     expect(cat.cachedCounts([C]).get('c1')).toEqual({ count: 3, source: 'endpoint' });
+  });
+});
+
+describe('the model picker does not wait for the network when it has a saved list', () => {
+  let dir: string;
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-catalog-swr-')); });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const OR = { id: 'openrouter', type: 'openrouter', label: 'OpenRouter', enabled: true, builtIn: true, hasKey: true, ready: true };
+  const custom = (id: string) => ({ id, type: 'openai-compatible', label: id, baseUrl: `https://${id}.example.com/v1`, enabled: true, builtIn: false, hasKey: false, ready: true });
+  const ok = (body: unknown) => ({ ok: true, json: async () => body });
+  const hang = () => new Promise<never>(() => {});
+
+  it('serves an expired list at once and replaces it in the background', async () => {
+    await new ModelCatalog(dir, (async (url: string) => ok(url.includes('openrouter') ? OPENROUTER_PAYLOAD : MODELSDEV_PAYLOAD)) as any).get([OR] as any);
+    const f = vi.fn(hang);
+    const rows = await new ModelCatalog(dir, f as any, { ttlMs: -1 }).get([OR] as any);
+    expect(rows).toHaveLength(1);
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('serves a custom service’s last list at once while asking again', async () => {
+    let answer = true;
+    const f = vi.fn((url: string) => !url.includes('example.com') ? Promise.resolve(ok({})) : answer ? Promise.resolve(ok({ data: [{ id: 'a' }] })) : hang());
+    const cat = new ModelCatalog(dir, f as any, { ttlMs: -1 });
+    await cat.get([custom('one')] as any);
+    answer = false;
+    expect((await cat.get([custom('one')] as any)).map((m) => m.id)).toEqual(['a']);
+  });
+
+  it('does not ask a service that just failed again on the next open, but a refresh does', async () => {
+    const f = vi.fn(async (url: string) => url.includes('example.com') ? { ok: false, json: async () => ({}) } : ok({}));
+    const asks = () => f.mock.calls.filter(([u]) => u.includes('example.com')).length;
+    const cat = new ModelCatalog(dir, f as any);
+    await cat.get([custom('down')] as any);
+    await cat.get([custom('down')] as any);
+    expect(asks()).toBe(1);
+    await cat.refresh([custom('down')] as any);
+    expect(asks()).toBe(2);
+  });
+
+  it('asks several services at the same time', async () => {
+    const f = vi.fn((url: string) => url.includes('example.com') ? hang() : Promise.resolve(ok({})));
+    void new ModelCatalog(dir, f as any).get([custom('one'), custom('two')] as any);
+    await vi.waitFor(() => expect(f.mock.calls.filter(([u]) => u.includes('example.com'))).toHaveLength(2));
   });
 });

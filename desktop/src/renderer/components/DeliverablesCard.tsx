@@ -23,8 +23,14 @@ import { FieldError, Tooltip } from './ui';
 
 export const SENT_FILES_TOOL = 'SendUserFile';
 
+/** A document the assistant made is handed over like a sent file, once it exists. Until then (asking, working,
+ *  failed) it stays an ordinary tool card. */
+export function isMadeDocument(tool: ToolCallState): boolean {
+  return tool.toolName === 'MakeDocument' && tool.status === 'complete';
+}
+
 export function isSentFilesTool(tool: ToolCallState | undefined): tool is ToolCallState {
-  return !!tool && tool.toolName === SENT_FILES_TOOL;
+  return !!tool && (tool.toolName === SENT_FILES_TOOL || isMadeDocument(tool));
 }
 
 /** Two names: `SendUserLink` from YouCoded's harness and `mcp__youcoded__SendUserLink`

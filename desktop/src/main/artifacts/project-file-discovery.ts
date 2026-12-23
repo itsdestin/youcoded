@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { ArtifactRecord } from '../../shared/artifacts/types';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
+import { mapLimit } from '../map-limit';
 
 // Every file type counts: this must be a superset of Claude-authored files.
 const NOISE_FILES = new Set(['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', '.ds_store', 'thumbs.db']);
@@ -35,9 +36,13 @@ export interface DiscoveryResult {
 }
 
 const cache = new Map<string, { ts: number; result: DiscoveryResult }>();
+// Walks under way: Projects asks for the same folder from its count and its file list at once.
+const walking = new Map<string, Promise<DiscoveryResult>>();
 
 export function invalidateDiscoveryCache(projectRoot: string): void {
-  cache.delete(canonicalize(projectRoot, null));
+  const key = canonicalize(projectRoot, null);
+  cache.delete(key);
+  walking.delete(key);
 }
 
 // A .git directory or file (worktrees, submodules).
@@ -65,12 +70,26 @@ export function discoveredFileRecord(relPath: string, lastModified: string): Art
   };
 }
 
-export async function discoverProjectFiles(projectRoot: string): Promise<DiscoveryResult> {
+// countOnly skips the file dates (most of the cost). Such a walk is never cached or shared, since a list needs the
+// dates; a cached or running list walk does serve a count.
+export function discoverProjectFiles(projectRoot: string, opts?: { countOnly?: boolean }): Promise<DiscoveryResult> {
   const key = canonicalize(projectRoot, null);
-  const now = Date.now();
   const hit = cache.get(key);
-  if (hit && now - hit.ts < CACHE_TTL_MS) return hit.result;
+  if (hit && Date.now() - hit.ts < CACHE_TTL_MS) return Promise.resolve(hit.result);
+  const running = walking.get(key);
+  if (running) return running;
+  if (opts?.countOnly) return walkProject(projectRoot, false);
+  const walk: Promise<DiscoveryResult> = walkProject(projectRoot, true).then((result) => {
+    // A walk invalidated while it ran answers its callers but is not kept.
+    if (walking.get(key) === walk) { walking.delete(key); cache.set(key, { ts: Date.now(), result }); }
+    return result;
+  });
+  walking.set(key, walk);
+  return walk;
+}
 
+async function walkProject(projectRoot: string, withDates: boolean): Promise<DiscoveryResult> {
+  const now = Date.now();
   const files: ArtifactRecord[] = [];
   let dirs = 0;
   let truncated = false;
@@ -88,8 +107,9 @@ export async function discoverProjectFiles(projectRoot: string): Promise<Discove
       return; // unreadable (permissions, gone) — skip silently
     }
 
+    const found: Array<{ full: string; record: ArtifactRecord }> = [];
     for (const e of entries) {
-      if (truncated) return;
+      if (truncated) break;
       if (e.isSymbolicLink()) continue; // never follow symlinks — loop-safe
       const full = path.join(dir, e.name);
 
@@ -101,18 +121,19 @@ export async function discoverProjectFiles(projectRoot: string): Promise<Discove
         await walk(full, depth + 1);
       } else if (e.isFile()) {
         if (isNoiseFile(e.name)) continue;
-        if (files.length >= MAX_FILES) { truncated = true; return; }
-        let lastModified = '';
-        try { lastModified = (await fs.promises.stat(full)).mtime.toISOString(); } catch { /* leave blank */ }
-        const rel = canonicalize(full, projectRoot);
-        files.push(discoveredFileRecord(rel, lastModified));
+        if (files.length >= MAX_FILES) { truncated = true; break; }
+        const record = discoveredFileRecord(canonicalize(full, projectRoot), '');
+        files.push(record); // listed here to keep its place; dated below
+        found.push({ full, record });
       }
     }
+    if (withDates) await mapLimit(found, 32, async ({ full, record }) => {
+      try { record.lastModified = (await fs.promises.stat(full)).mtime.toISOString(); } catch { /* leave blank */ }
+    });
   }
 
-  try { await walk(projectRoot, 0); } catch { /* defensive — return whatever we got */ }
+  // benign: defensive; whatever was collected is still the answer.
+  try { await walk(projectRoot, 0); } catch { /* return what we got */ }
 
-  const result: DiscoveryResult = { files, truncated };
-  cache.set(key, { ts: now, result });
-  return result;
+  return { files, truncated };
 }

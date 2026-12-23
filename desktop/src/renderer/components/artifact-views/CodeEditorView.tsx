@@ -5,14 +5,15 @@
 // - Soft keyboard: scrollMargins feeds --kb-offset, because Android overlays the keyboard
 //   without resizing the viewport. Do not shrink the root container instead (it jitters).
 // - A wholesale document replacement uses a fresh EditorState, so undo cannot cross it.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EditorView, keymap, lineNumbers, drawSelection, highlightActiveLineGutter } from '@codemirror/view';
 import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { foldGutter, bracketMatching, indentOnInput, LanguageDescription } from '@codemirror/language';
-import { search, searchKeymap } from '@codemirror/search';
+import { search, searchKeymap, searchPanelOpen, closeSearchPanel } from '@codemirror/search';
 import { languages } from '@codemirror/language-data';
 import { useTheme } from '../../state/theme-context';
+import { useEscInField } from '../../hooks/use-esc-close';
 import { buildCmThemeExtensions } from './cm/cm-theme';
 import { registerEditorView, unregisterEditorView } from './cm/editor-registry';
 import { refLineHighlight, installCodeRefHighlight, flashPendingJump } from './cm/ref-line-highlight';
@@ -29,6 +30,14 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
   const { activeTheme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  // Escape closes the search panel, not the file around it. Only while focus is in the file: with the panel
+  // beside the chat, Escape typed in the message box is not the search's to take.
+  const [searching, setSearching] = useState(false);
+  const [within, setWithin] = useState(false);
+  useEscInField(searching && within, () => {
+    const view = viewRef.current;
+    if (view) { closeSearchPanel(view); view.focus(); }
+  });
   // Stable compartments so reconfiguration never rebuilds unrelated extensions.
   const comp = useRef({ lang: new Compartment(), theme: new Compartment(), edit: new Compartment() }).current;
   // The loaded language support, cached so document replacement keeps it.
@@ -61,6 +70,7 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
       // Ask-about chips from this file light up their lines (ref-line-highlight.ts).
       refLineHighlight,
       EditorView.updateListener.of((u) => {
+        setSearching(searchPanelOpen(u.state));
         if (u.docChanged && editingRef.current) onDraftChangeRef.current?.(u.state.doc.toString());
       }),
     ],
@@ -94,6 +104,8 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
       unregisterEditorView(host);
       view.destroy();
       viewRef.current = null;
+      setSearching(false);
+      setWithin(false);
       langRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -107,6 +119,8 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
     if (!view) return;
     if (view.state.doc.toString() !== want) {
       view.setState(buildStateRef.current(want));
+      // A fresh state has no search panel, and setState tells no listener.
+      setSearching(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [want]);
@@ -133,6 +147,9 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
       <div
         ref={hostRef}
         className="h-full overflow-hidden"
+        // The editor and its search panel are both inside this box.
+        onFocus={() => setWithin(true)}
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setWithin(false); }}
         // build-menu.ts contract: data-artifact-viewer routes right-clicks to the artifact menu;
         // source 'cm6' takes line numbers from the EditorView, never from textContent.
         data-artifact-viewer

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// The marketplace's "Couldn't connect <name>." and "Couldn't open a setup session." notices: each has a real-failure and
-// a no-false-alarm test.
+// The marketplace's "Couldn't connect <name>." notices (real failures and no false alarms), and how setup is started.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -24,17 +23,18 @@ import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
 
 const toasts = () => { const got: string[] = []; const on = (e: Event) => got.push((e as CustomEvent).detail.message); window.addEventListener(APP_NOTICE_EVENT, on); return { got, off: () => window.removeEventListener(APP_NOTICE_EVENT, on) }; };
 let t: ReturnType<typeof toasts>;
+const ask = vi.fn();
 const unsupported = Object.assign(new Error('remote-unsupported: integrations:connect'), { code: 'REMOTE_UNSUPPORTED' });
 // settle: for negative assertions, let any late toast arrive first.
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 
-const gmail = (state: Record<string, unknown>) => ({
+const gmail = (state: Record<string, unknown>, setup: Record<string, unknown> = {}) => ({
   slug: 'gmail', displayName: 'Gmail', tagline: 'Your mail', description: 'Mail', status: 'available', iconUrl: '', platforms: [],
-  setup: {}, state,
+  setup, state,
 });
 
-function claude(over: { connect?: any; install?: any; create?: any; state?: Record<string, unknown> } = {}) {
-  const list = vi.fn().mockResolvedValue([gmail(over.state ?? { installed: true, connected: false })]);
+function claude(over: { connect?: any; install?: any; create?: any; state?: Record<string, unknown>; setup?: Record<string, unknown> } = {}) {
+  const list = vi.fn().mockResolvedValue([gmail(over.state ?? { installed: true, connected: false }, over.setup)]);
   (window as any).claude = {
     skills: {
       listMarketplace: vi.fn().mockResolvedValue([]), list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]),
@@ -62,7 +62,7 @@ async function openGmail() {
     render(
       <AccountProvider pollIntervalMs={10}><SkillProvider><MarketplaceProvider>
         <ArtifactProvider value={{ state: initialArtifactState, dispatch: () => {} }}>
-          <MarketplaceScreen onExit={() => {}} settingsOpen={false} onToggleSettings={() => {}} />
+          <MarketplaceScreen onExit={() => {}} settingsOpen={false} onToggleSettings={() => {}} onAskAssistant={ask} />
         </ArtifactProvider>
       </MarketplaceProvider></SkillProvider></AccountProvider>,
     );
@@ -72,6 +72,7 @@ async function openGmail() {
 }
 
 beforeEach(() => {
+  ask.mockClear();
   t = toasts();
   (window as any).matchMedia = (q: string) => ({ matches: false /* wide viewport declared: the integration rail renders */, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
   installFiringIntersectionObserver();
@@ -113,38 +114,38 @@ describe('Connect on an integration page', () => {
   });
 });
 
-describe('"Open new setup session" after an install', () => {
-  // Install answers with a follow-up command, which shows the setup hint holding the button.
-  const withHint = (create: any) => claude({ state: { installed: false, connected: false }, install: vi.fn().mockResolvedValue({ postInstallCommand: '/setup-gmail' }), create });
-  async function toHint() {
+describe('finishing an integration\'s setup', () => {
+  // The command goes into the ordinary new-chat dialog, unsent: the person's own model, never a fixed one.
+  // "send it", not "press Enter": on a phone Enter does not send.
+  const setup = expect.objectContaining({ title: 'Set up Gmail', initialInput: '/setup-gmail', subtitle: 'Pick which model runs the setup. The command waits in the message box until you send it.' });
+  const chatSetup = { postInstallCommand: '/setup-gmail' };
+  it('after an install there is one "Finish setup", which asks for that chat and creates none itself', async () => {
+    const create = vi.fn();
+    const connect = vi.fn().mockResolvedValue(chatSetup);
+    const list = claude({ setup: chatSetup, state: { installed: false, connected: false }, install: vi.fn().mockResolvedValue(chatSetup), connect, create });
     await openGmail();
+    list.mockResolvedValue([gmail({ installed: true, connected: false }, chatSetup)]);
     fireEvent.click(await screen.findByRole('button', { name: 'Install' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Open new setup session' }));
-  }
-  it('a rejected create says "Couldn\'t open a setup session."', async () => {
-    withHint(vi.fn().mockRejectedValue(new Error('no slots')));
-    await toHint();
-    await vi.waitFor(() => expect(t.got).toEqual(["Couldn't open a setup session."]));
+    fireEvent.click(await screen.findByRole('button', { name: 'Finish setup' }));
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(setup));
+    for (const gone of ['Open new setup session', 'Connect', 'Copy', 'Dismiss']) expect(screen.queryByRole('button', { name: gone })).toBeNull();
+    expect(create).not.toHaveBeenCalled();
   });
-  it('an answer with no session id says so too', async () => {
-    withHint(vi.fn().mockResolvedValue({ error: 'nope' }));
-    await toHint();
-    await vi.waitFor(() => expect(t.got).toEqual(["Couldn't open a setup session."]));
+  it('says once that setup finishes in a chat: in the Setup list before, beside the button after', async () => {
+    const list = claude({ setup: chatSetup, state: { installed: false, connected: false }, install: vi.fn().mockResolvedValue(chatSetup) });
+    await openGmail();
+    expect(screen.getByText('Your assistant finishes setup in a chat')).toBeInTheDocument();
+    list.mockResolvedValue([gmail({ installed: true, connected: false }, chatSetup)]);
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }));
+    expect(await screen.findByText(/Finish setup opens a chat/)).toBeInTheDocument();
+    expect(screen.queryByText('Your assistant finishes setup in a chat')).toBeNull();
   });
-  it('a created session says nothing', async () => {
-    const create = vi.fn().mockResolvedValue({ id: 's9' });
-    withHint(create);
-    await toHint();
-    await vi.waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Set up Gmail' })));
-    await settle();
-    expect(t.got).toEqual([]);
-  });
-  it('an "unsupported here" rejection says nothing', async () => {
-    const create = vi.fn().mockRejectedValue(unsupported);
-    withHint(create);
-    await toHint();
-    await vi.waitFor(() => expect(create).toHaveBeenCalled());
-    await settle();
-    expect(t.got).toEqual([]);
+  // The new-chat box can be closed without using it.
+  it('the button stays after the chat was asked for', async () => {
+    claude({ setup: chatSetup, connect: vi.fn().mockResolvedValue(chatSetup) });
+    await openGmail();
+    fireEvent.click(await screen.findByRole('button', { name: 'Finish setup' }));
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(setup));
+    expect(screen.getByRole('button', { name: 'Finish setup' })).toBeInTheDocument();
   });
 });

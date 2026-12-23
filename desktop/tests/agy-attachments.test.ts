@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { promptBlocks } from '../src/main/agy/attachments';
 import { findChannel } from '../src/main/ipc/channel-table';
+import { uploadDir } from '../src/main/upload-store';
 import { IMAGE_LIMITS_DEFAULT } from '../src/main/harness/capability-profile';
 import { downscaledNote, MAX_ATTACHMENT_BYTES } from '../src/main/harness/image-support';
 import { reportSendFailure } from '../src/renderer/state/native-send-copy';
@@ -130,15 +131,12 @@ describe('native:send for an Antigravity chat', () => {
   });
 
   it('a picture chosen in a browser is on this computer before the message is sent: the upload answers with the path the send then uses', async () => {
-    // WHY a moved temp folder: the real one is shared with the installed app.
-    const moved = vi.spyOn(os, 'tmpdir').mockReturnValue(tmp);
-    try {
-      const stored = await findChannel('file:upload')!.handler({ name: 'phone.png', data: PNG.toString('base64'), size: PNG.length } as any, { door: 'remote' } as any) as { path: string };
-      expect(stored.path.startsWith(tmp)).toBe(true);
-      const agy = vi.fn(async () => ({ status: 'delivered', steered: false }));
-      expect(await send(runtime(agy), { text: stored.path, attachments: [stored.path] })).toEqual({ status: 'sent' });
-      expect((agy.mock.calls[0] as any[])[2][0].data).toBe(PNG.toString('base64'));
-    } finally { moved.mockRestore(); }
+    // HOME is this run's throwaway one (vitest.config.ts), so the real upload folder is safe to write.
+    const stored = await findChannel('file:upload')!.handler({ name: 'phone.png', data: PNG.toString('base64'), size: PNG.length } as any, { door: 'remote' } as any) as { path: string };
+    expect(path.dirname(stored.path)).toBe(uploadDir());
+    const agy = vi.fn(async () => ({ status: 'delivered', steered: false }));
+    expect(await send(runtime(agy), { text: stored.path, attachments: [stored.path] })).toEqual({ status: 'sent' });
+    expect((agy.mock.calls[0] as any[])[2][0].data).toBe(PNG.toString('base64'));
   });
 });
 

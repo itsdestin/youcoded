@@ -1,9 +1,10 @@
 /**
  * chatsearch index: PURE turn extraction, no fs/path/os imports. Claude Code JSONL and native TranscriptEvents
- * differ in shape, so each has its own extractor; both emit IndexTurn.
+ * differ in shape, so each has its own extractor; all emit IndexTurn. What the person said and what the assistant
+ * answered go in separate files: the chatsearch tool reads only the first.
  */
 
-/** One indexed user turn. Serialized to <provider>-turns.jsonl by index-store. */
+/** One indexed message. Serialized to <provider>-turns.jsonl (the person) or -replies.jsonl by index-store. */
 export interface IndexTurn {
   conversationId: string;
   /** 1-based ordinal among INDEXED turns (not among all JSONL lines). */
@@ -113,7 +114,8 @@ export function extractCcUserTurns(
  * `isStartOfFile` only when reading from byte 0: line 1 is the session header. Skipping it on a resume would drop
  * a real message.
  */
-export function extractNativeUserTurns(
+function extractNative(
+  type: 'user-message' | 'assistant-text',
   chunk: string,
   conversationId: string,
   startTurn: number,
@@ -131,7 +133,7 @@ export function extractNativeUserTurns(
     try { parsed = JSON.parse(line); } catch { continue; }
     if (!parsed || typeof parsed !== 'object') continue;
     const ev = parsed as Record<string, unknown>;
-    if (ev.type !== 'user-message') continue;
+    if (ev.type !== type) continue;
     const data = ev.data as Record<string, unknown> | undefined;
     const text = typeof data?.text === 'string' ? data.text : '';
     if (!isIndexableText(text)) continue;
@@ -141,6 +143,32 @@ export function extractNativeUserTurns(
       ts: normalizeTimestamp(ev.timestamp),
       text: text.trim(),
     });
+  }
+
+  return { turns, consumedBytes };
+}
+
+export const extractNativeUserTurns = (chunk: string, id: string, startTurn: number, isStartOfFile: boolean): ExtractResult =>
+  extractNative('user-message', chunk, id, startTurn, isStartOfFile);
+
+/** The assistant's words only: reasoning and tool calls are other event types. */
+export const extractNativeReplies = (chunk: string, id: string, startTurn: number, isStartOfFile: boolean): ExtractResult =>
+  extractNative('assistant-text', chunk, id, startTurn, isStartOfFile);
+
+/** The `text` blocks of Claude Code's replies: not thinking, tool calls, helpers' own chats or its error lines. */
+export function extractCcReplies(chunk: string, conversationId: string, startTurn: number): ExtractResult {
+  const { lines, consumedBytes } = completeLines(chunk);
+  const turns: IndexTurn[] = [];
+  let turn = startTurn;
+
+  for (const line of lines) {
+    if (!isParseableLine(line)) continue;
+    let parsed: any;
+    try { parsed = JSON.parse(line); } catch { continue; }
+    if (parsed?.type !== 'assistant' || parsed.isSidechain || parsed.isMeta || parsed.isApiErrorMessage) continue;
+    const text = userTurnText(parsed).trim();
+    if (!text) continue;
+    turns.push({ conversationId, turn: turn++, ts: normalizeTimestamp(parsed.timestamp), text });
   }
 
   return { turns, consumedBytes };

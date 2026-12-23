@@ -25,6 +25,8 @@ describe('save label', () => {
     expect(saveLabel(saveStateFor(A.path))).toBe('Saving…');
     markSaved(A.path);
     expect(saveLabel(saveStateFor(A.path))).toBe('Saved');
+    // The Office tab names the folder, so a new file can be found.
+    expect(saveLabel(saveStateFor(A.path), 'Documents')).toBe('Saved in Documents');
   });
 });
 

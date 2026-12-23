@@ -5,6 +5,7 @@
 // A click in chat ALWAYS opens the artifact viewer, NEVER Project View (artifacts rule).
 import { useCallback } from 'react';
 import { useArtifactStoreOptional } from '../state/ArtifactContext';
+import { useCompactSurface } from '../state/compact-surface-context';
 import type { ArtifactState } from '../state/artifact-tracker';
 import type { ArtifactAction } from '../state/artifact-actions';
 import type { ArtifactRecord } from '../../shared/artifacts/types';
@@ -13,6 +14,7 @@ import { describeReadError } from '../components/artifact-views/read-error-copy'
 import { getCapabilities } from '../platform';
 import { plainMessage } from '../utils/ipc-error';
 import { whenEditsSaved } from '../components/artifact-views/dirty-editor-guard';
+import { requestPdfPage } from '../components/artifact-views/pdf-page-request';
 
 export interface OpenFilepathCtx {
   state: ArtifactState;
@@ -23,6 +25,8 @@ export interface OpenFilepathOptions {
   // Default true: open the drawer up front so a click answers at once. False (auto-open nobody
   // clicked): open only once a match is found, or it shows the file LIST; a miss does nothing.
   drawerOpensImmediately?: boolean;
+  // The page a PDF citation asks for.
+  page?: number;
 }
 
 // Stale-tap guard: a slow lookup must not replace a file tapped later. Each TAP takes a
@@ -92,9 +96,6 @@ function describeRefusal(error: string, name: string): string {
     case 'not-allowed':
       // Remote host only: the folder is not one it knows, so nothing in it is handed out.
       return `Couldn’t open ${name} from this device — this chat’s folder isn’t available to remote devices (it isn’t a saved project or the folder of an open chat on the computer).`;
-    case 'not-tracked':
-      // Remote host only: a folder known only from a running chat serves only its recorded files.
-      return `Couldn’t open ${name} from this device. This chat’s folder isn’t saved as a project on the computer, so only files the assistant has already worked with in it can be opened.`;
     case 'outside-project':
       return `Couldn’t open ${name} from this device — it’s outside this chat’s project folder.`;
     default:
@@ -124,7 +125,12 @@ export async function openFilepath(
   }
   const isCurrent = () => (latestTapBySession.get(sessionId) ?? 0) === token;
   // Every dispatch goes through this, so a superseded lookup cannot touch the drawer.
-  const dispatch = (action: ArtifactAction) => { if (isCurrent()) ctx.dispatch(action); };
+  const dispatch = (action: ArtifactAction) => {
+    if (!isCurrent()) return;
+    // Asked before the file is shown, so its viewer opens straight at the page.
+    if (action.type === 'ACTIVE_ARTIFACT_SET' && options?.page) requestPdfPage(action.artifactId, options.page);
+    ctx.dispatch(action);
+  };
 
   // `why` is only what is actually known. Most failures never checked whether the file exists,
   // so none may say "wasn't found".
@@ -167,8 +173,8 @@ export async function openFilepath(
       return;
     }
 
-    // Nothing matched: ARTIFACTIFY, the only path that persists a new record. It is a WRITE, not
-    // bridged over remote access. `unrecordable` is what is known about a path that cannot be
+    // Nothing matched: ARTIFACTIFY, the only path that persists a new record.
+    // `unrecordable` is what is known about a path that cannot be
     // recorded. Without a root there is nothing to resolve.
     if (!cwd) { failed('YouCoded doesn’t know which folder this conversation is in.'); return; }
     const folder: string = cwd;
@@ -181,8 +187,8 @@ export async function openFilepath(
       if (!args) { failed(unrecordable ?? 'paths that start with ~ can’t be opened from chat yet.'); return null; }
       const recorded = await (window.claude as any).artifacts.appendVersion(folder, sessionId, args);
       if (!isCurrent()) return null;
-      // A device, pipe or folder: nothing was recorded.
-      if (recorded?.error === 'not-a-file') { failWith(describeRefusal(recorded.error, name)); return null; }
+      // Refused (a folder or device, or a private file over remote access): nothing was recorded.
+      if (typeof recorded?.error === 'string') { failWith(describeRefusal(recorded.error, name)); return null; }
       const refreshed = await (window.claude as any).artifacts.listSession(sessionId, folder);
       if (!isCurrent()) return null;
       let selected: string | null = null;
@@ -300,12 +306,14 @@ export async function openFilepath(
   }
 }
 
-export function useOpenFilepath(sessionId: string): (path: string) => Promise<void> {
+export function useOpenFilepath(sessionId: string): (path: string, options?: OpenFilepathOptions) => Promise<void> {
   // Optional: the buddy window and sandbox have no ArtifactProvider (click is a no-op). Read
   // the store at click time, so file pills do not redraw on every artifact change.
   const store = useArtifactStoreOptional();
-  return useCallback(async (path: string) => {
+  const onOpenFile = useCompactSurface()?.onOpenFile;
+  return useCallback(async (path: string, options?: OpenFilepathOptions) => {
     if (!store) return;
-    await openFilepath({ state: store.getState(), dispatch: store.dispatch }, sessionId, path);
-  }, [store, sessionId]);
+    if (options?.drawerOpensImmediately !== false) onOpenFile?.();
+    await openFilepath({ state: store.getState(), dispatch: store.dispatch }, sessionId, path, options);
+  }, [store, sessionId, onOpenFile]);
 }

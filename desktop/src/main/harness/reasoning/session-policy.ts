@@ -13,6 +13,8 @@ export interface SessionReasoningWiring {
   factsFor: (binding: ModelBinding) => Promise<ReasoningFacts | null>;
   // Read at request time so a picker change applies to the next step.
   chatEffort: () => ChatEffort;
+  /** The service refused a level: these are the ones it takes, for the model menu (card #375). */
+  onLevelsLearned?: (binding: ModelBinding, levels: ReasoningLevel[]) => void;
 }
 
 // Includes the response body, where a refused level is named.
@@ -113,6 +115,7 @@ export class SessionReasoning {
     // Must ask something different.
     if (clampLevel(sent.level, pool) === sent.level) return false;
     this.learned.set(sent.route, pool);
+    this.wiring?.onLevelsLearned?.(this.binding(), pool);
     this.lastSent = undefined;
     return true;
   }

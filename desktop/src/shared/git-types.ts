@@ -47,7 +47,8 @@ export interface GitUncommitted {
    *  repo with no commits yet) — discard then trashes instead of restoring. */
   inHead: boolean;
   binary: boolean;
-  /** Unmerged: the card shows a Conflict badge. Viewing only; resolution happens in the editor or terminal. */
+  /** Unmerged with the choice still to make: a Conflict badge, and no Include. False once a both-changed text
+   *  file holds no conflict markers. */
   conflicted: boolean;
 }
 
@@ -62,6 +63,10 @@ export interface GitFileReviewResult {
   hasMore: boolean;
   /** Repo-wide count of files with staged changes — the commit button label. */
   stagedCount: number;
+  /** Repo-relative paths still unmerged: git refuses a commit until there are none. */
+  unmerged: string[];
+  /** A merge with nothing left to choose or include: only its commit is missing. */
+  mergeReady: boolean;
 }
 
 export interface GitCommitFileDiffResult {
@@ -74,4 +79,6 @@ export interface GitCommitFileDiffResult {
 export interface GitOpResult {
   ok: boolean;
   error?: string;
+  /** A commit stopped for running too long (git-service.ts COMMIT_TIMEOUT_MS). */
+  timedOut?: true;
 }

@@ -7,16 +7,14 @@ import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { shortMakerName } from '../../../shared/media-names';
 import { useMediaFile } from './media-file';
 import { downsamplePeaks, WAVE_BARS } from './media-audio';
+import { soundPlaying } from './sound-playing';
 import { formatUsd } from './media-copy';
 import { useOpenButtons } from './MediaOpenButtons';
-import { FileBox, SpeakerGlyph } from './MediaFileBox';
+import { FileBox, SpeakerGlyph, LoadFailed } from './MediaFileBox';
 import { clock } from './MediaVideo';
 
 /** A phone's narrower box: fewer bars so the time does not sit on the wave. */
 const NARROW_BARS = 24;
-
-// Only one sound plays at a time: starting one stops the one that was playing.
-let playing: { stop: () => void } | null = null;
 
 interface Player { isPlaying: boolean; time: number; duration: number | null; failed: boolean; toggle: () => void }
 export function useSoundPlayer(src: string, knownDuration: number | undefined): Player {
@@ -41,7 +39,7 @@ export function useSoundPlayer(src: string, knownDuration: number | undefined): 
       ['timeupdate', () => setTime((t) => (t === a.currentTime ? t : a.currentTime))],
       ['play', () => { setIsPlaying(true); setFailed(false); }],
       ['pause', () => setIsPlaying(false)],
-      ['ended', () => { setIsPlaying(false); setTime(0); a.currentTime = 0; if (playing === me.current) playing = null; }],
+      ['ended', () => { setIsPlaying(false); setTime(0); a.currentTime = 0; if (soundPlaying.current === me.current) soundPlaying.current = null; }],
       ['loadedmetadata', () => { if (Number.isFinite(a.duration) && a.duration > 0) setDuration((d) => d ?? a.duration); }],
       ['error', () => { setIsPlaying(false); setFailed(true); }],
     ];
@@ -50,7 +48,7 @@ export function useSoundPlayer(src: string, knownDuration: number | undefined): 
     me.current = mine;
     dispose.current = () => {
       for (const [t, f] of on) a.removeEventListener(t, f);
-      a.pause(); if (playing === mine) playing = null;
+      a.pause(); if (soundPlaying.current === mine) soundPlaying.current = null;
       a.removeAttribute('src'); a.load();
     };
     return a;
@@ -58,10 +56,10 @@ export function useSoundPlayer(src: string, knownDuration: number | undefined): 
   const toggle = () => {
     const a = (audio.current ??= build());
     if (!a.paused) { a.pause(); return; }
-    if (playing && playing !== me.current) playing.stop();
-    playing = me.current;
+    if (soundPlaying.current && soundPlaying.current !== me.current) soundPlaying.current.stop(); // one sound at a time
+    soundPlaying.current = me.current;
     // play() rejects (no device, undecodable file): say so, and stop being "the one playing".
-    void a.play().catch(() => { if (playing === me.current) playing = null; setIsPlaying(false); setFailed(true); });
+    void a.play().catch(() => { if (soundPlaying.current === me.current) soundPlaying.current = null; setIsPlaying(false); setFailed(true); });
   };
   return { isPlaying, time, duration, failed, toggle };
 }
@@ -78,6 +76,7 @@ export const SoundResult = memo(function SoundResult({ sessionId, mediaId }: { s
     // A box of the finished height (rule 12).
     return <div role="status" aria-label="Loading the sound" className="mt-2 h-20 w-full rounded-lg border border-edge bg-well animate-pulse" />;
   }
+  if (load.state === 'failed') return <LoadFailed what="sound" onRetry={load.retry} />;
   if (load.state === 'gone') return <FileBox icon={<SpeakerGlyph />} name="This sound isn’t on this computer" />;
   const { info, src, missing, peaks } = load.media;
   if (!src) return <FileBox icon={<SpeakerGlyph />} name={info.name} wrapDetail detail={missing === 'too-large' ? `${metaOf(info)} · too large to play here` : 'Not on this computer'} />;

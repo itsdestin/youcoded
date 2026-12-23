@@ -10,6 +10,8 @@ const SHORTCUT_GROUPS: { label: string; rows: { keys: string; description: strin
     { keys: 'Ctrl + `', description: 'Toggle between chat and terminal' },   // short so it holds one line at 420px
     { keys: 'Ctrl + O', description: 'Expand / collapse all tool cards' },
     { keys: 'Arrow Up/Down', description: 'Scroll chat view' },
+    { keys: 'Ctrl + F', description: 'Find in this chat' },
+    { keys: 'Ctrl + plus/minus/0', description: 'Zoom in, out or reset' },
   ] },
   { label: 'Sessions', rows: [
     { keys: 'Shift (hold)', description: 'Open session switcher' },
@@ -20,7 +22,7 @@ const SHORTCUT_GROUPS: { label: string; rows: { keys: string; description: strin
     { keys: 'Enter', description: 'Send message' },
     { keys: 'Shift + Enter', description: 'Insert newline in input' },
     { keys: '/', description: 'Open skill/command drawer' },
-    { keys: 'Escape', description: 'Close drawer or modal' },
+    { keys: 'Escape', description: 'Close what’s open, or stop the reply' },
   ] },
   { label: 'Modes and prompts', rows: [
     { keys: 'Shift + Tab', description: 'Cycle permission mode' },

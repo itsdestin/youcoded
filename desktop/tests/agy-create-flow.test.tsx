@@ -27,7 +27,7 @@ describe('the provider chooser offers Antigravity', () => {
     bridge();
     const onSelect = vi.fn();
     render(<ModelPicker value={null} onSelect={onSelect} includeAntigravity />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^Antigravity/ }));
     expect(onSelect.mock.calls[0][0]).toEqual({ runtime: 'antigravity' });
   });
@@ -35,7 +35,7 @@ describe('the provider chooser offers Antigravity', () => {
   it('does not list it where a conversation cannot change agent (resume, naming, model switch)', async () => {
     bridge();
     render(<ModelPicker value={null} onSelect={() => {}} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     await screen.findByText(/Sonnet/);
     expect(screen.queryByRole('button', { name: /^Antigravity/ })).toBeNull();
   });
@@ -56,7 +56,7 @@ describe('the picker lists the models agy itself offers', () => {
     bridgeWith(MODELS);
     const onSelect = vi.fn();
     render(<ModelPicker value={null} onSelect={onSelect} includeAntigravity />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     await screen.findByRole('button', { name: /^Claude Opus 5\.5/ });
     expect(pickerRows().map((b) => b.textContent)).toEqual(['Gemini 4 Neon · Google', 'Claude Opus 5.5 · Google', 'Orchestrator (Carbon) · Google']);
     expect(screen.queryByRole('button', { name: /^Antigravity ·/ })).toBeNull();
@@ -67,7 +67,7 @@ describe('the picker lists the models agy itself offers', () => {
   it('the rows come after the Claude Code rows, and never take the Claude Code mark', async () => {
     bridgeWith(MODELS);
     const { container } = render(<ModelPicker value={null} onSelect={() => {}} includeAntigravity includeClaude />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     await screen.findByRole('button', { name: /^Claude Opus 5\.5/ });
     const labels = screen.getAllByRole('button').map((b) => b.textContent ?? '');
     expect(labels.findIndex((t) => t.startsWith('Sonnet'))).toBeLessThan(labels.findIndex((t) => t.startsWith('Gemini 4 Neon')));
@@ -79,14 +79,14 @@ describe('the picker lists the models agy itself offers', () => {
   it("the selected row is the chosen model, not just 'Antigravity'", async () => {
     bridgeWith(MODELS);
     render(<ModelPicker value={{ runtime: 'antigravity', modelId: 'claude-opus-5-5' }} onSelect={() => {}} includeAntigravity />);
-    expect(await screen.findByRole('button', { name: 'Model' })).toHaveTextContent('Claude Opus 5.5');
+    expect(await screen.findByRole('button', { name: /^Model:/ })).toHaveTextContent('Claude Opus 5.5');
   });
 
   it("with no list yet (the one-time fetch is running) it keeps the single 'Antigravity' row, which means agy's default", async () => {
     bridgeWith([agyRow('', 'Antigravity', 'unknown', { placeholder: true, probing: true })]);
     const onSelect = vi.fn();
     render(<ModelPicker value={null} onSelect={onSelect} includeAntigravity />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^Antigravity/ }));
     expect(onSelect.mock.calls[0][0]).toEqual({ runtime: 'antigravity' });
   });
@@ -96,7 +96,7 @@ describe('the picker lists the models agy itself offers', () => {
     const asked = () => ((globalThis as any).window.claude.providers.catalog as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0]);
     const closed = render(<ModelPicker value={{ runtime: 'claude', alias: 'sonnet' }} onSelect={() => {}} includeAntigravity />);
     await vi.waitFor(() => expect(asked()).toEqual([undefined]));
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     await vi.waitFor(() => expect(asked()).toEqual([undefined, { antigravity: true }]));
     closed.unmount();
     bridgeWith(MODELS);
@@ -107,14 +107,14 @@ describe('the picker lists the models agy itself offers', () => {
   it('a definite signed-out greys every row with the reason; unknown never greys', async () => {
     bridgeWith(MODELS.map((m) => ({ ...m, agy: { ...m.agy, status: 'signed-out' } })));
     const out = render(<ModelPicker value={null} onSelect={() => {}} includeAntigravity />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     await screen.findByText('Claude Opus 5.5', { exact: false });
     expect(pickerRows().every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
     expect(screen.getAllByText('Sign in to use').length).toBe(3);
     out.unmount();
     bridgeWith(MODELS.map((m) => ({ ...m, agy: { ...m.agy, status: 'unknown' } })));
     render(<ModelPicker value={null} onSelect={() => {}} includeAntigravity />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     await screen.findByText('Claude Opus 5.5', { exact: false });
     expect(pickerRows().some((b) => (b as HTMLButtonElement).disabled)).toBe(false);
   });
@@ -122,7 +122,7 @@ describe('the picker lists the models agy itself offers', () => {
   it('not-installed greys the rows and says so', async () => {
     bridgeWith(MODELS.map((m) => ({ ...m, agy: { ...m.agy, status: 'not-installed' } })));
     render(<ModelPicker value={null} onSelect={() => {}} includeAntigravity />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     await screen.findByText('Claude Opus 5.5', { exact: false });
     expect(screen.getAllByText('Antigravity not installed').length).toBe(3);
   });
@@ -204,7 +204,7 @@ describe('the new-session form hands the chosen Antigravity model to create', ()
     );
     fireEvent.click(await screen.findByLabelText('All sessions'));
     fireEvent.click(await screen.findByText('New session'));
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Model' }))[0]);
+    fireEvent.click((await screen.findAllByRole('button', { name: /^Model:/ }))[0]);
     fireEvent.click(await screen.findByRole('button', { name: /^Claude Opus 5\.5/ }));
     fireEvent.click(screen.getByRole('button', { name: /Create session/ }));
     await waitFor(() => expect(onCreateSession).toHaveBeenCalled());
@@ -233,13 +233,13 @@ describe('the new-session form hands the chosen Antigravity model to create', ()
     );
     fireEvent.click(await screen.findByLabelText('All sessions'));
     fireEvent.click(await screen.findByText('New session'));
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Model' }))[0]);
+    fireEvent.click((await screen.findAllByRole('button', { name: /^Model:/ }))[0]);
     fireEvent.click(await screen.findByRole('button', { name: /^Claude Opus 5\.5/ }));
     fireEvent.click(screen.getByRole('button', { name: /Create session/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     const createAgain = await screen.findByRole('button', { name: /Create session/ });
     // The list draws again with the form, so its name may arrive a moment after the pick itself.
-    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Model' })[0]).toHaveTextContent('Claude Opus 5.5'));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /^Model:/ })[0]).toHaveTextContent('Claude Opus 5.5'));
     expect(onCreateSession).not.toHaveBeenCalled();
     fireEvent.click(createAgain);
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
@@ -253,7 +253,7 @@ describe('the closed picker button names an Antigravity model by agy\'s own name
   it('shows the name from the catalog, not the raw id, where the Antigravity rows are not offered (model switch)', async () => {
     bridgeWith(MODELS);
     render(<ModelPicker value={{ runtime: 'antigravity', modelId: 'claude-opus-5-5' }} onSelect={() => {}} />);
-    const button = await screen.findByRole('button', { name: 'Model' });
+    const button = await screen.findByRole('button', { name: /^Model:/ });
     await waitFor(() => expect(button.textContent).toContain('Claude Opus 5.5'));
     expect(button.textContent).not.toContain('claude-opus-5-5');
   });

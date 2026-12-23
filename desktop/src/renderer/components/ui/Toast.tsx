@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { OverlayPanel } from '../overlays/Overlay';
 import { Button } from './Button';
+import { useToastBottom } from '../../hooks/useToastClearance';
 
 /** Transient feedback; the dismiss timer lives here so call sites cannot leak one. */
 
@@ -44,6 +45,7 @@ export function Toast({
   dismissible = false,
   footnote,
 }: ToastProps) {
+  const toastBottom = useToastBottom();
   // A ref: App passes a fresh onDismiss every render, which as a dep restarted the timer
   // forever.
   const onDismissRef = useRef(onDismiss);
@@ -77,7 +79,7 @@ export function Toast({
         borderRadius: 'var(--radius-lg)',
         // Sits above the message box (useToastClearance), 4rem where there is none. max-content, or
         // left:50% limits it to half the window.
-        ...(variant === 'global' ? { bottom: 'var(--toast-clearance, 4rem)', width: 'max-content', maxWidth: 'calc(100vw - 2rem)' } : null),
+        ...(variant === 'global' ? { bottom: toastBottom, width: 'max-content', maxWidth: 'calc(100vw - 2rem)' } : null),
       }}
     >
       <span className="flex items-center gap-2 min-w-0">

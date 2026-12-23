@@ -98,3 +98,9 @@ export function getVisibleScreenText(sessionId: string): string | null {
   if (!terminal) return null;
   return getScreenText(sessionId, terminal.rows + VISIBLE_TAIL_MARGIN_ROWS);
 }
+
+/** The last lines with words in them: what a program that quit had to say. Frames and rules are left out. */
+export function lastLines(screen: string | null, count = 12): string | undefined {
+  const lines = (screen ?? '').split('\n').map((l) => l.trimEnd()).filter((l) => !/^[\s\u2500-\u257f]*$/.test(l));
+  return lines.slice(-count).join('\n') || undefined;
+}

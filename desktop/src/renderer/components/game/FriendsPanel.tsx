@@ -2,10 +2,11 @@
 // keeps people, records and Challenge. Folded by default.
 import { useEffect, useRef, useState } from 'react';
 import { useGameState } from '../../state/game-context';
-import { useAccount } from '../../state/account-context';
+import { signInFailureText, useAccount } from '../../state/account-context';
 import { statusLabel, type FriendRowData, type SocialState } from './friends-data';
 import { useFriends } from './useFriends';
 import { useScrollFade } from '../../hooks/useScrollFade';
+import { useClockText } from '../../hooks/useSecondsTick';
 import { Button, CARD_LEVEL_1, Callout, ChevronDown, Dialog, ErrorState, FieldError, InputGroup, LoadingState, Menu, MenuRadioItem, Pill, PillButton, SectionLabel } from '../ui';
 import { workbenchFriendsOpen } from '../../workbench-mode';
 import { useScreenOpen } from '../../shoot-mode';
@@ -32,15 +33,16 @@ export default function FriendsPanel(props: Props) {
 }
 
 function SignInCard() {
-  const { signInPending, signInError, startSignIn } = useAccount();
+  const { signInPending, signInError, startSignIn, cancelSignIn } = useAccount();
   return (
     <div className={`${CARD_LEVEL_1} p-3 space-y-2.5`}>
       <p className="text-xs text-fg-2">Sign in to play with friends and put your scores on the board.</p>
       <Button onClick={() => { void startSignIn(); }} disabled={signInPending} className="w-full">
         {signInPending ? 'Signing in…' : 'Sign in'}
       </Button>
+      {signInPending && <Button variant="secondary" className="w-full" onClick={cancelSignIn}>Cancel</Button>}
       {signInError && !signInPending && (
-        <FieldError as="p">Sign-in failed: {signInError}. Try again.</FieldError>
+        <FieldError as="p">{signInFailureText(signInError)}</FieldError>
       )}
     </div>
   );
@@ -180,6 +182,8 @@ function PeopleList({ f, known }: { f: ReturnType<typeof useFriends>; known: boo
   // Photo-only: shoot opens the details popup by name.
   useScreenOpen('chat/games/friend', () => { if (first) setFocus(first); });
 
+  // "Last seen 5m ago" counts up while you watch: re-renders only when one of the lines changes.
+  useClockText(true, (now) => f.merged.map((r) => statusLabel(r, now)).join('|'));
   const listRef = useRef<HTMLUListElement>(null);
   useScrollFade(listRef);
   const people = f.incoming.length + f.merged.length + f.outgoing.length;

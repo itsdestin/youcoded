@@ -8,6 +8,7 @@ import { ChatProvider } from '../src/renderer/state/chat-context';
 import { SkillProvider } from '../src/renderer/state/skill-context';
 import { EscCloseProvider, useEscClose, usePopupOpen } from '../src/renderer/hooks/use-esc-close';
 import InputBar from '../src/renderer/components/InputBar';
+import { useChipChoice } from '../src/renderer/components/ChipChoiceStrip';
 
 class NoopResizeObserver { observe() {} unobserve() {} disconnect() {} }
 
@@ -260,5 +261,24 @@ describe('quick chip over typed words', () => {
     fire(chip, 'pointerup');
     plainClick(chip);
     expect(document.activeElement).toBe(box);
+  });
+});
+
+// Dictation can be started while the question is open, so the answer must end it first, as the chip tap does.
+describe('answering after dictation has started', () => {
+  it('ends dictation before writing, and adds to the words it left in the box', () => {
+    const textRef = { current: 'Draft' };
+    let written = '';
+    const beforeFill = vi.fn((write: () => void) => { write(); });
+    function Harness() {
+      const { onChip, strip } = useChipChoice(textRef, (v) => { written = v; }, { current: null }, 's1', textRef.current, beforeFill);
+      return <EscCloseProvider><button onClick={() => onChip({ label: 'Inbox', prompt: 'Check my inbox' })}>chip</button>{strip}</EscCloseProvider>;
+    }
+    render(<EscCloseProvider><Harness /></EscCloseProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'chip' }));
+    // Ending dictation puts the heard words into the box in the same tick as the write.
+    beforeFill.mockImplementationOnce((write) => { textRef.current = 'Draft and these spoken words'; write(); });
+    fireEvent.click(screen.getByRole('button', { name: 'Add to end' }));
+    expect(written).toBe('Draft and these spoken words Check my inbox');
   });
 });

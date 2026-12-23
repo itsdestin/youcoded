@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } 
 import { render, act, fireEvent, cleanup, renderHook, waitFor, within } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import { ActiveArtifactView, type ActiveArtifactHandle } from '../src/renderer/components/artifact-views/ActiveArtifactView';
+import { withLineEndings } from '../src/renderer/components/artifact-views/line-endings';
 import { setConnectionMode } from '../src/renderer/platform';
 import { useArtifactContent, contentPathFor } from '../src/renderer/components/artifact-views/useArtifactContent';
 import { addComment, __resetDocCommentsStoreForTest } from '../src/renderer/state/doc-comments-store';
@@ -111,6 +112,30 @@ describe('edit and save guards', () => {
       expect(bin.ref.current!.isEditable).toBe(false);
       const big = mountView({ content: null, contentInfo: { sizeBytes: 5e6 } });
       expect(big.ref.current!.isEditable).toBe(false);
+    });
+
+    // Earlier versions is for text the assistant can rewrite; on a picture it would only ever be empty.
+    it('offers Earlier versions for a text file, not for a picture or an unreadable binary', () => {
+      (window as any).claude.capabilities = { projectWrites: true };
+      const offered = (overrides: object) => {
+        const onEditStateChange = vi.fn();
+        mountView({ onEditStateChange, ...overrides }).utils.unmount();
+        return onEditStateChange.mock.calls.at(-1)![0].versions;
+      };
+      expect(offered({})).toBe(true);
+      expect(offered({ artifact: { id: 'a3', kind: 'internal', path: 'photo.png' } as any, content: null })).toBe(false);
+      expect(offered({ artifact: { id: 'a4', kind: 'internal', path: 'blob.dat' } as any, content: null, contentInfo: { binary: true } })).toBe(false);
+    });
+
+    // A paired screen may save and rename, but the list of earlier versions is still refused to it.
+    it('offers no Earlier versions on a paired screen, which may otherwise change files', () => {
+      (window as any).claude.capabilities = { projectWrites: true };
+      setConnectionMode('remote');
+      try {
+        const onEditStateChange = vi.fn();
+        mountView({ onEditStateChange }).utils.unmount();
+        expect(onEditStateChange.mock.calls.at(-1)![0].versions).toBe(false);
+      } finally { setConnectionMode('local'); }
     });
 
     // A file served as a PREFIX offers no Edit: saving would write the prefix over the whole file.
@@ -269,6 +294,65 @@ describe('edit and save guards', () => {
     });
 
     // The conflict banner's diff box is the only scroller, so UnifiedDiff gets `fill` (no "Show more" button).
+    // Reading or delivering the file also sends a change event: unsaved typing alone is not a conflict.
+    it('raises no conflict when the file on disk is still the one being edited, and takes its new token', async () => {
+      const { ref, utils } = mountView({ content: 'hello' });
+      await act(async () => { ref.current!.startEdit(); });
+      await act(async () => { fireEvent.change(utils.container.querySelector('textarea')!, { target: { value: 'hello, typing' } }); });
+      get.mockResolvedValue({ ok: true, content: 'hello', orphan: false, mtimeMs: 77 });
+      await act(async () => { changedCb!({ projectRoot: '/proj', artifactId: 'a1', kind: 'change' }); });
+      expect(utils.queryByText(/changed on disk while you were editing/i)).toBeNull();
+      await act(async () => { await ref.current!.saveEdit(); });
+      expect(save.mock.calls[0][6]).toEqual({ baseMtimeMs: 77 });
+      utils.unmount();
+    });
+
+    // Editors hand text back with LF only: a Windows-style file must not be rewritten line by line.
+    // The watcher hears our own write. Its re-read can land after the save answered but before the screen
+    // redrew; it must not put the old text back (the size moved on while the words stayed old).
+    it('a change notice for our own save cannot put the old text back', async () => {
+      const onContentChange = vi.fn();
+      const onDiskRead = vi.fn();
+      let answerSave!: (v: unknown) => void;
+      let answerRead: ((v: unknown) => void) | null = null;
+      save.mockImplementation(() => new Promise((r) => { answerSave = r; }));
+      const { ref, utils } = mountView({ onContentChange, onDiskRead });
+      await act(async () => { ref.current!.startEdit(); });
+      act(() => { fireEvent.change(utils.container.querySelector('textarea')!, { target: { value: 'hello and more' } }); });
+      let saving!: Promise<boolean>;
+      await act(async () => { saving = ref.current!.saveEdit(); });
+      get.mockImplementation(() => new Promise((r) => { answerRead = r; }));
+      await act(async () => { changedCb({ projectRoot: '/proj', artifactId: 'a1', kind: 'change' }); });
+      await act(async () => {
+        answerSave({ ok: true, mtimeMs: 100 });
+        await saving;
+        answerRead!({ ok: true, content: 'hello and more', orphan: false, mtimeMs: 100 });
+        await Promise.resolve();
+      });
+      expect(onDiskRead.mock.calls.at(-1)![0].content).toBe('hello and more');
+    });
+
+    it('keeps a Windows file’s line endings, and undoing the typing is not an unsaved change', async () => {
+      get.mockResolvedValue({ ok: true, content: 'a\r\nb\r\n', orphan: false, mtimeMs: 42 });
+      const { ref, utils } = mountView({ content: 'a\r\nb\r\n' });
+      await act(async () => { ref.current!.startEdit(); });
+      const type = (value: string) => act(async () => { fireEvent.change(utils.container.querySelector('textarea')!, { target: { value } }); });
+      await type('a\nB\n');
+      await type('a\nb\n');
+      expect(ref.current!.dirty).toBe(false);
+      await type('a\nB\nc\n');
+      expect(ref.current!.dirty).toBe(true);
+      await act(async () => { await ref.current!.saveEdit(); });
+      expect(save.mock.calls[0][4]).toBe('a\r\nB\r\nc\r\n');
+      utils.unmount();
+    });
+
+    it('writes a file with mixed endings back untouched when nothing changed, and LF files stay LF', () => {
+      expect(withLineEndings('a\nb\nc\n', 'a\r\nb\nc\r\n')).toBe('a\r\nb\nc\r\n');
+      expect(withLineEndings('x\ny\n', 'a\nb\n')).toBe('x\ny\n');
+      expect(withLineEndings('x\ny\n', 'a\r\nb\nc\n')).toBe('x\ny\n');
+    });
+
     it('the conflict diff has no "Show more lines" button — the banner box is the only scroller', async () => {
       save.mockResolvedValue({ ok: false, error: 'conflict' });
       get.mockResolvedValue({ ok: true, content: 'disk version', orphan: false, mtimeMs: 99 });
@@ -276,7 +360,7 @@ describe('edit and save guards', () => {
       const { ref, utils } = mountView({ content: longContent });
       await act(async () => { ref.current!.startEdit(); });
       await act(async () => { await ref.current!.saveEdit(); });
-      await act(async () => { fireEvent.click(utils.getByText('View diff')); });
+      await act(async () => { fireEvent.click(utils.getByText('View changes')); });
       expect(utils.queryByText(/more lines/i)).toBeNull();
     });
   });
@@ -338,6 +422,17 @@ describe('edit and save guards', () => {
       await waitFor(() => expect(onDiskRead).toHaveBeenCalledWith(expect.objectContaining({ content: 'WHOLE' })));
       expect(got).toEqual([]);
       window.removeEventListener('youcoded:notice', on);
+      view.utils.unmount();
+    });
+
+    it('a change on disk after "Load the whole file" re-reads all of it, not the first part', async () => {
+      const onDiskRead = vi.fn();
+      const view = mountView({ content: 'PREFIX', contentInfo: { sizeBytes: 9_000_000, truncated: true }, onDiskRead });
+      get.mockResolvedValue({ ok: true, content: 'WHOLE', binary: false, truncated: false, sizeBytes: 9_000_000, mtimeMs: 3 });
+      await act(async () => { fireEvent.click(view.utils.getByRole('button', { name: /Load the whole file/i })); });
+      get.mockClear();
+      await act(async () => { changedCb!({ projectRoot: '/proj', artifactId: 'a1', kind: 'modify' }); });
+      expect(get).toHaveBeenCalledWith('/proj', 'a1', { full: true });
       view.utils.unmount();
     });
 
@@ -440,6 +535,38 @@ describe('read lifecycle through useArtifactContent', () => {
     await act(async () => { fn(); });
   }
 
+  describe('a file removed outside the app', () => {
+    const remove = (id: string) => changedCb!({ projectRoot: '/proj', artifactId: id, kind: 'remove', by: 'external' });
+    const open = async (id: string) => {
+      const ref = React.createRef<ActiveArtifactHandle>();
+      const view = render(<Host artifact={{ ...mdArtifact, id }} viewerRef={ref} />);
+      await settle(() => pending[0].resolve({ ok: true, content: 'old words', sizeBytes: 9, mtimeMs: 1 }));
+      return { view, ref };
+    };
+    const wait = () => act(() => new Promise<void>((r) => setTimeout(r, 450)));
+
+    it('says it is no longer on disk', async () => {
+      const { view } = await open('gone');
+      await settle(() => remove('gone'));
+      await wait();
+      await settle(() => pending[1].resolve({ ok: true, orphan: true }));
+      await settle(() => pending[2].resolve({ ok: true, orphan: true }));
+      expect(view.getByText(MISSING_MSG)).toBeTruthy();
+      expect(view.queryByText('old words')).toBeNull();
+    });
+
+    it('keeps unsaved typing on screen', async () => {
+      const { view, ref } = await open('typing');
+      await settle(() => ref.current!.startEdit());
+      await settle(() => pending[1].resolve({ ok: true, content: 'old words', mtimeMs: 1 }));
+      fireEvent.change(view.container.querySelector('textarea')!, { target: { value: 'my draft' } });
+      await settle(() => remove('typing'));
+      await wait();
+      if (pending[2]) await settle(() => pending[2].resolve({ ok: true, orphan: true }));
+      expect(view.container.querySelector('textarea')!.value).toBe('my draft');
+    });
+  });
+
   describe('artifact pane read lifecycle', () => {
     it.each([['before event', false], ['while pending', false], ['while pending', true]] as const)('keeps typed edits and the original token when a watcher resolves after typing %s with truncated=%s', async (timing, truncated) => {
       const ref = React.createRef<ActiveArtifactHandle>();
@@ -456,7 +583,7 @@ describe('read lifecycle through useArtifactContent', () => {
       const sizeBytes = truncated ? 9_000_000 : 13;
       await settle(() => pending[2].resolve({ ok: true, content: 'external edit', sizeBytes, truncated, mtimeMs: 99 }));
       expect(view.container.querySelector('textarea')!.value).toBe('my unsaved typing');
-      expect(view.getByRole('button', { name: 'Use disk version' })).toBeTruthy();
+      expect(view.getByRole('button', { name: 'Use the saved file' })).toBeTruthy();
       expect(snapshot.mock.calls.at(-1)![0]).toMatchObject({ content: 'original', contentInfo: { sizeBytes, truncated } });
       await act(async () => { expect(await ref.current!.saveEdit()).toBe(false); });
       expect(save).not.toHaveBeenCalled();
@@ -481,7 +608,7 @@ describe('read lifecycle through useArtifactContent', () => {
           fireEvent.change(view.container.querySelector('textarea')!, { target: { value: 'my edit' } });
           await settle(() => changedCb!({ projectRoot: '/proj', artifactId: a.id, kind: 'change' }));
           await settle(() => pending.at(-1)!.resolve({ ok: true, content: 'external edit', mtimeMs: 99 }));
-          fireEvent.click(view.getByRole('button', { name: 'Use disk version' }));
+          fireEvent.click(view.getByRole('button', { name: 'Use the saved file' }));
         } else fireEvent.click(view.getByRole('button', { name: /Load the whole file/i }));
         return pending.at(-1)!;
       };
@@ -665,7 +792,7 @@ describe('read lifecycle through useArtifactContent', () => {
         fireEvent.change(view.container.querySelector('textarea')!, { target: { value: 'my edit' } });
         await settle(() => changedCb!({ projectRoot: '/proj', artifactId: artifact.id, kind: 'change' }));
         await settle(() => pending.at(-1)!.resolve({ ok: true, content: 'external', mtimeMs: 99 }));
-        fireEvent.click(view.getByRole('button', { name: 'Use disk version' }));
+        fireEvent.click(view.getByRole('button', { name: 'Use the saved file' }));
       } else fireEvent.click(view.getByRole('button', { name: /Load the whole file/i }));
       await settle(() => pending.at(-1)!.resolve({ ok: true, content: 'explicit disk', truncated: false, sizeBytes: 13 }));
       expect(snapshot.mock.calls.at(-1)![0]).toMatchObject({ content: 'explicit disk', contentInfo: { truncated: false, sizeBytes: 13 } });
@@ -1210,5 +1337,39 @@ describe('code files show the small popover for a fresh draft, not the panel', (
     // anymore, and the panel's own chrome (Show Resolved) is absent.
     expect(onCommentsStateChange).not.toHaveBeenCalledWith(expect.objectContaining({ active: true }));
     expect(container.querySelector('[data-comments-list]')).toBeNull();
+  });
+});
+
+describe('sending the comments from a full-width viewer', () => {
+  afterEach(() => { commentLayout.narrow = false; commentLayout.expanded = undefined; commentLayout.dispatch = undefined; });
+  const open = async (narrow: boolean, expanded: boolean) => {
+    (window as any).claude = { artifacts: { onChanged: () => () => {} } };
+    Object.assign(commentLayout, { narrow, expanded, dispatch: vi.fn() });
+    const ref = React.createRef<ActiveArtifactHandle>();
+    const props = {
+      artifact: { id: 'md-send', kind: 'internal', path: 'notes.md' } as any,
+      content: 'A document to discuss.', projectRoot: '/proj', projectId: 'p1',
+      projectName: 'Proj', sessionId: 's1', onContentChange: vi.fn(),
+    };
+    const view = render(<ActiveArtifactView ref={ref} {...props} />);
+    await waitFor(() => expect(ref.current).toBeTruthy());
+    act(() => { ref.current!.toggleComments(); });
+    return { ref, again: () => view.rerender(<ActiveArtifactView ref={ref} {...props} />) };
+  };
+
+  it('shrinks a viewer the person had expanded, so the chat is in view', async () => {
+    const { ref } = await open(false, true);
+    act(() => { ref.current!.showChat(); });
+    expect(commentLayout.dispatch!.mock.calls).toEqual([[{ type: 'DRAWER_EXPAND_TOGGLED' }]]);
+  });
+
+  it('shrinks once when Comments did the expanding', async () => {
+    const { ref, again } = await open(true, false);
+    commentLayout.expanded = true;
+    again();
+    act(() => { ref.current!.showChat(); });
+    commentLayout.expanded = false;
+    again();
+    expect(commentLayout.dispatch).toHaveBeenCalledTimes(2);
   });
 });

@@ -83,4 +83,5 @@
 }
 
 /* Reduced effects stops the update chip's pulse (it redraws all glass without a graphics chip); the amber tint stays. */
-html[data-reduced-effects] .update-chip-glow { animation: none !important; }
+html[data-reduced-effects] .update-chip-glow { box-shadow: none; }
+html[data-reduced-effects] .update-chip-glow::before { display: none; }

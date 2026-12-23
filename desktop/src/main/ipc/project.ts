@@ -1,13 +1,12 @@
 // project.ts — the Project View channels (project:*), one table entry each, served to the computer's
 // windows and (for the reads) to a phone.
 //
-// A phone may use the four reads for a folder the computer shows (`remoteGuard`); writing instruction
-// files is the computer's windows only.
+// A phone may use them for a folder the computer shows, never for a private file (`remoteGuard`).
 import { IPC } from '../../shared/backend-contract';
 import { listConversations, repoInfo, listContextFiles, readContext } from '../project-read-service';
 import { writeContextFile } from '../project-context';
 import { defineChannel, type MainChannelDef } from './channel-def';
-import { refuseUnknownRoot } from './file-gates';
+import { isVisitor, refuseProtectedWrite, refuseUnknownRoot } from './file-gates';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 
 /** The answer a phone has always been given when a read throws. */
@@ -35,7 +34,7 @@ export const projectChannels: MainChannelDef[] = [
     name: IPC.PROJECT_LIST_CONTEXT, kind: 'handle',
     remoteOnError: readFailure,
     remoteGuard: async (p, ctx) => (await refuseUnknownRoot(p?.projectPath, ctx)) ?? undefined,
-    handler: ({ projectPath }, ctx) => listContextFiles(projectPath, { refusePrivate: ctx.door === 'remote' }),
+    handler: ({ projectPath }, ctx) => listContextFiles(projectPath, { refusePrivate: isVisitor(ctx) }),
   }),
   // Allow-listed to the discovered context set — project-context.ts refuses anything else.
   defineChannel({
@@ -50,7 +49,14 @@ export const projectChannels: MainChannelDef[] = [
     handler: ({ projectPath, absolutePath }) => readContext(projectPath, absolutePath),
   }),
   defineChannel({
-    name: IPC.PROJECT_WRITE_CONTEXT_FILE, kind: 'handle', remoteAllowed: false,
+    name: IPC.PROJECT_WRITE_CONTEXT_FILE, kind: 'handle',
+    remoteGuard: async (p, ctx) => {
+      if (typeof p?.absolutePath !== 'string' || typeof p?.content !== 'string') return { ok: false, error: 'bad-request' };
+      if (await isPhoneDeniedFile(p.absolutePath)) return { ok: false, error: KEPT_ON_COMPUTER };
+      // Editing the every-project file is remote access; bringing it into being is done on the computer.
+      if (await refuseProtectedWrite(ctx, p.absolutePath)) return { ok: false, error: 'not-a-context-file' };
+      return (await refuseUnknownRoot(p.projectPath, ctx)) ?? undefined;
+    },
     handler: ({ projectPath, absolutePath, content }) => writeContextFile(projectPath, absolutePath, content),
   }),
 ];

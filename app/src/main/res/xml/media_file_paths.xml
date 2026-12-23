@@ -6,4 +6,6 @@
 -->
 <paths>
     <cache-path name="mediaopen" path="mediaopen/" />
+    <!-- WHY: "Share" on one of your own files (runtime/ShareOut.kt), again a checked copy. -->
+    <cache-path name="shareout" path="shareout/" />
 </paths>

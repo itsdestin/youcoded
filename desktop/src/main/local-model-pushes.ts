@@ -31,11 +31,11 @@ export function wireLocalModelPushes(deps: LocalModelPushDeps) {
 
   // Push a chat its model's state only when it changes.
   const lastState = new Map<string, string>(); // session id -> last pushed signature
-  const pushState = (sessionId: string, m: Pick<EngineModel, 'id' | 'state' | 'sizeBytes' | 'loadedBytes' | 'loadExpectedMs'>) => {
-    const sig = `${m.id}:${m.state}:${m.loadedBytes ?? ''}:${m.loadExpectedMs ?? ''}`;
+  const pushState = (sessionId: string, m: Pick<EngineModel, 'id' | 'state' | 'sizeBytes' | 'loadedBytes' | 'loadExpectedMs' | 'unloadReason'>) => {
+    const sig = `${m.id}:${m.state}:${m.loadedBytes ?? ''}:${m.loadExpectedMs ?? ''}:${m.unloadReason ?? ''}`;
     if (lastState.get(sessionId) === sig) return;
     lastState.set(sessionId, sig);
-    const full = { sessionId, modelId: m.id, state: m.state, sizeBytes: m.sizeBytes, loadedBytes: m.loadedBytes ?? null, ...(m.loadExpectedMs ? { loadExpectedMs: m.loadExpectedMs } : {}) };
+    const full = { sessionId, modelId: m.id, state: m.state, sizeBytes: m.sizeBytes, loadedBytes: m.loadedBytes ?? null, ...(m.loadExpectedMs ? { loadExpectedMs: m.loadExpectedMs } : {}), ...(m.unloadReason ? { unloadReason: m.unloadReason } : {}) };
     publish(sessionId, IPC.NATIVE_MODEL_STATE, full);
   };
   engineManager.on('models-changed', (models: EngineModel[]) => {

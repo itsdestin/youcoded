@@ -124,6 +124,27 @@ describe('office IPC channels', () => {
     expect(sessions.get(token)?.senderId).toBe(1);
   });
 
+  // Windows and root ignore the mode bits this uses.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('says when a document it opens is read-only', async () => {
+    const file = await aDocx();
+    await fsp.chmod(file, 0o444);
+    await expect(call('office:open', win1, file)).resolves.toMatchObject({ ok: true, readOnly: true });
+    await fsp.chmod(file, 0o644);
+    expect(await call('office:open', win1, file)).not.toHaveProperty('readOnly');
+  });
+
+  it('keeps no version of an empty file: there is nothing to restore', async () => {
+    const file = path.join(dir, 'empty.docx');
+    await writeFile(file, '');
+    registerOfficeIpc(ipc, {
+      getSessions: () => registry, available: async () => true, root: ADDON, userData: path.join(dir, 'userData'),
+      convert: (async (_r: string, _i: string, out: string) => { await writeFile(out, 'BIN'); }) as never,
+    });
+    const { token } = (await call('office:open', win1, file)) as { token: string };
+    await call('office:invoke', win1, token, 'open_file', {});
+    await expect(call('office:versions', win1, file)).resolves.toEqual([]);
+  });
+
   it('refuses an editor request from a window that did not open the document', async () => {
     const { token } = (await call('office:open', win1, await aDocx())) as { token: string };
     await expect(call('office:invoke', win2, token, 'get_current_path', {})).rejects.toThrow('refused');
@@ -261,17 +282,17 @@ describe('office IPC channels', () => {
   it('says a file open in another window is already open there', async () => {
     const file = await aDocx();
     await call('office:open', win1, file);
-    await expect(call('office:open', win2, file)).resolves.toEqual({ ok: false, message: 'This file is already open in another window.' });
+    await expect(call('office:open', win2, file)).resolves.toEqual({ ok: false, message: 'This file is already open in another window. Close it there, then try again.' });
   });
 
   it('says Office is not in this build when there is no session registry, or no add-on', async () => {
     const file = await aDocx();
     registry = null;
-    await expect(call('office:open', win1, file)).resolves.toEqual({ ok: false, message: "Office isn't included in this build." });
+    await expect(call('office:open', win1, file)).resolves.toEqual({ ok: false, message: "This copy of YouCoded doesn't include Office." });
     await expect(call('office:status', win1, null)).resolves.toMatchObject({ available: false });
     registry = sessions;
     available = false;
-    await expect(call('office:open', win1, file)).resolves.toEqual({ ok: false, message: "Office isn't included in this build." });
+    await expect(call('office:open', win1, file)).resolves.toEqual({ ok: false, message: "This copy of YouCoded doesn't include Office." });
     await expect(call('office:status', win1, null)).resolves.toMatchObject({ available: false });
   });
 
@@ -386,8 +407,38 @@ describe('the start screen: Recent, the project list, New and Open', () => {
     expect(startWalk).toHaveBeenCalledTimes(2);
     // Two walks are stuck: a third folder gets an empty list, and no third walk starts.
     const third = await call('office:status', win1, c) as { project: { name: string; files: unknown[] } };
-    expect(third.project).toEqual({ name: 'c', files: [] });
+    expect(third.project).toEqual({ name: 'c', files: [], partial: 'reading' });
     expect(startWalk).toHaveBeenCalledTimes(2);
+  });
+
+  // A cut-short list must not pass for the whole project.
+  it('marks a list that is still being read, and hands the finished one to the next ask without reading again', async () => {
+    const project = path.join(dir, 'garden');
+    await mkdir(project);
+    await copyFile(MEMO, path.join(project, 'Plan.docx'));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const walkFs = { opendir: async (d: string) => { await gate; return fsp.opendir(d); }, stat: (p: string) => fsp.stat(p) };
+    ipc = fakeIpcMain();
+    registerOfficeIpc(ipc, { getSessions: () => registry, available: async () => true, root: path.join(dir, 'addon'), userData: path.join(dir, 'userData'), walkFs, walkDeadlineMs: 20 });
+    vi.mocked(startWalk).mockClear();
+    const first = await call('office:status', win1, project) as { project: { partial?: string; files: unknown[] } };
+    expect(first.project).toMatchObject({ files: [], partial: 'reading' });
+    release();
+    await vi.mocked(startWalk).mock.results[0].value.done;
+    const next = await call('office:status', win1, project) as { project: { partial?: string; files: Array<{ name: string }> } };
+    expect(next.project.files.map((f) => f.name)).toEqual(['Plan.docx']);
+    expect(next.project.partial).toBeUndefined();
+    expect(startWalk).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks a list that was cut because the project is too large', async () => {
+    const project = path.join(dir, 'garden');
+    await mkdir(project);
+    for (let i = 0; i < 51; i++) await writeFile(path.join(project, `f${i}.docx`), 'x');
+    const s = await call('office:status', win1, project) as { project: { partial?: string; files: unknown[] } };
+    expect(s.project.files).toHaveLength(50);
+    expect(s.project.partial).toBe('capped');
   });
 
   it('has no project list for no conversation, a folder that is gone, or a path that is not absolute', async () => {
@@ -441,7 +492,7 @@ describe('the start screen: Recent, the project list, New and Open', () => {
 
   it('says Office is unavailable instead of creating a file', async () => {
     available = false;
-    await expect(call('office:create', win1, 'document', null)).resolves.toEqual({ ok: false, message: "Office isn't included in this build." });
+    await expect(call('office:create', win1, 'document', null)).resolves.toEqual({ ok: false, message: "This copy of YouCoded doesn't include Office." });
     expect(await readdir(documents)).toEqual([]);
   });
 
@@ -487,6 +538,14 @@ describe('the editor asks for a file dialog (Insert → Picture)', () => {
     // one file, as Tauri's dialog answers when multiple is off
     const one = await call('office:invoke', win1, token, 'open_dialog', { multiple: false, filters: PICS });
     expect(typeof one).toBe('string');
+  });
+
+  // TIFF cannot be drawn, so it was picked and then silently not inserted.
+  it('does not offer TIFF files', async () => {
+    const pick = withPicker(null);
+    const { token } = (await call('office:open', win1, await aDocx())) as { token: string };
+    await call('office:invoke', win1, token, 'open_dialog', { filters: PICS });
+    expect(pick).toHaveBeenCalledWith(win1, { multiple: false, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'ico', 'webp'] }] });
   });
 
   it('answers null when the dialog is cancelled', async () => {
@@ -903,11 +962,52 @@ describe('office versions and restore', () => {
     w.removeAllListeners();
   });
 
+  // Design §4a: the window is told, so an unmodified document can reload instead of showing old text.
+  describe('a change made outside Office to an open file', () => {
+    const settle = () => new Promise((r) => setTimeout(r, 1_500));
+    const told = (w: { send: ReturnType<typeof vi.fn> }) => w.send.mock.calls.filter((c) => c[0] === 'office:changed');
+
+    it('is pushed to the window, for a write in place and for a replace by rename', async () => {
+      const w = Object.assign(fakeSender(11), { send: vi.fn() });
+      const { file, token } = await openedIn(w);
+      await writeFile(file, doc('their change'));
+      await vi.waitFor(() => expect(w.send).toHaveBeenCalledWith('office:changed', { path: file, token, outside: true }), { timeout: 5_000 });
+      await call('office:invoke', w, token, 'open_file', {});
+      w.send.mockClear();
+      await writeFile(`${file}.tmp`, doc('their second change, renamed over it'));
+      await fsp.rename(`${file}.tmp`, file);
+      await vi.waitFor(() => expect(w.send).toHaveBeenCalledWith('office:changed', { path: file, token, outside: true }), { timeout: 5_000 });
+      w.removeAllListeners();
+    });
+
+    it('is not pushed for Office\'s own saves', async () => {
+      const w = Object.assign(fakeSender(12), { send: vi.fn() });
+      const { token } = await openedIn(w);
+      await saveAs(w, token, doc('mine'));
+      await saveAs(w, token, doc('mine again, longer'));
+      // settle (negative assertion): longer than the watcher's quiet period.
+      await settle();
+      expect(told(w)).toEqual([]);
+      w.removeAllListeners();
+    });
+
+    it('is not pushed once the document is closed', async () => {
+      const w = Object.assign(fakeSender(13), { send: vi.fn() });
+      const { file, token } = await openedIn(w);
+      await call('office:close', w, token);
+      await writeFile(file, doc('their change'));
+      // settle (negative assertion): longer than the watcher's quiet period.
+      await settle();
+      expect(told(w)).toEqual([]);
+      w.removeAllListeners();
+    });
+  });
+
   it('refuses to restore a file another window is editing, and changes nothing', async () => {
     const { file } = await openedIn(win1);
     const [opened] = (await call('office:versions', win1, file)) as { id: string }[];
     await writeFile(file, doc('newer'));
-    await expect(call('office:restore', win2, file, opened.id)).resolves.toEqual({ ok: false, message: 'This file is already open in another window.' });
+    await expect(call('office:restore', win2, file, opened.id)).resolves.toEqual({ ok: false, message: 'This file is already open in another window. Close it there, then try again.' });
     expect((await readFile(file)).equals(doc('newer'))).toBe(true);
   });
 
@@ -1226,6 +1326,14 @@ describe('Home row actions', () => {
     }
     expect(names).toEqual(['memo (copy).docx', 'memo (copy 2).docx', 'memo (copy 3).docx']);
     expect((await readFile(path.join(dir, 'memo (copy 2).docx'))).equals(await readFile(file))).toBe(true);
+  });
+
+  // Home lists only Recent and the current project, so a copy made elsewhere must go into Recent to be seen at all.
+  it('puts the copy in Recent before it answers, so it shows on Home wherever it is', async () => {
+    const file = await aDocx();
+    const r = (await call('office:duplicate', win1, file)) as { ok: true; file: OfficeFile };
+    const status = (await call('office:status', win1, null)) as { recent: OfficeFile[] };
+    expect(status.recent.map((f) => f.path)).toEqual([r.file.path]);
   });
 
   it('skips a copy name already taken by another file without touching it', async () => {

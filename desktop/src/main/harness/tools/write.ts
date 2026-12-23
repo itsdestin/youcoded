@@ -3,9 +3,10 @@ import * as path from 'path';
 import { z } from 'zod';
 import { defineTool } from './registry';
 import { canonicalize, resolveP } from './guards';
-import { toHunks, preserveFormat } from './edit';
+import { diffHunks, preserveFormat, keepBefore } from './edit';
 import { fingerprintOf } from './file-fingerprint';
 import { withPathLock } from './path-lock';
+import { officeOverwriteRefusal } from '../office-text';
 import type { ToolContext, ToolResultPayload } from './types';
 
 // A full-file Write containing "// ... rest of code ..." would replace real code on disk.
@@ -57,28 +58,40 @@ export const WriteTool = defineTool({
   shortDescription: 'Create a new file or completely overwrite an existing one with new content.',
   inputSchema: WRITE_INPUT,
   permissionSubject: (a) => a.file_path,
+  refuseBeforeAsking: async (a, ctx) => {
+    const office = await officeRefusal(a.file_path, ctx.cwd);
+    if (office || ctx.readRegistry.has(canonicalize(a.file_path, ctx.cwd))) return office;
+    const exists = await fs.promises.access(resolveP(a.file_path, ctx.cwd)).then(() => true, () => false);
+    return exists ? unreadWrite(a.file_path) : null;
+  },
   async execute(args, ctx) {
     // Parallel Writes of ONE file must queue (path-lock.ts).
     return withPathLock(canonicalize(args.file_path, ctx.cwd), () => writeLocked(args, ctx));
   },
 });
 
+function unreadWrite(filePath: string): string {
+  // The registry resets on resume, so name resume as a cause (as Edit does).
+  return `Write rejected: ${filePath} already exists and you have not Read it in this session `
+    + '(this also happens after a session resume — earlier reads are forgotten), '
+    + 'so you would be replacing content you have not seen. Read it first (a cat/grep does not count '
+    + '— the Read tool records the file\'s contents, which is what detects a later change), '
+    + 'then retry.';
+}
+
+async function officeRefusal(filePath: string, cwd: string): Promise<string | null> {
+  const office = await officeOverwriteRefusal(resolveP(filePath, cwd));
+  return office ? `Write rejected: ${filePath} ${office}` : null;
+}
+
 async function writeLocked(args: z.infer<typeof WRITE_INPUT>, ctx: ToolContext): Promise<ToolResultPayload> {
     const abs = resolveP(args.file_path, ctx.cwd);
     const canonical = canonicalize(args.file_path, ctx.cwd);
     const exists = await fs.promises.access(abs).then(() => true, () => false);
+    const office = await officeRefusal(args.file_path, ctx.cwd);
+    if (office) return { text: office, isError: true };
     const readFingerprint = ctx.readRegistry.get(canonical);
-    if (exists && readFingerprint === undefined) {
-      // The registry resets on resume, so name resume as a cause (as Edit does).
-      return {
-        text: `Write rejected: ${args.file_path} already exists and you have not Read it in this session `
-          + '(this also happens after a session resume — earlier reads are forgotten), '
-          + 'so you would be replacing content you have not seen. Read it first (a cat/grep does not count '
-          + '— the Read tool records the file\'s contents, which is what detects a later change), '
-          + 'then retry.',
-        isError: true,
-      };
-    }
+    if (exists && readFingerprint === undefined) return { text: unreadWrite(args.file_path), isError: true };
     // Same freshness check as Edit, by content fingerprint, not mtime (file-fingerprint.ts):
     // having Read the file once is not enough if it changed since.
     const oldBuf = exists ? await fs.promises.readFile(abs) : null;
@@ -100,10 +113,23 @@ async function writeLocked(args: z.infer<typeof WRITE_INPUT>, ctx: ToolContext):
         isError: true,
       };
     }
-    const old = oldBuf ? oldBuf.toString('utf8') : '';
+    // As in Edit: a lenient decode of a legacy encoding would write every unreadable byte back as U+FFFD, for good.
+    let old = '';
+    if (oldBuf) {
+      try { old = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(oldBuf); }
+      catch {
+        return {
+          text: `Write rejected: ${args.file_path} is not valid UTF-8 text (it looks like UTF-16, Latin-1, Windows-1252 or another encoding), `
+            + 'so overwriting it would destroy its special characters. The file was left unchanged. Write a new file under another name, '
+            + 'or change it with a shell command that keeps its encoding.',
+          isError: true,
+        };
+      }
+    }
     // An existing file keeps its line endings and BOM.
     const final = exists ? preserveFormat(old, args.content) : args.content;
     await fs.promises.mkdir(path.dirname(abs), { recursive: true });
+    if (oldBuf) await keepBefore(ctx, abs, oldBuf, final);
     await fs.promises.writeFile(abs, final);
     ctx.readRegistry.set(canonical, fingerprintOf(final));
     // Diff in LF/no-BOM space so CRLF files do not show whole-file churn.
@@ -112,6 +138,6 @@ async function writeLocked(args: z.infer<typeof WRITE_INPUT>, ctx: ToolContext):
       // Tell the model this Write satisfied the read gate; it cannot learn that otherwise.
       text: `${exists ? 'Overwrote' : 'Created'} ${args.file_path} (${args.content.length} chars). `
         + 'This counts as having Read it — you can Edit it now without reading it first.',
-      structuredPatch: toHunks(lf(old), lf(args.content), args.file_path),
+      structuredPatch: await diffHunks(lf(old), lf(args.content), args.file_path, undefined, ctx.signal),
     };
 }

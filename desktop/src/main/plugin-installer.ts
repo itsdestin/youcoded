@@ -1,26 +1,29 @@
 import { canRunPrograms } from './headless/host-bridge';
 import { gitFromSnapshots } from './git-snapshot';
 import { STALLED_DOWNLOAD } from './fetch-idle';
+import { offlineOr } from './network-check';
+import { GIT_MISSING_MESSAGE } from './git-on-demand';
+import { gitWouldOpenInstallWindow } from './git/mac-git-stub';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { execFile } from 'child_process';
 import {
-  YOUCODED_PLUGINS_DIR,
   pluginInstallDir,
   registerPluginInstall,
   unregisterPluginInstall,
 } from './claude-code-registry';
 import { isBundledPlugin } from '../shared/bundled-plugins';
 import { getBundledPin, PIN_MARKER_FILE } from './bundled-plugin-sync';
+import { folderHash, keepCopy } from './plugin-files';
+import { keepOnlyParts } from './plugin-parts';
+import { legacyMarketplaceRoot, pluginsRoot } from './plugin-home';
 
 /**
- * Installs Claude Code plugins under our own marketplace root (YOUCODED_PLUGINS_DIR). Claude Code v2.1+ does
+ * Installs Claude Code plugins under the app's marketplace folder (plugin-home.ts). Claude Code v2.1+ does
  * not scan the filesystem: a plugin must also be in all four registries (claude-code-registry.ts).
  */
 
-// Under the marketplace root so Claude Code can resolve `<marketplace>/<source>`.
-const PLUGINS_DIR = YOUCODED_PLUGINS_DIR;
 const CACHE_DIR = path.join(os.homedir(), '.claude', 'youcoded-marketplace-cache');
 const MARKETPLACE_REPO = 'https://github.com/anthropics/claude-plugins-official.git';
 // Large repos can take well over 2 minutes on a slow connection.
@@ -75,6 +78,8 @@ import type { InstallResult } from '../shared/skills-types';
 export type { InstallResult };
 
 interface MarketplaceEntry {
+  // Install only these parts (plugin-parts.ts): trimmed before anything is registered or run.
+  parts?: string[];
   id: string;
   sourceType: string;
   sourceRef: string;
@@ -124,15 +129,18 @@ function runShell(command: string, cwd: string): Promise<{ ok: boolean; output: 
 
 const installsInProgress = new Set<string>();
 
-function runGit(...args: string[]): Promise<{ ok: boolean; output: string }> {
+async function runGit(...args: string[]): Promise<{ ok: boolean; output: string }> {
   // An iPhone cannot start git; git-snapshot.ts answers the same command lines from GitHub archives.
   if (!canRunPrograms()) return gitFromSnapshots(args);
+  if (await gitWouldOpenInstallWindow()) return { ok: false, output: GIT_MISSING_MESSAGE };
   return new Promise((resolve) => {
     execFile('git', args, { timeout: GIT_TIMEOUT, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
         // When git never ran, both streams are empty: show the OS error instead.
         const printed = `${stderr}\n${stdout}`.trim();
-        resolve({ ok: false, output: printed || err.message });
+        // Setup can be finished without Git, so say that rather than "spawn git ENOENT".
+        const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
+        resolve({ ok: false, output: printed || (missing ? GIT_MISSING_MESSAGE : err.message) });
       } else {
         resolve({ ok: true, output: stdout.trim() });
       }
@@ -218,8 +226,7 @@ function hasConflict(id: string): boolean {
   }
 }
 
-function ensurePluginJson(id: string, entry: MarketplaceEntry): void {
-  const targetDir = path.join(PLUGINS_DIR, id);
+function ensurePluginJson(id: string, entry: MarketplaceEntry, targetDir = path.join(pluginsRoot(), id)): void {
   const dotDir = path.join(targetDir, '.claude-plugin');
   const dotJson = path.join(dotDir, 'plugin.json');
   if (fs.existsSync(dotJson)) return;
@@ -272,10 +279,10 @@ const readCachedPluginVersion = readPluginVersion;
 /** Puts exactly `commit`'s copy of `sourceRef` in the cache, verified before any file is used. A commit
  *  already on disk needs no network. */
 export async function materializePinnedSource(cacheRepo: string, commit: string, sourceRef: string, sourceMarketplace = 'youcoded'): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (!/^[0-9a-f]{40}$/.test(commit)) return { ok: false, error: 'Invalid pinned commit' };
+  if (!/^[0-9a-f]{40}$/.test(commit)) return { ok: false, error: 'This plugin’s listing names a version that can’t be read, so it was not installed.' };
   const sourceDir = path.join(cacheRepo, sourceRef);
   if (!isContainedIn(sourceDir, cacheRepo) || path.resolve(sourceDir) === path.resolve(cacheRepo)) {
-    return { ok: false, error: 'Invalid source ref (path traversal blocked)' };
+    return { ok: false, error: 'This plugin points to files outside its own folder, so it was blocked.' };
   }
   const cacheExists = await fs.promises.access(cacheRepo).then(() => true, () => false);
   if (!cacheExists) {
@@ -313,10 +320,10 @@ export async function readPinMarker(dir: string): Promise<string | null> {
   try { return (await fs.promises.readFile(path.join(dir, PIN_MARKER_FILE), 'utf8')).trim() || null; } catch { return null; }
 }
 
-async function installFromLocal(id: string, sourceRef: string, sourceMarketplace?: string, expectedVersion?: string, commit?: string): Promise<InstallResult> {
+async function installFromLocal(id: string, sourceRef: string, sourceMarketplace: string | undefined, expectedVersion: string | undefined, commit: string | undefined, targetDir: string): Promise<InstallResult> {
   // A built-in takes folder and repo from the pin, never from the fetched index.
   const pin = isBundledPlugin(id) ? getBundledPin(id) : undefined;
-  if (isBundledPlugin(id) && !pin) return { status: 'failed', error: 'This app build has no pinned version for this built-in plugin.' };
+  if (isBundledPlugin(id) && !pin) return { status: 'failed', error: 'This version of YouCoded has no approved version of this built-in plugin.' };
   if (pin) { sourceRef = pin.sourceRef; sourceMarketplace = 'youcoded'; }
   const cacheRepo = path.join(CACHE_DIR, getCacheRepoName(sourceMarketplace));
   const repoUrl = getMarketplaceRepo(sourceMarketplace);
@@ -326,7 +333,7 @@ async function installFromLocal(id: string, sourceRef: string, sourceMarketplace
     if (!commit) return { status: 'failed', error: UNVERIFIABLE_PLUGIN_ERROR };
     const m = await materializePinnedSource(cacheRepo, commit, sourceRef, sourceMarketplace);
     if (!m.ok) return { status: 'failed', error: m.error };
-    return copyLocalSource(id, cacheRepo, sourceRef, commit);
+    return copyLocalSource(targetDir, cacheRepo, sourceRef, commit);
   }
 
   // Refresh after an hour, or at once when the index lists a different version. A failed pull uses the cached
@@ -335,7 +342,7 @@ async function installFromLocal(id: string, sourceRef: string, sourceMarketplace
   if (!fs.existsSync(cacheRepo)) {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
     const { ok, output } = await runGit('clone', '--depth', '1', '--branch', marketplaceBranch, repoUrl, cacheRepo);
-    if (!ok) return { status: 'failed', error: `Failed to clone marketplace repo: ${output.slice(0, 200)}` };
+    if (!ok) return { status: 'failed', error: `Couldn’t download the marketplace: ${output.slice(0, 200)}` };
     setCacheTimestamp(cacheRepo);
   } else if (!pin) {
     shouldRefresh = Date.now() - getCacheTimestamp(cacheRepo) > CACHE_REFRESH_MS;
@@ -358,27 +365,26 @@ async function installFromLocal(id: string, sourceRef: string, sourceMarketplace
     const m = await materializePinnedSource(cacheRepo, pin.commit, pin.sourceRef);
     if (!m.ok) return { status: 'failed', error: m.error };
   }
-  const copied = await copyLocalSource(id, cacheRepo, sourceRef);
-  if (copied.status === 'installed' && pin) await writePinMarker(path.join(PLUGINS_DIR, id), pin.commit);
+  const copied = await copyLocalSource(targetDir, cacheRepo, sourceRef);
+  if (copied.status === 'installed' && pin) await writePinMarker(targetDir, pin.commit);
   return copied;
 }
 
 /** Copy one plugin folder out of a marketplace cache clone into the plugins dir. `commit`, when
  * given, is reported back so the marketplace's Update check can compare it with the catalog's. */
-async function copyLocalSource(id: string, cacheRepo: string, sourceRef: string, commit?: string): Promise<InstallResult> {
+async function copyLocalSource(targetDir: string, cacheRepo: string, sourceRef: string, commit?: string): Promise<InstallResult> {
   const sourceDir = path.join(cacheRepo, sourceRef);
   // sourceRef must not leave the cache, by path or by link.
   if (!isContainedIn(sourceDir, cacheRepo)) {
-    return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
+    return { status: 'failed', error: 'This plugin points to files outside its own folder, so it was blocked.' };
   }
   if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
-    return { status: 'failed', error: `Source not found in cache: ${sourceRef}` };
+    return { status: 'failed', error: `The plugin’s files were not found in the downloaded marketplace: ${sourceRef}` };
   }
   if (!(await isRealPathContainedIn(sourceDir, cacheRepo))) {
-    return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
+    return { status: 'failed', error: 'This plugin points to files outside its own folder, so it was blocked.' };
   }
 
-  const targetDir = path.join(PLUGINS_DIR, id);
   if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
   copyDirSync(sourceDir, targetDir);
   return commit ? { status: 'installed', commit } : { status: 'installed' };
@@ -386,7 +392,7 @@ async function copyLocalSource(id: string, cacheRepo: string, sourceRef: string,
 
 /** Refreshes the cache without installing, for the launch reconciler. Gated to CACHE_REFRESH_MS because that
  *  runs on every launch. */
-export async function refreshLocalMarketplaceCache(sourceMarketplace?: string): Promise<{ ok: boolean; refreshed: boolean; error?: string }> {
+export async function refreshLocalMarketplaceCache(sourceMarketplace?: string, opts: { force?: boolean } = {}): Promise<{ ok: boolean; refreshed: boolean; error?: string }> {
   const cacheRepo = path.join(CACHE_DIR, getCacheRepoName(sourceMarketplace));
   const repoUrl = getMarketplaceRepo(sourceMarketplace);
   if (!fs.existsSync(cacheRepo)) {
@@ -396,7 +402,7 @@ export async function refreshLocalMarketplaceCache(sourceMarketplace?: string): 
     setCacheTimestamp(cacheRepo);
     return { ok: true, refreshed: true };
   }
-  if (Date.now() - getCacheTimestamp(cacheRepo) < CACHE_REFRESH_MS) return { ok: true, refreshed: false };
+  if (!opts.force && Date.now() - getCacheTimestamp(cacheRepo) < CACHE_REFRESH_MS) return { ok: true, refreshed: false };
   const f = await runGit('-C', cacheRepo, 'fetch', 'origin');
   if (!f.ok) return { ok: false, refreshed: false, error: `fetch failed: ${f.output.slice(0, 200)}` };
   const r = await runGit('-C', cacheRepo, 'reset', '--hard', `origin/${marketplaceBranch}`);
@@ -405,54 +411,108 @@ export async function refreshLocalMarketplaceCache(sourceMarketplace?: string): 
   return { ok: true, refreshed: true };
 }
 
+const stagingDir = (id: string) => path.join(pluginsRoot(), `.upgrade-${id}-${process.pid}`);
+// Unique each time: a leftover old folder may hold someone's edits and is never written over.
+const retiredDir = (id: string) => path.join(pluginsRoot(), `.old-${id}~${Date.now()}-${process.pid}`);
+
+/** The one way an installed plugin is replaced, for every source. `installedHash` is the fingerprint
+ *  recorded at install: a folder that no longer matches it was changed here and is kept, not deleted. */
+async function swapIn(id: string, staging: string, installedHash?: string): Promise<InstallResult> {
+  const targetDir = path.join(pluginsRoot(), id);
+  const retired = retiredDir(id);
+  try {
+    // Sync on purpose: nothing else may run while neither folder is in place.
+    if (fs.existsSync(targetDir)) fs.renameSync(targetDir, retired);
+    fs.renameSync(staging, targetDir);
+  } catch (err: unknown) {
+    // Put the old tree back: the plugin must never be left missing.
+    if (!fs.existsSync(targetDir) && fs.existsSync(retired)) {
+      try { fs.renameSync(retired, targetDir); } catch { /* the launch recovery retries this */ }
+    }
+    await fs.promises.rm(staging, { recursive: true, force: true });
+    return { status: 'failed', error: `upgrade swap failed: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  // The new version is live: nothing below may report the update as failed.
+  let keptCopy: string | undefined;
+  try {
+    if (fs.existsSync(retired)) {
+      // With no recorded fingerprint we cannot know it is untouched, so it is kept too.
+      if (!installedHash || (await folderHash(retired)) !== installedHash) keptCopy = await keepCopy(retired, id);
+      else await fs.promises.rm(retired, { recursive: true, force: true });
+    }
+  } catch { /* benign: harmless leftover, cleared before the next swap or at startup */ }
+  return keptCopy ? { status: 'installed', keptCopy } : { status: 'installed' };
+}
+
+const NO_PART = 'That part cannot be installed on its own. Install the whole plugin instead.';
+/** Trims a staged copy to the wanted parts, before it can go live. */
+function trimStaging(staging: string, parts: string[] | undefined): InstallResult | null {
+  let ok = false;
+  try { ok = !parts || keepOnlyParts(staging, parts); } catch { /* benign: an unreadable manifest is refused below */ }
+  if (ok) return null;
+  fs.rmSync(staging, { recursive: true, force: true });
+  return { status: 'failed', error: NO_PART };
+}
+
 /** Update a `url` or `git-subdir` plugin (installPlugin would just answer already_installed). Clone and pin in
- *  STAGING, then swap with rollback, so a failed update leaves the working install untouched. */
-export async function upgradePluginFromGit(entry: MarketplaceEntry): Promise<InstallResult> {
+ *  STAGING, then swap, so a failed update leaves the working install untouched. */
+export function upgradePluginFromGit(entry: MarketplaceEntry, installedHash?: string): Promise<InstallResult> {
+  return oneAtATime(entry.id, () => upgradeFromGit(entry, installedHash));
+}
+
+/** Two runs for one plugin would share a staging folder and could swap in a half-fetched copy. */
+async function oneAtATime(id: string, run: () => Promise<InstallResult>): Promise<InstallResult> {
+  if (installsInProgress.has(id)) return { status: 'installing' };
+  installsInProgress.add(id);
+  try {
+    const result = await run();
+    return result.status === 'failed' ? { ...result, error: await offlineOr(result.error) } : result;
+  } finally { installsInProgress.delete(id); }
+}
+
+async function upgradeFromGit(entry: MarketplaceEntry, installedHash?: string): Promise<InstallResult> {
   const { id, sourceType, sourceRef } = entry;
   if (!SAFE_ID_RE.test(id)) return { status: 'failed', error: 'Invalid plugin id' };
   if (sourceType !== 'url' && sourceType !== 'git-subdir') {
     return { status: 'failed', error: `upgradePluginFromGit does not handle source type "${sourceType}"` };
   }
   if (needsPinButHasNone(entry)) return { status: 'failed', error: UNVERIFIABLE_PLUGIN_ERROR };
-  fs.mkdirSync(PLUGINS_DIR, { recursive: true });
-  const targetDir = path.join(PLUGINS_DIR, id);
-  const staging = path.join(PLUGINS_DIR, `.upgrade-${id}-${process.pid}`);
-  const retired = path.join(PLUGINS_DIR, `.old-${id}-${process.pid}`);
-  fs.rmSync(staging, { recursive: true, force: true });
+  fs.mkdirSync(pluginsRoot(), { recursive: true });
+  const staging = stagingDir(id);
+  await fs.promises.rm(staging, { recursive: true, force: true });
 
   const fetched = sourceType === 'url'
     ? await installFromUrl(id, sourceRef, entry.sourceCommit, staging)
     : await installFromGitSubdir(id, sourceRef, entry.sourceSubdir || '', entry.sourceCommit, staging);
 
   if (fetched.status !== 'installed') {
-    fs.rmSync(staging, { recursive: true, force: true });
+    await fs.promises.rm(staging, { recursive: true, force: true });
     return fetched;
   }
-
+  ensurePluginJson(id, entry, staging);
+  const refused = trimStaging(staging, entry.parts);
+  if (refused) return refused;
+  const swapped = await swapIn(id, staging, installedHash);
+  if (swapped.status !== 'installed') return swapped;
+  // WHY: without this Claude Code's own list keeps the version from the first install.
   try {
-    // A leftover retired folder (antivirus holding a file) would make the rename fail.
-    try { fs.rmSync(retired, { recursive: true, force: true }); } catch { /* benign: best effort; the rename below reports any real problem */ }
-    if (fs.existsSync(targetDir)) fs.renameSync(targetDir, retired);
-    fs.renameSync(staging, targetDir);
-  } catch (err: unknown) {
-    // Put the old tree back: the plugin must never be left missing.
-    if (!fs.existsSync(targetDir) && fs.existsSync(retired)) {
-      try { fs.renameSync(retired, targetDir); } catch { /* nothing better to do */ }
-    }
-    fs.rmSync(staging, { recursive: true, force: true });
-    return { status: 'failed', error: `upgrade swap failed: ${err instanceof Error ? err.message : String(err)}` };
+    await registerPluginInstall({ id, installPath: path.join(pluginsRoot(), id), version: readPluginVersion(path.join(pluginsRoot(), id)) ?? '1.0.0', description: entry.description, author: entry.author, keepEnabledState: true });
+  } catch (err: any) {
+    return { status: 'failed', error: `Registry write failed: ${err?.message || String(err)}` };
   }
-  // The new version is live: a locked old file must not report the update as failed.
-  try { fs.rmSync(retired, { recursive: true, force: true }); } catch { /* benign: harmless leftover, cleared before the next swap or at startup */ }
-  return { status: 'installed', commit: fetched.commit };
+  return { ...swapped, commit: fetched.commit };
 }
 
 /** Stages the new copy before touching the live install, which is restored if the swap throws. */
-export async function upgradePluginFromLocal(id: string, sourceRef: string, sourceMarketplace?: string, commit?: string): Promise<InstallResult> {
+export function upgradePluginFromLocal(id: string, sourceRef: string, sourceMarketplace?: string, commit?: string, installedHash?: string, parts?: string[]): Promise<InstallResult> {
+  return oneAtATime(id, () => upgradeFromLocal(id, sourceRef, sourceMarketplace, commit, installedHash, parts));
+}
+
+async function upgradeFromLocal(id: string, sourceRef: string, sourceMarketplace?: string, commit?: string, installedHash?: string, parts?: string[]): Promise<InstallResult> {
   if (!SAFE_ID_RE.test(id)) return { status: 'failed', error: 'Invalid plugin id' };
   // Built-ins only ever move to the commit this app was built with.
   const pin = isBundledPlugin(id) ? getBundledPin(id) : undefined;
-  if (isBundledPlugin(id) && !pin) return { status: 'failed', error: 'This app build has no pinned version for this built-in plugin.' };
+  if (isBundledPlugin(id) && !pin) return { status: 'failed', error: 'This version of YouCoded has no approved version of this built-in plugin.' };
   if (pin) { sourceRef = pin.sourceRef; sourceMarketplace = 'youcoded'; }
   const cacheRepo = path.join(CACHE_DIR, getCacheRepoName(sourceMarketplace));
   // Third-party: the scanned commit or no update.
@@ -463,68 +523,71 @@ export async function upgradePluginFromLocal(id: string, sourceRef: string, sour
   if (pinned) {
     const m = await materializePinnedSource(cacheRepo, pinned.commit, pinned.sourceRef, pinned.from);
     if (!m.ok) return { status: 'failed', error: m.error };
+  } else if (!fs.existsSync(cacheRepo) || fs.existsSync(path.join(cacheRepo, '.git'))) {
+    // WHY: our own plugins are copied out of a clone that was only pulled when something else was
+    // installed, so Update "succeeded" with the old files. Fetch first, and say so if that fails.
+    const fresh = await refreshLocalMarketplaceCache(sourceMarketplace, { force: true });
+    if (!fresh.ok) return { status: 'failed', error: `Could not download the new version: ${fresh.error}` };
   }
   const sourceDir = path.join(cacheRepo, sourceRef);
   // sourceRef must not leave the cache, by path or by link.
-  if (!isContainedIn(sourceDir, cacheRepo)) return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
-  if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) return { status: 'failed', error: `Source not found in cache: ${sourceRef}` };
-  if (!(await isRealPathContainedIn(sourceDir, cacheRepo))) return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
-  fs.mkdirSync(PLUGINS_DIR, { recursive: true });
-  const targetDir = path.join(PLUGINS_DIR, id);
-  const staging = path.join(PLUGINS_DIR, `.upgrade-${id}-${process.pid}`);
-  const retired = path.join(PLUGINS_DIR, `.old-${id}-${process.pid}`);
+  if (!isContainedIn(sourceDir, cacheRepo)) return { status: 'failed', error: 'This plugin points to files outside its own folder, so it was blocked.' };
+  if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) return { status: 'failed', error: `The plugin’s files were not found in the downloaded marketplace: ${sourceRef}` };
+  if (!(await isRealPathContainedIn(sourceDir, cacheRepo))) return { status: 'failed', error: 'This plugin points to files outside its own folder, so it was blocked.' };
+  fs.mkdirSync(pluginsRoot(), { recursive: true });
+  const targetDir = path.join(pluginsRoot(), id);
+  const staging = stagingDir(id);
   try {
     // Never merge into a half-written staging folder.
-    fs.rmSync(staging, { recursive: true, force: true });
+    await fs.promises.rm(staging, { recursive: true, force: true });
     copyDirSync(sourceDir, staging);
     if (pin) await writePinMarker(staging, pin.commit);
-    // A leftover retired folder would make the rename fail.
-    try { fs.rmSync(retired, { recursive: true, force: true }); } catch { /* benign: best effort; the rename below reports any real problem */ }
-    if (fs.existsSync(targetDir)) fs.renameSync(targetDir, retired);
-    fs.renameSync(staging, targetDir);
   } catch (err: any) {
-    // Put the old tree back: the plugin must never be left missing.
-    if (!fs.existsSync(targetDir) && fs.existsSync(retired)) {
-      try { fs.renameSync(retired, targetDir); } catch { /* nothing better to do */ }
-    }
-    fs.rmSync(staging, { recursive: true, force: true });
+    await fs.promises.rm(staging, { recursive: true, force: true });
     return { status: 'failed', error: `upgrade copy failed: ${err?.message || String(err)}` };
   }
-  // The new files are live: failing here would skip the registry write below, and the upgrade would be retried
-  // every launch.
-  try {
-    fs.rmSync(retired, { recursive: true, force: true });
-  } catch {
-    /* best-effort cleanup only */
-  }
+  const refused = trimStaging(staging, parts);
+  if (refused) return refused;
+  const swapped = await swapIn(id, staging, installedHash);
+  if (swapped.status !== 'installed') return swapped;
   // Register the version actually on disk.
   const version = readPluginVersion(targetDir) ?? '1.0.0';
   try {
-    await registerPluginInstall({ id, installPath: targetDir, version });
+    await registerPluginInstall({ id, installPath: targetDir, version, keepEnabledState: true });
   } catch (err: any) {
     return { status: 'failed', error: `Registry write failed: ${err?.message || String(err)}` };
   }
   // Reporting the commit clears the Update badge.
-  return thirdPartyPin ? { status: 'installed', commit } : { status: 'installed' };
+  return thirdPartyPin ? { ...swapped, commit } : swapped;
 }
 
-/** Removes folders left by an upgrade killed mid-swap. Matched by prefix (the pid suffix never matches again);
- *  no plugin id can start with ".". */
-export function sweepStaleUpgradeDirs(): void {
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === 'EPERM'; }
+}
+
+/** Finishes or undoes what a kill mid-upgrade left behind. A retired copy whose replacement never
+ *  arrived is the person's only one, so it goes back; a replaced one is set aside (it may hold edits);
+ *  only half-downloaded copies are deleted. Matched by prefix
+ *  (no plugin id can start with "."); a running process's swap is left alone. */
+export async function sweepStaleUpgradeDirs(): Promise<void> {
   let children: fs.Dirent[];
   try {
-    children = fs.readdirSync(PLUGINS_DIR, { withFileTypes: true });
+    children = fs.readdirSync(pluginsRoot(), { withFileTypes: true });
   } catch {
     return; // no folder yet
   }
   for (const child of children) {
-    if (!child.isDirectory()) continue;
-    if (!child.name.startsWith('.old-') && !child.name.startsWith('.upgrade-')) continue;
-    const target = path.join(PLUGINS_DIR, child.name);
+    const m = /^\.(old|upgrade|own)-(.+?)(?:~\d+)?-(\d+)$/.exec(child.name);
+    if (!child.isDirectory() || !m) continue;
+    const [, kind, id, pid] = m;
+    if (Number(pid) !== process.pid && processAlive(Number(pid))) continue;
+    const leftover = path.join(pluginsRoot(), child.name);
     try {
-      fs.rmSync(target, { recursive: true, force: true });
+      if (kind !== 'old') fs.rmSync(leftover, { recursive: true, force: true });
+      else if (!fs.existsSync(path.join(pluginsRoot(), id))) fs.renameSync(leftover, path.join(pluginsRoot(), id));
+      else await keepCopy(leftover, id);
     } catch (err: any) {
-      console.warn(`[plugin-installer] could not fully sweep stale ${child.name}: ${err?.message || String(err)}`);
+      console.warn(`[plugin-installer] could not clean up ${child.name}: ${err?.message || String(err)}`);
     }
   }
 }
@@ -549,10 +612,10 @@ function gitError(step: string, output: string): string {
 async function installFromUrl(id: string, url: string, commit?: string, targetOverride?: string): Promise<InstallResult> {
   // HTTPS only: other git transports are refused.
   if (!url.startsWith('https://')) {
-    return { status: 'failed', error: 'Only HTTPS git URLs are supported' };
+    return { status: 'failed', error: 'Plugins can only be downloaded from https:// web addresses.' };
   }
   // targetOverride is the upgrade's staging folder.
-  const targetDir = targetOverride ?? path.join(PLUGINS_DIR, id);
+  const targetDir = targetOverride ?? path.join(pluginsRoot(), id);
   if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
 
   const { ok, output } = await runGit('clone', '--depth', '1', url, targetDir);
@@ -568,10 +631,10 @@ async function installFromUrl(id: string, url: string, commit?: string, targetOv
 }
 
 async function installFromGitSubdir(id: string, repoUrl: string, subdir: string, commit?: string, targetOverride?: string): Promise<InstallResult> {
-  if (!subdir) return { status: 'failed', error: 'Missing sourceSubdir for git-subdir source' };
+  if (!subdir) return { status: 'failed', error: 'This plugin’s listing doesn’t say which folder to install.' };
   // HTTPS only.
   if (!repoUrl.startsWith('https://')) {
-    return { status: 'failed', error: 'Only HTTPS git URLs are supported' };
+    return { status: 'failed', error: 'Plugins can only be downloaded from https:// web addresses.' };
   }
 
   const tmpDir = path.join(os.tmpdir(), `plugin-staging-${id}-${Date.now()}`);
@@ -592,13 +655,13 @@ async function installFromGitSubdir(id: string, repoUrl: string, subdir: string,
 
     const sourceDir = path.join(tmpDir, subdir);
     // Never copy from outside the checkout, by path or by link.
-    if (!isContainedIn(sourceDir, tmpDir)) return { status: 'failed', error: 'Invalid plugin subdirectory' };
+    if (!isContainedIn(sourceDir, tmpDir)) return { status: 'failed', error: 'This plugin’s listing names a folder that isn’t allowed.' };
     if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
       return { status: 'failed', error: `Subdirectory not found after checkout: ${subdir}` };
     }
-    if (!(await isRealPathContainedIn(sourceDir, tmpDir))) return { status: 'failed', error: 'Invalid plugin subdirectory' };
+    if (!(await isRealPathContainedIn(sourceDir, tmpDir))) return { status: 'failed', error: 'This plugin’s listing names a folder that isn’t allowed.' };
 
-    const targetDir = targetOverride ?? path.join(PLUGINS_DIR, id);
+    const targetDir = targetOverride ?? path.join(pluginsRoot(), id);
     if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
     copyDirSync(sourceDir, targetDir);
     return { status: 'installed', commit: pinnedCommit };
@@ -621,6 +684,8 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
   installsInProgress.add(id);
 
   // Set only once no working install is known to exist: only then may a failure delete the folder.
+  // Files are built in a staging folder and moved in whole, so a kill leaves nothing half-installed.
+  const staging = stagingDir(id);
   let ownedTargetDir: string | null = null;
   const discardFailedInstall = async () => {
     if (!ownedTargetDir) return;
@@ -631,41 +696,51 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
     if (hasConflict(id)) return { status: 'already_installed', via: 'Claude Code' };
 
     // git clone fails if parent folders are missing.
-    fs.mkdirSync(PLUGINS_DIR, { recursive: true });
+    fs.mkdirSync(pluginsRoot(), { recursive: true });
 
-    const targetDir = path.join(PLUGINS_DIR, id);
+    const targetDir = path.join(pluginsRoot(), id);
     const dotJson = path.join(targetDir, '.claude-plugin', 'plugin.json');
     if (fs.existsSync(targetDir) && (fs.existsSync(dotJson) || fs.existsSync(path.join(targetDir, 'plugin.json')))) {
       return { status: 'already_installed', via: 'YouCoded' };
     }
-    ownedTargetDir = targetDir;
+    ownedTargetDir = staging;
+    await fs.promises.rm(staging, { recursive: true, force: true });
 
     let result: InstallResult;
     switch (sourceType) {
       case 'local':
-        result = await installFromLocal(id, sourceRef, entry.sourceMarketplace, entry.version, entry.sourceCommit);
+        result = await installFromLocal(id, sourceRef, entry.sourceMarketplace, entry.version, entry.sourceCommit, staging);
         break;
       case 'url':
-        result = await installFromUrl(id, sourceRef, entry.sourceCommit);
+        result = await installFromUrl(id, sourceRef, entry.sourceCommit, staging);
         break;
       case 'git-subdir':
-        result = await installFromGitSubdir(id, sourceRef, entry.sourceSubdir || '', entry.sourceCommit);
+        result = await installFromGitSubdir(id, sourceRef, entry.sourceSubdir || '', entry.sourceCommit, staging);
         break;
       default:
-        result = { status: 'failed', error: `Unknown source type: ${sourceType}` };
+        result = { status: 'failed', error: `This version of YouCoded can’t install this kind of plugin (${sourceType}).` };
     }
 
     // A half-written folder with a plugin.json would read as "installed" on every retry.
-    if (result.status === 'failed') await discardFailedInstall();
+    if (result.status === 'failed') {
+      await discardFailedInstall();
+      return { ...result, error: await offlineOr(result.error) };
+    }
 
     if (result.status === 'installed') {
-      ensurePluginJson(id, entry);
+      ensurePluginJson(id, entry, staging);
+      const refused = trimStaging(staging, entry.parts);
+      if (refused) return refused;
+      // A folder with no manifest is the remains of a broken install.
+      await fs.promises.rm(targetDir, { recursive: true, force: true });
+      fs.renameSync(staging, targetDir);
+      ownedTargetDir = targetDir;
       try {
         await registerPluginInstall({
           id,
-          installPath: path.join(PLUGINS_DIR, id),
+          installPath: path.join(pluginsRoot(), id),
           // Disk first: the refreshed cache may be newer than entry.version.
-          version: readPluginVersion(path.join(PLUGINS_DIR, id)) ?? entry.version ?? '1.0.0',
+          version: readPluginVersion(path.join(pluginsRoot(), id)) ?? entry.version ?? '1.0.0',
           description: entry.description,
           author: entry.author,
         });
@@ -675,8 +750,9 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
         return { status: 'failed', error: `Registry write failed: ${err?.message || String(err)}` };
       }
       // After registration; a failing script is logged, not fatal.
-      if (isPostInstallTrusted(entry)) {
-        const { ok, output } = await runShell(entry.postInstall!, path.join(PLUGINS_DIR, id));
+      // Not for a single part: the script sets up the whole plugin.
+      if (!entry.parts && isPostInstallTrusted(entry)) {
+        const { ok, output } = await runShell(entry.postInstall!, path.join(pluginsRoot(), id));
         if (!ok) {
           console.warn(`[plugin-installer] postInstall failed for ${id}: ${output.slice(0, 200)}`);
         }
@@ -730,13 +806,16 @@ export async function uninstallPlugin(id: string): Promise<UninstallOutcome> {
     try { await unregisterPluginInstall(id); unregistered = true; } catch {}
 
     const targetDir = pluginInstallDir(id);
-    if (!isContainedIn(targetDir, PLUGINS_DIR)) return { ok: false, reason: 'path-refused' };
+    if (!isContainedIn(targetDir, pluginsRoot())) return { ok: false, reason: 'path-refused' };
     if (fs.existsSync(targetDir)) await tryRemove(targetDir);
     // Install locations of earlier versions.
     const legacyDirs = [
       path.join(os.homedir(), '.claude', 'plugins', id),
       path.join(os.homedir(), '.claude', 'marketplaces', 'youcoded', 'plugins', id),
     ];
+    // After the move this is the same folder through the link. A real folder left there would bring it back.
+    const oldHome = path.join(legacyMarketplaceRoot(), 'plugins', id);
+    if (oldHome !== targetDir && fs.existsSync(oldHome)) await tryRemove(oldHome);
     for (const legacyDir of legacyDirs) {
       const parent = path.dirname(legacyDir);
       if (fs.existsSync(legacyDir) && isContainedIn(legacyDir, parent)) await tryRemove(legacyDir);

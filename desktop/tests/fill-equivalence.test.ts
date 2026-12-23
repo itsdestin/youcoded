@@ -35,7 +35,7 @@ describe('a screen filled through session:open shows what the old paths showed',
           // Deliberate departure: the old paths lost genuine saved CC compactions.
           // Keep the historical golden unchanged; the command now proves its boundary.
           expected.timeline = [...expected.timeline];
-          expected.timeline.splice(expected.timeline.indexOf('user: after compaction'), 0, 'marker: Conversation compacted');
+          expected.timeline.splice(expected.timeline.indexOf('user: after compaction'), 0, 'marker: Conversation summarized');
         }
         expect(got).toEqual(expected);
         // And the old torn-off window: equal wherever it was complete; where it was not, the gap is named (and the new path is the better one).

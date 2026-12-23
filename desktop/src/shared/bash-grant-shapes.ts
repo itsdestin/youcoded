@@ -329,7 +329,10 @@ export function bashNoGrantNote(command: string): string | null {
  *
  *  An EMPTY array means no "Always allow" may be offered at all — the caller must
  *  suppress the button, not fall back to something. */
-export const bashGrantOptions = (command: string, opts: { chains?: boolean } = {}): GrantOption[] => withinLimit(() => grantOptions(command, opts), () => []);
+export const bashGrantOptions = (command: string, opts: { chains?: boolean; sites?: boolean } = {}): GrantOption[] =>
+  // `sites` false = the shell is PowerShell, where a saved "this website only" never applies
+  // (subject-glob.ts), so offering it would only bring the same card back (card #66).
+  withinLimit(() => grantOptions(command, opts).filter((o) => opts.sites !== false || o.rule.match !== 'download-host'), () => []);
 
 function grantOptions(command: string, opts: { chains?: boolean }): GrantOption[] {
   spend(command.length);

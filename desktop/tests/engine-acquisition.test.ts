@@ -10,7 +10,7 @@ import {
 import { ENGINE_VERSION } from '../src/main/engine/engine-pin';
 import type { EngineAsset } from '../src/main/engine/engine-pin';
 import type { EngineInstallProgress } from '../src/shared/engine-types';
-import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
+import { diskFullRig } from './helpers/disk-full-writer';
 
 let tmp: string;
 let engineRoot: string;
@@ -214,7 +214,7 @@ describe('EngineAcquisition', () => {
   it('REFUSES a checksum mismatch and deletes the bad download', async () => {
     const acq = new EngineAcquisition(engineRoot, fetchServing(archivePath));
     const bad = { ...asset, sha256: '0'.repeat(64) };
-    await expect(acq.install(bad, () => {})).rejects.toThrow(/integrity check/);
+    await expect(acq.install(bad, () => {})).rejects.toThrow(/arrived damaged/);
     expect(acq.installed()).toBeNull();
     expect(fs.existsSync(path.join(engineRoot, `${asset.assetName}.download`))).toBe(false);
   });
@@ -423,7 +423,7 @@ describe('EngineAcquisition — the runtime archive', () => {
     await expect(acq.install(
       { ...asset, backend: 'cuda', runtime: { assetName: 'cudart-fixture.tar.gz', sha256: '0'.repeat(64) } },
       () => {},
-    )).rejects.toThrow('The CUDA runtime files failed their integrity check — please try installing again.');
+    )).rejects.toThrow('The CUDA runtime files arrived damaged. Please try installing again.');
     expect(acq.installed()).toBeNull();
     // The corrupt one is gone; the engine archive, which passed its OWN
     // checksum, is kept — it is 239 MB of the user's connection in the real
@@ -666,7 +666,7 @@ describe('EngineAcquisition when the disk fills up', () => {
         : rig.response()
     )) as typeof fetch;
     const acq = new EngineAcquisition(engineRoot, fetchImpl, undefined, undefined, rig.openWrite);
-    await expect(acq.install(asset, () => {})).rejects.toThrow(ENOSPC_TEXT);
+    await expect(acq.install(asset, () => {})).rejects.toThrow('Not enough free space to finish the download.');
     expect(acq.installed()).toBeNull();
   });
 });

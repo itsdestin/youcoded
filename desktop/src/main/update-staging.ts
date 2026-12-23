@@ -11,7 +11,7 @@ export type RunCommand = (cmd: string, args: string[]) => Promise<RunResult>;
 
 /** Every command has a limit: a wedged one would hold the single download slot forever. */
 export function commandTimeoutMs(cmd: string, args: string[]): number {
-  if (cmd === 'codesign') return 2 * 60_000;
+  if (cmd.endsWith('codesign')) return 2 * 60_000;
   if (cmd === 'hdiutil' && args[0] === 'detach') return 30_000;
   return 5 * 60_000; // hdiutil attach, ditto
 }

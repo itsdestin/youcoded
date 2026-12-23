@@ -1,4 +1,5 @@
 import { useCallback, useRef, useEffect, useState, useSyncExternalStore } from 'react';
+import { SPECIALIST_DEFAULTS_CHANGED_EVENT } from '../components/SpecialistModelUnavailable';
 import { isNotifyUserToolName } from '../../shared/notify-user';
 import { useChatStore } from '../state/chat-context';
 import type { SpecialistRunView, ToolCallState, SpecialistDefinitionView, DelegatedModelsView, SubagentSegment, SpecialistsListResult } from '../../shared/types';
@@ -6,6 +7,7 @@ import { useOnRemoteReconnect } from './useOnRemoteReconnect';
 import { needsUserAnswer } from '../utils/specialist-cards';
 import type { RunningWorkItem } from '../../shared/running-work';
 import { liveReport, specialistFacts } from '../state/native-run-facts';
+import { notRunKind } from '../../shared/tool-result-words';
 
 // Narrow selectors over the chat store for the two reads that cross Task cards (a `task_id`
 // call naming another card's child; the status chip counting every child). Both return stable
@@ -101,7 +103,7 @@ export function ccRunFromCard(
   const agentType = asText(tool.input.subagent_type) || tool.agentType || (tool.input.subagent_type === '' ? '' : 'general-purpose'); // '' = said to have no kind (Antigravity)
   const description = asText(tool.input.description);
   // The description is the only per-launch text, so it names the helper.
-  const title = description || agentType || 'Sub-agent';
+  const title = description || agentType || 'Specialist';
 
   // Earliest stamped segment = when it started; a fresh agent has none yet (elapsedUnknown).
   let startedAt = Infinity;
@@ -122,7 +124,8 @@ export function ccRunFromCard(
   const bg = tool.status === 'complete' ? tool.ccBackground?.status : undefined;
   const status: SpecialistRunView['status'] =
     tool.status === 'running' ? 'running'
-      : tool.status === 'failed' ? 'failed'
+      // Stopped or refused by the person is not a failure.
+      : tool.status === 'failed' ? (notRunKind(tool.error) ? 'interrupted' : 'failed')
         : bg === 'running' ? 'running'
           : bg === 'failed' ? 'failed'
             : bg === 'stopped' ? 'interrupted'
@@ -319,6 +322,16 @@ export async function refreshSpecialistRoster(cwd?: string, opts?: { ensurePerso
   notify(key);
 }
 
+/** After the editor in Settings wrote or deleted a file: every cached folder is stale, and a hire card reading
+ *  an old one would describe the wrong access. Re-read in place (no "Loading…" flash); drop the unwatched. */
+export async function reloadSpecialistRosters(): Promise<void> {
+  await Promise.all([...rosterCache.keys()].map(async (key) => {
+    if (!rosterSubs.get(key)?.size) { rosterCache.delete(key); return; }
+    rosterCache.set(key, await loadRoster(key || undefined));
+    notify(key);
+  }));
+}
+
 /** The roster for one cwd (global sources only when omitted), auto-loaded on first use and
 *  shared by every subscriber. `ensurePersonalFolder` (Settings) rides this same load call:
 *  a second effect would race it. */
@@ -394,18 +407,22 @@ export function provenanceWithinGroup(view: SpecialistDefinitionView, folders?: 
   return definedBy(view, folders);
 }
 
-export function useDelegatedModels(): [DelegatedModelsView | null, (next: DelegatedModelsView) => void] {
+export function useDelegatedModels(enabled = true): [DelegatedModelsView | null, (next: DelegatedModelsView) => void] {
   const [tiers, setTiers] = useState<DelegatedModelsView | null>(null);
   useEffect(() => {
+    if (!enabled) return undefined;
     let live = true;
-    (async () => {
+    const load = async () => {
       try {
         const t = await window.claude.specialists.getDelegatedModels();
         // `'budget' in t`: the unsupported-host `{ok:false,error}` is truthy too and would be cast.
         if (live && t && typeof t === 'object' && 'budget' in t) setTiers(t as DelegatedModelsView);
-      } catch { /* leave null — the UI says "not set" */ }
-    })();
-    return () => { live = false; };
-  }, []);
+      } catch { /* benign: tiers stay null, and the UI says "not set" */ }
+    };
+    void load();
+    // A hire card stays up while the person chooses a model in Settings.
+    window.addEventListener(SPECIALIST_DEFAULTS_CHANGED_EVENT, load);
+    return () => { live = false; window.removeEventListener(SPECIALIST_DEFAULTS_CHANGED_EVENT, load); };
+  }, [enabled]);
   return [tiers, setTiers];
 }

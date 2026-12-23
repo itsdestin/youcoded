@@ -63,6 +63,8 @@ export interface CatalogMeta {
   license?: string;
   /** The exact upstream commit this listing was taken from (pinned). */
   sourceCommit?: string;
+  // Git tree hash of the listing's own folder at sourceCommit; absent from older servers.
+  sourceTree?: string;
   /** The listing's id in its upstream registry (reverse-DNS MCP name, Docker
    *  slug, …) — shown in the detail footer, used by the ingest to dedupe. */
   upstreamId?: string;

@@ -5,10 +5,10 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { useChunkedReveal, REVEAL_CHUNK } from './use-chunked-reveal';
 import { installFiringIntersectionObserver } from '../../../tests/helpers/firing-intersection-observer';
 
-function List({ n, q, active = true, alt = false, keepScroll = false }: { n: number; q: string; active?: boolean; alt?: boolean; keepScroll?: boolean }) {
+function List({ n, q, active = true, alt = false, keepScroll = false, first }: { n: number; q: string; active?: boolean; alt?: boolean; keepScroll?: boolean; first?: number }) {
   const root = useRef<HTMLDivElement>(null);
   const items = Array.from({ length: n }, (_, i) => i);
-  const r = useChunkedReveal(items, { resetKey: q, rootRef: root, active, resetScrollOnActivate: !keepScroll });
+  const r = useChunkedReveal(items, { resetKey: q, rootRef: root, active, resetScrollOnActivate: !keepScroll, firstChunk: first });
   return (
     <div ref={root} data-testid="root">
       {r.visible.map((i) => <div key={i} data-row />)}
@@ -91,6 +91,16 @@ describe('useChunkedReveal', () => {
     rerender(<List n={2000} q="b" active={false} />);
     rerender(<List n={2000} q="b" />);
     expect(root.scrollTop).toBe(0);              // default: a reopened panel starts at the top
+  });
+
+  it('can start with a smaller first draw and still grow by a full chunk, also after a new query', () => {
+    io = installFiringIntersectionObserver();
+    const { container, rerender } = render(<List n={2000} q="a" first={8} />);
+    expect(rows(container)).toBe(8);
+    act(() => io.fireAll());
+    expect(rows(container)).toBe(8 + REVEAL_CHUNK);
+    rerender(<List n={2000} q="b" first={8} />);
+    expect(rows(container)).toBe(8);
   });
 
   it('reveals everything when IntersectionObserver does not exist', () => {

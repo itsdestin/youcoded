@@ -43,6 +43,12 @@ export function __resetMissingArtifactsCache(): void {
   subs.clear();
 }
 
+/** The ids main can answer for. A file found on disk (opened from chat, not yet recorded) has a path as
+*  its id, which main would report as missing. */
+export function checkableArtifactIds(records: readonly { id: string; discovered?: boolean }[]): string[] {
+  return records.filter((a) => !a.discovered).map((a) => a.id);
+}
+
 /** Ask main which of `ids` are gone and publish to every consumer of this root. */
 export async function refreshMissingArtifacts(root: string, ids: string[]): Promise<void> {
   if (!root || ids.length === 0) return;

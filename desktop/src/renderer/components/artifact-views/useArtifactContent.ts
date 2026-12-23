@@ -5,6 +5,7 @@ import type { ArtifactContentInfo, ArtifactContentState } from './ActiveArtifact
 import { rendersFromBytesOnly } from './RendererRegistry';
 // Error codes → words, shared with the tapped-path note.
 import { describeReadError } from './read-error-copy';
+import { plainMessage } from '../../utils/ipc-error';
 
 export interface UseArtifactContentResult {
   content: string | null;
@@ -90,7 +91,7 @@ export function useArtifactContent(
       if (cancelled || !deliveryScope.active) return;
       if (res && res.ok) {
         setContent(res.content ?? null);
-        setContentInfo({ binary: res.binary, truncated: res.truncated, sizeBytes: res.sizeBytes, ...(typeof res.resolvedPath === 'string' ? { resolvedPath: res.resolvedPath } : {}) });
+        setContentInfo({ binary: res.binary, truncated: res.truncated, sizeBytes: res.sizeBytes, olderEncoding: res.olderEncoding, ...(typeof res.resolvedPath === 'string' ? { resolvedPath: res.resolvedPath } : {}) });
         // Only orphan:true may render "no longer on disk".
         setContentState(res.orphan ? { phase: 'missing' } : { phase: 'ready' });
       } else {
@@ -100,7 +101,7 @@ export function useArtifactContent(
     }).catch((e: any) => {
       // A rejected invoke is a read failure, not a deletion.
       if (!cancelled && deliveryScope.active) {
-        setContentState({ phase: 'error', message: describeReadError(e?.message ?? e) });
+        setContentState({ phase: 'error', message: describeReadError(plainMessage(e, 'unknown error')) });
       }
     });
     return () => { cancelled = true; };
@@ -125,7 +126,7 @@ export function useArtifactContent(
   const applyDiskRead = useCallback((res: any) => {
     if (!deliveryScope.active || !res || !res.ok || res.orphan) return;
     setContent(res.content ?? null);
-    setContentInfo({ binary: res.binary, truncated: res.truncated, sizeBytes: res.sizeBytes, ...(typeof res.resolvedPath === 'string' ? { resolvedPath: res.resolvedPath } : {}) });
+    setContentInfo({ binary: res.binary, truncated: res.truncated, sizeBytes: res.sizeBytes, olderEncoding: res.olderEncoding, ...(typeof res.resolvedPath === 'string' ? { resolvedPath: res.resolvedPath } : {}) });
     setContentState({ phase: 'ready' });
   }, [deliveryScope]);
 

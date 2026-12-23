@@ -2,7 +2,7 @@
 // one that replaced an existing file. The chip now follows what the tool's own result says —
 // both runtimes' wordings — and shows nothing when the result does not say.
 import { describe, it, expect } from 'vitest';
-import { writeOutcome } from '../src/renderer/components/tool-views/ToolBody';
+import { writeOutcome } from '../src/renderer/utils/tool-group-summary';
 
 describe('writeOutcome', () => {
   it('reads a new file from Claude Code and from the native Write tool', () => {

@@ -21,6 +21,61 @@ function fakeClient(over: Partial<any> = {}) {
 }
 
 describe('McpConnection', () => {
+  // A crashed server stayed 'ready' and answered "Not connected" in every chat until the app restarted.
+  it('a server that dies is started again, once, before the next call', async () => {
+    const clients: any[] = [];
+    const conn = createConnection(server, { clientFactory: () => { const c = fakeClient(); clients.push(c); return c as any; } });
+    await conn.connect();
+    clients[0].onclose();
+    expect(conn.state).toBe('error');
+    expect(conn.lastError).toContain('Demo stopped');
+    const signal = new AbortController().signal;
+    const both = await Promise.all([conn.callTool('search', {}, signal), conn.callTool('search', {}, signal)]);
+    expect(both.map((r) => r.text)).toEqual(['hello', 'hello']);
+    expect(clients).toHaveLength(2);
+    expect(clients[0].callTool).not.toHaveBeenCalled();
+    expect(conn.state).toBe('ready');
+  });
+
+  it('Stop works while the dead server is still being started again', async () => {
+    const clients: any[] = [];
+    const conn = createConnection(server, { clientFactory: () => {
+      const c = fakeClient(clients.length ? { connect: vi.fn(() => new Promise<void>(() => {})) } : {});
+      clients.push(c); return c as any;
+    } });
+    await conn.connect();
+    clients[0].onclose();
+    const stop = new AbortController();
+    const call = conn.callTool('search', {}, stop.signal);
+    stop.abort();
+    const r = await call;
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('cancelled');
+  }, 3_000);
+
+  it('a server that will not come back says so and is not started on every later call', async () => {
+    const clients: any[] = [];
+    const conn = createConnection(server, { clientFactory: () => {
+      const c = fakeClient(clients.length ? { connect: vi.fn().mockRejectedValue(new Error('spawn ENOENT')) } : {});
+      clients.push(c); return c as any;
+    } });
+    await conn.connect();
+    clients[0].onclose();
+    const signal = new AbortController().signal;
+    expect((await conn.callTool('search', {}, signal)).isError).toBe(true);
+    expect((await conn.callTool('search', {}, signal)).isError).toBe(true);
+    expect(clients).toHaveLength(2);
+  });
+
+  it('closing a connection ourselves is not taken for a crash', async () => {
+    const client: any = fakeClient();
+    client.close = vi.fn(async () => { client.onclose?.(); });
+    const conn = createConnection(server, { clientFactory: () => client });
+    await conn.connect();
+    await conn.close();
+    expect(conn.state).toBe('idle');
+  });
+
   it('lists the server tools after connecting', async () => {
     const conn = createConnection(server, { clientFactory: () => fakeClient() as any });
     await conn.connect();
@@ -98,7 +153,7 @@ describe('McpConnection', () => {
     const r = await p;
     expect(r.isError).toBe(true);
     expect(r.text).toContain('Demo');       // names the SERVER, so the user knows what hung
-    expect(r.text).toContain('1000');       // and the bound it exceeded
+    expect(r.text).toContain('1 seconds');       // and the bound it exceeded
     vi.useRealTimers();
   });
 
@@ -141,7 +196,7 @@ describe('McpConnection', () => {
     const r = await conn.callTool('search', {}, new AbortController().signal);
     expect(r.isError).toBe(true);
     expect(r.text).toContain('Demo');   // names the server
-    expect(r.text).toContain('5000');   // and the bound it exceeded
+    expect(r.text).toContain('5 seconds');   // and the bound it exceeded
     expect(r.text).not.toContain('-32001'); // not the SDK's own opaque code/text
   });
 
@@ -171,7 +226,7 @@ describe('McpConnection', () => {
     expect(settled).toBe(true);
     expect(conn.state).toBe('error');
     expect(conn.lastError).toContain('Demo');   // names the SERVER
-    expect(conn.lastError).toContain('2000');   // and the bound it exceeded
+    expect(conn.lastError).toContain('2 seconds');   // and the bound it exceeded
     vi.useRealTimers();
   });
 

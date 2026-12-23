@@ -5,6 +5,7 @@ import { log } from '../../logger';
 import { helperCutOffNote } from '../truncation-recovery';
 import type { DelegationLedger } from './delegation-ledger';
 import { SPECIALIST_IDLE_STALE_MS, SPECIALIST_IN_TOOL_STALE_MS } from './limits';
+import { SPECIALIST_STOPPED_TEXT } from '../../../shared/tool-result-words';
 
 // The one reminder a silent helper gets. Short, so it does not compete with the brief.
 const EMPTY_REPORT_NUDGE = 'Your final message is your report — reply with your findings now.';
@@ -149,7 +150,7 @@ export async function runSpecialistTurns(host: ChildRunHost, childId: string, pr
   /** Checked after every turn: the nudge can fail the same ways. */
   const throwIfEnded = (): void => {
     if (errorText) throw new Error(`${errorText} (specialist session ${childId})`);
-    if (interrupted) throw Object.assign(new Error(`the specialist was stopped before it could report (specialist session ${childId}).`), { stoppedByUser: true as const });
+    if (interrupted) throw Object.assign(new Error(`${SPECIALIST_STOPPED_TEXT} (specialist session ${childId}).`), { stoppedByUser: true as const });
     // The parent was torn down mid-run.
     if (!host.has(childId)) throw new Error(`the specialist session ${childId} was torn down before it could report.`);
   };

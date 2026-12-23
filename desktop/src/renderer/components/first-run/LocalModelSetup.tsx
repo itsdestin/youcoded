@@ -55,7 +55,7 @@ export function LocalModelSetup({ onBack }: { onBack: () => void }) {
       <div className="w-full flex flex-col items-center gap-4">
         <p className="text-base font-medium text-fg text-center">Choose a model</p>
         <div className="w-full text-left">
-          <LocalModelBrowser />
+          <LocalModelBrowser setup />
         </div>
         <Button variant="secondary" onClick={() => setView('suggested')} className={PILL}>
           Back
@@ -88,6 +88,7 @@ export function LocalModelSetup({ onBack }: { onBack: () => void }) {
               sub={info.suggested.notes}
               preferredQuant={info.suggested.quantDefault}
               autoResolve
+              offlineNotice
               downloads={downloads}
               quantOptsByKeyRef={quantOptsByKeyRef}
               expanded={expanded}
@@ -105,7 +106,7 @@ export function LocalModelSetup({ onBack }: { onBack: () => void }) {
           Use an app on this computer
         </Button>
         <Button variant="secondary" onClick={onBack} className={PILL}>
-          Back to sign-in
+          Back
         </Button>
       </div>
     </div>

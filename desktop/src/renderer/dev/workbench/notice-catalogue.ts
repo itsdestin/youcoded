@@ -134,7 +134,7 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
  },
  {
   "id": "not-in-native-runtime",
-  "text": "/doctor isn't available in YouCoded-runtime sessions yet.",
+  "text": "/doctor only works in Claude Code chats.",
   "button": null,
   "strip": {
    "tone": "warn",
@@ -150,7 +150,7 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
  },
  {
   "id": "skill-cant-start-native",
-  "text": "That skill can't be started from here in a YouCoded-runtime session yet.",
+  "text": "That skill can't be started from here in this chat yet.",
   "button": null,
   "strip": {
    "tone": "warn",
@@ -271,13 +271,25 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
  },
  {
   "id": "skill-not-a-skill",
-  "text": "That isn't an installed skill, and it isn't a command YouCoded-runtime sessions support yet. Browse the marketplace to install skills.",
+  "text": "That isn't an installed skill, or it only works in Claude Code chats. Browse the marketplace to install skills.",
   "button": null,
   "strip": {
    "tone": "warn",
    "leave": "next-action",
    "buttons": [
     "Browse skills"
+   ]
+  }
+ },
+ {
+  "id": "skill-downloading",
+  "text": "/page-builder comes with YouCoded but hasn’t downloaded yet. Try again in a moment.",
+  "button": null,
+  "strip": {
+   "tone": "warn",
+   "leave": "next-action",
+   "buttons": [
+    "Try again"
    ]
   }
  },
@@ -292,6 +304,18 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
   }
  },
  {
+  "id": "command-unreadable",
+  "text": "Couldn't run /review: /home/me/.claude/commands/review.md couldn't be read (EACCES).",
+  "button": null,
+  "strip": {
+   "tone": "error",
+   "leave": "next-action",
+   "buttons": [
+    "Try again"
+   ]
+  }
+ },
+ {
   "id": "skill-busy",
   "text": "Can't start a skill while your assistant is still working. Stop the current turn (or wait for it to finish) and try again.",
   "button": null,
@@ -301,6 +325,16 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
    "buttons": [
     "Stop"
    ]
+  }
+ },
+ {
+  "id": "skill-waiting",
+  "text": "Your earlier messages are still waiting to be sent. Send or remove them, then start the skill again.",
+  "button": null,
+  "strip": {
+   "tone": "warn",
+   "leave": "next-action",
+   "buttons": []
   }
  },
  {
@@ -558,7 +592,7 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
  },
  {
   "id": "office-save-failed",
-  "text": "An Office document couldn't be saved.",
+  "text": "Office couldn't save Budget.xlsx.",
   "button": "Open Office",
   "untilClosed": true
  },

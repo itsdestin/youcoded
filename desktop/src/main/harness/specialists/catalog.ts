@@ -9,6 +9,7 @@ import * as os from 'os';
 import { NativeHome } from '../../native-home';
 import {
   loadClaudeCodeDefinition,
+  isUntouchedStarter,
   loadPersonalDefinition,
   STARTER_FILE_CONTENTS,
   STARTER_FILE_NAME,
@@ -178,6 +179,7 @@ function loadFolder(
       skipped.push({ path: filePath, source, error: e?.message ?? String(e) });
       continue;
     }
+    if (source === 'personal' && isUntouchedStarter(raw)) continue;
     const result = loader(filePath, raw);
     if (!result.ok) {
       skipped.push({ path: filePath, source, error: result.error });
@@ -316,11 +318,15 @@ export class SpecialistCatalog {
     };
   }
 
-  /** Writes the starter file into the personal folder (creating it) the first time only, then re-reads the personal source. */
+  /** Creates the personal folder with the starter file the first time only, then re-reads the personal source. */
   async ensurePersonalFolder(): Promise<void> {
     if (!this.home) return; // no personal source configured (host tests) — nothing to create
-    await this.home.ensureTextFile(path.join('specialists', STARTER_FILE_NAME), STARTER_FILE_CONTENTS);
-    // Re-read even if the file already existed, so callers see current contents.
+    // Keyed on the FOLDER: keyed on the file, a deleted example came back on the next visit to Settings.
+    const created = await fs.promises.mkdir(this.personalDir, { recursive: true });
+    if (created !== undefined) {
+      await this.home.ensureTextFile(path.join('specialists', STARTER_FILE_NAME), STARTER_FILE_CONTENTS);
+    }
+    // Re-read even if the folder already existed, so callers see current contents.
     this.globals.personal = emptySourceState();
     this.refreshPersonal();
   }
@@ -341,7 +347,8 @@ export function toListResult(snapshot: CatalogSnapshot): SpecialistsListResult {
       path: e.path,
       warnings: e.warnings,
       offered: e.offered,
-      fullDescription: e.fullDescription,
+      // A built-in's own `description` is written for the assistant; Settings shows the plain line.
+      fullDescription: e.fullDescription ?? e.definition.plainDescription,
     })),
     skipped: snapshot.skipped,
     folders: snapshot.folders,

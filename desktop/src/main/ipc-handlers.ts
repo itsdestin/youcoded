@@ -1,8 +1,11 @@
 import { setBrowserAskListener } from './ipc/browser';
 import { withOwnBrowserToken } from './assistant-browser/claude-code-browser-mcp';
+import { spendPrefill } from '../shared/handoff-draft';
 import type { AgySideUpdateEvent } from '../shared/agy-side-update';
 import { createSessionNamingOps } from './session-naming-ops';
 import { app, IpcMain, BrowserWindow, webContents } from 'electron';
+import { DEFAULT_AUTOMATION_MODEL } from '../shared/propose-automation';
+import { startAutomations, noteAutomationProposal } from './automations/start-automations';
 import fs from 'fs';
 import path from 'path';
 import { NO_FOLDER_DIR_NAME } from '../shared/no-folder';
@@ -11,14 +14,14 @@ import os from 'os';
 import { resolveNoFolderCwd } from './no-folder';
 import { sessionDiscovery } from './session-discovery';
 import { timeSessionSetup } from './session-setup-timing';
-import { SessionManager } from './session-manager';
+import { SessionManager, prepareTerminalSession } from './session-manager';
 import { wireDocCommentsSessionLifecycle } from './doc-comments/session-lifecycle';
 import { snapshotResumeBoundary } from './transcript-page-source';
 import { createTranscriptPager } from './transcript-pager';
 import { HookRelay } from './hook-relay';
 import { IPC, type TranscriptEvent, type HookEvent, type SpecialistsEvent, type ShellEvent } from '../shared/types';
 import { conversationModelOf } from '../shared/model-ids';
-import { setPermissionOverrides, forgetSessionAttention } from './app-signals';
+import { setPermissionOverrides, forgetSessionAttention, setUntrackClosedChat } from './app-signals';
 import { LocalSkillProvider } from './skill-provider';
 import { CommandProvider } from './command-provider';
 import { IntegrationInstaller } from './integration-installer';
@@ -27,15 +30,17 @@ import { RemoteServer } from './remote-server';
 import { TranscriptWatcher } from './transcript-watcher';
 import { createStatusFeed } from './status-feed';
 import { createWindowDelivery } from './window-delivery';
-import { createKeepAwake } from './keep-awake';
+import { bringForward } from './live-window';
+import { createKeepAwake, resumeKeepAwake } from './keep-awake';
 import { createClaudeTopicWatch } from './claude-topic-watch';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
 // The first-party harness: providers and keys, the model catalog, and the live sessions it owns and persists.
 import type { NativeRuntime } from './create-runtime';
-import { bindAppearance, settleThemeDefault } from './ipc/appearance';
+import { bindAppearance, settleThemeDefault, watchThemes } from './ipc/appearance';
 import { bindWindow } from './ipc/window';
 import { bindShell } from './ipc/shell';
 import { bindApp } from './ipc/app';
+import { bindDev } from './ipc/dev';
 import { bindUi } from './ipc/ui';
 import { bindIntegrations } from './ipc/integrations';
 import { bindBuddy } from './ipc/buddy';
@@ -47,6 +52,7 @@ import { createPeerTitleCache, loadPeerTitles } from './peer-sessions';
 import { AgyCreateError, shouldTearDownAfterFailedStart } from './agy/manager';
 import { formatAgyError } from '../shared/agy-errors';
 import { bindSessionOps } from './ipc/session';
+import { wireLimitResume } from './limit-resume-wiring';
 import { subscribeClaudeControlReceipts } from './claude-control-receipts';
 import { wireClaudeQueues } from './claude-queue-wiring';
 import { bindThemeMarketplace } from './ipc/theme-marketplace';
@@ -69,7 +75,6 @@ import { adminCapabilityReady } from './harness/admin-capability';
 import type { NativePermissionMode } from '../shared/permission-types';
 import { resolveMappingAction, findLiveSessionForConversation } from './session-id-mapping';
 import { readSessionTranscriptMeta } from './session-browser';
-import { startThemeWatcher } from './theme-watcher';
 import { ThemeMarketplaceProvider } from './theme-marketplace-provider';
 import { installHelper, removeHelper } from './kwin-helper';
 import { refreshBuddyHelperStatus, buddyShowRefusal } from './buddy-helper-status';
@@ -84,7 +89,7 @@ import { getGithubClient } from './github-client';
 import { log } from './logger';
 import { attachStartupDialogLog } from './startup-dialog-log';
 // Analytics opt-out, the saved-folder store, and the description length cap shared with the synced project registry.
-import { setPermissionOverridesSink } from './prefs-service';
+import { setPermissionOverridesSink, readDefaults } from './prefs-service';
 import { withResumeModel } from './conversations/resume-model';
 import type { SessionInfo } from '../shared/types';
 import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/session-capabilities';
@@ -101,6 +106,12 @@ import { setAppInputListener } from './social-handlers';
 import { readLastMessageAt } from './last-message-time';
 import { listProjects } from './artifacts/central-index';
 import { initPagesService, getPagesService } from './pages/pages-service';
+import { initPageSharingService } from './pages/sharing/sharing-service';
+import { PageCatalog } from './pages/sharing/page-catalog';
+import { pickPluginDir } from './pages/sharing/page-parts';
+import { listInstalledPluginDirs } from './claude-code-registry';
+import { pageFileDialogs } from './pages/page-file-dialogs';
+import { preparePageChat, pageChatStarted, notePageRequest } from './pages/page-assistant-session';
 import { PageConnectionsStore } from './pages/connections-store';
 import { wireDocCommentsPush } from './doc-comments/ipc-handlers';
 import { createAuthStore } from './marketplace-auth-store';
@@ -262,7 +273,14 @@ export function registerIpcHandlers(
     peerTitles: createPeerTitleCache(() => loadPeerTitles(sessionManager.listSessions(), sessionIdMap)),
   });
   claudeQueues = wireClaudeQueues(sessionManager,runtime.records,screens,publish,()=>app.getPath('userData'));
-  runtime.records.onScreenNeedChange((id) => screens.refresh(id));
+  // "Continue when my limit resets": the computer's one timer, for every screen.
+  const limitResume = wireLimitResume({
+    userData: app.getPath('userData'), publish, records: runtime.records, sessions: sessionManager, claudeIds: sessionIdMap, screens,
+    claudeQueue: claudeQueues ? (id, action) => claudeQueues!.action(id, action) : undefined,
+    nativeContinue: (id) => runtime.nativeHost.continueTurn(id),
+    chatgptStatus: () => runtime.chatgptAuth?.status() ?? null,
+  });
+  runtime.records.onScreenNeedChange((id) => { screens.refresh(id); limitResume.refresh(id); });
   // Phone terminal replay keeps at most 4M units while remote is on; the host screen/input gate always receives every live chunk.
   sessionManager.setChunkNoter((id, data) => (remoteServer?.isRunning() ? runtime.records.notePty(id, data) : null));
 
@@ -281,7 +299,8 @@ export function registerIpcHandlers(
   };
 
   // --- Theme file watcher ---
-  const stopThemeWatcher = startThemeWatcher();
+  // Phones and remote browsers have no window here; without the broadcast a removed theme stays in their list.
+  const stopThemeWatcher = watchThemes((slug) => remoteServer?.broadcast({ type: IPC.THEME_RELOAD, payload: { slug } }));
 
   // The channels are table entries; the theme favourites and window controls act on objects built here.
   bindAppearance(skillProvider.configStore);
@@ -297,7 +316,7 @@ export function registerIpcHandlers(
 
   // The shared config store: theme installs are recorded for update tracking.
   const themeMarketplace = new ThemeMarketplaceProvider(skillProvider.configStore);
-  bindSkillsDeps({ skillProvider, sessionManager });
+  bindSkillsDeps({ skillProvider, sessionManager, themeUpdates: () => themeMarketplace.listUpdates() });
   bindThemeMarketplace(themeMarketplace);
   // Integrations install as plugins, so it needs the marketplace lookup.
   const integrationInstaller = new IntegrationInstaller({
@@ -313,7 +332,9 @@ export function registerIpcHandlers(
 
   // Forwarded on nextTick so SESSION_CREATE can run assignSession first; otherwise a session made in window 2 lands
   // in window 1. assignSession must stay before the handler's first await (ipc-handlers-create-ownership.test.ts).
+  const startedIn = new Map<string, string>(); // each chat's folder, for the exit below: the record is gone by then
   sessionManager.on('session-created', (info) => {
+    startedIn.set(info.id, info.cwd);
     // Synchronous, so the record exists before any of the session's events.
     runtime.records.begin(info.id);
     if (isClaudeCode(info.provider)) runtime.records.expectStopList(info.id);
@@ -351,6 +372,12 @@ export function registerIpcHandlers(
     await adminCapabilityReady();
     checkWindow();
     let opts = resolveNoFolderCwd(rawOpts, app.getPath('userData'));
+    if (opts.provider === 'shell') {
+      // Second check beside the channel's phone guard: a terminal is only opened from this computer's own windows.
+      if (!event) throw new Error('A terminal session can only be opened from the app itself.');
+      opts = await prepareTerminalSession(opts);
+      checkWindow();
+    }
     // A Claude Code chat in the app's own "No folder" folder is not asked "Trust this folder?" (mcp-reconciler.ts has WHY).
     if ((opts.provider ?? 'claude') === 'claude' && opts.cwd && opts.cwd !== rawOpts.cwd && path.basename(opts.cwd) === NO_FOLDER_DIR_NAME) {
       await trustAppOwnedFolder(opts.cwd);
@@ -373,13 +400,18 @@ export function registerIpcHandlers(
       if (refusal) throw new Error(refusal);
       checkWindow();
     }
+    // A resume, or a quick New conversation, never passes the model picker's "Claude Code not installed" row.
+    if (providerOrLegacyClaude(opts.provider) === 'claude') { await sessionManager.ensureClaudeCode?.(); checkWindow(); }
     // Snapshot BEFORE spawn (a fallback page can otherwise include new turns); then a resume naming no model reopens on the conversation's own, for every screen and both doors (resume-model.ts).
     const resumeBoundary = opts.provider === 'claude' && opts.resumeSessionId
       ? snapshotResumeBoundary(opts.cwd, opts.resumeSessionId) : null;
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
+    // The page's assistant (pages-finish step 3): a chat for a page gets its note and folder (page-assistant-session.ts).
+    const prepared = await preparePageChat(opts); opts = prepared.opts; checkWindow();
     const info = sessionManager.createSession(opts);
     if (resumeBoundary) pager.noteResumeBoundary(info.id, resumeBoundary);
     if (resumeBoundary) seedLastMessageTime(info.id, resumeBoundary.jsonlPath);
+    if (prepared.page) pageChatStarted(info, prepared.page, opts.resumeSessionId, (id, note) => nativeHost.setPageNote(id, note), (id, name) => provisionalResumeTitles.mark(id, name));
     // WHY: a holder takeover can arrive during the FIRST native await or before
     // CC emits SessionStart. Register the resumed identity synchronously now.
     if (opts.resumeSessionId) {
@@ -419,13 +451,15 @@ export function registerIpcHandlers(
     // Antigravity chats have no PTY worker either: start `agy acp` through AgyManager now that createSession minted the SessionInfo.
     // A resume re-attaches through AgyManager.resume (saved header -> session/resume -> session/load -> re-seed); a fresh chat creates.
     if (info.provider === 'antigravity') {
+      // A page chat's note: Antigravity takes it as instructions when it makes a conversation.
+      const told = prepared.page ? { instructions: prepared.page.note } : {};
       try {
         // WHY announced before the first event: noteTranscriptEvent needs the cwd to build the record's project and transcript path.
         if (opts.resumeSessionId) {
           // An effort level picked on an unopened chat applies as it reopens.
-          const resumed = await runtime.agy.resume(info.id, { ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}) });
+          const resumed = await runtime.agy.resume(info.id, { ...told, ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}) });
           info.cwd = resumed.cwd; // the saved chat's own folder wins over whatever the Resume row passed
-        } else await runtime.agy.create(info.id, { cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
+        } else await runtime.agy.create(info.id, { ...told, cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
         noteSessionStarted(info.id, info.cwd, 'antigravity');
         sessionIdMap.set(info.id, info.id);
         runtime.records.followOwnTasks(info.id);
@@ -484,7 +518,7 @@ export function registerIpcHandlers(
               } else if (folder) {
                 // Folder is here but its transcript isn't — the record synced ahead
                 // of the bytes (a peer created it; this device hasn't pulled it yet).
-                refusal = "This conversation hasn't synced to this device yet — its transcript isn't here.";
+                refusal = "This conversation hasn't synced to this device yet — its messages aren't here.";
               } else {
                 // The project folder itself isn't present on this device.
                 refusal = `This conversation's project folder ('${rec.projectName}') isn't on this device.`;
@@ -520,6 +554,7 @@ export function registerIpcHandlers(
         checkWindow();
         // The resolved preset id (a stored legacy id maps to the current one), for the badge and resume rows.
         info.harnessId = nativeHost.getHarnessId(info.id) ?? undefined;
+        info.harnessName = nativeHost.getHarnessName(info.id) ?? undefined;
         // So a new session's first render knows whose plan it spends.
         info.providerType = bindingToPortableModel(nativeHost.getBinding(info.id), await providerRegistry.list())?.providerType;
 
@@ -542,7 +577,7 @@ export function registerIpcHandlers(
         if (!opts.resumeSessionId && leaseWiring && leasesEnabled()) {
           const acquired = await leaseWiring.client.acquire(info.id).catch(() => null);
           if (acquired?.ok === false) {
-            throw new Error('Another device holds this conversation.');
+            throw new Error('This chat is open on another device.');
           }
         }
         checkWindow();
@@ -559,7 +594,7 @@ export function registerIpcHandlers(
         } catch (cleanupError) {
           resumeAdmission.protect(opts.resumeSessionId ?? info.id);
           log('ERROR', 'IPC', 'native teardown after startup failure failed', { sessionId: info.id, error: String(cleanupError) });
-          throw new Error(`Native startup failed (${String(e)}); teardown failed (${String(cleanupError)}).`);
+          throw new Error(`This chat couldn’t start (${String(e)}), and it couldn’t be shut down cleanly (${String(cleanupError)}).`);
         } finally { nativeStarting.delete(info.id); nativeExited.delete(info.id); }
         sessionIdMap.delete(info.id);
         // endSession, not releaseSession: no phone should keep watching a session that never started.
@@ -594,15 +629,31 @@ export function registerIpcHandlers(
     // A duplicate open is shown by the window that owns it. With no owner (started by a phone or a handoff) its events
     // go to the primary window, so that one is asked; if closed, none is.
     const owner = windowRegistry?.getOwner(result.id);
+    let elsewhere = false;
     if (!started && event) {
       const target = owner != null ? webContents.fromId(owner)
         : (!mainWindow.isDestroyed() ? mainWindow.webContents : undefined);
       if (target) {
         target.send(IPC.SESSION_FOCUS_REQUEST, result.id);
-        BrowserWindow.fromWebContents(target)?.focus();
+        const shownIn = BrowserWindow.fromWebContents(target);
+        if (shownIn) bringForward(shownIn);
+        // Said in the reply so the asking window adds no tab of its own for a chat it will never be sent.
+        elsewhere = target.id !== event.sender.id;
       }
     }
-    return started ? result : { ...result, reused: true as const };
+    return started ? result : { ...result, reused: true as const, ...(elsewhere ? { elsewhere: true as const } : {}) };
+  };
+
+  // Chats whose program ended with an error: still on screen, and theirs to close.
+  const crashedChats = new Set<string>();
+  // An ended chat keeps the id it is saved under, for what is still set on its leftover tab. null = it ended before
+  // it had one, and saving under the screen's own id would seed a junk record that syncs to every device.
+  const endedChats = new Map<string, string | null>();
+  const storeIdOf = (sessionId: string): string | null => {
+    const live = sessionIdMap.get(sessionId);
+    if (live) return live;
+    const ended = endedChats.get(sessionId);
+    return ended === undefined ? sessionId : ended;
   };
 
   // The teardown behind session:destroy (table entry, main/ipc/session.ts): the computer's windows AND a
@@ -642,6 +693,12 @@ export function registerIpcHandlers(
       windowRegistry?.endSession(sessionId); // the session is over: windows' AND phones' interest ends (R5-3)
       // Only this path means "the person closed it": exit and quit also destroy, and must keep it for Welcome back.
       untrackWelcomeBack(sessionId);
+    } else if (crashedChats.delete(sessionId)) {
+      // Closing a chat that already crashed: the person is done with it, on every screen still showing it. To every
+      // window: the exit already dropped who owned it, so sendForSession would reach only the leader.
+      send(IPC.SESSION_DESTROYED, sessionId, 0);
+      remoteServer?.announceClosed?.(sessionId);
+      untrackWelcomeBack(sessionId);
     }
     return result;
   };
@@ -666,8 +723,7 @@ export function registerIpcHandlers(
 
   bindRemoteAdmin({ config: remoteConfig, server: remoteServer, applyKeepAwake });
   if (remoteConfig) {
-    // Apply saved keep-awake on startup
-    if (remoteConfig.keepAwakeHours > 0) applyKeepAwake(remoteConfig.keepAwakeHours);
+    resumeKeepAwake(remoteConfig, applyKeepAwake);
     // remote:rehydrate is connection housekeeping: the phone's answer is in remote-server.ts, and a window is the copy.
     ipcMain.handle(IPC.REMOTE_REHYDRATE, async () => ({ ok: false, code: 'not-remote' }));
 
@@ -708,7 +764,16 @@ export function registerIpcHandlers(
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
   sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
     void claudeQueues?.forget(sessionId).catch(error => log('WARN','ClaudeQueue','Queue close failed',{error:String(error)}));
-    sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode]);
+    // WHY the ids ride along on a crash: the screen keeps that chat and offers Resume, and only this process knows its
+    // conversation (a later listener drops it).
+    const conversation = sessionIdMap.get(sessionId);
+    const projectPath = startedIn.get(sessionId);
+    startedIn.delete(sessionId);
+    if (exitCode !== 0) crashedChats.add(sessionId);
+    const resume = exitCode !== 0 && conversation && projectPath ? [{ claudeSessionId: conversation, projectSlug: ccProjectSlug(projectPath), projectPath }] : [];
+    sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode, ...resume]);
+    if (resume[0]) remoteServer?.noteCrashResume?.(sessionId, resume[0]);
+    limitResume.forget(sessionId); // a closed chat cancels its wait
     // Before the record goes, so withdrawing the media card publishes its clear.
     mediaSupport.asks.clearChat(sessionId, 'exit');
     mediaSupport.chatKeys.forget(sessionId);
@@ -782,6 +847,7 @@ export function registerIpcHandlers(
     welcomeBackTracked.delete(desktopId);
     welcomeBackStore?.untrack(desktopId);
   };
+  setUntrackClosedChat(untrackWelcomeBack); // main.ts's window close (app-signals.ts)
   const resumeAdmission = createResumeAdmission<SessionInfo>({
     acquire: (id) => leaseWiring!.client.acquire(id),
     release: (id) => leaseWiring!.client.release(id),
@@ -924,6 +990,20 @@ export function registerIpcHandlers(
     leaseWiring.setHolderTakeover((sid, from, transferNonce) => { void holderTakeover(sid, from, transferNonce); });
   }
 
+  // Ticket rewording without Claude Code: the default model, else an open chat's, else the one that names chats.
+  // Never a provider the person has not picked for something; `onlyDefault` stops at the first of the three.
+  bindDev({
+    ownModel: async (prompt, onlyDefault) => {
+      const start = (await readDefaults()).startModel;
+      // Only a default from the person's own providers carries one; only the app's own chats have a binding.
+      const chosen = start && 'providerId' in start ? { providerId: start.providerId, modelId: start.modelId } : null;
+      const binding = chosen ?? (onlyDefault ? null
+        : sessionManager.listSessions().map((s) => runtime.nativeHost.getBinding(s.id)).reverse().find((b) => !!b)
+          ?? runtime.namingSettings.read().model);
+      return binding ? runtime.generateOnce(binding, prompt, 30_000) : null;
+    },
+  });
+
   // A window reports its sessions' attention state and presence.
   bindApp({
     presence: (door, id, said) => {
@@ -951,9 +1031,13 @@ export function registerIpcHandlers(
     // WHY: certify the operation before the record and screens consume a live
     // CC summary, without mutating the saved transcript line.
     const event = liveFacts.prepareTranscript(sourceEvent);
+    spendPrefill(sessionManager.getSession(event.sessionId), event);
+    notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
+    noteAutomationProposal(event);
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
     if (event.type === 'background-task') runningWork.noteEnded(event.sessionId, event.data.backgroundTask?.taskIds ?? [], event.data.backgroundTask?.status);
     liveFacts.noteTranscript(event.sessionId, event); // a refused /model, a card Claude Code has moved past (R5-4a)
+    limitResume.noteTranscript(event);
     // Live events only (history is paged), so an old "login expired" line never marks today's login refused.
     noteAuthFailureFromEvent(claudeAccount, event);
     // The store is keyed by CLAUDE id. Skipped until a hook event maps it; the reconciler backfills.
@@ -994,7 +1078,11 @@ export function registerIpcHandlers(
   // Native transcript events ride the SAME channel as CC's — the reducer
   // consumes an identical event shape regardless of runtime.
   nativeHost.on('transcript-event', (event: TranscriptEvent) => {
+    spendPrefill(sessionManager.getSession(event.sessionId), event);
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
+    limitResume.noteTranscript(event);
+    notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
+    noteAutomationProposal(event);
     // The turn resets on every screen; the divider itself comes only from the record's own `clear` line.
     if (event.type === 'context-clear') { liveFacts.nativeCleared(event.sessionId, event.uuid, event.timestamp); mediaSupport.asks.clearChat(event.sessionId, 'transcript'); }
     // This line is what puts native conversations in the store. A native id IS the store's record id.
@@ -1031,10 +1119,17 @@ export function registerIpcHandlers(
   void runtime.agy.sweepToolFiles();
   runtime.agy.bindPublishers({
     transcript: (sessionId, event) => {
+      spendPrefill(sessionManager.getSession(sessionId), event);
+      notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
+      noteAutomationProposal(event);
       publish(sessionId, IPC.TRANSCRIPT_EVENT, event);
       // WHY the conversation record is fed from this one line, like native's: it is what makes the chat a Conversation Store row (Resume list,
       // search metadata, sync). The desktop id IS the record id (identity-mapped, like native), so no id lookup is needed.
       noteTranscriptEvent(sessionId, event, 'antigravity');
+      // Named from its opening words, as other chats are; a title Antigravity sends still replaces them. Only the
+      // message is fed: scheduled reviews would ask a model on Antigravity's behalf.
+      if (event.type === 'user-message') sessionNamer.noteEvent(event);
+      void runtime.usage?.noteSpent(event, { modelId: 'Antigravity', providerType: 'antigravity' });
       // Welcome back: a chat with a message in it comes back after "Resume on Next Launch". Its own id is the conversation id (identity-mapped).
       if (event.type === 'user-message') trackWelcomeBack(sessionId, sessionId, 'antigravity');
       // The "Conversation cleared" line comes from the computer's record on every screen, exactly as for the built-in assistant above.
@@ -1046,6 +1141,7 @@ export function registerIpcHandlers(
       // Saved under the CHAT's id, never agy's own: any other id makes a second, empty conversation that also syncs.
       if (update.kind === 'title') {
         if (update.title.trim()) {
+          sessionNamer.invalidate(sessionId); // an opening-words name still being written must not beat Antigravity's own
           void runtime.applyAutomaticTitle(sessionId, sessionId, 'antigravity', update.title.trim())
             .catch((e) => log('WARN', 'IPC', 'antigravity title could not be applied', { sessionId, error: failureKind(e) }));
         }
@@ -1107,6 +1203,10 @@ export function registerIpcHandlers(
   }
 
   // Listen for hook events to extract the desktop→claude session ID mapping
+  // Is another live chat writing this conversation? Then it stays open whatever this one does.
+  const writtenElsewhere = (desktopId: string, conversationId: string): boolean =>
+    [...sessionIdMap.entries()].some(([did, cid]) => did !== desktopId && cid === conversationId && !!sessionManager.getSession(did));
+
   if (hookRelay) {
     hookRelay.on('hook-event', (event: { sessionId: string; payload: Record<string, unknown> }) => {
       runningWork.noteHook(event.sessionId, event.payload ?? {});
@@ -1158,6 +1258,10 @@ export function registerIpcHandlers(
 
       writerGenerations.set(desktopId, (writerGenerations.get(desktopId) ?? 0) + 1);
       sessionIdMap.set(desktopId, claudeId);
+      // Nor is the old conversation open any more (unless another chat writes it): other devices' copies may land again.
+      if (current && current !== claudeId && !writtenElsewhere(desktopId, current)) noteSessionEnded(current);
+      // A page's chat (pages-finish step 3) learns which saved conversation it is, so the page can reopen it.
+      void getPagesService()?.assistantChats.conversationKnown(desktopId, claudeId).catch(() => {}); // benign: only the page's chat list misses this update; the chat itself is unaffected
       welcomeBackStore?.remap(desktopId, claudeId);
       topics.start(desktopId, claudeId);
       // Media chat key: the first conversation id is the chat's key, and a /clear writes an alias so spending follows
@@ -1208,6 +1312,8 @@ export function registerIpcHandlers(
   // Stop watching when a session is destroyed
   // The provider arrives with the event: the chat is already removed, so it cannot be looked up here.
   sessionManager.on('session-exit', (sessionId: string, _exitCode: number, provider?: string) => {
+    // A page's chat ended: the page reopens it by resuming its saved conversation next time.
+    void getPagesService()?.assistantChats.ended(sessionId).catch(() => {}); // benign: only the page's chat list misses this update; the chat itself is unaffected
     if (nativeStarting.has(sessionId)) nativeExited.add(sessionId);
     teardownSessionWatchers(sessionId);
     // Exit can happen without SESSION_DESTROY, so tear down here too; a failed native stop keeps the lease.
@@ -1227,9 +1333,7 @@ export function registerIpcHandlers(
       // after noteSessionEnded's own quiescence-gated materialize.
       requestChatsearchRefresh();
       // Release the lease, unless another live session writes this conversation or a handoff owns the release.
-      const anotherWriter = [...sessionIdMap.entries()].some(([did, cid]) =>
-        did !== sessionId && cid === claudeId && !!sessionManager.getSession(did));
-      if (!anotherWriter && !resumeAdmission.isHandingOff(claudeId)) {
+      if (!writtenElsewhere(sessionId, claudeId) && !resumeAdmission.isHandingOff(claudeId)) {
         // WHY: all destroy callers share this event. Its early emission by
         // SessionManager must not release a transferred writer's hub lease.
         if (!transferredExit.onExit(sessionId, claudeId, stop) && leaseWiring)
@@ -1237,6 +1341,7 @@ export function registerIpcHandlers(
       }
       lastModelSeen.delete(claudeId);
     }
+    if (claudeId || !endedChats.has(sessionId)) endedChats.set(sessionId, claudeId ?? null);
     sessionIdMap.delete(sessionId);
     admittedResumes.delete(sessionId);
     awaitingFirstResumeHook.delete(sessionId);
@@ -1256,7 +1361,8 @@ export function registerIpcHandlers(
   // session:menu-lock / :set-flag / :set-tag are table entries (main/ipc/session.ts).
 
   const naming = createSessionNamingOps({
-    runtime, sessionIdMap,
+    runtime, storeIdOf, topicDir,
+    isShell: (id) => sessionManager.getSession(id)?.provider === 'shell',
     onRenamed: (desktopId, name) => {
       sendForSession(desktopId, IPC.SESSION_RENAMED, [desktopId, name]);
       broadcastRename(desktopId, name);
@@ -1298,7 +1404,7 @@ export function registerIpcHandlers(
       try {
         const wc = byId(id);
         if (wc && !wc.isDestroyed()) wc.send(IPC.ARTIFACTS_CHANGED, evt);
-      } catch { /* a window closing mid-send must not cost the others their event */ }
+      } catch { /* benign: a window closing mid-send must not cost the others their event */ }
     }
     // A phone is not a webContents: without this its file list never updates while the assistant works.
     remoteServer?.broadcast({ type: IPC.ARTIFACTS_CHANGED, payload: evt });
@@ -1307,7 +1413,21 @@ export function registerIpcHandlers(
   });
 
   // YouCoded Pages: one store over every Pages/ folder, one debounced push to windows and phones.
-  initPagesService({
+  // ── Automations (pages-finish step 4): main/automations/start-automations.ts ──
+  const automationsService = startAutomations({
+    createSession: (o) => nativeHost.createAutomationSession(o),
+    nativeBinding: (id) => nativeHost.getBinding(id) ?? undefined,
+    showProposal: (draft) => {
+      webContents.getAllWebContents().forEach((wc) => wc.send(IPC.AUTOMATIONS_PROPOSED, draft));
+      remoteServer?.broadcast({ type: IPC.AUTOMATIONS_PROPOSED, payload: draft });
+    },
+    broadcast: (jobs) => {
+      webContents.getAllWebContents().forEach((wc) => wc.send(IPC.AUTOMATIONS_CHANGED, jobs));
+      remoteServer?.broadcast({ type: IPC.AUTOMATIONS_CHANGED, payload: jobs });
+    },
+  });
+
+  const pagesService = initPagesService({
     personalRoot: () => getManagedRoots()?.personalRoot ?? null,
     listProjects: async () => (await listProjects(CLAUDE_DIR)).map((p) => ({ name: path.basename(p.path), path: p.path })),
     // The BUILT app's identity, like main.ts: a dev instance shares it and the
@@ -1315,8 +1435,12 @@ export function registerIpcHandlers(
     deviceId: () => getMachineIdentity(app.getPath('userData'))?.id ?? null,
     localFallbackDir: () => app.getPath('userData'),
     noteOwnWrite,
+    automationsForDeletedPage: (pageId, del) => automationsService.pageDeleted(pageId, del),
+    automationsListed: true,
     // Approvals and key POINTERS live beside the model-provider keys in userData, never a sync space (a key is machine-bound ciphertext).
     // officeListed: the built-in Office page is listed and pinnable only where the add-on is installed (pages-store.ts).
+    // A page's files (pages-finish step 2): this computer's Open / Save / Choose folder windows and its bin.
+    fileDialogs: pageFileDialogs,
     connections: new PageConnectionsStore(app.getPath('userData'), secretsStore), officeListed: async () => (await import('./office/office-root')).officeAvailable(),
     // A new reader each call: the store caches, and would keep the token from before a sign-in or sign-out.
     youcodedToken: () => createAuthStore(app.getPath('userData')).getToken(),
@@ -1326,13 +1450,48 @@ export function registerIpcHandlers(
       remoteServer?.broadcast({ type: IPC.PAGES_CHANGED, payload: pages });
     },
   });
+  // ── Pages sharing (task 16): share, add and update pages. The pageshare:* channels are table entries
+  // (main/ipc/page-sharing.ts); this only builds the service they call, with the real GitHub, folders and windows,
+  // and wires its one push (a newer version of a page you added exists) to every window and every phone.
+  // WHY one catalog object: the listing lookup (Add from the marketplace, update checks), the install count and the listing page all
+  // read the same hour-long saved copy, in the same folder the skills catalog is saved in.
+  const pageCatalog = new PageCatalog({ fetchFn: (...a) => fetch(...a), cacheDir: path.join(os.homedir(), '.claude', 'youcoded-marketplace-cache') });
+  initPageSharingService({
+    catalog: pageCatalog,
+    lookupListing: async (id) => {
+      const r = await pageCatalog.lookup(id);
+      return r ? { id: r.id, contentId: r.contentId, sourceCommit: r.sourceCommit, owner: r.owner, fileHashes: r.fileHashes } : null;
+    },
+    listingInstalls: (id) => pageCatalog.installs(id),
+    pages: { pageDir: (id) => pagesService.store.pageDir(id), listIds: async () => (await pagesService.store.list()).map((p) => p.id), versions: pagesService.versions },
+    userDataDir: () => app.getPath('userData'),
+    personalPagesDir: () => { const r = getManagedRoots()?.personalRoot; return r ? path.join(r, 'Pages') : null; },
+    // WHY a lookup by name: a request names a project, never a path, so a crafted call cannot aim a write.
+    projectPagesDir: async (name) => { const p = (await listProjects(CLAUDE_DIR)).find((x) => path.basename(x.path) === name); return p ? path.join(p.path, 'Pages') : null; },
+    github: () => getGithubClient(),
+    fetchFn: (...a) => fetch(...a),
+    appVersion: app.getVersion(),
+    sharer: () => ({ homeDir: os.homedir(), osUser: os.userInfo().username }),
+    // The same Open and Save windows a page's own files use (page-file-dialogs.ts).
+    dialogs: { showOpen: (sender, o) => pageFileDialogs.showOpen!(sender, o), showSave: (sender, o) => pageFileDialogs.showSave!(sender, o) },
+    saveAutomationDraft: async (draft) => { await automationsService.save(draft); },
+    automationModel: () => DEFAULT_AUTOMATION_MODEL,
+    // WHY by manifest identity, and null when two plugins claim it (code review, finding 7): the folder name alone can match two plugins.
+    pluginDirOf: (pluginId) => pickPluginDir(listInstalledPluginDirs(), pluginId),
+    broadcastUpdates: (list) => {
+      webContents.getAllWebContents().forEach((wc) => wc.send(IPC.PAGESHARE_UPDATE_CHANGED, list));
+      remoteServer?.broadcast({ type: IPC.PAGESHARE_UPDATE_CHANGED, payload: list });
+    },
+  }).start().catch(() => {}); // benign: leftover staging stays until the next start; sharing itself still works
   wireDocCommentsPush({
     getAllWebContents: () => webContents.getAllWebContents(),
     remoteBroadcast: (msg) => remoteServer?.broadcast(msg),
   });
 
-  // Repo changes go to every window, never a phone.
-  initGitWatchers((evt) => broadcastGitChanged(sendToWindows, evt.repoRoot));
+  initGitWatchers((evt) => broadcastGitChanged((channel, payload) => {
+    sendToWindows(channel, payload);
+    remoteServer?.broadcast({ type: channel, payload });
+  }, evt.repoRoot));
 
   // `cleanup` returns the engine-stop promise so quit can await it, or the engine is orphaned holding its port.
   // `hasUsableProvider` keeps an install with a working provider and no Claude login from being locked at sign-in.
@@ -1342,6 +1501,7 @@ export function registerIpcHandlers(
     catch { return false; }
   };
   const cleanup = function cleanup(): Promise<void> {
+    limitResume.stop(); // first: chats closing on quit must not erase a saved wait
     stopClaudeControlReceipts();
     stopThemeWatcher();
     statusFeed.stop();
@@ -1362,7 +1522,7 @@ export function registerIpcHandlers(
     sessionManager, sessionIdMap, nativeHost, stampProviderTypes, windowRegistry, welcomeBackStore,
     createSession: (sender, opts) => createSession(sender ? { sender } : null, opts),
     queueAction: claudeQueues ? (id,action) => claudeQueues!.action(id,action) : undefined,
-    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, publish, liveFacts, screens, handStatusTo: statusFeed.handTo,
+    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, storeIdOf, publish, liveFacts, screens, limitResume, handStatusTo: statusFeed.handTo,
     naming,
   });
   // Last, so a table entry can never shadow a hand-written handler (Electron throws on a second one at startup).

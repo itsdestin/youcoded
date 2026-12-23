@@ -13,15 +13,18 @@ import { listPastSessions, SAFE_ID_RE } from '../session-browser';
 import type { Publish } from '../publish';
 import type { SessionLiveFacts } from '../session-live';
 import type { SessionScreens } from '../session-screens';
+import type { LimitResume } from '../limit-resume';
 import { openSession, openPtyOnly, type NativeLive } from '../session-open';
 import { isSendId, SEND_OUTCOMES_MAX_IDS } from '../../shared/send-outcome-types';
 import { autoCompactSizes } from '../claude-auto-compact';
 import { AUTO_COMPACT_BUSY, isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlResult } from '../../shared/claude-control-types';
 import type { SessionRecords } from '../session-record';
 import { menuAnswerLock } from '../menu-answer-lock';
+import { terminalInputHold } from '../terminal-input-hold';
 import { stopWorkflow } from '../../shared/workflow-stop-driver';
 import { shareInFlight } from '../share-in-flight';
 import { perfMark } from '../perf-marks';
+import { isAutomationSlug } from '../slug-encoding';
 import { getConversationStore, noteFlagChanged, noteSessionNote, emitConversationMetaChanged } from '../conversations/service';
 import type { SessionManager } from '../session-manager';
 import type { NativeSessionHost } from '../harness/native-session-host';
@@ -30,6 +33,7 @@ import type { WelcomeBackStore } from '../welcome-back-store';
 import { loadPeerTitles } from '../peer-sessions';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
+import { detectTerminalPrograms } from '../terminal-programs';
 
 /** What registerIpcHandlers hands over: the shared maps and objects, and the few bodies that lean on
  *  its private state. A phone and the computer's windows reach the same ones. */
@@ -57,12 +61,15 @@ export interface SessionOps {
   transcriptPage(req: TranscriptPageRequest): Promise<TranscriptPageResult>;
   /** The phantom-record gate: may a write reach the conversation store for this id? */
   canWriteStoreRecord(sessionId: string): boolean;
+  /** The id a chat's record is saved under; null when it ended before it had one (nothing may be written). */
+  storeIdOf(sessionId: string): string | null;
   /** The one way a session-scoped push leaves the core: the session's windows, every phone, and its record. */
   publish: Publish;
   /** The computer's reading of a Claude Code session's live facts. */
   liveFacts?: SessionLiveFacts;
   /** The computer's own copy of each Claude Code terminal: told what is typed and the terminal's size. */
   screens?: SessionScreens;
+  limitResume?: LimitResume;
   /** Give one window the last status payload (plan limits, updates, announcements): its page has just loaded. */
   handStatusTo?(windowId: number): void;
   naming: {
@@ -129,6 +136,8 @@ export async function sessionProviderFor(resolved: string): Promise<SessionProvi
 /** `<audience key>:<session id>` for each phone just sent a session's terminal alone, so its ordinary open leaves it out (session:open). */
 const ptyCutServed = new Set<string>();
 const SAVE_REFUSED = 'Could not save — conversation storage is not available on this device.';
+/** A failed write keeps its own reason; "not available" is only for no store at all. */
+const notSaved = (res: { error?: string }) => ({ ok: false as const, error: res.error ? `Could not save: ${res.error}` : SAVE_REFUSED });
 
 /** After a meta write: tell the owning window and every phone, and refresh the search index. */
 function announceMeta(resolved: string, change: Record<string, unknown>): void {
@@ -147,7 +156,8 @@ export async function findTranscriptSlug(sessionId: string, slugHint: unknown): 
   if (hint && await exists(hint)) return { slug: hint, projectsDir };
   const slugs = await fs.promises.readdir(projectsDir).catch(() => [] as string[]);
   for (const slug of slugs) {
-    if (slug !== hint && await exists(slug)) return { slug, projectsDir };
+    // WHY skipped: an automation run's saved session is never a chat transcript (isAutomationSlug).
+    if (slug !== hint && !isAutomationSlug(slug) && await exists(slug)) return { slug, projectsDir };
   }
   return { slug: '', projectsDir };
 }
@@ -185,7 +195,8 @@ const sessionEntries: MainChannelDef[] = [
       // The folder list orders by last use: only a new session the person starts counts (not a resume),
       // and only once it exists, so a failed start moves no folder.
       const started = boundOps.createSession(ctx.sender ?? null, opts);
-      void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteMilestone('setup_ready'); }, () => {});
+      // A plain terminal has no assistant, so it does not show setup worked.
+      void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id && info.provider !== 'shell') noteMilestone('setup_ready'); }, () => {});
       if (typeof opts?.cwd === 'string' && opts.cwd && !opts.resumeSessionId) {
         const cwd = opts.cwd;
         void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteFolderUsed(cwd); }, () => {});
@@ -246,6 +257,7 @@ const sessionEntries: MainChannelDef[] = [
       if (newSize !== null && (records?.facts(sessionId)?.working || o.liveFacts?.isCompacting(sessionId))) return { status: 'rejected', message: AUTO_COMPACT_BUSY };
       // WHY: rejecting a conflicting reuse of an ID must not erase the original operation's uncertainty.
       const newPending = request.kind === 'send-text' ? records?.noteSendPending(sessionId, request.sendId) : false;
+      if (request.kind === 'send-text') o.limitResume?.noteTyped(sessionId);
       if (request.kind === 'command' && o.sessionManager.isControlReady(sessionId)) o.liveFacts?.directCommandStarted(sessionId, request);
       let result: ClaudeControlResult;
       try { result = await o.sessionManager.control(sessionId, request); }
@@ -264,15 +276,19 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_INPUT, kind: 'on',
     handler: ({ sessionId, text, sendId }, ctx) => {
       const o = ops();
-      // Only a write that reached the terminal is a fact worth announcing (a refused one changed nothing).
-      if (o.sessionManager.sendInput(sessionId, text)) {
+      const deliver = () => {
+        // Only a write that reached the terminal is a fact worth announcing (a refused one changed nothing).
+        if (!o.sessionManager.sendInput(sessionId, text)) return;
         o.liveFacts?.noteInput(sessionId, text);
         // A submitted line counts as a message; a bare prompt answer (Enter, a number, y/n) does not.
         if (typeof text === 'string' && text.includes('\r') && !/^\s*(\d{1,2}|y|n|yes|no)?\s*$/i.test(text)) noteMilestone('first_message');
         o.screens?.noteInput(sessionId, text);
+        o.limitResume?.noteInput(sessionId, text);
         // Recorded so a phone that lost its connection can learn the send arrived.
         if (sendId !== undefined) ctx.runtime?.records.noteSend(sessionId, sendId);
-      }
+      };
+      // Held while a workflow is being stopped by keystrokes (terminal-input-hold.ts).
+      if (!terminalInputHold.offer(sessionId, deliver)) deliver();
     },
   }),
   defineChannel({ name: IPC.SESSION_RESIZE, kind: 'on', handler: ({ sessionId, cols, rows }) => { const o = ops(); o.sessionManager.resizeSession(sessionId, cols, rows); /* the computer's screen copy follows the PTY worker's size report (pty-size), not this request */ } }),
@@ -314,13 +330,16 @@ const sessionEntries: MainChannelDef[] = [
       for (const live of sessionManager.listSessions()) {
         if (live.provider === 'native') activeIds.add(live.id);
       }
-      // includeOpen (a page's chat list): everything, with open chats marked `open` here because only
+      // includeOpen (a page's chat list, a Resume search): everything, with open chats marked `open` here because only
       // the app maps transcripts to tabs. New row objects: the in-flight answer is shared.
       if (payload?.includeOpen === true) {
+        // Conversation id to the open chat showing it; native and Antigravity use one id for both.
+        const tabOf = new Map<string, string>();
+        for (const [desktopId, claudeId] of sessionIdMap.entries()) if (sessionManager.getSession(desktopId)) tabOf.set(claudeId, desktopId);
         return browseOnce(`all:${[...activeIds].sort().join(',')}`, async () => {
           const nativeEntries = await nativeHost.listAsync();
           const rows = await listPastSessions(undefined, nativeEntries, undefined, await ctx.runtime?.agy.listSaved());
-          return rows.map((r) => (activeIds.has(r.sessionId) ? { ...r, open: true } : r));
+          return rows.map((r) => (activeIds.has(r.sessionId) ? { ...r, open: true, openSessionId: tabOf.get(r.sessionId) ?? r.sessionId } : r));
         });
       }
       return browseOnce([...activeIds].sort().join(','), async () => {
@@ -426,8 +445,9 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_SET_FLAG, kind: 'handle',
     handler: async ({ sessionId, flag, value }) => {
       if (!SESSION_FLAG_NAMES.includes(flag as SessionFlagName)) return { ok: false as const, error: `unknown flag: ${flag}` };
-      const { sessionIdMap, nativeHost } = ops();
-      const resolved = sessionIdMap.get(sessionId) || sessionId;
+      const { nativeHost } = ops();
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { ok: false as const, error: SAVE_REFUSED };
       try {
         // Flags are STORE-ONLY. Phantom-record gate: only write when `resolved` is a CLAUDE id (the mapping
         // is known) or the id is not a live desktop session (Resume Browser rows pass claude ids for past
@@ -435,7 +455,7 @@ const sessionEntries: MainChannelDef[] = [
         // flag-only record keyed by the desktop UUID — synced to every device and never pruned.
         if (ops().canWriteStoreRecord(sessionId)) {
           const res = await noteFlagChanged(resolved, flag, !!value, nativeHost.isNativeSessionId(resolved));
-          if (!res.ok) return { ok: false as const, error: SAVE_REFUSED };
+          if (!res.ok) return notSaved(res);
         }
         announceMeta(resolved, { flag, value: !!value });
         return { ok: true as const };
@@ -446,15 +466,16 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_SET_TAG, kind: 'handle',
     handler: async ({ sessionId, tagId, value }) => {
       if (typeof tagId !== 'string' || !tagId.startsWith('tag_')) return { ok: false as const, error: `invalid tag id: ${tagId}` };
-      const { sessionIdMap, nativeHost } = ops();
-      const resolved = sessionIdMap.get(sessionId) || sessionId;
+      const { nativeHost } = ops();
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { ok: false as const, error: SAVE_REFUSED };
       const key = tagFlagKey(tagId);
       try {
         // Same phantom-record gate as set-flag. Tags are stored as `tag:<id>` flags; the provider is derived,
         // not hardcoded, so the write lands in the bucket get-meta / browse read it back from.
         if (ops().canWriteStoreRecord(sessionId)) {
           const res = await noteFlagChanged(resolved, key, !!value, nativeHost.isNativeSessionId(resolved));
-          if (!res.ok) return { ok: false as const, error: SAVE_REFUSED };
+          if (!res.ok) return notSaved(res);
         }
         announceMeta(resolved, { flag: key, value: !!value });
         return { ok: true as const };
@@ -464,14 +485,15 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({
     name: IPC.SESSION_SET_NOTE, kind: 'handle',
     handler: async ({ sessionId, note }) => {
-      const { sessionIdMap, nativeHost } = ops();
-      const resolved = sessionIdMap.get(sessionId) || sessionId;
+      const { nativeHost } = ops();
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { ok: false as const, error: SAVE_REFUSED };
       const text = String(note ?? '');
       if (text.length > 8000) return { ok: false as const, error: 'note exceeds 8000 characters' };
       try {
         if (ops().canWriteStoreRecord(sessionId)) {
           const res = await noteSessionNote(resolved, text, nativeHost.isNativeSessionId(resolved));
-          if (!res.ok) return { ok: false as const, error: SAVE_REFUSED };
+          if (!res.ok) return notSaved(res);
         }
         announceMeta(resolved, { note: text });
         return { ok: true as const };
@@ -484,7 +506,10 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_GET_META, kind: 'handle',
     handler: async ({ sessionId }) => {
       const store = getConversationStore();
-      const resolved = ops().sessionIdMap.get(sessionId) || sessionId;
+      const resolved = ops().storeIdOf(sessionId);
+      if (resolved === null) return { tags: [], note: '', supported: false, unsupportedReason: "This session ended before anything was saved, so it can't be tagged." };
+      // The writes above skip a terminal and still answer ok, so what was typed would be dropped without a word.
+      if (ops().sessionManager.getSession(sessionId)?.provider === 'shell') return { tags: [], note: '', supported: false, unsupportedReason: "Terminals aren't saved, so they can't have notes or tags.", renamable: true };
       // `unreadable` is not "none": a blank would become the baseline for a note write and lose the
       // real note. An absent record is a real "none".
       if (!store) return { tags: [], note: '', supported: true, unreadable: "conversation storage isn't available" };
@@ -524,6 +549,8 @@ const sessionEntries: MainChannelDef[] = [
       if (!o.screens?.hasTerminal(id) || o.screens.queueInputBlock(id) !== null) return { ok: false as const, reason: 'busy' as const };
       const holder = 'workflow-stop';
       if (!menuAnswerLock.acquire(id, holder)) return { ok: false as const, reason: 'busy' as const };
+      const release = terminalInputHold.begin(id);
+      if (!release) { menuAnswerLock.release(id, holder); return { ok: false as const, reason: 'busy' as const }; }
       try {
         return await stopWorkflow(typeof name === 'string' && name ? name : undefined, {
           read: () => o.screens?.screenText(id) ?? null,
@@ -534,14 +561,26 @@ const sessionEntries: MainChannelDef[] = [
         });
       } finally {
         menuAnswerLock.release(id, holder);
+        release();
       }
     },
   }),
+  // "Continue when my limit resets". The computer holds the timer, so a phone presses and cancels the same one.
+  defineChannel({
+    name: IPC.SESSION_LIMIT_RESUME, kind: 'handle',
+    handler: async ({ sessionId, action }) => (await ops().limitResume?.action(String(sessionId ?? ''), action)) ?? { ok: false },
+  }),
   defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', handler: ({ sessionId, title }) => ops().naming.rename(String(sessionId ?? ''), String(title ?? '')) as any }),
 
-  // ── Welcome back (the computer's own screen) ─────────────────────────────────
+  // Which assistant programs the new-chat form's Terminal can offer. Only this computer's windows offer a terminal.
   defineChannel({
-    name: IPC.SESSION_REOPEN_LIST, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: [] },
+    name: IPC.SESSION_TERMINAL_PROGRAMS, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: [] },
+    handler: () => detectTerminalPrograms(),
+  }),
+
+  // ── Welcome back ─────────────────────────────────
+  defineChannel({
+    name: IPC.SESSION_REOPEN_LIST, kind: 'handle',
     handler: async () => {
       const store = ops().welcomeBackStore;
       if (!store) return [];
@@ -550,7 +589,7 @@ const sessionEntries: MainChannelDef[] = [
     },
   }),
   defineChannel({
-    name: IPC.SESSION_FORGET_REOPEN, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: { ok: true } },
+    name: IPC.SESSION_FORGET_REOPEN, kind: 'handle',
     handler: async ({ ids }) => {
       const store = ops().welcomeBackStore;
       if (!store) return { ok: true };

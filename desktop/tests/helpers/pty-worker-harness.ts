@@ -46,8 +46,10 @@ export function loadWorker(subagentModel?: string, extraEnv: Record<string, stri
     exit: vi.fn(),
     stderr: { write: vi.fn() },
   });
+  let spawnError: Error | null = null;
   const fakeRequire = (id: string) => {
     if (id === 'node-pty') return { spawn: (shell: string, _args: string[], opts: { env: Record<string, string | undefined> }) => {
+      if (spawnError) { const e = spawnError; spawnError = null; throw e; }
       spawnedPrograms.push(shell);
       spawnedEnv = opts.env;
       return fakePty;
@@ -69,7 +71,9 @@ export function loadWorker(subagentModel?: string, extraEnv: Record<string, stri
   deliver({ type: 'spawn', command: '/bin/sh', args: [], cwd: '/tmp', cols: 120, rows: 30, sessionId: 'test-claude-session', ...spawnFields });
   writes.length = 0;   // drop anything the spawn itself wrote
   const emitData = (d: string) => { for (const cb of [...dataListeners]) cb(d); };
-  return { deliver, writes, spawnedEnv, spawnedPrograms, fakePty, fakeProcess, emitData, exitPty: (result: { exitCode: number; signal?: number } = { exitCode: 0 }) => onExit?.(result) };
+  /** The next launch throws, as node-pty does when the program cannot be started. */
+  const failNextSpawn = (e: Error) => { spawnError = e; };
+  return { failNextSpawn, deliver, writes, spawnedEnv, spawnedPrograms, fakePty, fakeProcess, emitData, exitPty: (result: { exitCode: number; signal?: number } = { exitCode: 0 }) => onExit?.(result) };
 }
 
 /** Let the worker's promise-based input queue, and its inter-chunk timers, run

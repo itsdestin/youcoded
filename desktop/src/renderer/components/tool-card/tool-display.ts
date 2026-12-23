@@ -7,8 +7,11 @@ import { managementDisplay } from '../management-labels';
 // Same parser ToolBody uses to pick the card body, so header and body agree.
 import { describeChatsearchCall, COPY } from '../../../shared/chatsearch-refs';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
+import { linkedAgentName } from '../../../shared/linked-agents';
 import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_USER_TOOL, notifyFieldsOf } from '../../../shared/notify-user';
-import { mayReplaceFile, toolActionLabel } from '../../utils/tool-group-summary';
+import { isPartialRead, writeKindKey, toolActionLabel, toolRefusedLabel } from '../../utils/tool-group-summary';
+import { didNotRun } from '../../utils/tool-outcome';
+import { notRunKind } from '../../../shared/tool-result-words';
 import { appToolDisplay } from '../../utils/app-tool-words';
 
 export function basename(filepath: string): string {
@@ -99,6 +102,15 @@ export function friendlyToolDisplay(
   tool: ToolCallState,
   ctx?: { taskTargetTitle?: string; taskTargetRunning?: boolean; targetLabel?: string; peer?: { title?: string; delivery?: import('../../../shared/peer-delivery').PeerDeliveryState } },
 ): { label: string; detail: string } {
+  const shown = describeCall(tool, ctx);
+  // WHY: "Ran a command" over a command that was refused reads as if it ran.
+  return didNotRun(tool) && !shown.label.startsWith("Didn't") ? { ...shown, label: toolRefusedLabel(tool.toolName) } : shown;
+}
+
+function describeCall(
+  tool: ToolCallState,
+  ctx?: Parameters<typeof friendlyToolDisplay>[1],
+): { label: string; detail: string } {
   // The model is still GENERATING this call's arguments, so `input` is empty and
   // every per-tool detail line below would render blank. Show the argument
   // character count instead: it is the only thing on a preparing card that
@@ -108,7 +120,7 @@ export function friendlyToolDisplay(
   if (tool.preparing) {
     return {
       label: tool.toolName,
-      detail: `preparing… ${(tool.preparingChars ?? 0).toLocaleString()} chars`,
+      detail: `preparing… ${(tool.preparingChars ?? 0).toLocaleString()} characters`,
     };
   }
   const { toolName, input } = tool;
@@ -123,6 +135,7 @@ export function friendlyToolDisplay(
   if (browserTool) return browserToolDisplay(browserTool, input, active);
   // Failed is its own state: the card says what did NOT happen.
   const failed = tool.status === 'failed';
+  const notRun = failed ? notRunKind(tool.error) : null;
   // YouCoded's own comment and Pages tools, in every chat type's spelling (utils/app-tool-words.ts), before the generic MCP fallback.
   const own = appToolDisplay(toolName, input, active ? 'active' : failed ? 'failed' : 'done');
   if (own) return own;
@@ -154,7 +167,7 @@ export function friendlyToolDisplay(
     // File names only: raw device paths are long; the expanded card has the full path.
     case 'Read': {
       const fp = asString(input.file_path);
-      const label = toolActionLabel('Read', active);
+      const label = isPartialRead(tool) ? 'Read part of a file' : toolActionLabel('Read', active);
       let detail = fp ? `· ${basename(fp)}` : '';
       const offset = typeof input.offset === 'number' ? input.offset : undefined;
       const limit = typeof input.limit === 'number' ? input.limit : undefined;
@@ -210,7 +223,15 @@ export function friendlyToolDisplay(
     case 'Write': {
       const fp = asString(input.file_path);
       return {
-        label: toolActionLabel(mayReplaceFile(input) ? 'write-over' : 'Write', active, failed),
+        label: toolActionLabel(writeKindKey(tool), active, failed),
+        detail: fp ? `· ${basename(fp)}` : '',
+      };
+    }
+
+    case 'MakeDocument': {
+      const fp = asString(input.file_path);
+      return {
+        label: toolActionLabel('Write', active, failed),
         detail: fp ? `· ${basename(fp)}` : '',
       };
     }
@@ -270,6 +291,12 @@ export function friendlyToolDisplay(
       // relabel an old note "Resumed" the moment the specialist later finished.
       const resp = tool.status === 'complete' ? (tool.response ?? '') : '';
       const targetRunning = resp ? resp.startsWith('Steer delivered') : ctx?.taskTargetRunning;
+      // A hire stopped or refused before any helper existed must not read "Hiring".
+      if (notRun && !tool.specialistRun && !input.task_id && input.list !== true) {
+        const agent = asString(input.agent) || 'specialist';
+        const desc = asString(input.description);
+        return { label: `Didn't hire ${/^[aeiou]/i.test(agent) ? 'an' : 'a'} ${agent}`, detail: desc ? `· ${desc}` : '' };
+      }
       return taskDisplay(input, {
         title: tool.specialistRun?.title,
         runStatus: tool.specialistRun?.status,
@@ -291,13 +318,26 @@ export function friendlyToolDisplay(
     case 'Workflow':
       return managementDisplay(tool, active, ctx?.targetLabel, ctx?.peer);
 
+    case 'AskAgent': {
+      const name = linkedAgentName(asString(input.agent));
+      const desc = asString(input.description);
+      return { label: active ? `Asking ${name}` : tool.status === 'failed' ? `Asked ${name}, which did not finish` : `Asked ${name}`, detail: desc ? `· ${desc}` : '' };
+    }
+
+    // One step of an outside agent, in its own words.
+    case 'AgentStep': {
+      const title = asString(input.title) || 'A step';
+      const what = asString(input.command) || asString(input.path);
+      return { label: truncate(title, 80), detail: what && !title.includes(what) ? `· ${truncate(what, 100)}` : '' };
+    }
+
     case 'Agent': {
       const desc = asString(input.description);
       // ⟳ only while the helper is still out there — same rule as Bash above.
       const bg = tool.ccBackground
         ? (tool.ccBackground.status === 'running' && input.run_in_background ? ' ⟳' : '')
         : (input.run_in_background ? ' ⟳' : '');
-      const label = desc ? `Agent: ${desc}` : 'Running Sub-Agent';
+      const label = desc ? `Agent: ${desc}` : 'Running a specialist';
       const subagentType = asString(input.subagent_type);
       const detail = subagentType ? `· ${subagentType}` : '';
       return { label: label + bg, detail };
@@ -306,7 +346,7 @@ export function friendlyToolDisplay(
     case 'WebSearch': {
       const query = asString(input.query);
       return {
-        label: toolActionLabel('WebSearch', active),
+        label: toolActionLabel('WebSearch', active, failed),
         detail: query ? `· ${query}` : '',
       };
     }

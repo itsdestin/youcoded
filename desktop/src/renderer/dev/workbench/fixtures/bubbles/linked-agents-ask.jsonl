@@ -1,0 +1,3 @@
+{"type": "user_message", "text": "ask OpenCode to fix the failing date test"}
+{"type": "tool_use", "id": "la-new", "name": "AskAgent", "input": {"agent": "opencode", "description": "Fix the date test", "prompt": "In /home/destin/garden-planner, find why tests/dates.test.ts fails on the last day of a month and fix it. Done means the test passes."}}
+{"type": "permission_request", "tool_use_id": "la-new", "requestId": "native-fixture-la1", "permissionMode": "full-auto"}

@@ -52,6 +52,7 @@ export async function refreshChatsearchIndex(input: RefreshInput): Promise<boole
         .filter((r) => !!r.transcriptRef && laneMatches(lane.provider, r.transcriptRef))
         .map((r) => ({ id: r.id, transcriptPath: lane.resolveTranscriptPath(r) }));
       const stats = await refreshTurns({ dir, provider: lane.provider, lane: lane.lane, conversations });
+      await refreshTurns({ dir, provider: lane.provider, lane: lane.lane, conversations, replies: true });
       const meta = buildMetaFile({
         provider: lane.provider, records: lane.records, refreshedAt: new Date().toISOString(),
         tagLabels: input.tagLabels, stats, resolveTranscriptPath: lane.resolveTranscriptPath,

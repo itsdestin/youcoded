@@ -1,9 +1,12 @@
 import { APP_VERSION } from '../../../app-version';
+import { createContentMatcher } from '../../../../main/chatsearch-index/search-core';
+import { rankFiles } from '../../../../shared/file-mention';
 import { FULL_READ_MAX_BYTES } from '../../../../shared/artifacts/editable-path-policy';
 import { REMOTE_TEXT_PREVIEW_MAX_BYTES, REMOTE_BINARY_PREVIEW_MAX_BYTES } from '../../../../shared/remote-file-limits';
 import { isRemoteMode } from '../../../platform';
 import { REMOTE_UNSUPPORTED_EVENT, remoteFeatureName, remoteUnsupportedMessage } from '../../../remote-unsupported';
 import { previewKind } from '../../../../shared/artifacts/categorization';
+import type { ComputerFile } from '../../../../shared/computer-files';
 import { READ_HEAD_DEFAULT_BYTES, READ_HEAD_MAX_BYTES } from '../../../../shared/read-head';
 import {
   projects as artifactProjects,
@@ -52,6 +55,25 @@ const OVERSIZE_FIXTURES: Record<string, number> = {
   'a-big-log': 8.4 * 1024 * 1024,     // under FULL_READ_MAX_BYTES: offers "Load the whole file"
   'a-huge-dump': 500 * 1024 * 1024,   // above it: no load action
 };
+
+// The computer's folders for the remote file picker (HostFilePicker).
+const pickerFolder = (path: string, itemCount?: number): ComputerFile => ({ name: path.split('/').pop()!, path, isFolder: true, itemCount });
+const pickerFile = (path: string, sizeBytes: number, minutesAgo: number, folder?: string): ComputerFile =>
+  ({ name: path.split('/').pop()!, path, isFolder: false, sizeBytes, mtimeMs: Date.now() - minutesAgo * 60_000, folder });
+const PICKER_PLACES: ComputerFile[] = [
+  { name: 'Home', path: '/home/sam', isFolder: true, folder: '/home/sam' },
+  pickerFolder('/home/sam/Desktop', 6), pickerFolder('/home/sam/Documents', 48), pickerFolder('/home/sam/Downloads', 112), pickerFolder('/home/sam/Pictures', 86),
+  { name: 'Whole computer', path: '/', isFolder: true, folder: '/' },
+];
+const PICKER_RECENT: ComputerFile[] = [
+  pickerFile('/home/sam/Pictures/works_town_mid.png', 1_800_000, 4, 'Pictures'), pickerFile('/home/sam/Downloads/Lease renewal.pdf', 240_000, 60, 'Downloads'),
+  pickerFile('/home/sam/Documents/budget-2027.xlsx', 88_000, 1500, 'Documents'), pickerFile('/home/sam/Documents/trip notes.md', 4_100, 1600, 'Documents'),
+];
+const PICKER_PICTURES: ComputerFile[] = [
+  pickerFolder('/home/sam/Pictures/Screenshots', 41), pickerFolder('/home/sam/Pictures/Town maps', 12),
+  pickerFile('/home/sam/Pictures/works_town_mid.png', 1_800_000, 4), pickerFile('/home/sam/Pictures/works_town_small.png', 420_000, 6),
+  pickerFile('/home/sam/Pictures/garden plan.jpg', 2_100_000, 27_000), pickerFile('/home/sam/Pictures/receipt-oct.pdf', 96_000, 79_000),
+];
 
 // Canned fs.readHead heads for attachment cards; the markdown one must render as markup.
 const WORKBENCH_MARKDOWN_HEAD = [
@@ -135,10 +157,12 @@ export function createFileMocks(ctx: MockContext) {
       ok: true,
       groups: studentSwitch ? studentContextGroups(projectPath) : contextGroups(projectPath),
     }),
-    readContextFile: async (_root: string, absolutePath: string) => ({
-      ok: true,
-      content: ARTIFACT_CONTENT[absolutePath.split('/').pop() ?? ''] ?? `# ${absolutePath}\n`,
-    }),
+    readContextFile: async (_root: string, absolutePath: string) => {
+      // `?yours=`: the every-project file that is not there yet, or cannot be read.
+      const yours = absolutePath.endsWith('/.claude/CLAUDE.md') && typeof location !== 'undefined' ? new URLSearchParams(location.search).get('yours') : null;
+      if (yours === 'unreadable') return { ok: false, error: `EACCES: permission denied, open '${absolutePath}'` };
+      return { ok: true, content: yours === 'none' ? '' : ARTIFACT_CONTENT[absolutePath.split('/').pop() ?? ''] ?? `# ${absolutePath}\n` };
+    },
     writeContextFile: async () => ({ ok: true }),
     repoInfo: async () => ({ ok: true, branch: 'master', dirty: false }),
   };
@@ -177,7 +201,23 @@ export function createFileMocks(ctx: MockContext) {
     ['ask about the demand curve on Thursday',
      'Added to your note for this conversation, so it shows under All Sessions.'],
   ];
+  // `?contentSearch=building` keeps saying older chats are still being read. Matches come from the same lines the
+  // fake previews show, so opening a result lands on them.
   const chatsearch = {
+    search: async (query: string) => {
+      const building = new URLSearchParams(window.location.search).get('contentSearch') === 'building';
+      const matcher = createContentMatcher(query);
+      const turns = studentSwitch ? STUDENT_TURNS : CHAT_TURNS;
+      const past = store.getState().past;
+      if (matcher) {
+        turns.forEach(([ask], i) => {
+          // A spread of rows, not the first ones, so results from inside chats visibly sit below name matches.
+          const row = past[(i * 2 + 1) % past.length];
+          if (row) matcher.add('claude', { conversationId: row.sessionId, turn: i + 1, ts: new Date(row.lastModified).toISOString(), text: ask });
+        });
+      }
+      return { ok: true as const, hits: matcher?.results() ?? [], building };
+    },
     resolve: async (shortIds: string[]) => ({ ok: true as const, results: shortIds.map(resolveFixture) }),
     read: async (req: { provider: string; id: string; before?: number }) => {
       if (req.id === CS_ERR_READ) return { ok: false as const, error: "EACCES: permission denied, open '/home/destin/YouCoded/Personal/Conversations/claude/transcripts/youcoded/ee0011aa.jsonl'" };
@@ -367,6 +407,10 @@ export function createFileMocks(ctx: MockContext) {
     },
     get: async (_projectRoot: string, artifactId: string, opts?: { full?: boolean }) => {
       if (filesRefused()) return refuseAsToday('artifacts:get');
+      // `?versions=missing`: the file is gone from disk, and its earlier versions are still kept.
+      if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('versions') === 'missing') {
+        return { ok: true, content: null, orphan: true, binary: false, sizeBytes: 0 };
+      }
       // An in-session edit wins over the seeded body, or Save would appear to do nothing.
       const edited = EDITED_ARTIFACTS.get(artifactId);
       if (edited !== undefined) {
@@ -414,6 +458,21 @@ export function createFileMocks(ctx: MockContext) {
       return { ok: true, mtimeMs };
     },
     checkExistence: async () => ({ ok: true, missingIds: [] as string[] }),
+    // `?versions=none|missing` for the other two states; a restore only answers.
+    versions: async () => {
+      const mode = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('versions');
+      const ago = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString();
+      return {
+        ok: true as const, missing: mode === 'missing', excluded: false,
+        versions: mode === 'none' ? [] : [
+          { id: 'v3', at: ago(0.5), reason: 'assistant' as const, bytes: 4_200, chatName: 'Tighten the launch brief' },
+          { id: 'v2', at: ago(26), reason: 'before-restore' as const, bytes: 4_050 },
+          { id: 'v1', at: ago(75), reason: 'assistant' as const, bytes: 24 * 1024 * 1024, tooLarge: true, chatName: 'Draft the launch plan for the spring community garden open day' },
+          { id: 'v0', at: ago(200), reason: 'assistant' as const, bytes: 3_900 },
+        ],
+      };
+    },
+    restoreVersion: async () => ({ ok: true as const }),
     // Real shape: { ok, base64, mime } or { ok:false, reason }. Every image gets the sample PNG; non-images
     // are refused so the glyph fallback shows.
     readBinary: async (absolutePath: string) => {
@@ -515,7 +574,7 @@ export function createFileMocks(ctx: MockContext) {
         hunks: [GIT_HUNK], counts: { added: 4, removed: 1 }, staged: gitStagedCount > 0,
         untracked: false, inHead: true, binary: false, conflicted: false,
       },
-      log: GIT_LOG, hasMore: false, stagedCount: gitStagedCount,
+      log: GIT_LOG, hasMore: false, stagedCount: gitStagedCount, unmerged: [], mergeReady: false,
     }),
     commitFileDiff: async (): Promise<GitCommitFileDiffResult> => ({ ok: true, hunks: [GIT_HUNK], binary: false }),
     stage: async (): Promise<GitOpResult> => { gitStagedCount = 1; gitFireChanged(); return { ok: true }; },
@@ -527,6 +586,23 @@ export function createFileMocks(ctx: MockContext) {
   };
   // fs:read-head for the attachment cards, canned per file kind; non-text is refused like the real one.
   const fs: Ns<'fs'> = {
+    // The message box's "@" list and long-paste card.
+    findFiles: async (_folder: string, query: string) => ({
+      ok: true,
+      files: rankFiles(['README.md', 'plan.md', 'budget.xlsx', 'venue-photos/front.jpg', 'notes/plan-meeting.md', 'notes/2026/plan-archive.txt', 'invoices/march.pdf'], query),
+      truncated: false,
+    }),
+    savePastedText: async (text: string) => `/home/me/.cache/youcoded/pastes/youcoded-paste-${text.length}-abc123.txt`,
+    places: async (foldersOnly?: boolean) => ({ places: PICKER_PLACES, recent: foldersOnly ? [] : PICKER_RECENT }),
+    list: async (dir: string, foldersOnly?: boolean) => {
+      const name = dir.split('/').pop() || dir;
+      const entries = name === 'Pictures' ? PICKER_PICTURES : ['Recipes', 'School', 'Taxes', 'Travel', 'Website'].map((n, i) => pickerFolder(`${dir}/${n}`, 9 + i * 7));
+      return { ok: true as const, path: dir, name, trail: `Home › ${name}`, entries: entries.filter((e) => e.isFolder || !foldersOnly), truncated: false };
+    },
+    search: async (query: string, dir?: string) => ({
+      ok: true as const, path: dir ?? '/home/sam', name: 'Home', trail: 'Home', truncated: false,
+      entries: PICKER_PICTURES.filter((e) => e.name.toLowerCase().includes(query.toLowerCase())).map((e) => ({ ...e, folder: 'Home › Pictures' })),
+    }),
     readHead: async (filePath: string, maxBytes?: number) => {
       const cap = Math.min(READ_HEAD_MAX_BYTES, Math.max(1, maxBytes ?? READ_HEAD_DEFAULT_BYTES));
       const kind = previewKind(filePath);
@@ -538,5 +614,18 @@ export function createFileMocks(ctx: MockContext) {
       return { ok: true as const, text: text.slice(0, cap), truncated: text.length > cap };
     },
   };
-  return { chatsearch, artifacts, project, folders, fs, git };
+  // `?chatImport=wrong|found|importing`: the states of "Import chats from ChatGPT or Claude".
+  const importSwitch = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('chatImport') : null;
+  const importCounts = { source: 'chatgpt' as const, found: 420, already: 8, unreadable: 3, empty: 0 };
+  const chatImport = {
+    pick: async () => '/home/you/Downloads/chatgpt-export.zip',
+    run: (_path: string, dryRun: boolean) => {
+      if (importSwitch === 'wrong') return Promise.resolve({ ok: false as const, error: 'not-export' as const });
+      if (!dryRun && importSwitch === 'importing') return new Promise<never>(() => {});
+      return Promise.resolve({ ok: true as const, cancelled: false as const, counts: importCounts, imported: dryRun ? 0 : 412, folder: '/home/you/YouCoded/Imported chats' });
+    },
+    progress: async () => ({ percent: 41, chats: 170 }),
+    cancel: async () => {},
+  };
+  return { chatsearch, artifacts, project, folders, fs, git, chatImport };
 }

@@ -42,7 +42,7 @@ export default function ReportItemButton({ kind, itemId, name, author, onHidden 
 }
 
 function ReportItemDialog({ kind, itemId, name, author, onHidden, onClose }: ReportItemButtonProps & { onClose(): void }) {
-  const { signedIn, startSignIn, signInPending, signInError } = useAccount();
+  const { signedIn, startSignIn, cancelSignIn, signInPending, signInError } = useAccount();
   const [reason, setReason] = useState('');
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const gone = useRef(false);
@@ -111,10 +111,11 @@ function ReportItemDialog({ kind, itemId, name, author, onHidden, onClose }: Rep
         </div>
       ) : !signedIn ? (
         <div className="flex flex-col gap-3">
-          <p className="text-xs text-fg-dim">Reports go to the YouCoded team, who review every one. Sign in so they can follow up.</p>
+          <p className="text-xs text-fg-dim">Reports go to the YouCoded team, who review every one. Sign in so they can follow up — it needs a free GitHub account.</p>
           <Button variant="primary" size="lg" className="w-full" onClick={() => void startSignIn()} disabled={signInPending}>
             {signInPending ? 'Waiting for browser…' : 'Sign in to report'}
           </Button>
+          {signInPending && <Button variant="secondary" className="w-full" onClick={cancelSignIn}>Cancel</Button>}
           {signInError && <FieldError as="p" size="2xs">{signInError}</FieldError>}
         </div>
       ) : (

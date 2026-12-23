@@ -28,6 +28,9 @@ export interface TranscriptUsage {
   /** Native only: USD for THIS turn at the model that ran it. `null` = no published price; absent = no pricing information
    *  (a Claude Code turn). The renderer sums, never multiplies. */
   costUsd?: number | null;
+  /** Native only, on a turn that stopped at the spending pause: the estimated USD that reply had spent, helpers
+   *  included. */
+  spendPausedUsd?: number;
   /** Native only: a model that costs nothing (local, or a zero rate). NOT `costUsd: null` ("metered, no published rate"):
    *  the status bar words them differently and only main knows the provider type. */
   free?: boolean;
@@ -173,11 +176,13 @@ interface ToolResultData extends SubagentStamp {
 
 /**
  * Deliberately ONE variant with optional fields (the native emit surface is frozen on it). Each payload sets only:
- *   reasoning {text, partId} · heartbeat {} · {stallWarning} · {stalled} ·
+ *   reasoning {text, partId} · heartbeat {} · {turnStarted} · {stallWarning} · {stalled} ·
  *   {promptProcessing} · {toolPreparing} · {dropPart} · {usageProgress}
  */
 interface AssistantThinkingData extends SubagentStamp, StreamPart {
   text?: string;
+  /** Native only: a turn began with no new message (Try again / Keep going), so screens have nothing else to start it from. */
+  turnStarted?: true;
   /** Native only: a heartbeat saying no chunk arrived for STALL_WARNING_MS, shown as a countdown. `willRetry` = the step
    *  auto-retries when it ends. A heartbeat WITHOUT this clears the warning. */
   stallWarning?: StallWarning;
@@ -256,6 +261,9 @@ interface SessionErrorData {
    *  temporary | account | too-long | blocked | unknown), so the card offers the
    *  right way forward. Native only, optional: an older host sends none. */
   errorKind?: string;
+  /** The model and provider type that failed. Native only, absent on older saves. */
+  model?: string;
+  providerType?: string;
   /** The abandoned turn's usage, when any tokens were measured. */
   usage?: TranscriptUsage;
 }

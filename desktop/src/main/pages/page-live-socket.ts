@@ -5,8 +5,8 @@
 import { randomBytes } from 'node:crypto';
 import WebSocket from 'ws';
 import { redact, type PageRateGate } from './page-fetch';
-import { checkOutgoingSocketMessage, socketTarget, MAX_SOCKET_MESSAGE_BYTES, type DeviceSocketAccess } from './page-socket';
-import type { PageSocketCall, PageSocketCallResult, PageSocketEvent, PageSocketOpenResult, PageSocketState } from '../../shared/pages-types';
+import { checkOutgoingSocketMessage, socketTarget, KEY_REFUSED, MAX_SOCKET_MESSAGE_BYTES, type DeviceSocketAccess } from './page-socket';
+import type { PageConnection, PageSocketCall, PageSocketCallResult, PageSocketEvent, PageSocketOpenResult, PageSocketState } from '../../shared/pages-types';
 
 /** Every limit in one place (the spec's Guardrails table). */
 export const LIVE_LIMITS = {
@@ -55,6 +55,8 @@ export interface LiveSocketDeps {
    *  fingerprint, saved key, home-address check). Called on every connect. */
   access: (pageId: string, url: string, signal: AbortSignal) => Promise<DeviceSocketAccess>;
   gate: Pick<PageRateGate, 'acquire' | 'release'>;
+  /** The device turned the saved key away. */
+  keyRefused?: (connection: PageConnection) => void;
   /** Test injection: open the socket. Default: the `ws` client. */
   connect?: (url: string, headers: Record<string, string>) => LiveWsLike;
 }
@@ -85,8 +87,12 @@ interface Live {
   ws: LiveWsLike | null;
   connectionId: string | null;
   deny: readonly string[];
+  /** How this device's messages are shaped (step 1b): Home Assistant's `{ type }` JSON unless the manifest says. */
+  shape: { format?: 'json' | 'text'; typeField?: string };
   secrets: string[];
   authFailedType?: string;
+  /** What this attempt connected on, to say whose key was refused. */
+  connection?: PageConnection;
   readyType?: string;
   attempt: number;
   downSince: number | null;
@@ -128,7 +134,7 @@ export class PageLiveSockets {
       // Unguessable, and chosen here: a frame can never name an id of its own.
       id: `ls_${randomBytes(16).toString('hex')}`,
       owner, page: req.page, frame: req.frame, url: req.url,
-      state: 'connecting', gen: 0, tries: 0, ws: null, connectionId: null, deny: [], secrets: [],
+      state: 'connecting', gen: 0, tries: 0, ws: null, connectionId: null, deny: [], shape: {}, secrets: [],
       attempt: 0, downSince: null, lastPing: Date.now(), abort: new AbortController(),
       sentAt: [], flow: new Array(LIVE_LIMITS.floodBuckets).fill(0), flowSlot: 0, flowTotal: 0, watching: false, binary: 0, sawReady: false, batch: [], closed: false, timers: {},
     };
@@ -154,7 +160,7 @@ export class PageLiveSockets {
     // Counted before the check, so bad messages cannot be spammed past the rate.
     s.sentAt.push(now);
     // The checked, re-serialised text is what is sent (see checkOutgoingSocketMessage).
-    const vetted = checkOutgoingSocketMessage(req.text, s.deny);
+    const vetted = checkOutgoingSocketMessage(req.text, s.deny, s.shape);
     if (!vetted.ok) return refusal(vetted.reason);
     try { s.ws.send(vetted.text); } catch { return refusal('The live connection could not send that.'); }
     return { ok: true };
@@ -220,16 +226,18 @@ export class PageLiveSockets {
     }
     s.connectionId = access.connection.id;
     s.deny = access.connection.socketDeny ?? [];
+    s.shape = { format: access.connection.socketFormat, typeField: access.connection.socketTypeField };
     s.secrets = access.secrets;
     s.readyType = access.connection.socketReady;
     s.authFailedType = access.connection.socketAuthFailed;
+    s.connection = access.connection;
     s.sawReady = false; s.watching = !!(s.readyType || s.authFailedType); s.binary = 0; s.flow.fill(0); s.flowTotal = 0; s.batch = [];
     const { wsUrl, headers, helloText } = socketTarget(access);
     const host = access.httpUrl.hostname;
 
     let ws: LiveWsLike;
     try { ws = (this.deps.connect ?? defaultConnect)(wsUrl.toString(), headers); }
-    catch (error) { return { kind: 'refused', message: `The app could not reach ${host}. ${redact(error instanceof Error ? error.message : String(error), s.secrets)}`.trim(), transient: true }; }
+    catch { return { kind: 'refused', message: `The app could not reach ${host}. Try again.`, transient: true }; }
     s.ws = ws;
     // The 10-second limit to reach 'open'. The first attempt that never opens
     // is closed with a plain reason; a reconnect attempt counts as a failed try.
@@ -259,7 +267,7 @@ export class PageLiveSockets {
       if (s.closed || gen !== s.gen) return;
       // ws emits this AND closes with 1009; treated as a drop it would reconnect and refetch for ten minutes.
       if ((e as { code?: string })?.code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH') { this.finish(s, tooBig, true); return; }
-      const why = `Lost the connection to ${host}. ${redact(e?.message ?? '', s.secrets)}`.trim();
+      const why = `Lost the connection to ${host}.`;
       // Only a socket that has worked is retried; a first failure to open ends with a reason.
       if (!opened && s.tries <= 1) this.finish(s, why, true); else this.dropped(s, why);
     });
@@ -330,7 +338,9 @@ export class PageLiveSockets {
     let authFailed = false;
     if (s.watching && raw.length <= 4096) {
       let type: unknown;
-      try { type = (JSON.parse(raw) as { type?: unknown } | null)?.type; } catch { /* not JSON: not a login reply */ }
+      // A plain-text device's login reply is the text itself (step 1b).
+      if (s.shape.format === 'text') type = raw.trim();
+      else try { type = (JSON.parse(raw) as Record<string, unknown> | null)?.[s.shape.typeField ?? 'type']; } catch { /* not JSON: not a login reply */ }
       if (typeof type === 'string') {
         if (s.authFailedType && type === s.authFailedType) authFailed = true;
         else if (s.readyType && type === s.readyType && !s.sawReady) {
@@ -345,7 +355,8 @@ export class PageLiveSockets {
     s.batch.push(redact(raw, s.secrets));
     if (authFailed) {
       // Never retried: repeated failed logins can get the computer banned.
-      this.finish(s, 'The device refused the saved key. Remove this connection on the page and add the key again.', true);
+      if (s.connection) this.deps.keyRefused?.(s.connection);
+      this.finish(s, KEY_REFUSED, true);
       return;
     }
     s.timers.batch ??= setTimeout(() => { s.timers.batch = undefined; this.flush(s); }, LIVE_LIMITS.batchMs);

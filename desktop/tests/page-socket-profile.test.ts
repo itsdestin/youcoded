@@ -185,3 +185,40 @@ describe('the one-shot exchange refuses a denied message', () => {
     expect(got.map((g) => JSON.parse(g)).slice(-1)).toEqual([rename]);
   });
 });
+
+describe('a device that does not speak Home Assistant', () => {
+  it('names messages by its own field', () => {
+    expect(checkOutgoingSocketMessage('{"cmd":"lights/on"}', [], { typeField: 'cmd' })).toMatchObject({ ok: true });
+    expect(checkOutgoingSocketMessage('{"cmd":"auth/new_token"}', [], { typeField: 'cmd' }).ok).toBe(false);
+    expect(checkOutgoingSocketMessage('{"type":"x"}', [], { typeField: 'cmd' }).ok).toBe(false);
+  });
+
+  it('checks a plain-text device by the start of the text, and sends it unchanged', () => {
+    expect(checkOutgoingSocketMessage('VOLUME 20', [], { format: 'text' })).toEqual({ ok: true, text: 'VOLUME 20' });
+    expect(checkOutgoingSocketMessage('Auth/reset', [], { format: 'text' }).ok).toBe(false);
+  });
+
+  it('keeps a Home Assistant line\'s fingerprint unchanged, and adds the shape only when declared', () => {
+    const base = { id: 'd', kind: 'device', service: 'Box', address: '192.168.1.9', access: 'full', socketHello: 'hi' };
+    const [plain] = parseConnections([base]);
+    const [shaped] = parseConnections([{ ...base, socketFormat: 'text' }]);
+    expect(fingerprint(plain)).toBe('device|Box|full|key|profile:{"socketHello":"hi"}');
+    expect(fingerprint(shaped)).toBe('device|Box|full|key|profile:{"socketFormat":"text","socketHello":"hi"}');
+    expect(parseConnections([{ ...base, socketFormat: 'xml' }])).toEqual([]);
+  });
+});
+
+
+describe('the shape a page declares does not lift the floor', () => {
+  it('still checks `type` when the page names another field', () => {
+    expect(checkOutgoingSocketMessage('{"x":"ping","type":"auth/long_lived_access_token"}', [], { typeField: 'x' }).ok).toBe(false);
+  });
+
+  it('still reads JSON sent to a device declared plain-text', () => {
+    expect(checkOutgoingSocketMessage('{"type":"config/auth/create"}', [], { format: 'text' }).ok).toBe(false);
+    expect(checkOutgoingSocketMessage('[{"type":"auth/sign_path"}]', [], { format: 'text' }).ok).toBe(false);
+    // Re-serialised, so a repeated key cannot show the check one value and the device another.
+    expect(checkOutgoingSocketMessage('{"type":"auth/x","type":"ping"}', [], { format: 'text' })).toEqual({ ok: true, text: '{"type":"ping"}' });
+    expect(checkOutgoingSocketMessage('20', [], { format: 'text' })).toEqual({ ok: true, text: '20' });
+  });
+});

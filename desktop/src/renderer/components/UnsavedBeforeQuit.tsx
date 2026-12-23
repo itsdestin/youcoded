@@ -6,10 +6,15 @@ import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, Dialog, SettingRow } from 
 import { useScreenOpen } from '../shoot-mode';
 import { clearQuitRefused, confirmDiscardForQuit, previewQuitRefused, useOfficeAlerts } from './office/office-store';
 import { DRAFT_READ_FAILED } from './artifact-views/edit-permission';
+import { reportFailure } from '../utils/report-failure';
 import {
   discardUnsaved, holdUnsavedEditor, unsavedEditsNow as previewEdits, useUnsavedEdits,
   type DraftFileStatus, type UnsavedEdit,
 } from '../state/unsaved-editors';
+
+// Main forgets the held quit/close.
+const dismiss = () => { clearQuitRefused(); window.claude?.office?.dismissPrompt?.(); };
+const noHint = () => () => {};
 
 // memo: the shell re-renders on every session switch and would rebuild this closed dialog.
 export const UnsavedBeforeQuit = React.memo(function UnsavedBeforeQuit() {
@@ -36,22 +41,31 @@ export const UnsavedBeforeQuit = React.memo(function UnsavedBeforeQuit() {
   const anySaving = edits.some((e) => rowStates.get(e)?.kind === 'saving');
 
   const n = edits.length;
-  const files = n === 1 ? '1 file' : `${n} files`;
+  const pages = edits.filter((e) => e.copyData).length;
+  const noun = pages === 0 ? 'file' : pages === n ? 'page' : 'item';
+  const files = n === 1 ? `1 ${noun}` : `${n} ${noun}s`;
   const goOn = r?.mode === 'close' ? 'close' : 'quit';
   const proceed = () => { clearQuitRefused(); window.claude?.office?.proceedClose?.(); };
   // Discarding empties the list at once, but an Office journal is gone only when discardUnsaved resolves: the
   // empty-list effect must not quit before that.
   const discarding = useRef(false);
   const discard = () => { discarding.current = true; void discardUnsaved(listed).then(() => { discarding.current = false; proceed(); }); };
-  // Main forgets the held quit/close.
-  const dismiss = () => { clearQuitRefused(); window.claude?.office?.dismissPrompt?.(); };
   // A save still running keeps its file listed, so n is not 0 then.
   const allSaved = r !== null && n === 0;
   useEffect(() => { if (allSaved && !discarding.current) proceed(); }, [allSaved]); // eslint-disable-line react-hooks/exhaustive-deps
-  const count = n > 1 ? `${n} files have unsaved changes.` : 'A file has unsaved changes.';
-  const intro = r?.afterTeardown
-    ? `${count} Your chats have stopped. Save ${n > 1 ? 'the files' : 'the file'}, then quit again.`
-    : `${count} Save ${n > 1 ? 'them' : 'it'}, then ${goOn === 'close' ? 'close the window' : 'quit'} again.`;
+  const count = n > 1 ? `${n} ${noun}s have unsaved changes.` : `A ${noun === 'item' ? 'file' : noun} has unsaved changes.`;
+  const stopped = r?.afterTeardown ? ' Your chats have stopped.' : '';
+  const again = goOn === 'close' ? 'close the window' : 'quit';
+  // A page's data has nowhere to be saved, so "save, then quit again" would be a dead end for it.
+  // Every file can be saved from this list, and saving the last one goes through with the close.
+  const saveHere = n > 0 && edits.every((e) => !!e.save);
+  const intro = pages === n && n > 0
+    ? `${count}${stopped} Copy ${n > 1 ? 'their' : 'its'} data to keep it.`
+    : saveHere && !r?.afterTeardown
+      ? `${count} Save ${n > 1 ? 'them' : 'it'} to ${again}.`
+    : r?.afterTeardown
+      ? `${count}${stopped} Save ${n > 1 ? `the ${noun}s` : 'the file'}, then quit again.`
+      : `${count} ${pages ? 'Save or copy' : 'Save'} ${n > 1 ? 'them' : 'it'}, then ${again} again.`;
   const restartNote = r?.restartDropped ? ' YouCoded will quit instead of restarting.' : '';
   return (
     <Dialog
@@ -71,7 +85,7 @@ export const UnsavedBeforeQuit = React.memo(function UnsavedBeforeQuit() {
         </div>
       ) : (
         <div className="flex flex-col gap-2">
-          <Button variant="primary" className="w-full" onClick={dismiss}>Keep editing</Button>
+          <Button variant="primary" className="w-full" onClick={dismiss}>{pages === n && n > 0 ? 'Cancel' : 'Keep editing'}</Button>
           <Button variant="secondary" className="w-full" disabled={anySaving} onClick={() => { setListed(edits); confirmDiscardForQuit(true); }}>Discard and {goOn}</Button>
         </div>
       )}
@@ -119,10 +133,20 @@ async function saveRow(e: UnsavedEdit, o: { force?: boolean; confirmed?: boolean
   setRow(e, { kind: 'error', message: r.error });
 }
 
+// An editor still on screen saves itself. When it cannot without an answer (the file changed on disk, a failed
+// write), the prompt closes: the editor behind it is showing why.
+async function saveOpen(e: UnsavedEdit): Promise<void> {
+  setRow(e, { kind: 'saving' });
+  const saved = await e.save!().catch((cause: unknown) => { reportFailure({ what: 'save a file before closing', cause, where: 'UnsavedBeforeQuit', show: 'log-only' }); return false; });
+  setRow(e, null);
+  if (!saved) dismiss();
+}
+
 // One file in its own box: a setting row, plus a notice box inside it when something is wrong or needs a yes.
 function UnsavedRow({ edit: e, status, onRetry }: { edit: UnsavedEdit; status: DraftFileStatus | undefined; onRetry: () => void }) {
   useRowVersion();
   const st = rowStates.get(e) ?? null;
+  const why = useSyncExternalStore(e.hint?.subscribe ?? noHint, e.hint?.get ?? (() => undefined));
   const askDiscard = () => setRow(e, { kind: 'confirm-discard', back: st });
   const btn = (label: string, onClick: () => void, variant: 'primary' | 'secondary' | 'danger' = 'secondary', disabled = false) => (
     <Button variant={variant} size="sm" onClick={onClick} disabled={disabled}>{label}</Button>
@@ -130,8 +154,15 @@ function UnsavedRow({ edit: e, status, onRetry }: { edit: UnsavedEdit; status: D
   let hint: React.ReactNode = null;
   let control: React.ReactNode = null;
   let notice: { tone: 'warning' | 'danger'; text: React.ReactNode; actions: React.ReactNode } | null = null;
-  if (!e.parked) {
-    hint = 'Open in this window — save it there';
+  if (e.copyData) {
+    hint = 'Page data that could not be saved';
+    control = btn('Copy unsaved data', e.copyData);
+  } else if (e.save) {
+    hint = 'Not saved yet';
+    control = btn(st?.kind === 'saving' ? 'Saving…' : 'Save', () => void saveOpen(e), 'primary', st?.kind === 'saving');
+  } else if (!e.parked) {
+    hint = why ?? 'Open in this window — save it there';
+    if (e.review) control = btn('Open', () => { dismiss(); e.review!(); });
   } else if (st?.kind === 'confirm-discard') {
     notice = { tone: 'warning', text: 'Discard your changes to this file?', actions: <>{btn('Cancel', () => setRow(e, st.back))}{btn('Discard', () => { setRow(e, null); e.discard(); }, 'danger')}</> };
   } else if (status === 'protected' || st?.kind === 'protected') {
@@ -172,7 +203,7 @@ function previewFiles(): void {
   const noSave = async () => ({ error: 'preview' });
   const parked = (s: DraftFileStatus) => ({ available: async () => s, save: noSave });
   previewReleases = [
-    holdUnsavedEditor({ name: 'notes.md', discard: () => {} }),
+    holdUnsavedEditor({ name: 'notes.md', save: async () => false, discard: () => {} }),
     holdUnsavedEditor({ name: 'plan.txt', parked: parked('editable'), discard: () => {} }),
     holdUnsavedEditor({ name: 'budget.csv', parked: parked('editable'), discard: () => {} }),
     holdUnsavedEditor({ name: 'config.yaml', parked: parked('editable'), discard: () => {} }),

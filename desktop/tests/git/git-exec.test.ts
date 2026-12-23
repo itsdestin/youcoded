@@ -31,6 +31,18 @@ describe.skipIf(!hasGit())('git-exec (integration, real git)', () => {
     expect(r.stderr.toLowerCase()).toContain('not a git repository');
   });
 
+  it.skipIf(process.platform === 'win32')('says when a command was stopped for taking too long', async () => {
+    await execGit(dir, ['init']);
+    await fs.promises.writeFile(path.join(dir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nsleep 20\n', { mode: 0o755 });
+    await execGit(dir, ['config', 'user.name', 't']);
+    await execGit(dir, ['config', 'user.email', 't@t']);
+    await fs.promises.writeFile(path.join(dir, 'a'), 'a');
+    await execGit(dir, ['add', 'a']);
+    const r = await execGit(dir, ['commit', '-m', 'x'], { timeoutMs: 1_000 });
+    expect(r).toMatchObject({ code: -1, timedOut: true });
+    expect(await execGit(dir, ['--version'])).not.toHaveProperty('timedOut');
+  }, 15_000);
+
   it('resolveRepoRoot finds the toplevel from a subdirectory and caches', async () => {
     await execGit(dir, ['init']);
     const sub = path.join(dir, 'a', 'b');

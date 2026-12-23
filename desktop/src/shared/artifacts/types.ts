@@ -19,6 +19,8 @@ export interface VersionEvent {
   // reopening a conversation replays its whole transcript. sessionId is the DESKTOP id: native sessions keep it on resume, but a
   // resumed Claude Code session gets a fresh one and is re-recorded once per resume.
   toolUseId?: string;
+  // The change only added or answered comments inside a Word or Excel file; its text is as it was.
+  comment?: boolean;
   // The CONVERSATION id when it differs from the desktop session (Claude Code's `--resume` keeps it). LIST_SESSION matches it
   // too, so a resumed conversation still lists the files touched before.
   conversationId?: string;
@@ -77,6 +79,10 @@ export interface CentralIndexProject {
   // Discovery hit a cap: show "N+". Home and drive roots are not scanned and get no fileCount.
   fileCountTruncated?: boolean;
   conversationCount?: number;
+  /** Home or a drive root: its files are never counted, so no file number is shown. */
+  filesUncounted?: boolean;
+  /** Chats brought in from another app, which are files here rather than conversations. */
+  importedChatCount?: number;
   // A local folder's description, overlaid at list time from saved folders. A synced project's arrives on the syncSpaces
   // status instead, and the hero prefers that one.
   description?: string | null;

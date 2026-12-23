@@ -47,12 +47,12 @@ function stepStatus(status: unknown): string { return status === 'done' ? 'compl
 
 /** For tools with no card: the name is the heading. */
 const PLAIN_NAMES: Record<string, string> = { // not recorded: define_subagent; and of swarm and run_workflow only their names
-  define_subagent: 'Set up a helper',
-  manage_subagents: 'Manage helpers',
+  define_subagent: 'Set up a specialist',
+  manage_subagents: 'Manage specialists',
   manage_task: 'Manage a background task',
-  send_message: 'Message a helper',
+  send_message: 'Message a specialist',
   schedule: 'Schedule a check-back',
-  swarm: 'Run a group of helpers',
+  swarm: 'Run a group of specialists',
   run_workflow: 'Run a workflow',
   generate_image: 'Generate an image',
   list_resources: 'List resources',
@@ -105,7 +105,7 @@ export function namedToolShape(call: AcpToolCallFields): ToolShape | null {
     }
     case 'manage_subagents': // only `list` is recorded
       if (raw.Action !== 'list' || hasLeftOver(call, ['Action'])) break;
-      return { toolName: 'Check on helpers', toolInput: {} };
+      return { toolName: 'Check on specialists', toolInput: {} };
     case 'schedule': {
       // The one recorded form; matches Claude Code's check-back card.
       const { DurationSeconds: seconds, TimerCondition: condition } = raw;

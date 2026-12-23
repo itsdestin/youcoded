@@ -45,6 +45,10 @@ describe('negotiateEncoding', () => {
 });
 
 describe('staticAssetPolicy', () => {
+  it('names WebP pictures as pictures and does not re-compress them', () => {
+    expect(staticAssetPolicy('/assets/wall-abc.webp', '.webp', 'br, gzip', 50_000)).toMatchObject({ contentType: 'image/webp', encoding: null });
+  });
+
   const big = 2_000_000;
 
   it('compresses the entry chunk — the whole point of the change', () => {

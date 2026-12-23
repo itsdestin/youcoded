@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRememberedOpen } from '../hooks/useExpandAllToggle';
 import type { SystemMarker as SystemMarkerData } from '../state/chat-types';
 
 // Thin divider for /clear and /compact. A /compact summary expands on click (the chat view consumes ctrl+o).
@@ -8,7 +8,7 @@ interface Props {
 }
 
 export default function SystemMarker({ marker }: Props) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, toggle] = useRememberedOpen(`marker:${marker.id}`);
   // An old transcript may have no usable time.
   const time = marker.timestamp > 0 ? new Date(marker.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
   const expandable = !!marker.summary;
@@ -20,7 +20,7 @@ export default function SystemMarker({ marker }: Props) {
         {expandable ? (
           <button
             type="button"
-            onClick={() => setExpanded((v) => !v)}
+            onClick={toggle}
             aria-expanded={expanded}
             // Narrow chats wrap so the summary action stays reachable.
             className="text-2xs whitespace-nowrap inline-flex items-center gap-1.5 hover:text-fg-2 transition-colors cursor-pointer max-sm:min-w-0 max-sm:max-w-full max-sm:flex-wrap max-sm:justify-center max-sm:whitespace-normal coarse-hit"

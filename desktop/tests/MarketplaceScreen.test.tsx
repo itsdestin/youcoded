@@ -3,7 +3,7 @@
 // redraws no visible card.
 import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, cleanup, act, fireEvent } from '@testing-library/react';
+import { render, cleanup, act, fireEvent, screen, within } from '@testing-library/react';
 
 // Render-count probe: InstallFavoriteCorner is an unmemoized child of the memoized MarketplaceCard, so
 // its render count says whether the card re-rendered.
@@ -29,6 +29,7 @@ vi.mock('../src/renderer/components/marketplace/InstallFavoriteCorner', async (i
 });
 
 import MarketplaceScreen from '../src/renderer/components/marketplace/MarketplaceScreen';
+import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import { MarketplaceProvider } from '../src/renderer/state/marketplace-context';
 import { MarketplaceStatsProvider } from '../src/renderer/state/marketplace-stats-context';
 import { AccountProvider } from '../src/renderer/state/account-context';
@@ -56,7 +57,7 @@ function declareViewport(narrow: boolean) {
 const entries: SkillEntry[] = Array.from({ length: 300 }, (_, i) => ({
   id: `skill-${i}`,
   displayName: `Skill ${i}`,
-  description: 'd',
+  description: 'A description long enough to clear the bar for browsing.',
   tagline: 'd',
   author: 'T',
   category: 'productivity',
@@ -165,6 +166,17 @@ describe('MarketplaceScreen', () => {
     } finally { resetHiddenMakersForTests(); }
   });
 
+  // Built-in themes alone are not a catalog: "All 6 / Themes 6" above an empty page is a count of nothing.
+  it('shows no counts above an offline page that has nothing to list', async () => {
+    vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    (window as any).claude.skills.listMarketplace.mockResolvedValue([]);
+    (window as any).claude.theme.marketplace.list.mockResolvedValue([{ slug: 'midnight', name: 'Midnight', isBuiltin: true }]);
+    await renderScreen();
+    expect(screen.getByText('Nothing is saved to browse offline yet.')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /^Themes/ }).textContent).toBe('Themes');
+    expect(screen.getByRole('tab', { name: /^All/ }).textContent).toBe('All');
+  });
+
   // Card #134: failed community totals hid every install/like chip with no word; one notice says so.
   it('says when the install and like counts could not load, with Try again', async () => {
     statsState.value.error = 'HTTP 503';
@@ -209,11 +221,12 @@ describe('MarketplaceScreen', () => {
     expect(queryByText(/Couldn't load the install and like counts/)).toBeNull();
   });
 
-  it('draws one chunk of the Explore-everything grid for 300 entries, and another on scroll', async () => {
+  // The grid starts below the featured rows, so its first draw is small: a full chunk here was built on every open.
+  it('draws 8 of the Explore-everything grid for 300 entries, and a full chunk more on scroll', async () => {
     const { container } = await renderScreen();
-    expect(cards(container)).toBe(REVEAL_CHUNK);
+    expect(cards(container)).toBe(8);
     act(() => io.fireAll());
-    expect(cards(container)).toBe(REVEAL_CHUNK * 2);
+    expect(cards(container)).toBe(8 + REVEAL_CHUNK);
   });
 
   // A stable `item` identity is what lets MarketplaceCard's memo skip cards (an item built fresh in .map()
@@ -221,15 +234,72 @@ describe('MarketplaceScreen', () => {
   // context change still re-renders every card, because each one consumes the context.
   it('does not redraw visible explore cards on an unrelated MarketplaceScreen re-render', async () => {
     const { container, rerender } = await renderScreen();
-    expect(cards(container)).toBe(REVEAL_CHUNK);
+    expect(cards(container)).toBe(8);
     const first = renders.corner;
-    expect(first).toBe(REVEAL_CHUNK); // one InstallFavoriteCorner render per visible card, no double pass
+    expect(first).toBe(8); // one InstallFavoriteCorner render per visible card, no double pass
 
     await act(async () => {
       rerender(<Tree />);
     });
 
     expect(renders.corner).toBe(first);
-    expect(cards(container)).toBe(REVEAL_CHUNK);
+    expect(cards(container)).toBe(8);
+  });
+});
+
+describe('Escape on the marketplace', () => {
+  beforeEach(() => { declareViewport(false); setupWindowClaude(); vi.spyOn(console, 'warn').mockImplementation(() => {}); installFiringIntersectionObserver(); });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  const mount = async (onExit: () => void, initialTypeChip?: 'theme') => {
+    await act(async () => {
+      render(
+        <EscCloseProvider><AccountProvider pollIntervalMs={10}><SkillProvider><MarketplaceProvider><MarketplaceStatsProvider>
+          <ArtifactProvider value={{ state: initialArtifactState, dispatch: () => {} }}>
+            <MarketplaceScreen onExit={onExit} settingsOpen={false} onToggleSettings={() => {}} initialTypeChip={initialTypeChip} />
+          </ArtifactProvider>
+        </MarketplaceStatsProvider></MarketplaceProvider></SkillProvider></AccountProvider></EscCloseProvider>,
+      );
+    });
+  };
+  const search = () => document.querySelector('input[aria-label="Search the marketplace"]') as HTMLInputElement;
+  const escape = () => act(() => { fireEvent.keyDown(window, { key: 'Escape' }); });
+
+  it('clears a typed search first, and leaves on the next press', async () => {
+    const onExit = vi.fn();
+    await mount(onExit);
+    fireEvent.change(search(), { target: { value: 'skill' } });
+    await escape();
+    expect(search().value).toBe('');
+    expect(onExit).not.toHaveBeenCalled();
+    await escape();
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves at once from the kind the screen was opened on, and returns to it after a search', async () => {
+    const onExit = vi.fn();
+    await mount(onExit, 'theme');
+    fireEvent.change(search(), { target: { value: 'x' } });
+    await escape();
+    expect(search().value).toBe('');
+    expect(onExit).not.toHaveBeenCalled();
+    await escape();
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
+  // The filter sheet opens before any filter is picked, so the screen's layer must not jump above it.
+  it('closes the phone filter sheet before clearing what was picked in it', async () => {
+    declareViewport(true);
+    const onExit = vi.fn();
+    await mount(onExit);
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Themes/ }));
+    await escape();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onExit).not.toHaveBeenCalled();
+    await escape();
+    expect(onExit).not.toHaveBeenCalled();
+    await escape();
+    expect(onExit).toHaveBeenCalledTimes(1);
   });
 });

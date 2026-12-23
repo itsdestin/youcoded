@@ -8,7 +8,7 @@ import {
   matchingCompaction,
   replaceTrailingModelMarker,
 } from '../timeline-boundaries';
-import { reconcilePageSources } from '../page-source-anchors';
+import { reconcilePageSources, sealFoldedSources } from '../page-source-anchors';
 import { addTurnUsage, mergeTotals } from '../session-totals';
 import { stopRunningBackground, stopRunningCommands } from '../cc-background';
 import { isCompactCommandEcho, markSeen, endTurn } from './shared';
@@ -85,7 +85,8 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
       // Keep the cursor: the sentinel retries on scroll.
       const session = next.get(action.sessionId);
       if (!session) return state;
-      next.set(action.sessionId, { ...session, history: { ...session.history, loading: false } });
+      const { retrying: _was, ...kept } = session.history;
+      next.set(action.sessionId, { ...session, history: { ...kept, loading: false, ...(action.lost ? { failed: true } : {}), ...(action.retrying ? { retrying: true } : {}) } });
       return next;
     }
 
@@ -133,9 +134,11 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
       }
       // Reap on scratch before merging: live tool ids must survive.
       const replayed = scratch.get(action.sessionId)!;
+      sealFoldedSources(replayed, sources.folded);
       const interrupted = action.reconcileInterrupted ? replayed.activeTurnToolIds : new Set(action.reconcileInterruptedToolIds ?? []);
+      // WHY not "while this was running": a call still waiting for a Yes looks the same in the record, and it never ran.
       const endedSess = interrupted.size
-        ? { ...replayed, ...endTurn({ ...replayed, activeTurnToolIds: interrupted }, 'Session was interrupted while this was running') }
+        ? { ...replayed, ...endTurn({ ...replayed, activeTurnToolIds: interrupted }, 'Session was interrupted before this finished, so it may not have run') }
         : replayed;
       // Background work launched before this Claude Code process died with it; a recorded end wins.
       const launchedBefore = action.reconcileInterrupted
@@ -180,6 +183,10 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
           && session.attentionState === 'ok' && !session.isThinking
           ? { attentionState: 'error' as const, errorMessage: viewOnly.errorMessage,
               errorCode: viewOnly.errorCode, errorKind: viewOnly.errorKind }
+          : {}),
+        // Carried like the error above: from the newest page of a freshly reopened chat.
+        ...(viewOnly.unfinishedReply && session.timeline.length === 0 && !session.isThinking
+          ? { unfinishedReply: viewOnly.unfinishedReply }
           : {}),
         history: { cursor: action.cursor, hasMore: action.hasMore, loading: false },
       });
@@ -260,12 +267,12 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
       const after = action.afterContextTokens;
       let label: string;
       if (action.aborted) {
-        label = 'Compaction may have failed';
+        label = 'Summarizing may have failed';
       } else if (before != null && after != null && before > after) {
         const freed = before - after;
-        label = `${action.ccTrigger === 'auto' ? 'Compacted automatically' : 'Compacted'} · freed ${freed.toLocaleString()} tokens`;
+        label = `${action.ccTrigger === 'auto' ? 'Summarized automatically' : 'Summarized'} · freed ${freed.toLocaleString()} tokens`;
       } else {
-        label = action.ccTrigger === 'auto' ? 'Compacted automatically' : 'Conversation compacted';
+        label = action.ccTrigger === 'auto' ? 'Summarized automatically' : 'Conversation summarized';
       }
       const marker: SystemMarker = {
         id: action.markerId, timestamp: action.timestamp ?? Date.now(), label,

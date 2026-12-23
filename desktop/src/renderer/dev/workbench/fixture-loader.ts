@@ -44,6 +44,10 @@ export interface LoadOptions {
   providerError?: string | null;
   /** Photo-only practice state: the same native session with captured ancestors. */
   includeContextChain?: boolean;
+  /** `?contextImports=1`: rules files that `@`-import others (nativeVariant below). */
+  includeImports?: boolean;
+  /** `?yours=` (withYours below). */
+  yours?: string | null;
 }
 
 // Fixed, not Date.now(): fixtures must replay identically.
@@ -114,7 +118,9 @@ export function loadFixture(
           stopReason: typeof parsed.stopReason === 'string' ? parsed.stopReason : 'end_turn',
           model: null,
           anthropicRequestId: null,
-          usage: null,
+          // The spending pause's line names its amount.
+          usage: typeof parsed.spendPausedUsd === 'number'
+            ? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, spendPausedUsd: parsed.spendPausedUsd } : null,
         };
         state = chatReducer(state, action);
         actions.push(action);
@@ -181,12 +187,7 @@ export function loadFixture(
         const action: ChatAction = {
           type: 'SESSION_CONTEXT',
           sessionId,
-          context: opts.includeContextChain && name === 'native' && parsed.context
-            ? { ...parsed.context, projectInstructionFiles: [
-                { path: '/workspace/AGENTS.md', truncated: true, note: 'Outlined to fit' },
-                { path: '/workspace/repo/CLAUDE.md', truncated: false },
-              ] }
-            : parsed.context ?? null,
+          context: name === 'native' && parsed.context ? nativeVariant(parsed.context, opts) : parsed.context ?? null,
         };
         state = chatReducer(state, action);
         actions.push(action);
@@ -260,7 +261,9 @@ export function loadFixture(
           type: 'PERMISSION_REQUEST',
           sessionId,
           toolName: pending?.toolName ?? parsed.tool_name ?? 'Bash',
-          input: (pending?.input as Record<string, unknown>) ?? {},
+          input: (pending?.input as Record<string, unknown>) ?? parsed.input ?? {},
+          // A helper's or outside agent's ask: nests on the card that started it.
+          ...(parsed.specialist ? { specialist: parsed.specialist } : {}),
           requestId: parsed.requestId,
           // A destructive-deny-list rule won: ToolCard gates "Always allow" behind a warning.
           denyListed: parsed.denyListed === true,
@@ -464,4 +467,30 @@ export function loadFixture(
       error: `parse error in ${name}: ${(err as Error).message}`,
     };
   }
+}
+
+/** The YouCoded-engine chat's context under the switches: `?contextChain=1` (several rules files),
+ *  `?contextImports=1` (files that import others) and `?yours=none|unreadable|short` (the every-project file missing, unreadable or shortened). */
+function nativeVariant(context: any, opts: { includeContextChain?: boolean; includeImports?: boolean; yours?: string | null }) {
+  if (opts.includeImports) {
+    const own = context.userInstructions.path;
+    return { ...context,
+      globalInstructionFiles: [
+        { path: own, truncated: false },
+        { path: '/home/destin/system/global.md', truncated: false, importedBy: own, skippedImports: [{ path: '/home/destin/system/old-notes.md', reason: 'missing' }] },
+      ],
+      projectInstructionFiles: [
+        { path: '/workspace/repo/CLAUDE.md', truncated: false, skippedImports: [{ path: '/home/destin/Documents/taxes.md', reason: 'outside' }, { path: '/workspace/repo/.env', reason: 'private' }] },
+        { path: '/workspace/repo/docs/style.md', truncated: false, importedBy: '/workspace/repo/CLAUDE.md' },
+      ] };
+  }
+  if (opts.includeContextChain) {
+    return { ...context, projectInstructionFiles: [
+      { path: '/workspace/AGENTS.md', truncated: true, note: 'Outlined to fit' },
+      { path: '/workspace/repo/CLAUDE.md', truncated: false },
+    ] };
+  }
+  if (!opts.yours) return context;
+  const file = context.userInstructions;
+  return { ...context, userInstructions: opts.yours === 'none' ? null : { ...file, truncated: opts.yours === 'short', unreadable: opts.yours === 'unreadable' } };
 }

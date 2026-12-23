@@ -363,7 +363,7 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
     const bar = pillBarRef.current;
     // Never tear off a window's only session (as Chrome). Never on 'html-drag': the browser already carries the
     // pill out, and a drop on a window's body (SessionDropZone) or strip moves it.
-    const canLeave = sessions.length > 1 && tearOffModel !== 'html-drag';
+    const canLeave = sessions.length > 1 && tearOffModel !== 'html-drag' && !sessions.find((x) => x.id === dragId)?.ended;
     if (!liveDetachPending.current && bar && dragId !== null && canLeave) {
       const stripRect = bar.getBoundingClientRect();
       const outsideOwnWindow = e.clientY < 0 || e.clientY > window.innerHeight;
@@ -563,7 +563,7 @@ export function usePillDrag({ sessions, activeSessionId, sessionStatuses, onSele
       }
       // Outside every strip: spawn a peer window, unless that would empty this one. Not on 'html-drag': this is a
       // finger, and screen coordinates are all zero there; it moves between windows via the pill's menu.
-      if (outsideOwnWindow && sessions.length > 1 && tearOffModel !== 'html-drag') {
+      if (outsideOwnWindow && sessions.length > 1 && tearOffModel !== 'html-drag' && !releasedSession.ended) {
         releaseVisuals();
         det?.detachStart?.({ sessionId: releasedSession.id, screenX, screenY });
         return;

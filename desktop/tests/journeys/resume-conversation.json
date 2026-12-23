@@ -41,7 +41,7 @@
       "do": "click",
       "target": {
         "role": "button",
-        "label": "Model",
+        "labelStarts": "Model:",
         "nth": 1
       }
     },

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSessionPreClearToolIds, useSessionToolCalls } from '../state/chat-context';
+import { useSessionPreClearToolIds, useSessionTaskCalls } from '../state/chat-context';
 import { buildTasksByIdShared, TaskState } from '../state/task-state';
 
 export const INACTIVE_STORAGE_KEY = 'youcoded-tasks-inactive-v1';
@@ -36,8 +36,8 @@ function writeInactive(map: InactiveMap): void {
 */
 export function useSessionTasks(sessionId: string) {
   // A selector, not useChatState: the one instance lives in AppInner, which must not re-render
-  // per streamed word.
-  const toolCalls = useSessionToolCalls(sessionId);
+  // per streamed word or per tool step.
+  const toolCalls = useSessionTaskCalls(sessionId);
   // Tool calls before the last /clear are gone.
   const beforeClear = useSessionPreClearToolIds(sessionId);
   const [inactiveMap, setInactiveMap] = useState<InactiveMap>(() => readInactive());

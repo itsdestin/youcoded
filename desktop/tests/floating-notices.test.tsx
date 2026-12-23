@@ -4,7 +4,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, act, cleanup, fireEvent } from '@testing-library/react';
 import FloatingNotices from '../src/renderer/components/FloatingNotices';
-import { announce } from '../src/renderer/utils/announce';
+import { announce, announceNoteNotSaved, announceNoteSaved } from '../src/renderer/utils/announce';
 import { resetFloatingNotices, showRoutineToast } from '../src/renderer/state/floating-notices';
 
 beforeEach(() => { vi.useFakeTimers(); resetFloatingNotices(); });
@@ -91,5 +91,19 @@ describe('floating notices', () => {
     render(<FloatingNotices />);
     needs('same thing', 'Show'); needs('same thing', 'Show');
     expect(screen.queryByText(/more/)).toBeNull();
+  });
+
+  // The words of a refused note live only in the button, so one sentence must not swallow another chat's (or a newer) one.
+  it('a refused note keeps one notice per chat holding the latest words, and a later save closes it', () => {
+    const saved: string[] = [];
+    const refuse = (chat: string, words: string) => act(() => announceNoteNotSaved(chat, null, () => saved.push(words)));
+    render(<FloatingNotices />);
+    refuse('a', 'first words'); refuse('b', 'other chat'); refuse('a', 'newer words');
+    fireEvent.click(screen.getByText('Try again'));
+    fireEvent.click(screen.getByText('Try again'));
+    expect(saved).toEqual(['newer words', 'other chat']);
+    refuse('a', 'refused');
+    act(() => announceNoteSaved('a'));
+    expect(screen.queryByText(/save the note/)).toBeNull();
   });
 });

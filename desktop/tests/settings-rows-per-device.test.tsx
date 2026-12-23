@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, act, screen, fireEvent } from '@testing-library/react';
 import SettingsPanel from '../src/renderer/components/SettingsPanel';
 import { AccountProvider } from '../src/renderer/state/account-context';
+import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 import {
   DESKTOP_WINDOW_CAPABILITIES, ANDROID_LOCAL_CAPABILITIES, IOS_LOCAL_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES,
@@ -53,7 +54,7 @@ async function open(d: Device) {
   (window as any).matchMedia = (q: string) => ({ matches: (!!d.touch && q.includes('pointer: coarse')) || (!!d.narrow && q.includes('639.98px')), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
   (window as any).claude = claude(d);
   const r = render(
-    <AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} onShowMeAround={() => {}} /></AccountProvider>,
+    <EscCloseProvider><AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} onShowMeAround={() => {}} /></AccountProvider></EscCloseProvider>,
   );
   await act(async () => { await new Promise((res) => setTimeout(res, 20)); });
   return r;
@@ -62,7 +63,7 @@ async function open(d: Device) {
 /** Row titles in order: the first line of every row button under the drawer's scroll body. */
 function rowTitles(container: HTMLElement): string[] {
   const body = container.querySelector('.settings-drawer-scroll')!;
-  const names = ['Sign in', 'Assistant settings', 'Appearance', 'Buddy floater', 'Sound', 'Performance', 'Backup & sync', 'Remote access', 'Connect to Desktop', 'Help & feedback', 'Keyboard shortcuts', 'Donate', 'About'];
+  const names = ['Sign in', 'Assistant settings', 'Appearance', 'Buddy floater', 'Notifications', 'Performance', 'Backup & sync', 'Remote access', 'Connect to Desktop', 'Import chats', 'Help & feedback', 'Keyboard shortcuts', 'Donate', 'About'];
   const found: { name: string; el: Element }[] = [];
   for (const name of names) {
     const el = Array.from(body.querySelectorAll('*')).find((e) => e.children.length === 0 && e.textContent?.trim().startsWith(name));
@@ -78,7 +79,7 @@ const END = ['Donate', 'About'];
 
 const CASES: [string, Device, string[]][] = [
   ['the computer', { platform: 'electron', capabilities: DESKTOP_WINDOW_CAPABILITIES, window: true },
-    [...TOP, 'Buddy floater', 'Sound', 'Performance', 'Backup & sync', 'Remote access', 'Help & feedback', 'Keyboard shortcuts', ...END]],
+    [...TOP, 'Buddy floater', 'Notifications', 'Performance', 'Backup & sync', 'Remote access', 'Import chats', 'Help & feedback', 'Keyboard shortcuts', ...END]],
   ['an Android phone', { platform: 'android', capabilities: ANDROID_LOCAL_CAPABILITIES, touch: true },
     [...TOP, 'Performance', 'Backup & sync', 'Connect to Desktop', 'Help & feedback', ...END]],
   ['an iPhone', { platform: 'android', capabilities: IOS_LOCAL_CAPABILITIES, touch: true },
@@ -86,9 +87,9 @@ const CASES: [string, Device, string[]][] = [
   ['an Android phone paired to a computer', { platform: 'android', capabilities: REMOTE_SCREEN_CAPABILITIES, touch: true },
     [...TOP, 'Performance', 'Backup & sync', 'Connect to Desktop', 'Help & feedback', ...END]],
   ['a phone browser', { platform: 'browser', capabilities: REMOTE_SCREEN_CAPABILITIES, touch: true },
-    [...TOP, 'Sound', 'Performance', 'Backup & sync', 'Remote access', 'Help & feedback', ...END]],
+    [...TOP, 'Notifications', 'Performance', 'Backup & sync', 'Remote access', 'Help & feedback', ...END]],
   ['a computer browser', { platform: 'browser', capabilities: REMOTE_SCREEN_CAPABILITIES },
-    [...TOP, 'Sound', 'Performance', 'Backup & sync', 'Remote access', 'Help & feedback', 'Keyboard shortcuts', ...END]],
+    [...TOP, 'Notifications', 'Performance', 'Backup & sync', 'Remote access', 'Help & feedback', 'Keyboard shortcuts', ...END]],
 ];
 
 describe.each(CASES)('Settings on %s', (_name, device, rows) => {
@@ -139,5 +140,26 @@ describe('Settings drawer edges', () => {
     const { container } = await open(computer);
     expect(container.querySelector('.settings-drawer-scroll')!.classList.contains('scroll-mask')).toBe(true);
     expect(css).not.toMatch(/mask-image/);
+  });
+});
+
+// Card #142(a): a popup opened from Help comes back to Help when it closes.
+describe('Help & feedback stays open under the popups it opens', () => {
+  const computer: Device = { platform: 'electron', capabilities: DESKTOP_WINDOW_CAPABILITIES, window: true };
+  const help = () => screen.queryByRole('dialog', { name: 'Help & feedback' });
+
+  it.each([
+    ['Report a bug or request a feature', 'Submit a ticket'],
+    ['Contribute to YouCoded', 'Contribute to YouCoded'],
+  ])('%s', async (row, popup) => {
+    await open(computer);
+    fireEvent.click(screen.getByText('Help & feedback'));
+    fireEvent.click(screen.getByText(row));
+    expect(screen.getByRole('heading', { name: popup })).toBeTruthy();
+    expect(help()).toBeTruthy();
+    // One press closes only the popup on top.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: popup === 'Submit a ticket' ? popup : '-' })).toBeNull();
+    expect(help()).toBeTruthy();
   });
 });

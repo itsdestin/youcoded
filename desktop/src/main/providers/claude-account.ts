@@ -1,11 +1,7 @@
 import { canRunClaudeCode, claudeBox } from '../claude-box';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { log } from '../logger';
-import { resolveCommand } from '../prerequisite-installer';
+import { resolveCommand, runCommand } from '../prerequisite-installer';
 import type { ClaudeAccountStatus } from '../../shared/claude-account-types';
-
-const execFileAsync = promisify(execFile);
 
 // Claude Code's live sign-in state (see shared/claude-account-types.ts). Shaped like ChatGptAuth's
 // `status()` so the renderer treats the two cards alike.
@@ -34,10 +30,11 @@ export type AuthStatusRunner = () => Promise<{ stdout: string }>;
 
 const defaultRunner: AuthStatusRunner = () =>
   // On an iPhone the question is put to the Claude Code in the box (claude-box.ts).
-  claudeBox() ? claudeBox()!.runClaude(['auth', 'status'], CLAUDE_STATUS_TIMEOUT_MS) : execFileAsync(resolveCommand('claude'), ['auth', 'status'], {
+  // runCommand, not execFile: an npm install's `claude.cmd` on Windows needs a shell and quoting.
+  claudeBox() ? claudeBox()!.runClaude(['auth', 'status'], CLAUDE_STATUS_TIMEOUT_MS) : runCommand(resolveCommand('claude'), ['auth', 'status'], {
     timeout: CLAUDE_STATUS_TIMEOUT_MS,
     windowsHide: true,
-  }) as Promise<{ stdout: string }>;
+  });
 
 /** Turn `claude auth status` output into a status. The exit code (0 or 1 when logged out, by CLI
  *  version) says nothing; only the parsed `loggedIn` field does. */

@@ -1,6 +1,7 @@
 // The in-bubble file container shared by pictures and sounds. Its own file because MediaSound (the sound box)
 // is imported by MediaResults.
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
+import { ErrorState } from '../ui/states';
 
 const G = ({ children, size = 14 }: { children: React.ReactNode; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
@@ -33,6 +34,11 @@ export function FileBox({ name, detail, right, icon, children, wrapDetail }: { n
       {children}
     </div>
   );
+}
+
+/** A file whose load broke on the way (not the same as not being on the computer). */
+export function LoadFailed({ what, onRetry }: { what: 'picture' | 'sound' | 'video'; onRetry: () => void }) {
+  return <ErrorState className="mt-2" variant="inline" message={`This ${what} couldn’t be loaded.`} onRetry={onRetry} />;
 }
 
 // The speaker mark of the sound box (Lucide volume-2).

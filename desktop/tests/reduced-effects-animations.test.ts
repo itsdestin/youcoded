@@ -17,6 +17,8 @@ const GATED_SELECTORS = [
   '.model-load-finalize::after',
   // The stop button's glow runs for every reply.
   '.stop-live',
+  // Endless while a chat is unread or waiting, on an otherwise idle window.
+  '.session-dot',
 ];
 
 describe('Reduced Effects stops perpetual CSS animations', () => {

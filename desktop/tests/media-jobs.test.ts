@@ -7,7 +7,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { MediaJobs, type VideoJobRow, type MediaJobsDeps } from '../src/main/media/jobs';
 import { MediaLedger } from '../src/main/media/ledger';
-import { MediaAbortError } from '../src/main/media/errors';
+import { MediaAbortError, MediaProviderError } from '../src/main/media/errors';
 import type { MediaJobFact } from '../src/shared/media-types';
 import type { VideoPollResult } from '../src/main/media/types';
 
@@ -145,6 +145,18 @@ describe('polling', () => {
     expect(jobs.factsFor(CHAT)).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   });
+  it('a saved key that cannot be read for a moment is asked again later, not given up', async () => {
+    let reads = 0;
+    jobs.dispose();
+    jobs = new MediaJobs(makeDeps({ keyForRow: async () => { if (++reads <= 2) throw new Error('keychain unavailable'); return 'key'; } }));
+    polls = [{ state: 'completed', costUsd: 0.4, costComputed: false }];
+    await jobs.start(row());
+    await advance(6_000);
+    expect(charges.get('ch_1')!.state).toBe('sent');
+    await advance(120_000);
+    expect(files['m_0123456789abcdef']).toMatchObject({ kind: 'video', name: '2026-12-13 ocean loop.mp4' });
+    expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
+  });
   it('a deleted account row means unconfirmed, not a guess', async () => {
     await jobs.start(row({ account: 'gone' }));
     await advance(6_000);
@@ -203,15 +215,49 @@ describe('completed: download, label, record, settle', () => {
     expect(last()).toBeUndefined(); // done: the fact is dropped, the card reads the file record
     expect(charges.get('ch_1')!.state).toBe('settled');
   });
-  it('a download that keeps failing ends as "could not be saved", the charge settled (it was billed), and leaves no stray file', async () => {
+  const finished = { state: 'completed' as const, costUsd: 0.4, costComputed: false };
+  // WHY whole minutes per step: the window is hours of back-off, far too many one-second steps.
+  const minutes = async (n: number) => { for (let i = 0; i < n; i++) { await vi.advanceTimersByTimeAsync(60_000); await whenIdle(); } };
+
+  it('download trouble is retried for hours before it ends as "could not be saved", settled (it was billed), with no stray file', async () => {
     downloadFn.mockRejectedValue(new Error('network'));
-    polls = Array.from({ length: 6 }, () => ({ state: 'completed' as const, costUsd: 0.4, costComputed: false }));
+    pollFn.mockResolvedValue(finished);
     await jobs.start(row());
     await advance(10 * 60_000);
+    expect(charges.get('ch_1')!.state).toBe('sent'); // still being made, as far as the card shows
+    expect(last()).toMatchObject({ state: 'making' });
+    expect([...jobsInLedger.keys()]).toEqual(['m_0123456789abcdef']);
+    await minutes(8 * 60);
     expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
     expect(files['m_0123456789abcdef']).toMatchObject({ jobState: 'failed', jobReason: 'download' });
     expect(await fs.readdir(dir)).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it('a permanent refusal of the download ends at once', async () => {
+    downloadFn.mockRejectedValue(new MediaProviderError('unknown', 'gone', 'HTTP 404', undefined, true));
+    pollFn.mockResolvedValue(finished);
+    await jobs.start(row());
+    await advance(6_000);
+    expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
+    expect(files['m_0123456789abcdef']).toMatchObject({ jobState: 'failed', jobReason: 'download' });
+  });
+  it('after a restart, a video known to be finished outlasts a long time without a network', async () => {
+    downloadFn.mockRejectedValue(new Error('network'));
+    pollFn.mockResolvedValue(finished);
+    await jobs.start(row());
+    await advance(6_000);
+    orphans.push({ ...jobsInLedger.get('m_0123456789abcdef'), owner: { instanceId: 'dead', pid: 1, startedAt: 0 } });
+    jobs.dispose();
+    jobs = new MediaJobs(makeDeps());
+    pollFn.mockResolvedValue({ state: 'unknown', error: 'network' });
+    await jobs.adopt();
+    await minutes(3 * 60);
+    expect(charges.get('ch_1')!.state).toBe('sent');
+    pollFn.mockResolvedValue(finished);
+    downloadFn.mockImplementation(async (_j: any, dest: string) => { await fs.writeFile(dest, 'mp4bytes'); return { bytes: 8 }; });
+    await minutes(2);
+    expect(files['m_0123456789abcdef']).toMatchObject({ kind: 'video', name: '2026-12-13 ocean loop.mp4' });
+    expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
   });
   it('a download that fails once is tried again on the next round', async () => {
     downloadFn.mockRejectedValueOnce(new Error('blip'));
@@ -225,6 +271,22 @@ describe('completed: download, label, record, settle', () => {
 });
 
 describe('Stop', () => {
+  it('cannot throw away a video the service has finished: the card is told it is being saved', async () => {
+    downloadFn.mockRejectedValue(new Error('network'));
+    pollFn.mockResolvedValue({ state: 'completed', costUsd: 0.4, costComputed: false });
+    await jobs.start(row());
+    await advance(6_000);
+    expect(last()).toMatchObject({ state: 'making', saving: true });
+    expect(await jobs.stop(CHAT, 'm_0123456789abcdef')).toBe(false);
+    expect(charges.get('ch_1')!.state).toBe('sent');
+    expect([...jobsInLedger.keys()]).toEqual(['m_0123456789abcdef']);
+    // A restart still knows it is finished.
+    orphans.push({ ...jobsInLedger.get('m_0123456789abcdef'), owner: { instanceId: 'dead', pid: 1, startedAt: 0 } });
+    jobs.dispose();
+    jobs = new MediaJobs(makeDeps());
+    await jobs.adopt();
+    expect(last()).toMatchObject({ state: 'making', saving: true });
+  });
   it('stops watching: the charge becomes "may have been charged", the job is removed, nothing is settled', async () => {
     await jobs.start(row());
     expect(await jobs.stop(CHAT, 'm_0123456789abcdef')).toBe(true);
@@ -321,12 +383,25 @@ describe('a slow or hung service never blocks the others or the deadline', () =>
     expect(pollFn.mock.calls.filter((c: any[]) => c[0].jobId === 'vid_1').length).toBeGreaterThan(1); // the hung ask was cut off, so it asks again
     expect(charges.get('ch_1')!.state).toBe('sent'); // and it is still waiting, not written off
   });
-  it('the deadline still fires when every poll hangs', async () => {
+  it('past the deadline, a job whose polls all hang ends only after many more unanswered asks', async () => {
+    jobs.dispose();
+    jobs = new MediaJobs(makeDeps({ deadlineMs: 60_000 })); // a short deadline: the rest is counted in asks, not minutes
     pollFn.mockImplementation(() => new Promise(() => {}));
     await jobs.start(row());
-    await advanceParked(35 * 60_000);
+    await advanceParked(20 * 60_000);
+    expect(charges.get('ch_1')!.state).toBe('sent');
+    await advanceParked(30 * 60_000);
     expect(charges.get('ch_1')!.state).toBe('unconfirmed');
     expect(files['m_0123456789abcdef']).toMatchObject({ jobReason: 'timed-out' });
+  });
+  it('a computer that slept past the deadline and wakes without a network keeps the video', async () => {
+    polls = [{ state: 'running' }, { state: 'unknown', error: 'network' }, { state: 'completed', costUsd: 0.4, costComputed: false }];
+    await jobs.start(row());
+    await advance(5_000);
+    vi.setSystemTime(Date.now() + 40 * 60_000); // the lid was closed
+    await advance(60_000);
+    expect(files['m_0123456789abcdef']).toMatchObject({ kind: 'video', name: '2026-12-13 ocean loop.mp4' });
+    expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
   });
   it('a job past its deadline is asked once more, and a finished video is still downloaded and settled', async () => {
     await jobs.start(row({ startedAt: t - 40 * 60_000 }));

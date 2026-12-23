@@ -2,8 +2,8 @@
 // reading is ONE charge, settled at what was spoken, so Stop never pays for the rest.
 // The page asks for sentence groups one paid request at a time (which also works for a paired phone, which gets no pushed audio).
 import type { ProviderConfig } from '../../shared/provider-types';
-import { clampSpeed, type ReadAloudSettings, type TtsSpeakRequest, type TtsSpeakResult } from '../../shared/tts-types';
-import { MediaAbortError, MediaProviderError } from './errors';
+import { clampSpeed, type ReadAloudSettings, type TtsSpeakRequest, type TtsSpeakResult, type TtsHelp } from '../../shared/tts-types';
+import { MediaAbortError, MediaKeyError, MediaProviderError } from './errors';
 import { DEFAULT_SOUND_MAKER_ID, estimateSound, getSoundMaker, listSoundMakers, type SoundMaker } from './catalog';
 import { choosePayingRow } from './account';
 import { formatUsd } from './format';
@@ -45,8 +45,15 @@ interface Reading {
   inFlight: boolean; ended: boolean; timer: ReturnType<typeof setTimeout> | null; sentences: readonly string[];
 }
 
+/** Paused readings remembered at once (a number each). */
+const IDLED_KEEP = 100;
 /** Stop and a request can cross in either order; a late one must not restart a stopped reading. */
 const STOPPED_KEEP_MS = 10 * 60 * 1000;
+
+function helpFor(e: unknown): TtsHelp | undefined {
+  if (e instanceof MediaKeyError) return 'providers';
+  return e instanceof MediaProviderError && e.kind === 'out-of-credit' && e.billingUrl ? { billingUrl: e.billingUrl } : undefined;
+}
 
 /** The service plainly rejected it, so nothing was billed. */
 function definitelyNotBilled(e: unknown): boolean {
@@ -74,8 +81,9 @@ export class CloudReadAloud {
   private beginning = new Set<string>();
   /** So Stop also clears a waiting limit card. */
   private beginAborts = new Map<string, AbortController>();
-  /** Where an idle-ended reading stopped, so Play resumes there as a new charge. */
-  private idledAt = new Map<string, { from: number; at: number }>();
+  /** Where an idle-ended reading stopped, so Play resumes there as a new charge. Kept however long the pause
+   *  lasts (the page only asks again on Play); Stop drops it, and the oldest go past IDLED_KEEP. */
+  private idledAt = new Map<string, number>();
   constructor(private readonly d: CloudReadDeps) {}
 
   /** Null when no service has an account. */
@@ -113,7 +121,7 @@ export class CloudReadAloud {
       if (this.beginning.has(req.readId)) return BUSY;
       // Only the remembered place may start part-way.
       const idled = this.idledAt.get(req.readId);
-      if (req.from !== 0 && !(idled && idled.from === req.from)) return OUT_OF_PLACE;
+      if (req.from !== 0 && idled !== req.from) return OUT_OF_PLACE;
       // Forgotten only once the resume starts, so a declined Play can be pressed again.
       this.beginning.add(req.readId);
       let begun: Reading | Extract<TtsSpeakResult, { ok: false }>;
@@ -130,7 +138,6 @@ export class CloudReadAloud {
   private pruneStopped() {
     const cut = Date.now() - STOPPED_KEEP_MS;
     for (const [id, at] of this.stopped) if (at < cut) this.stopped.delete(id);
-    for (const [id, v] of this.idledAt) if (v.at < cut) this.idledAt.delete(id);
   }
   private async releaseUnused(readId: string, r: Reading) {
     this.clear(readId, r);
@@ -144,7 +151,7 @@ export class CloudReadAloud {
     const pick = req.sample
       ? await this.choose({ makerId: req.sample.makerId, voice: req.sample.voice })
       : await this.choose(settings);
-    if (!pick) return { ok: false, error: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.', kind: 'no-account' };
+    if (!pick) return { ok: false, error: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.', kind: 'no-account', help: 'providers' };
     let chatKey: string | null;
     if (req.sample) chatKey = SAMPLE_CHAT_KEY;
     else {
@@ -212,12 +219,12 @@ export class CloudReadAloud {
       const est = estimateSound(r.maker, text).usd;
       await this.end(readId);
       if (maybe) await this.recordMaybe(chatKey, rowId, est);
-      return { ok: false, kind: 'failed', error: `${user} The part already read was charged (${formatUsd(spent)}).${maybe ? ' The part that failed may have been charged too.' : ''}` };
+      return { ok: false, kind: 'failed', help: helpFor(e), error: `${user} The part already read was charged (${formatUsd(spent)}).${maybe ? ' The part that failed may have been charged too.' : ''}` };
     }
     this.clear(readId, r);
     const res = await this.d.runner.failed(r.chatKey, r.chargeId, { maker: r.maker, row: null, est: null } as never, e);
     const maybe = res.outcome?.charged === 'maybe';
-    return { ok: false, kind: 'failed', error: `${user} ${maybe ? 'It may have been charged.' : 'Nothing was charged.'}` };
+    return { ok: false, kind: 'failed', help: helpFor(e), error: `${user} ${maybe ? 'It may have been charged.' : 'Nothing was charged.'}` };
   }
 
   /** Reserved, sent, then unconfirmed, so Clear can remove exactly it. */
@@ -232,6 +239,7 @@ export class CloudReadAloud {
 
   async stop(readId: string): Promise<void> {
     this.stopped.set(readId, Date.now());
+    this.idledAt.delete(readId);
     this.beginAborts.get(readId)?.abort();
     const r = this.readings.get(readId);
     if (!r) return;
@@ -244,7 +252,10 @@ export class CloudReadAloud {
     const r = this.readings.get(readId);
     if (!r) return;
     this.clear(readId, r);
-    if (r.idled && r.nextFrom < r.sentences.length) this.idledAt.set(readId, { from: r.nextFrom, at: Date.now() });
+    if (r.idled && r.nextFrom < r.sentences.length) {
+      this.idledAt.set(readId, r.nextFrom);
+      if (this.idledAt.size > IDLED_KEEP) this.idledAt.delete(this.idledAt.keys().next().value!);
+    }
     try {
       if (r.spentUsd > 0) await this.d.ledger.settle(r.chatKey, r.chargeId, r.spentUsd);
       else await this.d.ledger.markUnconfirmed(r.chatKey, r.chargeId);

@@ -118,6 +118,32 @@ describe('office comments router', () => {
     expect(router.pending(FILE)).toBe(0);
   });
 
+  // The assistant was told the change was made; it must not be thrown away later without a word.
+  it('a kept change is not dropped however long its editor takes', async () => {
+    const { router, state, setReply } = setup();
+    setReply(() => ({ ok: false, error: 'editor-not-ready' }));
+    const fallback = vi.fn(async () => ({ ok: true }));
+    await router.run(FILE, add, fallback, { queueable: true });
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(router.pending(FILE)).toBe(1);
+    state.open = false; state.inUse = false;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fallback).toHaveBeenCalledOnce();
+  });
+
+  it('writes every waiting change to its file when the app quits', async () => {
+    const { router, setReply } = setup();
+    setReply(() => ({ ok: false, error: 'editor-not-ready' }));
+    const done: string[] = [];
+    await router.run(FILE, add, async () => { done.push('first'); }, { queueable: true });
+    await router.run(FILE, add, async () => { done.push('second'); }, { queueable: true });
+    await router.flush();
+    expect(done).toEqual(['first', 'second']);
+    expect(router.pending(FILE)).toBe(0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(done).toEqual(['first', 'second']);
+  });
+
   it('a document opening (not ready to be asked) keeps the change rather than writing the file under it', async () => {
     const { router, state } = setup({ open: false, inUse: true });
     const fallback = vi.fn(async () => null);
@@ -135,4 +161,18 @@ describe('office comments router', () => {
     ipc.emit(OFFICE_COMMENTS_CHANGED, { sender: { id: 5 } }, 't1');
     expect(changed).toEqual([FILE]);
   });
+
+  it('keeps every waiting change, however many there are', async () => {
+    const { router, sent, setReply } = setup();
+    setReply(() => ({ ok: false, error: 'editor-not-ready' }));
+    for (let n = 0; n < 60; n++) await router.run(FILE, (ask) => ask({ kind: 'resolve', id: `c${n}` }), async () => null, { queueable: true });
+    expect(router.pending(FILE)).toBe(60);
+    setReply(() => ({ ok: true }));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(router.pending(FILE)).toBe(0);
+    // Each was made once, in order (the first also had the refused try).
+    const made = sent.slice(1).map((s) => (s.op as { id: string }).id);
+    expect(made).toEqual(Array.from({ length: 60 }, (_, n) => `c${n}`));
+  });
 });
+

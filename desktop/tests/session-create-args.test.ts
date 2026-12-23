@@ -4,6 +4,15 @@ import { buildSessionCreateArgs } from '../src/shared/session-create-args';
 // The native/claude conditionals of every `session.create` caller, in one place.
 
 describe('buildSessionCreateArgs', () => {
+  it('a terminal carries its folder and the program to start, and nothing of an assistant', () => {
+    expect(buildSessionCreateArgs({
+      name: 'New Session', cwd: '/p', runtime: 'shell', model: 'codex', skipPermissions: true,
+      binding: { providerId: 'p', modelId: 'm' }, preset: 'coder', initialInput: 'hi',
+    })).toEqual({ name: 'New Session', cwd: '/p', provider: 'shell', skipPermissions: false, startWith: 'codex' });
+    expect(buildSessionCreateArgs({ name: 'New Session', cwd: '/p', runtime: 'shell' }))
+      .toEqual({ name: 'New Session', cwd: '/p', provider: 'shell', skipPermissions: false });
+  });
+
   it('a claude session carries its alias and its skip-permissions flag', () => {
     const args = buildSessionCreateArgs({
       name: 'New Session', cwd: '/p', runtime: 'claude', model: 'opus[1m]', skipPermissions: true,

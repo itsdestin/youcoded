@@ -7,6 +7,7 @@ import SessionRenameDialog from './SessionRenameDialog';
 import { Button, Callout, Dialog, Toggle } from './ui';
 import { META_UNSUPPORTED_FALLBACK, type SessionMetaResult } from '../../shared/types';
 import { plainMessage } from '../utils/ipc-error';
+import type { SessionStatusColor } from './StatusDot';
 
 // The two reserved flags, in buildResult's order. Priority shows as "Pin to top".
 type FlagName = 'priority' | 'complete';
@@ -16,6 +17,10 @@ interface Props {
   open: boolean;
   sessionName?: string;
   sessionId?: string | null;
+  /** Messages queued behind the running reply: closing drops them. */
+  waitingMessages?: number;
+  /** What closing would cut off (closeStops). */
+  stops?: CloseStops;
   onCancel: () => void;
   // Close WITHOUT writing; offered only after a save failed, so a failing save can't trap the chat.
   onCloseAnyway: () => void;
@@ -32,9 +37,17 @@ interface Props {
 export const CLOSE_PROMPT_SUPPRESS_KEY = 'youcoded-close-prompt-disabled';
 const SUPPRESS_KEY = CLOSE_PROMPT_SUPPRESS_KEY;
 
+export type CloseStops = 'working' | 'waiting' | undefined;
+/** Read off the chat's status dot: green is working, red is stopped until the person acts. Either way the prompt
+ *  shows even after "Don't show again", which was an answer about tags and notes, not about losing work. */
+export function closeStops(status: SessionStatusColor | undefined, thinking?: boolean): CloseStops {
+  if (status === 'red') return 'waiting';
+  return status === 'green' || thinking ? 'working' : undefined;
+}
+
 // Same cards as Session details, but nothing is written until Close session: they edit local
 // state and the caller writes the delta (tag renames/colours still write at once).
-function CloseSessionPrompt({ open, sessionName, sessionId, onCancel, onCloseAnyway, onConfirm }: Props) {
+function CloseSessionPrompt({ open, sessionName, sessionId, waitingMessages = 0, stops, onCancel, onCloseAnyway, onConfirm }: Props) {
   const [sel, setSel] = useState<Record<FlagName, boolean>>({ priority: false, complete: false });
   // Persisted so the caller can skip the prompt.
   const [dontShowAgain, setDontShowAgain] = useState(false);
@@ -61,6 +74,8 @@ function CloseSessionPrompt({ open, sessionName, sessionId, onCancel, onCloseAny
   const [metaSupported, setMetaSupported] = useState(true);
   // Host-supplied wording.
   const [metaReason, setMetaReason] = useState(META_UNSUPPORTED_FALLBACK);
+  // A terminal keeps its rename though nothing else of it is stored.
+  const [renamable, setRenamable] = useState(false);
   // Wait for getMeta: an early NoteEditor would commit typed text on unmount and be refused.
   const [metaLoaded, setMetaLoaded] = useState(false);
 
@@ -73,6 +88,7 @@ function CloseSessionPrompt({ open, sessionName, sessionId, onCancel, onCloseAny
     setDontShowAgain(false);
     setReadError(null);
     setMetaSupported(true);
+    setRenamable(false);
     setMetaLoaded(false);
     const blank = { tags: new Set<string>(), note: '', flags: { ...EMPTY_FLAGS } };
     if (!sessionId) { setTagIds(new Set()); setNote(''); setOriginal(blank); setMetaLoaded(true); return; }
@@ -102,6 +118,7 @@ function CloseSessionPrompt({ open, sessionName, sessionId, onCancel, onCloseAny
         // Missing = older backend: assume supported.
         setMetaSupported(m?.supported !== false);
         setMetaReason(m?.unsupportedReason || META_UNSUPPORTED_FALLBACK);
+        setRenamable(!!m?.renamable);
         setMetaLoaded(true);
       })
       .catch((err: unknown) => { if (!cancelled) unreadable(plainMessage(err)); });
@@ -164,6 +181,12 @@ function CloseSessionPrompt({ open, sessionName, sessionId, onCancel, onCloseAny
             <Button size="sm" className="whitespace-nowrap" onClick={confirm} disabled={saving}>Close session</Button>
           </div>
         }>
+            {stops && (
+              <Callout tone="warning">{stops === 'working' ? 'Still working.' : 'Waiting for you.'} Closing stops it.</Callout>
+            )}
+            {waitingMessages > 0 && (
+              <Callout tone="warning">{waitingMessages === 1 ? '1 waiting message' : `${waitingMessages} waiting messages`} won’t be sent.</Callout>
+            )}
             {failedParts !== null && (
               // The chat is still open: Try again rewrites; Close anyway drops only what won't save.
               <Callout tone="danger" role="alert" actionsPlacement="below"
@@ -179,7 +202,7 @@ function CloseSessionPrompt({ open, sessionName, sessionId, onCancel, onCloseAny
                 {/* The notice sits inside the name card. Read failure: what still works, Try again,
                     Details. Unsupported host: information only. No note shown, so nothing suggests it
                     is empty or editable. */}
-                <SessionHeaderCard name={name} note="">
+                <SessionHeaderCard name={name} note="" onRename={renamable ? rename : undefined}>
                   {readError !== null ? (
                     <>
                       {/* Details folds inside the error box. */}

@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from './ui';
 import { BackIcon, ForwardIcon } from './Icons';
+import { announce } from '../utils/announce';
 
 interface TerminalToolbarProps {
   sessionId: string;
@@ -36,6 +37,12 @@ export function consumeCtrlLetter(sessionId: string, prev: string, next: string)
   return true;
 }
 
+/** Over remote access the computer refuses input while the connection is down, so say so. */
+function sendKey(sessionId: string, input: string): void {
+  if (window.claude.session.canSend?.() === false) { announce('Not connected — that key wasn’t sent.'); return; }
+  window.claude.session.sendInput(sessionId, input);
+}
+
 /** Touch-only special keys for terminal view, in the quick chips' slot and size; sends escape
  *  sequences to the PTY. Keys share the row width and scroll only if they outgrow it.
  *  Left/Right move through Claude Code's side-by-side menus and typing line. */
@@ -43,7 +50,7 @@ export default function TerminalToolbar({ sessionId }: TerminalToolbarProps) {
   const ctrl = useCtrlHeld(sessionId);
   const send = useCallback((input: string) => {
     setCtrlHeld(sessionId, false);
-    window.claude.session.sendInput(sessionId, input);
+    sendKey(sessionId, input);
   }, [sessionId]);
 
   return (
@@ -82,9 +89,7 @@ function Key({ label, icon, pressed, onClick }: { label: string; icon?: React.Re
 /** Floating scroll arrows over the terminal. Lined up with the message box's send button,
  *  since each chrome style and theme insets the box differently. */
 export function TerminalScrollButtons({ sessionId }: TerminalToolbarProps) {
-  const send = useCallback((input: string) => {
-    window.claude.session.sendInput(sessionId, input);
-  }, [sessionId]);
+  const send = useCallback((input: string) => sendKey(sessionId, input), [sessionId]);
   const probe = useRef<HTMLDivElement>(null);
   const right = useMessageBoxRightFor(probe);
 

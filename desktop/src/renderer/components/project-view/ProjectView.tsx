@@ -40,6 +40,7 @@ import ImportProjectModal from '../ImportProjectModal';
 import { FileFilterPopover } from './FileFilterPopover';
 import { HowContextWorksPopup } from './HowContextWorksPopup';
 import { ContextEditorOverlay } from './ContextEditorOverlay';
+import { SHOW_PROJECT_EVENT, takeRequestedProject } from '../../state/show-project';
 import { guardProjectEditor } from '../artifact-views/dirty-editor-guard';
 
 // rather than deleting them — see the file-merge spec.
@@ -50,6 +51,7 @@ type TabId = 'files' | 'conversations' | 'context';
 interface HeroStats {
   // null = gated root (home/drive root: no scan).
   files: number | null;
+  importedChats?: number;
   // Discovery hit a cap — render "N+".
   filesTruncated?: boolean;
   conversations: number | null;
@@ -70,8 +72,10 @@ function readStoredFileView(): FileViewMode {
 }
 import { Button, SearchFilterPill, ErrorState } from '../ui';
 import { ImportFileDialog } from './ImportFileDialog';
+import { originalFileName } from '../../../shared/upload-name';
 import { readStoredShowHidden, storeShowHidden } from './hidden-files';
-import { getCapabilities } from '../../platform';
+import { featureWorks } from '../../feature-gate';
+import { getCapabilities, isRemoteMode } from '../../platform';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { Tooltip } from '../ui';
 
@@ -90,6 +94,18 @@ interface ProjectViewProps {
   onToggleSettings: () => void;
   settingsBadge?: boolean;
   settingsDangerBadge?: boolean;
+}
+
+const NEW_CONTEXT_ID = 'new:';
+/** A project's instructions file before it exists: main allows this one path to be read empty and written. */
+export function newProjectInstructions(projectPath: string): ContextFile {
+  const absolutePath = `${projectPath.replace(/[\\/]+$/, '')}/CLAUDE.md`;
+  return { id: `${NEW_CONTEXT_ID}${absolutePath}`, scope: 'project', kind: 'claude-md', label: 'CLAUDE.md', absolutePath, timing: 'always', editable: true, blastRadius: 'project' };
+}
+
+/** The every-project file before it exists, at the path the computer named. */
+export function newEveryProjectInstructions(absolutePath: string): ContextFile {
+  return { id: `${NEW_CONTEXT_ID}${absolutePath}`, scope: 'global', kind: 'claude-md', label: 'CLAUDE.md', absolutePath, timing: 'always-everywhere', editable: true, blastRadius: 'global' };
 }
 
 // Names the file a failure is about.
@@ -126,11 +142,13 @@ export async function runProjectRemove<P>(steps: {
 export function describeImportFailure(r: { error: string; detail?: string }, source?: string): string {
   const who = source ? baseName(source) : 'That file';
   if (r.error === 'needs-confirm') {
-    return `${who} was NOT imported${r.detail ? ` — ${r.detail} is a protected path` : ' — the destination is a protected path'} (inside .claude/ or a dotenv) that needs explicit confirmation this dialog doesn't ask for.`;
+    return `${who} was NOT imported${r.detail ? ` — ${r.detail} is a protected file` : ' — the destination is protected'}. Settings files like these (.env, or anything in .claude) aren’t added here. Copy it into the folder with your computer’s file manager.`;
   }
   if (r.error === 'MOVE_SOURCE_NOT_REMOVED') {
     return `${who} was copied into the project, but the original could not be removed${r.detail ? ` (${r.detail})` : ''} — both copies exist now.`;
   }
+  // A folder can be dragged in; the file picker cannot choose one.
+  if (r.error === 'ENOTFILE') return `${who} wasn’t added. Only files can be added here, not folders.`;
   const code = r.detail ? `${r.error}: ${r.detail}` : r.error;
   return source ? `${who} — ${code}` : code;
 }
@@ -173,6 +191,8 @@ export function ProjectView(props: ProjectViewProps) {
   const [indexFailed, setIndexFailed] = useState(false);
   const [indexTry, setIndexTry] = useState(0);
   const [activeProject, setActiveProject] = useState<CentralIndexProject | null>(null);
+  // A picture dragged from the view itself also says it carries "Files", and is not an import.
+  const ownDrag = useRef(false);
   // A ref, so the load effect does not re-run (and re-home) when the focused cwd changes mid-browse.
   const activeCwdRef = useRef(props.activeSessionCwd);
   activeCwdRef.current = props.activeSessionCwd;
@@ -258,6 +278,13 @@ export function ProjectView(props: ProjectViewProps) {
   // Project switcher.
   const [switcherOpen, setSwitcherOpen] = useState(false);
 
+  // Only the dropdown shows each project's file and chat counts, and counting walks every saved folder and reads all
+  // chat history: asked for when the dropdown first opens, then kept fresh by later re-reads of the list.
+  const wantCounts = useRef(false);
+  const listRead = useRef<Promise<unknown>>(Promise.resolve());
+  const [countsReady, setCountsReady] = useState(false);
+  const readIndex = useCallback(() => window.claude.artifacts.listProjectsIndex(wantCounts.current ? { withCounts: true } : undefined), []);
+
   // Conversation shown in the preview overlay.
   const [previewSession, setPreviewSession] = useState<PastSession | null>(null);
 
@@ -270,6 +297,7 @@ export function ProjectView(props: ProjectViewProps) {
   const [syncStatus, setSyncStatus] = useState<SyncStatusData | null>(null);
   // "Add a project" popup.
   const [addOpen, setAddOpen] = useState(false);
+  const [addAt, setAddAt] = useState<'import-chats' | undefined>(undefined);
   // Turn-on-sync popup for the active project.
   const [turnOnSyncFor, setTurnOnSyncFor] = useState<{ path: string; name: string } | null>(null);
 
@@ -282,9 +310,9 @@ export function ProjectView(props: ProjectViewProps) {
   useScreenOpen('projects/conversations', () => setTab('conversations'));
   useScreenOpen('projects/context', () => setTab('context'));
   useScreenOpen('projects/switcher', () => setSwitcherOpen(true));
-  useScreenOpen('projects/add', () => { setSwitcherOpen(false); setAddOpen(true); });
-    // One screen name per Remove-confirm wording (a missing folder needs `?projects=many`).
-  // project, a project whose folder is missing (that one needs `?projects=many`).
+  useScreenOpen('projects/add', () => { setSwitcherOpen(false); setAddAt(undefined); setAddOpen(true); });
+  useScreenOpen('projects/import-chats', () => { setSwitcherOpen(false); setAddAt('import-chats'); setAddOpen(true); });
+  // One screen name per Remove-confirm wording (a missing folder needs `?projects=many`).
   useScreenOpen('projects/remove', (sub) => {
     const pick = projects.find((p) => sub === 'missing' ? p.missing
       : sub === 'synced' ? !p.missing && !!findSpaceFor(p.path, syncStatus)
@@ -307,8 +335,10 @@ export function ProjectView(props: ProjectViewProps) {
     let cancelled = false;
     // The loaded flag is NOT reset per open: the last list stays until replaced, or it flickers.
     setIndexFailed(false);
-    // First the fast list, so a project is selected without waiting on disk scans.
-    window.claude.artifacts.listProjectsIndex().then((res: any) => {
+    wantCounts.current = false;
+    setCountsReady(false);
+    // The fast list: names only, no disk scans.
+    listRead.current = window.claude.artifacts.listProjectsIndex().then((res: any) => {
       if (cancelled) return;
       // A refused read must show, not leave "Select a project".
       if (!res?.ok) { console.warn('[project-view] project list refused:', res?.error); setIndexFailed(true); return; }
@@ -316,19 +346,29 @@ export function ProjectView(props: ProjectViewProps) {
       setIndexLoaded(true);
       // Every open lands on the focused conversation's project (else the first), never the last
       // one browsed.
-      setActiveProject(matchProjectByPath(res.projects, activeCwdRef.current)
+      setActiveProject(matchProjectByPath(res.projects, takeRequestedProject() ?? activeCwdRef.current)
         ?? (res.projects.length > 0 ? res.projects[0] : null));
-      // Then file and conversation counts merge in when ready.
-      (window.claude as any).artifacts.listProjectsIndex({ withCounts: true }).then((res2: any) => {
-        if (cancelled || !res2?.ok) return;
-        setProjects(res2.projects);
-      }).catch(() => { /* the fast list above already shows; reopening or a reconnect asks again */ });
     }).catch((e: unknown) => {
       // Try again or a reconnect asks again. An older computer lacking the list is not a failure.
       if (!cancelled) { console.warn('[project-view] project list failed:', e); if (!isUnsupportedHere(e)) setIndexFailed(true); }
     });
     return () => { cancelled = true; };
   }, [projectViewOpen, indexTry]);
+
+  // Counts, the first time the dropdown is opened. After the fast list, so it cannot overwrite them.
+  useEffect(() => {
+    if (!projectViewOpen || !switcherOpen || wantCounts.current) return;
+    wantCounts.current = true;
+    const list = listRead.current;
+    // Counts that land after the list was read again (closed and reopened) belong to the old one.
+    const current = () => listRead.current === list;
+    void list
+      .then(() => readIndex())
+      .then((res: any) => { if (res?.ok && current()) setProjects(res.projects); })
+      .catch(() => { /* the names already show; reopening or a reconnect asks again */ })
+      // Settled either way: a failed count falls back to the tracked-file number.
+      .finally(() => { if (current()) setCountsReady(true); });
+  }, [projectViewOpen, switcherOpen, indexTry, readIndex]);
 
   // After a remote reconnect, re-read list, conversations and counts (a read lost in the drop
   // would stay empty). Does not re-home.
@@ -337,7 +377,7 @@ export function ProjectView(props: ProjectViewProps) {
     if (!projectViewOpen) return;
     convCache.current.clear();
     ctxCache.current.clear();
-    Promise.resolve((window.claude as any).artifacts.listProjectsIndex({ withCounts: true })).then((res: any) => {
+    Promise.resolve(readIndex()).then((res: any) => {
       if (!res?.ok) return;
       setIndexFailed(false);
       setProjects(res.projects);
@@ -367,7 +407,8 @@ export function ProjectView(props: ProjectViewProps) {
     prevHeroProjectRef.current = id;
     if (projectChanged) {
       // Clear the previous project's data at once; tabs seed from cache or show "Loading…".
-      setHeroStats({ files: 0, conversations: 0, contextFiles: 0, activeLabel: '…' });
+      // null shows as a dash: a zero here would read as an empty project.
+      setHeroStats({ files: null, conversations: null, contextFiles: null, activeLabel: '…' });
       setHeroRepo(null);
       setConversations(convCache.current.get(id) ?? null);
       setContext(ctxCache.current.get(id) ?? null);
@@ -417,12 +458,12 @@ export function ProjectView(props: ProjectViewProps) {
       }
     };
     // On-disk file count. Gated roots (home/drive) return { gated } with no scan → "—".
-    const getAllFilesCount = async (): Promise<{ count: number | null; truncated: boolean }> => {
+    const getAllFilesCount = async (): Promise<{ count: number | null; truncated: boolean; importedChats?: number }> => {
       try {
         const res = await window.claude.artifacts.listAllFiles(id);
         if (res?.gated) return { count: null, truncated: false };
         return res?.ok && Array.isArray(res.files)
-          ? { count: res.files.length, truncated: !!res.truncated }
+          ? { count: res.files.length, truncated: !!res.truncated, importedChats: res.importedChats }
           : { count: null, truncated: false };
       } catch { return { count: null, truncated: false }; }
     };
@@ -453,6 +494,7 @@ export function ProjectView(props: ProjectViewProps) {
       setHeroStats({
         files: fileCount.count,
         filesTruncated: fileCount.truncated || undefined,
+        importedChats: fileCount.importedChats,
         conversations: conversationCount,
         contextFiles,
         activeLabel,
@@ -491,7 +533,7 @@ export function ProjectView(props: ProjectViewProps) {
           .catch(() => { if (!cancelled) setSyncStatus(null); });
         if (listChanged) {
           listChanged = false;
-          window.claude.artifacts.listProjectsIndex({ withCounts: true })
+          readIndex()
             .then((res: any) => {
               if (cancelled || !res?.ok) return;
               setProjects(res.projects);
@@ -514,11 +556,24 @@ export function ProjectView(props: ProjectViewProps) {
     };
   }, [projectViewOpen]);
 
+  // Already open when another screen asks for a project: re-read and select it.
+  const showRequestedRef = useRef<() => void>(() => {});
+  showRequestedRef.current = () => {
+    const path = projectViewOpen ? takeRequestedProject() : undefined;
+    if (path) void handleAdded(path);
+  };
+  useEffect(() => {
+    const show = () => showRequestedRef.current();
+    window.addEventListener(SHOW_PROJECT_EVENT, show);
+    return () => window.removeEventListener(SHOW_PROJECT_EVENT, show);
+  }, []);
+
   if (!projectViewOpen) return null;
 
   // Opens AddProjectModal, closing the switcher so overlays do not stack.
   const handleAddProject = () => {
     setSwitcherOpen(false);
+    setAddAt(undefined);
     setAddOpen(true);
   };
 
@@ -526,10 +581,10 @@ export function ProjectView(props: ProjectViewProps) {
   const handleAdded = async (path: string) => {
     setAddOpen(false);
     setTurnOnSyncFor(null);
-        // The modals are closed by now, so a rejection has no UI; say so without failing the add.
-    // (view re-open / refreshKey bump) recovers the list.
+    // The modals are closed by now, so a failed re-read has no UI and must not fail the add;
+    // re-opening the view recovers the list.
     try {
-      const res = await (window.claude as any).artifacts.listProjectsIndex({ withCounts: true });
+      const res: any = await readIndex();
       if (res?.ok) {
         setProjects(res.projects);
         const added = res.projects.find(
@@ -557,7 +612,7 @@ export function ProjectView(props: ProjectViewProps) {
       removeSynced: synced ? () => (window.claude as any).syncSpaces.removeProject?.(space!.id.slice('project:'.length)) : null,
       removeFolder: () => window.claude.folders.remove(removing.path),
       deleteSidecar: alsoDeleteSidecar ? () => window.claude.artifacts.deleteProject(removing.id, true) : null,
-      listProjects: () => window.claude.artifacts.listProjectsIndex({ withCounts: true }),
+      listProjects: readIndex,
     });
     if (out.error !== null) { setRemoveError(out.error); return; }
     // If the refresh failed, at least drop the removed one.
@@ -590,17 +645,42 @@ export function ProjectView(props: ProjectViewProps) {
     } catch { return []; }
     if (!existing) return [];
     return paths
-      .map((p) => p.replace(/\\/g, '/').split('/').pop() ?? p)
+      .map(originalFileName)
       .filter((name) => existing!.has(name));
   };
 
   // "+ Add file" brings the file INTO the folder being browsed.
-  const importFiles = async () => {
+  const importFiles = async (e: React.MouseEvent<HTMLElement>) => {
     if (!activeProject) return;
-    const paths: string[] = await window.claude.dialog.openFile();
+    let paths: string[];
+    try { paths = await window.claude.dialog.openFile(e.currentTarget); }
+    catch (err) { announceFailed('open the file picker', err); return; }
     if (!paths || paths.length === 0) return;
+    await offerImport(paths);
+  };
+  const offerImport = async (paths: string[]) => {
     const collisions = await computeImportCollisions(paths);
     setPendingImport({ sources: paths, collisions });
+  };
+
+  // Files dragged onto the Files view go through the same Move / Copy question as "+ Add file".
+  // A browser page has no file paths to import from.
+  const takesDrops = tab === 'files' && !!activeProject && getCapabilities().projectWrites && featureWorks('add-project-files')
+    && !!window.claude.dialog?.pathForFile;
+  const dragFiles = (e: React.DragEvent) => {
+    if (!takesDrops || ownDrag.current || !e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+  const dropFiles = (e: React.DragEvent) => {
+    if (!takesDrops || ownDrag.current || !e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    const pathForFile = window.claude.dialog.pathForFile;
+    const dropped = Array.from(e.dataTransfer.files);
+    const paths = dropped.map((f) => pathForFile?.(f) ?? '').filter(Boolean);
+    // A picture dragged out of a web page is not a file on disk: say so rather than doing nothing.
+    if (paths.length < dropped.length) announceFailed('add a dropped item that is not a file on this computer');
+    if (paths.length) void offerImport(paths);
   };
 
   const runImport = async ({ mode, onCollision }: { mode: 'move' | 'copy'; onCollision: 'replace' | 'keep-both' | 'skip' }) => {
@@ -709,12 +789,13 @@ export function ProjectView(props: ProjectViewProps) {
                 onNewConversation={props.onNewConversation}
                 sync={heroSync}
                 onTurnOnSync={() => setTurnOnSyncFor({ path: activeProject.path, name: activeProject.name })}
-                // The phone refuses sync-now; catch it. The dot already shows the outcome.
-                onSyncNow={(spaceId) => { void (window.claude as any).syncSpaces.syncNow(spaceId).catch(() => {}); }}
+                // The dot shows how a sync went; a request that never ran needs saying. (On a phone the
+                // shim has already said it is unsupported, and announceFailed stays quiet.)
+                onSyncNow={(spaceId) => { void (window.claude as any).syncSpaces.syncNow(spaceId).catch((e: unknown) => announceFailed('sync this project', e)); }}
                 onRenamed={async () => {
                   // Path match normalised for Windows drive case and slashes.
                   try {
-                    const res = await window.claude.artifacts.listProjectsIndex({ withCounts: true });
+                    const res: any = await readIndex();
                     if (res?.ok) {
                       setProjects(res.projects);
                       const cur = res.projects.find(
@@ -736,7 +817,7 @@ export function ProjectView(props: ProjectViewProps) {
               indexFailed ? (
                 <ErrorState variant="inline" message="Couldn't load your projects." onRetry={() => setIndexTry((n) => n + 1)} />
               ) : (
-                <div className="text-sm text-fg-muted">Select a project to view its artifacts.</div>
+                <div className="text-sm text-fg-muted">Select a project to see its files.</div>
               )
             )}
 
@@ -813,8 +894,8 @@ export function ProjectView(props: ProjectViewProps) {
                       />
                     )}
                   </SearchFilterPill>
-                  {/* Hidden where writes are refused (remote): a dead button reads as broken. */}
-                  {getCapabilities().projectWrites && (
+                  {/* Hidden where writes are refused (an older computer): a dead button reads as broken. */}
+                  {getCapabilities().projectWrites && featureWorks('add-project-files') && (
                     <Button
                       variant="secondary"
                       className="shrink-0"
@@ -831,7 +912,11 @@ export function ProjectView(props: ProjectViewProps) {
 
           {/* Tab body, same max width. */}
           {/* On narrow it takes its natural height and the page scrolls. */}
-          <div className="flex-1 overflow-hidden min-h-0 w-full max-w-[1100px] mx-auto max-sm:flex-none max-sm:overflow-visible">
+          <div className="flex-1 overflow-hidden min-h-0 w-full max-w-[1100px] mx-auto max-sm:flex-none max-sm:overflow-visible"
+            data-file-drop onDragOver={dragFiles} onDrop={dropFiles}
+            onDragStart={() => { ownDrag.current = true; }} onDragEnd={() => { ownDrag.current = false; }}
+            // The dragged element can vanish before its dragend.
+            onPointerDownCapture={() => { ownDrag.current = false; }}>
             {/* Each tab is marked once loaded. */}
             {activeProject && tab === 'files' && <ScreenMark name="projects/files" />}
             {activeProject && tab === 'conversations' && conversations && <ScreenMark name="projects/conversations" />}
@@ -866,6 +951,9 @@ export function ProjectView(props: ProjectViewProps) {
                 onRetry={retryProjectLists}
                 onEditFile={setEditingContext}
                 onOpenInfo={setInfoScope}
+                onAddInstructions={getCapabilities().projectWrites ? () => setEditingContext(newProjectInstructions(activeProject.path)) : undefined}
+                // Creating it is refused to a paired screen (ipc/project.ts), as in the chat's context popup.
+                onAddGlobalInstructions={getCapabilities().projectWrites && !isRemoteMode() ? (p) => setEditingContext(newEveryProjectInstructions(p)) : undefined}
               />
             )}
             {/* Memory → its page; project/global → Overview. */}
@@ -880,7 +968,17 @@ export function ProjectView(props: ProjectViewProps) {
               <ContextEditorOverlay
                 project={activeProject}
                 file={editingContext}
-                onClose={() => setEditingContext(null)}
+                startEditing={editingContext.id.startsWith(NEW_CONTEXT_ID)}
+                // A file that did not exist is now listed and counted: cached lists are dropped first (the
+                // every-project file is in all of them).
+                onClose={() => {
+                  if (editingContext.id.startsWith(NEW_CONTEXT_ID)) {
+                    if (editingContext.scope === 'global') ctxCache.current.clear();
+                    else ctxCache.current.delete(activeProject.id);
+                    retryProjectLists();
+                  }
+                  setEditingContext(null);
+                }}
               />
             )}
           </div>
@@ -900,6 +998,7 @@ export function ProjectView(props: ProjectViewProps) {
           onAddProject={handleAddProject}
           onDeleteProject={(p) => setDeletingProject(p)}
           syncStatus={syncStatus}
+          counting={!countsReady}
         />
       )}
 
@@ -915,7 +1014,7 @@ export function ProjectView(props: ProjectViewProps) {
             // The GitHub page of this project's backup.
             githubUrl={space?.remote && /^https:\/\/github\.com\//.test(space.remote) ? space.remote.replace(/\.git$/, '') : null}
             error={removeError}
-            onConfirm={(alsoDelete) => void confirmDelete(alsoDelete)}
+            onConfirm={confirmDelete}
             onCancel={() => { setDeletingProject(null); setRemoveError(null); }}
           />
         );
@@ -923,7 +1022,7 @@ export function ProjectView(props: ProjectViewProps) {
 
       {/* Add-project flow. */}
       {addOpen && (
-        <AddProjectModal onClose={() => setAddOpen(false)} onAdded={(p) => void handleAdded(p)} />
+        <AddProjectModal startAt={addAt} onClose={() => setAddOpen(false)} onAdded={(p) => void handleAdded(p)} />
       )}
       {/* Turn-on-sync for the active project. */}
       {turnOnSyncFor && (

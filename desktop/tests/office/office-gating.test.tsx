@@ -30,14 +30,14 @@ describe('the Office page', () => {
   it("says Office isn't included when this build has no Office, with nothing to retry", async () => {
     withOffice({ status: async () => ({ ...READY, available: false }) });
     const { findByText, queryByRole } = render(<OfficeView />);
-    expect(await findByText("Office isn't included in this build.")).toBeTruthy();
+    expect(await findByText("This copy of YouCoded doesn't include Office.")).toBeTruthy();
     expect(queryByRole('button', { name: /try again/i })).toBeNull();
   });
 
   it('says the same when the host refuses Office (the remote browser, the phone)', async () => {
     withOffice({ status: () => Promise.reject(new Error('remote-unsupported: office:status')) });
     const { findByText, queryByRole } = render(<OfficeView />);
-    expect(await findByText("Office isn't included in this build.")).toBeTruthy();
+    expect(await findByText("This copy of YouCoded doesn't include Office.")).toBeTruthy();
     expect(queryByRole('button', { name: /try again/i })).toBeNull();
   });
 
@@ -100,6 +100,23 @@ describe('the Office page', () => {
     act(() => answerProject({ ...READY, project: { name: 'garden', files: [budget] } }));
     expect(await findByText('budget.xlsx')).toBeTruthy();
     expect(getByText('In garden')).toBeTruthy();
+  });
+
+  it('says when the project list is not all of it, and asks again while the folder is still being read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const budget: OfficeFile = { ...FILE, path: '/g/budget.xlsx', name: 'budget.xlsx', kind: 'spreadsheet', folder: 'garden' };
+    let asked = 0;
+    withOffice({ status: async (root) => (root === null ? READY : {
+      ...READY, project: asked++ === 0 ? { name: 'garden', files: [], partial: 'reading' as const } : { name: 'garden', files: [budget] },
+    }) });
+    const { findByText, queryByText } = render(<OfficeView projectRoot="/g" />);
+    expect(await findByText('Still looking for more files…')).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
+    expect(await findByText('budget.xlsx')).toBeTruthy();
+    expect(queryByText('Still looking for more files…')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(asked).toBe(2);
+    vi.useRealTimers();
   });
 
   it('ignores an older answer that arrives after a newer one', async () => {

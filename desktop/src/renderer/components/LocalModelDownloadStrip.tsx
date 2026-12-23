@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSecondsTick } from '../hooks/useSecondsTick';
 import { useOnScreen } from '../state/on-screen-context';
+import { plainMessage } from '../utils/ipc-error';
+import { announceFailed } from '../utils/announce';
 import { Button } from './ui';
 import { ProgressBar } from './ui/ProgressBar';
 import { StatusStrip } from './ui/StatusStrip';
+import { useHoldGuide } from './guide/guide-hold';
+import { cancelAndWait } from './local-model-fit';
 import type { SetupDownloadStatus } from '../../shared/first-run-types';
 
 /**
@@ -16,6 +20,7 @@ export type { SetupDownloadStatus };
 
 /** Seconds a showing band keeps polling through null answers before hiding. */
 const NULL_GRACE_READS = 3;
+const READY_MS = 8000;
 
 export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | null }) {
   const [status, setStatus] = useState<SetupDownloadStatus | null>(null);
@@ -39,6 +44,12 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
     if (onScreen && !wasOnScreen.current) { setPolling(true); setWake((w) => w + 1); }
     wasOnScreen.current = onScreen;
   }, [onScreen]);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => setReady(false), READY_MS);
+    return () => clearTimeout(t);
+  }, [ready]);
   // A read that lands after the next one began is dropped in favour of the newer one.
   useEffect(() => {
     const read = window.claude?.firstRun?.localDownload;
@@ -57,6 +68,8 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
           return;
         }
         nullsRef.current = 0;
+        // Only a band that showed the download says it finished.
+        if (s?.state === 'done' && shownRef.current) setReady(true);
         shownRef.current = !!s && s.state !== 'done';
         setStatus(s ?? null);
         setPolling(!!s && s.state !== 'done');
@@ -65,21 +78,78 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
     return () => { alive = false; };
   }, [sessionId, readKey, wake]);
 
+  const [refusal, setRefusal] = useState<string | null>(null);
   const resume = useCallback(() => {
-    void window.claude?.firstRun?.resumeLocalDownload?.();
+    setRefusal(null);
+    window.claude?.firstRun?.resumeLocalDownload?.()?.catch((e: unknown) => setRefusal(plainMessage(e, 'The download did not resume.')));
   }, []);
+
+  // Which download the person is being asked about cancelling.
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const cancel = useCallback(async (downloadId: string, modelId: string) => {
+    setConfirmingId(null);
+    try {
+      await cancelAndWait(downloadId);
+      await window.claude.models.delete(modelId, undefined);
+    } catch (e) { announceFailed('cancel the download', e); }
+  }, []);
+
+  // On the welcome screen the buddy's tip sits over this band's button, so tips wait (in a chat they clear it).
+  const onWelcome = sessionId === null && !!status && status.state !== 'done';
+  useHoldGuide(onWelcome, 'tips');
+  // The tour stays, docked at the top, off this band's buttons.
+  useHoldGuide(onWelcome, 'top');
+
+  if (ready) {
+    return (
+      <div className="px-2 sm:px-3 pb-1.5">
+        <StatusStrip tone="ok">Your assistant is ready</StatusStrip>
+      </div>
+    );
+  }
 
   if (!status || status.state === 'done') return null;
 
   if (status.state === 'stopped') {
+    const why = refusal ?? status.problem
+      ?? `Setup closed before the download finished, so ${sessionId ? 'this chat' : 'your assistant'} can’t answer yet.`;
     return (
       <div className="px-2 sm:px-3 pb-1.5">
         <StatusStrip
           tone="warn"
-          detail="Setup closed before the download finished, so this chat can’t answer yet."
-          action={<Button variant="secondary" size="sm" onClick={resume}>Resume download</Button>}
+          detail={why}
+          action={<Button variant="secondary" size="sm" onClick={resume}>{status.runnerFailed ? 'Try again' : 'Resume download'}</Button>}
         >
-          {status.modelLabel} isn’t downloaded yet
+          {status.runnerFailed ? `The program that runs ${status.modelLabel} couldn’t be installed` : `${status.modelLabel} isn’t downloaded yet`}
+        </StatusStrip>
+      </div>
+    );
+  }
+
+  if (status.state === 'finishing') {
+    return (
+      <div className="px-2 sm:px-3 pb-1.5">
+        <StatusStrip tone="busy" detail="Your assistant can answer once this finishes.">Finishing setting up {status.modelLabel}…</StatusStrip>
+      </div>
+    );
+  }
+
+  const { downloadId, modelId } = status;
+  if (downloadId && modelId && confirmingId === downloadId) {
+    return (
+      <div className="px-2 sm:px-3 pb-1.5">
+        <StatusStrip
+          tone="warn"
+          detail="What has downloaded so far is deleted."
+          actionBelow
+          action={(
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setConfirmingId(null)}>Keep downloading</Button>
+              <Button variant="danger" size="sm" onClick={() => void cancel(downloadId, modelId)}>Delete download</Button>
+            </div>
+          )}
+        >
+          Cancel the download of {status.modelLabel}?
         </StatusStrip>
       </div>
     );
@@ -91,10 +161,20 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
 
   return (
     <div className="px-2 sm:px-3 pb-1.5">
-      <StatusStrip tone="busy" detail={left}>
-        <span className="flex items-center gap-3">
+      <StatusStrip
+        tone="busy"
+        detail={left}
+        action={downloadId && (
+          <div className="flex shrink-0 gap-1.5">
+            {modelId && <Button variant="secondary" size="sm" onClick={() => setConfirmingId(downloadId)}>Cancel</Button>}
+            <Button variant="secondary" size="sm" onClick={() => void window.claude.models.downloadCancel(downloadId).catch((e) => announceFailed('pause the download', e))}>Pause</Button>
+          </div>
+        )}
+      >
+        {/* Wraps: beside two buttons on a narrow window the bar would otherwise shrink to nothing. */}
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="shrink-0">Downloading {status.modelLabel}</span>
-          <ProgressBar percent={status.percent} showLabel className="flex-1 min-w-0" aria-label={`Downloading ${status.modelLabel}`} />
+          <ProgressBar percent={status.percent} showLabel className="flex-1 min-w-32" aria-label={`Downloading ${status.modelLabel}`} />
         </span>
       </StatusStrip>
     </div>

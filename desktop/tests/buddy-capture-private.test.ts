@@ -12,6 +12,7 @@ vi.mock('os', async (orig) => {
   const o = { ...real, tmpdir: () => tmp };
   return { ...o, default: o };
 });
+const sources = vi.hoisted(() => ({ list: [{ display_id: '1', thumbnail: { toPNG: () => Buffer.from('png') } }] as unknown[] }));
 vi.mock('electron', () => ({
   screen: { getPrimaryDisplay: () => ({ id: 1, size: { width: 2, height: 2 }, scaleFactor: 1 }), getDisplayMatching: () => ({ id: 1, size: { width: 2, height: 2 }, scaleFactor: 1 }) },
   desktopCapturer: { getSources: async () => [{ display_id: '1', thumbnail: { toPNG: () => Buffer.from('png') } }] },
@@ -23,7 +24,7 @@ vi.mock('../src/main/window-exclude-capture', () => ({ nativeCaptureExclusionAva
 const Module = require('module');
 const realLoad = Module._load;
 Module._load = function (request: string, ...rest: any[]) {
-  if (request === 'electron') return { desktopCapturer: { getSources: async () => [{ display_id: '1', thumbnail: { toPNG: () => Buffer.from('png') } }] } };
+  if (request === 'electron') return { desktopCapturer: { getSources: async () => sources.list } };
   return realLoad.call(this, request, ...rest);
 };
 
@@ -43,5 +44,31 @@ describe('buddy desktop capture storage', () => {
     expect(fs.statSync(out).mode & 0o077).toBe(0);
     expect(fs.statSync(dir).mode & 0o077).toBe(0);
     expect(fs.existsSync(old)).toBe(false);
+  });
+
+  it('tells the buddy chat when there was nothing to capture', async () => {
+    const { buddyChannels, bindBuddy } = await import('../src/main/ipc/buddy');
+    const send = vi.fn();
+    bindBuddy({ buddyManager: { captureWindows: () => [], chatWebContents: () => ({ send }) } as any });
+    const before = sources.list;
+    sources.list = [];
+    try {
+      const ch: any = buddyChannels.find((c: any) => c.name === 'buddy:capture-desktop');
+      expect(await ch.handler()).toBeNull();
+      expect(send).toHaveBeenCalledWith('buddy:attach-file', null);
+    } finally { sources.list = before; }
+  });
+
+  it('keeps a picture taken before the buddy chat was ever opened, and hands it over once', async () => {
+    const { buddyChannels, bindBuddy } = await import('../src/main/ipc/buddy');
+    const channel = (name: string): any => buddyChannels.find((c: any) => c.name === name);
+    bindBuddy({ buddyManager: { captureWindows: () => [], chatWebContents: () => null, getViewedSession: () => null } as any });
+    const taken: string = await channel('buddy:capture-desktop').handler();
+    const send = vi.fn();
+    bindBuddy({ buddyManager: { captureWindows: () => [], chatWebContents: () => ({ send }), getViewedSession: () => null } as any });
+    const ask = () => channel('buddy:get-viewed-session').handler();
+    ask();
+    ask();
+    expect(send.mock.calls).toEqual([['buddy:attach-file', taken]]);
   });
 });

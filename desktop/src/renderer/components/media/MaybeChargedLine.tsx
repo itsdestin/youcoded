@@ -5,9 +5,21 @@ import { Button } from '../ui';
 import { canClearUnconfirmed, clearUnconfirmedCharge } from './media-actions';
 import type { MaybeCharged } from './media-result';
 
+// The line is rebuilt from the chat's own record, which clearing does not change: the device remembers what it cleared.
+const CLEARED_KEY = 'youcoded-cleared-charges';
+const CLEARED_KEEP = 200;
+function clearedIds(): string[] {
+  // benign: no storage or an unreadable list only means a cleared line may show again
+  try { const v = JSON.parse(localStorage.getItem(CLEARED_KEY) ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+function rememberCleared(id: string): void {
+  // benign: as above
+  try { localStorage.setItem(CLEARED_KEY, JSON.stringify([...clearedIds().filter((x) => x !== id), id].slice(-CLEARED_KEEP))); } catch {}
+}
+
 /** Says so, with Clear. Clear exists only when main can clear that charge. */
 export function MaybeChargedLine({ sessionId, mc }: { sessionId: string; mc: MaybeCharged }) {
-  const [cleared, setCleared] = useState(false);
+  const [cleared, setCleared] = useState(() => !!mc.chargeId && clearedIds().includes(mc.chargeId));
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const clear = useCallback(async () => {
@@ -16,7 +28,7 @@ export function MaybeChargedLine({ sessionId, mc }: { sessionId: string; mc: May
     const r = await clearUnconfirmedCharge(sessionId, mc.chargeId);
     setBusy(false);
     // 'gone' counts as cleared: someone else did it. Anything else is a real failure.
-    if (r === 'failed') setFailed(true); else setCleared(true);
+    if (r === 'failed') setFailed(true); else { rememberCleared(mc.chargeId); setCleared(true); }
   }, [sessionId, mc.chargeId]);
   if (cleared) return null;
   return (

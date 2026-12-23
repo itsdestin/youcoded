@@ -26,10 +26,9 @@ export class StreamStallError extends Error {
     super(
       phase === 'prefill'
         ? `The model didn't begin responding within ${secs} seconds while reading a `
-          + `${promptTokens.toLocaleString()}-token prompt. Local models process long prompts slowly; `
-          + `a shorter prompt (read less of the file, or use Grep) will start faster.`
-        : `The model stopped responding — no data received for ${secs} seconds. `
-          + `The provider may be stalled; send your message again to retry.`,
+          + `${promptTokens.toLocaleString()}-token request. Long requests take longer to start, `
+          + `so a shorter one may work.`
+        : `The model stopped responding — no data received for ${secs} seconds.`,
     );
     this.name = 'StreamStallError';
   }
@@ -80,6 +79,8 @@ export interface StreamRequest {
   reportPartial: (text: string) => void;
   registerRetraction: (retract: () => void) => void;
   onOutput: () => void;
+  /** A retried attempt's text stays up until onOutput says something replaces it; `drop` then erases it. */
+  displace: (drop: () => void) => void;
   onInterrupted: () => void;
   onSpend: (spend: () => { inputTokens: number; outputTokens: number } | null) => void;
   recordEvent: (uuid: string, kind: 'text' | 'reasoning') => void;
@@ -244,14 +245,17 @@ export class StepStreams {
     const textPartIds = new Set<string>();
     // Only a retry erases an attempt, on every surface.
     const retractAttempt = () => {
-      req.reportPartial('');
       for (const [prepId, entry] of preparing) {
         this.deps.emit('assistant-thinking', {
           toolPreparing: { toolCallId: prepId, toolName: entry.toolName, chars: entry.chars, cleared: true },
         });
       }
+      // Before abandonAttempt: the session reads this attempt's events in case it has to keep them.
       if (emittedPartIds.size > 0) {
-        this.deps.emit('assistant-thinking', { dropPart: { partIds: [...emittedPartIds] } });
+        req.displace(() => {
+          req.reportPartial('');
+          this.deps.emit('assistant-thinking', { dropPart: { partIds: [...emittedPartIds] } });
+        });
       }
       req.abandonAttempt();
     };

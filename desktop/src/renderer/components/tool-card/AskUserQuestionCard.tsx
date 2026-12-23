@@ -3,7 +3,7 @@ import { fingerSized } from '../../device';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ToolCallState } from '../../../shared/types';
 import { Button, Textarea } from '../ui';
-import { isTypingTarget } from '../../utils/is-typing-target';
+import { isTypingTarget, isInteractiveTarget, keepTypedTextOnEsc } from '../../utils/is-typing-target';
 import { useCardKeysLive } from '../../state/card-keys-context';
 import { usePopupOpen } from '../../hooks/use-esc-close';
 import { useCompactSurface } from '../../state/compact-surface-context';
@@ -39,6 +39,7 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
   const [answers, setAnswers] = useState<Record<string, Set<string>>>({});
   const [text, setText] = useState<Record<string, string>>({});
   const textRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const cardRef = useRef<HTMLDivElement>(null);
   const { responding, failure, respond } = usePermissionRespond(onResponded, onFailed);
   const unconfirmed = failure !== null;
   // Track which question is "active" for keyboard nav, and which option is focused
@@ -151,10 +152,20 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
 
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
-        setFocusedOption(prev =>
-          e.key === 'ArrowDown' ? (prev + 1) % optionCount : (prev - 1 + optionCount) % optionCount
-        );
+        const next = e.key === 'ArrowDown' ? (focusedOption + 1) % optionCount : (focusedOption - 1 + optionCount) % optionCount;
+        setFocusedOption(next);
+        // Focus goes along with the highlight, as on a permission card: the message box takes an Enter that reaches
+        // the page, so only a focused option hears it. Another card's focused option is left to that card.
+        const held = document.activeElement as HTMLElement | null;
+        const onOption = held?.dataset.askOption !== undefined;
+        const card = cardRef.current ?? (onOption ? held!.closest('[data-ask-card]') : null);
+        if (onOption && !card?.contains(held)) return;
+        const target = card?.querySelector<HTMLElement>(`[data-ask-option="${next}"]`);
+        // Not drawn (the buddy shows one question at a time): drop focus rather than leave it on the old option.
+        if (target) target.focus(); else if (onOption) held!.blur();
       } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+        // A focused Submit, Dismiss or option gets its own Enter.
+        if (isInteractiveTarget(e.target as Element)) return;
         e.preventDefault();
         // Select the focused option
         if (optionCount > 0) {
@@ -180,13 +191,13 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
       <AskQuestionCompact
         questions={questions} keyFor={keyFor} answers={answers} text={text} setText={setText} textRefs={textRefs}
         responding={responding} unconfirmed={unconfirmed} focusedOption={focusedOption} allAnswered={allAnswered}
-        onSelect={handleSelect} onSubmit={handleSubmit} onDeny={handleDeny}
+        onSelect={handleSelect} onSubmit={handleSubmit} onDeny={handleDeny} onFocusOption={setFocusedOption}
       />
     );
   }
 
   return (
-    <div className="border-t border-edge px-3 py-2 space-y-3">
+    <div ref={cardRef} data-ask-card className="border-t border-edge px-3 py-2 space-y-3">
       {questions.map((q, qi) => (
         <div key={qi}>
           <div className="text-xs font-medium text-fg-2 mb-1">
@@ -205,6 +216,8 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
                   aria-label={isOther ? `${OTHER_LABEL} — ${OTHER_DESCRIPTION}` : undefined}
                   disabled={responding}
                   onClick={() => handleSelect(keyFor(q.question, qi), opt.label, q.multiSelect)}
+                  data-ask-option={idx}
+                  onFocus={() => setFocusedOption(idx)}
                   // P-18: one row shape for both states — a visible dim border
                   // when unselected, the accent border when selected — so rows
                   // don't jump between "flat" and "outlined" as the user picks.
@@ -251,6 +264,7 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
                 e.target.style.height = `${e.target.scrollHeight}px`;
               }}
               onKeyDown={(e) => {
+                keepTypedTextOnEsc(e);
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); handleSubmit(); }
               }}
               // Full row width, like the choices above it — a short box reads as an afterthought.

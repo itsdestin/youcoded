@@ -1,8 +1,16 @@
 import type { SessionProvider } from '../../shared/types';
+import { refusedWhileDisconnected } from '../state/not-connected';
 import { KeepGoingRow } from './KeepGoingRow';
+import { stopReasonCopy } from './stop-reason-copy';
+import { LimitResumeRow } from './LimitResumeRow';
 import { ReadAloudHost } from './read-aloud/ReadAloudHost';
+import { ChatAnnouncer } from './ChatAnnouncer';
 import { announceFailed } from '../utils/announce';
 import { useModelProviderType } from '../hooks/use-provider-type';
+import { useNoToolsNotice } from '../hooks/useNoToolsNotice';
+import { NotSavedNotice } from './NotSavedNotice';
+import { unfinishedToShow } from '../state/unfinished-reply';
+import { isPastTabId } from '../state/past-chat-reader';
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useChatState, useChatDispatch } from '../state/chat-context';
 import { shouldRenderAssistantTurn, canKeepGoing, type AssistantTurn } from '../state/chat-types';
@@ -12,6 +20,7 @@ import ToolCard from './ToolCard';
 import type { PromptCardButton } from './PromptCard';
 import ChatTimelineRow, { type TimelineRowActions } from './ChatTimelineRow';
 import { answerPrompt } from '../state/prompt-input';
+import { forgetExitChoice, noteExitChoice } from '../state/declined-exit';
 import { findArchiveBoundary } from '../state/archive-boundary';
 import { projectTimeline } from '../state/timeline-presentation';
 import ThinkingIndicator from './ThinkingIndicator';
@@ -19,7 +28,7 @@ import BrowserAskCard, { PhoneBrowserAskCard } from './browser/BrowserAskCard';
 import { MediaAskCard } from './media/MediaAskCard';
 import { PendingAskBubble } from './PendingAskBubble';
 import { browserSupported } from '../state/browser-store';
-import AttentionBanner from './AttentionBanner';
+import AttentionBanner, { isPlanLimitMessage } from './AttentionBanner';
 import ModelLoadingBar from './ModelLoadingBar';
 import { useObservedRef } from '../hooks/use-observed-ref';
 import { useReturnWarm } from '../hooks/use-return-warm';
@@ -43,7 +52,9 @@ import { useActiveProject } from '../hooks/useActiveProject';
 import { assistantName } from '../utils/assistant-name';
 import { ChatFindBar } from './ChatFindBar';
 import { isTypingTarget } from '../utils/is-typing-target';
+import { usePopupOpen } from '../hooks/use-esc-close';
 import { CardKeysLiveContext } from '../state/card-keys-context';
+import { HelperAsksBelowContext } from '../state/helper-asks-below-context';
 import { OnScreenContext } from '../state/on-screen-context';
 import { useStickToBottom } from '../hooks/use-stick-to-bottom';
 
@@ -51,14 +62,26 @@ import { useStickToBottom } from '../hooks/use-stick-to-bottom';
 const JUMP_FADE_MS = 180;
 /** Keys the browser scrolls the chat with by itself (ChatView only listens to note them). */
 const NATIVE_SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', ' ']);
+
+/** Is a question waiting where the person can see it? Its card moves its highlight with Up and Down. */
+function askCardInView(container: HTMLElement): boolean {
+  const view = container.getBoundingClientRect();
+  return Array.from(container.querySelectorAll('[data-ask-card]')).some((card) => {
+    if (!card.querySelector('[data-ask-option]:not(:disabled)')) return false;
+    const r = card.getBoundingClientRect();
+    return r.top < view.bottom && r.bottom > view.top;
+  });
+}
 import { useSessionPreviewListener } from '../hooks/useSessionPreviewListener';
 import { helperAsksOf } from '../utils/specialist-cards';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
+import { globalShortcutsBlocked } from '../utils/shortcut-gate';
 import { useBrowserExpanded } from '../state/browser-store';
-import { summariseAndContinue } from '../state/native-slash-actions';
+import { continueTurn, summariseAndContinue, restartEngineAndContinue } from '../state/native-slash-actions';
 import { HistoryTopMarker } from './HistoryTopMarker';
 import { useOlderHistory } from './chat/use-older-history';
 import ErrorBoundary from './ErrorBoundary';
+import { ErrorState } from './ui';
 
 
 interface Props {
@@ -85,9 +108,11 @@ interface Props {
   /** Opens Settings → Model Providers. Threaded to the AttentionBanner so a
    *  provider-config error bubble (missing/disabled key) can jump the user
    *  straight to the fix. App owns Settings open-state, so it passes this down. */
-  onOpenProviderSettings?: () => void;
+  onOpenProviderSettings?: (page?: 'local') => void;
   /** Plan-limit card's Switch providers button: opens the model picker. Shown only for a plan-limit error. */
   onSwitchProviders?: () => void;
+  /** Try again for a reopened chat whose messages could not be read. */
+  onRetryHistory?: (sessionId: string) => void;
   /** Error cards link to account pages (see AttentionBanner); the buddy leaves it off. */
   accountLinks?: boolean;
   // App owns the native:queue-remove invoke, the QUEUED_MESSAGE_REMOVED dispatch, the toast and the input-bar ref
@@ -108,6 +133,8 @@ interface Props {
   /** The buddy's chat window hosts this view. No room for a side pane, so it never opens the files drawer or a
    *  game, and a Preview card asks the main window. Spacing is the buddy's own CSS (buddy.css), not this flag. */
   compact?: boolean;
+  /** Set when this chat crashed: Close and Resume for its 'Session ended unexpectedly.' notice. */
+  ended?: React.ComponentProps<typeof AttentionBanner>['ended'];
 }
 
 // Memoised at the bottom of the file (WHY there).
@@ -122,7 +149,12 @@ const MODEL_LOADING_DEMOS: Record<string, Omit<React.ComponentProps<typeof Model
   unloaded: { ...DEMO_BASE, modelState: 'sleeping', everResident: true },
 };
 
-function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
+// Retry and Stop are one-way sends: offline they would vanish without a word, so say so instead.
+function whenConnected(send: () => void): void {
+  if (!refusedWhileDisconnected()) send();
+}
+
+function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, onRetryHistory, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact, ended }: Props) {
   const demoLoading = modelLoadingDemo ? workbenchModelLoading() : null; // workbench review only
   // Paused while hidden: an unstamped session's lookup registers a listener and reads
   // the provider lists, and a hidden tab does no work (performance.md rule 2).
@@ -130,6 +162,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const native = provider === 'native';
   const activeProviderType = useModelProviderType(native ? model : null, native ? providerType : null, !visible);
   const state = useChatState(sessionId, { paused: !visible }); // WHY paused: hidden, it redrew per streamed word; live again on show (see useChatState)
+  useNoToolsNotice(sessionId, state.sessionContext);
   const dispatch = useChatDispatch();
   // The control card's Try again reads this chat's live state (a refused retry leaves when the reply ends).
   // A ref, not a new subscription, so no row re-renders.
@@ -164,7 +197,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // `visible`, which also depends on the chat/terminal toggle).
   useSessionPreviewListener(sessionId, sessionActive && !compact, artifactDispatch);
   // WHY drawerOpen &&: expand is app-wide, so ungated it hid every OTHER session's chat.
-  const drawerExpanded = drawerOpen && drawerExpandedFlag;
+  const drawerExpanded = !compact && drawerOpen && drawerExpandedFlag;
   // The game pane and artifact drawer share the framed-shell's right slot.
   // The game pane wins when both are somehow open (App also enforces mutual
   // exclusivity, so this is just a render-time safety net).
@@ -173,7 +206,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // or opening Games over it, ends the expansion — browser-store).
   const sidePaneExpanded = useBrowserExpanded(sessionId);
   // Either occupant means the right slot is in use → frame the chat accordingly.
-  const rightPaneOpen = gameOpen || drawerOpen;
+  // A compact chat draws no drawer, so it must not make room for one: at phone width that left it blank.
+  const rightPaneOpen = !compact && (gameOpen || drawerOpen);
 
   // Resolve the active project when the artifact drawer opens — SessionDrawer's
   // in-place `save` IPC needs projectRoot/id/name. Lazy + non-blocking (renders
@@ -240,6 +274,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // Ctrl+F find-over-chat-history. Searches the message timeline (contentRef)
   // via the same CSS-Highlight ContentFindBar the artifact viewer uses.
   const [findOpen, setFindOpen] = useState(false);
+  const [findFocusRequest, setFindFocusRequest] = useState(0);
   // Photo-only build: only the chat on screen answers to `shoot` (one ChatView per session).
   useScreenOpen('chat/find', () => setFindOpen(true), undefined, visible);
 
@@ -294,6 +329,16 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // Visible boundaries split presentation, never the turn that owns tools/usage.
   // With no boundary the projection keeps the original timeline reference.
   const presentation = useMemo(() => projectTimeline(state.timeline, state.assistantTurns), [state.timeline, state.assistantTurns]);
+  // Reopened: the last reply failed for a passing reason, or was cut off. Not on a past-chat preview: no live chat
+  // stands behind it, so the button would do nothing.
+  const unfinished = native && !isPastTabId(sessionId) ? unfinishedToShow(state) : null;
+  // The newest turn, when it stopped with the task unfinished (step limit, spending pause, ...) and no other card
+  // is speaking for it: its reason and Keep going are one line at the bottom.
+  const lastEntry = state.timeline[state.timeline.length - 1];
+  const lastTurn = lastEntry?.kind === 'assistant-turn' ? state.assistantTurns.get(lastEntry.turnId) : undefined;
+  const stoppedTurn = native && !state.isThinking && !unfinished && canKeepGoing(lastTurn?.stopReason)
+    && !['error', 'session-died', 'stalled'].includes(state.attentionState) ? lastTurn : undefined;
+
   const archiveBoundary = useMemo(() => findArchiveBoundary(presentation.timeline), [presentation.timeline]);
   // Phone only: which messages keep their time (state/message-time-marks.ts). Null on a computer, so no row's
   // props change there. Touch as well as narrow: width alone would hide times from a mouse user in a narrow window.
@@ -480,6 +525,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
 
   // Arrow key scrolling with acceleration when not typing
   const scrollSpeed = useRef(0);
+  const popupOpen = usePopupOpen();
   useEffect(() => {
     // Gated on `visible`: every open session keeps its ChatView mounted and this listener is on `window`, so
     // ungated one ArrowUp scrolls and un-pins every hidden chat. Same rule as Ctrl+F below.
@@ -493,6 +539,11 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       // its own side — the yield has to happen here.
       if (document.activeElement?.closest('[data-game-keys]')) return;
       if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      // This pane stays mounted and visible behind Settings, the Marketplace, pages and popups: keys pressed there
+      // are not the chat's, and taking them would scroll it unseen and stop it following new replies.
+      // A page's own chat pane sits on that page's screen: only what is over the screen covers it.
+      const inPagePane = !!scrollContainerRef.current?.closest('[data-page-chat]');
+      if (popupOpen({ coveringOnly: true, aboveScreen: inPagePane }) || scrollContainerRef.current?.closest('[data-screen-open="true"]')) return;
       // PageUp/PageDown/Home/End/Space scroll natively (no wheel, touch or arrow),
       // so say so: they lift a quote-chip / Find hold, so reaching the bottom with
       // End re-arms following. The upward ones also un-pin, like ArrowUp.
@@ -502,9 +553,13 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         return;
       }
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      // A list or menu keeps the arrows aimed at it. Not every control: a button keeps focus after a click.
+      if ((e.target as Element | null)?.closest?.('select, [role="listbox"], [role="menu"]')) return;
+      const container = scrollContainerRef.current;
+      // This listener runs first (capture), so it has to stand aside or a question card never hears the arrows.
+      if (container && askCardInView(container)) return;
 
       e.preventDefault();
-      const container = scrollContainerRef.current;
       if (!container) return;
 
       // Accelerate: start at 40px, increase by 20px per repeat, cap at 300px
@@ -538,7 +593,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       // visit at the accelerated speed.
       scrollSpeed.current = 0;
     };
-  }, [visible, releaseStick, noteUserScroll]);
+  }, [visible, releaseStick, noteUserScroll, popupOpen]);
 
   // Ctrl/Cmd+F opens the chat-history find bar. Only the visible ChatView
   // responds (one per session is mounted). Defers to the artifact drawer's own
@@ -550,14 +605,22 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || (e.key !== 'f' && e.key !== 'F')) return;
       if (e.defaultPrevented) return;
+      // Projects and a page cover the chat (App marks its column): a search box opened under them is never seen.
+      // A page's own chat pane is beside the page, so only what is over the screen covers it.
+      const inPagePane = !!scrollContainerRef.current?.closest('[data-page-chat]');
+      // On a phone nothing carries that mark, so the chat under an open page asks the page's shortcut block.
+      if (inPagePane ? popupOpen({ coveringOnly: true, aboveScreen: true })
+        : globalShortcutsBlocked() || document.querySelector('[data-screen-open="true"]')) return;
       const drawer = document.querySelector('.framed-shell .drawer-pane');
-      if (drawer && drawer.matches(':hover')) return; // drawer owns find when hovered
+      // The drawer owns find while pointed at, or typed in with a file open (its list alone has no search).
+      if (drawer && (drawer.matches(':hover') || document.activeElement?.closest('.drawer-pane [data-find-owner]'))) return;
       e.preventDefault();
       setFindOpen(true);
+      setFindFocusRequest((n) => n + 1);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [visible]);
+  }, [visible, popupOpen]);
 
   // A click on a "quoted words" chip (chat-ref-highlight.ts) scrolls to a message that may still be a spacer.
   // Release the stick here: a programmatic scroll does not un-pin, so when the spacer became its real body the
@@ -656,7 +719,10 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       }
       // Pick this option in the live Ink menu (a digit, or verified navigation),
       // then mark the card answered — only once Claude Code took it (answerPrompt).
-      return answerPrompt(sessionId, button, () => dispatch({ type: 'COMPLETE_PROMPT', sessionId, promptId, selection: label }));
+      noteExitChoice(sessionId, label);
+      const sent = answerPrompt(sessionId, button, () => dispatch({ type: 'COMPLETE_PROMPT', sessionId, promptId, selection: label }));
+      void sent?.then((r) => { if (!r.ok) forgetExitChoice(sessionId); });
+      return sent;
     },
     [sessionId, dispatch],
   );
@@ -742,6 +808,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     // WHY: every open session's ChatView stays mounted, and waiting cards listen
     // for keys on `window` — only the chat on screen may answer them.
     <CardKeysLiveContext.Provider value={visible}>
+    <HelperAsksBelowContext.Provider value>
     {/* WHY: clocks inside this chat (thinking line, running-command seconds)
         stand still while it is hidden — see on-screen-context.ts. */}
     <OnScreenContext.Provider value={visible}>
@@ -802,13 +869,19 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           {visible && <ChatEdgeFade belowFindRow={findOpen} />}
           {/* Center the hint between measured chrome edges, clearing even a
               floating header's extra margin. Use the actual provider name. */}
-          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && (
+          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && state.history?.failed && onRetryHistory && (
+            // WHY instead of the hint: "Start a conversation" over a reopened chat reads as its history being gone.
+            <div className="absolute inset-x-0 flex items-center justify-center px-4" style={{ top: 'var(--top-chrome-bottom, 3rem)', bottom: 'var(--bottom-chrome-height, 5rem)' }}>
+              <ErrorState variant="inline" message="Couldn't load this conversation's messages." busy={state.history.loading} onRetry={() => onRetryHistory(sessionId)} />
+            </div>
+          )}
+          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && !(state.history?.failed && onRetryHistory) && (
             <div
               // select-none: a hint, not content; Ctrl+A must not paint it.
               className="empty-chat-hint absolute inset-x-0 flex items-center justify-center text-fg-muted text-sm pointer-events-none select-none"
               style={{ top: 'var(--top-chrome-bottom, 3rem)', bottom: 'var(--bottom-chrome-height, 5rem)' }}
             >
-              Start a conversation with {assistantName(provider)}
+              {state.history?.retrying ? 'Loading conversation…' : `Start a conversation with ${assistantName(provider)}`}
             </div>
           )}
           {/* Chat-history find bar: a sibling of the scroll container so its own text isn't matched, in its own ROW
@@ -816,6 +889,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               `.find-row`'s top margin clears the overlaid header. */}
           {findOpen && (
             <ChatFindBar
+              focusRequest={findFocusRequest}
+              partial={history.hasMore}
               state={state}
               sessionId={sessionId}
               contentRef={contentRef}
@@ -907,6 +982,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                     // chunks only while that is true (MarkdownContent `live`).
                     streaming={isAssistant && !!turn && streamingTurnId === turn.id}
                     latest={isAssistant && idx === lastAssistantIdx}
+                    noteOnRow={isAssistant && entry.turnId === stoppedTurn?.id}
                     archived={lastArchiveIdx >= 0 && idx < lastArchiveIdx}
                     archiveKind={archiveKind}
                     foldHeight={foldHeight}
@@ -939,6 +1015,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 ends — endTurn() clears isThinking — so they must render even
                 when !isThinking. 'stuck' only occurs mid-thinking, so it stays
                 gated on the thinking area. */}
+            {state.sessionContext?.notSaved && <NotSavedNotice error={state.sessionContext.notSaved} />}
             {(() => {
               const thinkingArea = state.isThinking && !hasAwaitingApproval && !hasRunningTools;
               // 'stalled' is here not because it is terminal (the turn is alive) but because it must render even
@@ -965,14 +1042,18 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                   : <ThinkingIndicator stallWarning={state.stallWarning} promptProcessing={state.promptProcessing} lastOutputAt={state.lastOutputAt} providerType={activeProviderType} />;
               }
               if (state.attentionState !== 'ok' && (thinkingArea || terminalAttention)) {
+                const ownEngine = provider === 'native'; // only that runtime can summarise or restart an engine
                 return (
                   <AttentionBanner
                     state={state.attentionState}
+                    ended={ended}
                     anthropicRequestId={lastTurnRequestId}
                     errorMessage={state.errorMessage}
                     errorCode={state.errorCode}
                     errorKind={state.errorKind}
-                    providerType={activeProviderType}
+                    // An error card keeps naming the provider that failed, not the one switched to since.
+                    providerType={(state.attentionState === 'error' && state.errorFrom?.providerType) || activeProviderType}
+                    modelChanged={!!state.errorFrom && !!model && model !== state.errorFrom.model}
                     stalledSince={state.stalledSince}
                     // Native sessions get the stuck line without the
                     // "check Terminal view" pointer — they have no Terminal.
@@ -982,31 +1063,45 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                     onOpenProviderSettings={onOpenProviderSettings}
                     onSwitchProviders={onSwitchProviders}
                     accountLinks={accountLinks}
+                    summarising={!!state.compactionPending}
                     // Stalled card only. Retry re-runs the PARKED STEP, deliberately not sendNativeMessage, which
                     // would fork the conversation mid-turn. An ENDED turn's Try again runs the model again on the
                     // history as it stands, never a new message.
                     onRetry={state.attentionState === 'stalled'
-                      ? () => window.claude.native.retry(sessionId)
+                      ? () => whenConnected(() => window.claude.native.retry(sessionId))
                       : state.attentionState === 'error' && provider === 'native'
-                        ? () => window.claude.native.continueTurn(sessionId)
+                        ? () => { void continueTurn(sessionId); }
                         : undefined}
-                    onSummarise={provider === 'native' ? () => { void summariseAndContinue(sessionId); } : undefined}
+                    onSummarise={ownEngine ? () => { void summariseAndContinue({ sessionId, dispatch, getSession: getSessionForRows }); } : undefined}
+                    onRestartEngine={ownEngine ? () => restartEngineAndContinue(sessionId) : undefined}
                     // Stop is ESC: the existing interrupt path, which already
                     // ends the turn cleanly and flushes the partial text to disk.
                     onStop={state.attentionState === 'stalled'
-                      ? () => window.claude.native.interrupt(sessionId)
+                      ? () => whenConnected(() => window.claude.native.interrupt(sessionId))
                       : undefined}
                   />
                 );
               }
-              // The newest turn stopped at its step limit and nothing is running: Keep going continues the task.
-              const lastEntry = state.timeline[state.timeline.length - 1];
-              const lastTurn = lastEntry?.kind === 'assistant-turn' ? state.assistantTurns.get(lastEntry.turnId) : undefined;
-              if (provider === 'native' && !state.isThinking && canKeepGoing(lastTurn?.stopReason)) {
-                return <KeepGoingRow onKeepGoing={() => window.claude.native.continueTurn(sessionId)} />;
+              // Reopened: the last reply failed for a passing reason, or was cut off. Not on a past-chat preview: no
+              // live chat stands behind it, so the button would do nothing.
+              if (unfinished) {
+                return <KeepGoingRow
+                  line="This reply didn't finish."
+                  button={unfinished === 'cut-off' ? 'Keep going' : 'Try again'}
+                  onKeepGoing={() => { void continueTurn(sessionId); }} />;
+              }
+              // One line: why it stopped, with Keep going (the turn draws no note of its own then).
+              if (stoppedTurn) {
+                return <KeepGoingRow
+                  line={stopReasonCopy(stoppedTurn.stopReason!, provider, stoppedTurn.usage?.spendPausedUsd)}
+                  onKeepGoing={() => { void continueTurn(sessionId); }} />;
               }
               return null;
             })()}
+            {/* A plan limit stopped this chat: offer to continue at the reset (outside the block above, so it
+                sits under the limit's own error card too). */}
+            <LimitResumeRow sessionId={sessionId} visible={visible}
+              underLimitCard={state.attentionState === 'error' && isPlanLimitMessage(state.errorMessage)} />
             {/* The Browser's ask card: the assistant is waiting on the person (site permission, final step,
                 "needs you", download). Reads only this conversation's slice. */}
             {browserSupported() ? <BrowserAskCard sessionId={sessionId} />
@@ -1040,7 +1135,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
             {...(demoLoading
               ? MODEL_LOADING_DEMOS[demoLoading] ?? MODEL_LOADING_DEMOS['1']
               : { modelState: state.modelState, modelInfo: state.modelInfo, loadedBytes: state.modelLoadedBytes,
-                loadExpectedMs: state.modelLoadExpectedMs, everResident: state.modelEverResident, isThinking: state.isThinking })}
+                loadExpectedMs: state.modelLoadExpectedMs, unloadReason: state.modelUnloadReason, everResident: state.modelEverResident, isThinking: state.isThinking })}
             onReload={(modelId) => { void Promise.resolve(window.claude.models.load(modelId, sessionId)).catch((e) => announceFailed('reload the model', e)); }}
           />
         </div>
@@ -1083,6 +1178,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       </div>
 
       <ReadAloudHost sessionId={sessionId} visible={visible} />
+      <ChatAnnouncer visible={visible} asks={[...awaitingTools, ...helperAsks]} thinking={state.isThinking} turnId={state.currentTurnId} turns={state.assistantTurns} />
       {/* Jump to bottom button — .jump-to-bottom class handles glassmorphism
          offset so the button appears above the frosted input bar.
          Positioned in the outer absolute div so it floats above the full
@@ -1109,6 +1205,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       />
     </div>
     </OnScreenContext.Provider>
+    </HelperAsksBelowContext.Provider>
     </CardKeysLiveContext.Provider>
   );
 }

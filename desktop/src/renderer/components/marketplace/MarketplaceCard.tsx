@@ -1,15 +1,18 @@
 // One card for skills, themes, plugins and integrations (the latter via iconUrl). Every card
 // wears the shared outline: no accent-coloured borders.
 
+import { isOwnSkill } from './own-skill';
 import { announceFailed } from '../../utils/announce';
 import { memo, useId, useState } from "react";
 import type { SkillEntry, SkillComponents } from "../../../shared/types";
 import type { ThemeRegistryEntryWithStatus } from "../../../shared/theme-marketplace-types";
 import { useMarketplaceStats } from "../../state/marketplace-stats-context";
 import { useMarketplace, installTrackingKey } from "../../state/marketplace-context";
-import InstallFavoriteCorner from "./InstallFavoriteCorner";
+import InstallFavoriteCorner, { OFFLINE_INSTALL } from "./InstallFavoriteCorner";
+import { useNetworkOnline } from "../../hooks/useNetworkOnline";
 import UpdateButton from "./UpdateButton";
 import { ScanBadge, AuthorBadge } from "./TrustBadges";
+import { useUnsupportedOn } from './unsupported-plugins';
 import { capabilityLine } from "./CapabilityList";
 import { ChipRow, CountChip, ThumbsChip } from "./FactChips";
 import { Button, Callout, Chip, Pill } from "../ui";
@@ -70,6 +73,7 @@ function componentSummary(c: SkillComponents | null | undefined): string | null 
 function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, suppressCorner, statusBadge, pluginBadge, compact }: Props) {
   const stats = useMarketplaceStats();
   const mp = useMarketplace();
+  const offline = !useNetworkOnline();
   const kind = item.kind;
   // Same key builder as marketplace-context, or progress never matches.
   const installKey = kind === "theme"
@@ -120,12 +124,14 @@ function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, su
   // `!isInstalled` is load-bearing: an ALREADY-installed item is described by the
   // locally scanned entry, which carries no sourceType at all, and this must not
   // strip its favorite star (the corner's installed state) on that account.
-  const notInstallable = kind === "skill" && !isInstalled && !isInstallableSource(item.entry);
+  const unsupportedOn = useUnsupportedOn(item.kind === 'skill' ? item.entry : null);
+  const notInstallable = kind === "skill" && !isInstalled && (!isInstallableSource(item.entry) || !!unsupportedOn);
   const corner = suppressCorner || notInstallable ? null : kind === "skill" ? (
     <InstallFavoriteCorner inline installed={isInstalled} installing={isInstalling} favorited={isFavorited} onInstall={install} onToggleFavorite={toggleFavorite} />
   ) : isInstalled ? (
     <InstallFavoriteCorner inline installed installing={isInstalling} favorited={isFavorited} onInstall={install} onToggleFavorite={toggleFavorite} />
   ) : null;
+  const own = item.kind === 'skill' && isOwnSkill(item.entry);
   const capLine = catalog ? capabilityLine(catalog.capabilities) : null;
   // WHY one chip row right under the name (decisions "Item card chips", U-1: "all the chips
   // should be in the same row right below the name"; "Item card text order", CA-1: the footer
@@ -138,14 +144,16 @@ function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, su
     <>
       {catalog && <ScanBadge scan={catalog.scan} responsiveLabel />}
       {author && <AuthorBadge author={author} />}
+      {own && <Chip>Made by you</Chip>}
       {typeLabel && <Chip>{typeLabel}</Chip>}
+      {unsupportedOn && !isInstalled && <Chip>{unsupportedOn} only</Chip>}
       {peekChip && <Chip>{peekChip}</Chip>}
       {pluginStats && <ThumbsChip up={pluginStats.thumbs_up} down={pluginStats.thumbs_down} />}
       {installs > 0 && <CountChip n={installs} word="install" />}
       {likes > 0 && <CountChip n={likes} word="like" />}
     </>
   );
-  const hasFactChips = !!(catalog || author || typeLabel || peekChip || pluginStats || installs > 0 || likes > 0);
+  const hasFactChips = !!(own || catalog || author || typeLabel || unsupportedOn || peekChip || pluginStats || installs > 0 || likes > 0);
 
   const title = item.kind === "skill" ? item.entry.displayName : item.entry.name;
   // The notice sits inside the card. Its click must not also open details.
@@ -248,12 +256,13 @@ function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, su
         <div className="shrink-0 flex flex-col items-end gap-1.5">
           {showUpdateAction && <UpdateButton id={updateId} kind={kind} />}
           {!suppressCorner && !notInstallable && kind === 'skill' && !isInstalled && !isInstalling && (
-            <Tooltip text="Install">
+            <Tooltip text={offline ? OFFLINE_INSTALL : 'Install'}>
               <button
                 type="button"
-                onClick={(e) => { e.stopPropagation(); install(); }}
+                onClick={(e) => { e.stopPropagation(); if (!offline) install(); }}
                 aria-label="Install"
-                className="p-3 rounded-md text-fg-dim hover:text-fg hover:bg-inset transition-colors"
+                aria-disabled={offline || undefined}
+                className={`p-3 rounded-md transition-colors ${offline ? 'text-fg-faint cursor-default' : 'text-fg-dim hover:text-fg hover:bg-inset'}`}
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -311,7 +320,9 @@ function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, su
             </div>
           )}
           <div className="min-w-0">
-            <h3 className="font-medium text-fg truncate text-sm sm:text-base">{title}</h3>
+            {/* Two lines on a phone: one line cut "Oracle AI Data Platform Work…" alike on three different plugins.
+                Wider cards keep `truncate`: a one-line clamp breaks at a word and shows less of the name. */}
+            <h3 className="font-medium text-fg text-sm sm:text-base max-sm:break-words max-sm:line-clamp-2 sm:truncate">{title}</h3>
             {isLocalTheme && (
               <div className="mt-1 inline-flex items-center gap-1 group relative">
                 <span className="text-3xs px-2 py-0.5 rounded-full bg-accent/15 text-accent border border-accent/30">
@@ -335,7 +346,7 @@ function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, su
                   role="tooltip"
                   className="pointer-events-none absolute top-full left-0 mt-1 w-64 z-20 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity layer-surface p-3 text-xs text-fg-2 leading-relaxed"
                 >
-                  Local only. Built by you with Claude — not in the marketplace, so it can't be shared or re-downloaded. Deleting it removes the files permanently. You can publish it later from the theme detail view.
+                  Only on this device until you publish it from the theme's detail view. Deleting it removes the files permanently.
                 </div>
               </div>
             )}

@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { fetchWithIdleLimit } from './fetch-idle';
+import { offlineOr } from './network-check';
 import crypto from 'crypto';
 import path from 'path';
 import os from 'os';
@@ -13,7 +14,11 @@ import { THEMES_DIR, listUserThemes, userThemeManifest } from './theme-watcher';
 import { synthesizeLocalThemeEntries, type LocalThemeRecord } from './local-theme-synthesizer';
 import { generateThemePreview } from './theme-preview-generator';
 import { SkillConfigStore } from './skill-config-store';
-import { themeFingerprint } from '../shared/theme-fingerprint';
+import { themeFingerprint, themeFilesChanged } from '../shared/theme-fingerprint';
+import { isNewerVersion } from '../shared/version-compare';
+import type { ItemUpdate } from '../shared/update-available';
+import type { ThemeInstallResult, ThemeUpdateResult } from '../shared/skills-types';
+import { folderHash, keepCopy, previousPath } from './plugin-files';
 import { formatBytes } from '../shared/format-bytes';
 
 // Registry is fetched from this URL (GitHub Pages or raw GitHub)
@@ -26,6 +31,7 @@ const REGISTRY_URL =
 const CACHE_DIR = path.join(os.homedir(), '.claude', 'youcoded-cache');
 const CACHE_PATH = path.join(CACHE_DIR, 'theme-registry.json');
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const STALE_LIST = 'did not match the reviewed version';
 
 // Max total download size per theme (10 MB)
 const MAX_THEME_SIZE_BYTES = 10 * 1024 * 1024;
@@ -145,11 +151,25 @@ export class ThemeMarketplaceProvider {
     if (!url.startsWith(THEME_FILES_ORIGIN)) return `Theme file ${label} is not hosted by the theme store`;
     if (expected === undefined) return null;
     const actual = crypto.createHash('sha256').update(bytes).digest('hex');
-    return actual === expected.toLowerCase() ? null : `Theme file ${label} did not match the reviewed version`;
+    return actual === expected.toLowerCase() ? null : `Theme file ${label} ${STALE_LIST}`;
+  }
+
+  async installTheme(slug: string): Promise<ThemeInstallResult & { keptCopy?: string }> {
+    const result = await this.installThemeOnce(slug);
+    return result.status === 'failed' && result.error ? { ...result, error: await offlineOr(result.error) } : result;
+  }
+
+  private async installThemeOnce(slug: string): Promise<ThemeInstallResult & { keptCopy?: string }> {
+    const first = await this.downloadTheme(slug);
+    if (!first.error?.endsWith(STALE_LIST)) return first;
+    // The fingerprints come from a list cached for 15 minutes while files come from the store as it is now, so a
+    // theme updated in between never matches. Read the list again once before reporting it.
+    this.invalidateRegistryCache();
+    return this.downloadTheme(slug);
   }
 
   // Download the manifest and assets, check and sanitize them, then write.
-  async installTheme(slug: string): Promise<{ status: 'installed' | 'failed'; error?: string }> {
+  private async downloadTheme(slug: string): Promise<ThemeInstallResult & { keptCopy?: string }> {
     try {
       // Validate slug
       if (!SAFE_SLUG_RE.test(slug)) {
@@ -160,7 +180,7 @@ export class ThemeMarketplaceProvider {
       const index = await this.fetchRegistry();
       const entry = index.themes.find(t => t.slug === slug);
       if (!entry) {
-        return { status: 'failed', error: 'Theme not found in registry' };
+        return { status: 'failed', error: 'Couldn’t find that theme in the theme list.' };
       }
 
       // Download manifest
@@ -190,7 +210,7 @@ export class ThemeMarketplaceProvider {
           // Validate relative path (no path traversal)
           const resolved = path.resolve(themeDir, relativePath);
           if (!resolved.startsWith(themeDir + path.sep)) {
-            return { status: 'failed', error: `Invalid asset path: ${relativePath}` };
+            return { status: 'failed', error: `This theme names a file that isn’t allowed: ${relativePath}` };
           }
 
           const assetRes = await fetchWithIdleLimit(url);
@@ -206,6 +226,24 @@ export class ThemeMarketplaceProvider {
             return { status: 'failed', error: 'Theme exceeds 10MB size limit' };
           }
           downloads.push({ resolved, buffer });
+        }
+      }
+
+      // An update replaces the folder's files: keep a copy of a theme that was edited here (or that has
+      // no recorded fingerprint), and remove what the new version dropped. Only files an install itself
+      // recorded are removed.
+      let keptCopy: string | undefined;
+      const previous = this.configStore?.getPackage?.(`theme:${slug}`);
+      if (previous && fs.existsSync(themeDir)) {
+        if (!previous.filesHash || (await folderHash(themeDir)) !== previous.filesHash) {
+          const backup = previousPath(`theme-${slug}`);
+          await fs.promises.cp(themeDir, backup, { recursive: true });
+          keptCopy = backup;
+        }
+        const written = new Set(downloads.map((d) => d.resolved));
+        for (const relative of previous.themeFiles ?? []) {
+          const old = path.resolve(themeDir, relative);
+          if (old.startsWith(themeDir + path.sep) && !written.has(old)) await fs.promises.rm(old, { force: true });
         }
       }
 
@@ -233,6 +271,8 @@ export class ThemeMarketplaceProvider {
             // WHY: remember which file list we just installed so a later in-place edit (same
             // version number) is noticed. Undefined when the store listed no hashes -> stays quiet.
             themeFingerprint: themeFingerprint(entry),
+            themeFiles: Object.keys(entry.assetUrls ?? {}),
+            filesHash: (await folderHash(themeDir)) || undefined,
             components: [{
               type: 'theme',
               path: themeDir,
@@ -244,14 +284,33 @@ export class ThemeMarketplaceProvider {
         }
       }
 
-      return { status: 'installed' };
+      return { status: 'installed', ...(keptCopy ? { keptCopy } : {}) };
     } catch (err: any) {
       return { status: 'failed', error: err?.message ?? 'Unknown error' };
     }
   }
 
+  /** Installed themes with a newer version or changed files in the store. */
+  async listUpdates(): Promise<ItemUpdate[]> {
+    const packages = this.configStore?.getPackages() ?? {};
+    if (!Object.keys(packages).some((k) => k.startsWith('theme:'))) return [];
+    const out: ItemUpdate[] = [];
+    for (const theme of (await this.fetchRegistry()).themes) {
+      const pkg = packages[`theme:${theme.slug}`];
+      if (!pkg || !(isNewerVersion(pkg.version, theme.version) || themeFilesChanged(pkg.themeFingerprint, themeFingerprint(theme)))) continue;
+      const changed = !!pkg.filesHash && (await folderHash(path.join(THEMES_DIR, theme.slug))) !== pkg.filesHash;
+      out.push({ id: theme.slug, name: theme.name, kind: 'theme', ...(changed ? { changed } : {}) });
+    }
+    return out;
+  }
+
   // Re-downloads over the same folder; the person's config is not touched.
-  async updateTheme(slug: string): Promise<{ ok: boolean; newVersion?: string; error?: string }> {
+  async updateTheme(slug: string, confirmed?: boolean): Promise<ThemeUpdateResult> {
+    const recorded = this.configStore?.getPackage?.(`theme:${slug}`)?.filesHash;
+    if (!confirmed && recorded && (await folderHash(path.join(THEMES_DIR, slug))) !== recorded) {
+      const name = (await this.fetchRegistry()).themes.find((t) => t.slug === slug)?.name ?? slug;
+      return { ok: false, needsOk: { id: slug, name, kind: 'theme', changed: true } };
+    }
     // Re-install overwrites everything at the same path
     const result = await this.installTheme(slug);
     if (result.status === 'failed') {
@@ -261,7 +320,7 @@ export class ThemeMarketplaceProvider {
     // Read back the version from registry for the response.
     const index = await this.fetchRegistry();
     const entry = index.themes.find(t => t.slug === slug);
-    return { ok: true, newVersion: entry?.version };
+    return { ok: true, newVersion: entry?.version, ...(result.keptCopy ? { keptCopy: result.keptCopy } : {}) };
   }
 
   // Refuses to delete a theme the person made.
@@ -281,9 +340,12 @@ export class ThemeMarketplaceProvider {
       // Read manifest and verify it's a community theme
       const raw = JSON.parse(await fs.promises.readFile(manifestPath, 'utf-8'));
       if (raw.source !== 'community') {
-        return { status: 'failed', error: 'Cannot uninstall non-community themes via marketplace' };
+        return { status: 'failed', error: 'Only themes from the community can be uninstalled here.' };
       }
 
+      // Edited here: set aside rather than deleted, as an edited plugin is.
+      const recorded = this.configStore?.getPackage?.(`theme:${slug}`)?.filesHash;
+      if (recorded && (await folderHash(themeDir)) !== recorded) await keepCopy(themeDir, `theme-${slug}`);
       await fs.promises.rm(themeDir, { recursive: true, force: true });
 
       // Mirror of install: remove the package entry.

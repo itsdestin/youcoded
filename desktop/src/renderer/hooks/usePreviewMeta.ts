@@ -1,6 +1,7 @@
 // Tags + note for a PREVIEWED (past) conversation in SessionDrawer. Optimistic apply, revert
 // on refusal or throw, as ResumeBrowser does.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
+import { announceFailed, announceNoteNotSaved, announceNoteSaved } from '../utils/announce';
 import { plainMessage } from '../utils/ipc-error';
 import type { SessionFlagName } from '../../shared/types';
 
@@ -61,52 +62,56 @@ export function usePreviewMeta(id: string | null): PreviewMetaApi {
     return () => { cancelled = true; };
   }, [id, attempt]);
 
+  // A write can answer (or be retried from its notice) after another conversation is on screen: only the one
+  // it was for is redrawn.
+  const shown = useRef(id);
+  shown.current = id;
+  const redraw = (target: string, change: (s: PreviewMetaState) => PreviewMetaState) => {
+    if (shown.current === target) setState(change);
+  };
+
   // Not memoized, so rollback sees the latest state.
   const toggleTag = async (tagId: string, next: boolean) => {
     // Never write what could not be read.
     if (!id || state.unreadable) return;
-    const apply = (val: boolean) => setState((s) => ({
+    const apply = (val: boolean) => redraw(id, (s) => ({
       ...s,
       tags: val ? [...new Set([...s.tags, tagId])] : s.tags.filter((t) => t !== tagId),
     }));
+    const failed = (cause: unknown) => { apply(!next); announceFailed('save this tag change', cause); };
     apply(next);
     try {
       const res: any = await window.claude.session.setTag(id, tagId, next);
-      if (res && res.ok === false) apply(!next);
-    } catch (e) {
-      apply(!next);
-      // eslint-disable-next-line no-console
-      console.error('preview meta: setTag failed', e);
-    }
+      if (res && res.ok === false) failed(res);
+    } catch (e) { failed(e); }
+  };
+
+  const writeNote = async (target: string, note: string, prevNote: string) => {
+    const apply = (text: string) => redraw(target, (s) => ({ ...s, note: text }));
+    const failed = (cause: unknown) => { apply(prevNote); announceNoteNotSaved(target, cause, () => { void writeNote(target, note, prevNote); }); };
+    apply(note);
+    try {
+      const res: any = await window.claude.session.setNote(target, note);
+      if (res && res.ok === false) failed(res);
+      else announceNoteSaved(target);
+    } catch (e) { failed(e); }
   };
 
   const saveNote = async (note: string) => {
     // Never overwrite an unread note.
     if (!id || state.unreadable) return;
-    const prevNote = state.note;
-    setState((s) => ({ ...s, note }));
-    try {
-      const res: any = await window.claude.session.setNote(id, note);
-      if (res && res.ok === false) setState((s) => ({ ...s, note: prevNote }));
-    } catch (e) {
-      setState((s) => ({ ...s, note: prevNote }));
-      // eslint-disable-next-line no-console
-      console.error('preview meta: setNote failed', e);
-    }
+    await writeNote(id, note, state.note);
   };
 
   const toggleFlag = async (flag: SessionFlagName, next: boolean) => {
     if (!id || state.unreadable) return;
-    const apply = (val: boolean) => setState((s) => ({ ...s, flags: { ...s.flags, [flag]: val } }));
+    const apply = (val: boolean) => redraw(id, (s) => ({ ...s, flags: { ...s.flags, [flag]: val } }));
+    const failed = (cause: unknown) => { apply(!next); announceFailed('save this change', cause); };
     apply(next);
     try {
       const res: any = await window.claude.session.setFlag(id, flag, next);
-      if (res && res.ok === false) apply(!next);
-    } catch (e) {
-      apply(!next);
-      // eslint-disable-next-line no-console
-      console.error('preview meta: setFlag failed', e);
-    }
+      if (res && res.ok === false) failed(res);
+    } catch (e) { failed(e); }
   };
 
   return { ...state, toggleTag, saveNote, toggleFlag, reload: () => setAttempt((a) => a + 1) };

@@ -28,6 +28,8 @@ export type DevSubmitResult =
   | { ok: false; needsBrowser: true; fallbackUrl: string; truncated: boolean }
   | { ok: false; error: string; fallbackUrl: string };
 
-export type DevSetupWorkspaceResult = { ok: true; path: string } | { ok: false; error: string };
-export interface DevSetupStatus { state: 'idle' | 'running' | 'ready' | 'failed'; path?: string; error?: string }
+/** Which part of the code setup failed, so the screen can say it. */
+export type DevSetupStep = 'tools' | 'download' | 'setup';
+export type DevSetupWorkspaceResult = { ok: true; path: string } | { ok: false; error: string; step?: DevSetupStep };
+export interface DevSetupStatus { state: 'idle' | 'running' | 'ready' | 'failed'; path?: string; error?: string; step?: DevSetupStep }
 export interface DevOpenSessionInArgs { cwd: string; initialInput?: string }

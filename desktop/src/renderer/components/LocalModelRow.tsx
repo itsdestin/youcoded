@@ -1,15 +1,18 @@
 // Local models → one downloaded (or downloading) model: its state, its buttons and deleting it.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, CARD_LEVEL_2, ProgressBar, Callout, ErrorState, AnchorTip, Dialog, Pill } from './ui';
 import type { DownloadProgress, InstalledLocalModel } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
+import { announceFailed } from '../utils/announce';
 import { stripSplitSuffix } from '../../shared/gguf-split';
+import { nativeModelLabel } from '../../shared/native-model-label';
+import { LOCAL_MODELS_CHANGED_EVENT } from '../../shared/model-manager-types';
 import { useScreenOpen } from '../shoot-mode';
 import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
 import { Tooltip } from './ui';
 
-import { gb, LocalBrandMark } from './local-model-fit';
-import { formatGbNumber } from '../../shared/format-bytes';
+import { gb, LocalBrandMark, cancelAndWait } from './local-model-fit';
+import { formatGbNumber, formatMbWhole } from '../../shared/format-bytes';
 import { ModelSettingsDialog } from './LocalModelSettingsDialog';
 
 // ── Local model rows ─────────────────────────────────────────────────────────
@@ -21,14 +24,14 @@ function percentOf(onDisk: number, total: number | null): number | null {
 }
 
 /** Name without the quality tag and split marker (-00001-of-00004). */
-function displayName(model: InstalledLocalModel): string {
+export function displayName(model: InstalledLocalModel): string {
   let name = stripSplitSuffix(model.id);
   if (model.quant) {
     const at = name.toLowerCase().lastIndexOf(`-${model.quant.toLowerCase()}`);
     if (at > 0) name = name.slice(0, at);
   }
   // A model whose whole id is its quant keeps the id.
-  return name || model.id;
+  return nativeModelLabel(name) || model.id;
 }
 
 /* A problem is a notice box inside the row's card, with its options. */
@@ -56,6 +59,11 @@ export function LocalModelRow({
   const [failedAction, setFailedAction] = useState<'vision' | 'delete' | 'resume' | null>(null);
   // A download failure with no retry button opens a bug report.
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
+  // The confirm buttons open under the row, which can be past the bottom of the panel.
+  const confirmRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (confirming) confirmRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [confirming]);
   // Only complete models have settings.
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Photo-only build: every row registers this name, so only one is `enabled`.
@@ -108,18 +116,10 @@ export function LocalModelRow({
     setActionError(null);
     try {
       // Events lag: cancel a live download and await 'cancelled' before removing .partial.
-      if (live) {
-        await new Promise<void>((resolve) => {
-          const off = window.claude.models.onDownloadProgress((p: DownloadProgress) => {
-            if (p.downloadId === live.downloadId && p.state === 'cancelled') { off(); resolve(); }
-          });
-          window.claude.models.downloadCancel(live.downloadId).catch(() => { off(); resolve(); });
-          // In case the event is lost.
-          setTimeout(() => { off(); resolve(); }, 5000);
-        });
-      }
+      if (live) await cancelAndWait(live.downloadId);
       // main refuses if its fresh file list differs from the one shown.
       await window.claude.models.delete(model.id, model.folder && model.files ? model.files.map((f) => f.name) : undefined);
+      window.dispatchEvent(new Event(LOCAL_MODELS_CHANGED_EVENT));
       setConfirming(false);
       setPopupOpen(false);
       await onRefresh();
@@ -133,8 +133,6 @@ export function LocalModelRow({
     }
   };
 
-  // Quality tag and plain gloss.
-  const quality = [model.quant, model.quantDescription].filter(Boolean).join(' · ');
 
   // A bar whenever a download is short of its total.
   const showBar = Boolean(live) || (model.status === 'unfinished' && pct != null);
@@ -143,7 +141,7 @@ export function LocalModelRow({
   const liveWord = live ? (live.state === 'verifying' ? 'Verifying' : 'Downloading') : null;
   const progressText = showBar
     ? (liveWord ? `${liveWord} · ` : '')
-      + `${pct ?? 0}% — ${formatGbNumber(onDisk)} of ${gb(total ?? 0)}`
+      + `${pct ?? 0}% — ${(total ?? 0) < 1_000_000_000 ? formatMbWhole(onDisk) : formatGbNumber(onDisk)} of ${gb(total ?? 0)}`
       + (live && live.parts > 1 ? ` · part ${live.currentPart} of ${live.parts}` : '')
     : null;
 
@@ -168,7 +166,8 @@ export function LocalModelRow({
             </Tooltip>
             {subtitle && <p className="text-3xs text-fg-muted">{subtitle}</p>}
             {/* Free to wrap. */}
-            {quality && <p className="text-3xs text-fg-muted">{quality}</p>}
+            {/* The plain words only: the quality code is in the name's tooltip, with the full id. */}
+            {model.quantDescription && <p className="text-3xs text-fg-muted">{model.quantDescription}</p>}
             {/* A line under the name (a third button would squeeze it); outlined, never underlined. */}
             {model.status === 'complete' && model.vision === 'available' && !live && !confirming && !(failedAction === 'vision' && actionError) && (
               <Button variant="secondary" size="sm" onClick={() => void addVision()} disabled={busy} className="mt-1">
@@ -198,7 +197,7 @@ export function LocalModelRow({
               )}
               {live ? (
                 // "Pause" because every byte is kept; no Delete, which looks alike but loses them.
-                <Button variant="secondary" size="sm" onClick={() => void window.claude.models.downloadCancel(live.downloadId)}>
+                <Button variant="secondary" size="sm" onClick={() => void window.claude.models.downloadCancel(live.downloadId).catch((e) => announceFailed('pause the download', e))}>
                   Pause
                 </Button>
               ) : (
@@ -223,7 +222,8 @@ export function LocalModelRow({
           <Callout
             tone={problem === 'damaged' ? 'danger' : 'warning'}
             className="mt-2"
-            title={problem === 'damaged' ? 'Damaged download' : 'Download interrupted'}
+            // The person's own Pause is not something that went wrong.
+            title={problem === 'damaged' ? 'Damaged download' : model.paused || progress?.state === 'cancelled' ? 'Paused' : 'Download interrupted'}
             actions={(
               <>
                 <Button variant="danger-outline" size="sm" onClick={askDelete} disabled={busy}>
@@ -250,7 +250,7 @@ export function LocalModelRow({
 
         {/* The warning names the real size. */}
         {confirming && (
-          <div className="mt-2 space-y-2">
+          <div ref={confirmRef} className="mt-2 space-y-2">
             <Callout tone="danger">
               {model.status === 'complete'
                 ? `This removes the model file (${gb(model.sizeBytes)}) from this computer. Re-downloading it later will take a while.`
@@ -340,7 +340,7 @@ function ModalityMark({ vision }: { vision: 'ready' | 'available' | 'none' }) {
         ? 'You can attach pictures and screenshots; the model reads them.'
         : vision === 'available'
           ? 'Reads text only for now. Add its vision file below to let it see images.'
-          : 'Reads text only. This model family has no vision file.'}
+          : 'Reads text only. No vision file was found for this model.'}
     </AnchorTip>
   );
 }

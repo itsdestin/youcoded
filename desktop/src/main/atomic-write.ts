@@ -1,12 +1,25 @@
 // A reader sees the old whole file or the new whole file, never half.
+import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
 // A counter as well as the pid: two overlapping writes in one process must not share a temp name.
 // pid keeps the dev instance and the installed app apart.
 let atomicWriteSeq = 0;
+// A temporary file is named after its target, cut short when the two would pass the file system's 255-byte limit.
+const TMP_STEM_MAX_BYTES = 200;
+export function tmpStem(targetBase: string): string {
+  if (Buffer.byteLength(targetBase) <= TMP_STEM_MAX_BYTES) return targetBase;
+  let head = '';
+  for (const char of targetBase) {
+    if (Buffer.byteLength(head + char) > TMP_STEM_MAX_BYTES - 9) break;
+    head += char;
+  }
+  return `${head}~${createHash('sha1').update(targetBase).digest('hex').slice(0, 8)}`;
+}
 // Ends in `.tmp` so the project watcher ignores it: a save must not show a second file.
-const tmpPathFor = (target: string) => `${target}.tmp.${process.pid}.${atomicWriteSeq++}.tmp`;
+const tmpPathFor = (target: string) =>
+  path.join(path.dirname(target), `${tmpStem(path.basename(target))}.tmp.${process.pid}.${atomicWriteSeq++}.tmp`);
 
 // Windows refuses a rename onto a file that another rename or a virus scanner has open at that
 // instant; it succeeds a few milliseconds later.
@@ -46,10 +59,10 @@ function existing(target: string, mode?: number): { target: string; mode?: numbe
 }
 
 // The async writer's form: it runs on busy paths, so it must not block.
-async function existingAsync(target: string, mode?: number): Promise<{ target: string; mode?: number }> {
+async function existingAsync(target: string, mode?: number, followLinks = true): Promise<{ target: string; mode?: number }> {
   try {
     const kept = (await fs.promises.stat(target)).mode & 0o777;
-    return { target: await fs.promises.realpath(target), mode: mode ?? kept };
+    return { target: followLinks ? await fs.promises.realpath(target) : target, mode: mode ?? kept };
   } catch {
     return { target, mode }; // benign: no file yet, so there is nothing to keep
   }
@@ -63,9 +76,10 @@ const giveUpKeptMode = (asked: number | undefined) => (err: unknown): void => {
 
 /** Atomic write via temp file + rename; creates the folder, and a failed write removes its temp file.
  *  Mode bits are passed at creation AND chmod'ed: the umask and some filesystems alter the former.
- *  `opts.fsync` flushes file and folder, for documents the person cannot regenerate. */
-export async function atomicWrite(path_: string, content: string | Uint8Array, opts?: { mode?: number; fsync?: boolean }): Promise<void> {
-  const { target, mode } = await existingAsync(path_, opts?.mode);
+ *  `opts.fsync` flushes file and folder, for documents the person cannot regenerate.
+ *  A linked file is written through; `followLinks: false` replaces the link instead. */
+export async function atomicWrite(path_: string, content: string | Uint8Array, opts?: { mode?: number; fsync?: boolean; followLinks?: boolean }): Promise<void> {
+  const { target, mode } = await existingAsync(path_, opts?.mode, opts?.followLinks);
   const tmpPath = tmpPathFor(target);
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
   try {

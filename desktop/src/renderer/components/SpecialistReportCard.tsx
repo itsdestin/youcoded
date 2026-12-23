@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ChatMessage } from '../../shared/types';
 import type { InjectedMeta } from '../state/chat-types';
 import MarkdownContent from './MarkdownContent';
+import { specialistFailureText } from '../utils/specialist-failure';
 import { CheckIcon, FailIcon, ChevronIcon } from './Icons';
 import { formatBubbleTime } from '../utils/format-time';
 import { Tooltip } from './ui';
@@ -37,9 +38,10 @@ export default React.memo(function SpecialistReportCard({ message, injected, met
   const detailParts: string[] = [];
   if (spec?.description) detailParts.push(spec.description);
   if (spec && spec.steps !== undefined) detailParts.push(`${spec.steps} step${spec.steps === 1 ? '' : 's'}`);
-  if (!spec) detailParts.push(first.replace(/^\[[^\]]*\]\s*/, ''));
+  const shown = (text: string) => (failed ? specialistFailureText(text, !spec) : text);
+  if (!spec) detailParts.push(shown(first).replace(/^\[[^\]]*\]\s*/, ''));
   const detail = detailParts.join(' · ');
-  const body = spec ? (rest || first) : message.content;
+  const body = shown(spec ? (rest || first) : message.content);
 
   return (
     <div className="px-4 py-1" data-testid="specialist-report-card" data-injected={injected} data-status={failed ? 'failed' : 'completed'}>

@@ -114,8 +114,9 @@ export async function readTranscriptPage(args: PageArgs): Promise<TranscriptPage
     } else if (scanStart === 0) {
       startByte = 0; // the whole remaining file is fewer than PAGE_TURNS turns
     } else {
-      // Byte cap hit: start at the oldest boundary; with none (one colossal turn), the window edge.
-      startByte = boundaries.length ? boundaries[0] : scanStart;
+      // Byte cap hit: start at the oldest boundary; with none (one colossal turn), at the first WHOLE line, so the
+      // line lying across the window edge is read by the next page. A window with no whole line starts at its edge.
+      startByte = boundaries.length ? boundaries[0] : (lines[0]?.offset ?? scanStart);
     }
     const hasMore = startByte > 0;
 

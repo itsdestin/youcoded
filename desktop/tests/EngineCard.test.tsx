@@ -190,3 +190,55 @@ describe('EngineCard — first status check fails', () => {
     expect(status).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('EngineCard — an install it did not start', () => {
+  afterEach(() => { cleanup(); });
+  const running = {
+    ...installed('b1', 'b1'), installed: false, installedVersion: null, state: 'not-installed' as const,
+    installing: true, installProgress: { kind: 'download', receivedBytes: 20_000_000, totalBytes: 40_000_000 },
+  };
+
+  it('shows its progress instead of offering Install again', async () => {
+    mountClaude(running);
+    const { getByText, queryByText } = render(<EngineCard />);
+    await flush();
+    await waitFor(() => expect(getByText('Installing…')).toBeTruthy());
+    expect(getByText(/Downloading… 20 MB of 40 MB/)).toBeTruthy();
+    expect(queryByText('Install')).toBeNull();
+  });
+
+  it('its failure is shown, with Try again', async () => {
+    const install = mountClaude(running);
+    let push: (p: unknown) => void = () => {};
+    (window as any).claude.engine.onInstallProgress = vi.fn((cb) => { push = cb; return () => {}; });
+    const { getByText } = render(<EngineCard />);
+    await flush();
+    act(() => push({ kind: 'error', message: 'The engine download kept failing.' }));
+    expect(getByText('The engine download kept failing.')).toBeTruthy();
+    await act(async () => { fireEvent.click(getByText('Try again')); });
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('EngineCard — AMD software check', () => {
+  afterEach(() => { cleanup(); });
+
+  it('a failed check says so in the box with Try again; Check again answers "Still not found"', async () => {
+    mountClaude({ ...installed('b1', 'b1'), backendOptions: [{ backend: 'rocm', state: 'needs-prereqs' }] });
+    const prereqs = vi.fn()
+      .mockRejectedValueOnce(new Error('the check did not run'))
+      .mockResolvedValue({ satisfied: false, command: 'sudo pacman -S rocm' });
+    (window as any).claude.engine.prereqs = prereqs;
+    const { getByText, queryByText } = render(<EngineCard showDetails />);
+    await flush();
+    fireEvent.click(getByText('Advanced'));
+    await act(async () => { fireEvent.click(getByText('Set up')); });
+    expect(getByText('the check did not run')).toBeTruthy();
+    expect(queryByText('Checking this computer…')).toBeNull();
+    await act(async () => { fireEvent.click(getByText('Try again')); });
+    expect(queryByText('the check did not run')).toBeNull();
+    expect(queryByText('Still not found.')).toBeNull();
+    await act(async () => { fireEvent.click(getByText('Check again')); });
+    expect(getByText('Still not found.')).toBeTruthy();
+  });
+});

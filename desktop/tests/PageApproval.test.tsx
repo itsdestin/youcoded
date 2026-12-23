@@ -47,6 +47,19 @@ describe('the approval screen', () => {
     expect(document.querySelector('[data-device-extra]')).toBeNull();
   });
 
+  it('says what Plaid is at its key step, and names the page author only for the page’s own steps', () => {
+    const plaid = { id: 'bank', kind: 'plaid' as const, environment: 'production' as const, approved: false };
+    render(<PageApproval page={page([plaid])} onNotNow={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByText(/apply to Plaid for access/)).toBeInTheDocument();
+    expect(screen.getByText('Where to find it:')).toBeInTheDocument();
+    expect(screen.queryByText(/page's author/)).toBeNull();
+    cleanup();
+    render(<PageApproval page={page([{ ...plaid, keyHelp: { steps: ['Ask your bank.'] } }])} onNotNow={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByText("Where to find it, from this page's author:")).toBeInTheDocument();
+  });
+
   // A short field error is the shared FieldError, never a plain grey line.
   it('shows a bad device address as the shared field error under the address box', () => {
     const { container } = render(<FieldError as="div" size="2xs">x</FieldError>);
@@ -58,6 +71,24 @@ describe('the approval screen', () => {
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('That address is this computer, not a device in your home.');
     expect(alert.className).toBe(shared);
+  });
+
+  // After a wrong key the person removes the connection and connects again; the card offered the same key.
+  it('asks for a new key when the saved one was refused, and still lets them pick the saved one', () => {
+    render(<PageApproval page={page([{ id: 'w', kind: 'key', service: 'Weather Co', address: 'api.weather.example', access: 'lookup', placement: { in: 'query', name: 'k' }, savedKey: true, keyRefused: true, approved: false } as never])} onNotNow={() => {}} />);
+    expect(screen.getByText("Weather Co refused your saved key. You'll paste a new one next.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Use the saved key' }));
+    expect(screen.getByText('Uses your saved Weather Co key.')).toBeInTheDocument();
+  });
+
+  it('says a program changed when it was allowed before, instead of looking like the first time', () => {
+    const { unmount } = render(<PageApproval page={page([{ id: 'p', kind: 'program', file: 'list.mjs', approved: false, changed: true }])} onNotNow={() => {}} />);
+    expect(screen.getByText('This page changed')).toBeInTheDocument();
+    expect(screen.getByText('list.mjs changed since you allowed it.')).toBeInTheDocument();
+    unmount();
+    render(<PageApproval page={page([{ id: 'p', kind: 'program', file: 'list.mjs', approved: false }])} onNotNow={() => {}} />);
+    expect(screen.getByText('Before this page opens')).toBeInTheDocument();
+    expect(screen.queryByText(/changed since/)).toBeNull();
   });
 
   it('says so when allowing failed, and does not pretend the page opened', async () => {
@@ -92,6 +123,29 @@ describe('a page that may open a new conversation', () => {
     expect(screen.getByText(/Open a new-conversation window with a message this page writes\./)).toBeInTheDocument();
     expect(screen.getByText("You'll see the message and choose the project before anything is sent.")).toBeInTheDocument();
     // No key or address to enter: the one press allows it.
+    expect(screen.getByRole('button', { name: 'Allow and open' })).toBeEnabled();
+  });
+});
+
+// Pages sharing (slice 4): a page from someone else asks for one tick before its program may run, and main is told the tick was given.
+describe('a program on a page that came from someone else', () => {
+  const program = [{ id: 'helper', kind: 'program' as const, file: 'bills.mjs', approved: false }];
+
+  it('keeps Allow off until the tick inside the warning is given, then tells main the program was acknowledged', async () => {
+    const approve = vi.fn(async (_id: string, _keys: Record<string, string>, _a?: unknown, _f?: unknown, _ack?: string[]) => ({ ok: true as const, pages: [] }));
+    (window as unknown as { claude: unknown }).claude = { pages: { approve } };
+    render(<PageApproval page={{ ...page(program), foreign: true }} onNotNow={() => {}} />);
+    expect(screen.getByText('Nobody has reviewed this program. It can do anything you can do on this computer.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Allow and open' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /I understand, and I trust where this page came from/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Allow and open' }));
+    await waitFor(() => expect(approve).toHaveBeenCalledTimes(1));
+    expect(approve.mock.calls[0][4]).toEqual(['helper']);
+  });
+
+  it('shows no warning and no tick for the person\'s own page', () => {
+    render(<PageApproval page={page(program)} onNotNow={() => {}} />);
+    expect(screen.queryByText(/Nobody has reviewed this program/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Allow and open' })).toBeEnabled();
   });
 });

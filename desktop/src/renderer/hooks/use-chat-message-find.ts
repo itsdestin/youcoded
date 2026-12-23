@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { SessionChatState } from '../state/chat-types';
 import type { ChatFindAdapter } from '../components/ContentFindBar';
-import { ChatMessageFindIndex, extractMessageFindRows, messageBodyBlocks, resolveBodyRanges } from '../components/chat-message-find';
+import { ChatMessageFindIndex, extractMessageFindRows, resolveBodyRanges } from '../components/chat-message-find';
 
 /** Find over loaded chat messages. No work on streamed renders; the cache goes on close. */
 export function useChatMessageFind(
@@ -40,13 +40,7 @@ export function useChatMessageFind(
   useEffect(() => () => { indexRef.current?.clear(); }, []);
 
   return useMemo(() => {
-    const expected = new Map<string, number>();
     const hitKey = (id: string, body: number) => `${id}\u0000${body}`;
-    const agrees = (id: string, bodyIndex: number, body: HTMLElement) => {
-      const source = indexRef.current?.blocksOf(id, bodyIndex);
-      const actual = messageBodyBlocks(body);
-      return !!source && source.length === actual.length && source.every((value, i) => value === actual[i]);
-    };
     return {
       subscribe(listener) {
         listeners.current.add(listener);
@@ -54,7 +48,7 @@ export function useChatMessageFind(
       },
       async search(query, signal) {
         // Opening Find parses nothing until there is a query.
-        if (!query) { indexRef.current?.clear(); expected.clear(); return { hits: [], pending: false }; }
+        if (!query) { indexRef.current?.clear(); return { hits: [], pending: false }; }
         const { timeline, assistantTurns } = stateRef.current;
         const index = indexRef.current!;
         if (timeline.some((entry) => entry.kind === 'assistant-turn' && !assistantTurns.has(entry.turnId)))
@@ -69,11 +63,12 @@ export function useChatMessageFind(
             setTimeout(() => { if (!signal.aborted) emitRefresh(); }, 0);
           }
         };
-        const hits = await index.prepareSearch(extractMessageFindRows(timeline, assistantTurns), query, signal);
+        const rows = extractMessageFindRows(timeline, assistantTurns);
+        const hits = await index.prepareSearch(rows, query, signal);
         if (!hits || signal.aborted) { finish(); return null; }
         const counts = new Map<string, number>();
         for (const hit of hits) counts.set(hitKey(hit.id, hit.body), (counts.get(hitKey(hit.id, hit.body)) ?? 0) + 1);
-        // The stream moved on: publish this snapshot's count, then refresh (comparing to newer DOM would stay pending).
+        // The stream moved on: publish this snapshot's count, then refresh (never count newer DOM into an older snapshot).
         const advanced = stateRef.current.timeline !== timeline || stateRef.current.assistantTurns !== assistantTurns;
         const mounted = advanced ? [] : contentRef.current?.querySelectorAll<HTMLElement>('[data-message-find-body]') ?? [];
         let sliceStart = performance.now();
@@ -85,9 +80,9 @@ export function useChatMessageFind(
           const id = body.closest<HTMLElement>('[data-entry-key]')?.dataset.entryKey;
           if (!id) continue;
           const bodyIndex = Number(body.dataset.messageFindBody);
-          if (!agrees(id, bodyIndex, body)
-              || resolveBodyRanges(body, query).length !== (counts.get(hitKey(id, bodyIndex)) ?? 0))
-            { finish(); return { hits: [], pending: true }; }
+          // WHY the screen wins for a drawn message: the source index cannot mirror every Markdown shape (task lists,
+          // footnotes), and one disagreeing reply used to blank Find for the whole chat.
+          counts.set(hitKey(id, bodyIndex), resolveBodyRanges(body, query).length);
           // Slice the DOM check too.
           if (++checked >= 12 || performance.now() - sliceStart >= 6) {
             await new Promise<void>((done) => setTimeout(done, 0));
@@ -95,10 +90,13 @@ export function useChatMessageFind(
           }
         }
         if (signal.aborted) { finish(); return null; }
-        expected.clear();
-        for (const [key, count] of counts) expected.set(key, count);
         finish();
-        return { hits, pending: false };
+        // Rebuilt in reading order from the corrected counts.
+        return {
+          hits: rows.flatMap((row) => row.bodies.flatMap((_text, body) =>
+            Array.from({ length: counts.get(hitKey(row.id, body)) ?? 0 }, (_, ordinal) => ({ id: row.id, body, ordinal })))),
+          pending: false,
+        };
       },
       beforeReveal: releaseStick,
       pin(hit) { return revealAndPin(hit.id); },
@@ -128,10 +126,11 @@ export function useChatMessageFind(
             if (readBody()) finish(readBody());
           });
         }
-        if (!body || signal.aborted || !row.isConnected || !agrees(hit.id, hit.body, body)) return null;
+        if (!body || signal.aborted || !row.isConnected) return null;
+        // A folded message was counted from its source: if the screen shows fewer, take the last one. None at all
+        // returns null, and the bar's second look then counts this message from the screen.
         const ranges = resolveBodyRanges(body, query);
-        if (ranges.length !== expected.get(hitKey(hit.id, hit.body))) return null;
-        return ranges[hit.ordinal] ?? null;
+        return ranges[Math.min(hit.ordinal, ranges.length - 1)] ?? null;
       },
     };
   }, [contentRef, getEntryEl, revealAndPin, unfoldNearViewport, releaseStick]);

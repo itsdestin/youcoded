@@ -12,7 +12,7 @@ import org.json.JSONObject
  * only downloads from these, so the two cannot disagree.
  */
 object PairedDeviceStore {
-    private const val ENCRYPTED_PREFS = "remote_devices_encrypted"
+    const val ENCRYPTED_PREFS = "remote_devices_encrypted"
     private const val LEGACY_PREFS = "remote_devices"
     private const val KEY = "paired_devices"
     private const val DEFAULT_PORT = 9900
@@ -49,6 +49,13 @@ object PairedDeviceStore {
             app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
         }
     }
+
+    /** The unencrypted store used while the keystore is down. */
+    fun plainPrefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+
+    /** Whether [store] is the encrypted one, not the stand-in used while the keystore is down. */
+    fun isEncrypted(store: SharedPreferences): Boolean = store === encrypted
 
     fun write(context: Context, listJson: String, op: JSONObject) {
         val p = prefs(context)

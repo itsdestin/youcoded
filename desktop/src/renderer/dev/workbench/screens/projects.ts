@@ -28,6 +28,13 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/remove/missing', 'dialog'), params: { projects: 'many' } },
   pr('projects/add', 'dialog'),
   pr('projects/turn-on-sync', 'dialog'),
+  // Chat import, one entry per state (`?chatImport=` in mock/files.ts).
+  { ...pr('projects/add#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, mark: 'projects/add' },
+  pr('projects/import-chats', 'dialog'),
+  { ...pr('projects/import-chats#wrong-file', 'dialog', 'error-state'), params: { chatImport: 'wrong' }, open: ['Choose the .zip file'] },
+  { ...pr('projects/import-chats#found', 'dialog'), params: { chatImport: 'found' }, open: ['Choose the .zip file'] },
+  { ...pr('projects/import-chats#importing', 'dialog'), params: { chatImport: 'importing' }, open: ['Choose the .zip file', 'Import 412 chats'] },
+  { ...pr('projects/import-chats#done', 'dialog'), params: { chatImport: 'found' }, open: ['Choose the .zip file', 'Import 412 chats'] },
   pr('projects/files/folder/docs', 'view'),
   { ...pr('projects/files/folder/Locked', 'view', 'error-state'), params: { filesLocked: '1' } },
 ];

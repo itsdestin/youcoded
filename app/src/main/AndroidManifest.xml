@@ -11,6 +11,8 @@
          microphone at runtime if the app also declares it here up front; without
          this line the request silently fails and the voice button is dead. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- WHY: Android 9 refuses a download into Downloads without it; Android 10 and later need no permission. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- WHY: declaring RECORD_AUDIO makes Google Play assume the app REQUIRES a
          microphone and hide it from any device without one. Saying required=false
@@ -59,6 +61,24 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- WHY: "Share → YouCoded" from any app (ShareActivity.kt). Invisible; copies the shared item and opens the app.
+             Exported because other apps start it, so the code trusts nothing it is handed. taskAffinity="" keeps it
+             out of the app's own task. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|locale|fontScale|density">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
 

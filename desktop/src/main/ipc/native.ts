@@ -8,6 +8,9 @@ import { isContextMode } from '../../shared/context-preferences';
 import { findProjectInstructionsPath, locateContextFile, readWholeContextFile } from '../claude-code-context';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { noteModelUsed } from '../conversations/service';
+import { pluginsRoot } from '../plugin-home';
+import { isBundledSkill } from '../../shared/bundled-plugins';
+import { skillsDeps } from './skills';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { promptBlocks } from '../agy/attachments';
 import { noteMilestone } from '../analytics-service';
@@ -66,7 +69,8 @@ function locateSkillCached(sessions: Parameters<typeof locateContextFile>[0], se
 /** True when a skill file's REAL path is inside a folder skills live in; a phone is refused otherwise. */
 async function insideSkillsRoot(realFile: string, cwd: string | undefined): Promise<boolean> {
   const home = os.homedir();
-  const roots = [path.join(home, '.claude', 'skills'), path.join(home, '.claude', 'plugins'), ...(cwd ? [path.join(cwd, '.claude', 'skills')] : [])];
+  // pluginsRoot(): our plugins live in the app's folder, so a skill's real path is there (plugin-home.ts).
+  const roots = [path.join(home, '.claude', 'skills'), path.join(home, '.claude', 'plugins'), pluginsRoot(), ...(cwd ? [path.join(cwd, '.claude', 'skills')] : [])];
   for (const r of roots) {
     const rr = await fs.promises.realpath(r).catch(() => null);
     if (rr && (realFile === rr || realFile.startsWith(rr + path.sep))) return true;
@@ -167,7 +171,7 @@ export const nativeChannels: MainChannelDef[] = [
   } }),
   defineChannel({ name: IPC.NATIVE_RETRY, kind: 'on', handler: ({ sessionId }, ctx) => { ctx.runtime?.nativeHost.retryStalledStep(sessionId); } }),
   // Try again / Keep going; the host refuses unless idle.
-  defineChannel({ name: IPC.NATIVE_CONTINUE_TURN, kind: 'on', handler: ({ sessionId }, ctx) => { ctx.runtime?.nativeHost.continueTurn(sessionId); } }),
+  defineChannel({ name: IPC.NATIVE_CONTINUE_TURN, kind: 'handle', handler: ({ sessionId }, ctx) => ctx.runtime?.nativeHost.continueTurn(sessionId) ?? false }),
   defineChannel({ name: IPC.NATIVE_STARTUP_ACTION, kind: 'handle', handler: ({ sessionId, attemptId, action }, ctx) => {
     const host = ctx.runtime?.nativeHost;
     const ok = host?.startupAction(sessionId, attemptId, action) ?? false;
@@ -194,7 +198,14 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.NATIVE_INVOKE_SKILL, kind: 'handle',
     handler: async ({ sessionId, skill, args }, ctx) => {
-      try { return await ctx.runtime!.nativeHost.invokeSkill(sessionId, skill, args); }
+      try {
+        const result = await ctx.runtime!.nativeHost.invokeSkill(sessionId, skill, args);
+        // A built-in the launch download has not brought yet: fetch it now, so Try again can work.
+        if (!result.ok && result.reason === 'not-a-skill' && result.detail !== 'claude-code-only' && isBundledSkill(skill)) {
+          void skillsDeps().skillProvider.ensureBundledPluginsInstalled();
+        }
+        return result;
+      }
       catch (err: any) { return { ok: false as const, reason: 'error', detail: err?.message ?? String(err) }; }
     },
   }),
@@ -263,6 +274,8 @@ export const nativeChannels: MainChannelDef[] = [
   }),
   defineChannel({ name: IPC.NATIVE_GET_STEP_GUARD, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.read() : null }),
   defineChannel({ name: IPC.NATIVE_SET_STEP_GUARD, kind: 'handle', handler: ({ value }, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.update(value) : null }),
+  defineChannel({ name: IPC.NATIVE_GET_SPEND_PAUSE, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.readSpendPause() : null }),
+  defineChannel({ name: IPC.NATIVE_SET_SPEND_PAUSE, kind: 'handle', handler: ({ value }, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.updateSpendPause(value) : null }),
 
   defineChannel({ name: IPC.NATIVE_SESSIONS_LIST, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.nativeHost.listAsync() : [] }),
   defineChannel({ name: IPC.NATIVE_KILL_SHELL, kind: 'handle', handler: ({ sessionId, shellId }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.killShell(sessionId, shellId) : { ok: false as const, reason: 'not-live' } }),
@@ -305,8 +318,8 @@ export const nativeChannels: MainChannelDef[] = [
         };
         // Project files ask the host first; skills are judged first. The host's path is judged too.
         const askHost = async (): Promise<unknown | undefined> => {
-          if (kind === 'user' || !host) return undefined;
-          const fromHost = host.sessionContextText(sessionId, kind as 'project' | 'skill', id);
+          if (!host) return undefined;
+          const fromHost = host.sessionContextText(sessionId, kind, id);
           if ('error' in fromHost && fromHost.error === 'not-live') return undefined;
           if (!('error' in fromHost)) {
             // No path means nothing to judge, so it is not sent: fall through to our own lookup.
@@ -325,19 +338,19 @@ export const nativeChannels: MainChannelDef[] = [
         const located = typeof found === 'string' ? { path: found } : found ?? { error: 'not-found' };
         if ('error' in located) {
           // The host may have loaded a skill our scan cannot place.
-          if (kind === 'skill') { const answered = await askHost(); if (answered !== undefined) return answered as never; }
+          if (kind !== 'project') { const answered = await askHost(); if (answered !== undefined) return answered as never; }
           return located;
         }
         const judged = await judge(located.path);
         if ('error' in judged) return judged;
-        if (kind === 'skill') { const answered = await askHost(); if (answered !== undefined) return answered as never; }
+        if (kind !== 'project') { const answered = await askHost(); if (answered !== undefined) return answered as never; }
         // Read exactly the path that was judged (no second lookup).
         try {
           const text = await fs.promises.readFile(judged.real, 'utf8');
           return { path: located.path, text, full: text, truncated: false };
         } catch { return { error: 'unreadable' }; }
       }
-      if (kind !== 'user' && host) {
+      if (host) {
         const fromHost = host.sessionContextText(sessionId, kind, id);
         if (!('error' in fromHost) || fromHost.error !== 'not-live') return fromHost;
       }

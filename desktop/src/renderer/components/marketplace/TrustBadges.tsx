@@ -32,21 +32,22 @@ export function sourceExplainer(origin: CatalogMeta['origin']): string {
 }
 
 export const SCAN_LABEL: Record<ScanStatus, string> = {
-  checked: 'Likely safe',
+  checked: 'Scanned',
   caution: 'Caution',
-  unchecked: 'Not checked',
+  unchecked: 'Not reviewed',
 };
 
-export function scanExplainer(scan: CatalogMeta['scan']): string {
+/** `beside`: shown inside "What this can do" itself, so it must not send the person there. */
+export function scanExplainer(scan: CatalogMeta['scan'], beside = false): string {
   const n = scan.findings?.length ?? 0;
   if (scan.status === 'checked') {
-    return `An automatic check read every file in this version${scan.checkedAt ? ` on ${new Date(scan.checkedAt).toLocaleDateString()}` : ''} and found nothing suspicious. "Likely" because no check is perfect — see "What this can do" for what it actually does.`;
+    return `An automatic check read every file in this version${scan.checkedAt ? ` on ${new Date(scan.checkedAt).toLocaleDateString()}` : ''} and found nothing suspicious. No scan is perfect${beside ? '.' : ' — see "What this can do" for what it actually does.'}`;
   }
   if (scan.status === 'caution') {
-    return `The automatic check found ${n} thing${n === 1 ? '' : 's'} worth reading before you install — they are listed under "What this can do".`;
+    return `The automatic check found ${n} thing${n === 1 ? '' : 's'} worth reading before you install — they are listed ${beside ? 'above' : 'under "What this can do"'}.`;
   }
-  // "Not checked" must hand the check back to the person with something to look at.
-  return 'We haven\'t checked this one — read "What this can do" and look at the source before you install it.';
+  // "Not reviewed" must hand the check back to the person with something to look at.
+  return `We haven't reviewed this one — ${beside ? '' : 'read "What this can do" and '}look at the source before you install it.`;
 }
 
 const BADGE = CHIP;
@@ -65,7 +66,7 @@ export function ShieldIcon({ status, size = 12 }: { status: ScanStatus; size?: n
 
 const SHIELD_TONE: Record<ScanStatus, string> = {
   checked: 'text-fg-dim',
-  caution: 'text-amber-400',
+  caution: 'text-warning-fg',
   unchecked: 'text-fg-muted',
 };
 

@@ -4,7 +4,7 @@ import React from 'react';
 import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { ChatProvider, useChatDispatch } from '../state/chat-context';
-import { useStreamingGate } from './useStreamingGate';
+import { useStreamingGate, isStoppableCompaction } from './useStreamingGate';
 
 function Providers({ children }: { children: React.ReactNode }) {
   return <ChatProvider>{children}</ChatProvider>;
@@ -126,5 +126,15 @@ describe('useStreamingGate', () => {
       result.current.dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: 's1', exitCode: 1 });
     });
     expect(result.current.gate).toBe(false);
+  });
+});
+
+describe('a summary the app runs shows Stop', () => {
+  const pending = { compactionPending: { id: 'c', startedAt: 1, beforeContextTokens: null } };
+  it('for built-in and Antigravity chats: without it a phone has no way to stop a long /compact', () => {
+    expect(isStoppableCompaction(pending, 'native')).toBe(true);
+    expect(isStoppableCompaction(pending, 'antigravity')).toBe(true);
+    expect(isStoppableCompaction(pending, 'claude')).toBe(false);
+    expect(isStoppableCompaction({ compactionPending: null }, 'native')).toBe(false);
   });
 });

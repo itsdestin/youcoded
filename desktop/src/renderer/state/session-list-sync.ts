@@ -25,11 +25,12 @@ export function withAnnouncedName<T extends { id: string; name?: string }>(prev:
 /** Only ids present when the reconnect FIRES can be dropped: a session created while the
  *  computer builds its list is not in the reply. A failed ask changes nothing. */
 export function useDropEndedSessionsOnReconnect(
-  registry: { get(): { sessions: ReadonlyArray<{ id: string }>; moved: ReadonlyMap<string, unknown> } },
+  registry: { get(): { sessions: ReadonlyArray<{ id: string }>; moved: ReadonlyMap<string, unknown>; ended: ReadonlyMap<string, unknown> } },
   remove: (id: string) => void,
 ): void {
   useOnRemoteReconnect(() => {
-    const keep = (id: string) => String(id).startsWith('pending-handoff:') || registry.get().moved.has(id);
+    // Moved and crashed pills stay: each is on screen to say what happened.
+    const keep = (id: string) => String(id).startsWith('pending-handoff:') || registry.get().moved.has(id) || registry.get().ended.has(id);
     const heldThen = registry.get().sessions.map((s) => ({ id: s.id }));
     void (window.claude.session.list() as Promise<unknown>).then((list) => { for (const id of endedSessionIds(heldThen, list, keep)) remove(id); }).catch(() => {});
   });

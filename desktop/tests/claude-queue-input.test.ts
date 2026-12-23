@@ -76,8 +76,10 @@ describe('Claude queue file instructions', () => {
   it('refuses an unavailable explicit attachment instead of claiming its contents are present', async () => {
     await expect(prepareClaudeQueueInput({ text: 'Read it', attachments: [path.join(cwd, 'gone.pdf')], cwd })).rejects.toThrow(/attachment.*unavailable/i);
   });
-  it('does not treat a directory as an attached file', async () => {
-    await expect(prepareClaudeQueueInput({ text: 'Read it', attachments: [cwd], cwd })).rejects.toThrow(/not a file/i);
+  // A folder dragged onto the box: the path is passed on, never read as contents. Refusing it left the message queued for good.
+  it('passes an attached folder on as a path reference', async () => {
+    const r = await prepareClaudeQueueInput({ text: 'Look in here', attachments: [cwd], cwd });
+    expect(r.wireText).toBe('Look in here\n\nAttached: ' + JSON.stringify(cwd));
   });
   it('bounds file references and rejects invalid inputs before filesystem work', async () => {
     await expect(prepareClaudeQueueInput({ text: 'x', attachments: Array(33).fill('a'), cwd })).rejects.toThrow(/too many/i);

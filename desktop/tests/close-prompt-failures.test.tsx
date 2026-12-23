@@ -21,6 +21,14 @@ describe('applyCloseChoices', () => {
     } };
     expect(await applyCloseChoices('s', choices)).toEqual(['tags', 'note']);
   });
+  it('counts a save the computer answered with a refusal, which does not reject', async () => {
+    (window as any).claude = { session: {
+      setFlag: vi.fn().mockResolvedValue({ ok: true }),
+      setTag: vi.fn().mockResolvedValue({ ok: false, error: 'could not be saved' }),
+      setNote: vi.fn().mockResolvedValue({ ok: false, unsupported: true }),
+    } };
+    expect(await applyCloseChoices('s', choices)).toEqual(['tags']);
+  });
   it('reports nothing when every write lands, and ignores a phone that cannot do it at all', async () => {
     (window as any).claude = { session: { setFlag: vi.fn().mockResolvedValue(undefined), setTag: vi.fn().mockResolvedValue(undefined), setNote: vi.fn().mockResolvedValue(undefined) } };
     expect(await applyCloseChoices('s', choices)).toEqual([]);

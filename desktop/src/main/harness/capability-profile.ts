@@ -103,7 +103,15 @@ export interface DiscoveredModel {
   totalSlots?: number | null;
   /** A custom endpoint on this computer: assume a small window like the local engine's. */
   onThisComputer?: boolean;
+  /** false = the catalog, or a refusal seen this run (rememberNoTools), says this model cannot take tools. */
+  supportsTools?: boolean;
 }
+
+// Models whose provider refused tools this run, so later chats and switches do not pay the refusal again.
+const refusedToolModels = new Set<string>();
+export interface ToolModel { providerId: string; modelId: string }
+export function rememberNoTools(m: ToolModel): void { refusedToolModels.add(`${m.providerId}\0${m.modelId}`); }
+export function refusedTools(m: ToolModel): boolean { return refusedToolModels.has(`${m.providerId}\0${m.modelId}`); }
 
 const SMALL_LOCAL_CONTEXT = 32_768;
 
@@ -135,6 +143,14 @@ function cloudVariant(t: ProfileProviderType): PromptVariant {
 // Hosted providers with large windows we never discover: a null there means "not measured", not
 // small. Not openai-compatible (often a local model in disguise). chatgpt is hosted (272k windows).
 const FRONTIER_PROVIDERS: ReadonlySet<ProfileProviderType> = new Set(['anthropic', 'openai', 'google', 'openrouter', 'chatgpt']);
+
+/** How much one Read, Bash, Grep or Glob may return, as a share of the usual limits. A window under 100k
+ *  tokens gets a share (a 50k-character Read is most of an 8k model's window). Larger windows keep the
+ *  usual limits: raising them would raise what a long chat costs (card #69). */
+export function toolOutputScale(windowTokens: number | null | undefined): number {
+  if (!windowTokens) return 1;
+  return Math.max(0.12, Math.min(1, windowTokens / 100_000));
+}
 
 // The tool presentation this model will run with; separate so injectionSizing shares the precedence.
 function presentationFor(d: DiscoveredModel, registry: KnownModelEntry[]): ToolPresentation {
@@ -255,17 +271,19 @@ export function resolveProfile(d: DiscoveredModel, registry: KnownModelEntry[] =
   const assumedContextWindow = runsHere
     ? UNKNOWN_LOCAL_WINDOW : UNKNOWN_CLOUD_WINDOW;
   const providerType = d.providerType;
+  // A tool-less model sent tools fails every message, so this beats every layer above.
+  const noTools: Partial<CapabilityProfile> = d.supportsTools === false ? { supportsTools: false } : {};
   if (d.providerType !== 'local-engine') {
     // The window is passed because a custom endpoint's cap is limited to half of it.
     const outputCap = outputCapFor(d.providerType, d.maxOutputTokens, d.contextLength ?? assumedContextWindow);
-    return { ...CLOUD_DEFAULT, promptVariant: cloudVariant(d.providerType), ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, runsHere, providerType, ...(outputCap !== undefined ? { outputCap } : {}), ...(publishedOutputMax(d.maxOutputTokens) !== undefined ? { modelMaxOutput: publishedOutputMax(d.maxOutputTokens)! } : {}) };
+    return { ...CLOUD_DEFAULT, promptVariant: cloudVariant(d.providerType), ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, runsHere, providerType, ...(outputCap !== undefined ? { outputCap } : {}), ...(publishedOutputMax(d.maxOutputTokens) !== undefined ? { modelMaxOutput: publishedOutputMax(d.maxOutputTokens)! } : {}), ...noTools };
   }
   const base = localFallback(d.contextLength);
   const known = matchKnownModel(d.modelId, registry);   // LAYER 2 overlay
   // At most half the window (output-cap.ts).
   const localCap = outputCapFor(d.providerType, d.maxOutputTokens, d.contextLength ?? assumedContextWindow);
   const outputCapPart = { ...(localCap !== undefined ? { outputCap: localCap } : {}), ...(publishedOutputMax(d.maxOutputTokens) !== undefined ? { modelMaxOutput: publishedOutputMax(d.maxOutputTokens)! } : {}) };
-  if (!known) return { ...base, ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, runsHere, providerType, ...outputCapPart };
+  if (!known) return { ...base, ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, runsHere, providerType, ...outputCapPart, ...noTools };
   return {
     maxToolPresentation: known.maxToolPresentation ?? base.maxToolPresentation,
     promptVariant: known.promptVariant ?? base.promptVariant,
@@ -288,5 +306,6 @@ export function resolveProfile(d: DiscoveredModel, registry: KnownModelEntry[] =
     runsHere,
     providerType,
     ...outputCapPart,
+    ...noTools,
   };
 }

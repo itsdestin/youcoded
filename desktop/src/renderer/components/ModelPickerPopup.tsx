@@ -6,10 +6,12 @@ import { useEscClose } from '../hooks/use-esc-close';
 import { Button, Callout, Dialog, FieldError, Toggle, LoadingState, OneJobCard, OneJobText, SegmentedTabs, SettingRow } from './ui';
 import { OverlayPanel } from './overlays/Overlay';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
+import { openModelSettings } from './model/ChooseHowPowered';
 import ModelSwitchPrompt, { switchFailureMessage, type ModelSwitchPromptState } from './ModelSwitchPrompt';
 import type { NativeSwitchResult, SessionProvider } from '../../shared/types';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { reportFailure } from '../utils/report-failure';
+import { plainMessage } from '../utils/ipc-error';
 import { useAgySide } from '../state/agy-side-store';
 import { useNativeEffort } from '../hooks/useNativeSessionUsage';
 import { REASONING_LEVELS, type ChatEffort } from '../../shared/reasoning-types';
@@ -30,7 +32,6 @@ const QuietModelPicker = memo(ModelPicker, (prev, next) => {
   }
   return true;
 });
-const openModelProviders = () => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
 
 // Model + effort + fast picker (/model, /fast, /effort). Effort and fast are
 // local state (Claude Code does not transcribe them), forwarded to the PTY.
@@ -252,7 +253,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
       setNativeSwapping(true);
       // The same channel native uses (native:switch-model); main routes an Antigravity chat to set_config_option (the FAMILY; the level is left to agy). Allowed mid-turn.
       const done: NativeSwitchResult = await window.claude.native.switchModel(sid, { providerId: 'antigravity', modelId: c.modelId }, false)
-        .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: err?.message ?? String(err) }));
+        .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: plainMessage(err) }));
       setNativeSwapping(false);
       // Moved chats: report a success for the chat switched; leave the popup alone.
       if (movedAway(sid)) { if (done.status === 'switched') onNativeModelChanged?.(c.modelId, sid); return; }
@@ -294,7 +295,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     try {
       return await window.claude.native.switchModel(sid, { providerId: c.providerId, modelId: c.modelId }, summarize);
     } catch (err: any) {
-      return { status: 'failed', reason: 'error', detail: err?.message ?? String(err) };
+      return { status: 'failed', reason: 'error', detail: plainMessage(err) };
     }
   };
 
@@ -429,7 +430,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     setNativeError(null);
     setPickedAgyLevel(level);
     const done: NativeSwitchResult = await window.claude.native.switchModel(sid, { providerId: 'antigravity', modelId: '', effort: level }, false)
-      .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: err?.message ?? String(err) }));
+      .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: plainMessage(err) }));
     // The popup moved to another chat meanwhile: this answer is not about the chat on screen (its own pick was reset with the switch).
     if (movedAway(sid)) return;
     // Stay open on success: agy's update already shows the level. The pick ends
@@ -492,7 +493,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
                 layout="flat"
                 pinSelectedToTop
                 hideSearch={!isNative}
-                onManageModels={openModelProviders}
+                onManageModels={openModelSettings}
               />
               {/* FieldError: the design guide's error line */}
               {nativeError && <FieldError as="p" className="mt-2">{nativeError}</FieldError>}
@@ -560,6 +561,8 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
               </div>
             )}
 
+            {/* The list holds only this chat's engine, so say where the others are. */}
+            <p className="px-3 pb-3 text-3xs text-fg-muted">For other models, start a new chat.</p>
           </>
         )}
       </OverlayPanel>

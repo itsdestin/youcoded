@@ -1,6 +1,6 @@
 // The StatusBar model chip and "may this session cycle CC aliases?", in one place.
 import type { ModelAlias, ModelChip } from './StatusBar';
-import { nativeModelLabel } from './native-model-label';
+import { nativeModelLabel } from '../../shared/native-model-label';
 import type { AgyConfigState } from '../../shared/agy-model-types';
 import { isClaudeCode } from '../../shared/session-capabilities';
 

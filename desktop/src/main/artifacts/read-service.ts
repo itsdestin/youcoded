@@ -7,6 +7,7 @@ import path from 'path';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { looksBinary, EDIT_MAX_BYTES, FULL_READ_MAX_BYTES, READ_BINARY_MAX_BYTES } from '../../shared/artifacts/editable-path-policy';
 import { decideOverCapRead } from '../../shared/artifacts/over-cap-read';
+import { legacyText, hasUtf16Bom } from './legacy-text';
 import type { ArtifactRecord } from '../../shared/artifacts/types';
 import { readSidecarShared, runSidecarMigration } from './artifact-store';
 import { createExistsProbe } from './exists-probe';
@@ -14,7 +15,9 @@ import { mapLimit } from '../map-limit';
 import { discoveredFileRecord } from './project-file-discovery';
 import { listProjects } from './central-index';
 import { countArtifacts, projectAllFiles, isGatedRoot } from './projects-index';
+import { importedChatCount } from '../chat-import/run-import';
 import { evaluateBinaryRead, isSensitivePath } from './read-binary-access';
+import { authorizeAttachmentRead } from './attachment-read';
 import { isOwnRecordingFile, recordingsRootReal } from '../media/recording-store';
 import { authorizeArtifactRead, isAbsoluteRecorded, judgeRelativeRecord } from './write-authorization';
 import { trackedArtifacts } from './visible-artifacts';
@@ -29,7 +32,7 @@ export function isWithinRoot(resolved: string, root: string, sep: string = path.
 }
 import type { FolderPage, FolderSort } from '../../shared/artifacts/folder-page';
 import { readFolders } from '../saved-folders';
-import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
+import { isPhoneDeniedFile, KEPT_ON_COMPUTER, phoneDeniedByName } from '../phone-read-deny';
 
 const CLAUDE_DIR = path.join(os.homedir(), '.claude');
 
@@ -121,12 +124,12 @@ export async function listAllFiles(projectId: string, opts?: { force?: boolean }
   const p = projects.find((x) => x.id === projectId);
   const projectRoot = p ? p.path : projectId;
   if (isGatedRoot(projectRoot) && !opts?.force) {
-    return { ok: true, files: [], truncated: false, gated: true };
+    return { ok: true, files: [], truncated: false, gated: true, importedChats: undefined };
   }
   // After the gate, so an unforced call never reads or rewrites a home folder's sidecar.
   await repairSidecar(projectRoot);
-  const r = await projectAllFiles(projectRoot);
-  return { ok: true, files: r.files, truncated: r.truncated };
+  const [r, importedChats] = await Promise.all([projectAllFiles(projectRoot), importedChatCount(projectRoot)]);
+  return { ok: true, files: r.files, truncated: r.truncated, ...(importedChats ? { importedChats } : {}) };
 }
 
 /** One page of one folder; no gated-root check, since one readdir is cheap. */
@@ -147,8 +150,7 @@ type ResolvePathError =
   | 'not-a-file'       // inside the folder, but a folder (or other non-file)
   | 'protected-path'   // a credential location refused for reads (editable-path-policy.ts)
   | 'kept-on-computer' // a PHONE only: the phone deny list (phone-read-deny.ts) — a key, a credential, .git…
-  | 'outside-project'  // not inside the folder and not a tracked file
-  | 'not-tracked';     // trackedOnly: not a file this folder's records name (not the gate's not-allowed)
+  | 'outside-project'; // not inside the folder and not a tracked file
 
 export type ResolvePathResult =
   | { ok: true; artifact: ArtifactRecord }
@@ -199,6 +201,7 @@ async function findBesideSessionFiles(
   alreadyTried: string,
   artifacts: readonly ArtifactRecord[],
   near: NearSession,
+  refusePrivate?: boolean,
 ): Promise<string[]> {
   const mine = artifacts
     .filter((a) => a.versions.some((v) => v.sessionId === near.sessionId
@@ -211,6 +214,7 @@ async function findBesideSessionFiles(
     try {
       const auth = await authorizeArtifactRead(projectRoot, candidate, false);
       if (!auth.ok) continue;
+      if (refusePrivate && await isPhoneDeniedFile(candidate, auth.realPath)) continue;
       if ((await fs.promises.stat(auth.realPath)).isFile()) found.push(candidate);
     } catch { /* unreadable: not offered */ }
   }
@@ -234,20 +238,18 @@ function trackedAbsolutePlain(a: ArtifactRecord, projectRoot: string): string | 
 /**
  * Which file does a tapped chat path name? Order matters:
  * 1. tracked records, so a file keeps its id even when gone
- * 2. trackedOnly stops here (a chat-only folder must not reveal other paths)
- * 3. outside the folder is decided from strings alone, so this cannot test whether paths exist
- * 4. else symlink-resolving read check, then stat
- * 5. nearSession (never a phone): a short path is also tried beside the chat's files
+ * 2. outside the folder is decided from strings alone, so this cannot test whether paths exist
+ * 3. else symlink-resolving read check, then stat
+ * 4. nearSession: a short path is also tried beside the chat's files
  */
 export async function resolveArtifactPath(
   projectRoot: unknown,
   clickedPath: unknown,
-  opts?: { trackedOnly?: boolean; refusePrivate?: boolean; nearSession?: NearSession },
+  opts?: { refusePrivate?: boolean; nearSession?: NearSession },
 ): Promise<ResolvePathResult> {
   const answer = await resolveInFolder(projectRoot, clickedPath, opts);
   const near = opts?.nearSession;
-  // Phone options switch the nearby search off even if both are passed.
-  if (answer.ok || answer.error !== 'not-found' || !near || opts?.trackedOnly || opts?.refusePrivate) return answer;
+  if (answer.ok || answer.error !== 'not-found' || !near) return answer;
   // The renderer's message claims a nearby search only when one ran.
   if (!shortPathSegments(clickedPath as string)) return answer;
   const root = projectRoot as string;
@@ -255,14 +257,14 @@ export async function resolveArtifactPath(
   const sidecar = await readSidecarShared(root);
   const artifacts = sidecar && !('corrupted' in sidecar) ? sidecar.artifacts : [];
   const tried = canonicalize(path.resolve(root, tapped), null);
-  const elsewhere = await findBesideSessionFiles(root, tapped, tried, artifacts, near);
+  const elsewhere = await findBesideSessionFiles(root, tapped, tried, artifacts, near, opts?.refusePrivate);
   return { ok: false, error: 'not-found', searchedNearby: true, ...(elsewhere.length > 0 ? { elsewhere } : {}) };
 }
 
 async function resolveInFolder(
   projectRoot: unknown,
   clickedPath: unknown,
-  opts?: { trackedOnly?: boolean; refusePrivate?: boolean },
+  opts?: { refusePrivate?: boolean },
 ): Promise<ResolvePathResult> {
   if (typeof projectRoot !== 'string' || projectRoot.length === 0
       || typeof clickedPath !== 'string' || clickedPath.length === 0) {
@@ -282,7 +284,6 @@ async function resolveInFolder(
     const hit = matches.find((a) => a.status !== 'deleted') ?? matches[0];
     if (hit) return { ok: true, artifact: hit };
   }
-  if (opts?.trackedOnly) return { ok: false, error: 'not-tracked' };
 
   // path.relative, not canonicalize(): canonicalize treats backslash as a separator, so a crafted path read as inside
   // while realpath ran outside. It is also case-insensitive on Windows.
@@ -351,8 +352,20 @@ export async function readArtifactText(
     fullPath = resolved;
   }
 
+  // What the system refuses or cannot find is an answer, not a thrown system message.
+  const refusedBySystem = (e: any) => {
+    if (e?.code === 'ENOENT' || e?.code === 'ENOTDIR') return { ok: true as const, ...trusted, artifact: artifact ?? null, content: null, orphan: true };
+    if (e?.code === 'EACCES' || e?.code === 'EPERM') return { ok: false as const, error: 'permission-denied' };
+    throw e;
+  };
+
   // All judged on the RESOLVED path.
-  const readAuth = await authorizeArtifactRead(projectRoot, fullPath, !artifact || artifact.kind === 'internal');
+  let readAuth: Awaited<ReturnType<typeof authorizeArtifactRead>>;
+  try {
+    readAuth = await authorizeArtifactRead(projectRoot, fullPath, !artifact || artifact.kind === 'internal');
+  } catch (e: any) {
+    return refusedBySystem(e);
+  }
   if (!readAuth.ok) {
     if ('orphan' in readAuth) return { ok: true, ...trusted, artifact: artifact ?? null, content: null, orphan: true };
     return { ok: false, error: readAuth.error };
@@ -364,21 +377,23 @@ export async function readArtifactText(
   try {
     opened = await openRegularFile(realPath);
   } catch (e: any) {
-    if (e.code !== 'ENOENT') throw e;
-    return { ok: true, ...trusted, artifact: artifact ?? null, content: null, orphan: true };
+    return refusedBySystem(e);
   }
   if (!opened) return { ok: false, error: 'not-a-file', ...trusted };
   const { fh, st } = opened;
   let content: string | null = null;
   let binary = false;
+  let older: string | null = null;
   try {
     // Size gate before reading. A too-large trusted ../ file needs its judged location for Download.
     if (opts?.maxBytes !== undefined && st.size > opts.maxBytes) return { ...tooLarge(st.size, opts.maxBytes), ...trusted };
 
     // Over the cap, sniff the head: images are not text; text returns a prefix.
     const overCap = (win: Buffer, sizeBytes: number) => {
-      const d = decideOverCapRead(win.subarray(0, 8192), win);
+      const legacy = legacyText(win, true);
+      const d = legacy !== null ? { content: legacy, binary: false, truncated: true } : decideOverCapRead(win.subarray(0, 8192), win);
       return {
+        ...(legacy !== null ? { olderEncoding: true } : {}),
         ok: true, ...trusted, artifact: artifact ?? null, orphan: false,
         content: d.content, binary: d.binary, truncated: d.truncated,
         sizeBytes, mtimeMs: st.mtimeMs,
@@ -387,7 +402,9 @@ export async function readArtifactText(
     const wantsFull = opts?.full === true && st.size <= FULL_READ_MAX_BYTES;
     if (st.size > EDIT_MAX_BYTES && !wantsFull) {
       const head = (await readUpTo(fh, 8192)).bytes;
-      return overCap(looksBinary(head) ? head : (await readUpTo(fh, EDIT_MAX_BYTES, EDIT_MAX_BYTES)).bytes, st.size);
+      // UTF-16 is full of zero bytes, so its mark is checked before the binary sniff.
+      const imageLike = looksBinary(head) && !hasUtf16Bom(head);
+      return overCap(imageLike ? head : (await readUpTo(fh, EDIT_MAX_BYTES, EDIT_MAX_BYTES)).bytes, st.size);
     }
 
     // st.size is what the file was; bound the read too.
@@ -399,16 +416,17 @@ export async function readArtifactText(
       if (opts?.maxBytes !== undefined && limit === opts.maxBytes) return { ...tooLarge(size, limit), ...trusted };
       return overCap(buf.subarray(0, EDIT_MAX_BYTES), size);
     }
+    // Text in an older encoding is shown, and flagged so nothing saves over its bytes.
+    older = legacyText(buf);
     // Binary decoded as utf8 is garbage.
-    binary = looksBinary(buf.subarray(0, 8192));
-    // Non-UTF-8 text must stay read-only, or saving replaces its bytes.
-    if (!binary && !isUtf8(buf)) binary = true;
-    if (!binary) content = buf.toString('utf8');
+    binary = older === null && (looksBinary(buf.subarray(0, 8192)) || !isUtf8(buf));
+    if (!binary) content = older ?? buf.toString('utf8');
   } finally {
     await fh.close();
   }
   // mtimeMs is the save's concurrency token; size and truncated go on every response.
   return { ok: true, ...trusted, artifact: artifact ?? null, content, orphan: false, binary,
+           ...(older !== null ? { olderEncoding: true } : {}),
            truncated: false, sizeBytes: st.size, mtimeMs: st.mtimeMs };
 }
 
@@ -465,9 +483,15 @@ export type BytesAuthorization =
 
 /**
  * May this path be handed out as raw bytes? Resolved first: canonicalize() is string work, so a link inside a project
- * pointing at a secret would otherwise pass. Used by read-binary and Download.
+ * pointing at a secret would otherwise pass. Used by read-binary and Download. A private file is refused whatever
+ * folder it is in.
  */
-export async function authorizeBytesRead(absolutePath: unknown): Promise<BytesAuthorization> {
+export async function authorizeBytesRead(
+  absolutePath: unknown,
+  /** Open chats' folders: this computer's windows, and paired screens (card #112). */
+  extraRoots: readonly string[] = [],
+  anyFolder = false,
+): Promise<BytesAuthorization> {
   if (typeof absolutePath !== 'string' || absolutePath.length === 0) {
     return { ok: false, error: 'no path' };
   }
@@ -478,22 +502,25 @@ export async function authorizeBytesRead(absolutePath: unknown): Promise<BytesAu
     return { ok: false, error: e?.code === 'ENOENT' ? 'orphan' : String(e?.message ?? e) };
   }
   const canon = canonicalize(realPath, null);
-  // Saved and indexed roots only, never a mere session cwd (a phone can start one anywhere). The one other exception:
-  // the recorder's own files under ~/.youcoded/recordings.
+  // Saved and indexed roots, plus the open chats' folders the caller passes. The one other exception: the
+  // recorder's own files under ~/.youcoded/recordings.
   if (!isSensitivePath(canon) && isOwnRecordingFile(realPath, (await recordingsRootReal(os.homedir())) ?? '')) return { ok: true, realPath };
-  const roots = await knownRoots();
+  const roots = [...new Set([...await knownRoots(), ...await withRealForms(extraRoots)])];
   let verdict = evaluateBinaryRead(canon, roots, new Set());
   if (verdict === 'outside-roots') {
     verdict = evaluateBinaryRead(canon, roots, await trackedExternalPaths(roots));
   }
+  // anyFolder: a paired screen may attach any file on the computer, so it may see it; its caller applies the private list.
+  if (verdict === 'outside-roots' && anyFolder) verdict = 'allowed';
   if (verdict !== 'allowed') return { ok: false, error: 'not-allowed' };
   return { ok: true, realPath };
 }
 
 /** Base64 for the binary viewers; the renderer cannot fetch file:// URLs. */
-export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling & { raw?: boolean }) {
+export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling & { raw?: boolean; attachment?: boolean; extraRoots?: readonly string[]; anyFolder?: boolean }) {
   try {
-    const auth = await authorizeBytesRead(absolutePath);
+    // `attachment` is a narrower door, not a wider one: only the attached-picture folders, never a project.
+    const auth = opts?.attachment ? await authorizeAttachmentRead(absolutePath) : await authorizeBytesRead(absolutePath, opts?.extraRoots, opts?.anyFolder);
     if (!auth.ok) return auth;
     if (opts?.refusePrivate && await isPhoneDeniedFile(absolutePath as string, auth.realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
     // The phone's ceiling is the smaller one.
@@ -526,7 +553,13 @@ export async function searchArtifactContent(projectRoot: unknown, query: unknown
   if (opts?.refusePrivate && await isPhoneDeniedFile(projectRoot)) {
     return { ok: false, hits: [], truncated: false, error: 'This folder is kept on the computer and isn’t available over remote access.' };
   }
-  return searchProjectContent(projectRoot, query, opts);
+  if (!opts?.refusePrivate) return searchProjectContent(projectRoot, query, opts);
+  const deniedByName = await phoneDeniedByName(projectRoot);
+  const found = await searchProjectContent(projectRoot, query, { ...opts, skip: deniedByName });
+  // By name so far; links are followed here, like any other read.
+  const kept = new Map<string, boolean>();
+  for (const { path: rel } of found.hits) if (!kept.has(rel)) kept.set(rel, !(await isPhoneDeniedFile(path.join(projectRoot, rel))));
+  return { ...found, hits: found.hits.filter((h) => kept.get(h.path)) };
 }
 
 /** Which requested artifacts still exist on disk; does not mutate the sidecar. */

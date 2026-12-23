@@ -14,8 +14,14 @@
     padding-bottom: 4px;
   }
   /* 3. Bubbles use nearly the whole row. */
-  html:not([data-mode^="buddy"]) .assistant-bubble { max-width: 96%; }
-  html:not([data-mode^="buddy"]) .user-bubble { max-width: 88%; }
+  /* A wrapped bubble (the Reading chip) is capped by its wrapper: a percentage on the bubble itself breaks a short
+     message mid-word. The wrapper's own cap is an inline style, hence !important. */
+  html:not([data-mode^="buddy"]) .assistant-bubble,
+  html:not([data-mode^="buddy"]) .assistant-bubble-wrap { max-width: 96% !important; }
+  html:not([data-mode^="buddy"]) .user-bubble,
+  html:not([data-mode^="buddy"]) .user-bubble-wrap { max-width: 88%; }
+  html:not([data-mode^="buddy"]) .assistant-bubble-wrap > .assistant-bubble,
+  html:not([data-mode^="buddy"]) .user-bubble-wrap > .user-bubble { max-width: 100% !important; }
   /* 4. Bubble padding 14px sides, 10px top and bottom. */
   html:not([data-mode^="buddy"]) .assistant-bubble,
   html:not([data-mode^="buddy"]) .user-bubble {

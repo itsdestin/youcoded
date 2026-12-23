@@ -71,6 +71,12 @@ describe('describeImportFailure', () => {
       expect(new Set(lines).size).toBe(2);
     });
 
+    it('says what to do instead, not that the dialog is missing a step', () => {
+      const msg = describeImportFailure({ error: 'needs-confirm', detail: '/p/.env' }, '/a/.env');
+      expect(msg).toContain('file manager');
+      expect(msg).not.toMatch(/dialog|confirmation/);
+    });
+
     it('stays truthful when no source is available', () => {
       const msg = describeImportFailure({ error: 'needs-confirm', detail: '/p/.env' });
       expect(msg).toContain('That file');

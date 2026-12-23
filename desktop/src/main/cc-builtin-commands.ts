@@ -11,28 +11,28 @@ export const DISABLED_REASON = (name: string): string =>
 
 const CC_BUILTIN_LIST: CommandEntry[] = [
   { name: '/help',            description: 'Show Claude Code help',                            source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/help') },
-  { name: '/status',          description: 'Show session, config, and auth status',            source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/status') },
-  { name: '/permissions',     description: 'Manage tool permissions',                          source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/permissions') },
-  { name: '/memory',          description: 'Edit CLAUDE.md memory files',                      source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/memory') },
+  { name: '/status',          description: 'Show chat, settings and sign-in status',            source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/status') },
+  { name: '/permissions',     description: 'Choose what Claude may do without asking',                          source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/permissions') },
+  { name: '/memory',          description: 'Edit the notes Claude remembers (CLAUDE.md)',                      source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/memory') },
   // No /agents: in current CC it is a stub that only says the wizard is gone.
-  { name: '/mcp',             description: 'Manage MCP servers',                               source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/mcp') },
+  { name: '/mcp',             description: 'Manage connections (MCP)',                               source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/mcp') },
   { name: '/plugin',          description: 'Manage plugins',                                   source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/plugin') },
-  { name: '/hooks',           description: 'Manage hooks',                                     source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/hooks') },
+  { name: '/hooks',           description: 'Manage commands that run automatically (hooks)',                                     source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/hooks') },
   { name: '/doctor',          description: 'Diagnose the installation',                        source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/doctor') },
   { name: '/logout',          description: 'Sign out of your Anthropic account',               source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/logout') },
-  { name: '/context',         description: 'Show current context-window usage',                source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/context') },
+  { name: '/context',         description: 'Show how full this chat is',                source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/context') },
   { name: '/review',          description: 'Review a pull request',                            source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/review') },
   { name: '/security-review', description: 'Review pending changes for security issues',       source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/security-review') },
-  { name: '/init',            description: 'Initialize a CLAUDE.md file',                      source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/init') },
+  { name: '/init',            description: 'Create a CLAUDE.md notes file',                      source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/init') },
   // /extra-usage still works as an alias; list the canonical name only.
   { name: '/usage-credits',   description: 'Configure usage credits',                          source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/usage-credits') },
-  { name: '/heapdump',        description: 'Dump a heap snapshot',                             source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/heapdump') },
+  { name: '/heapdump',        description: 'Save a memory report for troubleshooting',                             source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/heapdump') },
   { name: '/insights',        description: 'Show session insights',                            source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/insights') },
   { name: '/team-onboarding', description: 'Team setup flow',                                  source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/team-onboarding') },
   // The trailing version is the CC release that added each.
-  { name: '/cd',              description: 'Move this session to a new working directory',     source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/cd') },              // CC v2.1.169
+  { name: '/cd',              description: 'Move this chat to another folder',     source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/cd') },              // CC v2.1.169
   { name: '/goal',            description: 'Set a goal Claude checks before stopping',         source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/goal') },            // CC v2.1.139
-  { name: '/reload-skills',   description: 'Re-scan skill directories without restarting',     source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/reload-skills') },   // CC v2.1.152
+  { name: '/reload-skills',   description: 'Reload skills without restarting',     source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/reload-skills') },   // CC v2.1.152
   { name: '/scroll-speed',    description: 'Adjust mouse wheel scroll speed',                  source: 'cc-builtin', clickable: false, disabledReason: DISABLED_REASON('/scroll-speed') },    // CC v2.1.139
 ];
 

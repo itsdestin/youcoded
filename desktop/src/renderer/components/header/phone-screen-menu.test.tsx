@@ -35,6 +35,32 @@ describe('Previous sessions in the phone menu', () => {
     (await screen.findByText('Chat 1')).closest('button')!.click();
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'c-1', projectSlug: 'p' }));
   });
+
+  // Card #134: a failed read used to say "No past chats yet.".
+  it('says it could not load, not that there are none, and tries again', async () => {
+    const browse = vi.fn().mockRejectedValueOnce(new Error('timed out')).mockResolvedValue(past(2));
+    (window as any).claude = { session: { browse } };
+    render(<ScreenMenuPrevious openIds={new Set()} onOpen={vi.fn()} />);
+    expect(await screen.findByText('Couldn’t load your conversations.')).toBeInTheDocument();
+    expect(screen.queryByText('No past chats yet.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Chat 1')).toBeInTheDocument();
+  });
+
+  // A tap on a chat whose messages are not here yet could only end in a raw file error.
+  it('says why a chat cannot be continued here, and does not open one that has not synced', async () => {
+    const [a, b, c] = past(3);
+    (window as any).claude = { session: { browse: vi.fn().mockResolvedValue([a, { ...b, notSyncedYet: true }, { ...c, missingProject: true }]) } };
+    const onOpen = vi.fn();
+    render(<ScreenMenuPrevious openIds={new Set()} onOpen={onOpen} />);
+    const waiting = (await screen.findByText('Chat 1')).closest('button')!;
+    expect(waiting).toBeDisabled();
+    expect(waiting).toHaveTextContent('Not synced to this device yet');
+    const elsewhere = screen.getByText('Chat 2').closest('button')!;
+    expect(elsewhere).toHaveTextContent('Project folder not on this device');
+    elsewhere.click();
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'c-2', missingProject: true }));
+  });
 });
 
 describe('words typed in the past-chat reader', () => {
@@ -72,5 +98,17 @@ describe('the phone tab bar rising', () => {
     expect(lift.style.transform).toBe('translateY(-70px)');
     expect((container.querySelector('.session-menu') as HTMLElement).style.getPropertyValue('--tab-raise')).toBe('70px');
     h.mockRestore();
+  });
+});
+
+describe('past chats all marked Complete', () => {
+  afterEach(cleanup);
+
+  it('says they are hidden rather than that there are none', async () => {
+    (window as any).claude = { session: { browse: vi.fn().mockResolvedValue(past(2).map((r) => ({ ...r, flags: { complete: true } }))) } };
+    render(<ScreenMenuPrevious openIds={new Set()} onOpen={vi.fn()} />);
+    expect(await screen.findByText('2 completed chats are hidden.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show complete' }));
+    expect(await screen.findByText('Chat 1')).toBeInTheDocument();
   });
 });

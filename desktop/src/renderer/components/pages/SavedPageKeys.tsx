@@ -1,12 +1,9 @@
 // Keys pasted for pages, under Settings › Connected accounts: which are saved and who uses
 // them. Deleting one cuts off every page using it. A key is never readable by the renderer.
 import { useEffect, useState } from 'react';
-import type { PagesBridge, SavedPageKey } from '../../../shared/pages-types';
+import type { SavedPageKey } from '../../../shared/pages-types';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, SectionLabel } from '../ui';
-
-function bridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
+import { pagesBridge as bridge } from './pages-bridge';
 
 export function SavedPageKeys() {
   const [keys, setKeys] = useState<SavedPageKey[] | null>(null);

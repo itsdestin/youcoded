@@ -41,7 +41,8 @@ vi.mock('../src/renderer/components/FolderSwitcher', () => ({
 }));
 
 const HOME = join(tmpdir(), `agy-welcome-home-${process.pid}`);
-const wipe = () => rmSync(HOME, { recursive: true, force: true });
+// Retried: the wizard's state save can still be landing in the folder as it is removed (ENOTEMPTY, seen 2026-12-22).
+const wipe = () => rmSync(HOME, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
 // jsdom exposes no usable `localStorage` here (same as first-run-chatgpt.test.ts).
 beforeAll(() => {
   const store = new Map<string, string>();
@@ -152,7 +153,7 @@ describe('the welcome screen', () => {
     const { firstRun, antigravity } = open({ state: 'signed-in' });
     await plans();
     fireEvent.click(await screen.findByText('Use Antigravity'));
-    expect(screen.getByText('Signed in with your Google account')).toBeTruthy();
+    expect(screen.getByText('Signed in with your Google account. Uses your Gemini plan.')).toBeTruthy();
     expect(firstRun.startAuth).toHaveBeenCalledWith('antigravity');
     expect(antigravity.status).toHaveBeenCalledWith({ refresh: true }); // what the launch check used may be old
   });
@@ -180,7 +181,7 @@ describe('the welcome screen', () => {
   it("where Google has no installer YouCoded can run, it opens Google's install page instead", async () => {
     const { firstRun, openExternal, antigravity } = open({ state: 'not-installed' });
     await plans();
-    expect(await screen.findByText("Antigravity isn't installed, or can't be run. Install it from Google, then log in here.")).toBeTruthy();
+    expect(await screen.findByText("Antigravity isn't installed, or can't be run. Install it from Google, then log in here. Uses your Gemini plan.")).toBeTruthy();
     fireEvent.click(screen.getByText('Install Antigravity'));
     expect(openExternal).toHaveBeenCalledWith('https://antigravity.google/docs/getting-started#setup');
     expect(antigravity.install).not.toHaveBeenCalled();
@@ -241,7 +242,7 @@ describe('the shared new-chat form (the floating window, Create a page, Build a 
   it('offers its models beside the other choices on any install, and starts the one picked', async () => {
     const create = bridge();
     render(React.createElement(BuddyNewSessionForm, { onCreated: vi.fn(), onCancel: vi.fn() }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^Gemini 4 Neon/ }));
     await pressCreate();
     await waitFor(() => expect(create.mock.calls[0]?.[0]).toMatchObject({ provider: 'antigravity', model: 'gemini-4-neon' }));
@@ -300,8 +301,8 @@ describe('the shared new-chat form (the floating window, Create a page, Build a 
     });
 
     it.each([
-      ['a Claude model', async () => { await press('Model'); await press(/^Sonnet/); }, { provider: 'claude', model: 'sonnet' }],
-      ['another Antigravity model', async () => { await press('Model'); await press(/^Gemini 4 Neon/); }, { provider: 'antigravity', model: 'gemini-4-neon' }],
+      ['a Claude model', async () => { await press(/^Model:/); await press(/^Sonnet/); }, { provider: 'claude', model: 'sonnet' }],
+      ['another Antigravity model', async () => { await press(/^Model:/); await press(/^Gemini 4 Neon/); }, { provider: 'antigravity', model: 'gemini-4-neon' }],
       ['another folder', async () => { await press('Other folder'); }, { provider: 'antigravity', cwd: '/tmp/other' }],
     ])('%s was picked meanwhile: it starts nothing, and the form is ready for Create', async (_what, change, now) => {
       expect(await signInAfter(change)).toHaveLength(1);

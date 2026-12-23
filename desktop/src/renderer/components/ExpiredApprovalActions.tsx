@@ -4,6 +4,7 @@ import { getVisibleScreenText } from '../hooks/terminal-registry';
 import { type PromptButton } from '../../shared/ink-select-parser';
 import { keptCardButtons } from '../parser/kept-card-binding';
 import { useOnScreen } from '../state/on-screen-context';
+import { openTerminalView } from '../utils/open-terminal-view';
 
 // --- Kept-card actions (a hook socket died, Claude Code's menu may be live) ---
 //
@@ -76,9 +77,12 @@ export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDism
           The terminal&apos;s menu changed before that went through, so nothing was sent.
         </p>
       )}
-      <Button variant="ghost" size="sm" onClick={onDismiss}>
-        Dismiss — I answered in the terminal
-      </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        {sessionId && <Button variant="secondary" size="sm" onClick={() => openTerminalView(sessionId)}>Open terminal view</Button>}
+        <Button variant="ghost" size="sm" onClick={onDismiss}>
+          Dismiss — I answered in the terminal
+        </Button>
+      </div>
     </div>
   );
 }

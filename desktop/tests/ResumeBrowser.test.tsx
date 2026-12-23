@@ -26,6 +26,7 @@ import { previewPage } from './helpers/preview-page';
 import { installFiringIntersectionObserver } from './helpers/firing-intersection-observer';
 import { REVEAL_CHUNK } from '../src/renderer/hooks/use-chunked-reveal';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
+import { setConnectionMode } from '../src/renderer/platform';
 
 beforeAll(() => {
   if (typeof window.ResizeObserver === 'undefined') {
@@ -152,7 +153,7 @@ describe('model prefill for Claude Code rows', () => {
       await expandRow('CC Chat');
 
       // Visible without opening the dropdown — the trigger names the resolved pick.
-      expect(await screen.findByRole('button', { name: 'Model' })).toHaveTextContent(/Opus/);
+      expect(await screen.findByRole('button', { name: /^Model:/ })).toHaveTextContent(/Opus/);
       expect(await resumeAndReadAlias(onResume)).toBe('opus[1m]');
     });
 
@@ -185,10 +186,10 @@ describe('model prefill for Claude Code rows', () => {
       render(<ResumeBrowser open={true} onClose={() => {}} onResume={onResume} defaultModel="sonnet" />);
 
       await expandRow('Opus Chat');
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent(/Opus/));
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Model:/ })).toHaveTextContent(/Opus/));
       await expandRow('Opus Chat');   // collapse
       await expandRow('Haiku Chat');
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent(/Haiku/));
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Model:/ })).toHaveTextContent(/Haiku/));
       expect(await resumeAndReadAlias(onResume)).toBe('haiku');
     });
 
@@ -200,7 +201,7 @@ describe('model prefill for Claude Code rows', () => {
       render(<ResumeBrowser open={true} onClose={() => {}} onResume={onResume} defaultModel="sonnet" />);
       await expandRow('CC Chat');
 
-      fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+      fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
       fireEvent.change(await screen.findByPlaceholderText('Search all models…'), { target: { value: 'Fable' } });
       fireEvent.click(await screen.findByText(/Fable/));
       expect(await resumeAndReadAlias(onResume)).toBe('fable');
@@ -437,7 +438,7 @@ describe('native resume', () => {
 
   /** The model list is behind a dropdown, so open the trigger before clicking a row. */
   async function openModelPicker() {
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model:/ }));
     return screen.findByPlaceholderText('Search all models…');
   }
 
@@ -521,7 +522,7 @@ describe('native resume', () => {
 
     it('leaves a Claude Code row unaffected: still shows the CC model/skip-permissions row, no NativeModelSelect', async () => {
       mockWindowClaude([ccRow()]);
-      render(<ResumeBrowser open={true} onClose={() => {}} onResume={() => {}} />);
+      render(<ResumeBrowser open={true} onClose={() => {}} onResume={() => {}} defaultSkipPermissions />);
       await expandRow('CC Chat');
 
       expect(await screen.findByText('Skip permissions')).toBeInTheDocument();
@@ -550,10 +551,10 @@ describe('native resume', () => {
       render(<ResumeBrowser open={true} onClose={() => {}} onResume={() => {}} />);
 
       fireEvent.click(await screen.findByText('First Chat'));
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent('GPT-5'));
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Model:/ })).toHaveTextContent('GPT-5'));
 
       fireEvent.click(screen.getByText('Second Chat'));
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent('Claude X'));
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Model:/ })).toHaveTextContent('Claude X'));
       delete (window as any).matchMedia;
     });
   });
@@ -675,6 +676,37 @@ describe('organizing', () => {
       expect((window as any).claude.session.setFlag).toHaveBeenCalledWith('cc-1', 'complete', true);
     });
 
+    it('says so when a change is refused, instead of silently undoing the tick', async () => {
+      (window as any).claude.session.setFlag = vi.fn().mockResolvedValue({ ok: false, error: 'could not be saved' });
+      const notices: string[] = [];
+      const hear = (e: Event) => notices.push((e as CustomEvent).detail.message);
+      window.addEventListener('youcoded:notice', hear);
+      mount();
+      fireEvent.click(await screen.findByRole('button', { name: 'Mark CC Chat complete' }));
+      await waitFor(() => expect(notices).toEqual(["Couldn't save this change."]));
+      window.removeEventListener('youcoded:notice', hear);
+    });
+
+    // The row reverts to the old note, so the typed words must survive somewhere: the notice's Try again.
+    it('keeps a refused note and saves it again from the notice', async () => {
+      const setNote = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValue({ ok: true });
+      (window as any).claude.session.setNote = setNote;
+      const notices: any[] = [];
+      const hear = (e: Event) => notices.push((e as CustomEvent).detail);
+      window.addEventListener('youcoded:notice', hear);
+      mount();
+      fireEvent.click(await screen.findByRole('button', { name: 'Organize CC Chat' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Add a note' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Note' }), { target: { value: 'call them back' } });
+      fireEvent.blur(screen.getByRole('textbox', { name: 'Note' }));
+      await waitFor(() => expect(notices.map((n) => n.message)).toEqual(["Couldn't save the note."]));
+      expect(notices[0]).toMatchObject({ untilClosed: true, action: { label: 'Try again' } });
+      act(() => notices[0].action.onClick());
+      await waitFor(() => expect(setNote).toHaveBeenLastCalledWith('cc-1', 'call them back'));
+      expect(await screen.findByText(/call them back/)).toBeInTheDocument();
+      window.removeEventListener('youcoded:notice', hear);
+    });
+
     it('offers to undo once complete', async () => {
       mockWindowClaude([row({ flags: { complete: true } })]);
       mount();
@@ -786,6 +818,20 @@ describe('preview panel', () => {
   const open = () => render(<ResumeBrowser open={true} onClose={() => {}} onResume={() => {}} defaultModel="sonnet" />);
 
   describe('Resume browser — the preview panel', () => {
+    it('keeps the previewed chat on its own model after closing and reopening', async () => {
+      setViewport(false);
+      mockClaude([row({ lastUsedModel: { modelId: 'claude-opus-5', providerType: 'claude-code', providerLabel: 'Claude Code' } })]);
+      const onResume = vi.fn().mockResolvedValue(true);
+      const view = (isOpen: boolean) => <ResumeBrowser open={isOpen} onClose={() => {}} onResume={onResume} defaultModel="sonnet" />;
+      const { rerender } = render(view(true));
+      fireEvent.click(await screen.findByText('Permission ask timeout'));
+      await screen.findByText(/why did the ask time out/);
+      await act(async () => { rerender(view(false)); });
+      await act(async () => { rerender(view(true)); });
+      await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Resume session' })); });
+      expect(onResume.mock.calls[0][3]).toBe('opus[1m]');
+    });
+
     it('fills the panel with the conversation instead of expanding the card', async () => {
       setViewport(false);
       mockClaude([row()]);
@@ -814,7 +860,7 @@ describe('preview panel', () => {
       expect(screen.queryByText(/Claude Code · read-only/)).toBeNull();
       expect((window as any).claude.chatsearch.read).toHaveBeenCalledWith(expect.objectContaining({ provider: 'antigravity', id: 'agy-0001' }));
       // No Claude model control is drawn for it (its model is Antigravity's own), and Resume names the provider so App takes the Antigravity arm.
-      expect(screen.queryByRole('button', { name: 'Model' })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Model:/ })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Resume session' }));
       await waitFor(() => expect(onResume).toHaveBeenCalled());
       expect(onResume.mock.calls[0][6]).toBe('antigravity');
@@ -849,6 +895,8 @@ describe('preview panel', () => {
       fireEvent.click(await screen.findByText('Permission ask timeout'));
       await waitFor(() => expect(container.querySelector('.preview-header-slide')).not.toBeNull());
       const strip = container.querySelector('.preview-header-slide')!;
+      // Solid behind the card, so no half line of a message shows above or beside it.
+      expect(strip).toHaveClass('preview-backdrop');
       const scroller = container.querySelector('[data-preview-id] .overflow-y-auto') as HTMLElement;
       const pos = { top: 1000, height: 3000 };
       Object.defineProperty(scroller, 'scrollTop', { configurable: true, get: () => pos.top });
@@ -1089,5 +1137,83 @@ describe('ResumeBrowser — a slow load says so', () => {
     expect(screen.queryByText(/Still loading/)).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
     expect(screen.getByText(/Still loading/)).toBeInTheDocument();
+  });
+});
+
+// The list from the last visit is shown at once; the newer one replaces it when it arrives.
+describe('reopening Resume', () => {
+  // Single column, so a card expands its own Resume button.
+  beforeAll(() => {
+    (window as any).matchMedia = (q: string) => ({ matches: q === '(max-width: 639.98px)', media: q, addEventListener: () => {}, removeEventListener: () => {} });
+  });
+  afterAll(restoreViewport);
+
+  const row = (id: string, name: string) => ({ sessionId: id, name, projectSlug: 'p', projectPath: '/tmp/p', lastModified: Date.now(), size: 200, provider: 'claude' });
+
+  /** Opens once with two rows, closes, and reopens with the second read still unanswered. */
+  async function reopen() {
+    let answer!: (rows: unknown[]) => void;
+    const browse = vi.fn()
+      .mockResolvedValueOnce([row('a', 'Alpha'), row('b', 'Beta')])
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    let metaChanged!: (sid: string, meta: unknown) => void;
+    (window as any).claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      session: { browse, setFlag: vi.fn() },
+      tags: { list: vi.fn().mockResolvedValue([]) },
+      providers: { catalog: vi.fn().mockResolvedValue([]), list: vi.fn().mockResolvedValue([]) },
+      on: { sessionMetaChanged: (cb: typeof metaChanged) => { metaChanged = cb; return () => {}; } },
+    };
+    const onResume = vi.fn().mockResolvedValue(true);
+    const view = (open: boolean) => <ResumeBrowser open={open} onClose={() => {}} onResume={onResume} />;
+    const { rerender } = render(view(true));
+    await screen.findByText('Alpha');
+    rerender(view(false));
+    rerender(view(true));
+    return { onResume, answer: (rows: unknown[]) => act(async () => { answer(rows); }), metaChanged: (sid: string, meta: unknown) => act(async () => metaChanged(sid, meta)) };
+  }
+
+  const pressResume = async (name: string) => {
+    fireEvent.click(screen.getByText(name));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume session' })); });
+  };
+
+  it('shows the last list with no spinner while the new one loads', async () => {
+    await reopen();
+    expect(screen.getByText('Alpha')).toBeInTheDocument();
+    expect(screen.getByText('Beta')).toBeInTheDocument();
+    expect(screen.queryByText(/loading/i)).not.toBeInTheDocument();
+  });
+
+  it('resumes at once from the shown list, without waiting for the new one', async () => {
+    const { onResume } = await reopen();
+    await pressResume('Alpha');
+    expect(onResume).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the kept list when the screen connects to a different computer', async () => {
+    const { answer } = await reopen();
+    (window as any).claude.session.browse = vi.fn(async () => [row('z', 'Zed')]);
+    await act(async () => { setConnectionMode('remote'); });
+    // The read begun before the switch answers last and is ignored.
+    await answer([row('a', 'Alpha')]);
+    expect(screen.getByText('Zed')).toBeInTheDocument();
+    expect(screen.queryByText('Alpha')).not.toBeInTheDocument();
+    await act(async () => { setConnectionMode('local'); });
+  });
+
+  it('moves an open card to the model the new list names', async () => {
+    const { onResume, answer } = await reopen();
+    fireEvent.click(screen.getByText('Alpha'));
+    await answer([{ ...row('a', 'Alpha'), lastUsedModel: { modelId: 'claude-opus-5', providerType: 'claude-code', providerLabel: 'Claude Code' } }]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume session' })); });
+    expect(onResume.mock.calls[0][3]).toBe('opus[1m]');
+  });
+
+  it('keeps a change that arrived while the new list was loading', async () => {
+    const { answer, metaChanged } = await reopen();
+    await metaChanged('b', { flag: 'complete', value: true });
+    await answer([row('a', 'Alpha'), row('b', 'Beta')]);
+    expect(screen.queryByText('Beta')).not.toBeInTheDocument();
   });
 });

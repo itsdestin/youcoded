@@ -1,3 +1,4 @@
+import { hasUpdate } from '../../../../shared/update-available';
 import { stressRowCount } from '../scenarios';
 import {
   MARKETPLACE_PLUGINS,
@@ -163,6 +164,7 @@ export function createMarketMocks(ctx: MockContext) {
   ];
   // Public demo and student scenes use everyday shortcuts; the internal scenario keeps developer ones.
   if (studentSwitch || activeScenario === 'site') chipList = chipList.filter((c) => !/Git Status|Review PR|Fix Tests/.test(c.label));
+  const lists: Record<string, string[]> = marketplaceEmpty ? {} : { 'For school': ['civic-report'] };
   const skills = {
     getChips: async () => chipList.map((c) => ({ ...c })),
     setChips: async (next: { skillId?: string; label: string; prompt: string }[]) => {
@@ -206,6 +208,22 @@ export function createMarketMocks(ctx: MockContext) {
         ? [...new Set([...skillFavourites, id])]
         : skillFavourites.filter((x) => x !== id);
       return [...skillFavourites];
+    },
+    // Same rule as the app, over the fixture records. The first one with an ability also asks.
+    updates: async () => ({
+      updates: buildCatalog(MARKETPLACE_PLUGINS)
+        .filter((p) => installedPackages[p.id] && hasUpdate(p as any, installedPackages[p.id]))
+        .map((p, i) => ({ id: p.id, name: p.displayName, kind: 'skill' as const, ...(i === 0 ? { changed: true, abilities: ['Connects to the internet'] } : {}) })),
+    }),
+    createOwn: async (id: string, name: string) => {
+      const own = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      installedPackages[own] = { version: '1.0.0', source: 'user', installedAt: new Date(1_756_900_000_000).toISOString(), removable: true, name, basedOn: { id, name: id, version: '1.0.0' }, components: [] };
+      return { ok: true, id: own };
+    },
+    getLists: async () => ({ ...lists }),
+    setList: async (name: string, ids: string[] | null) => {
+      if (ids === null) delete lists[name]; else lists[name] = ids;
+      return { ...lists };
     },
     getFeatured: async () => (marketplaceEmpty ? { hero: [], rails: [] } : JSON.parse(JSON.stringify(FEATURED))),
   };

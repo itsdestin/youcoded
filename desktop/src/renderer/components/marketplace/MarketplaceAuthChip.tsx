@@ -1,9 +1,9 @@
-// Marketplace sign-in, top left of the screen. Signed out: GitHub mark with a red dot (likes
+// Marketplace sign-in, top left of the screen. Signed out: GitHub mark, "Sign in" and a red dot (likes
 // and reviews fail without an account); click starts device-code OAuth. Signed in: avatar with
 // a Sign out menu.
 
 import { useState, useCallback } from "react";
-import { useAccount } from "../../state/account-context";
+import { signInFailureText, useAccount } from "../../state/account-context";
 import { FieldError, Menu, MenuItem, MenuNote } from "../ui";
 import { Tooltip } from '../ui';
 
@@ -42,9 +42,9 @@ export default function MarketplaceAuthChip() {
   const title = signedIn
     ? `Signed in as @${user?.login ?? "github user"}`
     : signInPending
-      ? "Sign-in pending — complete in your browser"
+      ? "Finish signing in in your web browser"
       : signInError
-        ? `Sign-in failed: ${signInError}. Click to try again.`
+        ? signInFailureText(signInError, 'Click to try again.')
         : "Sign in to YouCoded";
 
   return (
@@ -62,18 +62,19 @@ export default function MarketplaceAuthChip() {
               type="button"
               onClick={handleClick}
               aria-label={title}
-              className="relative w-7 h-7 rounded-full overflow-hidden flex items-center justify-center bg-inset border border-edge-dim hover:border-edge text-fg-2 hover:text-fg transition-colors"
+              className={`relative h-7 rounded-full flex items-center justify-center bg-inset border border-edge-dim hover:border-edge text-fg-2 hover:text-fg transition-colors ${signedIn ? 'w-7' : 'gap-1.5 px-2.5 text-xs'}`}
             >
               {showAvatar ? (
                 <img
                   src={user!.avatar_url}
                   alt=""
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover rounded-full"
                   onError={() => setAvatarFailed(true)}
                 />
               ) : (
                 <GitHubMark size={14} />
               )}
+              {!signedIn && <span>Sign in</span>}
               {!signedIn && !signInPending && (
                 <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-red-500 ring-1 ring-canvas" />
               )}
@@ -94,7 +95,7 @@ export default function MarketplaceAuthChip() {
           className="layer-surface absolute left-0 top-full mt-2 min-w-[200px] max-w-[260px] rounded-md p-2 text-xs shadow-md"
           style={{ zIndex: 62 }}
         >
-          <FieldError as="span" size="2xs">Sign-in failed: {signInError}. Click the icon to try again.</FieldError>
+          <FieldError as="span" size="2xs">{signInFailureText(signInError, 'Click Sign in to try again.')}</FieldError>
         </div>
       )}
     </div>

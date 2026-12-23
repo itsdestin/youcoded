@@ -52,6 +52,26 @@ describe('remote:set-config when the save throws', () => {
   });
 });
 
+describe('remote:set-config asking for "on" again', () => {
+  // A server switched on before Tailscale was ready has never bound; asking again is what starts it.
+  it('starts it', async () => {
+    const cfg = fakeConfig(false); cfg.enabled = true;
+    const server = { start: vi.fn(async () => {}), stop: vi.fn() };
+    bindRemoteAdmin({ config: cfg, server: server as any, applyKeepAwake: vi.fn() });
+    await channel(IPC.REMOTE_SET_CONFIG).handler({ enabled: true }, ctx);
+    expect(server.start).toHaveBeenCalled();
+  });
+  it('leaves it switched on when that start fails', async () => {
+    const cfg = fakeConfig(false); cfg.enabled = true;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const server = { start: vi.fn(async () => { throw new Error('address in use'); }), stop: vi.fn() };
+    bindRemoteAdmin({ config: cfg, server: server as any, applyKeepAwake: vi.fn() });
+    const out: any = await channel(IPC.REMOTE_SET_CONFIG).handler({ enabled: true }, ctx);
+    expect(out.error).toContain('address in use');
+    expect(cfg.enabled).toBe(true);
+  });
+});
+
 describe('RemoteConfig.setPassword when the save throws', () => {
   it('restores the previous hash and weak flag, and never logs the password', async () => {
     vi.resetModules();

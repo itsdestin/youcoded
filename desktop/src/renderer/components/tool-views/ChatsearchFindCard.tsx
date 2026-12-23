@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useResolvedConversations } from '../../hooks/useResolvedConversations';
 import SessionRefActions, { resumeBlockedReason } from './SessionRefActions';
+import { useEditedConversation } from './use-edited-conversation';
 import { formatRelativeTime } from '../../utils/format-time';
 import { COPY } from '../../../shared/chatsearch-refs';
 import { useTagLabelIndex, resolveChatsearchTags } from './chatsearch-tags';
@@ -9,7 +10,8 @@ import type { TagRecord } from '../../../shared/tags';
 import type { ResolvedConversation } from '../../../shared/chatsearch-refs';
 
 // ONLY the rows: ToolCard's header already has the title and chevron.
-export function ChatsearchRow({ r, tagIndex }: { r: ResolvedConversation; tagIndex: Map<string, TagRecord> }) {
+export function ChatsearchRow({ r: found, tagIndex }: { r: ResolvedConversation; tagIndex: Map<string, TagRecord> }) {
+  const { r, onTags } = useEditedConversation(found);
   // Hide a conversation this device never heard of; the header still counts it.
   if (r.status !== 'ok') return null;
   const blocked = resumeBlockedReason(r);
@@ -27,7 +29,7 @@ export function ChatsearchRow({ r, tagIndex }: { r: ResolvedConversation; tagInd
           className="mt-0.5"
         />
       </div>
-      <SessionRefActions conversation={r} />
+      <SessionRefActions conversation={r} onTags={onTags} />
     </li>
   );
 }

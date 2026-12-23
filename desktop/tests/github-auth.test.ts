@@ -142,6 +142,12 @@ describe('startDeviceFlow', () => {
     };
     await expect(startDeviceFlow(fetchFn)).rejects.toThrow('network');
   });
+
+  // GitHub answered, so the internet connection is not the thing to blame.
+  test('an answer without a code throws "refused", not "network"', async () => {
+    const fetchFn: FetchLike = async () => ({ ok: false, status: 422, json: async () => ({ error: 'unauthorized_client' }) });
+    await expect(startDeviceFlow(fetchFn)).rejects.toThrow('refused');
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -215,6 +221,32 @@ describe('pollForToken', () => {
     await expect(
       pollForToken('DC', { intervalMs: 1, expiresAt: future(), fetchFn, sleepFn: async () => {} }),
     ).rejects.toThrow('denied');
+  });
+
+  test('a dropped request or an error page does not throw away the code being typed', async () => {
+    const answers: Array<() => Promise<any>> = [
+      async () => { throw new Error('socket hang up'); },
+      async () => ({ ok: false, status: 502, json: async () => { throw new SyntaxError('<html>'); } }),
+      async () => ({ ok: true, status: 200, json: async () => ({ access_token: 'gho_late' }) }),
+    ];
+    const fetchFn: FetchLike = () => answers.shift()!();
+    await expect(
+      pollForToken('DC', { intervalMs: 1, expiresAt: future(), fetchFn, sleepFn: async () => {} }),
+    ).resolves.toEqual({ token: 'gho_late' });
+  });
+
+  test('GitHub answering with error pages every time is not blamed on the connection', async () => {
+    const fetchFn: FetchLike = async () => ({ ok: false, status: 502, json: async () => { throw new SyntaxError('<html>'); } });
+    await expect(
+      pollForToken('DC', { intervalMs: 1, expiresAt: future(), fetchFn, sleepFn: async () => {} }),
+    ).rejects.toThrow('refused');
+  });
+
+  test("an OAuth error we do not know is reported by GitHub's own code, not as a connection problem", async () => {
+    const fetchFn = makeFetch([{ error: 'unsupported_grant_type' }]);
+    await expect(
+      pollForToken('DC', { intervalMs: 1, expiresAt: future(), fetchFn, sleepFn: async () => {} }),
+    ).rejects.toThrow('github-error:unsupported_grant_type');
   });
 
   test('network error during poll rejects Error("network")', async () => {

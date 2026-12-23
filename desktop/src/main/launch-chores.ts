@@ -9,9 +9,12 @@ import type { LocalSkillProvider } from './skill-provider';
 import type { WindowRegistry } from './window-registry';
 import type { RemoteServer } from './remote-server';
 import type { OutboxBroadcast } from './chatsearch-index/outbox-drain';
+import type { ClaudeAccount } from './providers/claude-account';
 import { CommandProvider } from './command-provider';
 import { startPluginOffSwitch } from './plugin-blocklist';
+import { moveToAppHome } from './claude-code-registry';
 import { log } from './logger';
+import { getPageSharingService } from './pages/sharing/sharing-service';
 import { perfMark } from './perf-marks';
 import { runInstallHooksChore, runSettingsChores, startLaunchSettingsRetry } from './launch-settings-chores';
 import { reconcileMcp } from './mcp-reconciler';
@@ -27,7 +30,7 @@ import { createRequesterTakeover } from './conversations/takeover';
 import { ChatGptAuth } from './providers/chatgpt-auth';
 import { SecretsStore } from './providers/secrets-store';
 import type { Platform } from './platform';
-import { FirstRunManager, markSetupCompleted, setupIsUsable } from './first-run';
+import { FirstRunManager, markSetupCompleted, setupDownloadPending, setupIsUsable } from './first-run';
 import { SyncService } from './sync-service';
 import { setSyncService, getSyncConfig } from './sync-state';
 import { startSyncSpaces, setSyncSpacesRemoteBroadcaster, setSyncSpacesAuthStore, hubLeaseRequest, setSyncSpacesLeaseEventListener, getManagedRoots, syncSpacesSyncNowAwaited } from './sync-spaces/service';
@@ -38,6 +41,7 @@ import { startConversationStore, materializeOne, resumeSweeps, HANDOFF_SYNC_TIME
 import { runSlugRepair } from './conversations/slug-repair';
 import { startTagRegistry } from './conversations/tag-registry-service';
 import { startChatsearchIndex } from './chatsearch-index/index-service';
+import { probeOwnScope } from './own-scope';
 import { startOutboxDrain } from './chatsearch-index/outbox-drain';
 
 export type BootSide = 'Main' | 'Headless';
@@ -50,7 +54,10 @@ export function startCoreServices(sessionManager: SessionManager, hookRelay: Hoo
   sessionManager.setReloadPluginsGate((sessionId) => hookRelay.hasPendingPermission(sessionId));
   // An ask for a session this app does not own goes back to Claude Code's own prompt (hook-relay.ts).
   hookRelay.setSessionGate((sessionId) => sessionManager.hasSession(sessionId));
+  void probeOwnScope(); // chats and commands start outside a scope until this answers
   skillProvider.ensureMigrated();
+  // First: everything below reads or writes plugin folders.
+  try { moveToAppHome(); } catch (e) { log('ERROR', 'plugin-home', 'could not move plugins to the app folder', { error: String(e) }); }
   // Plugin off-switch: launch and hourly; open chats reload plugins on a change.
   startPluginOffSwitch(skillProvider, () => sessionManager.broadcastReloadPlugins());
   // Order: both write the skills file's `packages` map, so the repair finishes before the install starts.
@@ -62,8 +69,19 @@ export function startCoreServices(sessionManager: SessionManager, hookRelay: Hoo
     () => skillProvider.getInstalled(),
     () => sessionManager.listSessions()[0]?.cwd ?? null,
   );
-  skillProvider.addCacheInvalidationListener(() => commandProvider.invalidateCache());
+  // WHY also pages: a plugin that carries pages was installed or updated, so the pages that came from it are looked
+  // at once more (page-update flags only; nothing is added or deleted).
+  skillProvider.addCacheInvalidationListener(() => { commandProvider.invalidateCache(); void getPageSharingService()?.pluginsChanged(); });
   return commandProvider;
+}
+
+/** A new computer has no Git (or no internet) when the app starts, so the built-in skills cannot be fetched then.
+ *  Fetched again when setup ends, or the whole first session is without them. */
+export function installBuiltInsWhenSetupEnds(
+  manager: { on(event: 'launch-wizard', listener: () => void): unknown },
+  skillProvider: Pick<LocalSkillProvider, 'ensureBundledPluginsInstalled'>,
+): void {
+  manager.on('launch-wizard', () => { void skillProvider.ensureBundledPluginsInstalled(); });
 }
 
 export interface LaunchChoreOptions {
@@ -218,13 +236,17 @@ export function createChatGptAuth(o: { userData: string; secretStorage: Platform
   return { chatgptAuth, chatgptEnabled };
 }
 
-/** The sign-in check for an install that finished setup: asked lazily, once, on the first first-run:state call.
- *  If nothing can start a session, the wizard reopens at its sign-in step. */
+/** The sign-in check for an install that finished setup: asked once, at launch (`askNow`) or on the first
+ *  first-run:state call. If nothing can start a session, the wizard reopens at its sign-in step. */
 export function createLateFirstRun(o: {
   side: BootSide;
   chatgptAuth: ChatGptAuth;
   hasUsableProvider: () => Promise<boolean>;
   antigravitySignedInLastTime: () => Promise<boolean>;
+  /** The app's one Claude sign-in reader: its cache saves the screens a second `claude auth status`. */
+  claudeAccount: Pick<ClaudeAccount, 'status' | 'invalidate'>;
+  /** Start now, so the check runs while the window loads instead of after it asks. */
+  askNow?: boolean;
   /** Wires a reopened wizard's events to this side's screens. */
   onReopened: (manager: FirstRunManager) => void;
 }) {
@@ -240,8 +262,15 @@ export function createLateFirstRun(o: {
         const usable = await setupIsUsable({
           isSignedIn: () => o.chatgptAuth.isSignedIn(),
           hasUsableProvider: o.hasUsableProvider,
+          setupDownloadPending,
           antigravitySignedInLastTime: o.antigravitySignedInLastTime,
-          detectAuth,
+          // Only a clear "signed in" is taken from the shared reader; anything else is forgotten and asked the longer
+          // way, or a reopened wizard's sign-in would still read "signed out" in the model picker for a minute.
+          detectAuth: async () => {
+            if ((await o.claudeAccount.status()).state === 'signed-in') return { installed: true };
+            o.claudeAccount.invalidate();
+            return detectAuth();
+          },
         });
         if (usable) return { currentStep: 'COMPLETE' };
         log('WARN', o.side, 'Setup complete but auth missing — showing auth screen');
@@ -249,7 +278,7 @@ export function createLateFirstRun(o: {
         // makes the next launch treat a months-old install as new and re-run the installers.
         await markSetupCompleted();
         manager = new FirstRunManager();
-        manager.forceStep('AUTHENTICATE');
+        manager.forceStep('AUTHENTICATE', { reopened: true });
         o.onReopened(manager);
         return manager.getState();
       } catch {
@@ -258,6 +287,7 @@ export function createLateFirstRun(o: {
     })();
     return check;
   };
+  if (o.askNow) void getState(); // never rejects
   return { getManager: () => manager, getState };
 }
 

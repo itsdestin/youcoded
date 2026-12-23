@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CARD_LEVEL_1, FieldError, Callout, AnchorTip, Toggle, TextInput, Select, SettingRow, Dialog, FoldRow } from './ui';
 import type { ModelSettingsWrite, StoredModelSettings } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
+import { announce } from '../utils/announce';
 
 
 // How often an open dialog re-asks main. Settable so tests need not wait.
@@ -11,6 +12,8 @@ export function setModelSettingsPollMs(ms: number): number {
   POLL.ms = ms;
   return previous;
 }
+
+const TOO_SMALL = 'Context length must be at least 1024 tokens.';
 
 const GPU_LAYER_CHOICES = ['auto', '0', '8', '16', '24', '32', '48', '64', 'all'] as const;
 
@@ -24,6 +27,10 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
   const [ctxDraft, setCtxDraft] = useState('');
   const [flagsDraft, setFlagsDraft] = useState('');
   const [advanced, setAdvanced] = useState(false);
+  const [ctxTooSmall, setCtxTooSmall] = useState(false);
+  // X and Escape close at once; a refusal that arrives after that is said as a notice instead.
+  const closed = useRef(false);
+  const sayIfClosed = (message: string) => { if (closed.current) announce(`${name}: ${message}`, { tone: 'error', durationMs: 8000 }); };
   // A count, not a flag: saves can overlap.
   const savesInFlight = useRef(0);
   const saveTick = useRef(0);
@@ -83,6 +90,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
     catch (e) {
       const message = plainMessage(e, 'Could not save.');
       setSaveErrors((prev) => (prev.includes(message) ? prev : [...prev, message]));
+      sayIfClosed(message);
     }
     finally { savesInFlight.current -= 1; }
   };
@@ -92,16 +100,25 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
     const raw = ctxDraft.trim();
     if (raw === '') { if (settings.contextLength != null) void save({ contextLength: null }); return; }
     const n = Math.floor(Number(raw));
-    if (!Number.isFinite(n) || n < 1024) { setCtxDraft(settings.contextLength == null ? '' : String(settings.contextLength)); return; }
+    if (!Number.isFinite(n) || n < 1024) {
+      setCtxDraft(settings.contextLength == null ? '' : String(settings.contextLength));
+      setCtxTooSmall(true);
+      sayIfClosed(TOO_SMALL);
+      return;
+    }
     if (n !== settings.contextLength) void save({ contextLength: n });
   };
+
+  const commitFlags = () => { if (settings && flagsDraft !== settings.extraFlags) void save({ extraFlags: flagsDraft }); };
+  // Escape unmounts the focused box without a blur, so what was typed is saved on the way out.
+  const close = () => { closed.current = true; commitContext(); commitFlags(); onClose(); };
 
   const gpuValue = settings ? (settings.gpuLayers === 'auto' ? 'auto' : String(settings.gpuLayers)) : 'auto';
 
   // Layer 3: above Model Providers. `panel` width fits title, hint and Select.
   return (
     // The screen mark waits for the first load.
-    <Dialog open={open} onClose={onClose} title="Model settings" subtitle={name} size="panel" layer={3} screen={settings ? 'settings/assistant/local/model-settings' : undefined}>
+    <Dialog open={open} onClose={close} title="Model settings" subtitle={name} size="panel" layer={3} screen={settings ? 'settings/assistant/local/model-settings' : undefined}>
       {readError && !settings && <FieldError as="p">{readError}</FieldError>}
       {!settings && !readError && <p className="text-3xs text-fg-muted">Loading settings…</p>}
       {settings && (
@@ -127,13 +144,14 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
             step={1024}
             placeholder="Same as engine"
             value={ctxDraft}
-            onChange={(e) => setCtxDraft(e.target.value)}
+            onChange={(e) => { setCtxDraft(e.target.value); setCtxTooSmall(false); }}
             onBlur={commitContext}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) commitContext(); }}
             className="w-32"
           />
         )}
       />
+      {ctxTooSmall && <FieldError as="p">{TOO_SMALL}</FieldError>}
       <SettingRow
         variant="item"
         title="Keep loaded"
@@ -142,7 +160,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
       />
       <FoldRow
         title="Advanced"
-        description={advanced ? undefined : 'Graphics-chip layers, extra engine flags'}
+        description={advanced ? undefined : 'Graphics chip use, extra engine settings'}
         open={advanced}
         onToggle={setAdvanced}
       >
@@ -174,8 +192,8 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
           />
           <div className={`${CARD_LEVEL_1} px-3 py-2`}>
             <p className="text-xs text-fg font-medium flex items-center gap-1">
-              Extra engine flags
-              <AnchorTip label="About extra engine flags" title="Extra engine flags" widthClass="w-72">
+              Extra engine settings
+              <AnchorTip label="About extra engine settings" title="Extra engine settings" widthClass="w-72">
                 Anything else the llama.cpp engine accepts on its command line, passed
                 through as written when this model loads. A mistyped flag stops the model
                 from loading — the engine&rsquo;s own message then appears at the top of
@@ -184,12 +202,13 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
             </p>
             <TextInput
               id={`flags-${modelId}`}
-              aria-label="Extra engine flags"
+              aria-label="Extra engine settings"
               size="sm"
               placeholder="e.g. --temp 0.6 --repeat-penalty 1.1"
               value={flagsDraft}
               onChange={(e) => setFlagsDraft(e.target.value)}
-              onBlur={() => { if (flagsDraft !== settings.extraFlags) void save({ extraFlags: flagsDraft }); }}
+              onBlur={commitFlags}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) commitFlags(); }}
               className="w-full mt-1.5 font-mono"
             />
           </div>
@@ -198,7 +217,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
       {/* A save is held until the model is idle; this says why. */}
       {settings.pendingApply && (
         <p className="text-3xs text-fg-muted pt-1" data-testid="model-settings-pending">
-          Applies after the current reply.
+          {settings.presetOff ? 'Applies the next time the engine starts.' : 'Applies after the current reply.'}
         </p>
       )}
       {saveErrors.map((message) => <FieldError as="p" key={message}>{message}</FieldError>)}

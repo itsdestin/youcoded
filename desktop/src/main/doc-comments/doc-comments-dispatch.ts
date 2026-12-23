@@ -39,13 +39,13 @@ async function resolveTarget(
   const resolved = await resolveSourceFilePath(args);
   if (!resolved.ok) return resolved;
   if (!args.projectRoot && args.outsideApproval !== OUTSIDE_FILE_APPROVED) {
-    const auth = await authorizeBytesRead(resolved.absolutePath);
+    const auth = await authorizeBytesRead(resolved.absolutePath, args.sessionFolders);
     if (!auth.ok) return { ok: false, error: 'path-not-tracked' };
   }
   return resolved;
 }
 
-interface Target { path: string; projectRoot?: string; outsideApproval?: OutsideApproval }
+interface Target { path: string; projectRoot?: string; outsideApproval?: OutsideApproval; sessionFolders?: readonly string[] }
 type Failure = Refusal | UntrackedSourceRefusal | { ok: false; error: string; features?: string[] };
 type Outcome<T> = Promise<T | Failure | Queued>;
 type ById = Target & { id: string };
@@ -92,7 +92,7 @@ export const nativeComments = {
 /** `path` in the answer is the caller's own, not the resolved one, as every comment record carries. */
 export async function listNativeComments(
   format: NativeFormat,
-  args: { path: string; projectRoot?: string; outsideApproval?: OutsideApproval }
+  args: { path: string; projectRoot?: string; outsideApproval?: OutsideApproval; sessionFolders?: readonly string[] }
 ): Promise<DocxReadResult | XlsxReadResult | Refusal | UntrackedSourceRefusal | { ok: false; error: 'read-failed' }> {
   const resolved = await resolveTarget(args);
   if (!resolved.ok) return resolved;

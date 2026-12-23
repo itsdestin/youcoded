@@ -95,7 +95,7 @@ describe('Claude Code summary correlation', () => {
     h.live.noteTranscript(S, annotated);
     expect(h.records.isCompacting(S)).toBe(false);
     t += COMPACT_IDLE_LIMIT_MS * 2; timers.splice(0).forEach(fn => fn());
-    expect(h.lives().filter(e => e.kind === 'compact-end')).toEqual([]); // no "Compaction may have failed" afterwards
+    expect(h.lives().filter(e => e.kind === 'compact-end')).toEqual([]); // no "Summarizing may have failed" afterwards
   });
 
   it('does not publish a second CC start that could replace a running operation', () => {
@@ -294,7 +294,7 @@ describe('permission mode, read once from real Claude Code 2.1.281 terminal capt
     ['cc-2.1.281-answer-clear1-120x40.json', ['plan', 'auto-accept']],   // plan mode on, then "accept edits on" after the plan is accepted
     ['cc-2.1.281-old-card-tell-claude-120x40.json', ['plan', 'auto-accept']],
     ['cc-2.1.281-default-120x40.json', ['plan']],
-    ['cc-2.1.281-passthrough-ask-120x40.json', []],                      // no footer ever printed: nothing is announced
+    ['cc-2.1.281-passthrough-ask-120x40.json', ['normal']],               // ask-first footer, "manual mode on"
   ])('%s announces %j, each change once', (file, expected) => {
     const h = host();
     for (const c of chunksOf(file)) h.live.noteOutput(S, c);

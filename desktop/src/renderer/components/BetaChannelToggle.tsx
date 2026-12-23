@@ -1,13 +1,16 @@
 // The "Get beta builds" switch and automatic updates. Desktop only (Android has no channel). An
 // install never asked inherits its build's answer (main decides `effective`), else beta testers
 // would stop getting betas. Its own file: shown in Settings and in the update popup.
-import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Toggle } from './settings-toggle';
+import { useSaveNotice } from '../hooks/useSaveNotice';
+import { plainMessage } from '../utils/ipc-error';
 import { CARD_LEVEL_1, SectionLabel, SettingRow } from './ui';
 
 /** Shared so both surfaces report the same thing. */
-function useBetaChannel(): [boolean | null, () => void] {
+function useBetaChannel(): [boolean | null, () => void, React.ReactNode] {
   const [enabled, setEnabled] = useState<boolean | null>(null);
+  const { run, notice } = useSaveNotice(true); // unmounts with the popup
 
   useEffect(() => {
     let cancelled = false;
@@ -24,16 +27,22 @@ function useBetaChannel(): [boolean | null, () => void] {
     return () => { cancelled = true; };
   }, []);
 
+  // Try again must act on what the switch shows then, not at the time it failed.
+  const flipRef = useRef(() => {});
   const flip = () => {
     if (enabled === null) return;
     const next = !enabled;
     setEnabled(next);  // optimistic
-    window.claude.update.setBetaChannel(next)
-      .then((s) => setEnabled(s.effective))
-      .catch(() => setEnabled(!next));  // revert on failure
+    void run('beta', 'the beta builds setting', async () => {
+      const s = await window.claude.update.setBetaChannel(next);
+      if (typeof s?.effective !== 'boolean') return s ?? false;
+      setEnabled(s.effective);
+      return true;
+    }, () => setEnabled(!next), () => flipRef.current());
   };
+  flipRef.current = flip;
 
-  return [enabled, flip];
+  return [enabled, flip, notice('beta', 'mb-1')];
 }
 
 // Short for the truncating 'nav' row; full in the update popup.
@@ -49,7 +58,7 @@ export function BetaChannelRow(
   { card, icon, variant = 'item' }:
     { card?: boolean; icon?: React.ReactNode; variant?: 'nav' | 'item' } = {},
 ) {
-  const [enabled, flip] = useBetaChannel();
+  const [enabled, flip, notice] = useBetaChannel();
   // Nothing until known (no OFF→ON flicker), and nothing without a channel.
   if (enabled === null) return null;
   const row = (
@@ -64,12 +73,12 @@ export function BetaChannelRow(
     />
   );
   // In the popup: a label and one card with the setting rows.
-  if (!card) return row;
+  if (!card) return <>{row}{notice}</>;
   return (
     <section>
       <SectionLabel className="mb-2">Updates</SectionLabel>
       {/* Both update settings share one card. */}
-      <div className={`${CARD_LEVEL_1} px-3 py-1`}>{row}<AutoInstallRow header /></div>
+      <div className={`${CARD_LEVEL_1} px-3 py-1`}>{row}{notice}<AutoInstallRow header /></div>
     </section>
   );
 }
@@ -124,10 +133,11 @@ export function resetAutoInstallStoreForTests() {
 }
 
 /** null until known, or without automatic updates (Android, remote). */
-export function useAutoInstall(): [boolean | null, () => void] {
+export function useAutoInstall(): [boolean | null, () => Promise<unknown>] {
   const enabled = useSyncExternalStore(subscribeAutoInstall, () => autoInstall);
-  const flip = () => {
-    if (enabled === null) return;
+  // Never rejects: a failed save puts the switch back and resolves {ok:false}, or false.
+  const flip = async (): Promise<unknown> => {
+    if (enabled === null) return true;
     const previous = enabled;
     const next = !enabled;
     const mine = ++autoInstallRequest;
@@ -135,13 +145,17 @@ export function useAutoInstall(): [boolean | null, () => void] {
     const api = window.claude.update as unknown as { setAutoInstall: (on: boolean) => Promise<AutoInstallReply> };
     // A reply without boolean `supported` is an error: revert, don't hide the row.
     const revert = () => { if (mine === autoInstallRequest) setAutoInstallValue(previous); };
-    api.setAutoInstall(next)
-      .then((s) => {
-      if (mine !== autoInstallRequest) return; // a newer flip owns the switch
-        const v = readAutoInstallReply(s);
-        if (v === undefined) revert(); else setAutoInstallValue(v);
-      })
-      .catch(revert);
+    try {
+      const s = await api.setAutoInstall(next);
+      if (mine !== autoInstallRequest) return true; // a newer flip owns the switch
+      const v = readAutoInstallReply(s);
+      if (v === undefined) { revert(); return false; }
+      setAutoInstallValue(v);
+      return true;
+    } catch (e) {
+      revert();
+      return { ok: false, error: plainMessage(e, '') };
+    }
   };
   return [enabled, flip];
 }
@@ -156,8 +170,15 @@ export function AutoInstallRow(
   { icon, variant = 'item', header }: { icon?: React.ReactNode; variant?: 'nav' | 'item'; header?: boolean } = {},
 ) {
   const [enabled, flip] = useAutoInstall();
+  const { run, notice } = useSaveNotice(true);
+  // Try again flips from what the switch shows then.
+  const flipRef = useRef(flip);
+  flipRef.current = flip;
   if (enabled === null) return null;
+  // The store puts the switch back itself, so there is nothing more to snap back.
+  const save = () => void run('auto', 'the automatic updates setting', () => flipRef.current(), () => {}, save);
   return (
+    <>
     <SettingRow
       variant={variant}
       // Unboxed like the beta row: a box inside the card reads as a third level.
@@ -165,7 +186,9 @@ export function AutoInstallRow(
       icon={icon}
       title="Install updates automatically"
       description={variant === 'nav' ? AUTO_DESCRIPTION_SHORT : AUTO_DESCRIPTION}
-      control={<Toggle enabled={enabled} onToggle={flip} label="Install updates automatically" />}
+      control={<Toggle enabled={enabled} onToggle={save} label="Install updates automatically" />}
     />
+    {notice('auto', 'mb-1')}
+    </>
   );
 }

@@ -13,7 +13,6 @@ const GATED = /document\.hidden|visibilityState|visibilitychange|useVisibleInter
 const ALLOWLIST: Record<string, string> = {
   'components/assistant-settings/AssistantSettings.tsx': 're-renders every 4s only while the Assistant dialog is open',
   'components/ExpiredApprovalActions.tsx': '2s terminal re-read only while a kept (hook-closed) permission card is on screen — the menu it offers must track the live terminal',
-  'components/BrailleSpinner.tsx': 'shared 40ms spinner tick; runs only while a spinner is mounted (interval-driven by design, see animation-frame-budget.test.ts)',
   'components/read-aloud/ReadAloudChip.tsx': 'workbench-only photo helper (card #267): polls for at most 10s, and only with ?readAloudDemo=1; the real reading uses no timer',
   'components/guide/GuideRing.tsx': '250ms anchor re-measure while a first-run tour ring is shown',
   'components/guide/GuideTour.tsx': '300ms anchor-presence check while a first-run tour is running',
@@ -49,7 +48,7 @@ describe('renderer intervals are visibility-gated or allowlisted with a reason',
   const timerFiles = files.filter((f) => TIMER.test(readStripped(f))).map(rel);
 
   it('sees the known timer files (non-vacuity)', () => {
-    expect(timerFiles).toContain('components/BrailleSpinner.tsx');
+    expect(timerFiles).toContain('components/ThinkingIndicator.tsx');
     expect(timerFiles).toContain('components/mascot/MascotRig.tsx');
   });
 

@@ -17,7 +17,12 @@ export interface EditGrantChoice {
 /** Edit and Write travel together, or a folder grant would ask again at the first new file. */
 const FILE_EDIT_TOOLS: readonly string[] = ['Edit', 'Write'];
 export function isFileEditTool(tool: string | undefined): boolean {
-  return tool !== undefined && FILE_EDIT_TOOLS.includes(tool);
+  return tool !== undefined && FILE_EDIT_TOOLS.includes(permissionToolName(tool));
+}
+
+/** MakeDocument writes a file, so it is judged, asked about and remembered exactly as Write. */
+export function permissionToolName(tool: string): string {
+  return tool === 'MakeDocument' ? 'Write' : tool;
 }
 
 /** `a\b/./c.ts` → `a/b/c.ts`, absolute inside `cwd` made relative. null unless it is a plain file path inside the

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build-runtime.sh <applicationId> <outDir>: Node, bash, git, ripgrep and Claude Code for Android.
+# build-runtime.sh <applicationId> <outDir>: Node, bash, git, ripgrep, jq, sqlite3, nano and Claude Code for Android.
 # - Alpine (musl) packages, shipped as jniLibs lib<name>.so: an app may only execute files from its
 #   native-library folder.
 # - Interpreter and library paths are rewritten into files/usr/lib (symlinks made by
@@ -150,18 +150,18 @@ cp "$R/etc/ssl/certs/ca-certificates.crt" "$ASSETS/ca-certificates.crt"
 # Node's ICU data is a stub without icu/<ver>/*.dat and the backend dies at boot, so a missing
 # folder stops the build.
 ls "$R"/usr/share/icu/*/icudt*.dat >/dev/null 2>&1 || { echo "[build-runtime] FAILED: no ICU data file under $R/usr/share/icu (is the icu-data-full package in pins?). The app would crash at startup without it." >&2; exit 1; }
-(cd "$R/usr/share" && tar czf "$ASSETS/share.tgz" $(for d in terminfo git-core icu; do [ -d "$d" ] && echo "$d"; done))
-[ -d "$R/etc/terminfo" ] && (cd "$R/etc" && tar czf "$ASSETS/etc-terminfo.tgz" terminfo) || true
+# WHY terminfo goes in share.tgz: Alpine puts the terminal descriptions in /etc/terminfo, and the app only unpacks
+# share.tgz (TERMINFO points at usr/share/terminfo). Without them nano cannot open.
+[ -f "$R/etc/terminfo/x/xterm-256color" ] || { echo "[build-runtime] FAILED: no xterm-256color terminal description under $R/etc/terminfo." >&2; exit 1; }
+(cd "$R/usr/share" && tar czf "$ASSETS/share.tgz" $(for d in git-core icu; do [ -d "$d" ] && echo "$d"; done) -C "$R/etc" terminfo)
 echo "$APP_ID" > "$ASSETS/app-id.txt"
 # Record packaged data ownership as well as executable/library ownership.
 python3 -I "$HERE/runtime-redistribution.py" record "$OUT/evidence/root" "$R" "$R/etc/ssl/certs/ca-certificates.crt" "$ASSETS/ca-certificates.crt"
-for d in terminfo git-core icu; do
+for d in git-core icu; do
   if [ -d "$R/usr/share/$d" ]; then
     python3 -I "$HERE/runtime-redistribution.py" record "$OUT/evidence/root" "$R" "$R/usr/share/$d" "$ASSETS/share.tgz"
   fi
 done
-if [ -d "$R/etc/terminfo" ]; then
-  python3 -I "$HERE/runtime-redistribution.py" record "$OUT/evidence/root" "$R" "$R/etc/terminfo" "$ASSETS/etc-terminfo.tgz"
-fi
+python3 -I "$HERE/runtime-redistribution.py" record "$OUT/evidence/root" "$R" "$R/etc/terminfo" "$ASSETS/share.tgz"
 python3 -I "$HERE/runtime-redistribution.py" finalize "$OUT" "$CACHE" "$MUSL_TGZ" "$CC_TGZ"
 say "done: $(du -sh "$JNI" | cut -f1) of programs for $APP_ID"

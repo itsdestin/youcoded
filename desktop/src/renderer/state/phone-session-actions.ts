@@ -77,8 +77,10 @@ export function setNativeModeNow(o: ModeScreen & { set: () => Promise<unknown>; 
 
 /** Cycle a Claude Code session's mode (Shift+Tab, no reply): shown at once on a phone, then
  *  corrected by the computer's reading (`confirmPending`), or undone after MODE_SETTLE_MS. */
-export function cycleClaudeModeNow(o: ModeScreen & { sendKey: () => void }): boolean {
+export function cycleClaudeModeNow(o: ModeScreen & { sendKey: () => void; refused?: () => boolean }): boolean {
   if (!optimisticScreen() || !connected()) return false;
+  // Asked here too: "Try again" comes straight back, and a card may have arrived since (Shift+Tab approves it).
+  if (o.refused?.()) return true;
   void runPending({
     key: `mode:${o.sessionId}`,
     sessionId: o.sessionId,

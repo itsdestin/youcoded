@@ -1,8 +1,9 @@
 import type { CcBackgroundRun, ToolCallState } from '../../shared/types';
 import { liveReport, shellEndKind } from '../state/native-run-facts';
+import { notRunKind } from '../../shared/tool-result-words';
 
 /** How a tool card's WORK ended, not always what its own result says. */
-export type ToolOutcome = 'running' | 'completed' | 'failed' | 'stopped' | /** Over, and nobody said how: drawn with no mark of good or bad. */ 'ended';
+export type ToolOutcome = 'running' | 'completed' | 'failed' | 'stopped' | /** The person pressed No. */ 'refused' | /** Over, and nobody said how: drawn with no mark of good or bad. */ 'ended';
 
 /** The tag for work that is over but not finished; nobody "stopped" a refused Antigravity sub-agent. */
 export function endedTag(bg: CcBackgroundRun | undefined): string {
@@ -13,6 +14,14 @@ export function endedTag(bg: CcBackgroundRun | undefined): string {
     case 'unheard': return ''; // the same for every sub-agent here, so it says nothing about this one
     default: return 'stopped';
   }
+}
+
+/** The answers that mean the call never ran: no such tool here (switched off, or made up), a rule or a
+*  person said no, or its arguments (a helper's brief among them) were turned back. Anything else DID run, or tried to. */
+const NEVER_RAN = /^(Unknown tool |The \S+ call was blocked by a permission rule|The \S+ tool is not available to this specialist|Invalid arguments for \S+: |That prompt (is too short|looks like an unexpanded placeholder)|Unknown specialist "|Starting a new specialist needs )/;
+
+export function didNotRun(t: Pick<ToolCallState, 'status' | 'error'>): boolean {
+  return t.status === 'failed' && (notRunKind(t.error) === 'refused' || NEVER_RAN.test(t.error ?? ''));
 }
 
 /**
@@ -34,7 +43,8 @@ export function toolOutcome(t: ToolCallState): ToolOutcome {
     // Signal kills and unknown exits are stopped, not failed.
     return shellEndKind(t.shellRun);
   }
-  if (t.status === 'failed') return 'failed';
+  // Stopping or saying No is the person's choice, not something that broke.
+  if (t.status === 'failed') return notRunKind(t.error) ?? 'failed';
   // Claude Code background: only after the launch receipt.
   if (t.status === 'complete' && t.ccBackground) {
     switch (t.ccBackground.status) {

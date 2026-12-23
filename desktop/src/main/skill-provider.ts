@@ -5,12 +5,18 @@ import os from 'os';
 import { scanSkills } from './skill-scanner';
 import { SkillConfigStore } from './skill-config-store';
 import { installPlugin, uninstallPlugin, upgradePluginFromLocal, readPinMarker, materializePinnedSource, readPluginVersion, isPluginInstalled, marketplaceCacheDir, sweepStaleUpgradeDirs, type InstallResult, upgradePluginFromGit } from './plugin-installer';
-import { pluginInstallDir, YOUCODED_PLUGINS_DIR } from './claude-code-registry';
+import { withGitInstalled } from './git-on-demand';
+import { pluginInstallDir } from './claude-code-registry';
+import { folderHash, keepCopy, readGitHead } from './plugin-files';
+import { copyAsOwnPlugin } from './plugin-own';
+import { abilityList, hasUpdate, UPDATE_FIRST_MESSAGE, type ItemUpdate } from '../shared/update-available';
+import type { SkillUpdateResult } from '../shared/skills-types';
 import { PluginOffSwitch, BLOCKED_MESSAGE, turnedOffDir, detachPluginExtras } from './plugin-blocklist';
 import { reconcileHooks } from './hook-reconciler';
 import { reconcileMcp } from './mcp-reconciler';
 import { log } from './logger';
-import { BUNDLED_PLUGIN_IDS, isBundledPlugin } from '../shared/bundled-plugins';
+import { bundledPluginIdsFor, isBundledPlugin } from '../shared/bundled-plugins';
+import { hostOs } from './headless/host-bridge';
 import { getBundledPin, planBundledSync } from './bundled-plugin-sync';
 // The host the catalog is served from.
 import { MARKETPLACE_API_HOST } from '../renderer/state/marketplace-api-client';
@@ -24,7 +30,7 @@ const CLAUDE_PLUGINS_ROOT = path.join(os.homedir(), '.claude', 'plugins');
 function resolvePluginDir(id: string): string | null {
   const topLevel = path.join(CLAUDE_PLUGINS_ROOT, id);
   if (fs.existsSync(topLevel)) return topLevel;
-  const marketplace = path.join(YOUCODED_PLUGINS_DIR, id);
+  const marketplace = pluginInstallDir(id);
   if (fs.existsSync(marketplace)) return marketplace;
   return null;
 }
@@ -89,10 +95,25 @@ const LIST_TIMEOUT_MS = 15_000;
 // `etag` is optional: only the catalog cache stores one, every other cache omits it.
 interface CacheMeta { fetchedAt: number; etag?: string; }
 
+const ownSkillsDir = (): string => path.join(os.homedir(), '.claude', 'skills');
+
+/** Changes when a skill folder under ~/.claude/skills appears, goes, or has its SKILL.md rewritten. */
+async function ownSkillsSignature(): Promise<string> {
+  // benign: no folder or no SKILL.md is a signature of its own
+  const names = await fs.promises.readdir(ownSkillsDir()).catch(() => [] as string[]);
+  const stamps = await Promise.all(names.sort().map(async (name) => {
+    const at = await fs.promises.stat(path.join(ownSkillsDir(), name, 'SKILL.md')).then((s) => s.mtimeMs, () => 0); // benign: not a skill (yet)
+    return `${name}:${at}`;
+  }));
+  return stamps.join('|');
+}
+
 export class LocalSkillProvider {
   // Public so ThemeMarketplaceProvider can share the youcoded-skills.json packages map and marketplace IPC can read it.
   public configStore = new SkillConfigStore();
   private installedCache: SkillEntry[] | null = null;
+  // What the person's own skills folder held when the list was last read (ownSkillsSignature).
+  private ownSkillsSeen = '';
   // A list, not one slot: the command drawer and Antigravity's skills sync both listen.
   private cacheInvalidatedListeners: Array<() => void> = [];
   private onCacheInvalidated = (): void => { for (const l of this.cacheInvalidatedListeners) { try { l(); } catch { /* benign: one listener must not stop the rest */ } } };
@@ -107,7 +128,9 @@ export class LocalSkillProvider {
   }
 
   constructor() {
-    if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
+    // Built while the app is loading: a full disk must not stop the launch. Cache writes fail on their own later.
+    try { if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true }); }
+    catch (err) { log('WARN', 'SkillProvider', 'could not create the cache folder', { error: String(err) }); }
   }
 
   // --- Discovery ---
@@ -163,11 +186,92 @@ export class LocalSkillProvider {
     return [...installed, ...marketplaceOnly];
   }
 
+  // --- Single parts and your own versions ---
+
+  /** Install one part of a bundle, or add it to a bundle already installed in part. */
+  private async installPart(id: string, part: string): Promise<InstallResult> {
+    const have = this.configStore.getPackages()[id];
+    if (have && !have.parts) return { status: 'already_installed', via: 'YouCoded' };
+    if (have) {
+      // Adding a part refetches the plugin; a changed folder is kept as a copy by that same path.
+      // That is also an update, so new abilities are never accepted here: only the Update button asks about them.
+      const entry = (await this.fetchIndex()).find((e) => e.id === id);
+      if (entry && hasUpdate(entry, have) && (await this.needsOk(id, entry))?.abilities) return { status: 'failed', error: UPDATE_FIRST_MESSAGE };
+      const r = await this.update(id, true, part === '*' ? '*' : [part]);
+      return r.ok ? { status: 'installed', type: 'plugin', ...(r.keptCopy ? { keptCopy: r.keptCopy } : {}) } : { status: 'failed', error: r.error ?? 'Install failed' };
+    }
+    if (part === '*') return this.install(id);
+    return this.install(id, undefined, [part]);
+  }
+
+  /** A separate copy the person can change freely, remembering what it was made from. */
+  async createOwn(id: string, name: string): Promise<{ ok: boolean; id?: string; error?: string }> {
+    const from = this.configStore.getPackages()[id];
+    const fromDir = from?.components.find((c) => c.type === 'plugin')?.path;
+    if (!from || !fromDir) return { ok: false, error: 'Install it first, then create your own.' };
+    if ((await this.offSwitch.getList()).has(id)) return { ok: false, error: BLOCKED_MESSAGE };
+    const index = await this.fetchIndex().catch(() => [] as SkillEntry[]);
+    const made = await copyAsOwnPlugin(fromDir, name, (own) => index.some((e) => e.id === own) || isPluginInstalled(own));
+    if (!made.ok) return made;
+    const fromName = from.name ?? index.find((e) => e.id === id)?.displayName ?? id;
+    this.configStore.recordPackageInstall(made.id, {
+      version: '1.0.0', source: 'user', installedAt: new Date().toISOString(), removable: true,
+      name: made.name,
+      basedOn: { id, name: fromName, version: from.version, ...(from.filesHash ? { contentId: from.filesHash } : {}) },
+      filesHash: (await folderHash(made.dir)) || undefined,
+      components: [{ type: 'plugin', path: made.dir }],
+    });
+    this.installedCache = null;
+    this.onCacheInvalidated();
+    try { await reconcileHooks(); } catch (e) { log('ERROR', 'SkillProvider', 'hook reconcile after create-your-own failed', { error: String(e) }); }
+    try { await reconcileMcp(); } catch (e) { log('ERROR', 'SkillProvider', 'MCP reconcile after create-your-own failed', { error: String(e) }); }
+    return { ok: true, id: made.id };
+  }
+
+  // --- Updates ---
+
+  /** Installed plugins and prompts with a newer version listed (themes are added by the caller). */
+  async listUpdates(): Promise<ItemUpdate[]> {
+    const blocked = await this.offSwitch.getList();
+    const installed = Object.entries(this.configStore.getPackages())
+      .filter(([id, pkg]) => !id.startsWith('theme:') && !isBundledPlugin(id) && !blocked.has(id) && !pkg.turnedOff);
+    if (installed.length === 0) return [];
+    const index = new Map((await this.fetchIndex()).map((e) => [e.id, e]));
+    const out: ItemUpdate[] = [];
+    for (const [id, pkg] of installed) {
+      const entry = index.get(id);
+      if (!entry) continue;
+      if (!hasUpdate(entry, pkg)) {
+        if (entry.catalog?.scan?.status === 'caution' && !pkg.cautionAtInstall) out.push({ id, name: entry.displayName, kind: 'skill', caution: true });
+        continue;
+      }
+      out.push((await this.needsOk(id, entry)) ?? { id, name: entry.displayName, kind: 'skill' });
+    }
+    return out;
+  }
+
+  /** Why updating this one needs a yes, or undefined when it does not. */
+  private async needsOk(id: string, entry: SkillEntry): Promise<ItemUpdate | undefined> {
+    const pkg = this.configStore.getPackages()[id];
+    if (!pkg) return undefined;
+    const dir = pkg.components.find((c) => c.type === 'plugin')?.path;
+    const changed = !!dir && !!pkg.filesHash && (await folderHash(dir)) !== pkg.filesHash;
+    // Nothing recorded (installed before this): we cannot tell what is new, so say all of it once.
+    const abilities = abilityList(entry.catalog?.capabilities).filter((a) => !pkg.abilities?.includes(a));
+    if (!changed && abilities.length === 0) return undefined;
+    return { id, name: entry.displayName, kind: 'skill', ...(changed ? { changed } : {}), ...(abilities.length ? { abilities } : {}) };
+  }
+
   // --- Local state ---
 
   async getInstalled(): Promise<SkillEntry[]> {
     await this.offSwitch.waitForLaunchCheck();
     const blocked = await this.offSwitch.getList();
+    // WHY: the assistant or the person writes these straight to disk, with nothing to tell the app, so a new
+    // skill stayed unlisted until a restart.
+    const own = await ownSkillsSignature();
+    if (this.installedCache && own !== this.ownSkillsSeen) { this.installedCache = null; this.onCacheInvalidated(); }
+    this.ownSkillsSeen = own;
     if (!this.installedCache) {
       const scanned = scanSkills();
       const privateSkills = this.configStore.getPrivateSkills();
@@ -212,6 +316,14 @@ export class LocalSkillProvider {
     });
   }
 
+  async getLists(): Promise<Record<string, string[]>> {
+    return this.configStore.getLists();
+  }
+
+  async setList(name: string, ids: string[] | null): Promise<Record<string, string[]>> {
+    return this.configStore.setList(name, ids);
+  }
+
   async getFavorites(): Promise<string[]> {
     return this.configStore.getFavorites();
   }
@@ -222,7 +334,8 @@ export class LocalSkillProvider {
 
   // --- Mutations ---
 
-  async install(id: string): Promise<InstallResult> {
+  async install(id: string, part?: string, parts?: string[]): Promise<InstallResult> {
+    if (part) return this.installPart(id, part);
     // Off-switch: never install a plugin found to be unsafe (a bundle member's bundle is checked
     // when the recursion below reaches it).
     if ((await this.offSwitch.getList()).has(id)) return { status: 'failed', error: BLOCKED_MESSAGE };
@@ -252,6 +365,7 @@ export class LocalSkillProvider {
         source: 'marketplace',
         installedAt: new Date().toISOString(),
         removable: true,
+        ...(entry.catalog?.scan?.status === 'caution' ? { cautionAtInstall: true } : {}),
         // A prompt lives inside youcoded-skills.json, not in a plugin
         // directory, so there is no path to record.
         components: [],
@@ -280,6 +394,7 @@ export class LocalSkillProvider {
       // installer can run trusted-org-gated scripts / surface soft deps
       postInstall: marketplaceEntry.postInstall,
       recommends: marketplaceEntry.recommends,
+      parts,
     });
 
     if (result.status === 'installed') {
@@ -291,6 +406,11 @@ export class LocalSkillProvider {
         removable: true,
         // The commit actually checked out; the marketplace's update comparison is silent without it.
         ...(result.status === 'installed' && result.commit ? { commit: result.commit } : {}),
+        ...(marketplaceEntry.catalog?.sourceTree ? { tree: marketplaceEntry.catalog.sourceTree } : {}),
+        filesHash: (await folderHash(pluginInstallDir(id))) || undefined,
+        abilities: abilityList(marketplaceEntry.catalog?.capabilities),
+        ...(marketplaceEntry.catalog?.scan?.status === 'caution' ? { cautionAtInstall: true } : {}),
+        ...(parts ? { parts } : {}),
         components: [{
           type: 'plugin',
           // New install location under our Claude Code marketplace root —
@@ -311,7 +431,7 @@ export class LocalSkillProvider {
   }
 
   // Update re-runs the install with the latest entry over the same folder.
-  async update(id: string): Promise<{ ok: boolean; newVersion?: string; error?: string }> {
+  async update(id: string, confirmed?: boolean, addParts?: string[] | '*'): Promise<SkillUpdateResult> {
     // Built-in plugins move only with the app (to the commit it was built with).
     if (isBundledPlugin(id)) return { ok: false, error: 'Built-in plugins are updated together with the app.' };
     if ((await this.offSwitch.getList()).has(id)) return { ok: false, error: BLOCKED_MESSAGE };
@@ -320,6 +440,10 @@ export class LocalSkillProvider {
     if (!entry) return { ok: false, error: `Skill not found in marketplace: ${id}` };
 
     const marketplaceEntry = entry as any;
+
+    // Decided here, from what is on disk and listed right now: no screen can skip the question.
+    const asks = confirmed ? undefined : await this.needsOk(id, marketplaceEntry);
+    if (asks) return { ok: false, needsOk: asks };
 
     if (entry.type === 'prompt') {
       // Move the recorded version only after the content really changed on disk.
@@ -330,6 +454,10 @@ export class LocalSkillProvider {
       this.onCacheInvalidated();
       return { ok: true, newVersion: entry.version };
     }
+
+    // A partial install stays partial: whatever fetches the new copy trims it before it goes live.
+    const before = this.configStore.getPackages()[id];
+    const parts = before?.parts && addParts !== '*' ? [...new Set([...before.parts, ...(addParts ?? [])])] : undefined;
 
     // Plugin update: re-install at the same path, overwriting files
     const result = await installPlugin({
@@ -347,6 +475,7 @@ export class LocalSkillProvider {
       // installer can run trusted-org-gated scripts / surface soft deps
       postInstall: marketplaceEntry.postInstall,
       recommends: marketplaceEntry.recommends,
+      parts,
     });
 
     // `already_installed` via 'YouCoded' is ours to upgrade. Via 'Claude Code' is another owner's plugin: never write a
@@ -362,34 +491,44 @@ export class LocalSkillProvider {
       const installDir = pluginInstallDir(id);
       // installPlugin will not overwrite a local-source install, so replace the tree here or Update does nothing.
       let gitUpgradeCommit: string | undefined;
+      let keptCopy: string | undefined;
+      const installedHash = this.configStore.getPackage(id)?.filesHash;
       if (result.status === 'already_installed' && marketplaceEntry.sourceType === 'local') {
         // WHY: the catalog's scanned commit; third-party `local` plugins refuse to update without it.
-        const upgradeResult = await upgradePluginFromLocal(id, marketplaceEntry.sourceRef || id, marketplaceEntry.sourceMarketplace, marketplaceEntry.catalog?.sourceCommit);
+        const upgradeResult = await upgradePluginFromLocal(id, marketplaceEntry.sourceRef || id, marketplaceEntry.sourceMarketplace, marketplaceEntry.catalog?.sourceCommit, installedHash, parts);
         if (upgradeResult.status !== 'installed') {
           return { ok: false, error: (upgradeResult as any).error ?? 'Update failed' };
         }
         // WHY: a pinned third-party update reports the commit it landed on; ours report none.
         gitUpgradeCommit = upgradeResult.commit;
+        keptCopy = upgradeResult.keptCopy;
       } else if (result.status === 'already_installed'
                  && (marketplaceEntry.sourceType === 'url' || marketplaceEntry.sourceType === 'git-subdir')) {
         // Git sources return 'already_installed' before any clone. This clones into staging and swaps only on success.
-        const upgradeResult = await upgradePluginFromGit(marketplaceEntry);
+        // WHY the flattened pin: the listing keeps the scanned commit under `catalog`.
+        const upgradeResult = await upgradePluginFromGit({ ...marketplaceEntry, sourceCommit: marketplaceEntry.catalog?.sourceCommit, parts }, installedHash);
         if (upgradeResult.status !== 'installed') {
           return { ok: false, error: (upgradeResult as any).error ?? 'Update failed' };
         }
         gitUpgradeCommit = upgradeResult.commit;
+        keptCopy = upgradeResult.keptCopy;
       }
+      if (before?.parts) this.configStore.setPackageParts(id, parts);
       // plugin.json's version, the same number space as the index the screen compares with.
       const newVersion = readPluginVersion(installDir) ?? entry.version;
       // Record a commit only when files were rewritten, or a no-op clears the update badge.
       const landedCommit = result.status === 'installed' ? result.commit : gitUpgradeCommit;
-      this.configStore.updatePackageVersion(id, newVersion || '1.0.0', landedCommit);
+      // WHY stamps only when files were rewritten: otherwise a no-op clears the Update badge.
+      this.configStore.updatePackageVersion(id, newVersion || '1.0.0', landedCommit,
+        result.status === 'installed' || keptCopy !== undefined || gitUpgradeCommit !== undefined || marketplaceEntry.sourceType === 'local'
+          ? { tree: marketplaceEntry.catalog?.sourceTree, filesHash: (await folderHash(installDir)) || undefined, abilities: abilityList(marketplaceEntry.catalog?.capabilities) }
+          : {});
       this.installedCache = null;
       this.onCacheInvalidated();
 
       // WHY no config check here: the old "required settings missing" result had no reader (no screen ever showed it)
       // and no registry entry declares a settings schema, so it was removed with the unused get/set-config channels.
-      return { ok: true, newVersion };
+      return { ok: true, newVersion, ...(keptCopy ? { keptCopy } : {}) };
     }
 
     return { ok: false, error: result.status === 'failed' ? (result as any).error : 'Update failed' };
@@ -407,11 +546,16 @@ export class LocalSkillProvider {
     return parentPluginId && installed[parentPluginId] ? parentPluginId : null;
   }
 
-  async uninstall(id: string): Promise<{ type: 'plugin' | 'prompt'; failed?: string; reload?: boolean }> {
+  /** `trash` moves a folder to the system's trash: a skill the person made is their work, never just deleted. */
+  async uninstall(id: string, trash?: (folder: string) => Promise<void>): Promise<{ type: 'plugin' | 'prompt'; failed?: string; reload?: boolean }> {
     const pluginId = await this.resolveUninstallTarget(id);
     if (pluginId) {
       // WHY: without this a plugin's hooks and connected tools outlived Uninstall (see detachPluginExtras).
       await detachPluginExtras(pluginInstallDir(pluginId));
+      // Work the person did themselves is set aside, not deleted: their own version, or an edited folder.
+      const pkg = this.configStore.getPackages()[pluginId];
+      const dir = pluginInstallDir(pluginId);
+      if (pkg && (pkg.basedOn || (pkg.filesHash && (await folderHash(dir)) !== pkg.filesHash)) && fs.existsSync(dir)) await keepCopy(dir, pluginId);
       const outcome = await uninstallPlugin(pluginId);
       // Only a delete that was tried and left the folder behind is a failure: it stays listed so a retry can finish.
       // A refused id or a folder already gone clears the entry.
@@ -427,6 +571,14 @@ export class LocalSkillProvider {
       this.installedCache = null;
       this.onCacheInvalidated();
       return { type: 'plugin' };
+    }
+
+    // A skill written as a folder under ~/.claude/skills: removing the folder is what removes it.
+    const folder = (await this.getInstalled()).find((s) => s.id === id && s.source === 'self')?.skillDir;
+    if (folder && path.dirname(folder) === ownSkillsDir()) {
+      if (!trash) return { type: 'prompt', failed: 'its folder can only be removed from the app on your computer' };
+      try { await trash(folder); }
+      catch (err) { return { type: 'prompt', failed: `its folder could not be moved to the trash (${err instanceof Error ? err.message : String(err)})` }; }
     }
 
     // Fallback: treat as a user-authored prompt skill.
@@ -506,6 +658,8 @@ export class LocalSkillProvider {
     const { forkPublish } = await import('./github-fork-publish');
     const result = await forkPublish({
       upstreamRepo: UPSTREAM_REPO,
+      // WHY: wecoded-marketplace's default branch is not forkPublish's `main`.
+      baseBranch: 'master',
       branchName,
       files: publishFiles,
       prTitle: `[Plugin] ${skill.displayName || id}`,
@@ -553,7 +707,9 @@ export class LocalSkillProvider {
   ensureMigrated(): void {
     if (!this.configStore.configExists()) {
       const scanned = scanSkills();
-      this.configStore.migrate(scanned.map(s => s.id));
+      // Runs while the app is loading: keep the settings in memory rather than stop the launch.
+      try { this.configStore.migrate(scanned.map(s => s.id)); }
+      catch (err) { log('WARN', 'SkillProvider', 'could not write the first skills file', { error: String(err) }); }
     }
   }
 
@@ -697,7 +853,7 @@ export class LocalSkillProvider {
     type ReconcileAction = 'installed' | 'upgraded' | 'unchanged' | 'skipped-dev' | 'failed';
     // Off-switch: a built-in plugin on the list must not be put back at launch.
     const blocked = await this.offSwitch.getList();
-    const ids = [...BUNDLED_PLUGIN_IDS].filter((id) => !blocked.has(id));
+    const ids = bundledPluginIdsFor(hostOs()).filter((id) => !blocked.has(id));
 
     // WHY: ~/.claude is shared with the live app; a run-dev.sh copy must never rewrite the real install.
     if (process.env.YOUCODED_PROFILE && process.env.YOUCODED_BUNDLED_UPGRADE !== '1') {
@@ -705,7 +861,7 @@ export class LocalSkillProvider {
     }
 
     // Clear what a kill mid-upgrade left behind. After the dev guard, so a dev launch never changes the real ~/.claude.
-    sweepStaleUpgradeDirs();
+    await sweepStaleUpgradeDirs();
 
     let index = await this.fetchIndex();
     // Once per process, and only the index cache: a built-in id can stay missing for good, and clearing everything
@@ -792,6 +948,12 @@ export class LocalSkillProvider {
         out.push({ id, action: 'failed', error: 'this app build has no pinned version for this built-in plugin' });
         continue;
       }
+      // WHY before materialize: it deletes the cache folder and checks it out again with git, on every launch. A copy
+      // already marked with this commit needs neither.
+      if ((await readPinMarker(installDir)) === pin.commit) {
+        out.push({ id, action: 'unchanged', from: readPluginVersion(installDir) ?? undefined });
+        continue;
+      }
       const cacheRepo = marketplaceCacheDir('youcoded', '');
       const prepared = await materializePinnedSource(cacheRepo, pin.commit, pin.sourceRef);
       const installed = readPluginVersion(installDir);
@@ -813,7 +975,7 @@ export class LocalSkillProvider {
         continue;
       }
 
-      const r = await upgradePluginFromLocal(id, pin.sourceRef, 'youcoded');
+      const r = await upgradePluginFromLocal(id, pin.sourceRef, 'youcoded', undefined, this.configStore.getPackage(id)?.filesHash);
       if (r.status !== 'installed') {
         out.push({ id, action: 'failed', from: installed ?? undefined, to: available ?? undefined, error: (r as any).error ?? `upgrade did not complete (status: ${r.status})` });
         continue;
@@ -821,7 +983,7 @@ export class LocalSkillProvider {
 
       // The pin's plugin.json may (rarely) carry no version; only record one we actually read.
       const landed = readPluginVersion(installDir) ?? available;
-      if (landed) this.configStore.updatePackageVersion(id, landed);
+      if (landed) this.configStore.updatePackageVersion(id, landed, undefined, { filesHash: (await folderHash(installDir)) || undefined });
       this.installedCache = null;
       this.onCacheInvalidated();
       out.push({ id, action: 'upgraded', from: installed ?? undefined, to: available ?? undefined });
@@ -829,8 +991,21 @@ export class LocalSkillProvider {
     return out;
   }
 
-  // Runs at every launch and never rejects: the caller does not wait for it.
-  async ensureBundledPluginsInstalled(): Promise<void> {
+  /** For an Install or Update pressed on this computer; the built-ins that could not be fetched without Git follow. */
+  gettingGitIfMissing<T extends object>(run: () => Promise<T>): Promise<T> {
+    return withGitInstalled(run, () => { void this.ensureBundledPluginsInstalled(); });
+  }
+
+  private bundledRun: Promise<void> = Promise.resolve();
+
+  // Runs at every launch and when setup ends; never rejects (callers do not wait for it). Queued behind a run
+  // already going: two would clone into the same folder at once.
+  ensureBundledPluginsInstalled(): Promise<void> {
+    this.bundledRun = this.bundledRun.then(() => this.installBundledPlugins());
+    return this.bundledRun;
+  }
+
+  private async installBundledPlugins(): Promise<void> {
     try {
       const results = await this.reconcileBundledPlugins();
       for (const r of results) {
@@ -878,6 +1053,11 @@ export class LocalSkillProvider {
           if (!diskVersion) {
             const fallbackDir = resolvePluginDir(id);
             if (fallbackDir) diskVersion = readPluginVersion(fallbackDir);
+          }
+          // Installs from before commits were recorded: a cloned plugin still knows its own.
+          if (!pkg.commit) {
+            const head = readGitHead(pluginComponent.path);
+            if (head) this.configStore.updatePackageVersion(id, pkg.version, head);
           }
           if (!diskVersion || diskVersion === pkg.version) continue;
           // getPackages() returns live objects, so read the old value before the write changes it.

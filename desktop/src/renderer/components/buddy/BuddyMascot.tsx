@@ -200,6 +200,8 @@ export function BuddyMascot() {
   }, []);
 
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    // Only the main button (touch and pen are 0 too): a right or middle click must not open the chat or drag him.
+    if (e.button > 0) return;
     // A press on the empty part of the window is not a press on him (Windows/macOS only).
     if (!isOnBody(e.clientX, e.clientY)) return;
     hoverArmedRef.current = false;

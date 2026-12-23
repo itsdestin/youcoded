@@ -22,6 +22,10 @@ type Closer = {
   spent?: boolean;
   /** Takes Escape but is not a popup: the app under it stays usable (the guided tour's bubble). */
   notPopup?: boolean;
+  /** A small card beside the chat: Enter still counts it as a popup, chat shortcuts that cannot act on it do not. */
+  floating?: boolean;
+  /** A whole screen that can hold a chat of its own (an open page): that chat is covered only by what is above it. */
+  screen?: boolean;
 };
 
 type StoreListener = () => void;
@@ -66,13 +70,27 @@ class EscStore {
   }
 
   /** A popup (not a panel beside the chat) is open somewhere. */
-  hasPopup(): boolean {
-    return this.stack.some((c) => !c.layeredWhile && !c.notPopup);
+  hasPopup(coveringOnly = false, aboveScreen = false): boolean {
+    const from = aboveScreen ? this.stack.map((c) => !!c.screen).lastIndexOf(true) + 1 : 0;
+    return this.stack.slice(from).some((c) => !c.layeredWhile && !c.notPopup && !(coveringOnly && c.floating));
   }
 
   /** The real top, spent or not — what the Android Back button acts on. */
   top(): Closer | undefined {
     return this.stack[this.stack.length - 1];
+  }
+
+  /** Is this the top popup? A later notPopup entry (a reading, a text field) covers nothing. */
+  isTop(id: number): boolean {
+    for (let i = this.stack.length - 1; i >= 0; i--) {
+      if (this.stack[i].id === id) return true;
+      if (!this.stack[i].notPopup) return false;
+    }
+    return false;
+  }
+
+  hasCovering(): boolean {
+    return this.stack.some((c) => !c.notPopup);
   }
 
   // Spent entries count: this drives Android's Back interception, and "one Escape, then the
@@ -131,7 +149,11 @@ export function useEscClose(
   opts?: { layeredWhile?: () => boolean;
     // Takes Escape but covers nothing (the guided tour bubble): counted as a popup it would make
     // Enter stand down in the message box and chat cards.
-    notPopup?: boolean },
+    notPopup?: boolean;
+    // A floating card that covers nothing (the read-aloud offer).
+    floating?: boolean;
+    // See Closer.screen.
+    screen?: boolean },
 ): () => boolean {
   const store = useContext(EscStoreContext);
   const ref = useRef(onClose);
@@ -140,6 +162,8 @@ export function useEscClose(
   useEffect(() => { layeredRef.current = opts?.layeredWhile; });
   const isPanel = !!opts?.layeredWhile;
   const notPopup = !!opts?.notPopup;
+  const floating = !!opts?.floating;
+  const screen = !!opts?.screen;
 
   // useLayoutEffect: registered passively, a popup is on screen before it joins the stack and
   // an Esc in that gap closes the layer under it.
@@ -148,15 +172,23 @@ export function useEscClose(
     if (!store || !open) return;
     const id = nextId++;
     idRef.current = id;
-    store.push({ id, ref, ...(isPanel ? { layeredWhile: layeredRef } : {}), ...(notPopup ? { notPopup } : {}) });
+    store.push({ id, ref, ...(isPanel ? { layeredWhile: layeredRef } : {}), ...(notPopup ? { notPopup } : {}), ...(floating ? { floating } : {}), ...(screen ? { screen } : {}) });
     return () => { store.remove(id); if (idRef.current === id) idRef.current = null; };
-  }, [open, store, isPanel, notPopup]);
+  }, [open, store, isPanel, notPopup, floating, screen]);
 
   // Returned so a popup's Enter-to-confirm can stand down while something sits on top of it.
   return useCallback(() => {
     if (!store) return true;
-    return idRef.current !== null && store.top()?.id === idRef.current;
+    return idRef.current !== null && store.isTop(idRef.current);
   }, [store]);
+}
+
+/**
+ * Escape for a text field, while it has focus or is open. The provider takes Escape before any
+ * field sees it, so a field that does not register here closes the screen around it instead.
+ */
+export function useEscInField(active: boolean, onEscape: () => void): void {
+  useEscClose(active, onEscape, { notPopup: true });
 }
 
 /**
@@ -164,9 +196,9 @@ export function useEscClose(
 * cards, message box) ask it, so Enter meant for a popup never answers a card or sends a
 * draft. A panel beside the chat does not count. Read at key time, never subscribed.
 */
-export function usePopupOpen(): () => boolean {
+export function usePopupOpen(): (opts?: { coveringOnly?: boolean; aboveScreen?: boolean }) => boolean {
   const store = useContext(EscStoreContext);
-  return useCallback(() => !!store?.hasPopup(), [store]);
+  return useCallback((opts) => !!store?.hasPopup(opts?.coveringOnly, opts?.aboveScreen), [store]);
 }
 
 /**
@@ -178,8 +210,8 @@ export function useEscCovered(open: boolean, isTop: () => boolean): boolean {
   const store = useContext(EscStoreContext);
   return useSyncExternalStore(
     useCallback((l) => (store ? store.subscribe(l) : () => {}), [store]),
-    // `top()` first: before our own entry lands the stack may be empty.
-    () => open && !!store?.top() && !isTop(),
+    // hasCovering() first: before our own entry lands there may be nothing over us.
+    () => open && !!store?.hasCovering() && !isTop(),
     () => false,
   );
 }

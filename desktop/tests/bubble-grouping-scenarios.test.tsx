@@ -30,7 +30,7 @@ vi.mock('../src/renderer/components/DeliverablesCard', async (orig) => ({
 }));
 
 import AssistantTurnBubble, { splitIntoBubbles } from '../src/renderer/components/AssistantTurnBubble';
-import { broadcastExpandAll } from '../src/renderer/hooks/useExpandAllToggle';
+import { broadcastExpandAll, __resetRememberedOpenForTests } from '../src/renderer/hooks/useExpandAllToggle';
 
 (window as any).matchMedia = (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} });
 (globalThis as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
@@ -94,6 +94,7 @@ function signature(events: Ev[]): string[] {
   const { session, turns } = replay(events);
   const out: string[] = [];
   for (const turn of turns) {
+    __resetRememberedOpenForTests(); // each scenario is a new chat that reuses the same ids
     const { container, unmount } = render(
       <ChatProvider>
         <AssistantTurnBubble turn={turn} toolGroups={session.toolGroups} toolCalls={session.toolCalls} sessionId={S} showTimestamps={false} />
@@ -394,7 +395,7 @@ describe('bubble grouping — Claude Code (whole-block events, no partId)', () =
 
   it('an empty reply (max_tokens) renders the footer row and no shell', () => {
     const sig = signature([['user', 'go'], ['text', 'Half a thou'], ['done', 'max_tokens']]);
-    expect(sig).toEqual(['T F:Response truncated — Your assistant hit the output token limit.']);
+    expect(sig).toEqual(['T F:Your assistant ran out of room before finishing this reply.']);
     const empty = signature([
       ['user', 'go'], ['text', 'x'], ['done'],
       // second turn: a contentless step that ended abnormally

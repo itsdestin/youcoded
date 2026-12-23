@@ -822,3 +822,27 @@ describe('InstallingFooterStrip — the words match the operation and its result
     expect(screen.queryByText(/^\s*installing/i)).toBeNull();
   });
 });
+
+// A plugin switched off for safety cannot be updated, and the update counts already leave it out (skill-provider
+// listUpdates); the Library's Updates tab must agree.
+describe('updates for a turned-off plugin', () => {
+  afterEach(cleanup);
+  it('are not offered', async () => {
+    const listed = (id: string, extra: object = {}) => ({ id, displayName: id, description: '', author: 'a', source: 'marketplace', type: 'plugin', version: '2.0.0', ...extra });
+    (globalThis as any).window.claude = {
+      skills: {
+        listMarketplace: vi.fn().mockResolvedValue([listed('fine'), listed('unsafe', { blocked: true }), listed('off')]),
+        list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]),
+        getChips: vi.fn().mockResolvedValue([]), getCuratedDefaults: vi.fn().mockResolvedValue([]),
+        getFeatured: vi.fn().mockResolvedValue({ hero: [], rails: [] }),
+      },
+      marketplace: { getPackages: vi.fn().mockResolvedValue({ fine: { version: '1.0.0' }, unsafe: { version: '1.0.0' }, off: { version: '1.0.0', turnedOff: true } }) },
+      theme: { marketplace: { list: vi.fn().mockResolvedValue([]) } },
+      appearance: { getFavoriteThemes: vi.fn().mockResolvedValue([]) },
+    };
+    let found: Record<string, boolean> = {};
+    function Probe() { const mp = useMarketplace(); React.useEffect(() => mp.ensureLoaded(), []); found = mp.updateAvailable; return null; }
+    await act(async () => { render(<SkillProvider><MarketplaceProvider><Probe /></MarketplaceProvider></SkillProvider>); });
+    expect(Object.keys(found)).toEqual(['fine']);
+  });
+});

@@ -20,10 +20,12 @@ afterEach(() => { window.removeEventListener(APP_NOTICE_EVENT, on); delete (wind
 
 describe('/fast and /effort', () => {
   it('only an exact on / true / 1 turns Fast mode on', () => {
-    for (const [arg, want] of [['on', true], ['TRUE', true], ['1', true], ['off', false], ['only', false], ['version-1', false]] as const) {
+    for (const [arg, want] of [['on', true], ['TRUE', true], ['1', true], ['off', false], ] as const) {
       set.mockClear(); run(`/fast ${arg}`);
       expect(set).toHaveBeenCalledWith({ fast: want });
     }
+    // Anything else names no setting, so nothing is saved.
+    for (const arg of ['only', 'version-1']) { set.mockClear(); run(`/fast ${arg}`); expect(set).not.toHaveBeenCalled(); }
   });
   it('says so when the save fails, and says nothing when it works', async () => {
     run('/fast on'); await new Promise((r) => setTimeout(r, 10));

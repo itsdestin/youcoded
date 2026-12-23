@@ -8,7 +8,7 @@ import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 function mic(extra: Record<string, unknown> = {}) {
-  const h = { onStart: vi.fn(), onStop: vi.fn(), onDownload: vi.fn(), onRecheck: vi.fn(), onClearError: vi.fn(), onAttachRecording: vi.fn() };
+  const h = { onStart: vi.fn(), onStop: vi.fn(), onDownload: vi.fn(), onCancelDownload: vi.fn(), onRecheck: vi.fn(), onClearError: vi.fn(), onAttachRecording: vi.fn() };
   render(<EscCloseProvider><VoiceButton phase="idle" readiness={{ state: 'ready', engine: 'x' }} level={0} seconds={0} error={null} {...h} {...extra} /></EscCloseProvider>);
   return { ...h, button: screen.getByRole('button', { name: /Speak your message|Stop listening/ }) };
 }
@@ -85,5 +85,49 @@ describe('the microphone menu', () => {
     fireEvent.pointerDown(m.button, { pointerType: 'mouse' });
     fireEvent.click(m.button);
     expect(m.onStart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the card after voice typing failed', () => {
+  const open = (extra: Record<string, unknown>) => {
+    const m = { onStart: vi.fn(), onClearError: vi.fn() };
+    render(<EscCloseProvider><VoiceButton phase="idle" readiness={{ state: 'ready', engine: 'x' }} level={0} seconds={0} onStop={vi.fn()} onDownload={vi.fn()} onCancelDownload={vi.fn()} onRecheck={vi.fn()} error="Voice is already listening in another YouCoded window." {...m} {...extra} /></EscCloseProvider>);
+    return m;
+  };
+  it('a start that was refused says why, and Try again starts again', () => {
+    const m = open({ startFailed: true });
+    expect(screen.getByRole('alert')).toHaveTextContent('already listening in another YouCoded window');
+    expect(screen.queryByText(/stopped before it finished/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(m.onClearError).toHaveBeenCalled(); expect(m.onStart).toHaveBeenCalled();
+  });
+  it('one that stopped part way also offers Try again, with the engine’s words under Details', () => {
+    const m = open({});
+    expect(screen.getByRole('alert')).toHaveTextContent('Voice input stopped before it finished.');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(m.onStart).toHaveBeenCalled();
+  });
+});
+
+
+describe('the voice download with no internet', () => {
+  const needs = { state: 'needs-download', engine: 'x', sizeMb: 650 };
+  const open = (extra: Record<string, unknown> = {}) => {
+    const onDownload = vi.fn();
+    render(<EscCloseProvider><VoiceButton phase="idle" readiness={needs as never} level={0} seconds={0} error={null} onStart={vi.fn()} onStop={vi.fn()} onDownload={onDownload} onCancelDownload={vi.fn()} onRecheck={vi.fn()} onClearError={vi.fn()} onAttachRecording={vi.fn()} {...extra} /></EscCloseProvider>);
+    if (!extra.error) fireEvent.click(screen.getByRole('button', { name: 'Speak your message (one-time download)' }));
+  };
+  const SENTENCE = "You're offline. Voice needs a one-time 650 MB download first.";
+
+  it('says so before offering the download, which cannot be pressed', () => {
+    vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    open();
+    expect(screen.getByText(SENTENCE)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download' })).toBeDisabled();
+    vi.restoreAllMocks();
+  });
+  it('a download that failed for want of a connection says that, not only under Details', () => {
+    open({ error: 'net::ERR_INTERNET_DISCONNECTED' });
+    expect(screen.getByText(SENTENCE)).toBeInTheDocument();
   });
 });

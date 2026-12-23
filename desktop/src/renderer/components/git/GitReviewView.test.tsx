@@ -19,7 +19,7 @@ const review: GitFileReviewResult = {
     { sha: 'a'.repeat(40), shortSha: 'aaaaaaa', subject: 'fix: first', authorDate: '2026-07-22T10:00:00Z', pathAtCommit: 'old-name.ts', counts: { added: 3, removed: 1 } },
     { sha: 'b'.repeat(40), shortSha: 'bbbbbbb', subject: 'feat: second', authorDate: '2026-07-21T10:00:00Z', pathAtCommit: 'src/f.ts', counts: null },
   ],
-  hasMore: false, stagedCount: 0,
+  hasMore: false, stagedCount: 0, unmerged: [], mergeReady: false,
 };
 
 function mountWith(overrides: Partial<typeof review> = {}, props: Partial<React.ComponentProps<typeof GitReviewView>> = {}) {
@@ -46,6 +46,31 @@ function mountWith(overrides: Partial<typeof review> = {}, props: Partial<React.
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('GitReviewView', () => {
+  it('says a commit that was stopped took too long', async () => {
+    const git = mountWith({ stagedCount: 1 });
+    git.commit.mockResolvedValue({ ok: false, error: 'lint running', timedOut: true });
+    await screen.findByText('Uncommitted changes');
+    fireEvent.change(screen.getByPlaceholderText('Commit message'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Commit 1 staged file' }));
+    expect(await screen.findByText('The commit was still running after 10 minutes, so it was stopped.')).toBeInTheDocument();
+  });
+
+  it('keeps Commit off while any file is in conflict, and names the files', async () => {
+    mountWith({ stagedCount: 2, unmerged: ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'] });
+    await screen.findByText('Uncommitted changes');
+    fireEvent.change(screen.getByPlaceholderText('Commit message'), { target: { value: 'x' } });
+    expect(screen.getByRole('button', { name: 'Commit 2 staged files' })).toBeDisabled();
+    expect(screen.getByText('Commit is off until these conflicts are resolved and included: a.txt, b.txt, c.txt and 2 more.')).toBeInTheDocument();
+  });
+
+  it('offers the merge commit when nothing is left to include', async () => {
+    const git = mountWith({ uncommitted: null, mergeReady: true });
+    const button = await screen.findByRole('button', { name: 'Commit the merge' });
+    fireEvent.change(screen.getByPlaceholderText('Commit message'), { target: { value: 'merge' } });
+    fireEvent.click(button);
+    await waitFor(() => expect(git.commit).toHaveBeenCalledWith('/proj', 'merge', 'src/f.ts'));
+  });
+
   it('renders sub-header title, branch chip, uncommitted card first and expanded', async () => {
     mountWith();
     await waitFor(() => expect(screen.getByText('Uncommitted changes')).toBeInTheDocument());
@@ -80,6 +105,14 @@ describe('GitReviewView', () => {
     // The action row (staged checkbox) must NOT be inside that scroll cap.
     const actionRow = screen.getByText('Include in commit');
     expect(scrollContainer?.contains(actionRow)).toBe(false);
+  });
+
+  // A change with no lines to show has no line counts either: "+0 −0" said nothing had changed.
+  it('shows no line counts for a change it cannot count', async () => {
+    mountWith({ uncommitted: { ...review.uncommitted!, hunks: [], counts: { added: 0, removed: 0 }, binary: true }, log: [] });
+    await waitFor(() => expect(screen.getByText('Uncommitted changes')).toBeInTheDocument());
+    expect(screen.queryByText('+0')).not.toBeInTheDocument();
+    expect(screen.queryByText('−0')).not.toBeInTheDocument();
   });
 
   it('no uncommitted card when the file is clean', async () => {
@@ -450,5 +483,90 @@ describe('GitReviewView failed reads', () => {
     expect(await screen.findByText("Couldn't load more history.")).toBeInTheDocument();
     view.rerender(ui('src/other.ts'));
     await waitFor(() => expect(screen.queryByText("Couldn't load more history.")).toBeNull());
+  });
+});
+
+// git:changed only covers .git. An edit to the file itself has to re-read the diff, or Include and Revert act on
+// lines that were never shown.
+describe('GitReviewView when the file changes on disk', () => {
+  function mountWatching() {
+    let fire: (evt: unknown) => void = () => {};
+    const fileReview = vi.fn(async () => review);
+    (window as any).claude = {
+      git: { fileReview, commitFileDiff: vi.fn(), stage: vi.fn(), unstage: vi.fn(), commit: vi.fn(), onChanged: vi.fn(() => () => {}) },
+      artifacts: { onChanged: vi.fn((cb: (evt: unknown) => void) => { fire = cb; return () => {}; }) },
+    };
+    render(<GitReviewView projectRoot="/proj" relPath="src/f.ts" artifactId="art_f" fileName="f.ts" onBack={() => {}} onRequestDiscard={() => {}} />);
+    return { fileReview, fire: (evt: unknown) => fire(evt) };
+  }
+
+  it('reads again for this file, once for a burst', async () => {
+    const { fileReview, fire } = mountWatching();
+    await waitFor(() => expect(fileReview).toHaveBeenCalledTimes(1));
+    fire({ projectRoot: '/proj', artifactId: 'art_f' });
+    fire({ projectRoot: '/proj', artifactId: 'src/f.ts' });
+    await waitFor(() => expect(fileReview).toHaveBeenCalledTimes(2));
+  });
+
+  it('ignores another file and another project', async () => {
+    const { fileReview, fire } = mountWatching();
+    await waitFor(() => expect(fileReview).toHaveBeenCalledTimes(1));
+    fire({ projectRoot: '/proj', artifactId: 'src/other.ts' });
+    fire({ projectRoot: '/elsewhere', artifactId: 'art_f' });
+    // settle (negative assertion): longer than the 300ms debounce.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(fileReview).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads again when the window is focused, for files the project watcher does not cover', async () => {
+    const { fileReview } = mountWatching();
+    await waitFor(() => expect(fileReview).toHaveBeenCalledTimes(1));
+    fireEvent.focus(window);
+    await waitFor(() => expect(fileReview).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('GitReviewView commit on a computer where git has no name and email', () => {
+  it('says what is missing instead of only that it failed, and keeps git\'s words', async () => {
+    const git = mountWith({ stagedCount: 1 });
+    git.commit.mockResolvedValue({ ok: false, error: 'Author identity unknown\n\n*** Please tell me who you are.\n\nfatal: unable to auto-detect email address' });
+    await waitFor(() => screen.getByText('Uncommitted changes'));
+    fireEvent.change(screen.getByPlaceholderText('Commit message'), { target: { value: 'msg' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Commit 1 staged file' }));
+    expect(await screen.findByText('Git doesn’t have your name and email yet. Ask the assistant to set them up, then try again.')).toBeInTheDocument();
+    expect(screen.queryByText('The commit couldn’t be made.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Details'));
+    expect(screen.getByText(/Please tell me who you are/)).toBeInTheDocument();
+  });
+});
+
+// Escape or Back unmounts the view; a message typed there must not go with it.
+describe('GitReviewView typed commit message', () => {
+  const box = () => screen.getByPlaceholderText('Commit message') as HTMLTextAreaElement;
+
+  it('is still there when the review is opened again, and gone once committed', async () => {
+    mountWith({ stagedCount: 1 }, { projectRoot: '/draft' });
+    await waitFor(() => screen.getByText('Uncommitted changes'));
+    fireEvent.change(box(), { target: { value: 'half a thought' } });
+    cleanup();
+    mountWith({ stagedCount: 1 }, { projectRoot: '/draft' });
+    await waitFor(() => screen.getByText('Uncommitted changes'));
+    expect(box().value).toBe('half a thought');
+    fireEvent.click(screen.getByRole('button', { name: 'Commit 1 staged file' }));
+    await waitFor(() => expect(box().value).toBe(''));
+    cleanup();
+    mountWith({ stagedCount: 1 }, { projectRoot: '/draft' });
+    await waitFor(() => screen.getByText('Uncommitted changes'));
+    expect(box().value).toBe('');
+  });
+});
+
+describe('GitReviewView with nothing to show', () => {
+  it('says it is loading, then that there is nothing, never a blank panel', async () => {
+    mountWith({ uncommitted: null, log: [] });
+    expect(screen.getByText('Loading changes…')).toBeInTheDocument();
+    expect(await screen.findByText('No changes to review')).toBeInTheDocument();
+    expect(screen.queryByText('Loading changes…')).toBeNull();
   });
 });

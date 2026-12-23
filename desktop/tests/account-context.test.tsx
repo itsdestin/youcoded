@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act, cleanup } from "@testing-library/react";
 import {
   AccountProvider,
+  signInFailureText,
   useAccount,
 } from "../src/renderer/state/account-context";
 
@@ -21,10 +22,11 @@ async function settle(ms = STEP_MS) {
 
 // Simple probe component that renders current auth state
 function Probe() {
-  const { signedIn, startSignIn, user } = useAccount();
+  const { signedIn, startSignIn, signInError, user } = useAccount();
   return (
     <div>
       <span data-testid="state">{signedIn ? "in" : "out"}</span>
+      <span data-testid="error">{signInError ? signInFailureText(signInError) : ""}</span>
       <span data-testid="user">{user?.login ?? ""}</span>
       <button data-testid="go" onClick={() => void startSignIn()}>
         go
@@ -114,6 +116,18 @@ function SignInErrorProbe() {
   );
 }
 
+function CancelProbe() {
+  const { signInPending, signInError, startSignIn, cancelSignIn } = useAccount();
+  return (
+    <div>
+      <span data-testid="pending">{signInPending ? "pending" : "idle"}</span>
+      <span data-testid="signin-error">{signInError ?? ""}</span>
+      <button data-testid="go" onClick={() => void startSignIn()}>go</button>
+      <button data-testid="cancel" onClick={cancelSignIn}>cancel</button>
+    </div>
+  );
+}
+
 // Probe exposing state + both startSignIn and signOut (Part 4b — epoch guard).
 function EpochProbe() {
   const { signedIn, user, startSignIn, signOut } = useAccount();
@@ -155,6 +169,31 @@ describe("AccountProvider", () => {
     cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("a waiting sign-in can be cancelled and started again, and the old one cannot end the new one", async () => {
+    const claude = (globalThis as any).window.claude;
+    const answers: Array<(v: unknown) => void> = [];
+    claude.account.poll = vi.fn(() => new Promise((resolve) => { answers.push(resolve); }));
+    const { getByTestId } = render(
+      <AccountProvider pollIntervalMs={10}>
+        <CancelProbe />
+      </AccountProvider>
+    );
+    await settle();
+    const press = async (id: string) => act(async () => { getByTestId(id).click(); await vi.advanceTimersByTimeAsync(STEP_MS); });
+
+    await press("go");
+    expect(getByTestId("pending").textContent).toBe("pending");
+    await press("cancel");
+    expect(getByTestId("pending").textContent).toBe("idle");
+
+    await press("go");
+    expect(claude.account.start).toHaveBeenCalledTimes(2);
+    // The cancelled attempt's last poll answers now: it must change nothing.
+    await act(async () => { answers[0]({ ok: false, message: "gone" }); await vi.advanceTimersByTimeAsync(STEP_MS); });
+    expect(getByTestId("pending").textContent).toBe("pending");
+    expect(getByTestId("signin-error").textContent).toBe("");
   });
 
   it("starts as signed-out", async () => {
@@ -385,7 +424,8 @@ describe("AccountProvider", () => {
       getByTestId("go").click();
       await vi.advanceTimersByTimeAsync(STEP_MS);
     });
-    expect(getByTestId("signin-error").textContent).toContain("auth server down");
+    // One sentence the screens can put " Try again." after: no internal step name, no doubled full stop.
+    expect(getByTestId("signin-error").textContent).toBe("Sign-in failed: auth server down.");
     expect(getByTestId("pending").textContent).toBe("idle");
 
     // Retry succeeds — startSignIn clears signInError at entry and it stays clear.
@@ -614,5 +654,24 @@ describe("AccountProvider — signed out by the app", () => {
     await settle();
     expect(t.notices).toHaveLength(0);
     t.off();
+  });
+});
+
+describe("signing in from a paired screen", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+  it("says to sign in on the computer, and keeps a real failure's own words", async () => {
+    const mock = makeMock();
+    mock.account.start.mockRejectedValueOnce(new Error("remote-unsupported: account:start")).mockRejectedValueOnce(new Error("offline"));
+    (window as any).claude = mock;
+    const { getByTestId } = render(<AccountProvider pollIntervalMs={10}><Probe /></AccountProvider>);
+    await settle();
+    await act(async () => { getByTestId("go").click(); });
+    await settle();
+    expect(getByTestId("error").textContent).toBe("To sign in, open YouCoded on your computer.");
+    await act(async () => { getByTestId("go").click(); });
+    await settle();
+    expect(getByTestId("error").textContent).toBe("Sign-in failed: offline. Try again.");
   });
 });

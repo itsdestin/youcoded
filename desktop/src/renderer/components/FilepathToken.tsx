@@ -1,6 +1,7 @@
 import { useArtifactSelectorOptional } from '../state/ArtifactContext';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
 import { Tooltip } from './ui';
+import { isPastedTextPath, PASTED_TEXT_LABEL } from '../../shared/pasted-text';
 
 interface Props {
   path: string;
@@ -10,6 +11,8 @@ interface Props {
   variant?: 'pill' | 'inline';
   /** Text for the 'inline' variant. Defaults to the basename. */
   label?: string;
+  /** Open a PDF at this page (a citation's `#page=N`). */
+  page?: number;
 }
 
 // Inline SVG so the icon inherits currentColor.
@@ -46,18 +49,18 @@ function resolveForMenu(p: string, cwd?: string): string {
   return p;
 }
 
-export function FilepathToken({ path, sessionId, variant = 'pill', label }: Props) {
+export function FilepathToken({ path, sessionId, variant = 'pill', label, page }: Props) {
   // Optional: rendered without ArtifactProvider too, where a click is a no-op.
   // Narrow selector: only this session's cwd.
   const sessionCwd = useArtifactSelectorOptional((s) => s.sessionCwd?.[sessionId]);
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
   // Basename inline; the full path is in the tooltip.
-  const name = path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? path;
+  const name = isPastedTextPath(path) ? PASTED_TEXT_LABEL : path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? path;
   const menuPath = resolveForMenu(path, sessionCwd);
 
   // Shared with DeliverablesCard.
   const openFile = useOpenFilepath(sessionId);
-  const onClick = () => { void openFile(path); };
+  const onClick = () => { void openFile(path, page ? { page } : undefined); };
 
   if (variant === 'inline') {
     return (
@@ -66,9 +69,10 @@ export function FilepathToken({ path, sessionId, variant = 'pill', label }: Prop
         type="button"
         // select-text: <button>s are unselectable, and a copied sentence would
         // lose the file name.
-        className="underline decoration-dotted underline-offset-2 decoration-fg-muted hover:decoration-fg transition-colors select-text"
+        className="text-left underline decoration-dotted underline-offset-2 decoration-fg-muted hover:decoration-fg transition-colors select-text"
         onClick={onClick}
         data-file-path={menuPath || undefined}
+        data-prose-file
       >
         {label ?? name}
       </button>
@@ -85,6 +89,8 @@ export function FilepathToken({ path, sessionId, variant = 'pill', label }: Prop
       onClick={onClick}
       // For the right-click menu.
       data-file-path={menuPath || undefined}
+      // Read aloud says its name (speakable.ts).
+      data-prose-file
       // Copying over this chip gives the full path (chip-copy.ts).
       data-copy-path={menuPath || undefined}
     >
