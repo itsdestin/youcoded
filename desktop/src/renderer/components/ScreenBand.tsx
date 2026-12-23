@@ -42,12 +42,12 @@ export function ScreenBand({ settingsOpen, onToggleSettings, settingsBadge, sett
       // WHY not three equal thirds: a page's notes did not fit one, so they drew over the right column and the page's
       // Settings button could not be pressed. Each side keeps what its buttons need; the middle gives way.
       // Below 640px three columns overlap, so the title and pinned pages hide.
-      className="header-bar !relative grid grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] max-sm:flex max-sm:justify-between items-center h-10 px-2 sm:px-3 shrink-0 select-none"
+      className="header-bar !relative flex max-sm:justify-between items-center h-10 px-2 sm:px-3 shrink-0 select-none"
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
       <MacTrafficLights headerRef={headerRef} />
       {/* Class hooks for the 'float' chrome style only (float-chrome.css). */}
-      <div className="header-controls-left flex items-center gap-1 sm:gap-2">
+      <div className="header-controls-left flex sm:flex-1 sm:min-w-max items-center gap-1 sm:gap-2">
         <SettingsGearButton settingsOpen={settingsOpen} onToggleSettings={onToggleSettings} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge} />
         <PagesButton active={active === 'pages'} />
         <ProjectsButton active={active === 'projects'} />
@@ -57,7 +57,7 @@ export function ScreenBand({ settingsOpen, onToggleSettings, settingsBadge, sett
         {icon && <span className="shrink-0 text-fg-muted flex">{icon}</span>}
         {title}
       </div>
-      <div className="header-controls-right flex items-center justify-end gap-1 sm:gap-2">
+      <div className="header-controls-right flex sm:flex-1 sm:min-w-max items-center justify-end gap-1 sm:gap-2">
         {extra}
         {/* A light inset pill, not a filled button, matching the window buttons; "Esc ·" is dropped
             at phone width. */}
