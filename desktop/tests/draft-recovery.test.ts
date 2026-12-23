@@ -41,15 +41,37 @@ describe('draft recovery', () => {
     expect(move.mock.calls).toEqual([['early', 'next']]);
   });
 
-  it('keeps an unsent message on disk, so closing the app does not lose it; file edits stay with the window', () => {
+  it('keeps unsent words and unsaved file edits on disk, so closing the app loses neither', () => {
     writeRecoveryDraft('composer:s9', { text: 'half a letter' });
     writeRecoveryDraft('file:notes', { text: 'edit', mtimeMs: 1 });
     flushRecoveryDrafts();
     sessionStorage.clear(); // what closing the app does
     expect(readRecoveryDraft('composer:s9')).toEqual({ text: 'half a letter' });
-    expect(readRecoveryDraft('file:notes')).toBeNull();
+    expect(readRecoveryDraft('file:notes')).toEqual({ text: 'edit', mtimeMs: 1 });
     clearRecoveryDraft('composer:s9');
+    clearRecoveryDraft('file:notes');
     expect(readRecoveryDraft('composer:s9')).toBeNull();
+    expect(readRecoveryDraft('file:notes')).toBeNull();
+  });
+
+  it('never lets a big file edit push an unsent message off the disk', () => {
+    writeRecoveryDraft('composer:s1', { text: 'm'.repeat(900_000) });
+    flushRecoveryDrafts();
+    vi.advanceTimersByTime(1000);
+    writeRecoveryDraft('file:big', { text: 'f'.repeat(1_400_000), mtimeMs: 1 });
+    flushRecoveryDrafts();
+    expect(readRecoveryDraft('composer:s1')?.text.length).toBe(900_000);
+    expect(readRecoveryDraft('file:big')?.text.length).toBe(1_400_000);
+  });
+
+  it('keeps a file too large for the disk with the window, and drops the older disk copy', () => {
+    writeRecoveryDraft('file:huge', { text: 'small', mtimeMs: 1 });
+    flushRecoveryDrafts();
+    writeRecoveryDraft('file:huge', { text: 'h'.repeat(1_800_000), mtimeMs: 1 });
+    flushRecoveryDrafts();
+    expect(readRecoveryDraft('file:huge')?.text.length).toBe(1_800_000);
+    sessionStorage.clear();
+    expect(readRecoveryDraft('file:huge')).toBeNull(); // not the stale 'small'
   });
 
   it('keeps text, attachment paths and original file token through a page reload', () => {
@@ -80,6 +102,51 @@ describe('draft recovery', () => {
     vi.advanceTimersByTime(8 * 24 * 60 * 60 * 1000);
     expect(readRecoveryDraft('file:one')).toBeNull();
     expect(sessionStorage.getItem('unrelated')).toBe('keep');
+  });
+});
+
+// The disk copy of a file edit is for the NEXT run of the app. Within one run every window keeps its own.
+describe('file edits on disk and more than one window', () => {
+  const run = (at: number) => { (window as { ycRunStartedAt?: number }).ycRunStartedAt = at; };
+  afterEach(() => { delete (window as { ycRunStartedAt?: number }).ycRunStartedAt; });
+  const anotherWindow = () => sessionStorage.clear();
+  const type = (text: string) => { writeRecoveryDraft('file:x', { text, mtimeMs: 1 }); flushRecoveryDrafts(); };
+
+  it('does not hand one window the typing of another that is still open', () => {
+    run(Date.now());
+    type('A is typing');
+    anotherWindow();
+    expect(readRecoveryDraft('file:x')).toBeNull();
+    clearRecoveryDraft('file:x'); // B cancels its own edit: A's copy for the next run stays
+    run(Date.now() + 60_000);
+    expect(readRecoveryDraft('file:x')?.text).toBe('A is typing');
+  });
+
+  it('offers it after a restart, until it is saved or discarded', () => {
+    run(Date.now());
+    type('left over');
+    anotherWindow();
+    vi.advanceTimersByTime(1000);
+    run(Date.now());
+    expect(readRecoveryDraft('file:x')?.text).toBe('left over');
+    clearRecoveryDraft('file:x');
+    expect(readRecoveryDraft('file:x')).toBeNull();
+  });
+
+  it('does not bring back a file edit the window had to make room by dropping', () => {
+    type('small edit');
+    writeRecoveryDraft('file:big', { text: 'b'.repeat(2_249_850) });
+    flushRecoveryDrafts();
+    anotherWindow();
+    expect(readRecoveryDraft('file:x')).toBeNull();
+  });
+
+  it('never leaves an older copy to come back when the newest one cannot be kept', () => {
+    type('older');
+    type('n'.repeat(2_300_000));
+    anotherWindow();
+    vi.resetModules();
+    expect(window.localStorage.length).toBe(0);
   });
 });
 

@@ -2,7 +2,8 @@
 // the drawer without meaning "leave this file", so an unmount while dirty stashes the draft
 // here and the next mount of that file restores it, with edit mode and concurrency token.
 //
-// Per window; cleared on save / cancel / discard / use-disk. A parked draft holds an unsaved
+// Per window while the app runs (a disk copy serves the next run: draft-recovery.ts); cleared on save / cancel /
+// discard / use-disk. A parked draft holds an unsaved
 // mark so the refused-quit prompt lists it, until it is back in an editor (settleDraft).
 import { canonicalize } from '../../../shared/artifacts/canonicalize';
 import { holdUnsavedEditor } from '../../state/unsaved-editors';

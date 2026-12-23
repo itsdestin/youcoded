@@ -26,7 +26,7 @@ describe('the GPU crash limit while quitting', () => {
     expect([...app.switches]).toEqual([]);
   });
 
-  // The signal reaches before-quit (not a process.on handler), and the helpers are already dying by then.
+  // A signal that arrives while the app is still starting reaches before-quit, with the helpers already dying.
   it('main.ts lifts it first thing in before-quit, before anything waits', () => {
     const main = readFileSync(join(__dirname, '../src/main/main.ts'), 'utf8');
     const handler = main.slice(main.indexOf("app.on('before-quit'"), main.indexOf('registerInstallExit('));
