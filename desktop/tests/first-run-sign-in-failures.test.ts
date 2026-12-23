@@ -245,3 +245,12 @@ it('a reopened setup says so, and keeps saying so after a relaunch', async () =>
   await flushFirstRunWrites();
   expect(new FirstRunManager().getState().reopened).toBe(true);
 });
+
+describe('Download pressed for a model already on the computer', () => {
+  it('finishes setup on the lone "done" the downloader sends', async () => {
+    const fr = await atSignIn();
+    const deps = { models: { curatedList: async () => [] }, engine: { installed: () => true, install: vi.fn() } };
+    await fr.handleSetupDownloadProgress({ downloadId: 'd', repo: 'org/model', quant: 'Q4', state: 'done', receivedBytes: 1, totalBytes: 1 } as any, deps as any);
+    expect(fr.getState()).toMatchObject({ currentStep: 'COMPLETE', setupProvider: 'local' });
+  });
+});
