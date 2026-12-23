@@ -58,7 +58,7 @@ export function useJumpToMatch(o: {
     const timer = setTimeout(() => {
       const el = target.current ? entryEl(scrollRef.current, target.current) : null;
       if (!el) return;
-      const ranges = words.split(' ').flatMap((w) => resolveBodyRanges(el, w));
+      const ranges = words.split(' ').flatMap((w) => resolveBodyRanges(el, w, true));
       registry.set(HIGHLIGHT, new (window as any).Highlight(...ranges));
     }, SETTLE_MS);
     return () => { clearTimeout(timer); registry.delete(HIGHLIGHT); };
