@@ -8,6 +8,7 @@ export interface ClaudeQueueOptions {
   now?: () => number;
   /** Synchronous authoritative readiness only; transport waits MUST happen outside this service. */
   ready?: (queueId: string, input: QueueClaimInput) => boolean;
+  muted?: (id: string, input: QueueClaimInput) => boolean;
   maxItems?: number;
   maxTombstones?: number;
   /** Cancelled checkouts kept per send epoch (default and ceiling 1024). WHY an option: a test that fills the real 1,024 took ~27 s. */
@@ -270,6 +271,13 @@ export class ClaudeQueue {
   }
   claim(id: string, input: QueueClaimInput): Promise<QueueClaim | null> {
     const token = structuredClone(input);
+    // A chat that may take no message (moved away, or waiting for "Continue here") gets no waiting one either: each
+    // is held, so it stays listed as not sent until the person presses Send now.
+    if (this.options.muted?.(id, structuredClone(token))) return this.transition(id, r => {
+      const waiting = r.items.filter(i => i.status === 'waiting' && !i.held);
+      for (const i of waiting) { i.held = true; delete i.immediate; delete i.pauseBypass; }
+      return waiting.length ? true : null;
+    }).then(() => null);
     return this.transition(id, r => {
       validAlias(token.alias);
       if (!identity(token.boundaryId) || !Number.isSafeInteger(token.boundarySeq) || token.boundarySeq < 1 || !/^[a-f0-9]{64}$/.test(token.wireHash)) throw Error('Invalid claim token');

@@ -66,7 +66,7 @@ async function droppedOff(k: Kind, questions: string[], lines: Buffer[]) {
 async function finishesLater(k: Kind, A: Dev, B: Dev, questions: string[]): Promise<void> {
   fs.appendFileSync(fileOf(A, k), Buffer.concat(k.finish())); await A.svc.chatFeedPoke();
   A.carrier.setOnline(true);
-  await W.until(async () => (await rowOf(A, k))?.logicalVersions.length === 2 && (await rowOf(B, k))?.logicalVersions.length === 2, 'both list the late reply as a second version', 180_000, 500);
+  await W.until(async () => (await rowOf(A, k))?.versions.length === 2 && (await rowOf(B, k))?.versions.length === 2, 'both list the late reply as a second version', 180_000, 500);
   await W.inSync(60_000);
   for (const d of [A, B]) {
     const main = await mainOf(d, k);

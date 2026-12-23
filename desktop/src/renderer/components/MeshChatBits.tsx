@@ -10,9 +10,10 @@
 //   - a chat only on a device that is off: the same pattern, one button OK (chats-3 D-2, awaiting the owner's confirmation).
 import { Button, Dialog, FieldError, OneJobCard, OneJobText, ProgressBar } from './ui';
 import BrailleSpinner from './BrailleSpinner';
+import { StatusStrip } from './ui/StatusStrip';
 import { MonitorIcon } from './mesh/MonitorIcon';
 import { COPY } from '../../shared/chatsearch-refs';
-import { deviceLabel, failureWords, watchWords } from './mesh/mesh-words';
+import { deviceLabel, failureWords, stuckWords, watchWords } from './mesh/mesh-words';
 import { useEscClose } from '../hooks/use-esc-close';
 import { MB } from '../../shared/format-bytes';
 import type { MeshChatFact, MeshFailure } from '../../shared/mesh-devices-types';
@@ -51,9 +52,10 @@ export function DownloadLine({ fact }: { fact: MeshChatFact }) {
 /** Which way Resume goes for a row. `normal` = today's path (no Mesh facts, or the chat runs here). */
 export type MeshResumeRoute = 'normal' | 'watch' | 'offline' | 'away';
 export function resumeRoute(f: MeshChatFact | undefined): MeshResumeRoute {
-  if (!f || f.isThisDevice) return 'normal';
+  if (!f || (f.isThisDevice && !f.needsContinue)) return 'normal';
   if (f.contents === 'away') return 'away';
-  return f.deviceOnline ? 'watch' : 'offline';
+  // WHY before 'watch': such a chat cannot simply be resumed or watched; the popup with "Continue here" is the way in
+  return f.deviceOnline && !f.needsContinue ? 'watch' : 'offline';
 }
 
 /** What the preview says where the conversation would be, for a chat that is not all here yet (every other chat is read, from the Mesh when there is no file). */
@@ -85,7 +87,8 @@ function continueFailure(failure: MeshFailure, name: string): string {
   return 'message' in w ? w.message : 'Could not continue this chat here. Try again.';
 }
 
-export type MeshPrompt = { kind: 'offline' | 'away'; fact: MeshChatFact; busy?: boolean; failure?: string };
+/** `ask`: raised from a chat that is open here and takes nothing, so the title is the question itself whatever the reason. */
+export type MeshPrompt = { kind: 'offline' | 'away'; fact: MeshChatFact; busy?: boolean; /** pressed, and the chat's messages are still arriving */ waiting?: boolean; failure?: string; ask?: boolean };
 
 /**
  * The popup for a chat whose device is off. The shared one-job card, the same shape as Switch model and "Remove backup?": the words, buttons stacked full width, the main one on top.
@@ -100,8 +103,10 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
   // An Antigravity chat cannot move between devices yet, so like a chat that is not here it can only be waited for.
   const away = prompt.kind === 'away' || !canMove(fact.runtime);
   const name = prompt.kind === 'away' ? (fact.heldOn ?? fact.deviceName) : fact.deviceName;
+  // Words awaiting the owner's approval: "<name> is offline" would be false for these two.
+  const why = away ? undefined : fact.needsContinue;
   return (
-    <Dialog open onClose={onClose} layer={3} size="panel" title={`${name} is offline`} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
+    <Dialog open onClose={onClose} layer={3} size="panel" title={why || (prompt.ask && !away) ? 'Continue this chat here?' : `${name} is offline`} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
       <OneJobCard actions={away ? (
         <Button variant="primary" onClick={onClose}>OK</Button>
       ) : (<>
@@ -112,8 +117,11 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
           {away
             // (a chat that cannot move yet but is read in the preview behind this is never told it "will open" later)
             ? <p>{prompt.kind === 'offline' && fact.contents === 'here' ? `This chat runs on ${name}.` : watchWords.storedOffline(name)}</p>
+            : why === 'removed' ? <p>The device this chat ran on was removed. Continuing here moves the chat to this device.</p>
+            : why === 'unsettled' ? <p>This chat was continued on two devices at once. Continuing here moves it to this device, and anything different on another device stays as a second version.</p>
             : <p>This chat runs on {name}. Continuing here moves it to this device, and anything {name} has not sent yet shows up as a second version.</p>}
         </OneJobText>
+        {prompt.waiting && <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>}
         {failure && <FieldError as="p" size="2xs">{failure}</FieldError>}
       </OneJobCard>
     </Dialog>

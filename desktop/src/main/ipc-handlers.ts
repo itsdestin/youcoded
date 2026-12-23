@@ -66,6 +66,7 @@ import { formatAgyError } from '../shared/agy-errors';
 import { bindSessionOps } from './ipc/session';
 import { subscribeClaudeControlReceipts } from './claude-control-receipts';
 import { wireClaudeQueues } from './claude-queue-wiring';
+import { onClosedChatInput } from './ipc/watched';
 import { bindThemeMarketplace } from './ipc/theme-marketplace';
 import { bindFirstRunNative } from './ipc/first-run';
 import type { OutboxBroadcast } from './chatsearch-index/outbox-drain';
@@ -292,6 +293,7 @@ export function registerIpcHandlers(
     // the chat's id, not a placed file's (see chatKeysFor)
     (id, paths) => { const claudeId = sessionIdMap.get(id); if (claudeId) activeMeshUi()?.keepAttachments('claude-code', claudeId, paths); });
   runtime.records.onScreenNeedChange((id) => screens.refresh(id));
+  onClosedChatInput((sessionId, chatId) => publish(sessionId, IPC.SESSION_LIVE, { sessionId, kind: 'mesh-needs-continue', chatId }));
   // Phone terminal replay keeps at most 4M units while remote is on; the host screen/input gate always receives every live chunk.
   sessionManager.setChunkNoter((id, data) => (remoteServer?.isRunning() ? runtime.records.notePty(id, data) : null));
 
@@ -1628,6 +1630,9 @@ export function registerIpcHandlers(
   // "Run it there": the Mesh asks whether a reply is running, ends a session that moved away, and starts one that moved here (mesh/move-bridge.ts). Only functions; nothing runs until the mesh asks.
   bindMoveHost(makeMoveHost({
     busy: (id) => runtime?.records.busy(id) ?? { reply: false, waiting: false },
+    // a Claude Code chat asks its queue, which also knows what was handed over and is not in the chat file yet
+    queued: async (id) => (await claudeQueues?.unconfirmed(id)) ?? runtime?.records.waitingMessages(id) ?? [],
+    delivered: async (sent) => (await claudeQueues?.delivered(sent)) ?? [],
     liveSessionIds: () => sessionManager.listSessions().filter((i) => i.status !== 'destroyed').map((i) => i.id),
     // the one place a session ends BECAUSE the chat moved away: mark it so the end-of-tab event says so (see endedArgs)
     // WHY proof first (rebuild step 3): an ordinary close only ASKS the program to end. If it has not, this throws, the Mesh keeps refusing messages for the chat and tries again (forcing it).

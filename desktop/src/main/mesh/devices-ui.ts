@@ -376,6 +376,8 @@ export class MeshDevicesUi {
     const svc = this.#svc;
     const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
     if (!f) return { ok: false, reason: 'no-such-chat' };
+    // WHY answered like an offline device: the window then shows the popup whose button is "Continue here"
+    if (f.needsContinue) return { ok: false, reason: 'device-offline' };
     if (f.isThisDevice) return { ok: false, reason: 'runs-here' };
     if (!f.deviceOnline) return { ok: false, reason: 'device-offline' };
     const row = (await svc.chats()).find((r) => r.chatId === chatId);
@@ -420,12 +422,13 @@ export class MeshDevicesUi {
   async chatElsewhere(kind: MeshChatKind, conversationId: string): Promise<string | null> {
     if (!this.#svc.inSet()) return null;
     const chat = this.chatKeyFor(kind, conversationId);
-    return (await this.#svc.runsElsewhere(chat)) ? chat : null;
+    return (await this.#svc.mustContinue(chat)) || (await this.#svc.runsElsewhere(chat)) ? chat : null;
   }
   /** The window's start came up (see MeshService.sessionAppeared). */
   sessionAppeared(kind: MeshChatKind, conversationId: string): Promise<void> { return this.#svc.inSet() ? this.#svc.sessionAppeared(this.chatKeyFor(kind, conversationId)) : Promise.resolve(); }
   /** chat -> the device "Continue here" last took it from (only while that device was on). */
   readonly #cameFrom = new Map<string, string>();
+  readonly #filesOn = new Map<string, string>();
   /** The window started the chat it brought here: did it come up? Same give-back as a talk-only start that fails (below). */
   private async confirmStart(chatId: string, sessionId: string): Promise<MeshContinueResult> {
     const up = (await moveHost()?.cameUp?.(sessionId)) ?? true;
@@ -472,7 +475,9 @@ export class MeshDevicesUi {
     // WHY every other refusal is asked now too (model here, signed in, scratch folder): after the takeover the chat is this device's, and a refusal then would leave it running nowhere
     if (projectMissing && req.talkOnly === true) { const why = await svc.talkOnlyPreflight(chatId); if (why) return fail(why); }
     // WHY the device is named now: after the takeover the chat's device is this one, and the assistant's note says where the files are
-    const filesOn = before?.isThisDevice ? null : (before?.deviceName ?? null);
+    // (a repeat press, or the screen asking again while the chat arrives, finds it already here and keeps what the first one saw)
+    if (before && !before.isThisDevice && before.deviceName) this.#filesOn.set(chatId, before.deviceName);
+    const filesOn = this.#filesOn.get(chatId) ?? null;
     // WHY the device the chat runs on is asked first (Destin, move follow-ups): a reply being written there must not be cut. An OFF device cannot answer, so the existing "device is off" flow is unchanged.
     const hold = await svc.holdForContinue(chatId, false);
     // WHY a flag (two-computer run 18): the other device is "busy" because it is moving this very chat HERE (its "Move to <this device>" pressed at the same moment). The chat has then arrived by the other press: the outcome asked for
@@ -509,7 +514,8 @@ export class MeshDevicesUi {
     }
     svc.releaseContinue(chatId, hold.held);
     // WHY remembered: if the program exits the moment the window starts it, the chat goes back where it came from (confirmStart)
-    if (before && !before.isThisDevice && before.deviceOnline) this.#cameFrom.set(chatId, before.device); else this.#cameFrom.delete(chatId);
+    if (before && !before.isThisDevice && before.deviceOnline) this.#cameFrom.set(chatId, before.device); else if (!before?.isThisDevice) this.#cameFrom.delete(chatId);
+    if (svc.hostStatus(chatId)?.outcome === 'waiting') await svc.placeForPress(chatId);
     const st = svc.hostStatus(chatId);
     if (st?.outcome === 'waiting') return fail('chat-arriving');
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).

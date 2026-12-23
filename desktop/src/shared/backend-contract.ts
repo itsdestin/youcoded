@@ -900,8 +900,8 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
   /** What happens when the chat only WATCHES here (it runs on another device). Required on every `peerAllowed` entry, and only there.
    *  A function answers from the running device (undefined = not a watched chat, so the handler runs); 'watch-call' = the screen asks that device itself (mesh:watch-call), so nothing is forwarded here. */
   watched?: 'watch-call' | ((payload: Payload, channel: string) => unknown);
-  /** While this device's chat is being moved away the handler does not run; `answer` is what the caller is told instead. `when` narrows it to the payloads that would change the chat (default: all). */
-  holdWhileMoving?: { answer: (to: string, payload: Payload) => unknown; when?: (payload: Payload) => boolean };
+  /** While this device's chat takes no message (it is being moved away, or needs "Continue here") the handler does not run; `answer` is what the caller is told instead (`to` is '' when no device is taking it). `when` narrows it to the payloads that would change the chat (default: all). */
+  holdWhileMoving?: { answer: (to: string, payload: Payload) => unknown; when?: (payload: Payload) => boolean; /** still goes through in a chat that waits for "Continue here" */ alsoWhenClosed?: (payload: Payload) => boolean };
 }
 
 /** Every table channel's request and response, read by both the table entry and window.claude, so no side can disagree.

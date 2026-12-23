@@ -4,8 +4,8 @@
 //
 // Rows decide CAN produce (2.7 row -> name): "Host off, nothing missing" -> host-offline; "Host went off mid-reply" -> host-offline-mid-reply;
 // "This device may be behind" -> maybe-behind; "known to be behind" -> known-behind (needs ctx.localLines); "You tap the chip, host is on" -> chip
-// (needs ctx.hostOnline); "On the old host, when it returns" -> continued-elsewhere; "Two versions found" -> two-versions; "Host was removed" ->
-// host-removed; "Older app version" -> update-needed (needs ctx.appVersion); "Phone just took over this chat" -> lost-race; and, from round 15 C-9,
+// (needs ctx.hostOnline); "Two versions found" -> two-versions; "Host was removed" ->
+// host-removed; "Older app version" -> update-needed (needs ctx.appVersion); and, from round 15 C-9,
 // "Checking with Desktop before this chat can move" -> checking.
 // Rows it CANNOT produce (they depend on this device's folders, sign-in, features, files or on which devices are online): files known to be behind,
 // project folder not here, secrets or skipped folders, sign-in missing, features this device lacks, chat body on no device that is on.
@@ -20,8 +20,6 @@ export type NoticeRow =
   | { row: 'maybe-behind'; host: string }
   | { row: 'known-behind'; host: string; newerLines: number }
   | { row: 'host-removed'; host: string }
-  | { row: 'continued-elsewhere'; by: string; discardedUnfinished: boolean }
-  | { row: 'lost-race'; winner: string | null; by: string }
   | { row: 'two-versions'; versions: string[] };
 
 export interface NoticeContext {
@@ -56,14 +54,8 @@ export function noticesFor(d: Decision, ctx: NoticeContext): NoticeRow[] {
     }
   } else if (host === null && mv.hostRemoved) rows.push({ row: 'host-removed', host: mv.hostRemoved });
 
-  for (const t of d.tails) {
-    // WHY onLineage: a takeover that lost (or was superseded) never moved the chat, so the old host is told nothing about it (review F3a).
-    if (t.owner === ctx.self && !t.loser && t.onLineage && t.by !== ctx.self && t.fate !== 'none') rows.push({ row: 'continued-elsewhere', by: t.by, discardedUnfinished: t.fate === 'unfinished' });
-    // WHY the host check: a device that is the host now was not beaten, whatever an older takeover of its own did (review F3b).
-    if (t.owner === ctx.self && t.loser && t.kind === 'takeover' && host !== ctx.self) rows.push({ row: 'lost-race', winner: typeof host === 'string' && host !== 'pending' ? host : null, by: t.by });
-  }
   // 2.7 "Versions": a deliberate fork is an equal and raises no archive prompt.
-  const live = Object.values(d.versions).filter((v) => !v.deleted && !v.deliberate && (!v.tail || v.id !== d.main));
+  const live = Object.values(d.versions).filter((v) => !v.deleted && !v.deliberate);
   if (live.length > 1) rows.push({ row: 'two-versions', versions: live.map((v) => v.id).sort() });
   return rows;
 }

@@ -2114,12 +2114,14 @@ describe('NativeSessionHost', () => {
 
   // ---- M1: per-session FIFO send queue + honest sent/queued/failed result ----
   describe('send queue (M1)', () => {
+    const queueHost = () => new NativeSessionHost(new SessionStore(new NativeHome(root)), delayedFactory, NO_CONTEXT, async () => null, async () => null,
+      undefined, undefined, undefined, undefined, undefined, undefined, new NativeHome(root));
     // delayedFactory keeps a turn in flight across several synchronous send() calls (queueing, cap, interrupt, destroy).
     let host: NativeSessionHost;
     let id: string;
 
     beforeEach(async () => {
-      host = new NativeSessionHost(new SessionStore(new NativeHome(root)), delayedFactory, NO_CONTEXT, async () => null, async () => null);
+      host = queueHost();
       id = 'q-1';
       await host.create({ sessionId: id, cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
     });
@@ -2127,6 +2129,55 @@ describe('NativeSessionHost', () => {
 
     it('send to an unknown session returns failed/not-live', () => {
       expect(host.send('ghost', 'x')).toEqual({ status: 'failed', reason: 'not-live' });
+    });
+
+    it('a waiting message is not sent while the chat may take none (moved, or waiting for "Continue here")', async () => {
+      host.send(id, 'first');
+      host.send(id, 'second');
+      host.holdsDelivery = () => true;
+      await waitForTurnComplete(host, 1);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(host.queuedMessagesFor(id).map((q) => q.content)).toEqual(['second']);
+    });
+
+    const words = () => host.queuedMessagesFor(id).map((q) => [q.content, q.paused ?? false]);
+    const holdSecond = async () => {
+      host.send(id, 'first');
+      host.send(id, 'second');
+      host.holdsDelivery = () => true;
+      await waitForTurnComplete(host, 1);
+      await vi.waitFor(() => expect(words()).toEqual([['second', true]]));
+      host.holdsDelivery = () => false;
+    };
+
+    it('a held message is marked not sent, does not go after a later one, and goes by "Send now"', async () => {
+      await holdSecond();
+      host.send(id, 'third');
+      await waitForTurnComplete(host, 1);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(words()).toEqual([['second', true]]);
+      expect(host.sendQueuedNow(id, host.queuedMessagesFor(id)[0].queueId)).toBe(true);
+      await vi.waitFor(() => expect(words()).toEqual([]));
+    });
+
+    it('a held message survives closing and reopening the chat, and a restart', async () => {
+      await holdSecond();
+      await host.destroy(id);
+      expect(await host.resume(id, root)).toBe(true);
+      await vi.waitFor(() => expect(words()).toEqual([['second', true]]));
+      await host.destroyAll();
+      host = queueHost();
+      expect(await host.resume(id, root)).toBe(true);
+      await vi.waitFor(() => expect(words()).toEqual([['second', true]]));
+    });
+
+    it('a message still waiting when the chat is handed away is kept, not sent', async () => {
+      host.send(id, 'first');
+      host.send(id, 'second');
+      host.holdsDelivery = () => true;
+      await host.quiesce(id);
+      host.endQuiesce(id);
+      await vi.waitFor(() => expect(words()).toEqual([['second', true]]));
     });
 
     // Waiting messages are announced as the host's queue, the whole queue per change, so every screen can draw and

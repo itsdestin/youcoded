@@ -4,6 +4,7 @@
 import { remoteChats } from '../mesh-remote-chats';
 import { meshHost } from '../mesh/watch/app-bridge';
 import { activeMeshUi } from '../mesh/active';
+import { CHAT_COULDNT_TAKE_MESSAGE } from '../../renderer/utils/notice-words';
 
 /** The words a failure carries, for the places that show one (the host's or the link's own word for why, never a guessed cause). */
 export function watchFailureText(reason: string): string {
@@ -40,11 +41,20 @@ export function controlled<P extends { sessionId?: unknown }>(what: Parameters<R
     .then((r) => (r.ok ? (r.result ?? true) : (what === 'kill-shell' ? { ok: false as const, reason: r.reason ?? 'not-reachable' } : false))));
 }
 
-/** While a chat of this device is being moved away: the name to say ("Moving this chat to Desktop"), else null. */
+/** May this session take a message (MeshService.sendHeld)? null = yes; a name ("Moving this chat to Desktop") or '' = no. So ask `!== null`. */
 export function meshMoveHold(sessionId: string): string | null {
   const chat = meshHost()?.chatIdForSession(sessionId);
   return chat ? (activeMeshUi()?.sendHeld(chat) ?? null) : null;
 }
 
-/** The one sentence every refused entry says while a chat is being moved away (text, where there is some, stays where the person typed it). */
-export const movingWords = (to: string): string => `Moving this chat to ${to}. Try again in a moment.`;
+let askContinue: ((sessionId: string, chatId: string) => void) | null = null;
+/** The app says how a window is asked "Continue this chat here?" (ipc-handlers.ts). */
+export const onClosedChatInput = (ask: (sessionId: string, chatId: string) => void): void => { askContinue = ask; };
+/** Something was typed into a chat that is closed here: it is refused, and this is the way out. */
+export function askToContinue(sessionId: unknown): void {
+  const chat = typeof sessionId === 'string' ? meshHost()?.chatIdForSession(sessionId) : null;
+  if (chat) askContinue?.(sessionId as string, chat);
+}
+
+/** The one sentence every refused entry says (text, where there is some, stays where the person typed it). WHY no device named for '': the chat is not on its way anywhere. */
+export const movingWords = (to: string): string => (to ? `Moving this chat to ${to}. Try again in a moment.` : CHAT_COULDNT_TAKE_MESSAGE);
