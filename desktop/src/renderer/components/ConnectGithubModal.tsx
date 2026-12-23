@@ -20,6 +20,12 @@ const ERROR_COPY: Record<ConnectError, string> = {
   unknown: "Couldn't connect to GitHub.",
 };
 
+/** A reason from main as a sentence; 'github-error:<code>' carries GitHub's own word for it. */
+function errorCopy(reason: string): string {
+  if (reason.startsWith('github-error:')) return `GitHub refused the sign-in (${reason.slice('github-error:'.length)}). Try again.`;
+  return ERROR_COPY[reason as ConnectError] ?? ERROR_COPY.unknown;
+}
+
 interface Props {
   onClose: () => void;
   /** Fired once GitHub is connected, whether already authed or freshly signed in. */
@@ -46,7 +52,7 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
   const [stage, setStage] = useState<Stage>('checking');
   const [code, setCode] = useState<ConnectCode | null>(null);
   const [login, setLogin] = useState<string | undefined>(undefined);
-  const [errorReason, setErrorReason] = useState<ConnectError | null>(null);
+  const [errorReason, setErrorReason] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const [installBusy, setInstallBusy] = useState(false);
@@ -77,8 +83,7 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
       // A rejected start has no flow to emit connect-done: show the error now.
       if (cancelledRef.current) return;
       // The desktop wraps a rejected call's message; unwrap it before matching the reason.
-      const reason = stripInvokeWrapper(String(err?.message ?? err)) as ConnectError;
-      setErrorReason(reason in ERROR_COPY ? reason : 'unknown');
+      setErrorReason(stripInvokeWrapper(String(err?.message ?? err)));
       setStage('error');
     }
   }, [gh]);
@@ -108,8 +113,7 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
     const unsub = gh?.onConnectDone?.((p: { ok: boolean; login?: string; error?: string }) => {
       if (cancelledRef.current) return;
       if (p.ok) { succeed(p.login); return; }
-      const reason = (p.error ?? 'unknown') as ConnectError;
-      setErrorReason(reason in ERROR_COPY ? reason : 'unknown');
+      setErrorReason(p.error ?? 'unknown');
       setStage('error');
     });
     return () => {
@@ -317,7 +321,7 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
         {stage === 'error' && (
           <ErrorState
             className="mt-4"
-            message={errorReason ? ERROR_COPY[errorReason] : ERROR_COPY.refused}
+            message={errorCopy(errorReason ?? 'unknown')}
             moreActions={[{ label: 'Never mind', onClick: handleClose }]}
             onRetry={() => void startCode()}
           />
