@@ -143,6 +143,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
       out.push({
         type: 'TRANSCRIPT_THINKING_HEARTBEAT',
         sessionId,
+        ...(ev.data.turnStarted ? { turnStarted: true } : {}),
         // Lets the reducer ignore a late attach; display only.
         usageProgress: ev.data.usageProgress,
         uuid,

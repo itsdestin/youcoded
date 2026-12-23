@@ -692,6 +692,8 @@ function AppInner() {
       const waiting = pendingRef.current?.active;
       // A shell session IS a terminal and has no chat, so it opens (and stays) there; everything else opens on chat.
       const defaultView = info.provider === 'shell' ? 'terminal' : 'chat';
+      // A resumed chat can reuse the id of an ended one still on screen: that one and its banner go first.
+      if (registry.get().ended.has(info.id)) { registry.dispatch({ type: 'remove', id: info.id }); dispatch({ type: 'SESSION_REMOVE', sessionId: info.id }); }
       // Ready at once unless it is a Claude Code chat still waiting for its first hook. Native and shell chats have
       // no hooks; a running Claude Code chat is announced without `awaitingStart` (a reconnecting phone).
       const arrival = arriving(info, { view: defaultView, started: announcedAsStarted(info) || (!!info.provider && info.provider !== 'claude') });
@@ -741,11 +743,13 @@ function AppInner() {
       // Fire BEFORE removing the session from state — the reducer needs the
       // current SessionChatState to decide whether this warrants a 'session-died'
       // banner (in-flight tools OR nonzero exit). SESSION_REMOVE below wipes it.
+      // Flush first: a transcript line still waiting for its frame would land afterwards and mark the dead chat fine.
+      flushTranscriptActions();
       dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: id, exitCode });
       forgetAgySide(id); // WHY: a resumed Antigravity chat reuses this id and must not show this one's commands/mode/usage
       // A chat that crashed or could not start stays, to say so and offer a way back. A shell tab's code is only its last
-      // command's, and a chat the person is closing just goes.
-      const crashed = exitCode !== 0 ? registry.get().sessions.find((s) => s.id === id) : undefined;
+      // command's, and a chat the person is closing just goes. A refused reopening goes too: its past chat takes over.
+      const crashed = exitCode !== 0 && !refused ? registry.get().sessions.find((s) => s.id === id) : undefined;
       if (crashed && crashed.provider !== 'shell' && !isPending(`close:${id}`)) {
         const messages = chatStore.getState().get(id)?.timeline ?? [];
         const talked = !!crashed.resumeSessionId || messages.some((e) => e.kind === 'user');
@@ -1475,7 +1479,7 @@ function AppInner() {
     removeSessionLocally(id);
   }, [removeSessionLocally]);
   // A conversation that ended while this screen was away: shown the way an ended one is (its pill goes away), never as "may be behind".
-  // Not a crashed one: the computer no longer having it is what its notice says.
+  // An ended chat is not "gone while away": it stays until closed.
   useEffect(() => { goneRef.current = (sid) => { if (!registry.get().ended.has(sid)) removeSessionLocally(sid); }; }, [removeSessionLocally, registry]);
   // A phone's instant Close and mode chip; the computer's own window acts directly.
   const refillQuiet = useCallback((sid: string) => firstPages.refill(sid, { fresh: false }), [firstPages]);
