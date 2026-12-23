@@ -41,6 +41,8 @@ export function IntegrationDetailOverlay({
   let actions: React.ReactNode = null;
   // A setup command is run by the assistant in a chat; without one, Connect is the whole step.
   const finishes = !!item.setup.postInstallCommand;
+  // No "one step left": nothing records that setup finished, so this stays after it has.
+  const finishNote = finishes && s.installed && !s.connected && !unavailable;
   if (!unavailable) {
     if (!s.installed) {
       // While failed, the notice below carries Try again.
@@ -80,8 +82,7 @@ export function IntegrationDetailOverlay({
       {/* The installer only records errors from install(), so the action is install again. */}
       {s.error && !s.installed && !unavailable && <InstallFailed name={item.displayName} message={s.error} onRetry={() => { void onInstall(); }} />}
       {s.error && (s.installed || unavailable) && <Callout tone="danger">{s.error}</Callout>}
-      {/* No "one step left": nothing records that setup finished, so this stays after it has. */}
-      {finishes && s.installed && !s.connected && !unavailable && (
+      {finishNote && (
         <Callout tone="info">
           Finish setup opens a chat where your assistant does the rest with you.
           {isRemoteMode() && ' If it asks you to sign in, that page opens on your computer.'}
@@ -110,7 +111,7 @@ export function IntegrationDetailOverlay({
       ),
     });
   }
-  const setup = setupFacts(item);
+  const setup = setupFacts(item, finishNote);
   if (setup.length) {
     sections.push({
       id: 'setup',
@@ -135,13 +136,14 @@ export function IntegrationDetailOverlay({
   );
 }
 
-function setupFacts(entry: IntegrationCardItem): Array<{ title: string; detail?: string }> {
+function setupFacts(entry: IntegrationCardItem, finishNote: boolean): Array<{ title: string; detail?: string }> {
   const out: Array<{ title: string; detail?: string }> = [];
   if (entry.setup.type === 'api-key' && entry.setup.keyName) out.push({ title: 'Needs an API key', detail: entry.setup.keyName });
   const provider = entry.setup.oauthProvider;
   // The registry writes the company in lower case.
   if (entry.setup.requiresOAuth) out.push({ title: `Signs in with ${provider ? provider[0].toUpperCase() + provider.slice(1) : 'your account'}` });
   if (entry.platforms && entry.platforms.length > 0) out.push({ title: `Works on ${platformListDisplay(entry.platforms)}` });
-  if (entry.setup.postInstallCommand) out.push({ title: 'Your assistant finishes setup in a chat' });
+  // Not while the note beside the button already says it.
+  if (entry.setup.postInstallCommand && !finishNote) out.push({ title: 'Your assistant finishes setup in a chat' });
   return out;
 }

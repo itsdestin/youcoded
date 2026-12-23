@@ -13,7 +13,7 @@ const RESTORE_FAILED = "YouCoded couldn't restore this version.";
 
 function why(v: FileVersion): string {
   if (v.reason === 'before-restore') return 'Kept before a restore';
-  return v.chatName ? `Before “${v.chatName}” changed it` : 'Before the assistant changed it';
+  return v.chatName ? `Before the chat “${v.chatName}” changed it` : 'Before the assistant changed it';
 }
 
 export function FileVersionsDialog({ open, onClose, projectRoot, artifactId, fileName, onRestored }: {
