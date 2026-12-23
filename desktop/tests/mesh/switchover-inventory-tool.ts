@@ -14,8 +14,8 @@
 //   3. NO CHAT TEXT in the output or in any log: counts, hashes, chat ids and relative file names only.
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import type { RuntimeKind } from '../store/chain';
-import { fingerprintFile } from './fingerprint';
+import type { RuntimeKind } from '../../src/main/mesh/store/chain';
+import { fingerprintFile } from './switchover-fingerprint';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- shapes
 interface Copy {

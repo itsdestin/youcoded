@@ -4,8 +4,8 @@
 // `head.conversationHash` once it holds that file. So "the file and the store agree" is a plain equality, and the design's rule "compare copies by the conversation chain, not the raw chain"
 // (4.3 step 5; bookkeeping lines must not make two copies look different) is available next to the strict raw comparison.
 // Chat text never leaves this function: only counts and hashes.
-import { poll, initAdapterState, isRewritten } from '../store/adapter';
-import { defaultChainSeeds, type RuntimeKind } from '../store/chain';
+import { poll, initAdapterState, isRewritten } from '../../src/main/mesh/store/adapter';
+import { defaultChainSeeds, type RuntimeKind } from '../../src/main/mesh/store/chain';
 
 export interface Fingerprint { lines: number; convLines: number; hash: string; convHash: string; bytes: number; torn: number }
 export interface Unreadable { unreadable: string }

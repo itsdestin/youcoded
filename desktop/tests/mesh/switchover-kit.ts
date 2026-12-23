@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { cc, native, nl } from './support/store/fixtures';
-import { deviceFolders } from '../../src/main/mesh/switchover/inventory';
+import { deviceFolders } from './switchover-inventory-tool';
 
 export { deviceFolders };
 

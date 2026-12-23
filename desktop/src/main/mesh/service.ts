@@ -108,7 +108,7 @@ import { projectFolderIsHere } from './project-here';
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
 import { repoNameForSpace } from '../sync-spaces/space-manager';
 import { UNWATCHED_PERSONAL } from '../sync-spaces/personal-folders';
-import { setMeshRoot, hasMeshMarker, isOlderSyncHistory, meshFolderIdentity, readMeshMarkerId } from './files/mesh-roots';
+import { setMeshRoot, hasMeshMarker, hasOriginRemote, meshFolderIdentity, readMeshMarkerId } from './files/mesh-roots';
 import { ensureYoucodedExcluded } from './files/git-exclude';
 import { ProjectWatcher } from './files/watcher';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
@@ -2158,7 +2158,7 @@ export class MeshService {
       const rk = this.foldKey(await realOrResolved(r).catch(() => path.resolve(r)));
       if (within(k, rk) || within(rk, k)) return true;
     }
-    return isOlderSyncHistory(real);
+    return hasOriginRemote(real);
   }
   private async assertSameFolder(root: string): Promise<void> {
     const st = await fs.promises.lstat(root).catch(() => null /* benign: gone means the check below refuses */);

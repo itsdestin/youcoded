@@ -115,10 +115,10 @@ describe('the Personal folder after the switch', () => {
   it('hidden folders of the person\'s own travel; secrets and links the older sync had uploaded are not in what is shared', async () => {
     const { a, b, ra, rb } = await synced();
     write(ra, '.obsidian/app.json', '{}\n'); write(ra, '.plan', 'plan\n');
-    write(ra, '.npmrc', 'token=1\n'); write(ra, 'Recipes/secrets.yaml', 'k: 1\n'); write(ra, 'credentials.txt', 'pw\n');
+    write(ra, '.npmrc', 'token=1\n'); write(ra, 'Recipes/secrets.yaml', 'k: 1\n'); write(ra, 'credentials.ini', 'pw\n');
     fs.symlinkSync('soup.md', path.join(ra, 'Recipes', 'shortcut'));
     await a.git.push(a.space, 'sync'); await b.git.pull(b.space);
-    const secret = ['.npmrc', 'Recipes/secrets.yaml', 'credentials.txt'];
+    const secret = ['.npmrc', 'Recipes/secrets.yaml', 'credentials.ini'];
     expect(historyPaths(ra)).toEqual(expect.arrayContaining(secret));   // (the older sync really had uploaded them)
     const d = await world(['A', 'B']); await share(d, { A: ra, B: rb });
     write(ra, '.obsidian/later.json', 'x\n'); write(ra, 'after.txt', '1\n');

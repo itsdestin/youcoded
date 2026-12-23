@@ -16,7 +16,7 @@ import type { MeshService } from '../../src/main/mesh/service';
 import { serviceWorld } from './service-world';
 import { FileSwitchStorage, SwitchDriver, type Outcome } from '../../src/main/mesh/switchover/driver';
 import { importOutcome, type ImportSink } from '../../src/main/mesh/switchover/import';
-import { compareInventories, deviceFolders, meshViewFromService, takeInventory, type Comparison, type Inventory, type Lens } from '../../src/main/mesh/switchover/inventory';
+import { compareInventories, deviceFolders, meshViewFromService, takeInventory, type Comparison, type Inventory, type Lens } from './switchover-inventory-tool';
 import { seedHash } from '../../src/main/mesh/switchover/chainscan';
 import { backupBranch, newBackupId } from '../../src/main/mesh/switchover/lane';
 import { hex } from '../../src/main/mesh/store/chain';

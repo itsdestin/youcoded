@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ChatStore } from '../../src/main/mesh/store/store';
-import { compareInventories, meshViewFromStore, summarizeComparison, summarizeInventory, takeInventory, type Inventory, type MeshView } from '../../src/main/mesh/switchover/inventory';
+import { compareInventories, meshViewFromStore, summarizeComparison, summarizeInventory, takeInventory, type Inventory, type MeshView } from './switchover-inventory-tool';
 import { bookkeepingLine, ccChat, homeIn, nativeChat, putCc, putMirror, putNative, putRecord, snapshot, write } from './switchover-kit';
 import { tmp } from './helpers';
 

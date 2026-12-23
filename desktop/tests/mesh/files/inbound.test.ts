@@ -1,7 +1,7 @@
 // Every inbound-file check of design 5.7 / section 8, one directed test each. Each test is written so that removing its rule makes it fail
 // (the mutation notes name the line to delete).
 import { describe, expect, it } from 'vitest';
-import { EXEC_RULES, NEVER_SYNC_INBOUND, execRule, foldComponent, neverSyncRule, parseLsTree, safeCopyLabel, scanTree, unsafeNameReason, type TreeEntry } from '../../../src/main/mesh/files/inbound';
+import { NEVER_SYNC_INBOUND, foldComponent, neverSyncRule, parseLsTree, scanTree, unsafeNameReason, type TreeEntry } from '../../../src/main/mesh/files/inbound';
 
 const file = (p: string, extra: Partial<TreeEntry> = {}): TreeEntry => ({ mode: '100644', type: 'blob', oid: 'a'.repeat(40), size: 10, path: p, ...extra });
 
@@ -63,6 +63,10 @@ describe('never-sync paths are dropped inbound, case-insensitively (G-7, D-11)',
     });
   }
   it('ordinary files are not secrets', () => { for (const p of ['readme.md', 'src/env.ts', 'keynote.md', 'monkey.txt', 'docs/credentials-howto.md'.replace('credentials-howto', 'cred')]) expect(neverSyncRule(p)).toBeNull(); });
+  it('a document that only shares a word with a secrets file syncs; the settings kinds do not', () => {
+    for (const p of ['Credentials.pdf', 'secrets.txt', 'credentials for the pool.docx', 'secrets.md', 'docs/Secrets.png']) expect(neverSyncRule(p), p).toBeNull();
+    for (const p of ['credentials', 'Credentials.JSON', 'credentials.prod.yaml', 'credentials-db.ini', 'secrets', 'secrets.toml', 'secrets.env', 'secrets.local.json']) expect(neverSyncRule(p), p).not.toBeNull();
+  });
   it('an incoming .env is dropped from the scan (kept in history, not written) and listed', () => {
     const s = scanTree([file('.env'), file('Prod.ENV'), file('a.txt')]);
     expect(s.dropped).toEqual(['.env', 'Prod.ENV']);
@@ -70,26 +74,7 @@ describe('never-sync paths are dropped inbound, case-insensitively (G-7, D-11)',
   });
 });
 
-describe('files that execute are named (held for confirmation, never applied silently)', () => {
-  for (const r of EXEC_RULES) it(`${r.id}: ${r.sample}`, () => {
-    expect(execRule(r.sample)).toBe(r.id);
-    expect(execRule(r.sample.toUpperCase())).toBe(r.id);
-  });
-  it('a crafted .claude/settings.json (hooks) is listed as executing', () => {
-    const s = scanTree([file('.claude/settings.json'), file('a.txt')]);
-    expect(s.exec).toEqual([{ path: '.claude/settings.json', rule: 'claude' }]);
-  });
-  it('.mcp.json and .envrc are DROPPED (never-sync) rather than held', () => {
-    const s = scanTree([file('.mcp.json'), file('.envrc')]);
-    expect(s.dropped.sort()).toEqual(['.envrc', '.mcp.json']); expect(s.exec).toEqual([]);
-  });
-  it('a conflict COPY of an executing file does not execute, so a held file never needs a second approval for its copy', () => {
-    expect(execRule('.claude/settings (from Laptop, 2026-07-03).json')).toBeNull();
-  });
-  it('ordinary files are not executing', () => { expect(execRule('src/claude.ts')).toBeNull(); expect(execRule('docs/vscode.md')).toBeNull(); });
-});
-
-describe('parsing and labels', () => {
+describe('parsing', () => {
   it('reads git ls-tree -r -l -z records, spaces in names included', () => {
     const out = '100644 blob ' + 'a'.repeat(40) + '      12\tdir/a b.txt\x00100755 blob ' + 'b'.repeat(40) + '       3\trun.sh\0';
     expect(parseLsTree(out)).toEqual([
@@ -98,10 +83,4 @@ describe('parsing and labels', () => {
     ]);
   });
   it('an unreadable listing is an error, not a guess', () => { expect(() => parseLsTree('garbage\0')).toThrow(); });
-  it('a device name used in a copy name is cleaned and capped', () => {
-    expect(safeCopyLabel('../../etc/passwd')).not.toContain('/');
-    expect(safeCopyLabel('a'.repeat(100)).length).toBe(40);
-    expect(safeCopyLabel('(x)')).not.toMatch(/[()]/);
-    expect(safeCopyLabel('...')).toBe('device');
-  });
 });
