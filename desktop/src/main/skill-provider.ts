@@ -339,6 +339,7 @@ export class LocalSkillProvider {
         source: 'marketplace',
         installedAt: new Date().toISOString(),
         removable: true,
+        ...(entry.catalog?.scan?.status === 'caution' ? { cautionAtInstall: true } : {}),
         // A prompt lives inside youcoded-skills.json, not in a plugin
         // directory, so there is no path to record.
         components: [],
