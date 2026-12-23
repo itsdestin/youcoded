@@ -338,6 +338,8 @@ export function bridgeMethods(wire: BridgeWire) {
       setStepGuard: (value: number | null) => call('native:set-step-guard', { value }),
       getSpendPause: () => call('native:get-spend-pause'),
       setSpendPause: (value: number | null) => call('native:set-spend-pause', { value }),
+      getAutoCheck: () => call('native:get-auto-check'),
+      setAutoCheck: (value: boolean) => call('native:set-auto-check', { value }),
       sessionsList: () => call('native:sessions-list'),
       // The card's Stop button; {ok, reason} ends "Stopping…". Not gated on `supported`: a phone stops a command
       // running on the computer.

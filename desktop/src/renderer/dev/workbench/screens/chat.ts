@@ -295,6 +295,10 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#delete-ask-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-delete-ask', latency: '150' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat#edit-ask', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' } },
   { ...chat('chat#edit-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' }, open: ['Always allow'] },
+  // Full auto's automatic check stopping to ask, with its reason.
+  { ...chat('chat#check-stop', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-check-stop', latency: '150' } },
+  { ...chat('chat#check-stop-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-check-stop', latency: '150' }, open: ['Always allow'] },
+  { ...chat('chat#check-stop-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-check-stop', latency: '150' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat#admin-approval', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' } },
   { ...chat('chat#admin-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' }, open: ['Always allow'] },
   { ...chat('chat#admin-choices-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' }, open: ['Always allow'], viewport: { width: 390, height: 844 } },
@@ -325,6 +329,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#steps-reasoned', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-reasoned' }, open: ['Reasoned'] },
   { ...chat('chat#steps-running', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-running' } },
   { ...chat('chat#steps-working', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-working' }, open: ['Running a command (+60 completed)'] },
+  { ...chat('chat#steps-check-stopped', 'view'), session: 'wb-2', params: { seed: 'bubbles-check-stopped-step' }, open: ['Upload the budget spreadsheet Stopped by the check'] },
   { ...chat('chat#steps-denied', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-denied' }, open: ['Delete dist Permission denied'] },
   { ...chat('chat#trust-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-trust-cc' } },
   { ...chat('chat#theme-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-theme-cc' } },

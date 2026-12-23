@@ -41,6 +41,7 @@ export function segmentToToolState(segment: ToolSegment): ToolCallState {
     external: segment.external,
     floorStop: segment.floorStop,
     risk: segment.risk,
+    checkNote: segment.checkNote,
     permissionMode: segment.permissionMode,
     // Carry a nested password ask through, or the card has nothing to render.
     passwordAsk: segment.passwordAsk,

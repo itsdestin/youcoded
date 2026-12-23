@@ -61,6 +61,7 @@ export function hookEventToAction(event: HookEvent): ChatAction | null {
         external: external || undefined,
         floorStop,
         risk: known(payload.risk),
+        checkNote: typeof payload.checkNote === 'string' && payload.checkNote ? payload.checkNote : undefined,
         permissionMode,
         // Only a literal true counts.
         chainsHonoured: typeof payload.chainsHonoured === 'boolean' ? payload.chainsHonoured : undefined,

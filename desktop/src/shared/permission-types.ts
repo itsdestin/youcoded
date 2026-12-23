@@ -80,6 +80,9 @@ export interface PermissionDecision {
   passwordlessAdminExact?: boolean;
   /** The winning rule is from the destructive deny-list: drives the "Always allow" warning. */
   denyListed: boolean;
+  /** Full auto only: an allow that no saved rule or free-action rule covers, so the automatic check
+   *  (main/harness/auto-check.ts) judges it first. */
+  needsCheck?: boolean;
   /** Set only when a saved "downloads from <website>" rule allowed a link-following download: run it guarded
    *  (download-guard.ts). Never set for a Yes from the person, an exact grant or a mode. */
   downloadGuard?: { host: string };

@@ -3,7 +3,7 @@ import { liveReport, shellEndKind } from '../state/native-run-facts';
 import { notRunKind } from '../../shared/tool-result-words';
 
 /** How a tool card's WORK ended, not always what its own result says. */
-export type ToolOutcome = 'running' | 'completed' | 'failed' | 'stopped' | /** The person pressed No. */ 'refused' | /** Over, and nobody said how: drawn with no mark of good or bad. */ 'ended';
+export type ToolOutcome = 'running' | 'completed' | 'failed' | 'stopped' | /** The person pressed No. */ 'refused' | /** Full auto's automatic check blocked it. */ 'checked' | /** Over, and nobody said how: drawn with no mark of good or bad. */ 'ended';
 
 /** The tag for work that is over but not finished; nobody "stopped" a refused Antigravity sub-agent. */
 export function endedTag(bg: CcBackgroundRun | undefined): string {
@@ -21,7 +21,7 @@ export function endedTag(bg: CcBackgroundRun | undefined): string {
 const NEVER_RAN = /^(Unknown tool |The \S+ call was blocked by a permission rule|The \S+ tool is not available to this specialist|Invalid arguments for \S+: |That prompt (is too short|looks like an unexpanded placeholder)|Unknown specialist "|Starting a new specialist needs )/;
 
 export function didNotRun(t: Pick<ToolCallState, 'status' | 'error'>): boolean {
-  return t.status === 'failed' && (notRunKind(t.error) === 'refused' || NEVER_RAN.test(t.error ?? ''));
+  return t.status === 'failed' && (['refused', 'checked'].includes(notRunKind(t.error) ?? '') || NEVER_RAN.test(t.error ?? ''));
 }
 
 /**

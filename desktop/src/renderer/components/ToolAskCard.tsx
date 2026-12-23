@@ -135,6 +135,7 @@ export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId }: { tool
         denyListed={tool.denyListed}
         floorStop={tool.floorStop}
         risk={tool.risk}
+        checkNote={tool.checkNote}
         toolName={tool.toolName}
         external={tool.external}
         specialistName={tool.specialist?.title}

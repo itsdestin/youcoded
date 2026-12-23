@@ -3,7 +3,9 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
-import { ArtifactContext } from '../src/renderer/state/ArtifactContext';
+import { ArtifactContext, ArtifactProvider, createArtifactStore } from '../src/renderer/state/ArtifactContext';
+import type { ArtifactAction } from '../src/renderer/state/artifact-actions';
+import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
 import type { ArtifactRecord } from '../src/shared/artifacts/types';
 import { __resetMissingArtifactsCache } from '../src/renderer/hooks/useMissingArtifacts';
@@ -47,7 +49,7 @@ async function mount(artifacts: ArtifactRecord[], activeId?: string) {
   </ArtifactContext.Provider>;
   const view = render(tree(state));
   await act(async () => {});
-  return { ...view, open: (next: object) => view.rerender(tree({ ...state, ...next })) };
+  return view;
 }
 
 describe('deleted files under a list that still has files', () => {
@@ -76,18 +78,51 @@ describe('a thin side panel', () => {
     expect(screen.getByRole('button', { name: 'Back to the file list' })).toBeInTheDocument();
     expect(body().className).not.toMatch(/(^| )hidden( |$)/);
   });
-  it('puts the list away when something is opened from outside it', async () => {
+  // The real store, so "opened here" is whatever the reducer records, not a shape the test invents.
+  async function mountLive() {
     width = 345;
-    const view = await mount([file('a', 'active'), file('b', 'active')], 'a');
-    const body = () => view.container.querySelector('.drawer-content') as HTMLElement;
+    const artifacts = [file('a', 'active'), file('b', 'active')];
+    (window as any).claude = { capabilities: DESKTOP_WINDOW_CAPABILITIES, shell: {}, artifacts: {
+      get: vi.fn(() => new Promise(() => {})),
+      checkExistence: vi.fn().mockResolvedValue({ ok: true, missingIds: [] }),
+      listSession: vi.fn().mockResolvedValue({ ok: true, artifacts }),
+    } };
+    const store = createArtifactStore({ ...initialArtifactState, sessionArtifacts: { sess: artifacts, other: [file('c', 'active')] },
+      drawerOpenBySession: { sess: true }, activeArtifactBySession: { sess: 'a', other: 'c' } });
+    const view = render(<EscCloseProvider><ArtifactProvider store={store}>
+      <SessionDrawer sessionId="sess" projectRoot="/home/u/proj" cwd="/home/u/proj" projectId="p" projectName="proj" />
+    </ArtifactProvider></EscCloseProvider>);
+    await act(async () => {});
+    const listCovers = () => /(^| )hidden( |$)/.test((view.container.querySelector('.drawer-content') as HTMLElement).className);
     const openList = () => fireEvent.click(screen.getByRole('button', { name: 'Back to the file list' }));
+    const send = (action: ArtifactAction) => act(async () => { store.dispatch(action); });
+    return { listCovers, openList, send, panelOpen: () => store.getState().drawerOpenBySession.sess };
+  }
+  it('puts the list away when this chat opens something from outside it', async () => {
+    const { listCovers, openList, send } = await mountLive();
     openList();
-    view.open({ activeArtifactBySession: { sess: 'a' } });   // the same file again, from a chat pill
-    expect(body().className).not.toMatch(/(^| )hidden( |$)/);
+    await send({ type: 'ACTIVE_ARTIFACT_SET', sessionId: 'sess', artifactId: 'a' });   // the same file again, from a chat pill
+    expect(listCovers()).toBe(false);
     openList();
-    view.open({ activeArtifactBySession: { sess: null }, activeSessionPreviewBySession: { sess: { provider: 'claude', id: 'x', title: 'Old chat' } } });
-    expect(body().className).not.toMatch(/(^| )hidden( |$)/);
-    expect(screen.getByRole('button', { name: 'Back to the file list' })).toBeInTheDocument();
+    await send({ type: 'SESSION_PREVIEW_SET', sessionId: 'sess', provider: 'claude', id: 'x', title: 'Old chat' });
+    expect(listCovers()).toBe(false);
+  });
+  it('keeps the list open while files change that this chat did not open', async () => {
+    const { listCovers, openList, send } = await mountLive();
+    openList();
+    await send({ type: 'SESSION_ARTIFACT_UPSERTED', sessionId: 'other', artifact: file('c2', 'active'), replaces: 'c' });   // another chat renames its open file
+    expect(listCovers()).toBe(true);
+    await send({ type: 'ACTIVE_ARTIFACT_SET', sessionId: 'project-view', artifactId: 'c' });   // a file picked on the Projects screen
+    expect(listCovers()).toBe(true);
+    await send({ type: 'SESSION_PREVIEW_SET', sessionId: 'other', provider: 'claude', id: 'x', title: 'Old chat' });
+    expect(listCovers()).toBe(true);
+  });
+  it('closes on one Escape after the open file is removed while the list is over it', async () => {
+    const { openList, send, panelOpen } = await mountLive();
+    openList();
+    await send({ type: 'ACTIVE_ARTIFACT_CLEARED', sessionId: 'sess' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(panelOpen()).toBe(false);
   });
   it('a wide panel keeps the list beside the file', async () => {
     const { container } = await mount([file('a', 'active')], 'a');

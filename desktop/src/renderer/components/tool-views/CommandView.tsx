@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import type { ShellRunView, ToolCallState } from '../../../shared/types';
 import { commandLines } from '../../../shared/command-lines';
 import { declinedNote } from '../../../shared/declined-result';
-import { notRunKind } from '../../../shared/tool-result-words';
+import { checkStopReason, notRunKind } from '../../../shared/tool-result-words';
 import { useCardOpen } from '../../hooks/useExpandAllToggle';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useElapsed } from '../../hooks/useElapsed';
@@ -106,15 +106,16 @@ export function CommandView({ tool, sessionId }: { tool: ToolCallState; sessionI
   const command = asString(tool.input.command);
   const run = tool.shellRun;
   const refused = notRunKind(tool.error) === 'refused';
+  const checked = checkStopReason(tool.error);
   const stopped = notRunKind(tool.error) === 'stopped';
-  const failed = (tool.status === 'failed' && !refused && !stopped) || (run ? shellEndKind(run) === 'failed' : false);
+  const failed = (tool.status === 'failed' && !refused && checked === null && !stopped) || (run ? shellEndKind(run) === 'failed' : false);
   // The launch receipt is not a background command's output; its own record is.
   const output = useMemo(() => {
-    if (refused) return '';
+    if (refused || checked !== null) return '';
     const error = stopped ? (tool.error ?? '').replace(/^Canceled: the user [^.\n]*\./, '').replace(/\[cwd: [^\n]*\]\s*$/, '').trim() : tool.error;
     const own = run ? [run.tail, error] : [tool.response, stopped && error === tool.error ? '' : error];
     return stripCarriageReturns(own.filter(Boolean).join('\n'));
-  }, [refused, stopped, run, tool.response, tool.error]);
+  }, [refused, checked, stopped, run, tool.response, tool.error]);
   const parts = useMemo(() => commandLines(command), [command]);
   const elapsed = useElapsed(run?.startedAt || undefined, run?.endedAt);
   const [stopping, setStopping] = useState(false);
@@ -136,13 +137,14 @@ export function CommandView({ tool, sessionId }: { tool: ToolCallState; sessionI
       <AdminRefusedNote tool={tool} />
       <div className="step-code relative group text-fg">
         {parts.map((part, i) => (
-          <Fragment key={i}>{refused && parts.length === 1 ? <ShellText text={part} /> : <Line mark={i + 1}>{part ? <ShellText text={part} /> : <i className="text-fg-muted">(no command)</i>}</Line>}</Fragment>
+          <Fragment key={i}>{(refused || checked !== null) && parts.length === 1 ? <ShellText text={part} /> : <Line mark={i + 1}>{part ? <ShellText text={part} /> : <i className="text-fg-muted">(no command)</i>}</Line>}</Fragment>
         ))}
         {output ? <Output id={`${sessionId ?? ''}:${tool.toolUseId}`} text={output} live={run?.status === 'running'} failed={failed} />
           : finished && !refused && !stopped && !didNotRun(tool) && (!run || ended) && <Line mark="#"><span className="text-fg-dim">No output</span></Line>}
         {command && <div className="absolute top-0 right-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 touch-reveal transition-opacity"><CopyButton text={command} /></div>}
       </div>
       {refused && <div className="text-xs text-fg-2">{note ? `You wrote: “${note}”` : 'You said no, so this did not run.'}</div>}
+      {checked !== null && <div className="text-xs text-fg-2">{checked || 'The automatic check stopped this, so it did not run.'}</div>}
       {stopped && <div className="text-xs text-fg-muted">You stopped this.</div>}
       {/* An admin run's strip is on the row itself (AdminRunStrip), so it is not drawn twice. */}
       {run?.status === 'running' && !run.admin && (

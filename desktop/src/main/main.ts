@@ -64,6 +64,7 @@ import { refuseCloseForUnsaved, refuseQuitForUnsaved, watchUnsavedEdits } from '
 import { syncJournals } from './office/office-journal-sync';
 import { createCloseGate } from './window-close-gate';
 import { gatedQuit, onWillQuit, quitAfterTeardown, shutdownStep, requestInstallRestart, registerInstallExit, currentExitAction, takeUntrackForTeardown, reopenAfterExit, requestRestart } from './app-restart';
+import { liftGpuCrashLimit, gateKeepingGpuLimit } from './quit-gpu-limit';
 import { builtAppUserData, handleSecondLaunch } from './single-instance';
 import { relaunchApp } from './linux-relaunch';
 import { createRestartNow, createRestartToUpdate } from './update-restart';
@@ -871,6 +872,7 @@ app.on('window-all-closed', () => {
 
 // before-quit is cancellable, so the async teardown can finish first; will-quit and quit cannot be awaited.
 app.on('before-quit', (e) => {
+  liftGpuCrashLimit(app); // first: at a logout the helpers are already dying (quit-gpu-limit.ts)
   // Second pass: shutdownApp() already ran (or is running) and re-issued the quit below. Let it
   // proceed (watchdog armed), unless a window has unsaved text edits (app-restart.ts).
   if (shuttingDown) {
@@ -880,7 +882,7 @@ app.on('before-quit', (e) => {
   peekUpdateService()?.refreshBrake(); // a quit begins: have a fresh "release not pulled" answer ready
   e.preventDefault(); // Unsaved files first: their list shows before any teardown (unsaved-quit.ts).
   void gatedQuit({ // app-restart.ts: also carries a pending restart through the gate
-    gate: (goOn) => !refuseQuitForUnsaved(undefined, undefined, { act: goOn }),
+    gate: gateKeepingGpuLimit(app, (goOn?: () => void) => !refuseQuitForUnsaved(undefined, undefined, { act: goOn })),
     shutdown: () => shutdownApp(),
     quitInstallAllowed: () => !systemShutdown && !!peekUpdateService()?.quitInstallEligible(),
   }).catch(() => {});
@@ -888,7 +890,8 @@ app.on('before-quit', (e) => {
 registerInstallExit((relaunch, appRelaunch) => peekUpdateService()?.runExitInstall(relaunch, appRelaunch, systemShutdown));
 app.on('will-quit', () => onWillQuit(() => relaunchApp())); // a restart relaunches only now (app-restart.ts)
 
-// OS shutdown, logout, kill and Ctrl+C never reach Electron's quit events. app.exit(): teardown already ran.
+// A fallback: once the app is up, Chromium takes these signals on Linux and they arrive as before-quit instead.
+// app.exit(): teardown already ran.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {
     void shutdownApp().finally(() => app.exit(0));

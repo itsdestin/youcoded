@@ -49,6 +49,8 @@ export interface PermissionAskProps {
   denyListed?: boolean;
   floorStop?: FloorStop;
   risk?: FloorStop;
+  /** Why Full auto's automatic check asked. */
+  checkNote?: string;
   external?: boolean;
   permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
   /** This session's shell reads a joined-up command the way the engine does, so its parts can be remembered. */
@@ -80,7 +82,7 @@ type Step = 'ask' | 'note' | 'always' | 'outside';
 
 export function PermissionAsk(props: PermissionAskProps) {
   const {
-    requestId, card, custom, toolName, command, agentCommand, filePath, site, suggestions, denyListed, floorStop, risk, external, permissionMode,
+    requestId, card, custom, toolName, command, agentCommand, filePath, site, suggestions, denyListed, floorStop, risk, checkNote, external, permissionMode,
     chainsHonoured, folderName, specialistName, suppressAlwaysAllow, alwaysAllowNote, blocked = false, noKeyboard = false, noNote = false,
     onResponded, onFailed, onAnswerNow, answerUnconfirmed = false,
   } = props;
@@ -93,8 +95,8 @@ export function PermissionAsk(props: PermissionAskProps) {
   const isNative = requestId.startsWith('native-');
   const fullAuto = permissionMode === 'full-auto';
   const danger = useMemo(
-    () => (custom ? null : dangerOf({ toolName, command: command ?? agentCommand, denyListed, floorStop, risk, external, permissionMode })),
-    [custom, toolName, command, agentCommand, denyListed, floorStop, risk, external, permissionMode],
+    () => (custom ? null : dangerOf({ toolName, command: command ?? agentCommand, denyListed, floorStop, risk, checkNote, external, permissionMode })),
+    [custom, toolName, command, agentCommand, denyListed, floorStop, risk, checkNote, external, permissionMode],
   );
   // `sudo bash`: no answer about it can be kept.
   const canChooseAdmin = !custom && isNative && (floorStop === 'admin' || (!floorStop && /^\s*sudo\s/.test(command ?? '')))
@@ -196,7 +198,7 @@ export function PermissionAsk(props: PermissionAskProps) {
     return frame({
       icon: 'terminal',
       title: canChooseAdmin ? 'Always allow admin commands?' : choices.length === 1 && chosen.question ? chosen.question : `Always allow this${folderName ? ` in ${folderName}` : ''}?`,
-      why: [danger?.note, lasting, !canChooseAdmin && choices.length === 1 && chosen.id !== 'cc' ? chosen.limits : ''].filter(Boolean).join(' '),
+      why: [checkNote ? '' : danger?.note, lasting, checkNote ? 'The automatic check will no longer look at it.' : '', !canChooseAdmin && choices.length === 1 && chosen.id !== 'cc' ? chosen.limits : ''].filter(Boolean).join(' '),
       thing: what,
     }, true, (
       <>
@@ -227,7 +229,7 @@ export function PermissionAsk(props: PermissionAskProps) {
   const why = [
     danger?.note,
     card?.why,
-    specialistName && fullAuto && danger ? `${specialistName} requested this.` : '',
+    specialistName && (fullAuto || checkNote) && danger ? `${specialistName} requested this.` : '',
     site && isNative && toolName === 'WebFetch' ? 'Yes covers this website for the rest of this chat.' : '',
     outsideComments ? "It is outside this chat's project. Allow for this chat covers comments on any outside file until the chat ends. Word and Excel comments are saved inside the file; other files are never changed." : '',
     covers,

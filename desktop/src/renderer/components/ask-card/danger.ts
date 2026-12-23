@@ -10,11 +10,14 @@ export interface DangerFacts {
   risk?: FloorStop;
   external?: boolean;
   permissionMode?: string;
+  /** Full auto's automatic check asked, and why. */
+  checkNote?: string;
 }
 
 /** Whether a request gets the red card, and what the card says about it. `title` is set only where Full auto stopped:
  *  the person did not expect to be asked, so the stop names itself. */
-export function dangerOf({ toolName, command, denyListed, floorStop, risk, external, permissionMode }: DangerFacts): { title?: string; note: string } | null {
+export function dangerOf({ toolName, command, denyListed, floorStop, risk, external, permissionMode, checkNote }: DangerFacts): { title?: string; note: string } | null {
+  if (checkNote) return { title: 'Stopped to check with you', note: checkNote };
   const fullAuto = permissionMode === 'full-auto';
   if (fullAuto && external && isFileEditTool(toolName)) {
     return {

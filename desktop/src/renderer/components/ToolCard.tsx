@@ -138,7 +138,7 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
   // A lone finished step keeps its short summary; running or refused, and inside the opened list, it says what it is.
   const refused = notRun === 'refused';
   const working = runIcon === 'spinner' || (runIcon === null && tool.status === 'running');
-  const ownWords = inGroup || ((working || refused) && isCommand(tool));
+  const ownWords = inGroup || ((working || refused || notRun === 'checked') && isCommand(tool));
   const step = inGroup && !isCompactSkill;
   const mark = working || !step || nestedAsk ? null : stepGlyph(tool);
 
@@ -194,6 +194,7 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
         <Tooltip text="No activity for a while — may be stuck"><span className="shrink-0"><Pill tone="warning">May be stuck</Pill></span></Tooltip>
       )}
       {refused ? <Pill tone="danger">Permission denied</Pill>
+        : notRun === 'checked' ? <Pill tone="danger">Stopped by the check</Pill>
         : notRun ? <Pill>Stopped</Pill>
         : (runIcon === 'stopped' || runIcon === 'ended') && endedTag(ccBg) ? <Pill>{capitalize(endedTag(ccBg))}</Pill>
         : step && (runIcon === 'fail' || (runIcon === null && tool.status === 'failed')) ? <Pill tone="danger">Failed</Pill>

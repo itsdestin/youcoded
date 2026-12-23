@@ -10,7 +10,7 @@ import { buildTasksByIdShared, TASK_LIFECYCLE, TaskState, TaskStatus } from '../
 import { SubagentTimeline } from './SubagentTimeline';
 import { AgentStepDetails, LinkedRunError } from './LinkedAgentViews';
 import { linkedAgentName, stripAgentFrame } from '../../../shared/linked-agents';
-import { notRunKind } from '../../../shared/tool-result-words';
+import { checkStopReason, notRunKind } from '../../../shared/tool-result-words';
 import { specialistFailureText } from '../../utils/specialist-failure';
 import { ChevronIcon } from '../Icons';
 import { useExpandAllToggle, getInitialExpanded, isExpandModeActive } from '../../hooks/useExpandAllToggle';
@@ -247,7 +247,7 @@ function ErrorBlock({ error }: { error: string }) {
       ? error.replace(/^Canceled: the user [^.\n]*\./, '').replace(/\[cwd: [^\n]*\]\s*$/, '').trim() : '';
     return (
       <div className="text-xs text-fg-2">
-        {notRun === 'stopped' ? 'You stopped this.' : wrote ? `You wrote: “${wrote}”` : 'You said no, so this did not run.'}
+        {notRun === 'checked' ? checkStopReason(error) || 'The automatic check stopped this, so it did not run.' : notRun === 'stopped' ? 'You stopped this.' : wrote ? `You wrote: “${wrote}”` : 'You said no, so this did not run.'}
         {said && <CollapsibleBlock maxLines={20}>{said}</CollapsibleBlock>}
       </div>
     );

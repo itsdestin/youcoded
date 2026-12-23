@@ -109,6 +109,7 @@ export function CollapsedToolGroup({ tools, steps, sessionId, slim = false }: { 
   const latestToolFailed = outcomes.at(-1) === 'failed';
   const stoppedCount = outcomes.filter((o) => o === 'stopped').length;
   const refusedCount = outcomes.filter((o) => o === 'refused').length;
+  const checkedCount = outcomes.filter((o) => o === 'checked').length;
   const askingCount = tools.filter(hasNestedAsk).length;
   const headline = tools.length === 0 ? (thinking ? 'Reasoning' : 'Reasoned') : buildToolGroupHeadline(tools, reasoning.length > 0);
 
@@ -125,7 +126,7 @@ export function CollapsedToolGroup({ tools, steps, sessionId, slim = false }: { 
           <BrailleSpinner size="sm" />
         ) : latestToolFailed ? (
           <FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
-        ) : stoppedCount > 0 || outcomes.at(-1) === 'refused' ? (
+        ) : stoppedCount > 0 || outcomes.at(-1) === 'refused' || outcomes.at(-1) === 'checked' ? (
           <span data-testid="tool-group-stopped"><StoppedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" /></span>
         ) : outcomes.includes('ended') ? (
           <EndedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
@@ -139,6 +140,7 @@ export function CollapsedToolGroup({ tools, steps, sessionId, slim = false }: { 
           {runningCount === 0 && failedCount > 0 && ` — ${failedCount} failed`}
           {runningCount === 0 && stoppedCount > 0 && ` — ${stoppedCount} stopped`}
           {runningCount === 0 && refusedCount > 0 && (refusedCount === tools.length ? ' — you said no' : ` — you said no to ${refusedCount}`)}
+          {runningCount === 0 && checkedCount > 0 && (checkedCount === tools.length ? ' — stopped by the check' : ` — ${checkedCount} stopped by the check`)}
           {/* Plain text: no coloured body text. */}
           {askingCount > 0 && <span>{` — ${askingCount} waiting on you`}</span>}
         </span>
@@ -589,7 +591,7 @@ function ReplySteps({ id, steps, reasoned, fileCount, skillCount, children }: { 
   const status = outcomes.includes('running')
     ? <BrailleSpinner size="sm" />
     : outcomes.at(-1) === 'failed' ? <FailIcon className="w-3 h-3 shrink-0 text-fg-dim" />
-    : outcomes.at(-1) === 'stopped' || outcomes.at(-1) === 'refused' ? <span data-testid="reply-steps-stopped"><StoppedIcon className="w-3 h-3 shrink-0 text-fg-dim" /></span>
+    : outcomes.at(-1) === 'stopped' || outcomes.at(-1) === 'refused' || outcomes.at(-1) === 'checked' ? <span data-testid="reply-steps-stopped"><StoppedIcon className="w-3 h-3 shrink-0 text-fg-dim" /></span>
     : outcomes.includes('ended') ? <EndedIcon className="w-3 h-3 shrink-0 text-fg-dim" />
     : toolCount || !fileCount ? <CheckIcon className="w-3 h-3 shrink-0 text-fg-dim" />
     : <FilesGlyph className="w-3 h-3 shrink-0 text-fg-dim" />;

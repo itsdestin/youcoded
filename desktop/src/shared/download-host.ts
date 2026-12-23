@@ -8,7 +8,7 @@
 // pass. Following redirects is allowed only because the engine then runs the command guarded: every hop must stay on the
 // same website (main/harness/download-guard.ts). --location-trusted and --max-redirect=N are refused. Anything else
 // returns { ok: false } and only the word-for-word choice is offered. riskyVariant is re-checked here.
-import { riskyVariant } from './bash-risky-variants';
+import { rawWords, riskyVariant } from './bash-risky-variants';
 import { spend } from './work-limit';
 
 export type DownloadHostVerdict =
@@ -21,7 +21,7 @@ const UNCLEAR: DownloadHostVerdict = { ok: false, reason: 'unclear' };
 const REDIRECTS: DownloadHostVerdict = { ok: false, reason: 'redirects' };
 
 function words(command: string): string[] {
-  return (command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map((t) => t.replace(/["'\\]/g, ''));
+  return rawWords(command).map((t) => t.replace(/["'\\]/g, ''));
 }
 
 // Letters of a short-option cluster that take no value, per program. Only plain, quiet download options.

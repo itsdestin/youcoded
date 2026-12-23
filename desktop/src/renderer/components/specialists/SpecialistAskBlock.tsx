@@ -93,6 +93,7 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
       floorStop={segment.floorStop}
       risk={segment.risk}
       noNote={segment.toolName === 'AgentStep'}
+      checkNote={segment.checkNote}
       onResponded={onResponded}
       onFailed={onFailed}
     />

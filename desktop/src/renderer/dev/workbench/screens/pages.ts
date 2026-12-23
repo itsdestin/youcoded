@@ -118,7 +118,7 @@ const NOTES: readonly ScreenEntry[] = [
   // A paired phone: it may read and decline, and the computer is where Allow is.
   { ...pg(`${FOCUS}#notes-waiting-paired`, 'view', 'sharing', 'page-chat', 'narrow'), params: { ...NOTES_CHAT, shareNotes: 'waiting', connection: 'remote' }, viewport: PHONE, newIn: 'after' as const },
   { ...pg('pages/library/settings#notes-paired', 'dialog', 'sharing', 'narrow'), params: { pagesSettings: 'page-money', shareNotes: 'declined', connection: 'remote' }, viewport: PHONE, newIn: 'after' as const },
-  { ...pg('pages/library/settings#notes', 'dialog', 'sharing'), params: { pagesSettings: 'page-money', shareNotes: 'allowed' }, newIn: 'after' as const, sameAs: { name: 'pages/library/settings/r4-notes-line', why: 'Allowed is how the sample page starts.' } },
+  { ...pg('pages/library/settings#notes', 'dialog', 'sharing'), params: { pagesSettings: 'page-money', shareNotes: 'allowed' }, newIn: 'after' as const },
   { ...pg('pages/library/settings#notes-phone', 'dialog', 'sharing', 'narrow'), params: { pagesSettings: 'page-money', shareNotes: 'declined' }, viewport: PHONE, newIn: 'after' as const },
 ];
 
@@ -157,7 +157,7 @@ const R4: readonly ScreenEntry[] = [
   r4('marketplace/detail/r4-plugin-a', 'marketplace'), r4('marketplace/detail/r4-plugin-a-phone', 'marketplace', true),
   r4('pages/library/r4-plugin-b', 'pages'), r4('pages/library/r4-plugin-b-phone', 'pages', true),
   r4('pages/library/r4-plugin-add', 'pages'), r4('pages/library/r4-plugin-add-phone', 'pages', true),
-  r4('pages/library/settings/r4-notes-line', 'pages', false, { pagesSettings: 'page-money' }),
+  { ...r4('pages/library/settings/r4-notes-line', 'pages', false, { pagesSettings: 'page-money' }), sameAs: { name: 'pages/library/settings#notes', why: 'allowed notes are the start state of Page settings' } },
   r4('pages/library/settings/r4-notes-line-phone', 'pages', true, { pagesSettings: 'page-money' }),
 ];
 
