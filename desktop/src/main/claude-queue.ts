@@ -176,7 +176,7 @@ export class ClaudeQueue {
   }
   private waiting(r: QueueJournal, itemId: string): QueueItem {
     const i = r.items.find(i => i.queueItemId === itemId);
-    if (!i || i.status !== 'waiting') throw Error('Item is no longer waiting'); return i;
+    if (!i || i.status !== 'waiting') throw Object.assign(Error('Item is no longer waiting'), { reason: 'not-waiting' }); return i;
   }
   private retire(r: QueueJournal, i: QueueItem, reason: QueueTombstone['reason'], transcriptUuid?: string): void {
     r.items.splice(r.items.indexOf(i), 1);
