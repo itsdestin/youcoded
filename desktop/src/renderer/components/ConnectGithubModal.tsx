@@ -32,6 +32,8 @@ interface Props {
   onClose: () => void;
   /** Fired once GitHub is connected, whether already authed or freshly signed in. */
   onConnected?: (login?: string) => void;
+  /** Raise it when it opens over a popup that is itself raised. */
+  layer?: 2 | 3;
 }
 
 interface ConnectCode {
@@ -47,7 +49,7 @@ interface InstallResult {
   manual?: string;
 }
 
-export default function ConnectGithubModal({ onClose, onConnected }: Props) {
+export default function ConnectGithubModal({ onClose, onConnected, layer }: Props) {
   const gh = (window as any).claude?.github;
   const canOpenBrowser = getCapabilities().openExternal;
 
@@ -175,6 +177,7 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
         open
         onClose={handleClose}
         size="panel"
+        layer={layer}
         aria-label="Connect GitHub"
         scrollBody={false}
         className="p-5"
