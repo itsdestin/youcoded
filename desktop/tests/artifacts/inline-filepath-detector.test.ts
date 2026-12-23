@@ -190,3 +190,26 @@ describe('detectFilepaths', () => {
     });
   });
 });
+
+describe('the tail of a path with spaces', () => {
+  const found = (text: string) => detectFilepaths(text).map((m) => m.path);
+  it('is not linked: it would open a different file', () => {
+    expect(found('Saved to ~/My Documents/report.pdf for you')).toEqual([]);
+    expect(found('Saved to "~/My Documents/report.pdf" for you')).toEqual([]);
+    expect(found('Installed C:\\Program Files\\Tool\\run.exe today')).toEqual([]);
+    expect(found('See /home/me/Tax Papers 2024/w2.pdf now')).toEqual([]);
+    expect(found('See ~/Music - Old/a.mp3 now')).toEqual([]);
+    expect(found('Built ~/My Projects/app/Dockerfile for you')).toEqual([]);
+  });
+  it('leaves a separate path after another one alone', () => {
+    expect(found('copied /etc/hosts to backup/hosts.txt')).toEqual(['backup/hosts.txt']);
+    expect(found('Compare ~/a/notes.md Docs/notes.md')).toEqual(['~/a/notes.md', 'Docs/notes.md']);
+    expect(found('Look in ~/projects/ Docs/readme.md')).toEqual(['Docs/readme.md']);
+    expect(found('Done with ~/work. Next src/app.ts')).toEqual(['src/app.ts']);
+    expect(found('Run /review Src/app.ts')).toEqual(['Src/app.ts']);
+    expect(found('~/work\nThen Src/app.ts')).toEqual(['Src/app.ts']);
+    expect(found('I edited Src/app.ts')).toEqual(['Src/app.ts']);
+    expect(found('Config (/etc/app) Docs/x.md')).toEqual(['Docs/x.md']);
+    expect(found('Moved /home/me/My Docs/a.md Other/b.md')).toEqual(['Other/b.md']);
+  });
+});
