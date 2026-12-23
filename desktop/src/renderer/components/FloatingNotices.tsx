@@ -15,7 +15,7 @@ function routeNotice(d: AppNoticeDetail): void {
     // No timer; either button closes only THIS notice. `id` is set before any click can happen.
     let id = 0;
     const action = d.action ? { label: d.action.label, onClick: () => { closeNeedsYou(id); d.action!.onClick(); } } : undefined;
-    id = showNeedsYou({ message: d.message, tone, action });
+    id = showNeedsYou({ message: d.message, tone, action, key: d.key });
     return;
   }
   const action = d.action ? { label: d.action.label, onClick: () => { showRoutineToast(null); d.action!.onClick(); } } : undefined;

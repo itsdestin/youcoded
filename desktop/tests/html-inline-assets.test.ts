@@ -117,3 +117,46 @@ describe('inlineLocalAssets stays light on a page with many pictures (card #378)
     expect(readBinary.mock.calls.length).toBeLessThanOrEqual(4);
   });
 });
+
+describe('pictures and fonts named inside a linked stylesheet', () => {
+  const files: Record<string, string> = {
+    '/proj/site/css/main.css': `body{background:url("../img/bg.png")} @font-face{font-family:x;src:url(fonts/a.woff2) format('woff2')} i{background:url( '../img/bg.png' )}
+a{background:url(https://cdn.example/x.png)} b{background:url(data:image/png;base64,AA==)} c{background:url(../../notes/secret.txt)} d{filter:url(#blur)}`,
+    '/proj/site/img/bg.png': 'PNG',
+    '/proj/site/css/fonts/a.woff2': 'WOFF',
+  };
+  const serve = () => readBinary.mockImplementation(async (p: string) => (p in files ? { ok: true, base64: b64(files[p]) } : { ok: false }));
+  const page = '<html><head><link rel="stylesheet" href="css/main.css"></head><body></body></html>';
+
+  it('carries them along, found from the stylesheet\'s own folder', async () => {
+    serve();
+    const out = await inlineLocalAssets(page, '/proj/site/index.html');
+    expect(out).toContain(`background:url("data:image/png;base64,${btoa('PNG')}")`);
+    expect(out).toContain(`src:url("data:font/woff2;base64,${btoa('WOFF')}") format('woff2')`);
+    expect(out).not.toContain('bg.png');
+    // Web, data and in-page addresses stay, and no other kind of file is read.
+    for (const kept of ['url(https://cdn.example/x.png)', 'url(data:image/png;base64,AA==)', 'url(../../notes/secret.txt)', 'url(#blur)']) expect(out).toContain(kept);
+    // The picture named twice is read once.
+    expect(readBinary.mock.calls.map((c) => c[0]).sort()).toEqual(['/proj/site/css/fonts/a.woff2', '/proj/site/css/main.css', '/proj/site/img/bg.png']);
+  });
+
+  it('leaves an address as written when the file cannot be read', async () => {
+    readBinary.mockImplementation(async (p: string) => (p.endsWith('.css') ? { ok: true, base64: b64('body{background:url(gone.png)}') } : { ok: false }));
+    expect(await inlineLocalAssets(page, '/proj/site/index.html')).toContain('<style>body{background:url(gone.png)}</style>');
+  });
+
+  it('counts them in the same limit on how many files a page may pull in', async () => {
+    const css = Array.from({ length: 60 }, (_, i) => `.c${i}{background:url(p${i}.png)}`).join('');
+    readBinary.mockImplementation(async (p: string) => ({ ok: true, base64: b64(p.endsWith('.css') ? css : 'P') }));
+    await inlineLocalAssets(page, '/proj/site/index.html');
+    expect(readBinary).toHaveBeenCalledTimes(40);
+  });
+  it('does not copy one large picture into the page without end', async () => {
+    const css = Array.from({ length: 100 }, (_, i) => `.c${i}{background:url(sprite.png)}`).join('');
+    readBinary.mockImplementation(async (p: string) => ({ ok: true, base64: b64(p.endsWith('.css') ? css : 'P'.repeat(200_000)) }));
+    const out = await inlineLocalAssets(page, '/proj/site/index.html');
+    expect(out).toContain('.c0{background:url("data:image/png;base64,');
+    expect(out.length).toBeLessThan(10_000_000);
+    expect(out).toContain('.c99{background:url(sprite.png)}');
+  });
+});

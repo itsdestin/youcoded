@@ -446,6 +446,8 @@ describe('remote-shim — client:ready', () => {
       await authenticate(ws1, p);
       (window as any).claude.on.sessionCreated(() => {});
       expect(ws1.sentOf('client:ready')).toHaveLength(1);
+      const checkVersion = vi.fn();                             // index.html's "is this page still current?"
+      (globalThis as any).__ycCheckPageVersion = checkVersion;
 
       ws1.close();                                              // the connection drops
       vi.advanceTimersByTime(1000);                             // the shim's first reconnect delay
@@ -458,6 +460,20 @@ describe('remote-shim — client:ready', () => {
       const readies = ws2.sentOf('client:ready');
       expect(readies).toHaveLength(1);
       expect(readies[0].payload.reconnect).toBe(true);
+      expect(checkVersion).toHaveBeenCalledTimes(1);            // the computer may have updated while away
+
+      // A reload would lose unsaved edits, so it is not asked for while there are any.
+      const release = (await import('../src/renderer/state/unsaved-editors')).holdUnsavedEditor({ name: 'a.txt', discard: () => {} });
+      ws2.close();
+      vi.advanceTimersByTime(1000);
+      const ws3 = FakeWebSocket.instances[2];
+      ws3.open();
+      ws3.receive({ type: 'auth:ok', deviceId: 'dev-1', platform: 'desktop' });
+      await Promise.resolve();
+      expect(ws3.sentOf('client:ready')).toHaveLength(1);
+      expect(checkVersion).toHaveBeenCalledTimes(1);
+      release();
+      delete (globalThis as any).__ycCheckPageVersion;
     });
 
     // A computer that said `pipelined` gets the list and conversation requests with the sign-in, saving

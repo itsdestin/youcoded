@@ -46,6 +46,11 @@ export function createVoiceMock(initial: string | null, opts: { loopReset?: bool
       };
       tick();
     },
+    cancelDownload: async () => {
+      clear();
+      readiness = { state: 'needs-download', engine, sizeMb: 639 };
+      emit({ type: 'readiness', readiness });
+    },
     start: async () => {
       clear();
       words = 0;

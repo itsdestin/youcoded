@@ -34,6 +34,7 @@ object AppWebView {
         host: HostJsBridge,
         homeDir: File,
         pickFiles: (ValueCallback<Array<Uri>>) -> Unit,
+        withStorageAccess: (() -> Unit) -> Unit,
         onRendererGone: (WebView) -> Boolean,
     ): WebView {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
@@ -64,7 +65,8 @@ object AppWebView {
             addJavascriptInterface(host, "YouCodedHost")
 
             val urlRouter = WebViewUrlRouter(object : WebViewUrlRouter.Actions {
-                override fun download(url: String, fileName: String) {
+                override fun download(url: String, fileName: String) = withStorageAccess { start(url, fileName) }
+                private fun start(url: String, fileName: String) {
                     try {
                         val request = android.app.DownloadManager.Request(Uri.parse(url))
                             .setTitle(fileName)

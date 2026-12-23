@@ -1,6 +1,6 @@
 // The automations service: the schedule check, what a page may start, and deleting a page's automations.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AutomationsService } from '../src/main/automations/automations-service';
@@ -112,8 +112,8 @@ describe('automations service', () => {
   it('a screen cannot set the counts the app keeps itself, and every change reaches the screens', async () => {
     await svc.save(job({ runsToday: 99, usage: { dollars: 50, tokens: 9 } }));
     expect((await svc.list())[0]).toMatchObject({ runsToday: 0, usage: { dollars: 0, tokens: 0 }, next: 'Today at 7:00' });
-    await settle();
-    expect(sent.at(-1)!.map((j) => j.id)).toEqual(['one']);
+    // The list is read from disk before it is sent: wait for the send, not for a number of turns.
+    await vi.waitFor(() => expect(sent.at(-1)?.map((j) => j.id)).toEqual(['one']));
   });
 
   it('remembers when it last checked, so a time that passed while the app was closed is noticed at the next open', async () => {
@@ -138,5 +138,55 @@ describe('automations service', () => {
     await going.pageDeleted('p1', ['one', 'theirs']);
     expect((await going.list()).map((j) => j.id)).toEqual(['theirs']);
     await going.store.whenSaved();
+  });
+});
+
+// "Open conversation" on a run: read from the run's own files, never from the chat list's folders.
+describe('a run’s saved conversation', () => {
+  const runs = () => path.join(root, 'automations', 'runs', 'one');
+  const put = (name: string, rows: unknown[]) => { mkdirSync(runs(), { recursive: true }); writeFileSync(path.join(runs(), name), rows.map((r) => `${JSON.stringify(r)}\n`).join('')); };
+  const ev = (type: string, data: unknown, i: number) => ({ type, sessionId: 'r1', uuid: `u${i}`, timestamp: i, data });
+
+  it('reads one from the app’s own models, without the still-preparing markers', async () => {
+    put('r1.jsonl', [ev('user-message', { text: 'do it' }, 1), ev('assistant-thinking', { toolPreparing: { toolName: 'Bash' } }, 2), ev('assistant-text', { text: 'Done.', partId: 'a' }, 3)]);
+    const page = await svc.transcript('one', 'r1');
+    expect(page.ok && page.events.map((e) => e.type)).toEqual(['user-message', 'assistant-text']);
+    // Filed under the preview's name, or the screen draws nothing.
+    expect(page.ok && new Set(page.events.map((e) => e.sessionId))).toEqual(new Set(['preview:r1']));
+  });
+
+  it('reads the copy kept from Claude Code', async () => {
+    put('r2.claude.jsonl', [{ type: 'user', uuid: 'x', promptId: 'p', timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: 'do it' } }]);
+    const page = await svc.transcript('one', 'r2');
+    expect(page.ok && page.events[0]?.type).toBe('user-message');
+  });
+
+  // A step the app was closed during never got a result: in a finished run it must not spin forever.
+  it('names the steps of a finished run that never finished', async () => {
+    put('r3.jsonl', [ev('user-message', { text: 'do it' }, 1), ev('tool-use', { toolUseId: 'cut', toolName: 'Bash', toolInput: {} }, 2), ev('tool-use', { toolUseId: 'ok', toolName: 'Bash', toolInput: {} }, 3), ev('tool-result', { toolUseId: 'ok', toolResult: 'x', isError: false }, 4)]);
+    const page = await svc.transcript('one', 'r3');
+    expect(page.ok && page.reconcileInterruptedToolIds).toEqual(['cut']);
+  });
+
+  it('draws the app’s carry-on note as the app’s, and stops the step it cut even while the run goes on', async () => {
+    const note = 'This run was cut off when YouCoded was closed and is now continuing. Carry on from where you stopped.';
+    put('r5.jsonl', [ev('user-message', { text: 'do it' }, 1), ev('tool-use', { toolUseId: 'cut', toolName: 'Bash', toolInput: {} }, 2), ev('user-message', { text: note }, 3), ev('tool-use', { toolUseId: 'now', toolName: 'Bash', toolInput: {} }, 4)]);
+    await svc.save(job());
+    await svc.store.updateRun('one', { id: 'r5', startedAt: 1, outcome: 'running', summary: '', tokens: 0 });
+    const page = await svc.transcript('one', 'r5');
+    expect(page.ok && page.events.map((e) => (e.data as { injected?: string }).injected)).toEqual([undefined, undefined, 'automation-resume', undefined]);
+    expect(page.ok && page.reconcileInterruptedToolIds).toEqual(['cut']);
+  });
+
+  it('says a run still going opens when it finishes, not that its conversation was lost', async () => {
+    await svc.save(job());
+    await svc.store.updateRun('one', { id: 'r4', startedAt: 1, outcome: 'running', summary: '', tokens: 0 });
+    expect(await svc.transcript('one', 'r4')).toEqual({ ok: false, error: 'This run is still going. Its conversation opens when it finishes.' });
+    await svc.store.whenSaved();
+  });
+
+  it('says so when none was kept, and refuses a path for a name', async () => {
+    expect(await svc.transcript('one', 'gone')).toEqual({ ok: false, error: 'This run’s conversation wasn’t kept.' });
+    expect((await svc.transcript('one', '../../jobs')).ok).toBe(false);
   });
 });

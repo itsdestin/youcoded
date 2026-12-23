@@ -22,7 +22,7 @@ export function mentionAt(text: string, caret: number): Mention | null {
 /** Folders the search never looks in, ignore file or not. */
 export const MENTION_SKIP_DIRS = ['node_modules', '__pycache__', 'venv', 'AppData', 'Application Data', '$Recycle.Bin', 'System Volume Information'];
 
-const SECRET_NAME = /\.(pem|key|p12|pfx|kdbx)$|^id_(rsa|ed25519|ecdsa|dsa)(?!.*\.pub$)|^(native-secrets|chatgpt-account|github-token|marketplace-auth|search-providers|page-connections|logins)\.json$|^(youcoded-remote.*\.json|key[34]\.db|signons\.sqlite|_netrc)$/i;
+const SECRET_NAME = /\.(pem|key|p12|pfx|kdbx)$|^id_(rsa|ed25519|ecdsa|dsa)(?!.*\.pub$)|^(native-secrets|chatgpt-account|github-token|marketplace-auth|search-providers|page-connections|youcoded-key-handout|logins)\.json$|^(youcoded-remote.*\.json|key[34]\.db|signons\.sqlite|_netrc)$/i;
 
 /** Never suggested: hidden files and folders, dependency folders, and anything that holds a password or key. */
 export function isSuggestable(relPath: string): boolean {

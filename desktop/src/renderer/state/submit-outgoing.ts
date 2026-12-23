@@ -174,11 +174,12 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
       if (!(error instanceof QueueSendNotice)) console.warn('[queue] send ended unclearly:', error);
       raiseNotice(o.sessionId, 'warn', 'send-unconfirmed', MESSAGE_UNSURE, { leave: 'resolved' });
     }
-    const detail: { sessionId: string; text: string; paths: string[]; restored?: boolean } = { sessionId: o.sessionId, text: o.originalText ?? o.ptyText, paths: [...o.paths] };
+    const detail: { sessionId: string; text: string; paths: string[]; sendId: string; restored?: boolean } = { sessionId: o.sessionId, text: o.originalText ?? o.ptyText, paths: [...o.paths], sendId: keptSendId };
     window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT,{detail}));
-    // The box takes them only when this chat is on screen and empty. With no saved copy either, keep a bubble
-    // (Send again) or the words would be nowhere. After an earlier attempt it may have arrived, so it says "not sure".
-    if (!detail.restored && !saved) retainFailedOutgoing(o, { status: 'failed', result: earlier ? undefined : { status: 'failed', reason: 'refused' }, sendId: keptSendId });
+    // The box takes them only when this chat is on screen and empty; otherwise keep a bubble, or the message would be
+    // gone from the screen. While a copy is saved, or after an earlier attempt, it may have arrived: "not sure".
+    // 'queue' lets the host's queue claim the bubble by id if it has the message after all.
+    if (!detail.restored) retainFailedOutgoing(o, { status: 'failed', result: saved || earlier ? undefined : { status: 'failed', reason: 'refused' }, sendId: keptSendId }, 'queue');
   } finally { if(activeSendId)inFlightQueueSends.delete(activeSendId); }
 }
 
@@ -350,10 +351,10 @@ async function sendToNativeNow(o: OutgoingSend, sendId: string): Promise<NativeO
   return outcome;
 }
 
-export function retainFailedOutgoing(o: OutgoingSend, out: Extract<NativeOutcome, { status: 'failed' }>): void {
+export function retainFailedOutgoing(o: OutgoingSend, out: Extract<NativeOutcome, { status: 'failed' }>, transport?: 'queue'): void {
   // WHY a recoverable note: never overwrite a newer draft or silently discard the earlier text/files.
   o.dispatch({ type: 'UNSENT_RETAINED', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths,
-    sendId: out.sendId, note: out.result ? 'not-sent' : 'unsure' });
+    sendId: out.sendId, note: out.result ? 'not-sent' : 'unsure', ...(transport ? { sendTransport: transport } : {}) });
   if (out.result) noteSendFailed(o.sessionId);
   if (!out.result && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT));
 }
@@ -417,7 +418,7 @@ export function settleSavedQueueSends(onlySessionId?: string): Promise<void> {
       if (reply?.status !== 'lookup') continue;
       const sure = reply?.status === 'lookup' && reply.identity?.sendEpoch === request.payload.sendEpoch;
       const detail: { sessionId: string; text: string; paths: string[]; restored?: boolean } = { sessionId, text: request.payload.originalText, paths: [...request.payload.attachments] };
-      window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail }));
+      window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail: Object.assign(detail, { sendId: request.payload.sendId }) }));
       if (!detail.restored) continue; // the box is busy or not on screen: kept for the next check, never lost
       clearPendingQueueSend(sessionId, request);
       // In THAT chat's strip (the loop knows which one it was for), not a toast over whichever chat is on screen.

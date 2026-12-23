@@ -26,6 +26,7 @@ import {
   isRecommendedOpenRouterModel,
 } from '../../../shared/recommended-models';
 import { matchesQuery } from '../../../shared/text-match';
+import { isLocalEndpoint } from '../../../shared/provider-types';
 // WHY: search can match 300+ rows, so the list draws through the shared reveal window.
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useScrollFade } from '../../hooks/useScrollFade';
@@ -572,10 +573,13 @@ export default function ModelPicker({
   // Not the terminal: it must not hide "You have not set up any model providers".
   const anyPickable = useMemo(() => entries.some((e) => !e.unavailable && e.choice.runtime !== 'shell'), [entries]);
   /** A provider is ready but returned no models (offline setup). */
-  const keySavedNoModels = useMemo(
-    () => includeNative && providers.some((p) => p.ready && p.type !== 'local-engine' && !catalog.some((c) => c.providerId === p.id)),
+  const emptyProviders = useMemo(
+    () => (includeNative ? providers.filter((p) => p.ready && p.type !== 'local-engine' && !catalog.some((c) => c.providerId === p.id)) : []),
     [providers, catalog, includeNative],
   );
+  const keySavedNoModels = emptyProviders.length > 0;
+  /** Set when every one of them is a model app on this computer: being online has nothing to do with it. */
+  const emptyLocalApp = emptyProviders.every((p) => p.type === 'openai-compatible' && isLocalEndpoint(p.baseUrl)) ? emptyProviders[0] : undefined;
 
   // Only the computer's own connection check may blame the connection.
   const [offline, setOffline] = useState(false);
@@ -760,9 +764,17 @@ export default function ModelPicker({
             </span>
           </button>
           </Tooltip>
-          {/* Outside the row button (buttons cannot nest), so "Add an API key" can be its own control. */}
-          {e.unavailable && (
-            e.needsApiKey ? (
+          {/* Outside the row button (buttons cannot nest), so a reason with a fix can be its own control. */}
+          {e.unavailable && (() => {
+            // Claude Code installs on demand: its greyed rows link to the Claude card that has Install.
+            const install = !e.needsApiKey && e.sourceId === CLAUDE_SOURCE && claudeStatus?.state === 'not-installed';
+            const label = e.needsApiKey ? `Add an API key for ${e.sourceLabel}`
+              : install ? 'Install Claude Code'
+              // Both are fixed on that provider's card in Cloud providers.
+              : e.unavailable === 'Sign in to use' || e.unavailable === 'Antigravity not installed' ? `${e.sourceLabel}: ${e.unavailable}`
+              : null;
+            if (!label) return <span className="ml-auto shrink-0 pl-2 text-3xs text-fg-faint">{e.unavailable}</span>;
+            return (
               <button
                 type="button"
                 onClick={() => {
@@ -770,29 +782,13 @@ export default function ModelPicker({
                   if (onManageModels) onManageModels();
                   else window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
                 }}
-                aria-label={`Add an API key for ${e.sourceLabel}`}
+                aria-label={label}
                 className="ml-auto shrink-0 pl-2 pr-1 text-3xs text-fg-faint hover:text-fg-2 hover:underline focus-visible:underline transition-colors coarse-hit"
               >
-                {e.unavailable}
+                {install ? 'Install Claude Code' : e.unavailable}
               </button>
-            ) : e.sourceId === CLAUDE_SOURCE && claudeStatus?.state === 'not-installed' ? (
-              // Claude Code installs on demand: its greyed rows link to the Claude card that has Install.
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  if (onManageModels) onManageModels();
-                  else window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
-                }}
-                aria-label="Install Claude Code"
-                className="ml-auto shrink-0 pl-2 pr-1 text-3xs text-fg-faint hover:text-fg-2 hover:underline focus-visible:underline transition-colors coarse-hit"
-              >
-                Install Claude Code
-              </button>
-            ) : (
-              <span className="ml-auto shrink-0 pl-2 text-3xs text-fg-faint">{e.unavailable}</span>
-            )
-          )}
+            );
+          })()}
           {/* touch-reveal + coarse-hit: hover does not exist on touch. On-accent colour when selected,
               for the same contrast reason as the mark. */}
           <Tooltip text={fav ? 'Remove from favourites' : 'Add to favourites'}>
@@ -890,7 +886,11 @@ export default function ModelPicker({
                   {/* A ready provider with no models: the key is saved, the list did not arrive. */}
                   {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && keySavedNoModels && (
                     <div className="px-4 py-4 text-center space-y-2.5">
-                      <p className="text-xs text-fg-muted leading-relaxed">Your provider is saved, but its list of models could not be loaded.{offline ? ' Models load when you are back online.' : ''}</p>
+                      <p className="text-xs text-fg-muted leading-relaxed">
+                        {emptyLocalApp
+                          ? `No models from ${emptyLocalApp.label}. Check that it is running and has a model downloaded.`
+                          : `Your provider is saved, but its list of models could not be loaded.${offline ? ' Models load when you are back online.' : ''}`}
+                      </p>
                       <Button variant="secondary" size="sm" disabled={refreshState.kind === 'running'}
                         onClick={() => { if (canRefresh) void refreshModelList(); else setReload((n) => n + 1); }}>Try again</Button>
                     </div>

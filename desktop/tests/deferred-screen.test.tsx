@@ -72,6 +72,38 @@ describe('a deferred screen that crashes or fails to load', () => {
     warn.mockRestore();
   });
 
+  // A browser remembers a failed import(), so after a computer update only a reload can get the screen.
+  it('Try again reloads the page when the screen\'s code itself would not load', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const reload = vi.fn();
+    vi.stubGlobal('location', { protocol: 'http:', href: 'http://desk:9900/', reload });
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true })));
+    const load = vi.fn<() => Promise<typeof Settings>>().mockRejectedValue(new TypeError('Failed to fetch dynamically imported module: /assets/x.js'));
+    const Deferred = deferredScreen(load);
+    render(<Deferred load wanted crashName="Games" title="x" />);
+    await screen.findByText('Games didn’t load');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    vi.unstubAllGlobals();
+    warn.mockRestore();
+  });
+
+  it('Try again does not reload while the computer cannot be reached', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const reload = vi.fn();
+    const fetch = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
+    vi.stubGlobal('location', { protocol: 'http:', href: 'http://desk:9900/', reload });
+    vi.stubGlobal('fetch', fetch);
+    const Deferred = deferredScreen<{ title: string }>(async () => { throw new TypeError('Failed to fetch dynamically imported module: /assets/x.js'); });
+    render(<Deferred load wanted crashName="Games" title="x" />);
+    await screen.findByText('Games didn’t load');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+    warn.mockRestore();
+  });
+
   // A pre-loaded, never-opened screen must not cover the app with its crash notice.
   it('a crash in a screen that is mounted but closed draws nothing, and opening it tries again', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});

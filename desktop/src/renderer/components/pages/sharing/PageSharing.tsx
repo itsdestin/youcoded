@@ -111,7 +111,7 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
   const [prepError, setPrepError] = useState<string | null>(null);
   const [include, setInclude] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ message: string; again: () => void } | null>(null);
+  const [error, setError] = useState<{ message: string; again: () => void; offerFile?: boolean } | null>(null);
   const [result, setResult] = useState<{ who: Who; r: Published } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const prepId = React.useRef<string | null>(null);
@@ -137,7 +137,8 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
     setBusy(true); setError(null);
     try {
       const r = await b.publish(prepId.current, who === 'public' ? 'everyone' : 'private', include);
-      if (!r.ok) { setError({ message: r.message, again: () => { void publish(who); } }); return; }
+      // WHY the file offer: a link and the marketplace need GitHub, a file does not, so "Try again" alone was a dead end.
+      if (!r.ok) { setError({ message: r.message, again: () => { void publish(who); }, offerFile: r.code === 'NO_GITHUB' && !isAndroid() }); return; }
       setResult({ who, r }); setStep('done');
       // WHY: the Sharing row behind this popup must now say "Shared with a link" / "Public in the marketplace".
       pageShareChanged(pageId);
@@ -146,13 +147,22 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
     } finally { setBusy(false); }
   };
 
+  const saveFile = async () => {
+    const s = await saveAsFile(pageId, include);
+    // Closing the Save window is the person's own answer, not a failure, so any notice stays as it was. A saved
+    // file clears it: the red "GitHub is not connected" left standing read as if the save had failed too.
+    if (s.ok) setError(null);
+    else if (!s.cancelled) setError({ message: s.message, again: () => { setError(null); void saveFile(); } });
+  };
+
   const loading = !prep && !prepError;
   let status: React.ReactNode = null;
   if (prepError) status = <ErrorState variant="inline" message={prepError} onRetry={() => setAttempt((n) => n + 1)} />;
   else if (loading) status = <LoadingState what="your page" verb="Getting" variant="inline" />;
   else if (busy) status = <LoadingState what={name} verb="Sharing" variant="inline" />;
   else if (prep?.tooBig && step === 'summary') status = <ErrorState variant="inline" message="This page is larger than 20 MB, so it cannot be shared." onRetry={() => setAttempt((n) => n + 1)} />;
-  else if (error) status = <ErrorState variant="inline" message={error.message} onRetry={error.again} />;
+  else if (error) status = <ErrorState variant="inline" message={error.message} onRetry={error.again}
+    moreActions={error.offerFile ? [{ label: 'Save as a file', onClick: () => { void saveFile(); } }] : undefined} />;
 
   const r = result?.r;
   const done: ShareDone | undefined = result && r ? {
@@ -162,7 +172,7 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
     installs: null, // the marketplace cannot give a count yet; never a made-up number
     onCopy: () => copyLink(r.mode === 'private' ? r.url : (r.listingUrl ?? r.prUrl)),
     onView: () => openAddress(r.mode === 'private' ? r.url : (r.listingUrl ?? r.prUrl)),
-    onSave: isAndroid() ? undefined : () => { void saveAsFile(pageId, include); },
+    onSave: isAndroid() ? undefined : () => { void saveFile(); },
   } : undefined;
 
   return (

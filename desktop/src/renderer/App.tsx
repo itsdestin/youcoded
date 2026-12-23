@@ -51,6 +51,7 @@ import HeaderBar, { BareHeaderBar } from './components/HeaderBar';
 import InputBar, { type InputBarHandle } from './components/InputBar';
 import { LocalModelDownloadStrip } from './components/LocalModelDownloadStrip';
 import { addToStoredDraft, moveStoredDraft } from './components/composer-draft-recovery';
+import { expandDraftTokens } from './components/context-menu/compose-ref';
 import StatusBar from './components/StatusBar';
 import { type ModelAlias } from './components/StatusBar';
 import { modelChipFor } from './components/model-chip';
@@ -120,9 +121,10 @@ import { TerminalScrollButtons } from './components/TerminalToolbar';
 import { InitializingCover } from './components/InitializingCover';
 import { composerDisabled, composerDisabledReason, usePendingPromptActive, startedIds, announcedAsStarted } from './state/startup-dialog-store';
 import MovedGate, { EndedGate } from './components/MovedGate';
+import { getVisibleScreenText, lastLines } from './hooks/terminal-registry';
 import { readBuddyStyle } from './components/BuddyStyleRow';
 import QuitSessionsPrompt from './components/QuitSessionsPrompt';
-import { fetchReopenList, forgetReopenList, resolveNativeBinding } from './state/welcome-back'; import { CLOSE_PROMPT_SUPPRESS_KEY } from './components/CloseSessionPrompt';
+import { fetchReopenList, forgetReopenList, resolveNativeBinding } from './state/welcome-back'; import { COPY } from '../shared/chatsearch-refs'; import { CLOSE_PROMPT_SUPPRESS_KEY } from './components/CloseSessionPrompt';
 import PreferencesPopup from './components/PreferencesPopup';
 import { loadLastBinding, defaultRuntime, type Runtime } from './components/RuntimeBinding';
 import { type ModelChoice } from './components/model/ModelPicker';
@@ -209,6 +211,8 @@ import { triggerTip } from './components/guide/tips';
 // --- First-time warnings: Skip permissions, Full auto, a small model ---
 import { useFocusComposerAfterSwitch } from './hooks/use-focus-composer-after-switch';
 import { NewSessionFields, useNewSessionForm } from './components/NewSessionForm';
+import { handToBuilder } from './components/automations/use-automations';
+import { AUTOMATIONS_PAGE_ID, type AutomationSummary } from '../shared/automation-types';
 
 // For call sites that need a REAL model to send to CC (new/resumed session
 // creation) rather than something to display — 'unknown' is only ever a
@@ -547,6 +551,12 @@ function AppInner() {
   const [artifactStore] = useState(() => createArtifactStore());
   const artifactState = useSyncExternalStore(artifactStore.subscribe, artifactStore.getState);
   const dispatchArtifact = artifactStore.dispatch;
+  // "Edit all settings" on a proposed automation: the Automations page with the draft open, on by default as
+  // anything created there is. Without this the button threw the proposal away.
+  const editProposedAutomation = useCallback((job: AutomationSummary) => {
+    handToBuilder({ ...job, enabled: true });
+    dispatchArtifact({ type: 'PAGE_OPENED', pageId: AUTOMATIONS_PAGE_ID });
+  }, [dispatchArtifact]);
   // Marketplace and Library leave when Projects or Pages opens: both are drawn at the same layer and earlier in the page, so the
   // new screen would open underneath.
   useEffect(() => {
@@ -755,7 +765,7 @@ function AppInner() {
       if (crashed && crashed.provider !== 'shell' && !isPending(`close:${id}`)) {
         const messages = chatStore.getState().get(id)?.timeline ?? [];
         const talked = !!crashed.resumeSessionId || messages.some((e) => e.kind === 'user');
-        registry.dispatch({ type: 'ended', id, info: { talked, readable: messages.length > 0, resume } });
+        registry.dispatch({ type: 'ended', id, info: { talked, readable: messages.length > 0, resume, said: lastLines(getVisibleScreenText(id)) } });
         forgetPendingSwitch(id);
         return;
       }
@@ -1010,7 +1020,8 @@ function AppInner() {
   }, [takeFirstList]);
 
   useWindowOwnershipFeed({ registry, firstPages, setSessionId, setMyWindowId, setWindowDirectory, setLeaderWindowId,
-    onChatLeft: (sid) => forgetPendingSwitch(sid) });
+    onChatLeft: (sid, draftMoved) => { forgetPendingSwitch(sid); inputBarRef.current?.releaseDraft(sid, draftMoved); },
+    onWordsArrived: (sid, words, paths) => returnWords(sid, { words, paths }) });
 
   // Flush and reload session state when connection mode changes (local ↔ remote).
   // On Android, switching to remote means the WebSocket now talks to the desktop server —
@@ -1316,8 +1327,10 @@ function AppInner() {
   }, []));
 
   // The past tab's first Send (its bubble goes up when this answers true): restart the chat behind it.
-  const sendFromPastTab = useCallback((m: HeldMessage): boolean => {
+  const sendFromPastTab = useCallback((m: HeldMessage): boolean | string => {
     const t = pastTabRef.current;
+    // Restarting a chat whose folder is elsewhere would run it in the home folder instead.
+    if (t?.chat.missingProject) return COPY.resumeMissingProject;
     // One message waits at a time; another stays in the box, which goes to the new chat as a draft.
     if (!t || hasFirstMessage(t.chat.sessionId)) return false;
     // A reopening from its notice is already under way: this message goes out once that chat is open.
@@ -1380,7 +1393,7 @@ function AppInner() {
     } : undefined);
     // WHY: only the admitted non-reused writer may move. Carry the unsent
     // draft in the ownership payload before this source window can be closed.
-    if (detach) window.claude?.detach?.openDetached?.({ sessionId: info.id, draft });
+    if (detach) window.claude?.detach?.openDetached?.({ sessionId: info.id, draft: { ...draft, text: expandDraftTokens(draft.text) } });
   };
 
   // An open page blocks the chat's global shortcuts, except while Settings, the library or the create dialog is over it
@@ -1579,6 +1592,8 @@ function AppInner() {
       open: () => epoch === sessionEpochRef.current ? createWithAgyNotice(args) : Promise.reject(new Error('Stale session request')),
     }).then((info) => {
       if (epoch !== sessionEpochRef.current) return null;
+      // Shown by another window, which main has brought forward: a tab here would never update, and its X would end that chat.
+      if (info?.elsewhere) return info;
       // WHY adopt on both doors: late created pushes must dedup even after recovery ends;
       // reused writers emit no announcement. Only this operation's reply decides its selection.
       const takeScreen = !!info && !leftSince(askedFrom, claudeSessionId, info.id);
@@ -1613,7 +1628,7 @@ function AppInner() {
     }).then((info) => {
       // The ONE end of every reopening, whatever was reopened and from where. Not opened: the past chat has its words back.
       reopeningRef.current.delete(claudeSessionId);
-      if (!info) giveBackPastMessageRef.current(claudeSessionId);
+      if (!info || info.elsewhere) giveBackPastMessageRef.current(claudeSessionId);
       // A session announced on the way and still running (the answer was lost) is an ordinary chat from here on.
       for (const [id, { conversation }] of [...unansweredRef.current]) if (conversation === claudeSessionId) {
         unansweredRef.current.delete(id);
@@ -1633,6 +1648,7 @@ function AppInner() {
         binding: nativeBinding, // the selector's pick — becomes the live binding (native-session-host.ts resume() override)
       }));
       if (!nativeSession) return false; // user declined the handoff / retry
+      if (nativeSession.elsewhere) return true;
       // The create reply carries the harness id the announcement could not; without it the tab reads "Assistant".
       if (nativeSession.harnessId) {
         registry.dispatch({ type: 'patch', id: nativeSession.id, patch: { harnessId: nativeSession.harnessId, harnessName: nativeSession.harnessName } });
@@ -1665,6 +1681,7 @@ function AppInner() {
         ...(nativeBinding?.providerId === 'antigravity' && nativeBinding.effort ? { effort: nativeBinding.effort } : {}),
       }));
       if (!agySession) return false;
+      if (agySession.elsewhere) return true;
       if (launchInNewWindow && !agySession.reused) {
         window.claude?.detach?.openDetached?.({ sessionId: agySession.id });
       }
@@ -1686,6 +1703,7 @@ function AppInner() {
       model: m,
     }));
     if (!newSession) return false; // user declined the handoff / retry
+    if (newSession.elsewhere) return true;
 
     // As above, only a newly created writer can be detached from this window.
     if (launchInNewWindow && !newSession.reused) {
@@ -1840,6 +1858,7 @@ function AppInner() {
     const was = sessions.find((s) => s.id === id);
     return {
       talked: info.talked,
+      said: info.said,
       onClose: () => dismissEnded(id),
       onAgain: () => {
         // Only Claude Code resumes under a new id; the others reuse this one, so closing it would end the new chat.
@@ -2082,8 +2101,11 @@ function AppInner() {
   useAppScreens({ sessionId, setSettingsOpen, setActiveView, setClosePromptFor, openDrawer: handleOpenDrawer, setModelPickerOpen, setPreferencesOpen, setResumeRequested, setOpenTasksPopupOpen, toggleView: handleToggleView, openSessionFiles: (id) => dispatchArtifact({ type: 'DRAWER_OPENED', sessionId: id }), selectSession: handleSelectSession, gamePanelOpen: gameState.panelOpen, toggleGamePanel, openProjects: () => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }), openPagesView: () => dispatchArtifact({ type: 'PAGE_VIEW_OPENED' }), openPagesLibrary: () => dispatchArtifact({ type: 'PAGES_VIEW_OPENED' }), createPage: () => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' }), themeNewChat: () => setPageCreate(THEME_NEW_CHAT), showTakeover: (phase) => { void askTakeover('Devins laptop', phase); }, openWelcomeForm, showNativeResumeModel: () => { setPendingNativeBinding(null); setPendingNativeResume({ claudeSessionId: 'shoot-native-resume', projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded' }); }, setQuitPrompt, gateSkip, gateSmallModel: welcomeForm.gateSmallModel, gateFullAuto, gateAgyAuto, setPublishThemeSlug, setShareSkillId, setTourOpen, setResumeNotice, setPendingTab, setHandoffNote });
   const openResumeBrowser = useCallback(() => setResumeRequested(true), []);
   // A buddy button whose screen is here (hooks/useBuddyShow.ts; its effect must follow the picker's reset on a chat switch).
-  const showForBuddy = useBuddyShow({ sessionId, has: (id) => registry.has(id), openResume: openResumeBrowser, openModelPicker });
+  const showForBuddy = useBuddyShow({ sessionId, has: (id) => registry.has(id), openResume: openResumeBrowser, openModelPicker, openTerminal: showTerminalView });
 
+  // Any chat opening (resumed, another window's, a phone's) is the person moving on: the old error must not return when it closes.
+  const hasSessions = sessions.length > 0;
+  useEffect(() => { if (hasSessions) { setStartFailed(null); startArgsRef.current = null; } }, [hasSessions]);
   // "Try again" runs the start that failed once more.
   const retryStart = () => {
     const args = startArgsRef.current;
@@ -2505,7 +2527,7 @@ function AppInner() {
                           setWelcomeFormOpen(true);
                         });
                       }, gateAgyNotice)}
-                      disabled={welcomeForm.nb.nativeCreateBlocked}
+                      disabled={welcomeForm.nb.nativeCreateBlocked || welcomeForm.folderMissing}
                       variant={welcomeForm.willSkip ? 'danger' : 'primary'}
                       size="lg"
                       className="flex-1 py-1.5"
@@ -2580,7 +2602,7 @@ function AppInner() {
       />
       {/* Pages: the library and, above it, an open page. Both draw nothing while closed. */}
       {/* Automations (pages-finish step 4, design stage): the check a chat-made automation shows before it turns on. */}
-      <AutomationCheckDialog crashName="Automations" load={screensReady} />
+      <AutomationCheckDialog crashName="Automations" load={screensReady} onOpenBuilder={editProposedAutomation} />
       <PagesView
         crashName="Pages" wanted={artifactState.pagesViewOpen} crashClose={() => dispatchArtifact({ type: 'PAGES_VIEW_CLOSED' })}
         load={screensReady || artifactState.pagesViewOpen}
@@ -2595,6 +2617,7 @@ function AppInner() {
         onToggleSettings={() => setSettingsOpen(prev => !prev)}
         settingsBadge={settingsBadge}
         settingsDangerBadge={settingsDangerBadge} projectRoot={currentSession?.cwd ?? null}
+        canAskAboutFiles={!!currentSession && !isShellSession}
         onCreatePage={() => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' })}
         // A page's button opens the same dialog with its message waiting; nothing is sent until Start. Refused while it is open.
         onStartSession={offerPageSession}

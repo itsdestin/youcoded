@@ -2005,3 +2005,22 @@ describe('EngineSupervisor — abandoned bodies do not leak inFlight', () => {
     expect(sup.busy()).toBe(false);
   });
 });
+
+describe('why a model left memory', () => {
+  it('a crash says the engine stopped; a deliberate stop says nothing', async () => {
+    const child = makeFakeChild();
+    mockSpawn.mockReturnValue(child);
+    sup = makeSupervisor(healthAfter(0));
+    await sup.ensureRunning();
+    const seen: Array<Array<{ unloadReason?: string }>> = [];
+    sup.on('models-changed', (m) => seen.push(m));
+    (sup as any).lastPolledModels = [{ id: 'm', state: 'loaded', loaded: true, sizeBytes: 1 }];
+    child.emit('exit', 137);
+    expect(seen.at(-1)).toEqual([expect.objectContaining({ state: 'unloaded', unloadReason: 'The local engine stopped unexpectedly.' })]);
+    mockSpawn.mockReturnValue(makeFakeChild());
+    await sup.ensureRunning();
+    (sup as any).lastPolledModels = [{ id: 'm', state: 'loaded', loaded: true, sizeBytes: 1 }];
+    await sup.stop();
+    expect(seen.at(-1)![0].unloadReason).toBeUndefined();
+  });
+});
