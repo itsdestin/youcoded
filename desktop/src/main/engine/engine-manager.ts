@@ -886,6 +886,7 @@ export class EngineManager extends EventEmitter {
     const preexisting = fs.existsSync(path.join(dir, '.complete'));
     const installed = await this.acquisition.install(asset, onProgress, { beforeReveal });
     try {
+      this.trying = true;
       await this.verifyBoot(installed);
       return installed;
     } catch (bootErr) {
@@ -897,6 +898,8 @@ export class EngineManager extends EventEmitter {
         this.acquisition.discard(installed);
       }
       throw bootErr;
+    } finally {
+      this.trying = false;
     }
   }
 
@@ -963,8 +966,25 @@ export class EngineManager extends EventEmitter {
     } catch { /* benign: losing the count only means one more background try */ }
   }
 
+  /** Set while a new engine is being tried (install, switch): ordinary requests keep using whatever is current,
+   *  so listing models cannot stop the build under test or test the old one in its place. */
+  private trying = false;
+
+  /** Swapping stops the old engine, which would cut a reply off. Bounded like a settings apply, so a stream that
+   *  never ends cannot hold an update for the whole session. */
+  private async waitForReply(installed: InstalledEngine): Promise<void> {
+    if (this.supervisorBinary === installed.binaryPath || !this.supervisor?.busy?.()) return;
+    this.onInstallProgress({ kind: 'waiting' });
+    const deadline = Date.now() + (this.opts.configApplyMaxWaitMs ?? 10 * 60_000);
+    while (this.supervisor?.busy?.() && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, this.opts.configApplyPollMs ?? 1_000));
+    }
+  }
+
   /** Boot once and wait for /health. The engine is LEFT RUNNING (idle shutdown reaps it). */
   private async verifyBoot(installed: InstalledEngine): Promise<void> {
+    await this.waitForReply(installed);
+    this.onInstallProgress({ kind: 'checking' });
     await this.rebuildSupervisor(installed, true);
     await this.supervisor!.ensureRunning();
   }
@@ -1053,7 +1073,7 @@ export class EngineManager extends EventEmitter {
 
   /** `fromInstaller` is the install's own test boot, which runs INSIDE the swap and must not wait on it. */
   private async rebuildSupervisor(installed: InstalledEngine, fromInstaller = false): Promise<void> {
-    if (fromInstaller) return this.rebuildSupervisorNow(installed);
+    if (fromInstaller) return this.rebuildSupervisorNow(installed, true);
     // Counted until one macrotask AFTER resolving: callers call ensureRunning() next, and until then the
     // supervisor reads 'stopped', so a background update could swap the binary under this start.
     this.startsPending++;
@@ -1070,8 +1090,10 @@ export class EngineManager extends EventEmitter {
     }
   }
 
-  private async rebuildSupervisorNow(installed: InstalledEngine): Promise<void> {
+  private async rebuildSupervisorNow(installed: InstalledEngine, fromInstaller = false): Promise<void> {
     if (this.supervisor && this.supervisorBinary === installed.binaryPath) return;
+    // Never replace an engine that is answering, or while one is being tried; the next request after that swaps.
+    if (!fromInstaller && this.supervisor && (this.trying || this.supervisor.busy?.())) return;
     if (this.supervisor) await this.supervisor.stop();
     this.supervisor = new EngineSupervisor({
       binaryPath: installed.binaryPath,
@@ -1372,6 +1394,7 @@ export class EngineManager extends EventEmitter {
       this.emit('status-changed');
       await this.setBackendUnguarded(backend);
     } finally {
+      this.trying = false;
       this.installEnded();
     }
   }
@@ -1403,7 +1426,8 @@ export class EngineManager extends EventEmitter {
       throw new Error(deviceRefusal);
     }
 
-    // 2. It boots.
+    // 2. It boots. From here until the verdict, nothing else may swap the engine.
+    this.trying = true;
     try {
       await this.verifyBoot(installed);
     } catch (bootErr) {

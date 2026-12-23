@@ -2182,3 +2182,67 @@ describe('why a model is not in memory reaches the chat', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
   });
 });
+
+describe('a new engine is never swapped in under a reply', () => {
+  let root: string;
+  let userData: string;
+  let home: NativeHome;
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-busy-'));
+    userData = path.join(root, 'userData');
+    home = new NativeHome(root);
+  });
+  afterEach(() => { vi.restoreAllMocks(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); });
+
+  function plant(backend: string) {
+    const dir = path.join(userData, 'engine', `${ENGINE_VERSION}-${backend}`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'llama-server'), 'fake');
+    fs.writeFileSync(path.join(dir, '.complete'), JSON.stringify({ version: ENGINE_VERSION, backend, binaryRelPath: 'llama-server' }));
+    return { version: ENGINE_VERSION, backend: backend as 'cpu', binaryPath: path.join(dir, 'llama-server'), dir };
+  }
+
+  it('an ordinary request keeps a busy engine instead of replacing it', async () => {
+    const mgr = new EngineManager(home, userData, 9999);
+    const stop = vi.fn(async () => {});
+    Object.assign(mgr as any, { supervisor: { busy: () => true, stop }, supervisorBinary: '/old' });
+    await (mgr as any).rebuildSupervisor(plant('cpu'));
+    expect(stop).not.toHaveBeenCalled();
+    expect((mgr as any).supervisorBinary).toBe('/old');
+  });
+
+  it('testing a new engine waits for the reply to finish, saying so, then says it is checking', async () => {
+    const mgr = new EngineManager(home, userData, 9999, { configApplyPollMs: 1 });
+    let asked = 0;
+    const busy = () => ++asked < 4;
+    Object.assign(mgr as any, { supervisor: { busy }, supervisorBinary: '/old' });
+    const seen: string[] = [];
+    mgr.on('install-progress', (p) => seen.push(p.kind));
+    let busyAtSwap: number | null = null;
+    vi.spyOn(mgr as any, 'rebuildSupervisor').mockImplementation(async () => {
+      busyAtSwap = asked;
+      (mgr as any).supervisor = { ensureRunning: async () => '' };
+    });
+    await (mgr as any).verifyBoot(plant('cpu'));
+    expect(busyAtSwap).toBe(4);
+    expect(seen).toEqual(['waiting', 'checking']);
+  });
+
+  // Opening the model picker during the test used to rebuild to the old engine and stop the one being tried.
+  it.skipIf(process.platform === 'darwin')('listing models while a switch is being tested leaves the tested engine alone', async () => {
+    const old = plant('cpu');
+    await updateEngineConfig(home, { backend: 'cpu' });
+    const mgr = new EngineManager(home, userData, 9999);
+    vi.spyOn((mgr as any).acquisition as EngineAcquisition, 'install').mockImplementation(async () => plant('vulkan') as any);
+    const stop = vi.fn(async () => {});
+    let underTest = '';
+    vi.spyOn(mgr as any, 'verifyBoot').mockImplementation(async (i: any) => {
+      underTest = i.binaryPath;
+      Object.assign(mgr as any, { supervisor: { busy: () => false, stop }, supervisorBinary: i.binaryPath });
+      await (mgr as any).rebuildSupervisor(old); // what catalogModels / liveModels do
+    });
+    await mgr.setBackend('vulkan');
+    expect(stop).not.toHaveBeenCalled();
+    expect((mgr as any).supervisorBinary).toBe(underTest);
+  });
+});

@@ -44,8 +44,15 @@ interface EngineStatusView {
 
 type Progress =
   | { kind: 'download'; receivedBytes: number; totalBytes: number | null }
-  | { kind: 'verify' } | { kind: 'unpack' }
+  | { kind: 'verify' } | { kind: 'unpack' } | { kind: 'waiting' } | { kind: 'checking' }
   | { kind: 'done' } | { kind: 'error'; message: string };
+
+const STEP_WORDS: Partial<Record<Progress['kind'], string>> = {
+  verify: 'Verifying download…',
+  unpack: 'Unpacking…',
+  waiting: 'Applies after the current reply.',
+  checking: 'Checking the new engine…',
+};
 
 // Same 1000-based units as Hugging Face and the file manager.
 const mb = (n: number) => formatMbWhole(n);
@@ -378,8 +385,8 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           Downloading… {mb(step.receivedBytes)}{step.totalBytes ? ` of ${mb(step.totalBytes)}` : ''}
         </p>
       )}
-      {working && (step?.kind === 'verify' || step?.kind === 'unpack') && (
-        <p className="mt-2 text-3xs text-fg-dim">{step.kind === 'verify' ? 'Verifying download…' : 'Unpacking…'}</p>
+      {working && step && step.kind in STEP_WORDS && (
+        <p className="mt-2 text-3xs text-fg-dim">{STEP_WORDS[step.kind]}</p>
       )}
       {shownError && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={splitEngineOutput(shownError.message).line} details={splitEngineOutput(shownError.message).output ?? undefined} onRetry={shownError.retry} />}
       {updateAvailable && !working && (
