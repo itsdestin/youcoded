@@ -260,6 +260,7 @@
   "session:claude-control",
   "session:create",
   "session:destroy",
+  "session:export-document",
   "session:get-meta",
   "session:input",
   "session:list",
