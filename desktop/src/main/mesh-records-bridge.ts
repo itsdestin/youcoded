@@ -39,6 +39,8 @@ export interface RecordsMesh {
   /** The chat's one name (MeshService.nameOfChat) and the way to change it. Absent in a test double. */
   nameOfChat?(chat: string): Promise<{ title: string; renamed: boolean; at: number } | null>;
   renameChat?(chat: string, title: string): Promise<void>;
+  /** The app's own automatic name for a chat; taken only from the device that runs it (MeshService.titleGenerated). */
+  titleGenerated?(chat: string, title: string): Promise<void>;
   /** The chat a conversation id of this device belongs to (MeshService.chatKeyFor): a moved chat runs under an id that is not its own. */
   chatKeyFor?(kind: MeshChatKind, conversationId: string): string;
   /** The flags the log holds for a chat (`tag:<id>` among them). */
@@ -201,6 +203,9 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
       await mesh.renameChat(chat, newest.manual); name = { title: newest.manual, renamed: true, at: timeOf(newest.manualAt) };
     }
     const { title, renamed, at } = name;
+    // The running computer's own automatic name is the chat's: it names a chat at the first message, before the Mesh has claimed it, so that name is offered again here (refused unless the chat runs here).
+    const ran = owned.find((h) => h.id === (mesh.placedSessionOf?.(chat) ?? p.id));
+    if (!renamed && ran?.own?.auto && !ran.own.manual && ran.own.auto !== title) await mesh.titleGenerated?.(chat, ran.own.auto);
     let adopted = false;
     for (const h of owned) {
       if (renamed) {

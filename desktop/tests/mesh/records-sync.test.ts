@@ -39,7 +39,7 @@ function attach(name: string, svc: RecordsMesh): void {
   const store = sides[name]?.store ?? createConversationStore(path.join(personal, 'Conversations'));
   const side = { personal, tags: createTagRegistry(path.join(personal, 'Tags')), store, naming: sides[name]?.naming ?? createNamingStore(path.join(personal, 'Names')), wrote: 0, stop: () => undefined as void, ready: Promise.resolve(), modes: sides[name]?.modes ?? {} };
   // counts the entries this device really made (a value the Mesh already held writes none): the no-echo guard
-  const counted: RecordsMesh = { ...svc, settingsOf: (k) => svc.settingsOf(k), recordSettings: () => svc.recordSettings(), chatSettings: () => svc.chatSettings(), onRecordChange: (cb) => svc.onRecordChange(cb), flagsOf: (c) => svc.flagsOf(c), flagTimesOf: (c) => (svc as Required<RecordsMesh>).flagTimesOf(c), flagChat: (c, n, o, at) => svc.flagChat(c, n, o, at), knowsChat: (c) => svc.knowsChat(c), nameOfChat: async (c) => (generated[c] ? { title: generated[c], renamed: false, at: 0 } : (svc as Required<RecordsMesh>).nameOfChat(c)), renameChat: (c, t) => (svc as Required<RecordsMesh>).renameChat(c, t), chatKeyFor: (kind, id) => Object.entries(placedHere).find(([k, v]) => v === id && k.startsWith(`${name}:`))?.[0].slice(name.length + 1) ?? `${kind}:${id}`, placedSessionOf: (c) => placedHere[`${name}:${c}`] ?? null, holdsChatFile: (c) => `${name}:${c}` in placedHere || (svc as Required<RecordsMesh>).holdsChatFile(c),
+  const counted: RecordsMesh = { ...svc, settingsOf: (k) => svc.settingsOf(k), recordSettings: () => svc.recordSettings(), chatSettings: () => svc.chatSettings(), onRecordChange: (cb) => svc.onRecordChange(cb), flagsOf: (c) => svc.flagsOf(c), flagTimesOf: (c) => (svc as Required<RecordsMesh>).flagTimesOf(c), flagChat: (c, n, o, at) => svc.flagChat(c, n, o, at), knowsChat: (c) => svc.knowsChat(c), nameOfChat: async (c) => (generated[c] ? { title: generated[c], renamed: false, at: 0 } : (svc as Required<RecordsMesh>).nameOfChat(c)), renameChat: (c, t) => (svc as Required<RecordsMesh>).renameChat(c, t), titleGenerated: (c, t) => svc.titleGenerated(c, t), chatKeyFor: (kind, id) => Object.entries(placedHere).find(([k, v]) => v === id && k.startsWith(`${name}:`))?.[0].slice(name.length + 1) ?? `${kind}:${id}`, placedSessionOf: (c) => placedHere[`${name}:${c}`] ?? null, holdsChatFile: (c) => `${name}:${c}` in placedHere || (svc as Required<RecordsMesh>).holdsChatFile(c),
     settingTimesOf: (k) => svc.settingTimesOf(k), setSetting: async (k, f, v, at, keep) => { const r = await svc.setSetting(k, f, v, at, keep); if (r) side.wrote++; return r; } };
   const b = startRecordsBridge(counted, { refreshed: (what, detail) => { told.push({ name, what, detail }); }, personalRoot: () => personal, store: () => store, naming: side.naming, shown: (chat, title, how) => { shown.push({ name, chat, title, renamed: how.renamed }); }, localChanges: (fn: (c: RecordChange) => void) => onLocalRecordChange((c) => { if (current === name) fn(c); }),
     // each device keeps its own chat settings (two devices share one process, so the app's real file would be shared)
@@ -444,6 +444,20 @@ describe('one chat keeps one name, note and tags, whatever id it runs under on a
     await W.devs.A.svc.setSetting(CHAT, 'fast', true);   // any news of the chat
     await W.until(async () => (await sides.B.store.get('claude', PLACED))?.title === 'Alpha reply', 'the placed record takes the chat\'s name', 20_000);
     expect((await sides.B.naming.get('claude', PLACED))?.manual).toBeFalsy();   // still an automatic name: a person's rename beats it
+  }, 120_000);
+});
+
+describe('an automatic name', () => {
+  // two-computer run: the running computer showed its own name for a new chat, every other computer showed Claude's. The app names a chat at its first message, before the Mesh has claimed it, and that name was dropped.
+  it('given before the Mesh had claimed the chat is still the name the other device shows', async () => {
+    await twoDevices();
+    await sides.A.store.upsert({ id: SESSION, provider: 'claude', projectName: 'p', originalPath: '/p', title: 'Opening words', lastActive: new Date().toISOString() });
+    await sides.A.naming.mutate('claude', SESSION, (cur) => ({ ...cur, auto: 'Opening words', autoAt: new Date().toISOString() }));
+    await W.devs.A.svc.titleGenerated(CHAT, 'Opening words');   // what the app does as it names the chat: nothing is claimed yet
+    const dir = path.join(W.devs.A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${SESSION}.jsonl`), Buffer.concat([cc.user('first words', { sessionId: SESSION }), cc.block('n1', 'end_turn', 'text', { sessionId: SESSION })]));
+    await W.devs.A.svc.chatFeedPoke();
+    await W.until(async () => (await W.devs.B.svc.nameOfChat(CHAT))?.title === 'Opening words', 'B shows the name A shows', 30_000);
   }, 120_000);
 });
 
