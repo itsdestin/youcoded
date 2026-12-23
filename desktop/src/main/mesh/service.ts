@@ -667,6 +667,8 @@ export class MeshService {
 
   /** How many durable frames the link holds in memory waiting for a connection (a set of one keeps none). */
   outboxFrames(): number { return this.#link?.outboxSize() ?? 0; }
+  /** Messages and holds this device sent in the relay's current window (file pieces share it). */
+  sendWindow(): { messages: number; holds: number } { return this.#link?.budget.used() ?? { messages: 0, holds: 0 }; }
   /** A set of one opens NO relay connection (owner rule: a one-device person costs the relay nothing). It is asked for here, by "Add a device" and "Join" (and by an address learned late): the live parts restart on the real carrier.
    *  The offline stand-in kept nothing (see `standIn` in link.ts): the heal protocols (heads, requests, the feed's own re-offer) bring a new device up to date once it is paired. Returns once the relay is ready, or after a bounded wait
    *  (the caller then sees the ordinary not-ready state). With no relay address at all it does nothing: there is nothing to open, and nothing throws. Safe to call again and from two places at once. */
