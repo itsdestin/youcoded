@@ -181,13 +181,15 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
 
   // Both run in the document's queue; a failure is only logged.
   async function onOpened(s: OfficeSession): Promise<void> {
-    if (await versions.snapshot(deps.userData, s.path, 'opened', await fsp.readFile(s.path))) pruner?.request();
+    const bytes = await fsp.readFile(s.path);
+    // An empty file has nothing to restore.
+    if (bytes.length > 0 && await versions.snapshot(deps.userData, s.path, 'opened', bytes)) pruner?.request();
   }
   // Asked before reading the previous file (up to 200 MB).
   const snapshotDue = (s: OfficeSession) => Date.now() - s.lastSnapshotAt > AUTOSAVE_SNAPSHOT_MS;
   async function onSaved(s: OfficeSession, before: Buffer | null, changedOutside = false): Promise<void> {
     // before = the file just before this save. An outside change is kept regardless of pace.
-    if (!before || (!changedOutside && !snapshotDue(s))) return;
+    if (!before?.length || (!changedOutside && !snapshotDue(s))) return;
     try {
       if (await versions.snapshot(deps.userData, s.path, 'autosave', before)) pruner?.request();
     } finally {

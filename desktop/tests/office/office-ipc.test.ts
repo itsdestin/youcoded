@@ -133,6 +133,18 @@ describe('office IPC channels', () => {
     expect(await call('office:open', win1, file)).not.toHaveProperty('readOnly');
   });
 
+  it('keeps no version of an empty file: there is nothing to restore', async () => {
+    const file = path.join(dir, 'empty.docx');
+    await writeFile(file, '');
+    registerOfficeIpc(ipc, {
+      getSessions: () => registry, available: async () => true, root: ADDON, userData: path.join(dir, 'userData'),
+      convert: (async (_r: string, _i: string, out: string) => { await writeFile(out, 'BIN'); }) as never,
+    });
+    const { token } = (await call('office:open', win1, file)) as { token: string };
+    await call('office:invoke', win1, token, 'open_file', {});
+    await expect(call('office:versions', win1, file)).resolves.toEqual([]);
+  });
+
   it('refuses an editor request from a window that did not open the document', async () => {
     const { token } = (await call('office:open', win1, await aDocx())) as { token: string };
     await expect(call('office:invoke', win2, token, 'get_current_path', {})).rejects.toThrow('refused');
