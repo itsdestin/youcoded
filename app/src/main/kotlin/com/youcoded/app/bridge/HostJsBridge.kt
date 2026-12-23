@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
+import com.youcoded.app.runtime.DownloadSaver
 import com.youcoded.app.runtime.PairedDeviceStore
 import com.youcoded.app.ui.CleartextPolicy
 import com.youcoded.app.runtime.PhoneVoice
@@ -31,6 +32,8 @@ class HostJsBridge(
         fun scanQr(kind: String?, done: (String?) -> Unit)
         /** Ask for the microphone if needed; call [done] with whether it may be used (null: nobody could ask). */
         fun ensureMicPermission(done: (Boolean?) -> Unit)
+        /** Ask for leave to write into Downloads where Android needs it (9 only); call [done] with whether it may. */
+        fun ensureSavePermission(done: (Boolean) -> Unit)
         /** Show the system file picker (several files, any type); call [done] with the chosen content URIs (empty: cancelled). */
         fun pickFiles(done: (List<android.net.Uri>) -> Unit)
         /** Whether the page has an overlay open (the back button closes it) or not (back leaves the app). */
@@ -114,6 +117,19 @@ class HostJsBridge(
                             android.widget.Toast.makeText(context, refused.joinToString("\n"), android.widget.Toast.LENGTH_LONG).show()
                         }
                         reply(id, JSONObject().put("paths", paths))
+                    }
+                }
+            }
+            // Download in the app on its own (DownloadSaver). Answered once the whole file is written.
+            "android:save-download" -> main.post {
+                ui.ensureSavePermission { granted ->
+                    io.launch {
+                        try {
+                            if (!granted) throw SecurityException("not allowed to write into Downloads")
+                            reply(id, JSONObject().put("name", DownloadSaver.save(context, p.optString("url"))))
+                        } catch (e: Exception) {
+                            reply(id, null, "The phone could not save the file.")
+                        }
                     }
                 }
             }
@@ -245,7 +261,7 @@ class HostJsBridge(
         /** Every type [invoke] answers. Pinned against the shim by desktop/tests/android-host-channels.test.ts. */
         val TYPES = listOf(
             "android:get-about", "android:get-paired-devices",
-            "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
+            "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files", "android:save-download",
             "android:tailscale-status", "android:open-tailscale",
             "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",
             "speech:status", "speech:speak", "speech:stop",
