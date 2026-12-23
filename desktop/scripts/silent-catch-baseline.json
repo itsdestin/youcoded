@@ -324,9 +324,7 @@
   },
   "main/engine/engine-manager.ts": {
     "notePresetInForce": 1,
-    "installAndVerify": 1,
     "refreshModels": 2,
-    "undoSwitch": 1,
     "installedModels": 4,
     "deleteModel": 1
   },
