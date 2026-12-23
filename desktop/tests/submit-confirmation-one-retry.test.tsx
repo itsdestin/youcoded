@@ -31,6 +31,28 @@ describe('lost-Enter recovery', () => {
     act(() => { vi.advanceTimersByTime(60_000); });
     expect(sendInput).not.toHaveBeenCalled();
   });
+  it.each([
+    ['Dismiss is pressed on its note', { note: null, dismissed: true }],
+    ['the computer later answers that it received it', { note: null }],
+  ])('still never presses Enter for a kept message after %s', (_how, change) => {
+    vi.useFakeTimers();
+    const { sendInput, dispatch } = mount();
+    dispatch({ type: 'UNSENT_RETAINED', sessionId: 's', content: 'hi', timestamp: 1, sendId: 'x1', note: 'unsure' });
+    dispatch({ type: 'SEND_NOTE', sessionId: 's', sendId: 'x1', ...change });
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(sendInput).not.toHaveBeenCalled();
+  });
+  it('presses no second Enter when a note on a typed message comes and goes', () => {
+    vi.useFakeTimers();
+    const { sendInput, dispatch } = mount();
+    dispatch({ type: 'USER_PROMPT', sessionId: 's', content: 'typed', timestamp: 1, sendId: 'p1' });
+    act(() => { vi.advanceTimersByTime(9_000); });
+    expect(sendInput).toHaveBeenCalledTimes(1);
+    dispatch({ type: 'SEND_NOTE', sessionId: 's', sendId: 'p1', note: 'unsure' });
+    dispatch({ type: 'SEND_NOTE', sessionId: 's', sendId: 'p1', note: null });
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(sendInput).toHaveBeenCalledTimes(1);
+  });
   it('presses Enter once for an unconfirmed message, however often the chat changes afterwards', () => {
     vi.useFakeTimers();
     const { sendInput, dispatch } = mount();

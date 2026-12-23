@@ -14,15 +14,14 @@ const RETRY_DELAY_MS = 8000;
 // Recheck delay while Claude is busy.
 const RECHECK_DELAY_MS = 1000;
 
-// Enter recovers only words actually typed into the terminal. A direct or queued send never was, and nor was a
-// message kept as "didn't send" (it carries a note): pressing Enter for one could submit a draft or answer a menu.
+// Enter recovers only words actually typed into the terminal. A direct or queued send never was, nor was a message
+// kept on screen (`neverTyped`), and one noted "didn't send" may not have been: Enter could submit a draft or answer a menu.
 function typedIntoTerminal(entry: Extract<TimelineEntry, { kind: 'user' }>): boolean {
-  return entry.sendTransport !== 'direct' && entry.sendTransport !== 'queue' && !entry.sendNote;
+  return entry.sendTransport !== 'direct' && entry.sendTransport !== 'queue' && !entry.neverTyped && !entry.sendNote;
 }
 
 interface TrackedSubmit {
   sessionId: string;
-  retried: boolean;
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -48,6 +47,9 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
   argsRef.current = args;
 
   const trackedRef = useRef<Map<string, TrackedSubmit>>(new Map());
+  // One Enter per message, ever. Held apart from the timers: a bubble that leaves tracking (a note on it) and comes
+  // back must not be pressed again.
+  const pressedRef = useRef<Set<string>>(new Set());
 
   const attemptRetry = useCallback((messageId: string) => {
     const tracked = trackedRef.current;
@@ -88,14 +90,11 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
       return;
     }
 
-    // One retry only; the bubble stays pending. WHY the entry is KEPT: deleting it let the next chat change track
-    // the same bubble again, pressing Enter again every time. It goes once the bubble stops being pending.
-    if (info.retried) return;
-
     // A single byte takes pty-worker's passthrough path, so it arrives as a keystroke, not paste.
     window.claude.session.sendInput(info.sessionId, '\r');
-    info.retried = true;
-    info.timer = setTimeout(() => attemptRetry(messageId), RETRY_DELAY_MS);
+    // One retry only; the bubble stays pending.
+    pressedRef.current.add(messageId);
+    tracked.delete(messageId);
   }, []);
 
   // Track new pending bubbles, drop confirmed ones.
@@ -124,11 +123,11 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
         for (const entry of session.timeline) {
           if (entry.kind !== 'user' || !entry.pending || !typedIntoTerminal(entry)) continue;
           const messageId = entry.message.id;
+          if (pressedRef.current.has(messageId)) continue;
           seen.add(messageId);
           if (tracked.has(messageId)) continue;
           tracked.set(messageId, {
             sessionId,
-            retried: false,
             timer: setTimeout(() => attemptRetry(messageId), RETRY_DELAY_MS),
           });
         }
