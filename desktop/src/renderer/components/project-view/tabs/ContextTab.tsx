@@ -126,7 +126,7 @@ export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry,
       {groups.map((group) => {
         const meta = GROUP_META[group.scope];
         const desc = group.scope === 'global' && agy
-          ? `${meta.desc}. Antigravity chats use their own file instead: ~/.gemini/GEMINI.md`
+          ? `${meta.desc}, except Antigravity chats, which use ~/.gemini/GEMINI.md`
           : meta.desc;
         const createPath = group.createPath;
         const add = group.scope === 'project' ? onAddInstructions
