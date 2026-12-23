@@ -164,6 +164,8 @@ export interface ArtifactContentInfo {
   sizeBytes?: number;
   /** The file is not UTF-8: shown, never editable, or a save would replace its bytes. */
   olderEncoding?: boolean;
+  /** A password or key file, or a link to one: no draft of it is stored. */
+  secret?: boolean;
   /** Where the host judged a `../` record to be. The record stays relative until repaired,
    *  and byte viewers read by absolute path, so they use this. */
   resolvedPath?: string;
@@ -340,12 +342,13 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
         const baseMtimeMs = recoveryBaseRef.current;
         const resolvedPath = cur.contentInfo?.resolvedPath ?? null;
         stashDraft(key, {
-          draft: draftText, mtimeMs: baseMtimeMs,
+          draft: draftText, mtimeMs: staleBaseRef.current === null ? baseMtimeMs : null,
+          secret: cur.contentInfo?.secret,
           path: resolvedPath ?? absoluteArtifactPath(projectRoot, artifact),
           base: staleBaseRef.current ?? fingerprint(toLf(cur.content)),
           name: artifact.path.split(/[\\/]/).pop() || artifact.path,
           available: () => draftFileStatus(projectRoot, artifact),
-          save: (o) => saveParkedDraft({ projectRoot, projectId, projectName, artifact, sessionId, draft: fileText, baseMtimeMs, resolvedPath, ...o }),
+          save: (o) => saveParkedDraft({ projectRoot, projectId, projectName, artifact, sessionId, draft: fileText, baseMtimeMs: staleBaseRef.current === null ? baseMtimeMs : null, resolvedPath, ...o }),
         });
       }
     };
@@ -358,9 +361,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     setDraft(value);
     const key = draftKey(projectRoot, artifact.id);
     if (value === base) clearDraft(key);
-    else rememberDraft(key, { draft: value, mtimeMs: recoveryBaseRef.current, path: absolutePath,
+    else rememberDraft(key, { draft: value, mtimeMs: recoveryBaseRef.current, path: absolutePath, secret: contentInfo?.secret,
       base: staleBaseRef.current ?? (base === null ? undefined : fingerprint(base)), name: artifact.path.split(/[\\/]/).pop() });
-  }, [projectRoot, artifact.id, artifact.path, absolutePath, base]);
+  }, [projectRoot, artifact.id, artifact.path, absolutePath, contentInfo?.secret, base]);
   // A ref, so the watcher subscribes once per file instead of on every keystroke, and still
   // sees the current dirty state when a disk reply arrives.
   // "Load the whole file" is remembered for this file: every later read asks for all of it, or a
@@ -442,7 +445,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
         recoveryBaseRef.current = res.mtimeMs;
         const cur = stateRef.current;
         if (cur.editing && cur.content !== null && cur.draft !== toLf(cur.content)) {
-          rememberDraft(draftKey(projectRoot, artifact.id), { draft: cur.draft, mtimeMs: res.mtimeMs, path: absolutePath,
+          rememberDraft(draftKey(projectRoot, artifact.id), { draft: cur.draft, mtimeMs: res.mtimeMs, path: absolutePath, secret: res.secret,
             base: fingerprint(toLf(cur.content)), name: artifact.path.split(/[\\/]/).pop() });
         }
       }

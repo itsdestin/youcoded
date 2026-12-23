@@ -117,6 +117,25 @@ describe('context editor drafts', () => {
     expect(recoveryDraftIds('file:')).toEqual([]);
   });
 
+  it.each(['Cancel', 'Use the saved file'])('after "%s", new typing is not flagged as older than the file', async (way) => {
+    await typeAndDie('my old draft');
+    onDisk = 'newer';
+    await open();
+    await press(way);
+    await press('Edit');
+    type('typed over the newer text');
+    flushRecoveryDrafts(); cleanup(); resetUnsavedEditorsForTests(); sessionStorage.clear();
+    await open();
+    expect(box()).toHaveValue('typed over the newer text');
+    expect(screen.queryByText(CHANGED)).toBeNull();
+  });
+
+  it('keeps nothing when the computer says the file is a link to a password or key file', async () => {
+    (window as any).claude.project.readContextFile = vi.fn(async () => ({ ok: true, content: onDisk, secret: true }));
+    await typeAndDie('SECRET=1');
+    expect(recoveryDraftIds('file:')).toEqual([]);
+  });
+
   it('"Keep mine" on a global file still asks to Confirm', async () => {
     await typeAndDie('my old draft', globalFile);
     onDisk = 'newer';

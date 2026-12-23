@@ -17,6 +17,8 @@ export interface StashedDraft {
   mtimeMs: number | null;
   /** The file's full path: a password or key file is never written to storage. */
   path: string;
+  /** The computer's word that a link ends at one (the path alone cannot tell). */
+  secret?: boolean;
   /** `fingerprint` of the text the edit started from, to tell a file that changed since. */
   base?: string;
   /** The file's name (no folder), for the refused-quit prompt. */
@@ -49,7 +51,7 @@ export function fingerprint(text: string): string {
 
 /** Journal live edits too: a crashing renderer never runs its unmount stash. */
 export function rememberDraft(key: string, entry: StashedDraft): void {
-  if (holdsSecrets(entry.path)) { clearRecoveryDraft(`file:${key}`); return; }
+  if (entry.secret || holdsSecrets(entry.path)) { clearRecoveryDraft(`file:${key}`); return; }
   writeRecoveryDraft(`file:${key}`, { text: entry.draft, mtimeMs: entry.mtimeMs, base: entry.base, name: entry.name });
 }
 
@@ -70,7 +72,7 @@ export function stashDraft(key: string, entry: StashedDraft): void {
 
 /** Hand the parked draft to the editor opening its file. It stays parked until settleDraft;
  *  a second consumer meanwhile gets nothing. */
-export function takeDraft(key: string): Omit<StashedDraft, 'path'> | undefined {
+export function takeDraft(key: string): Omit<StashedDraft, 'path' | 'secret'> | undefined {
   const p = stash.get(key);
   if (!p) {
     const recovered = readRecoveryDraft(`file:${key}`);

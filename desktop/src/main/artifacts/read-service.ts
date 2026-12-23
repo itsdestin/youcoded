@@ -427,6 +427,8 @@ export async function readArtifactText(
   // mtimeMs is the save's concurrency token; size and truncated go on every response.
   return { ok: true, ...trusted, artifact: artifact ?? null, content, orphan: false, binary,
            ...(older !== null ? { olderEncoding: true } : {}),
+           // A link may end at a password or key file under an innocent name: the editor keeps no draft of those.
+           ...(await isPhoneDeniedFile(fullPath, realPath) ? { secret: true } : {}),
            truncated: false, sizeBytes: st.size, mtimeMs: st.mtimeMs };
 }
 

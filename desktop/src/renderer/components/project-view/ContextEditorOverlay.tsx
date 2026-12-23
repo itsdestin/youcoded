@@ -68,6 +68,7 @@ export function ContextEditorOverlay({ project, file, onClose, startEditing = fa
   // older than the file, so it stays flagged if the app closes again before the person decides.
   const keptKey = draftKey(file.absolutePath, 'context');
   const staleBaseRef = useRef<string | null>(null);
+  const secretRef = useRef(false);
   const [copied, setCopied] = useState(false);
   // A held timer, cleared on unmount: a popup closed early would set state on a dead tree.
   const copiedTimer = useRef<number | null>(null);
@@ -96,6 +97,7 @@ export function ContextEditorOverlay({ project, file, onClose, startEditing = fa
           setContent(text);
           setDraft(toLf(text));
           staleBaseRef.current = null;
+          secretRef.current = res.secret === true;
           const kept = takeDraft(keptKey);
           if (kept && toLf(kept.draft) !== toLf(text)) {
             setDraft(toLf(kept.draft));
@@ -121,11 +123,12 @@ export function ContextEditorOverlay({ project, file, onClose, startEditing = fa
   }, [project.path, file.absolutePath, startEditing]);
 
   const fileName = file.absolutePath.split(/[\\/]/).pop() || file.label;
+  const dropKept = () => { staleBaseRef.current = null; clearDraft(keptKey); };
   const changeDraft = (value: string) => {
     setDraft(value);
     if (content === null) return;
     if (value === toLf(content)) clearDraft(keptKey);
-    else rememberDraft(keptKey, { draft: value, mtimeMs: null, path: file.absolutePath, base: staleBaseRef.current ?? fingerprint(toLf(content)), name: fileName });
+    else rememberDraft(keptKey, { draft: value, mtimeMs: null, path: file.absolutePath, secret: secretRef.current, base: staleBaseRef.current ?? fingerprint(toLf(content)), name: fileName });
   };
 
   // The text box hands back LF only, so the draft is compared as LF and written with the file's own endings.
@@ -149,7 +152,7 @@ export function ContextEditorOverlay({ project, file, onClose, startEditing = fa
       }
       const res = await api.writeContextFile(project.path, file.absolutePath, next);
       if (res && res.ok) {
-        clearDraft(keptKey);
+        dropKept();
         // Close rather than stay on a stale editor.
         onClose();
         return true;
@@ -179,7 +182,7 @@ export function ContextEditorOverlay({ project, file, onClose, startEditing = fa
 
   const handleCancelEdit = () => {
     // Leave edit mode and discard in-progress changes.
-    clearDraft(keptKey);
+    dropKept();
     setDraft(toLf(content ?? ''));
     setEditing(false);
     setConfirming(false);
@@ -190,7 +193,7 @@ export function ContextEditorOverlay({ project, file, onClose, startEditing = fa
   // Take what is on disk and drop the draft, as the file viewer does.
   const resolveUseDisk = () => {
     if (!conflict) return;
-    clearDraft(keptKey);
+    dropKept();
     setContent(conflict.disk);
     setDraft(toLf(conflict.disk));
     setEditing(false);
