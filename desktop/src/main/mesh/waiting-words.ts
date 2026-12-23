@@ -12,7 +12,9 @@ const WORDS = 'words:';
 const queues = new WeakMap<object, Map<string, Promise<void>>>();
 export function carryWaiting(owner: object, o: Carry): Promise<void> {
   const by = queues.get(owner) ?? new Map<string, Promise<void>>(); queues.set(owner, by);
-  const next = (by.get(o.chat) ?? Promise.resolve()).then(() => carry(o));
+  // read now, not when its turn comes: the watch this was heard on closes once the chat starts here
+  const heard = o.hostHere ? o.app?.watchedWaiting?.(o.chat) ?? [] : [];
+  const next = (by.get(o.chat) ?? Promise.resolve()).then(() => carry(o, heard));
   by.set(o.chat, next.catch(() => undefined /* benign: the caller gets the failure; this copy only keeps the queue moving */));
   return next;
 }
@@ -29,7 +31,7 @@ interface Carry {
   /** The copy kept here of an attached file that is not on this computer. */
   copyOf(file: string): Promise<string | null>;
 }
-async function carry(o: Carry): Promise<void> {
+async function carry(o: Carry, heard: import('../../shared/mesh-devices-types').MeshUnsentRow[]): Promise<void> {
   const app = o.app; if (!app) return;
   const own = o.chat.slice(o.chat.indexOf(':') + 1); const kind = kindOfChatId(o.chat); const me = o.self.slice(0, 8);
   const owners = new Map<string, string[]>();
@@ -41,7 +43,7 @@ async function carry(o: Carry): Promise<void> {
   for (const [id, by] of owners) if (!by.includes(me)) await app.dropUnsent?.(kind, [own, ...o.ids()], id);
   if (!o.hostHere) return;
   // (one already marked as this computer's was taken in before: sent or removed since, it must not come back)
-  const rows = (app.watchedWaiting?.(o.chat) ?? []).filter((r) => !owners.get(r.id)?.includes(me));
+  const rows = heard.filter((r) => !owners.get(r.id)?.includes(me));
   if (!rows.length || !app.takeInWaiting) return;
   const here = await Promise.all(rows.map(async (r) => ({ ...r, attachments: await Promise.all(r.attachments.map(async (f) => await o.copyOf(f) ?? f)) })));
   await app.takeInWaiting(kind, own, here);
