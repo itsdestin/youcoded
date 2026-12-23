@@ -2734,6 +2734,7 @@ function AppInner() {
         <QuitSessionsPrompt
           count={quitPrompt.sessions}
           reason={quitPrompt.reason}
+          lastWindow={(windowDirectory?.windows.length ?? 1) <= 1}
           onCancel={() => answerClose({ close: false })}
           onConfirm={(reopen) => answerClose({ close: true, reopen })}
         />
