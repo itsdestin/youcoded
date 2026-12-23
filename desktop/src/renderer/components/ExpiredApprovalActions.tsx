@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from './ui';
+import { AskFrame } from './ask-card/AskCard';
+import { useAskQueuePlace } from './ask-card/queue-context';
+import type { AskWords } from './tool-card/PermissionAsk';
 import { getVisibleScreenText } from '../hooks/terminal-registry';
 import { type PromptButton } from '../../shared/ink-select-parser';
 import { keptCardButtons } from '../parser/kept-card-binding';
@@ -14,7 +17,8 @@ import { openTerminalView } from '../utils/open-terminal-view';
 const REBIND_POLL_MS = 2000;
 const REBIND_REARM_MS = 2000;
 
-export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDismiss }: {
+export function ExpiredApprovalActions({ sessionId, words, toolName, input, cwd, onDismiss }: {
+  words: AskWords;
   sessionId?: string;
   toolName: string;
   input: Record<string, unknown> | undefined;
@@ -23,6 +27,7 @@ export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDism
   onDismiss: () => void;
 }) {
   const onScreen = useOnScreen();
+  const place = useAskQueuePlace();
   const [buttons, setButtons] = useState<PromptButton[] | null>(null);
   const [clicked, setClicked] = useState(false);
   const [changed, setChanged] = useState(false);
@@ -58,31 +63,22 @@ export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDism
   };
 
   return (
-    <div className="px-3 py-2 border-t border-edge bg-inset/30 space-y-2 text-xs text-fg-dim">
-      <p className="leading-relaxed">
+    <AskFrame icon={words.icon} title={words.title} aside={place.count} why={(
+      <>
+        {words.why}{words.why ? ' ' : ''}
         This card&apos;s buttons stopped working, but Claude may still be waiting in terminal view.
-        {buttons ? ' These options come straight from that menu:' : ' Answer it there, or dismiss this if you already did.'}
-      </p>
-      {buttons && (
-        <div className="flex flex-wrap gap-2">
-          {buttons.map((b) => (
-            <Button key={b.label} variant="secondary" size="sm" disabled={clicked} onClick={() => press(b)}>
-              {b.label}
-            </Button>
-          ))}
-        </div>
-      )}
-      {changed && (
-        <p role="alert" className="text-3xs text-fg-muted leading-relaxed">
-          The terminal&apos;s menu changed before that went through, so nothing was sent.
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
+        {buttons ? ' These options come straight from that menu.' : ' Answer it there, or dismiss this if you already did.'}
+        {changed && <span role="alert" className="block pt-1">The terminal&apos;s menu changed before that went through, so nothing was sent.</span>}
+      </>
+    )}>
+      {words.thing}
+      <div className="flex flex-wrap gap-2 pt-2.5">
+        {buttons?.map((b) => (
+          <Button key={b.label} variant="secondary" size="sm" disabled={clicked} onClick={() => press(b)}>{b.label}</Button>
+        ))}
         {sessionId && <Button variant="secondary" size="sm" onClick={() => openTerminalView(sessionId)}>Open terminal view</Button>}
-        <Button variant="ghost" size="sm" onClick={onDismiss}>
-          Dismiss — I answered in the terminal
-        </Button>
+        <Button variant="ghost" size="sm" onClick={onDismiss}>I answered in the terminal</Button>
       </div>
-    </div>
+    </AskFrame>
   );
 }

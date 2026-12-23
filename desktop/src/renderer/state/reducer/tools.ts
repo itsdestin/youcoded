@@ -254,6 +254,7 @@ export function toolCases(state: ChatState, action: ChatAction, next: ChatState)
             // ToolCard gates "Always allow" on this.
             external: synTool.external,
             floorStop: synTool.floorStop,
+            risk: synTool.risk,
             permissionMode: synTool.permissionMode,
             chainsHonoured: synTool.chainsHonoured,
             automaticModels: synTool.automaticModels,
@@ -319,6 +320,7 @@ export function toolCases(state: ChatState, action: ChatAction, next: ChatState)
             denyListed: superseded.denyListed,
             external: superseded.external,
             floorStop: superseded.floorStop,
+            risk: superseded.risk,
             permissionMode: superseded.permissionMode,
             chainsHonoured: superseded.chainsHonoured,
             automaticModels: superseded.automaticModels,

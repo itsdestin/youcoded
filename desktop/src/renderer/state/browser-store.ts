@@ -77,6 +77,11 @@ export function useBrowserExpanded(sessionId: string | null | undefined): boolea
   return useSyncExternalStore(subscribe, () => !!sessionId && isBrowserExpanded(sessionId), () => false);
 }
 
+/** Only which prompt waits, so a chat redraws when it changes and not for every page event. */
+export function useBrowserPromptId(sessionId: string): string | null {
+  return useSyncExternalStore(subscribe, () => states.get(sessionId)?.prompt?.id ?? null, () => null);
+}
+
 export function toggleBrowserPane(sessionId: string): void {
   if (paneOpen.has(sessionId)) closeBrowserPane(sessionId); else openBrowserPane(sessionId);
 }

@@ -10,7 +10,7 @@ import { keepTypedTextOnEsc } from '../utils/is-typing-target';
  * so buddy and main window cannot send different answers.
  */
 export function AskQuestionCompact({
-  questions, keyFor, answers, text, setText, textRefs, responding, unconfirmed, focusedOption, allAnswered,
+  questions, keyFor, answers, text, setText, textRefs, responding, unconfirmed, focusedOption, allAnswered, page: qi, onPage,
   onSelect, onSubmit, onDeny, onFocusOption,
 }: {
   questions: AskQuestion[];
@@ -23,27 +23,24 @@ export function AskQuestionCompact({
   unconfirmed: boolean;
   focusedOption: number;
   allAnswered: boolean;
+  page: number;
+  onPage: (page: number) => void;
   onSelect: (key: string, label: string, multiSelect: boolean) => void;
   onSubmit: () => void;
   onDeny: () => void;
   onFocusOption: (index: number) => void;
 }) {
-  // Which question shows, and which notes were opened.
-  const [step, setStep] = useState(0);
   const [noteOpen, setNoteOpen] = useState<Record<string, boolean>>({});
   // One question at a time, choices as wrapping chips (explanation in the tooltip), note box hidden behind
   // "+ Note" (Other opens it, since there the text IS the answer).
-  const q = questions[step] ?? questions[0];
-  const qi = Math.min(step, questions.length - 1);
+  const q = questions[qi];
   const key = keyFor(q.question, qi);
   const sel = answers[key];
   const last = qi === questions.length - 1;
-  const thisAnswered = !!sel && sel.size > 0 && !(sel.has(OTHER) && !(text[key] ?? '').trim());
+  const thisAnswered = sel?.has(OTHER) || !sel?.size ? !!(text[key] ?? '').trim() : true;
   const showNote = !!noteOpen[key] || !!sel?.has(OTHER);
-  // The flat keyboard index of this question's first choice, so the focus ring lands on the chip it means.
-  const firstIdx = questions.slice(0, qi).reduce((n, qq) => n + qq.options.length + 1, 0);
   return (
-    <div data-ask-card className="question-compact border-t border-edge px-2.5 py-1.5 space-y-1.5">
+    <div data-ask-card className="question-compact space-y-1.5">
       <div className="text-xs font-medium text-fg-2">
         {questions.length > 1 && <span className="text-fg-muted mr-1">{qi + 1}/{questions.length}</span>}
         {q.question}
@@ -55,17 +52,17 @@ export function AskQuestionCompact({
           const chip = (
               <button
                 disabled={responding}
-                data-ask-option={firstIdx + oi}
-                onFocus={() => onFocusOption(firstIdx + oi)}
+                data-ask-option={oi}
+                onFocus={() => onFocusOption(oi)}
                 aria-label={isOther ? `${OTHER_LABEL} — ${OTHER_DESCRIPTION}` : undefined}
                 onClick={() => {
                   onSelect(key, opt.label, q.multiSelect);
                   // A single answer picked on a question that is not the last moves on by itself.
-                  if (!q.multiSelect && !isOther && !last) setTimeout(() => setStep(qi + 1), 160);
+                  if (!q.multiSelect && !isOther && !last) setTimeout(() => onPage(qi + 1), 160);
                 }}
                 className={`px-2 py-0.5 rounded-full border text-xs transition-colors
                   ${selected ? 'bg-accent/15 border-accent text-fg' : 'bg-inset/40 border-edge-dim hover:bg-inset/70 text-fg-dim'}
-                  ${firstIdx + oi === focusedOption ? 'ring-1 ring-white/30' : ''} disabled:opacity-50`}
+                  ${oi === focusedOption ? 'ring-1 ring-white/30' : ''} disabled:opacity-50`}
               >
                 {isOther ? OTHER_LABEL : opt.label}
               </button>
@@ -103,10 +100,10 @@ export function AskQuestionCompact({
         </button>
       )}
       <div className="flex items-center gap-1.5">
-        {qi > 0 && <Button size="sm" variant="ghost" disabled={responding} onClick={() => setStep(qi - 1)}>Back</Button>}
+        {qi > 0 && <Button size="sm" variant="ghost" disabled={responding} onClick={() => onPage(qi - 1)}>Back</Button>}
         {last
-          ? <Button size="sm" disabled={!allAnswered || responding} onClick={onSubmit}>Submit</Button>
-          : <Button size="sm" disabled={!thisAnswered || responding} onClick={() => setStep(qi + 1)}>Next</Button>}
+          ? <Button size="sm" disabled={!allAnswered || responding} onClick={onSubmit}>Send</Button>
+          : <Button size="sm" disabled={!thisAnswered || responding} onClick={() => onPage(qi + 1)}>Next</Button>}
         <Button size="sm" variant="ghost" disabled={responding} onClick={onDeny}>Dismiss</Button>
       </div>
       {unconfirmed && <UnconfirmedNote />}

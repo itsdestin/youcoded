@@ -1,24 +1,24 @@
 // The Browser's ask card, under the latest message while the assistant waits on the person. One card for
 // both session kinds: the asks are the Browser's own rules, not the session's permission system.
 //
-// Site, form, final step and home-network address are permission asks, so they render THROUGH ToolCard's
-// own ask card inside the chat's PendingAskBubble; no button or box for them is drawn here. "Needs you"
-// and "no browser" are not permission asks and keep their own buttons in the same bubble.
-import { memo, useCallback, useMemo, useState } from 'react';
+// Site, form, final step and home-network address are permission asks, drawn by PermissionAsk like every other.
+// "Needs you" and "no browser" are not, and keep their own buttons in the same frame.
+import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { BrowserPrompt, PromptAnswer } from '../../../shared/browser-types';
-import { openBrowserPane, useBrowserExpanded, useBrowserPaneOpen, useBrowserState } from '../../state/browser-store';
+import { openBrowserPane, useBrowserExpanded, useBrowserPaneOpen, useBrowserPromptId, useBrowserState } from '../../state/browser-store';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { Button, ErrorState, ProgressBar } from '../ui';
 import { GlobeIcon } from '../Icons';
 import { announceFailed } from '../../utils/announce';
-import ToolCard from '../ToolCard';
-import { PendingAskBubble } from '../PendingAskBubble';
-import type { ToolCallState } from '../../../shared/types';
+import { AskBox, AskBubble, AskFrame } from '../ask-card/AskCard';
+import { useAskQueuePlace } from '../ask-card/queue-context';
+import { ApprovalGroup } from '../tool-card/ApprovalGroup';
+import { PermissionAsk } from '../tool-card/PermissionAsk';
 
 function bridge() { return window.claude.browser; }
 
 /** A press on these buttons that never arrives must be said: the assistant goes on waiting. The four
- *  permission asks are left alone, ToolCard puts its own line under them. */
+ *  permission asks are left alone, PermissionAsk puts its own line under them. */
 const sayFailed = (what: string) => (err: unknown) => announceFailed(what, err);
 const cancelDownload = () => { void bridge().cancelDownload().catch(sayFailed('cancel the download')); };
 
@@ -53,51 +53,60 @@ export function browserCardCopy(p: BrowserPrompt): Copy {
   }
 }
 
-/** The header line of each permission ask (ToolCard's `display.label`; the site is its detail). */
-const ASK_LABEL: Partial<Record<BrowserPrompt['kind'], string>> = {
-  site: 'Using a website',
-  form: 'Sending a form',
-  final: 'A final step',
-  local: 'Home-network address',
-};
-
-/** The four permission asks, shaped as a waiting tool call: ToolCard's `ask` prop swaps in our words and
- *  sends the answer to the browser instead of the session's permission socket. */
-function PermissionAsk({ sessionId, prompt: p, answer }: { sessionId: string; prompt: BrowserPrompt; answer: (a: PromptAnswer) => Promise<void> }) {
+/** The four permission asks: our words, and the answer goes to the browser instead of the session's permission socket. */
+function BrowserPermission({ sessionId, prompt: p, answer }: { sessionId: string; prompt: BrowserPrompt; answer: (a: PromptAnswer) => Promise<void> }) {
   const host = p.host ?? '';
   const copy = browserCardCopy(p);
-  // Memoised: ToolCard is memo'd; a fresh object would redraw it and reset its focus ring.
-  const tool = useMemo<ToolCallState>(() => ({
-    toolUseId: `browser-ask-${p.id}`,
-    toolName: 'BrowserAsk',
-    input: {},
-    status: 'awaiting-approval',
-    // 'native-' makes the shared card offer Always allow (it has no Claude Code suggestions to go on).
-    requestId: `native-browser-${p.id}`,
-    permissionMode: 'ask',
-  }), [p.id]);
   // What "Yes" means differs: a form or final step is one time; a site or home address covers the chat.
   const yes: PromptAnswer = p.kind === 'form' || p.kind === 'final' ? 'once' : 'allow_chat';
   const canAlways = (p.kind === 'site' || p.kind === 'form') && p.allowAlways !== false && !!host;
-  const ask = useMemo(() => ({
-    label: ASK_LABEL[p.kind] ?? 'The browser is asking',
-    detail: host || undefined,
-    question: copy.title,
-    note: copy.body,
-    noAlways: !canAlways,
-    // A step that buys or sends is never answered by a stray Enter.
-    noKeyboard: p.kind === 'final',
-    answer: async (d: any): Promise<boolean> => {
-      const remember = Array.isArray(d?.updatedPermissions) && d.updatedPermissions.length > 0;
-      await answer(d?.decision?.behavior === 'deny' ? 'no' : remember ? 'allow_always' : yes);
+  const custom = useMemo(() => ({
+    answer: async (d: object): Promise<boolean> => {
+      const { decision, updatedPermissions } = d as { decision?: { behavior?: string }; updatedPermissions?: unknown };
+      const remember = Array.isArray(updatedPermissions) && updatedPermissions.length > 0;
+      await answer(decision?.behavior === 'deny' ? 'no' : remember ? 'allow_always' : yes);
       return true;
     },
-  }), [p.kind, host, copy.title, copy.body, canAlways, answer, yes]);
+  }), [answer, yes]);
   return (
-    <PendingAskBubble>
-      <ToolCard tool={tool} sessionId={sessionId} ask={ask} />
-    </PendingAskBubble>
+    <AskBubble>
+      <ApprovalGroup label={copy.title} sessionId={sessionId}>
+        <PermissionAsk
+          // 'native-' makes the shared card offer Always allow (it has no Claude Code suggestions to go on).
+          requestId={`native-browser-${p.id}`}
+          card={{ icon: 'globe', title: copy.title, why: copy.body, thing: host ? <AskBox mono>{host}</AskBox> : undefined }}
+          custom={custom}
+          suppressAlwaysAllow={!canAlways}
+          // A step that buys or sends is never answered by a stray Enter.
+          noKeyboard={p.kind === 'final'}
+        />
+      </ApprovalGroup>
+    </AskBubble>
   );
+}
+
+/** The two asks that are not permissions. */
+function BrowserNotice({ title, body, children }: { title: string; body: ReactNode; children: ReactNode }) {
+  const place = useAskQueuePlace();
+  return (
+    <AskBubble>
+      <div role="group" aria-label="The browser is asking you">
+        <AskFrame icon="globe" title={title} why={body} aside={place.count}>
+          <div className="flex flex-wrap justify-end gap-2">{children}</div>
+        </AskFrame>
+      </div>
+    </AskBubble>
+  );
+}
+
+/** The browser prompt the CHAT draws, or null: an expanded panel, or any panel on a narrow screen, hides the chat, and
+ *  two live copies would share Enter and the arrows. A selector: a busy browser pushes several times a second. */
+export function useChatBrowserPrompt(sessionId: string): string | null {
+  const id = useBrowserPromptId(sessionId);
+  const paneOpen = useBrowserPaneOpen(sessionId);
+  const narrow = useNarrowViewport();
+  const expanded = useBrowserExpanded(sessionId);
+  return expanded || (narrow && paneOpen) ? null : id;
 }
 
 /**
@@ -112,27 +121,16 @@ export const PhoneBrowserAskCard = memo(function PhoneBrowserAskCard({ sessionId
     try { await bridge().answer(sessionId, p.id, a); } finally { setSending(false); }
   }, [p.id, sessionId]);
   if (p.kind === 'site' || p.kind === 'form' || p.kind === 'final' || p.kind === 'local') {
-    return <PermissionAsk key={p.id} sessionId={sessionId} prompt={p} answer={answer} />;
+    return <BrowserPermission key={p.id} sessionId={sessionId} prompt={p} answer={answer} />;
   }
   const copy = browserCardCopy(p);
   const body = p.kind === 'handoff' ? `${copy.body} Do this in the browser on your computer.` : copy.body;
   return (
-    <PendingAskBubble>
-      <div role="group" aria-label="The browser is asking you">
-        <div className="flex items-start gap-2">
-          <GlobeIcon className="w-4 h-4 mt-0.5 text-fg-muted shrink-0" />
-          <div className="min-w-0 flex-1">
-            <div className="text-sm font-medium text-fg">{copy.title}</div>
-            <p className="text-xs text-fg-2 mt-1">{body}</p>
-          </div>
-        </div>
-        <div className="flex flex-wrap justify-end gap-2 mt-3">
-          <Button variant="secondary" size="sm" disabled={sending} onClick={() => void answer(p.kind === 'handoff' ? 'cant' : 'no').catch(sayFailed('send your answer'))}>
-            {p.kind === 'handoff' ? "I can't do this" : 'Not now'}
-          </Button>
-        </div>
-      </div>
-    </PendingAskBubble>
+    <BrowserNotice title={copy.title} body={body}>
+      <Button variant="secondary" size="sm" disabled={sending} onClick={() => void answer(p.kind === 'handoff' ? 'cant' : 'no').catch(sayFailed('send your answer'))}>
+        {p.kind === 'handoff' ? "I can't do this" : 'Not now'}
+      </Button>
+    </BrowserNotice>
   );
 });
 
@@ -159,7 +157,11 @@ export function BrowserDownloadFailed({ error, onDismiss }: { error: string; onD
   );
 }
 
-const BrowserAskCard = memo(function BrowserAskCard({ sessionId, inPanel }: { sessionId: string; inPanel?: boolean }) {
+const BrowserAskCard = memo(function BrowserAskCard({ sessionId, inPanel, held = false }: {
+  sessionId: string; inPanel?: boolean;
+  /** Another request is on show; this one waits its turn. Kept mounted, so a download it started is still followed. */
+  held?: boolean;
+}) {
   const state = useBrowserState(sessionId);
   const paneOpen = useBrowserPaneOpen(sessionId);
   const narrow = useNarrowViewport();
@@ -183,24 +185,24 @@ const BrowserAskCard = memo(function BrowserAskCard({ sessionId, inPanel }: { se
   const [sawDownload, setSawDownload] = useState(false);
   if (downloading && !sawDownload) setSawDownload(true);
   const failed = !downloading && sawDownload ? state?.installError ?? null : null;
-  if (!prompt && !downloading && !failed) return null;
+  if ((!prompt && !downloading && !failed) || (held && prompt)) return null;
   // An expanded panel, or any panel on a narrow screen, hides the chat: the panel's copy is then the only one. Two
   // live copies would also share Enter and the arrows, so the hidden one could answer for the visible one.
   if (!inPanel && (expanded || (narrow && paneOpen))) return null;
 
   if (!prompt) {
     return (
-      <PendingAskBubble>
+      <AskBubble>
         {failed
           ? <BrowserDownloadFailed error={failed} onDismiss={() => setSawDownload(false)} />
           : <BrowserDownloadProgress percent={state!.downloadPercent ?? 0} />}
-      </PendingAskBubble>
+      </AskBubble>
     );
   }
 
   const p = prompt!;
   if (p.kind === 'site' || p.kind === 'form' || p.kind === 'final' || p.kind === 'local') {
-    return <PermissionAsk key={p.id} sessionId={sessionId} prompt={p} answer={answer} />;
+    return <BrowserPermission key={p.id} sessionId={sessionId} prompt={p} answer={answer} />;
   }
   const copy = browserCardCopy(p);
   let actions: React.ReactNode;
@@ -233,24 +235,17 @@ const BrowserAskCard = memo(function BrowserAskCard({ sessionId, inPanel }: { se
   }
 
   return (
-    <PendingAskBubble>
-    <div role="group" aria-label="The browser is asking you">
-      <div className="flex items-start gap-2">
-        <GlobeIcon className="w-4 h-4 mt-0.5 text-fg-muted shrink-0" />
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium text-fg">{copy.title}</div>
-          <p className="text-xs text-fg-2 mt-1">{copy.body}</p>
-          {p.kind === 'no-browser' && downloading && (
-            <div className="mt-2">
-              <div className="text-2xs text-fg-muted">Downloading… {state!.downloadPercent}%</div>
-              <ProgressBar className="mt-1" percent={state!.downloadPercent ?? 0} />
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="flex flex-wrap justify-end gap-2 mt-3">{actions}</div>
-    </div>
-    </PendingAskBubble>
+    <BrowserNotice title={copy.title} body={(
+      <>
+        {copy.body}
+        {p.kind === 'no-browser' && downloading && (
+          <div className="pt-2">
+            Downloading… {state!.downloadPercent}%
+            <ProgressBar className="mt-1" percent={state!.downloadPercent ?? 0} />
+          </div>
+        )}
+      </>
+    )}>{actions}</BrowserNotice>
   );
 });
 

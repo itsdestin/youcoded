@@ -19,8 +19,8 @@ export function hookEventToAction(event: HookEvent): ChatAction | null {
       // Asked because the path is outside the session folder: rules are skipped there, so no "Always allow".
       const external = payload.external as boolean | undefined;
       // A removal-floor ask can never be honoured by a rule either. Unknown values from another build are dropped.
-      const floorStop: FloorStop | undefined = FLOOR_STOPS.includes(payload.floorStop as FloorStop)
-        ? payload.floorStop as FloorStop : undefined;
+      const known = (v: unknown) => (FLOOR_STOPS.includes(v as FloorStop) ? v as FloorStop : undefined);
+      const floorStop = known(payload.floorStop);
       // Validated: an unknown mode from another build shows the generic row.
       const rawMode = payload.permissionMode;
       const permissionMode =
@@ -60,6 +60,7 @@ export function hookEventToAction(event: HookEvent): ChatAction | null {
         denyListed: denyListed || undefined,
         external: external || undefined,
         floorStop,
+        risk: known(payload.risk),
         permissionMode,
         // Only a literal true counts.
         chainsHonoured: typeof payload.chainsHonoured === 'boolean' ? payload.chainsHonoured : undefined,

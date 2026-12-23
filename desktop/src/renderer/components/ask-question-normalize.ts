@@ -34,6 +34,7 @@ export function isValidQuestions(input: Record<string, unknown>): boolean {
 
 // Shared by ToolCard and AskQuestionCompact.
 export const OTHER = '__other__';
+export const OWN_WORDS = 'Something else…';
 export const OTHER_LABEL = 'Other';
 export const OTHER_DESCRIPTION = 'Type your own answer';
 

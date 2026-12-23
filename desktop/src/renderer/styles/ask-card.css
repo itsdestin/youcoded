@@ -14,7 +14,8 @@
   margin: -10px;
   padding: 9px;
   border: 1px solid color-mix(in srgb, var(--destructive) 40%, transparent);
-  border-radius: inherit;
+  border-radius: calc(var(--radius-control) + 10px);
+  border-bottom-left-radius: 6px;
   background: color-mix(in srgb, var(--destructive) 15%, transparent);
 }
 .ask-well { border-radius: var(--radius-control); background: var(--canvas); overflow: hidden; font-size: 12.5px; line-height: 1.6; }
@@ -41,7 +42,9 @@
 .ask-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--hue) 44%, var(--canvas)); }
 .ask-btn[data-tone="quiet"]:hover:not(:disabled) { background: var(--inset); }
 .ask-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.ask-btn[data-current], .ask-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); outline-offset: 1px; }
+.ask-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); outline-offset: 1px; }
+/* Where Enter would land; a finger has no Enter. */
+@media (hover: hover) { .ask-btn[data-current] { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); outline-offset: 1px; } }
 .ask-btn-inline { flex: 0 0 auto; }
 @media (pointer: coarse) { .ask-btn { min-height: 40px; } }
 
@@ -49,3 +52,45 @@
 .step-list { max-height: 330px; overflow-y: auto; overscroll-behavior: auto; }
 .step-box { border-radius: var(--radius-control); background: color-mix(in srgb, var(--canvas) 70%, transparent); overflow: hidden; }
 .step-code { font-family: var(--font-mono); font-size: 11.5px; line-height: 1.7; }
+.ask-lead { display: flex; flex: 1 1 auto; }
+.ask-lead > div { flex: 1 1 auto; }
+.ask-menu { width: 290px; max-width: 80vw; }
+/* An entry is a filled box, like the box above it. Doubled class: the field primitive sets its own fill and edge. */
+.ask-note { flex: 3 1 180px; min-width: 0; }
+.ask-note.ask-note:is(input, textarea) { min-height: 32px; border-color: transparent; border-radius: var(--radius-control); background: var(--canvas); }
+.ask-foot-snug { flex: 0 0 auto; }
+/* Two buttons that do not share a line stack at full width. */
+@media (max-width: 639px) { .ask-foot-snug { flex: 1 1 auto; } }
+.ask-plan { max-height: 300px; overflow-y: auto; }
+/* Back, own words, count and Next stay on one line at every width. */
+.ask-form-foot { display: flex; align-items: center; gap: 8px; padding-top: 10px; }
+.ask-form-foot .ask-note { flex: 1 1 0; }
+.ask-option {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 6px 10px; text-align: left;
+  border-radius: calc(var(--radius-control) - 4px); font-size: 13px; line-height: 20px;
+}
+.ask-option:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.ask-option[data-on] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.ask-option[data-current]:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); outline-offset: -2px; }
+.ask-option:disabled { opacity: 0.5; }
+.ask-dot { display: inline-flex; width: 16px; height: 16px; flex-shrink: 0; border: 2px solid var(--edge-strong, var(--edge)); border-radius: 50%; }
+.ask-dot[data-on] { border-color: var(--accent); background: radial-gradient(var(--accent) 0 3px, transparent 3.6px); }
+@media (pointer: coarse) { .ask-option { padding-block: 10px; } }
+/* Claude Code's own option words can be a sentence. */
+.ask-btn-wrap { white-space: normal; padding-block: 6px; }
+.ask-tile { flex: 1 1 0; min-width: 0; padding: 4px; text-align: left; border: 2px solid transparent; border-radius: var(--radius-control); background: color-mix(in srgb, var(--canvas) 70%, transparent); }
+.ask-tile-words { display: flex; flex-direction: column; padding: 8px 12px; }
+.ask-tile:hover:not(:disabled) { background: var(--canvas); }
+.ask-tile[data-on] { border-color: var(--accent); }
+.ask-tile[data-current], .ask-tile:focus-visible, .ask-option[data-current]:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); }
+.ask-tile:disabled { opacity: 0.5; }
+.ask-option[data-confirming] { background: color-mix(in srgb, var(--destructive) 15%, transparent); }
+/* Claude Code's own colours, not the app's: the sample shows what each choice looks like. */
+.ask-sample { display: block; padding: 8px 10px; border-radius: calc(var(--radius-control) - 4px); background: #fff; color: #2a2433; font-family: var(--font-mono); font-size: 11px; line-height: 1.65; }
+.ask-sample > span { display: block; }
+.ask-sample [data-line="del"] { color: #a3293a; }
+.ask-sample [data-line="add"] { color: #1d6b3c; }
+.ask-sample[data-dark] { background: #1c1a22; color: #e8e4f0; }
+.ask-sample[data-dark] [data-line="del"] { color: #ff9aa5; }
+.ask-sample[data-dark] [data-line="add"] { color: #86dba4; }
+.ask-plan > * > :first-child, .ask-plan > :first-child { margin-top: 0; }

@@ -1,6 +1,6 @@
 import type React from 'react';
 import type { SubagentSegment } from '../../../shared/types';
-import { PermissionButtons } from '../tool-card/PermissionButtons';
+import { PermissionAsk } from '../tool-card/PermissionAsk';
 import { AdminPasswordPrompt } from '../permissions/AdminPasswordPrompt';
 import { useChatDispatch } from '../../state/chat-context';
 import { useArtifactSelectorOptional } from '../../state/ArtifactContext';
@@ -9,8 +9,7 @@ import { siteKeyFor } from '../../../shared/site-key';
 type ToolSegment = Extract<SubagentSegment, { type: 'tool' }>;
 
 /**
- * A helper's permission ask: the SAME PermissionButtons as the top-level card (decisions, "Always allow"
- * derivation, keyboard), plus an outside-the-folder note. Rendered in two places, the Task card's Activity row
+ * A helper's permission ask: the SAME PermissionAsk as the top-level card, without its frame, plus an outside-the-folder note. Rendered in two places, the Task card's Activity row
  * and the specialists popup; same requestId, so answering either clears both.
  */
 export function SpecialistAskBlock({ segment, sessionId, specialistName, compact = false, leading }: {
@@ -39,7 +38,7 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
           onSubmit={async (password) => {
             const requestId = ask.requestId;
             const ok = await window.claude.native.submitAdminPassword(requestId, password);
-            // Mirrors ToolCard's own top-level password card: an expired ask
+            // Mirrors ToolAskCard's own top-level password card: an expired ask
             // has nothing left on the main side to push a resolution for
             // THIS device, so say so locally rather than leave the field
             // disabled forever.
@@ -77,9 +76,9 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
   };
   const note = compact ? 'text-2xs leading-snug' : 'px-3 pt-2 text-xs';
   const buttons = (
-    <PermissionButtons
+    <PermissionAsk
       requestId={requestId}
-      // Helper requests are click-only — see PermissionButtons.noKeyboard.
+      // Helper requests are click-only — see PermissionAsk.noKeyboard.
       noKeyboard
       denyListed={segment.denyListed}
       toolName={segment.toolName}
@@ -92,9 +91,10 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
       // An outside agent's step is never remembered: one Yes, one step.
       suppressAlwaysAllow={segment.external === true || !!segment.floorStop || segment.toolName === 'AgentStep'}
       floorStop={segment.floorStop}
+      risk={segment.risk}
+      noNote={segment.toolName === 'AgentStep'}
       onResponded={onResponded}
       onFailed={onFailed}
-      bare={compact}
     />
   );
   return (
