@@ -48,10 +48,15 @@ const KEEPER_ENV = 'YOUCODED_MESH_KEEPER';
 const SUPERHOST_SOCKET_ENV = 'YOUCODED_SUPERHOST_SOCKET';
 /** Set ONLY by the windowless super-host launcher (superhost-main.ts). Not a test switch: it is how a box that is not yet a super-host (setup, before pairing) already gets the super-host key rule. */
 const LAUNCHER_ENV = 'YOUCODED_SUPERHOST_LAUNCHER';
+/** The installed desktop app on Linux (not the windowless launcher itself, not a phone, not a development run). */
+const bootServiceApplies = (i: MeshBootInput): boolean => i.packaged && (i.platform ?? process.platform) === 'linux' && process.env[LAUNCHER_ENV] !== '1';
+
 /** Does this process follow the super-host key rule (OS keeper, else an owner-only key file)? A phone never does. */
 async function superHostKeyRule(i: MeshBootInput): Promise<boolean> {
   if ((i.platform ?? process.platform) === 'android') return false;
-  return process.env[LAUNCHER_ENV] === '1' || (await readSuperHostSetting(i.userData));
+  if (process.env[LAUNCHER_ENV] === '1' || (await readSuperHostSetting(i.userData))) return true;
+  // WHY: keys left in the key file by a role that has ended must still open (and then move back under the keeper)
+  return (await (await import('./keystore')).storedKeyKind(path.join(i.userData, 'mesh')).catch(() => null /* benign: a damaged file is reported by the start itself */)) === 'key-file';
 }
 
 /** Where each kind of chat keeps its files under THIS process's home (a dev or rig instance has its own): the folders the app itself reads. */
@@ -83,6 +88,14 @@ export function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle | null>
 async function startIfSwitchedOn(i: MeshBootInput): Promise<MeshHandle | null> {
   const sw = await meshSwitch({ userData: i.userData, packaged: i.packaged });
   if (!sw.on) return null;
+  if (bootServiceApplies(i)) {
+    // WHY before anything is read: two copies must never write one device's Mesh data, and two devices must not both work these chats (boot-service.ts)
+    const bs = await import('./boot-service'); const at = bs.bootServiceInput(i.userData);
+    // WHY the app's own unit goes too: left enabled, a restart would run it beside the typed one
+    if (await bs.typedSuperHostIsOn(at)) { await bs.setBootService(at, false); log('INFO', 'Mesh', 'left-off', { reason: 'typed-super-host-on-this-account' }); return null; }
+    if (!(await bs.takeOverFromBootService(at))) { log('WARN', 'Mesh', 'left-off', { reason: 'windowless-super-host-did-not-stop' }); setMeshStartFailed(true); return null; }
+    if (!sw.testMode) await bs.setBootService(at, await readSuperHostSetting(i.userData));
+  }
   // WHY first of all (before the key store, the switch-over phase file, any folder): a runtime whose Ed25519/X25519 do not work cannot pair or talk, so the Mesh does not half-start; the reason is named in mesh:state
   if (!(i.curveCheck ?? (await import('./crypto/self-check')).curvesWork)()) { log('INFO', 'Mesh', 'refused', { reason: 'crypto-unavailable' }); setMeshStartFailed(true, 'crypto-unavailable'); return null; }
   // WHY before the switch-over runs: the backup push starts inside it, and the restore reads the same answer
@@ -130,7 +143,7 @@ async function chooseSealer(i: MeshBootInput, testMode: boolean, event: (e: stri
     if (!(testMode && process.env.YOUCODED_MESH_KEYSTORE !== 'os') && await superHostKeyRule(i)) {
       // WHY here: the OS keeper when it is there and unlocked, else an owner-only key file, and a move between the two when the keeper comes or goes (superhost-sealer.ts)
       const { chooseSuperHostSealer } = await import('./superhost-sealer');
-      const chosen = await chooseSuperHostSealer({ userData: i.userData, openKeeper: () => safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage) });
+      const chosen = await chooseSuperHostSealer({ userData: i.userData, preferFile: bootServiceApplies(i) && (await readSuperHostSetting(i.userData)), openKeeper: () => safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage) });
       sealer = chosen.sealer; event('key-store', { store: chosen.store, moved: chosen.moved ?? 'no' });
     } else
     sealer = testMode && process.env.YOUCODED_MESH_KEYSTORE !== 'os' ? insecureTestSealer({ testMode: true }) : safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage);
@@ -180,8 +193,11 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
   try {
     // Loaded only now: keeps everything mesh-related out of the process when the mesh is off.
     const { MeshService } = await import('./service');
-    const sealer = await chooseSealer(i, sw.testMode, event);
-    if (!sealer) return null;
+    const chosenSealer = await chooseSealer(i, sw.testMode, event);
+    if (!chosenSealer) return null;
+    // WHY changeable: the role can be turned on while the app runs, and the key must then move to where a restart with nobody signed in can read it
+    let under = chosenSealer;
+    const sealer = { get kind() { return under.kind; }, seal: (b: Buffer) => under.seal(b), open: (b: Buffer) => under.open(b) };
     if (dry) {
       // WHY (review S4): the trial start of the switch-over proves the new sync CAN start (the key store opens, the device list reads) without doing any of its work: nothing reads a chat folder, opens a connection, watches a project or places a file.
       const trial = new MeshService({ userData: i.userData, sealer, testMode: sw.testMode, deviceName: process.env.YOUCODED_DEVICE_NAME || os.hostname(), platform: i.platform ?? process.platform, log: event, relayUrl: undefined, replicator: false });
@@ -238,7 +254,24 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       keeper: (sw.testMode && process.env[KEEPER_ENV] === '1') || superHostSaved,
       // WHY every device speaks the keeper path in a normal build (phase 2): the role can be switched on at run time on any computer, and every other device must already understand its offers. It does nothing while the set has no super-host.
       keeperPath: sw.testMode ? process.env.YOUCODED_MESH_KEEPER_PATH === '1' : true,
-      onSuperHostChange: async (on) => { await writeSuperHostSetting(i.userData, on); setSuperHostRole(on); /* WHY after the file: the follower (tray, login entry, keep-awake) acts on a role that is already remembered */ },
+      // WHY not the app's own windowless run (boot-service.ts): that person is asked on the app's screen
+      copyBesideExisting: process.env[LAUNCHER_ENV] === '1' && process.env.YOUCODED_SUPERHOST_APP !== '1',
+      // WHY the windowless one asks the system: its setup only warns when running-while-signed-out is refused, and that is what brings it back
+      restartRefused: async () => {
+        if (sw.testMode || (i.platform ?? process.platform) !== 'linux') return false;
+        if (process.env[LAUNCHER_ENV] !== '1') return (await import('./boot-service')).restartSettingRefused();
+        return (await import('../headless/superhost-linger')).lingerIsOff();
+      },
+      onSuperHostChange: async (on) => {
+        await writeSuperHostSetting(i.userData, on);
+        if (bootServiceApplies(i) && !sw.testMode) {
+          const bs = await import('./boot-service');
+          try {
+            if (on && sealer.kind === 'os-secret-store') { under = await (await import('./superhost-sealer')).superHostFileSealer(i.userData); await svc.resealKeys(); event('key-store', { store: 'file', moved: 'to-file' }); }
+            if (!(await bs.setBootService(bs.bootServiceInput(i.userData), on))) event('start-after-restart', { problem: 'not-set' });
+          } catch (cause) { await import('../report-failure').then((r) => r.reportFailure({ what: 'set the super-host to start after a restart', cause, where: 'mesh.boot-hook' })); }
+        }
+        setSuperHostRole(on); /* WHY after the file: the follower (tray, login entry, keep-awake) acts on a role that is already remembered */ },
       feedScanMs: sw.testMode && process.env.YOUCODED_MESH_FEED_SCAN_MS ? Number(process.env.YOUCODED_MESH_FEED_SCAN_MS) : undefined,
     });
     started = svc;

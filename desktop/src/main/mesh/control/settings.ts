@@ -51,6 +51,8 @@ export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
   removed: { scope: 'project', type: 'bool', merge: 'sticky' },
   // the whole set's switch for the relay holding messages for devices that are off ("Enable cloud caching?"); every device applies it, so it reads the same everywhere
   cloudCaching: { scope: 'set', type: 'bool', merge: 'newest' },
+  // what the super-host says about itself to the others (super-host-projects.ts SuperHostStatus, JSON)
+  superHostStatus: { scope: 'set', type: 'text', max: 8000, merge: 'newest' },
   // a chat's effort level and Fast mode (Claude Code chats only; per chat since 2026-12-18, so they move with the chat and show right on a watching device)
   effort: { scope: 'chat', type: 'text', max: 10, oneOf: EFFORT_LEVELS, merge: 'newest' },
   fast: { scope: 'chat', type: 'bool', merge: 'newest' },

@@ -4,7 +4,8 @@
 //   aad        = canonical(header)
 //   sig        = Ed25519( LABEL+"frame-sig\0" || u32(len aad) || aad || canonical(body) )
 //   ciphertext = AES-256-GCM( key = K(frame, gen, from, session), nonce = 0^4 || u64(counter),
-//                                   aad, canonical{ b: body, s: sig [, p: padding] } )
+//                                   aad, canonical{ b: body | z: deflate(body), s: sig [, p: padding] } )
+//   A packed body (`z`) is signed as sent, under its own label, so `b` and `z` cannot be swapped; it is unpacked only after the signature verified, and never past MAX_UNPACKED_BYTES.
 //   wire       = canonical{ h: header, c: ciphertext }
 //
 // WHY each choice (T5 gaps G1-G4, G18):
@@ -54,6 +55,7 @@
 //    that refusal the caller must not carry on as if nothing happened: frames applied since will
 //    repeat, so every handler of repeatable frames must be idempotent (log entries are, by entry
 //    id) and the receiver should re-sync from the roster/log instead of trusting live frames.
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { aeadOpen, aeadSeal } from './aead';
 import { LABEL, concat, ctEqual, random, toBuf, toHex, u32, u64, utf8, type Bytes } from './bytes';
 import { CborValue, asArray, asBytes, asMap, asText, asUint, decode, encode, onlyKeys } from './cbor';
@@ -76,6 +78,23 @@ const MIN_PAD_BUCKET = 256;
 /** The biggest padded body: 4 KiB under the relay's 1 MiB frame limit (shared/mesh-protocol.ts MAX_FRAME_BYTES), which the sealed frame's header and tag also have to fit in. */
 const MAX_PAD_BUCKET = 1024 * 1024 - 4096;
 
+/** The most one packed body may unpack to. Above anything a sender packs (a whole frame is at most 1 MiB), so a hostile member cannot make a small frame fill memory or disk. */
+export const MAX_UNPACKED_BYTES = 2 * 1024 * 1024;
+/** Bodies shorter than this are not worth packing: they are padded to the same bucket either way. */
+const MIN_PACK_BYTES = 512;
+/** Above this, padding steps are finer than powers of two (`paddedSize`). */
+const COARSE_PAD_LIMIT = 64 * 1024;
+
+/** The size a padded body of `n` bytes is brought to. Small ones (a typed line, an ask) go to 256 then powers of two. Large ones carry copied history, where a power of two cost up to half the upload again;
+ *  they take at most about 3% more (the "Padme" steps: the size's order of magnitude and its first few bits show, nothing finer). */
+export function paddedSize(n: number): number {
+  let bucket = MIN_PAD_BUCKET;
+  if (n <= COARSE_PAD_LIMIT) { while (bucket < n) bucket *= 2; return bucket; }
+  const e = Math.floor(Math.log2(n)); const free = e - (Math.floor(Math.log2(e)) + 1);
+  const step = 2 ** free;
+  return Math.min(Math.ceil(n / step) * step, Math.max(n, MAX_PAD_BUCKET));
+}
+
 export const newSessionId = (): Buffer => random(16);
 
 export interface FrameHeader {
@@ -91,7 +110,7 @@ export interface FrameHeader {
 }
 
 const HEADER_KEYS = ['v', 'set', 'to', 'group', 'gen', 'from', 'session', 'counter', 'kind'] as const;
-const sigMessage = (aad: Bytes, bodyBytes: Bytes): Buffer => concat(utf8(LABEL + 'frame-sig\0'), u32(aad.length), aad, bodyBytes);
+const sigMessage = (aad: Bytes, bodyBytes: Bytes, packed = false): Buffer => concat(utf8(LABEL + (packed ? 'frame-sig-z\0' : 'frame-sig\0')), u32(aad.length), aad, bodyBytes);
 const nonceFor = (counter: number): Buffer => concat(Buffer.alloc(4), u64(counter));
 
 function parseHeader(v: unknown): FrameHeader {
@@ -181,18 +200,24 @@ export class FrameSender {
     };
     parseHeader(headerValue(header)); // same validation a receiver applies: never emit a frame we would refuse
     const aad = encode(headerValue(header));
-    const bodyBytes = encode(req.body);
-    const sig = signWith(this.o.identity, sigMessage(aad, bodyBytes));
-    const inner: { [k: string]: CborValue } = { b: bodyBytes, s: sig };
+    const plainBody = encode(req.body);
+    // WHY packed before sealing: chat text shrinks to about half, and upload is what limits a first copy. Each frame is packed on its own (nothing shared between frames), and sent as it is when packing does not help.
+    let packed: Buffer | null = null;
+    if (plainBody.length >= MIN_PACK_BYTES && plainBody.length <= MAX_UNPACKED_BYTES) {
+      const z = deflateRawSync(plainBody, { level: 1 });
+      if (z.length < plainBody.length * 0.9) packed = z;
+    }
+    const bodyBytes = packed ?? plainBody;
+    const sig = signWith(this.o.identity, sigMessage(aad, bodyBytes, packed !== null));
+    const inner: { [k: string]: CborValue } = packed ? { z: bodyBytes, s: sig } : { b: bodyBytes, s: sig };
     if (this.o.padding === 'buckets') {
-      // Pad the WHOLE sealed inner map up to the bucket (256 bytes, then powers of two). The padding
+      // Pad the WHOLE sealed inner map up to its bucket (`paddedSize`). The padding
       // field's own length header changes size at 24/256/65536 bytes, so search the few candidates
       // around the arithmetic answer and take the first that reaches the bucket.
       const base = encode({ ...inner, p: Buffer.alloc(0) }).length;
       // WHY the bucket is capped (a chat of a few megabytes never reached another device, and its refused frame was retried forever): a body of 600 KB padded up to the next power of two, 1 MiB, and the
-      // sealed frame (that plus the header and tag, 214 bytes) came to 1 MiB + 214, over the relay's 1 MiB frame limit, so the relay refused it every time. The top bucket now leaves room under the limit.
-      let bucket = MIN_PAD_BUCKET;
-      while (bucket < base && bucket < MAX_PAD_BUCKET) bucket = Math.min(bucket * 2, MAX_PAD_BUCKET);
+      // sealed frame (that plus the header and tag, 214 bytes) came to 1 MiB + 214, over the relay's 1 MiB frame limit, so the relay refused it every time. The top bucket leaves room under the limit.
+      const bucket = paddedSize(base);
       for (let n = Math.max(0, bucket - base - 3); ; n++) {
         const padded = { ...inner, p: Buffer.alloc(n) };
         if (encode(padded).length >= bucket) {
@@ -355,12 +380,21 @@ export class FrameReceiver {
         throw new MeshCryptoError('auth-failed');
       }
       const inner = asMap(decode(plain), 'inner');
-      onlyKeys(inner, ['b', 's', 'p'], 'inner');
-      const bodyBytes = asBytes(inner.b, 'body');
+      onlyKeys(inner, ['b', 'z', 's', 'p'], 'inner');
+      const packed = inner.z !== undefined;
+      if (packed === (inner.b !== undefined)) throw new MeshCryptoError('malformed', 'body');
+      const bodyBytes = asBytes(packed ? inner.z : inner.b, 'body');
       const sig = asBytes(inner.s, 'signature', 64);
       if (inner.p !== undefined) asBytes(inner.p, 'padding');
-      if (!verifySig(signKey, sigMessage(aad, bodyBytes), sig)) throw new MeshCryptoError('bad-signature');
-      const body = decode(bodyBytes);
+      if (!verifySig(signKey, sigMessage(aad, bodyBytes, packed), sig)) throw new MeshCryptoError('bad-signature');
+      let plainBody: Buffer = bodyBytes;
+      if (packed) {
+        // the cap is checked by zlib while it unpacks: nothing past it is ever allocated
+        try { plainBody = inflateRawSync(bodyBytes, { maxOutputLength: MAX_UNPACKED_BYTES }); } catch (e) {
+          throw new MeshCryptoError((e as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE' ? 'too-large' : 'malformed', 'packed body');
+        }
+      }
+      const body = decode(plainBody);
       this.record(h); // only now, so junk can never poison the replay table
       return { header: h, body, signKey: Buffer.from(signKey) };
     });

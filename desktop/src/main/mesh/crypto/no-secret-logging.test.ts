@@ -43,10 +43,10 @@ describe('the crypto folder cannot log, print, store or send anything', () => {
       expect(hits).toEqual([]);
     });
   }
-  it('the only crypto module imports are node:crypto and @noble/curves', () => {
+  it('the only crypto module imports are node:crypto and @noble/curves (and node:zlib, which packs a frame before it is sealed)', () => {
     const imports = new Set<string>();
     for (const s of sources) for (const m of code(s.text).matchAll(/from\s+'([^']+)'/g)) if (!m[1].startsWith('.')) imports.add(m[1]);
-    expect([...imports].sort()).toEqual(['@noble/curves/ed25519.js', 'node:crypto']);
+    expect([...imports].sort()).toEqual(['@noble/curves/ed25519.js', 'node:crypto', 'node:zlib']);
   });
 });
 

@@ -327,6 +327,13 @@ export class Link {
     this.#kept.set(key, a);
     if (!armed) this.later(() => { const all = [...this.#kept.values()]; this.#kept.clear(); for (const k of all) this.sendLive(k); }, this.budget.retryInMs());
   }
+  /** A sealed live frame for a path that writes it itself (the same-wifi greeting, direct/peers.ts). Null when no secret is usable yet. */
+  sealFor(a: { group: string; kind: string; body: CborValue; to: Buffer; wide?: boolean }): Buffer | null {
+    try {
+      const gen = this.currentGen({ group: a.group, kind: a.kind, body: a.body, wide: a.wide, lane: 'live', resolve: () => {}, reject: () => {} });
+      return this.#sender.seal({ secret: this.#o.secrets().get(gen) as Buffer, gen, group: a.group, kind: a.kind, body: a.body, to: a.to });
+    } catch (e) { this.log('seal-for-dropped', { reason: e instanceof MeshCryptoError ? e.code : 'no-secret' }); return null; }
+  }
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean; /** a progress answer: under the connection's shared limit for them (refused when used up) */ ack?: boolean; /** bulk data (a piece of a project's files): refused, not forced, when this device's share of the relay's message allowance is used up; see roomInMs */ bulk?: boolean; /** something its sender repeats by itself: left out when this device's share is used up */ /** with `yields`: see keepForLater */ keep?: string; yields?: boolean }): boolean {
     if (this.#stopped || !this.#o.carrier.connected) return false;
     try {
@@ -540,12 +547,37 @@ export class Link {
 
   // ---------------------------------------------------------------- receiving
   async syncAll(): Promise<void> {
-    await Promise.all([...this.#cursors.keys()].map((g) => this.sync(g)));
+    // WHY chat groups wait their turn (syncLater): a device with 1,500 chats spent its whole allowance for a minute and a half reading them all after every connect, and answered nobody meanwhile. New lines
+    // are still found at once: the other devices are asked what they hold, and a ring reads its group.
+    const chats = [...this.#cursors.keys()].filter((g) => g.startsWith('chat.'));
+    for (const g of chats) this.syncLater(g);
+    await Promise.all([...this.#cursors.keys()].filter((g) => !g.startsWith('chat.')).map((g) => this.sync(g)));
   }
   /** Call after the roster or a set secret changed: waiting frames are judged again. */
   retryPending(): void {
     if (this.#waiting.length === 0) return;
-    for (const g of this.#cursors.keys()) void this.sync(g);
+    // WHY only the groups with something to judge: every chat adopted calls this, and reading every followed group each time sent thousands of empty fetches during a first copy
+    const stuck = new Set<string>(this.#waiting.map((w) => w.group));
+    for (const k of this.#failedOpen.keys()) stuck.add(k.slice(0, k.lastIndexOf(':')));
+    for (const g of stuck) if (this.#cursors.has(g)) void this.sync(g);
+  }
+  /** Read a newly followed group for what was left there before. One at a time, and while the connection is busy at most one a second.
+   *  WHY not at once: a first copy learns of 1,500 chats in a minute, nearly all with nothing waiting, and reading them all used the whole allowance while lines that had arrived waited behind them. A ring still reads at once. */
+  syncLater(group: string): void {
+    this.#unread.add(group);
+    if (!this.#readingLater) void this.readLater();
+  }
+  readonly #unread = new Set<string>();
+  #readingLater = false;
+  private async readLater(): Promise<void> {
+    this.#readingLater = true;
+    try {
+      for (const group of this.#unread) {
+        if (this.budget.used().messages >= this.budget.maxMessages / 2) await this.pause(1_000);
+        if (this.#stopped || !this.#o.carrier.connected) break;          // (a reconnect reads every followed group anyway)
+        if (this.#unread.delete(group) && this.#cursors.has(group)) await this.sync(group);
+      }
+    } finally { this.#readingLater = false; if (this.#stopped || !this.#o.carrier.connected) this.#unread.clear(); }
   }
   /** Frames waiting to be judged, and every rejection so far by reason (never content). */
   get waitingCount(): number {
@@ -577,6 +609,7 @@ export class Link {
   readonly #atEnd = new Set<string>();
   /** Resolves when this group is caught up (or offline). Overlapping calls are coalesced and re-run once. */
   sync(group: string): Promise<void> {
+    this.#unread.delete(group);
     const running = this.#syncing.get(group);
     if (running) { this.#again.add(group); return running; }
     const p = (async () => {
@@ -940,6 +973,8 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
   // can simply be started again. Live on purpose: a whole project must never sit in the relay's hold (design 2.8, 5.7).
   'fetch.probe': { durable: false, heal: 'live, the asker repeats it with the same id' },
   'fetch.info': { durable: false, heal: 'live, repeated from memory when the same id is asked again' },
+  'fetch.list': { durable: false, heal: 'live, the asker asks again' },
+  'fetch.listed': { durable: false, heal: 'live, answered again when asked again' },
   'fetch.begin': { durable: false, heal: 'live, the asker repeats it with the same id' },
   'fetch.head': { durable: false, heal: 'live, repeated from memory when the same id is asked again' },
   'fetch.get': { durable: false, heal: 'live, the downloader asks again for a piece that did not come' },

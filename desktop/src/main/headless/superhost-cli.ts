@@ -14,6 +14,7 @@ import { dataFolderInUse } from './superhost-lock';
 import { START_LIMIT_MS } from './superhost-health';
 import { compareVersions } from '../update-manifest-verify';
 import { socketTarget, type PairTarget } from './superhost-control';
+import { holdLinger, releaseLinger } from './superhost-linger';
 import { AppImageDownloadError, appImageLayout, defaultDownloadDir, downloadOfficialAppImage, installAppImageFile, keptIsProven, readSkippedVersion, realSourceDeps, writePreStart, type AppImageLayout } from './superhost-appimage';
 
 export interface RunResult { code: number; out: string }
@@ -94,6 +95,12 @@ export function superHostPaths(c: CliEnv): { userData: string; socket: string; c
   return { userData, socket: path.join(userData, 'superhost', 'control.sock'), configDir: c.env.XDG_CONFIG_HOME || path.join(c.home, '.config'), log: path.join(userData, 'superhost', 'superhost.log') };
 }
 
+
+/** Why a project is not on this super-host: the sentences the app's own "copy this project" uses (mesh-words.ts). */
+const WAITING: Record<string, string> = {
+  'destination-exists': 'A project with this name is already on this device. Nothing was copied and nothing was changed.',
+  'not-enough-space': 'There is not enough space on this device for the project. Nothing was copied.',
+};
 
 const REASONS: Record<string, string> = {
   'no-chat-store': 'The chat store is not on.',
@@ -199,7 +206,7 @@ const unitState = async (c: CliEnv): Promise<string> => (await c.run!('systemctl
 const ROLE_SEND_MS = 3_000;
 
 /** `stop`: off until someone turns it back on (owner, 2026-12-21). WHY disable and not only stop: a stopped unit that stays enabled comes back at the next
- *  restart or login. Nothing else turns it on again: the nightly update and the rollback run inside the super-host. Linger is left alone (other things may use it). */
+ *  restart or login. Nothing else turns it on again: the nightly update and the rollback run inside the super-host. Running while signed out is turned off only if a super-host turned it on. */
 async function stopSuperHost(c: CliEnv, io: PairIo): Promise<number> {
   const p = superHostPaths(c);
   const [state, setUp] = [await unitState(c), await isSetUp(p.configDir)];
@@ -212,6 +219,7 @@ async function stopSuperHost(c: CliEnv, io: PairIo): Promise<number> {
   const t = await isUp(c, p.socket); // one started by hand, outside systemd
   if (t) await t.quit().catch(() => ({ ok: false }));
   if (setUp && off.code !== 0) { io.print('Could not turn the super-host off.'); io.print(`To do it yourself, run: systemctl --user disable --now ${UNIT_NAME}`); return 1; }
+  await releaseLinger({ configDir: p.configDir, user: c.env.USER ?? os.userInfo().username, run: c.run! });
   if (!running) { io.print(setUp ? 'The super-host is already stopped.' : 'The super-host is not running.'); return 0; }
   io.print(setUp ? `Stopped. It stays off, also after a restart, until you run: ${await commandName(c)} setup` : 'Stopped.');
   return 0;
@@ -368,7 +376,7 @@ async function setupSteps(c: CliEnv, io: PairIo, tx: Changes): Promise<number> {
   else if (!holds) {
     if (wasSetUp && st.holder && !(await askToMove(io, st.holder))) {
       await tx.undo();
-      await sayHowItEnded(c, io, 'no-move');
+      await sayHowItEnded(c, io, { keeps: st.holder });
       return 1;
     }
     const r = await t.makeSuperHost();
@@ -398,11 +406,12 @@ async function setupSteps(c: CliEnv, io: PairIo, tx: Changes): Promise<number> {
 
 /** What to say when setup gives up, after everything has been put back. WHY one place that looks (review): a running service that setup had stopped is started
  *  again, so what setup itself started says nothing about whether it is on now. */
-async function sayHowItEnded(c: CliEnv, io: PairIo, why: 'no-move' | 'not-at-login'): Promise<void> {
+async function sayHowItEnded(c: CliEnv, io: PairIo, why: { keeps: string } | 'not-at-login'): Promise<void> {
+  // WHY no look at the service: the move is only asked when another device holds the role, so this one does not, whether or not anything runs here
+  if (why !== 'not-at-login') { io.print(`Nothing was changed. ${why.keeps} is still your super-host.`); return; }
   const state = await unitState(c);
   const on = state === 'active' || state === 'activating' || (await isUp(c, superHostPaths(c).socket)) !== null;
-  if (why === 'no-move') { io.print(`Nothing was changed. The super-host ${on ? 'is still on' : 'stays off'}.`); return; }
-  if (on) { io.print('It could not be set to start at login. The super-host is still on.'); io.print(`To do it yourself, run: systemctl --user enable --now ${UNIT_NAME}`); return; }
+  if (on) { io.print('It could not be set to start at login. It is still running now, but will not come back after a restart.'); io.print(`To do it yourself, run: systemctl --user enable --now ${UNIT_NAME}`); return; }
   io.print('It could not be set to start at login, so the super-host is off.'); io.print(`To try again, run: ${await commandName(c)} setup`);
 }
 
@@ -433,11 +442,12 @@ async function startAtLogin(c: CliEnv, io: PairIo, tx: Changes, o: { layout: App
   if (enable.code !== 0) return false;
   io.print(`Start at login is on (${unit.file}).`);
   const who = c.env.USER ?? os.userInfo().username;
+  const account = { configDir: p.configDir, user: who, run };
   const linger = await run('loginctl', ['show-user', who, '--property=Linger', '--value']);
   if (linger.code === 0 && linger.out.trim() !== 'yes') {
     // WHY no question (owner, 2026-12-19): a super-host that stops when nobody is logged in is not a super-host. A refusal (permission) is told plainly and setup carries on.
-    const r = await tx.make(null, () => run('loginctl', ['enable-linger', who]));
-    io.print(r.code === 0 ? 'Turned on running with nobody logged in.' : `To do it later, run: loginctl enable-linger ${who}`);
+    const r = await tx.make(null, () => holdLinger({ ...account, known: linger.out }));
+    io.print(r ? 'Turned on running with nobody logged in.' : `To do it later, run: loginctl enable-linger ${who}`);
   } else await tx.make(null, async () => undefined); // still wanted?
   return true;
 }
@@ -472,6 +482,7 @@ export async function runCli(argv: string[], c: CliEnv, io: PairIo): Promise<num
     io.print(s.inSet && !s.alone ? (s.keeper ? 'This computer is your super-host.' : 'This computer is in your set, but is not the super-host.') : `This computer is not in a set yet. Run: ${await commandName(full)} setup`);
     const en = await full.run!('systemctl', ['--user', 'is-enabled', UNIT_NAME]);
     io.print(en.code === 0 ? 'It starts at login.' : 'It does not start at login.');
+    for (const w of s.waiting ?? []) if (WAITING[w.reason]) io.print(`${w.name}: ${WAITING[w.reason]}`);
     for (const l of await selfUpdateLines(full)) io.print(l);
     return 0;
   }

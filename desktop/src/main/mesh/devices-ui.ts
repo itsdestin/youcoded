@@ -209,9 +209,16 @@ export class MeshDevicesUi {
       stale: inSet ? this.staleOffer(rows) : null,
       ...(inSet ? this.skewView(rows) : {}),
       ...(inSet ? await this.groupFacts() : {}),
+      ...(inSet ? await this.superHostFacts() : {}),
       direct: svc.directSetting(),
       ...(backupForState() ? { backup: backupForState() } : {}),   // WHY: a GitHub backup that stopped must be visible, not quiet
     };
+  }
+
+  private async superHostFacts(): Promise<Pick<MeshState, 'superHostRestartRefused' | 'superHostWaiting'>> {
+    const s = await this.#svc.superHostStatus();
+    if (!s) return {};
+    return { ...(s.restartRefused ? { superHostRestartRefused: true as const } : {}), ...(s.waiting.length ? { superHostWaiting: s.waiting } : {}) };
   }
 
   private combineView(them: { devices: Array<Pick<DeviceSummary, 'name'>>; counts: MeshHoldings | null }, mine: MeshHoldings | null): NonNullable<MeshHosting['combine']> {
@@ -355,6 +362,7 @@ export class MeshDevicesUi {
     const chat = this.chatKeyFor(kind, conversationId);
     const row = (await svc.chats(chat)).find((r) => r.chatId === chat);
     if (!row) return null;
+    svc.preferChat?.(chat);
     const self = svc.status().deviceId;
     if (copy === undefined && hasFile && row.hostDevice === self) return null;
     const version = copy !== undefined ? row.versions.find((v) => v.version === copy)
@@ -376,6 +384,7 @@ export class MeshDevicesUi {
     const svc = this.#svc;
     const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
     if (!f) return { ok: false, reason: 'no-such-chat' };
+    svc.preferChat?.(chatId);
     // WHY answered like an offline device: the window then shows the popup whose button is "Continue here"
     if (f.needsContinue) return { ok: false, reason: 'device-offline' };
     if (f.isThisDevice) return { ok: false, reason: 'runs-here' };

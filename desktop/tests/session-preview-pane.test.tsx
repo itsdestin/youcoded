@@ -338,3 +338,39 @@ describe('SessionPreviewPane room under a floating card', () => {
     expect(el.scrollTop).toBe(0);
   });
 });
+
+describe('a chat whose messages are still being copied here', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const read = () => (window as any).claude.chatsearch.read as ReturnType<typeof vi.fn>;
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  it('fills in by itself once they arrive, and stops asking', async () => {
+    vi.useFakeTimers();
+    read().mockResolvedValue({ ok: false, error: COPY.meshArriving });
+    render(<SessionPreviewPane provider="claude" id="c1" title={TITLE} />);
+    await tick(0);
+    expect(screen.getByText(new RegExp(COPY.meshArriving))).toBeTruthy();
+    await tick(2000);
+    expect(screen.queryByText(COPY.loading)).toBeNull();
+    read().mockResolvedValue(page('c1', [1], null));
+    await tick(2000);
+    expect(screen.getByText('reply1')).toBeTruthy();
+    const asked = read().mock.calls.length;
+    await tick(6000);
+    expect(read().mock.calls.length).toBe(asked);
+  });
+
+  it('asks nothing while the pane is hidden, and nothing after any other failure', async () => {
+    vi.useFakeTimers();
+    read().mockResolvedValue({ ok: false, error: COPY.meshArriving });
+    const view = render(<SessionPreviewPane provider="claude" id="c1" title={TITLE} active={false} />);
+    await tick(6000);
+    expect(read().mock.calls.length).toBe(1);
+    view.unmount();
+    read().mockClear();
+    read().mockResolvedValue({ ok: false, error: 'disk is full' });
+    render(<SessionPreviewPane provider="claude" id="c2" title={TITLE} />);
+    await tick(6000);
+    expect(read().mock.calls.length).toBe(1);
+  });
+});

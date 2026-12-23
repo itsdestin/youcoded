@@ -55,7 +55,7 @@ export interface IntroBody {
   sig: Buffer;
 }
 /** `cover`: a writer-signed point the ASKER holds above its own head; a holder that has the lines but not that signature may serve up to it (finding 3). */
-export interface WantBody { version: Buffer; haveLines: number; haveHash: Buffer; through: number | null; intro: boolean; cover: SignedHead | null }
+export interface WantBody { version: Buffer; haveLines: number; haveHash: Buffer; through: number | null; intro: boolean; cover: SignedHead | null; /** The person here has this chat open: serve it first. */ first?: boolean }
 export interface AckBody { version: Buffer; lines: number; hash: Buffer; sig: Buffer }
 export interface NakBody { version: Buffer; at: number; why: NakWhy; hashAtYourCount: Buffer | null }
 /** `ask`: please answer with yours (a hello); the answer carries ask = false, so two devices exchange one pair and never loop. */
@@ -157,15 +157,15 @@ export function parseIntroBody(body: unknown): IntroBody {
 }
 
 // ---- want / ack / nak ----
-export const wantBodyOf = (b: WantBody): CborValue => ({ v: b.version, have: b.haveLines, hash: b.haveHash, through: b.through, intro: b.intro, ...(b.cover ? { cover: { lines: b.cover.lines, hash: b.cover.hash, sig: b.cover.sig } } : {}) });
+export const wantBodyOf = (b: WantBody): CborValue => ({ v: b.version, have: b.haveLines, hash: b.haveHash, through: b.through, intro: b.intro, ...(b.first ? { first: true } : {}), ...(b.cover ? { cover: { lines: b.cover.lines, hash: b.cover.hash, sig: b.cover.sig } } : {}) });
 export function parseWantBody(body: unknown): WantBody {
   return guard(() => {
     const m = asMap(body, 'want body');
-    onlyKeys(m, ['v', 'have', 'hash', 'through', 'intro', 'cover'], 'want body');
+    onlyKeys(m, ['v', 'have', 'hash', 'through', 'intro', 'cover', 'first'], 'want body');
     if (typeof m.intro !== 'boolean') throw new RangeError('intro flag');
     let cover: SignedHead | null = null;
     if (m.cover !== undefined) { const c = asMap(m.cover, 'cover'); onlyKeys(c, ['lines', 'hash', 'sig'], 'cover'); cover = { lines: asUint(c.lines, 'cover lines'), hash: hash(c.hash, 'cover hash'), sig: asBytes(c.sig, 'cover sig', 64) }; }
-    return { version: ver(m.v), haveLines: asUint(m.have, 'have'), haveHash: hash(m.hash, 'hash'), through: m.through === null ? null : asUint(m.through, 'through'), intro: m.intro, cover };
+    return { version: ver(m.v), haveLines: asUint(m.have, 'have'), haveHash: hash(m.hash, 'hash'), through: m.through === null ? null : asUint(m.through, 'through'), intro: m.intro, cover, ...(m.first === true ? { first: true } : {}) };
   });
 }
 export const ackBodyOf = (b: AckBody): CborValue => ({ v: b.version, lines: b.lines, hash: b.hash, sig: b.sig });

@@ -44,7 +44,7 @@ import { MeshCryptoError } from './errors';
 import { fingerprintFor, deviceIdFor, INSPECT_CUSTOM, requireAgreeKey, signWith, verifySig, type DeviceIdentity } from './identity';
 import { openSecret, sealSecretTo } from './keygen';
 import { SET_SECRET_LENGTH, MAX_KEPT_SECRETS } from './keys';
-import { MAX_ROSTER_ENTRIES, entryToValue, makeAddEntry, parseEntryValue, sanitizeDeviceName, sanitizePlatform, seenForNextEntry, verifyRosterLog, type RosterDevice, type RosterVerifier, type SignedEntry } from './roster';
+import { MAX_ROSTER_ENTRIES, entryToValue, makeAddEntry, parseEntryValue, freeDeviceName, sanitizeDeviceName, sanitizePlatform, seenForNextEntry, verifyRosterLog, type RosterDevice, type RosterVerifier, type SignedEntry } from './roster';
 import { MAX_KNOWN_KEYS, MAX_SET_DEVICES } from './limits';
 
 // ---- product-format constants. The final code format is a PENDING product choice: change here only. ----
@@ -613,7 +613,7 @@ export class Existing {
       const already = !!current && current.active().some((d) => d.deviceId.equals(devId));
       // WHY heads only: `seen` cites this device's own latest entry plus the current heads, never every id,
       // so the entry stays small however long the roster is (it used to break past 1024 entries).
-      const add = already ? null : makeAddEntry(this.#id, { name: p.name, platform: p.platform, signKey: p.signKey, agreeKey: p.agreeKey }, seenForNextEntry(this.#state.roster, this.#id.deviceId), this.#now());
+      const add = already ? null : makeAddEntry(this.#id, { name: freeDeviceName(p.name, current?.active().map((d) => d.name) ?? []), platform: p.platform, signKey: p.signKey, agreeKey: p.agreeKey }, seenForNextEntry(this.#state.roster, this.#id.deviceId), this.#now());
       // WHY (third review, serious 2): an add the roster would void (set full at MAX_SET_DEVICES, too many keys) must not be handed to a new device as if it had worked. verifyRosterLog throws for the arrival limits and marks the rest void.
       if (add) {
         let probe: ReturnType<typeof verifyRosterLog> | null = null;

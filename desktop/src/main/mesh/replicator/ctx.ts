@@ -14,11 +14,12 @@ import { reportFailure } from '../../report-failure';
 export interface ReplicatorLink {
   /** Is this device reached directly (home network)? What goes to it then costs nothing of the relay's allowance, so it is not paced. */
   directTo?(deviceHex: string): boolean;
-  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean;
+  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; yields?: boolean; keep?: string }): boolean;
   sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean }): Promise<{ counter: number }>;
   follow(group: string): void;
   unfollow(group: string): Promise<void>;
   sync(group: string): Promise<void>;
+  syncLater(group: string): void;
   retryPending(): void;
   /** The connection's shared send budget (review 8). */
   readonly budget: SendBudget;
@@ -106,7 +107,7 @@ export interface VRun {
 /** A line larger than one frame, arriving in parts from one peer (receive.ts). Held in memory under `reassemblyBytes`, one per (peer, version). */
 interface Reasm { from: number; of: number; total: number; chunks: Buffer[]; bytes: number; at: number; peer: string; timer: { cancel(): void } | null }
 /** One peer's catch-up of one version that this device is serving (serve.ts). */
-export interface ServeSession { /** when the place was given */ startedAt: number; cover?: { lines: number; hash: Buffer; sig: Buffer } | null; peer: string; wire: Buffer; next: number; acked: number; through: number; inFlight: Array<{ end: number; bytes: number }>; lastProgress: number; timer: { cancel(): void } | null; pumping: boolean }
+export interface ServeSession { /** when the place was given */ startedAt: number; /** asked for as a chat open on the asking device */ first?: boolean; cover?: { lines: number; hash: Buffer; sig: Buffer } | null; peer: string; wire: Buffer; next: number; acked: number; through: number; inFlight: Array<{ end: number; bytes: number }>; lastProgress: number; timer: { cancel(): void } | null; pumping: boolean }
 
 export interface RepCtx {
   store: ChatStore;
@@ -151,7 +152,8 @@ export interface RepCtx {
   /** Local id of the current incarnation, registered in the store (a fork is made here when its parent allows). `null` when the version cannot be set up yet. */
   localOf(wire: Buffer): Promise<{ local: Buffer; incarnation: number; desc: VersionDescriptor } | null>;
   bump(counter: string): void;
-  sendLive(kind: string, body: CborValue, to?: Buffer): boolean;
+  /** `keep`: waits for room under this device's share when it is used up (the newest per key is sent then). */
+  sendLive(kind: string, body: CborValue, to?: Buffer, keep?: string): boolean;
   /** Ask `peer` for lines after what I hold (receiver-driven). */
   want(wire: Buffer, peer: PeerInfo, opts?: { haveLines?: number; through?: number | null; restart?: boolean; /** a line was just written there: not held behind the pacing of old chats */ urgent?: boolean }): Promise<void>;
   /** When this chat last had a line (ms, 0 unknown). */

@@ -70,6 +70,8 @@ describe.each(['personal', 'project'] as const)('links and nested repositories (
     expect(fs.existsSync(path.join(rb, 'docs', 'deep-link'))).toBe(false); expect(fs.existsSync(path.join(rb, 'docs', 'empty-repo'))).toBe(false);
     expect(read(rb, 'cloned/inside.txt')).toBeNull(); expect(read(rb, 'cloned/theirs.txt')).toBe('B has a folder of that name\n');
     expect(read(ra, 'cloned/inside.txt')).toBe('inside\n');
+    // and what B sent for those names has reached A (the waits above are for what travels the other way, so it may still be on its way)
+    await W.until(async () => { await x.A.svc.sharedProject(ra)!.pump(); await x.B.svc.sharedProject(rb)!.pump(); return (await x.A.svc.sharedProject(ra)!.status()).leftOut.some((l) => l.path === 'was-dir/new-on-b.txt'); }, 'what was held back is listed', 120_000, 500);
     // and it is written down for a screen to say
     const left = (await x.A.svc.sharedProject(ra)!.status()).leftOut.map((l) => `${l.why} ${l.path}`).sort();
     expect(left.filter((l) => !l.startsWith('blocked '))).toEqual(['link docs/deep-link', 'link shortcut', 'link was-dir', 'link was-file.txt', 'repository cloned', 'repository docs/empty-repo']);

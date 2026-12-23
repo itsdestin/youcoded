@@ -102,6 +102,8 @@ export interface ReplicatorOptions {
 
 const newRun = (): VRun => ({ waitingSince: null, selfForking: false, ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, grewAt: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), moveAttempts: 0, moveError: null, parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
 
+/** How long an opened chat stays ahead of the rest: longer than any one chat takes to copy. */
+const OPENED_MS = 10 * 60_000;
 export class Replicator {
   readonly #o: ReplicatorOptions;
   readonly #ctx: RepCtx;
@@ -154,7 +156,7 @@ export class Replicator {
       ownRefilled: (wire, lines, hash) => self.ownRefilled(wire, lines, hash),
       localOf: (wire) => self.localOf(wire),
       bump: (c) => { self.#ctx.counters.set(c, (self.#ctx.counters.get(c) ?? 0) + 1); },
-      sendLive: (kind, body, to) => o.link.sendLive({ group: GROUP_LIVE, kind, body, ...(to ? { to } : {}) }),
+      sendLive: (kind, body, to, keep) => o.link.sendLive({ group: GROUP_LIVE, kind, body, ...(to ? { to } : {}), ...(keep ? { yields: true, keep } : {}) }),
       want: (wire, peer, opts) => self.want(wire, peer, opts),
       reconsider: (wire) => self.reconsider(wire),
       recency: (wire) => self.recency(wire),
@@ -666,7 +668,7 @@ export class Replicator {
   private async adopt(wire: Buffer): Promise<void> {
     const v = await this.queue(wire, () => this.localOf(wire));
     const desc = this.#directory.describe(wire);
-    if (desc) { const g = chatGroup(this.#o.setId, desc.chatId); this.#o.link.follow(g); void this.#o.link.sync(g); }
+    if (desc) { const g = chatGroup(this.#o.setId, desc.chatId); this.#o.link.follow(g); this.#o.link.syncLater(g); }
     this.#o.link.retryPending();
     if (v) await this.queue(wire, () => checkRepair(this.#ctx, wire), { hold: true });
     await this.reconsider(wire);
@@ -703,7 +705,26 @@ export class Replicator {
     }
     return out;
   }
+  /** Chats the person has open here: asked for, and served to them, ahead of the rest of a long copy. */
+  readonly #opened = new Map<string, number>();
+  private isOpened(wire: Buffer): boolean { const d = this.#directory.describe(wire); return !!d && (this.#opened.get(d.chatId) ?? 0) > this.#ctx.clock.now(); }
+  /** The person opened this chat: copy it now, ahead of its turn. Nothing else is dropped or restarted. */
+  prefer(chatId: string): void {
+    if (this.#stopped) return;
+    const now = this.#ctx.clock.now();
+    for (const [c, until] of this.#opened) if (until <= now) this.#opened.delete(c);
+    const again = (this.#opened.get(chatId) ?? 0) - now > OPENED_MS - WANT_GAP_MS;   // (asked a moment ago: a screen that asks on every redraw costs nothing)
+    this.#opened.set(chatId, now + OPENED_MS);
+    if (again) return;
+    const g = chatGroup(this.#o.setId, chatId); this.#o.link.follow(g); void this.#o.link.sync(g);
+    for (const wire of this.#directory.list()) {
+      if (this.#directory.describe(wire)?.chatId !== chatId) continue;
+      const run = this.#ctx.runOf(wire); run.wantAt.clear(); run.skip.clear(); run.pull = null;
+      void this.reconsider(wire).catch((e: unknown) => { if (!this.#stopped) this.#fail({ what: 'fetch a chat the person opened', cause: e, where: 'mesh.replicator' }); });
+    }
+  }
   private recency(wire: Buffer): number {
+    if (this.isOpened(wire)) return Number.MAX_SAFE_INTEGER;
     const d = this.#directory.describe(wire);
     return Math.max(this.#ctx.runOf(wire).appendedAt ?? 0, d ? this.#o.recencyOf?.(d.chatId) ?? 0 : 0);
   }
@@ -921,12 +942,13 @@ export class Replicator {
     const key = wire.toString('hex');
     // WHY paced here (review 7, finding 7): a device learning of hundreds of chats at once asked for all of them in one instant; the peer answers only WANTS_IN_PER_SECOND (burst 250) and the rest waited for the
     // stall timer, seconds each. A chat that must wait (the places are taken, the ask rate is used up, or the connection has no room) waits in the backlog, so none is dropped or looked at again and again.
-    const whole = opts.haveLines === undefined && !opts.urgent;
+    const first = this.isOpened(wire);
+    const whole = opts.haveLines === undefined && !opts.urgent && !first;
     if (!this.#o.link.directTo?.(peer.hex)) {
       const full = whole && !this.#asking.has(key) && this.#asking.size >= PULL_WINDOW;
-      if (full || !(this.#ctx.budget.hasMessageRoom() && (opts.urgent || this.#ctx.askRate.take()))) {
+      if (full || !(this.#ctx.budget.hasMessageRoom() && (opts.urgent || first || this.#ctx.askRate.take()))) {
         if (opts.haveLines !== undefined) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs())); return; }
-        if (!full && !this.#backlog.has(key)) this.#ctx.bump('want-paced');
+        if (!this.#backlog.has(key)) this.#ctx.bump('want-paced');
         run.wantAt.delete(peer.hex); this.#asking.delete(key); this.#backlog.set(key, wire); this.pump(); return;
       }
     }
@@ -945,7 +967,7 @@ export class Replicator {
       if (ev.effective && ev.effective.lines > have) { const raw = unhex(ev.effective.hash); cover = { lines: ev.effective.lines, hash: raw, sig: this.#ctx.crypto.sign(headMessage(wire, ev.effective.lines, raw)) }; }
     }
     run.askHave.set(peer.hex, have); run.wantAt.set(`n:${peer.hex}`, this.#ctx.clock.now());
-    this.#ctx.sendLive(KIND_WANT, wantBodyOf({ version: wire, haveLines: have, haveHash: unhex(hash as string), through: opts.through ?? null, intro: false, cover }), peer.id);
+    this.#ctx.sendLive(KIND_WANT, wantBodyOf({ version: wire, haveLines: have, haveHash: unhex(hash as string), through: opts.through ?? null, intro: false, cover, first }), peer.id);
     this.#backlog.delete(key); this.#asking.set(key, wire);
     run.pull = { peer: peer.hex, haveLines: have, at: this.#ctx.clock.now() }; run.waitingSince ??= this.#ctx.clock.now();
     run.stall?.cancel();
@@ -1085,7 +1107,8 @@ export class Replicator {
     if (!dir.announce) throw new Error('this directory does not take announcements');
     const intro = await dir.announce({ ...d, writer: this.#ctx.crypto.self });
     await this.adopt(d.version);
-    this.#ctx.sendLive(KIND_INTRO, introBodyOf(intro));
+    // WHY it waits for room: taking in a whole library creates hundreds of chats in seconds, and announced at once they passed the relay's limit, which closes the connection
+    this.#ctx.sendLive(KIND_INTRO, introBodyOf(intro), undefined, `intro/${d.version.toString('hex')}`);
   }
   /** THE WRITER'S GATE, part 1: may this process append at all yet? (review 3, findings 1 and 2; design decision of the lead.)
    *  A writer restored from an old backup cannot know locally that it is behind, so this gate is best-effort and SIMPLE. It opens once EVERY roster device that is currently reachable (heard from since start, and

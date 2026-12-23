@@ -364,3 +364,25 @@ describe('a chat still arriving', () => {
     expect(mesh.chats).not.toHaveBeenCalled();
   });
 });
+
+describe('the wide list’s preview of a chat still arriving', () => {
+  // two panes: a wide window
+  const narrow = window.matchMedia;
+  beforeAll(() => { (window as any).matchMedia = (q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {} }); });
+  afterAll(() => { (window as any).matchMedia = narrow; });
+
+  it('reads the conversation once the chat has arrived, without being picked again', async () => {
+    const read = vi.fn().mockResolvedValue({ ok: false, error: 'not yet' });
+    const arriving = row('a', 'coming chat', { contents: 'arriving', bytesHere: 1, bytesTotal: 2 });
+    const chats = vi.fn().mockResolvedValue([arriving.mesh]);
+    const m = mount([arriving], { chats });
+    (window as any).claude.chatsearch = { read };
+    await open('coming chat');
+    expect(await screen.findByText('You can read this chat once it arrives.')).toBeInTheDocument();
+    expect(read).not.toHaveBeenCalled();
+    chats.mockResolvedValue([{ ...arriving.mesh!, contents: 'here', bytesHere: 2 }]);
+    await act(async () => { m.mesh.poke(); });
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    expect(screen.queryByText('You can read this chat once it arrives.')).toBeNull();
+  });
+});

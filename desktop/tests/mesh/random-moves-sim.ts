@@ -160,7 +160,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   /** THE ONE PLACE the chat's state is read from the engine: what that device's chat list shows. */
   const view = async (d: string): Promise<{ rows: number; host: string | null; copies: Array<{ main: boolean; id: string; marks: string[] }> }> => {
     const rows = (await dev[d].svc.chats()).filter((r) => r.chatId === CHAT); const r = rows[0];
-    const copies = await Promise.all((r?.versions ?? []).map(async (v) => ({ main: v.version === r.mainVersion, id: v.version.slice(0, 6), marks: marksOf(await textOf(d, v.version, v.lines)) })));
+    // (a copy this device has only heard of holds no lines yet and cannot be read)
+    const copies = await Promise.all((r?.versions ?? []).map(async (v) => ({ main: v.version === r.mainVersion, id: v.version.slice(0, 6), marks: v.lines ? marksOf(await textOf(d, v.version, v.lines)) : [] })));
     return { rows: rows.length, host: r?.hostDeviceName ?? null, copies };
   };
   const hostOf = async (d: string): Promise<string | null> => (await view(d)).host;

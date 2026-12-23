@@ -2,11 +2,14 @@
 // known answers, the replay window, and the nonce/persistence contract.
 import { createHash, randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_MAX_RANGES, DEFAULT_MAX_SESSIONS, FRAME_VERSION, FrameReceiver, FrameSender, MAX_FRAMES_PER_SESSION, MAX_FRAME_BYTES, newSessionId, peekHeader } from './frames';
+import { DEFAULT_MAX_RANGES, DEFAULT_MAX_SESSIONS, FRAME_VERSION, FrameReceiver, FrameSender, MAX_FRAMES_PER_SESSION, MAX_FRAME_BYTES, MAX_UNPACKED_BYTES, newSessionId, paddedSize, peekHeader } from './frames';
 import { encode, decode, type CborValue } from './cbor';
 import { MeshCryptoError, type MeshCryptoErrorCode } from './errors';
 import { deviceIdFor, generateIdentity, identityFromSecrets, setIdFor, type DeviceIdentity } from './identity';
 import { frameKey, newSetSecret } from './keys';
+import { deflateRawSync } from 'node:zlib';
+import { LABEL, concat, u32, u64, utf8 } from './bytes';
+import { signWith } from './identity';
 import { aeadOpen, aeadSeal } from './aead';
 import { openSecret, sealSecretTo } from './keygen';
 
@@ -73,7 +76,7 @@ describe('round trip and what a receiver learns', () => {
     const small = mk(s, { body: { t: 'a' } });
     const bigger = mk(s, { body: { t: 'a'.repeat(100) } });
     expect(small.length).toBe(bigger.length);
-    const huge = mk(s, { body: { t: 'a'.repeat(1000) } });
+    const huge = mk(s, { body: { t: randomBytes(1000) } });   // (random: it does not pack)
     expect(huge.length).toBeGreaterThan(small.length);
     expect(((rx().open(huge).body) as { t: string }).t.length).toBe(1000);
   });
@@ -386,5 +389,46 @@ describe('caller callbacks', () => {
     expect(() => rx({ secretFor: () => { throw boom; } }).open(w)).toThrow(boom);
     expect(() => rx({ signKeyFor: () => { throw boom; } }).open(w)).toThrow(boom);
     expect(codeOf(() => rx().open(Buffer.from('zz')))).toBe('malformed'); // hostile bytes still map to the typed error
+  });
+});
+
+describe('packing before sealing', () => {
+  const text = 'the quick brown fox jumps over the lazy dog. '.repeat(2000);
+  const open = (w: Buffer): unknown => rx().open(w).body;
+  it('a body that shrinks is sent packed, one that does not is sent as it is, and both open to what was sealed', () => {
+    const s = sender();
+    const squashed = mk(s, { body: { t: text } });
+    expect(squashed.length).toBeLessThan(text.length / 2);
+    expect(open(squashed)).toEqual({ t: text });
+    const noise = randomBytes(50_000);
+    const raw = mk(s, { body: { n: noise } });
+    expect(raw.length).toBeGreaterThan(noise.length);
+    expect(Buffer.from((open(raw) as { n: Uint8Array }).n).equals(noise)).toBe(true);
+  });
+  /** A frame a hostile member builds by hand: rightly signed and sealed, with whatever `inner` it likes. */
+  const forged = (inner: (aad: Buffer) => Record<string, CborValue>): Buffer => {
+    const s = sender(); const good = s.seal({ secret: S1, gen: 1, group: 'chat:v1', kind: 'lines', body: {} });
+    const h = { ...peekHeader(good), counter: 1 }; const header = { v: h.v, set: h.set, to: h.to, group: h.group, gen: h.gen, from: h.from, session: h.session, counter: h.counter, kind: h.kind };
+    const aad = encode(header);
+    const c = aeadSeal(frameKey(S1, setId, 1, A.deviceId, s.session), concat(Buffer.alloc(4), u64(1)), aad, encode(inner(aad)));
+    return encode({ h: header, c });
+  };
+  const signed = (label: string, aad: Buffer, bytes: Buffer): Buffer => signWith(A, concat(utf8(LABEL + label), u32(aad.length), aad, bytes));
+  it('a small frame that would unpack to more than the cap is refused while unpacking', () => {
+    const bomb = deflateRawSync(encode({ n: Buffer.alloc(MAX_UNPACKED_BYTES * 8) }));
+    expect(bomb.length).toBeLessThan(100_000);
+    expect(codeOf(() => open(forged((aad) => ({ z: bomb, s: signed('frame-sig-z\0', aad, bomb) }))))).toBe('too-large');
+  });
+  it('a packed body cannot be passed off as a plain one, nor both be sent, and junk is refused by name', () => {
+    const z = deflateRawSync(encode({ n: 1 }));
+    expect(codeOf(() => open(forged((aad) => ({ b: z, s: signed('frame-sig-z\0', aad, z) }))))).toBe('bad-signature');
+    expect(codeOf(() => open(forged((aad) => ({ z, b: z, s: signed('frame-sig-z\0', aad, z) }))))).toBe('malformed');
+    const junk = Buffer.from('not deflate at all');
+    expect(codeOf(() => open(forged((aad) => ({ z: junk, s: signed('frame-sig-z\0', aad, junk) }))))).toBe('malformed');
+    expect(open(forged((aad) => ({ z, s: signed('frame-sig-z\0', aad, z) })))).toEqual({ n: 1 });
+  });
+  it('padding steps: powers of two for small frames, at most 3.2% over for large ones, never over the relay\'s limit', () => {
+    for (const n of [1, 300, 4097, 65_536]) { const p = paddedSize(n); expect(p).toBeGreaterThanOrEqual(n); expect(Math.log2(p) % 1).toBe(0); }
+    for (let n = 65_537; n < 1_044_480; n += 997) { const p = paddedSize(n); expect(p).toBeGreaterThanOrEqual(n); expect(p).toBeLessThanOrEqual(Math.min(n * 1.032, 1_044_480)); }
   });
 });

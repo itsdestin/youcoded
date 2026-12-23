@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 // The relay refusing to keep a group's frames (its storage share for one group is 32 MiB, and a held frame is freed only when EVERY device has acknowledged it): third live run.
 // The relay double here has the same rule (MemoryHub.groupQuotaBytes). Shown: the sender acknowledges its own device-to-device frames so the share frees (the wedge cannot last);
 // a refused group never holds up another group's frames (the chat feed); a refusal is given up on after a bounded number of tries and reported once, and clears when sends work again;
@@ -20,7 +21,7 @@ import { tmp } from './helpers';
 
 const secret = newSetSecret();
 const GROUP = 'ctl.bigstuff'; const CHAT = 'chat.room1';
-const QUOTA = 2_000_000;   // (each 300 KB body seals into a 512 KiB bucket, each 600 KB one into a 1 MiB bucket: three small ones fill most of it, two big ones cannot both fit)
+const QUOTA = 1_100_000;   // (a random 300 KB body seals to about 305 KB, a 600 KB one to about 610 KB: three small ones fill most of it, two big ones cannot both fit)
 beforeEach(() => { vi.useFakeTimers(); reported.length = 0; });
 afterEach(() => { vi.useRealTimers(); });
 
@@ -53,7 +54,7 @@ async function done<T>(p: Promise<T>): Promise<T> {
   for (let i = 0; i < 400 && !fin; i++) await vi.advanceTimersByTimeAsync(250);
   return q;
 }
-const chunk = (n: number) => ({ b: Buffer.alloc(n, 7) });
+const chunk = (n: number) => ({ b: randomBytes(n) });   // (random: the sizes here are sizes on the wire, and frames are packed before sealing)
 
 describe('a group the relay will not keep frames for', () => {
   it('the sender acknowledges its own frames addressed to another device, so the relay frees them (the wedge cannot last)', async () => {
@@ -61,11 +62,11 @@ describe('a group the relay will not keep frames for', () => {
     // fill the group to its share with frames addressed to B
     let sent = 0;
     for (let i = 0; i < 3; i++) { await done(r.links.A.sendDurable({ group: GROUP, kind: 'test.data', body: chunk(300_000), to: r.bHex })); sent++; }
-    expect(groupBytes(r.hub, GROUP)).toBeGreaterThan(1_000_000);
+    expect(groupBytes(r.hub, GROUP)).toBeGreaterThan(850_000);
     // B reads and acknowledges; the relay still waits for A (a held frame goes only when EVERY device has acknowledged it)
     await done(r.links.B.syncAll());
     expect(r.got.B.length).toBe(sent);
-    expect(groupBytes(r.hub, GROUP)).toBeGreaterThan(1_000_000);
+    expect(groupBytes(r.hub, GROUP)).toBeGreaterThan(850_000);
     // A reads its own frames back (they are not addressed to it) and now acknowledges them too
     await done(r.links.A.syncAll());
     expect(groupBytes(r.hub, GROUP)).toBe(0);
@@ -109,14 +110,14 @@ describe('a group the relay will not keep frames for', () => {
 describe('frame sizes against the relay limit', () => {
   it('the biggest piece either lane sends seals to less than the relay limit (with the header the relay adds)', () => {
     const ids = generateIdentity(); const sender = new FrameSender({ identity: ids, setId: setIdFor(ids.signKey), padding: 'buckets' });
-    const seal = (n: number): number => sender.seal({ secret, gen: 1, group: 'project:abc', kind: 'files.bundle-chunk', body: { project: 'abc', bundle: Buffer.alloc(16), index: 1, of: 9, total: 9 * n, sha: Buffer.alloc(32), newTip: 'a'.repeat(40), baseTip: 'b'.repeat(40), bytes: Buffer.alloc(n) }, to: Buffer.alloc(16) }).length;
+    const seal = (n: number): number => sender.seal({ secret, gen: 1, group: 'project:abc', kind: 'files.bundle-chunk', body: { project: 'abc', bundle: Buffer.alloc(16), index: 1, of: 9, total: 9 * n, sha: Buffer.alloc(32), newTip: 'a'.repeat(40), baseTip: 'b'.repeat(40), bytes: randomBytes(n) }, to: Buffer.alloc(16) }).length;
     const sizes = { continuous: seal(CHUNK_BYTES), copy: seal(FETCH_CHUNK_MAX) };
     expect(sizes.continuous).toBeLessThan(MAX_FRAME_BYTES - 8 * 1024);
-    // WHY the copy lane's bar is the padding bucket and not 8 KiB: pieces above 512 KiB all pad to the top bucket, which is built to stay under the limit; the piece (768 KiB) fits INSIDE it with a quarter megabyte to spare
+    // WHY the copy lane's bar is not 8 KiB: a 768 KiB piece is padded by at most about 3% (`paddedSize`), so it stays a quarter megabyte inside the limit
     expect(sizes.copy).toBeLessThan(MAX_FRAME_BYTES);
-    expect(sizes.copy).toBe(seal(900 * 1024));                // the same bucket holds a piece 130 KiB larger: the 768 KiB piece has headroom
+    expect(sizes.copy).toBeLessThan(FETCH_CHUNK_MAX * 1.035);
     expect(FETCH_CHUNK_MAX).toBeLessThanOrEqual(768 * 1024);
-    // the continuous piece fits the 256 KiB bucket (no doubling); the copy lane's piece pads to 512 KiB, still far inside the limit
+    // the continuous piece stays about its own size
     expect(sizes.continuous).toBeLessThan(270_000);
   });
 });
@@ -145,5 +146,29 @@ describe('bulk pieces and the relay\'s message allowance', () => {
     expect(chatTaken).toBe(chatTries); expect(chatTries).toBeGreaterThan(200);
     // alone, 1,600 pieces at 120 per 10 s would take 133 s (about 3 MB/s at 256 KiB pieces); here the answers (about 40 per 10 s) and chat (20) use room below the same 120, so bulk gets what is left: still moving, never faster than its cap
     expect(seconds).toBeGreaterThanOrEqual(133); expect(seconds).toBeLessThan(270);
+  });
+});
+
+const realTurn = globalThis.setTimeout;   // (taken before the clock is faked: each acknowledgement waits for a real disk write)
+const disk = (): Promise<void> => new Promise((r) => { realTurn(r, 2); });
+
+describe('after a time away', () => {
+  it('a line waiting at the relay in one of 300 chats is read at once on reconnect, not when that chat\'s turn comes', async () => {
+    const r = await rig();
+    for (const n of ['A', 'B'] as const) r.carriers[n].rules = { now: () => Date.now(), timer: (fn, ms) => { setTimeout(fn, ms); } };
+    const groups = Array.from({ length: 300 }, (_, i) => `chat.r${i}`);
+    let acks = 0; const rc = r.carriers.B.received.bind(r.carriers.B); r.carriers.B.received = async (g, q) => { acks++; return rc(g, q); };
+    for (const g of groups) { r.links.A.follow(g); r.links.B.follow(g); }
+    for (const g of groups) await done(r.links.A.sendDurable({ group: g, kind: 'test.chat', body: { n: 1 }, line: true }));
+    for (let i = 0; i < 100 && r.got.B.length < groups.length; i++) await done(r.links.B.syncAll().then(() => vi.advanceTimersByTimeAsync(5_000)));
+    expect(r.got.B.length).toBe(groups.length);
+    for (let i = 0; i < 3000 && acks < groups.length; i++) { await vi.advanceTimersByTimeAsync(100); await disk(); }   // and the acknowledgements have gone
+    expect(acks).toBe(groups.length);
+    r.carriers.B.setOnline(false);
+    await done(r.links.A.sendDurable({ group: 'chat.r299', kind: 'test.chat', body: { n: 2 }, line: true }));
+    await vi.advanceTimersByTimeAsync(30_000);
+    r.carriers.B.setOnline(true);
+    for (let i = 0; i < 30 && r.got.B.length === groups.length; i++) { await vi.advanceTimersByTimeAsync(100); await disk(); }   // three seconds
+    expect(r.got.B.length).toBe(groups.length + 1);
   });
 });

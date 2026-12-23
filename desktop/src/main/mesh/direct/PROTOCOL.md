@@ -4,6 +4,7 @@ Source: `proto.ts` (handshake, records), `messages.ts` (record bodies), `discove
 
 ## Notation
 - `S_new` = the NEWEST set secret the device holds. Older secrets never open the direct door (a removed device keeps every old one).
+  A listener never accepts an older one. A DIALLER does use one, for one thing: an announcement under an older secret it holds marks a device that has not heard of a removal. It dials with that secret (so it is that device's listener that accepts its own newest), writes the signed list of devices and the new secret sealed for members, sends and takes nothing else of its own, and closes after 3 s. Both ends still prove membership by signature, so the removed device, which can make such announcements, gets nothing but the knowledge that this device is on the network.
 - `slot = floor(unixMs / 900000)`. `K = HMAC-SHA256(S_new, L("slot") | u64be(slot))`.
 - `L(x) = "youcoded-mesh/v1/direct2/" x "\0"`. `|` is concatenation. `H` = SHA-256.
 - AEAD = AES-256-GCM, 16-byte tag, 12-byte ZERO nonce, a fresh key for every handshake message (one message per key). `HKDF(ikm, salt, info)` = HKDF-SHA256, 32 bytes.
@@ -55,7 +56,7 @@ Key `Km = H(L("local-meet") | meetingPart)` (a different label from the relay's 
 
 ## Known limits, on purpose
 - Initiator device id is not forward secret against a later leak of `S_new` (M1 hides it only under K).
-- A member behind by one generation cannot use the direct door; it catches up by relay.
+- A member behind by one generation gets the news over the direct door (above) and then connects normally. A member that joined after that generation cannot bring it: it never held the older secret.
 - The time window needs clocks within two minutes; a device with a worse clock stays on the relay.
 - Arbiter election by raw device id is grindable (hardening card, not built).
 - Linux delivers a joined multicast group's packets from any interface to a socket bound to it (`IP_MULTICAST_ALL`); the sender-address check and the keyed mac are the guards.

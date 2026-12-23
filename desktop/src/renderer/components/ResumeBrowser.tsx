@@ -711,6 +711,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const previewSession = previewOn && shownId
     ? filtered.find((r) => r.sessionId === shownId) ?? null
     : null;
+  // A chat picked while it was still arriving was shown with no conversation built (handleSelectSession), so it is built
+  // once the list learns the chat is all here.
+  const arrivedPreviewId = previewSession?.mesh && !meshNoPreview(previewSession) && !previewSession.notSyncedYet ? previewSession.sessionId : null;
+  useEffect(() => { if (arrivedPreviewId) warmPane(arrivedPreviewId); }, [arrivedPreviewId, warmPane]);
   // The layers look their rows up in ALL sessions, not `filtered`: a search
   // that hides a row must not throw away its built conversation.
   const sessionsById = useMemo(() => new Map(sessions.map((r) => [r.sessionId, r])), [sessions]);
